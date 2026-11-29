@@ -36,3 +36,6 @@
 - Apply tenant isolation, explicit CRS, attributable changes, validation, recovery and performance
   requirements from the first relevant feature; do not defer their baseline to a later roadmap row.
 <!-- openvietgis:roadmap:end -->
+
+## Quy trình CI và phát hành
+Tuân thủ `AGENTS.md`: code đủ phạm vi trước, kiểm thử tập trung trên Draft, nghiệm thu tích hợp đúng SHA khi sẵn sàng, dùng cache và artifact đã build, không build lại trên VPS1.

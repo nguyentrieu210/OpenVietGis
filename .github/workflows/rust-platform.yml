@@ -23,6 +23,7 @@ on:
       - "tools/benchmark/rust-platform/**"
       - "specs/064-rust-platform/contracts/engines/**"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -53,6 +54,7 @@ env:
 
 jobs:
   check-and-test:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Format, Clippy, Tests & Architecture Isolation
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -121,6 +123,7 @@ jobs:
         run: cargo test --locked -p openvietgis-api-rust --no-default-features
 
   postgis-parity:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: PostGIS Parity (FastAPI oracle vs Rust)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -369,6 +372,7 @@ jobs:
           if-no-files-found: warn
 
   security-audit:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Cargo Audit
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -382,9 +386,20 @@ jobs:
       - name: Install stable toolchain for cargo-audit
         run: rustup toolchain install stable --profile minimal
 
+      - name: Cache pinned audit CLIs
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-deny
+          key: ovg-audit-cli-${{ runner.os }}-${{ runner.arch }}-ubuntu-latest-audit-0.23.0-deny-0.22.1
+
       # The CLI exits nonzero on vulnerabilities without requiring checks:write.
       - name: Install pinned cargo-audit
-        run: cargo +stable install cargo-audit --version 0.23.0 --locked
+        run: |
+          if ! cargo +stable audit --version 2>/dev/null | grep -Fx 'cargo-audit 0.23.0'; then
+            cargo +stable install cargo-audit --version 0.23.0 --locked --force
+          fi
 
       - name: Run cargo-audit
         run: |
@@ -393,7 +408,10 @@ jobs:
           cargo +stable audit --json | tee dist/audit/cargo-audit.json
 
       - name: Install pinned cargo-deny
-        run: cargo +stable install cargo-deny --version 0.22.1 --locked
+        run: |
+          if ! cargo +stable deny --version 2>/dev/null | grep -Fx 'cargo-deny 0.22.1'; then
+            cargo +stable install cargo-deny --version 0.22.1 --locked --force
+          fi
 
       - name: Run cargo-deny
         run: cargo +stable deny check all
@@ -408,7 +426,7 @@ jobs:
 
   qgis-reference:
     # Independent engine reference; not an interactive Desktop acceptance.
-    if: startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -450,7 +468,7 @@ jobs:
 
   spec065-processing-comparison:
     needs: [qgis-reference, postgis-parity]
-    if: startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
