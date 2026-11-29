@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'workspaces.dart';
+import 'survey_form.dart';
 class AttributePage extends StatefulWidget{
  final WorkspaceController controller;
  const AttributePage({super.key,required this.controller});
@@ -24,12 +25,58 @@ class _AttributePageState extends State<AttributePage>{
    }catch(e){if(mounted)setState(()=>_error=e.toString());}
    finally{if(mounted)setState(()=>_busy=false);}
  }
+ Future<void> _configureSchema()async{
+   if(_busy||widget.controller.busy)return;
+   final c=widget.controller,scope=c.selected,vi=c.vi;
+   setState(()=>_busy=true);
+   try{
+     final raw=jsonDecode(await c.local.attributeSchemaJson());
+     if(!mounted||scope!=c.selected)return;
+     final fields=raw is List?raw.cast<Map<String,dynamic>>().map((f)=>Map<String,dynamic>.from(f)).toList():<Map<String,dynamic>>[];
+     final proposed=await showDialog<List<Map<String,dynamic>>>(context:context,builder:(d)=>StatefulBuilder(builder:(context,refresh)=>AlertDialog(
+       title:Text(vi?'Cấu hình biểu mẫu':'Configure survey form'),
+       content:SizedBox(width:420,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+         Text(vi?'Schema đóng: chỉ cho phép các trường đã khai báo. Core kiểm tra toàn bộ dữ liệu hiện có; thay đổi thành công sẽ xóa lịch sử Undo/Redo cũ.':'Closed schema: only declared fields are allowed. Core validates all existing data; a successful change clears previous Undo/Redo history.'),
+         for(var i=0;i<fields.length;i++)Card(key:ValueKey(fields[i]),child:Padding(padding:const EdgeInsets.all(8),child:Column(children:[
+           TextFormField(initialValue:fields[i]['name'] as String,onChanged:(v)=>fields[i]['name']=v.trim(),decoration:InputDecoration(labelText:vi?'Tên trường':'Field name')),
+           DropdownButton<String>(value:fields[i]['kind'] as String,isExpanded:true,items:const [DropdownMenuItem(value:'text',child:Text('Text')),DropdownMenuItem(value:'integer',child:Text('Integer')),DropdownMenuItem(value:'number',child:Text('Number')),DropdownMenuItem(value:'boolean',child:Text('Boolean'))],onChanged:(v){if(v!=null)refresh((){fields[i]['kind']=v;fields[i]['max_length']=null;fields[i]['min']=null;fields[i]['max']=null;});}),
+           SwitchListTile(title:Text(vi?'Bắt buộc':'Required'),value:fields[i]['required']==true,onChanged:(v)=>refresh(()=>fields[i]['required']=v)),
+           TextButton(onPressed:()=>refresh(()=>fields.removeAt(i)),child:Text(vi?'Bỏ trường':'Remove field')),
+         ]))),
+         TextButton(onPressed:fields.length>=128?null:()=>refresh(()=>fields.add({'name':'','kind':'text','required':false})),child:Text(vi?'Thêm trường':'Add field')),
+       ]))),
+       actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),FilledButton(onPressed:(){
+         final names=fields.map((f)=>f['name'] as String).toList();
+         if(names.isEmpty||names.any((n)=>n.isEmpty||n.length>128)||names.toSet().length!=names.length)return;
+         Navigator.pop(d,fields);
+       },child:Text(vi?'Áp dụng':'Apply'))],
+     )));
+     if(proposed==null||!mounted||scope!=c.selected)return;
+     final confirm=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(vi?'Xác nhận thay đổi schema':'Confirm schema change'),content:Text(vi?'Nếu hợp lệ, Core sẽ xóa lịch sử Undo/Redo. Không sửa hoặc xóa thuộc tính hiện có.':'If valid, Core clears Undo/Redo history. Existing attributes are not modified or deleted.'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(vi?'Hủy':'Cancel')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(vi?'Xác nhận':'Confirm'))]));
+     if(confirm!=true||!mounted||scope!=c.selected||c.busy)return;
+     await c.local.setAttributeSchema(fieldsJson:jsonEncode(proposed));
+     if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Đã lưu schema':'Schema saved')));
+   }catch(_){if(mounted)setState(()=>_error=vi?'Schema không hợp lệ hoặc xung đột dữ liệu hiện có':'Invalid schema or existing data conflict');}
+   finally{if(mounted)setState(()=>_busy=false);}
+ }
  Future<void> _edit(Map<String,dynamic> row)async{
    if(_busy)return;
    final vi=widget.controller.vi;
    final raw=row['attributes'];
    if(raw is! Map)return;
    final original=Map<String,dynamic>.from(raw);
+   final scope=widget.controller.selected;
+   try{
+     final schema=jsonDecode(await widget.controller.local.attributeSchemaJson());
+     if(!mounted||scope!=widget.controller.selected)return;
+     if(schema is List&&schema.isNotEmpty){
+       final result=await showSurveyForm(context,vi:vi,fields:schema.cast<Map<String,dynamic>>(),initial:original);
+       if(result==null||!mounted||scope!=widget.controller.selected)return;
+       await widget.controller.updateAttributes(row['id'].toString(),row['revision'].toString(),jsonEncode(result));
+       await _load(true);return;
+     }
+   }catch(e){if(mounted)setState(()=>_error=e.toString());return;}
+
    final draft=Map<String,dynamic>.from(original);
    final controllers=<String,TextEditingController>{
      for(final e in original.entries)
@@ -85,7 +132,7 @@ class _AttributePageState extends State<AttributePage>{
  }
  @override Widget build(BuildContext context){
    final vi=widget.controller.vi;
-   return Scaffold(appBar:AppBar(title:Text(vi?'Bảng thuộc tính':'Attributes')),body:Column(children:[
+   return Scaffold(appBar:AppBar(title:Text(vi?'Bảng thuộc tính':'Attributes'),actions:[IconButton(tooltip:vi?'Thiết kế biểu mẫu':'Configure form',onPressed:_busy?null:_configureSchema,icon:const Icon(Icons.edit_note))]),body:Column(children:[
      Padding(padding:const EdgeInsets.all(12),child:TextField(controller:_search,maxLength:128,onSubmitted:(_)=>_load(true),decoration:InputDecoration(labelText:vi?'Tìm thuộc tính':'Filter attributes',suffixIcon:IconButton(icon:const Icon(Icons.search),onPressed:_busy?null:()=>_load(true))))),
      if(_error!=null)Text(_error!),if(_busy)const LinearProgressIndicator(),
      Expanded(child:ListView.builder(itemCount:_rows.length,itemBuilder:(context,i){final row=_rows[i];return ListTile(title:Text(row['id'].toString()),subtitle:Text(row['attributes'] is Map?(row['attributes'] as Map).entries.take(4).map((e)=>'${e.key}: ${e.value}').join(' · '):''),onTap:_busy?null:()=>_edit(row));})),
