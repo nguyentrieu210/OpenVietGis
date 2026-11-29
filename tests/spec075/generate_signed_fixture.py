@@ -1,6 +1,5 @@
 """Reproducible Python→Rust fixture. These deterministic keys are TEST ONLY.
 Never configure a real or shared deployment with their public keys."""
-import base64
 import hashlib
 import json
 import sys
@@ -9,12 +8,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages/plugin-sdk"))
-from marketplace_sign import canonical, public_key, signed
 from contribution_sign import publisher, review, signed_catalog
+from marketplace_sign import canonical, public_key, signed
+
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()

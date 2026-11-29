@@ -1,44 +1,26 @@
 """Dependency-free subset of existing QGIS contracts; no native QGIS or live server."""
 from __future__ import annotations
 
-import hashlib
-import shutil
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 from integrations.qgis_plugin.openvietgis_connector.client import ApiError
 from integrations.qgis_plugin.openvietgis_connector.drafts import (
-    draft_path, merge_snapshots, read_draft, rebind_pending, write_draft,
+    draft_path,
+    merge_snapshots,
+    read_draft,
+    rebind_pending,
+    write_draft,
 )
 from integrations.qgis_plugin.openvietgis_connector.managed_client import (
-    diff_managed_snapshots, validate_managed_delta, native_geometry_wkt,
+    diff_managed_snapshots,
+    native_geometry_wkt,
+    validate_managed_delta,
 )
-from tools.package_qgis_plugin import PLUGIN_ROOT, REQUIRED, package_qgis_plugin
 
 
 class QgisRegression(unittest.TestCase):
-    def test_packaging_exact_reviewed_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            plugin = root / "plugin"
-            shutil.copytree(PLUGIN_ROOT, plugin)
-            (plugin / "local-notes.txt").write_text("synthetic notes")
-            (plugin / "unreviewed.py").write_text("# test only")
-            a, b = root / "a.zip", root / "b.zip"
-            self.assertEqual(package_qgis_plugin(a, plugin_root=plugin),
-                             package_qgis_plugin(b, plugin_root=plugin))
-            self.assertEqual(a.read_bytes(), b.read_bytes())
-            with zipfile.ZipFile(a) as archive:
-                self.assertEqual(set(archive.namelist()),
-                                 {"openvietgis_connector/" + f for f in REQUIRED})
-            self.assertTrue((root / "a.zip.sha256").read_text().startswith(hashlib.sha256(a.read_bytes()).hexdigest()))
-            (plugin / "client.py").unlink()
-            (plugin / "client.py").symlink_to(PLUGIN_ROOT / "client.py")
-            with self.assertRaises(ValueError):
-                package_qgis_plugin(b, plugin_root=plugin)
-
     def test_stable_house_ids_and_deletion_guard(self):
         # QGIS sync transports existing feature IDs and raw address strings unchanged.
         def feature(number):

@@ -1,8 +1,10 @@
 """Independent GDAL/Rasterio oracle for the Web synthetic TIFF fixtures."""
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import numpy as np
 import rasterio
+
 
 def verify(directory: Path):
     for band, expected in [

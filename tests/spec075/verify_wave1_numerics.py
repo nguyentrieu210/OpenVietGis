@@ -1,12 +1,15 @@
 """Independent NumPy/PROJ checks of actual Rust candidate outputs, no live data."""
+import itertools
 import json
 import sys
-import itertools
+
 import numpy as np
 from pyproj import Transformer
 
+
 def verify(path):
-    data=json.load(open(path,encoding="utf-8"))
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
     s=data["PLG-005"]["input"]; r=data["PLG-005"]["output"]
     xy=np.array([[p["x"],p["y"]] for p in s["samples"]]); v=np.array([p["value"] for p in s["samples"]])
     n=len(v); w=(np.linalg.norm(xy[:,None]-xy[None,:],axis=2)<=s["distance_band"]).astype(float); np.fill_diagonal(w,0)
@@ -27,7 +30,7 @@ def verify(path):
     cov=lambda u,v:si*np.exp(-np.linalg.norm(u[:,None]-v[None,:],axis=2)/a)
     n=len(z); c=cov(xy,xy)+np.eye(n)*nu
     system=np.block([[c,np.ones((n,1))],[np.ones((1,n)),np.zeros((1,1))]])
-    grid=r["grid"]; xmin,ymin,xmax,ymax=grid["bounds"]; dx,dy=grid["pixel_size"]
+    grid=r["grid"]; xmin,_ymin,_xmax,ymax=grid["bounds"]; dx,dy=grid["pixel_size"]
     target=np.array([[xmin+(col+.5)*dx,ymax-(row+.5)*dy] for row in range(grid["height"]) for col in range(grid["width"])])
     rhs=np.vstack([cov(xy,target),np.ones((1,len(target)))])
     sol=np.linalg.solve(system,rhs)

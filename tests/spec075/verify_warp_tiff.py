@@ -1,10 +1,13 @@
 """Compare Rust -> Web GeoTIFF output to an independent GDAL warp oracle."""
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import numpy as np
 import rasterio
 from rasterio.transform import from_origin
-from rasterio.warp import reproject, Resampling
+from rasterio.warp import Resampling, reproject
+
+
 def verify(directory):
     nodata = -1e100
     src = np.array([[1., 2.], [nodata, 4.]], dtype=np.float64)
