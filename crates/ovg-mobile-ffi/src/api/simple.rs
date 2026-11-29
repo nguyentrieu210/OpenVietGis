@@ -188,6 +188,11 @@ impl NativeWorkspace {
             s.store.commit_edit(Uuid::new_v4(),&[e]).map_err(|e|e.to_string())
         })
     }
+    pub fn replace_local_geometry(&self,feature_id:String,expected_revision:String,geometry_json:String)->Result<(),String>{
+        if geometry_json.len()>512*1024{return Err("RESOURCE_LIMIT".into())}
+        let geometry=serde_json::from_str(&geometry_json).map_err(|_|"INVALID_GEOMETRY".to_owned())?;
+        self.with_state(|s|s.store.replace_geometry_json(id(&feature_id)?,expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?,&geometry).map_err(|e|e.to_string()))
+    }
     pub fn delete_local_feature(&self,feature_id:String,expected_revision:String)->Result<(),String>{
         self.with_state(|s|{
             let feature_id=id(&feature_id)?;
