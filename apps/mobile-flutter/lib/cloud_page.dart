@@ -23,12 +23,13 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   final List<Map<String,dynamic>> _layers=[],_plugins=[];
   String? _nextLayer,_nextFeature,_selectedFeature;
   int _mapRevision=0;
-  bool _showMap=false;
+  bool _showMap=false,_offlineView=false;
+  String? _offlineLayer;
   Map<String,dynamic>? _featureLayer;
   final List<Map<String,dynamic>> _features=[];
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
-  void _clearFeatures(){_mapRevision++;_showMap=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
+  void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_offlineLayer=null;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
   void _clearCatalog(){_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
@@ -96,6 +97,23 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       _featureLayer=layer;_features.addAll(page.rows);_nextFeature=page.next;_mapRevision++;_selectedFeature=null;
     }catch(_){if(!_signin.catalogReady){_clearCatalog();}else{_clearFeatures();}_message=t('Không đọc được đối tượng hoặc revision đã thay đổi. Tải lại danh sách lớp để xác minh quyền và phiên bản.','Feature read failed or revision changed. Reload the layer catalog to verify access and pins.');}
   });
+  Future<void> _enroll(Map<String,dynamic> layer)async{
+    final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(t('Cấp quyền offline','Enroll offline')),content:Text(t('Lưu bản sao mã hóa chỉ đọc; quyền có thời hạn và phải được máy chủ cấp.','Store an encrypted read-only copy under a short server-authorized lease.')),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(t('Đồng ý','Consent')))]));
+    if(yes!=true||!mounted)return;
+    await _run(()async{
+      final epoch=_catalogEpoch;
+      try{await _signin.enrollOffline([layer['id'] as String]);if(!mounted||epoch!=_catalogEpoch){await _signin.lockSync();return;}_offlineLayer=layer['id'] as String;_message=t('Đã cài gói offline mã hóa; chỉ đọc.','Encrypted read-only package installed.');}
+      catch(_){_offlineLayer=null;_message=t('Không được cấp gói offline hoặc bản build chưa có khóa tin cậy.','Offline package denied or build trust is not configured.');}
+    });
+  }
+  Future<void> _readOffline(Map<String,dynamic> layer)=>_run(()async{
+    final epoch=_catalogEpoch;
+    try{
+      final rows=await _signin.offlineFeatures(layer['id'] as String);
+      if(!mounted||epoch!=_catalogEpoch||!_signin.signedIn)return;
+      _features.clear();_features.addAll(rows);_featureLayer=layer;_offlineView=true;_nextFeature=null;_mapRevision++;_selectedFeature=null;_showMap=true;
+    }catch(_){_clearFeatures();_message=t('Kho offline đã khóa hoặc không có lớp này.','Offline store locked or layer unavailable.');}
+  });
   Future<void> _cancel()=>_run(()async{
     _clearCatalog();
     _expiry?.cancel();
@@ -144,13 +162,13 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
             if(_loadedLayers)Text('${_layers.length} '+t('lớp đã tải','layers loaded')),
-            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row)))),
+            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
             if(_featureLayer!=null)...[
               const Divider(),
               Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
-              Text(t('Dữ liệu online WGS84, không lưu offline.','Online WGS84 data, not cached offline.')),
+              Text(_offlineView?t('Bản sao mã hóa WGS84 · tối đa 50 đối tượng.','Encrypted WGS84 copy · up to 50 features.'):t('Dữ liệu online WGS84, không lưu offline.','Online WGS84 data, not cached offline.')),
               if(_features.isNotEmpty)OutlinedButton.icon(onPressed:_working?null:()=>setState((){_showMap=!_showMap;_selectedFeature=null;_mapRevision++;}),icon:const Icon(Icons.map_outlined),label:Text(_showMap?t('Ẩn bản đồ Cloud','Hide cloud map'):t('Xem bản đồ Cloud','View cloud map'))),
-              if(_showMap&&_features.isNotEmpty&&!_working)CloudFeatureMap(key:ValueKey(_mapRevision),rows:List.unmodifiable(_features),vi:widget.vi,partial:_nextFeature!=null,onSelected:(id){if(mounted&&_signin.catalogReady)setState(()=>_selectedFeature=id);}),
+              if(_showMap&&_features.isNotEmpty&&!_working)CloudFeatureMap(key:ValueKey(_mapRevision),rows:List.unmodifiable(_features),vi:widget.vi,partial:_offlineView||_nextFeature!=null,onSelected:(id){if(mounted&&_signin.catalogReady)setState(()=>_selectedFeature=id);}),
               if(_selectedFeature!=null)for(final selected in _features.where((r)=>r['feature_id']==_selectedFeature))Card(child:Column(children:[
                 ListTile(leading:const Icon(Icons.info_outline),title:Text(selected['feature_id'].toString()),trailing:IconButton(icon:const Icon(Icons.close),onPressed:()=>setState((){_selectedFeature=null;_mapRevision++;}))),
                 for(final entry in (selected['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),

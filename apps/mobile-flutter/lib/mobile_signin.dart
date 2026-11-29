@@ -120,6 +120,18 @@ final class MobileSignIn {
   return SyncQueuePage.parse(raw,after:after);
  }
  Future<void> lockSync()=>managedSyncLock();
+ Future<List<Map<String,dynamic>>> offlineFeatures(String layer,{String? after})async{
+  final scope=identityScope,device=_device,epoch=_epoch;
+  if(!signedIn||scope==null||device==null||!Scope.isUuid(layer))throw StateError('OFFLINE_SCOPE_REQUIRED');
+  final raw=await managedOfflineFeatures(scopeJson:jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session}),layerId:layer,after:after);
+  if(epoch!=_epoch||!signedIn)throw StateError('SCOPE_CLOSED');
+  final result=jsonDecode(raw);
+  if(result is! Map||result['layer_id']!=layer||result['crs']!=4326||result['items'] is! List||(result['items'] as List).length>50)throw StateError('OFFLINE_PAGE_INVALID');
+  return (result['items'] as List).map((item){
+   if(item is! Map||item['feature_id'] is! String||item['geometry'] is! Map||item['properties'] is! Map)throw StateError('OFFLINE_FEATURE_INVALID');
+   return <String,dynamic>{'feature_id':item['feature_id'],'geometry':item['geometry'],'attributes':Map<String,dynamic>.from(item['properties'] as Map)};
+  }).toList();
+ }
  Future<void> enrollOffline(List<String> layers)async{
   final scope=identityScope,device=_device,epoch=_epoch;
   if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
