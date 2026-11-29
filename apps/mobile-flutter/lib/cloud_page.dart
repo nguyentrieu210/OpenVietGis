@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'cloud_session.dart';
 import 'mobile_signin.dart';
 import 'mobile_project_catalog.dart';
+import 'cloud_feature_map.dart';
 
 class CloudPage extends StatefulWidget{
   final CloudSession session;
@@ -19,12 +20,14 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   String? _message;
   Timer? _expiry;
   final List<Map<String,dynamic>> _layers=[],_plugins=[];
-  String? _nextLayer,_nextFeature;
+  String? _nextLayer,_nextFeature,_selectedFeature;
+  int _mapRevision=0;
+  bool _showMap=false;
   Map<String,dynamic>? _featureLayer;
   final List<Map<String,dynamic>> _features=[];
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
-  void _clearFeatures(){_features.clear();_featureLayer=null;_nextFeature=null;}
+  void _clearFeatures(){_mapRevision++;_showMap=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
   void _clearCatalog(){_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
@@ -89,8 +92,8 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       final page=MobileFeaturePage.parse(response,scope,layer,after:after);
       if(!mounted||epoch!=_catalogEpoch||!_signin.catalogReady)return;
       if(_features.length+page.rows.length>200)throw StateError('FEATURE_DISPLAY_LIMIT');
-      _featureLayer=layer;_features.addAll(page.rows);_nextFeature=page.next;
-    }catch(_){_clearFeatures();_message=t('Không đọc được đối tượng hoặc revision đã thay đổi. Tải lại danh sách lớp để xác minh quyền và phiên bản.','Feature read failed or revision changed. Reload the layer catalog to verify access and pins.');}
+      _featureLayer=layer;_features.addAll(page.rows);_nextFeature=page.next;_mapRevision++;_selectedFeature=null;
+    }catch(_){if(!_signin.catalogReady){_clearCatalog();}else{_clearFeatures();}_message=t('Không đọc được đối tượng hoặc revision đã thay đổi. Tải lại danh sách lớp để xác minh quyền và phiên bản.','Feature read failed or revision changed. Reload the layer catalog to verify access and pins.');}
   });
   Future<void> _cancel()=>_run(()async{
     _clearCatalog();
@@ -133,7 +136,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(_signin.pending)OutlinedButton(onPressed:_working?null:()=>unawaited(_complete()),child:Text(t('Kiểm tra callback','Check callback'))),
           if(_signin.pending||scope!=null)TextButton(onPressed:_working?null:()=>unawaited(_cancel()),child:Text(t('Hủy / đăng xuất','Cancel / sign out'))),
           if(scope!=null)Card(child:ListTile(leading:const Icon(Icons.verified_user),title:Text(t('Phiên danh tính thử nghiệm','Candidate identity session')),subtitle:Text(scope.subject))),
-          if(scope!=null&&_signin.signedIn)...[
+          if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
             Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
@@ -144,6 +147,12 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
               const Divider(),
               Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
               Text(t('Dữ liệu online WGS84, không lưu offline.','Online WGS84 data, not cached offline.')),
+              if(_features.isNotEmpty)OutlinedButton.icon(onPressed:_working?null:()=>setState((){_showMap=!_showMap;_selectedFeature=null;_mapRevision++;}),icon:const Icon(Icons.map_outlined),label:Text(_showMap?t('Ẩn bản đồ Cloud','Hide cloud map'):t('Xem bản đồ Cloud','View cloud map'))),
+              if(_showMap&&_features.isNotEmpty&&!_working)CloudFeatureMap(key:ValueKey(_mapRevision),rows:List.unmodifiable(_features),vi:widget.vi,partial:_nextFeature!=null,onSelected:(id){if(mounted&&_signin.catalogReady)setState(()=>_selectedFeature=id);}),
+              if(_selectedFeature!=null)for(final selected in _features.where((r)=>r['feature_id']==_selectedFeature))Card(child:Column(children:[
+                ListTile(leading:const Icon(Icons.info_outline),title:Text(selected['feature_id'].toString()),trailing:IconButton(icon:const Icon(Icons.close),onPressed:()=>setState((){_selectedFeature=null;_mapRevision++;}))),
+                for(final entry in (selected['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
+              ])),
               for(final item in _features)ExpansionTile(title:Text(item['feature_id'].toString()),subtitle:Text((item['geometry'] as Map)['type'].toString()),children:[
                 for(final entry in (item['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
               ]),
