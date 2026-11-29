@@ -10,9 +10,9 @@ const panels:PanelSpec[]=[
  {id:"controls",title:"Dự án và lớp",render:Slot,placement:"left",initialWidth:260},
  {id:"attributes",title:"Thuộc tính",render:Slot,placement:"below",initialHeight:200},
  {id:"tools",title:"Công cụ và in ấn",render:Slot,placement:"right",initialWidth:320},
- {id:"data",title:"Dữ liệu và tài nguyên",render:Slot,placement:"within"},
- {id:"processing",title:"Processing và plugin",render:Slot,placement:"within"},
- {id:"cad",title:"CAD native",render:Slot,placement:"within"},
+ {id:"data",title:"Dữ liệu và tài nguyên",render:Slot,placement:"within",referencePanel:"tools"},
+ {id:"processing",title:"Processing và plugin",render:Slot,placement:"within",referencePanel:"tools"},
+ {id:"cad",title:"CAD native",render:Slot,placement:"within",referencePanel:"tools"},
  {id:"scene",title:"Địa cầu 3D offline",render:Slot,placement:"right",initialWidth:460}
 ];
 export default function UnifiedDockview({locked,...slots}:Slots&{locked:boolean}){
