@@ -27,6 +27,7 @@ pub mod simd;
 pub mod depth;
 pub mod surface;
 pub mod cloud_dsm;
+pub mod tiled_surface;
 pub mod ground_filter;
 pub mod pmf;
 pub mod terrain_analysis;
