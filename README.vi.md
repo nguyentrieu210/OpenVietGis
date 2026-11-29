@@ -6,17 +6,17 @@
 
 One platform. Every spatial dimension.
 
-![OpenVietGIS synthetic cartographic showcase](apps/web-next/public/brand/product/city-street.svg)
+![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
 
-Bản đồ tổng hợp do OpenVietGIS tạo, không phải dữ liệu địa chính thực. [Khám phá bản đồ tương tác](https://openvietgis.cloud/#workflow).
+Ảnh chụp giao diện OpenVietGIS thật với dữ liệu địa lý công khai Natural Earth qua API kiểm thử. [Khám phá demo tương tác riêng](https://openvietgis.cloud/#workflow).
 
 [WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [English](README.md) · [License](LICENSE)
 
 > Bản phát triển công khai, chưa chứng nhận production. Chỉ sử dụng dữ liệu thử nghiệm được phép; không tải dữ liệu cá nhân, địa chính chính thức hoặc bí mật lên demo.
 
-![OpenVietGIS workspace — synthetic API fixture](apps/web-next/public/brand/product/workspace-demo.webp)
+![OpenVietGIS attribute table — public data](apps/web-next/public/brand/product/attributes-clean.webp)
 
-Ảnh chụp giao diện thật với dữ liệu tổng hợp, không phải dự án production.
+Bảng thuộc tính thật với dữ liệu Natural Earth; API kiểm thử, không phải dự án khách hàng.
 
 ## Năng lực
 
