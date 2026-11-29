@@ -89,6 +89,12 @@ class WorkspaceController extends ChangeNotifier{
     try{await w.updateAttributes(featureId:id,expectedRevision:revision,attributesJson:attributes);dataEpoch++;}
     finally{busy=false;_notify();}
   }
+  Future<void> mutateGeometry(Future<void> Function(NativeWorkspace) operation)async{
+    if(busy||!ready)throw StateError('WORKSPACE_UNAVAILABLE');
+    final w=local;busy=true;_notify();
+    try{await operation(w);dataEpoch++;}
+    finally{busy=false;_notify();}
+  }
   Future<void> history(bool redo)async{
     if(busy)return;final w=local;busy=true;_notify();
     try{if(await w.undoRedo(redo:redo))dataEpoch++;}
