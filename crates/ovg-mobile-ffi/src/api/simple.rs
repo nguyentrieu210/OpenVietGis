@@ -272,6 +272,11 @@ impl NativeWorkspace {
     pub fn track_gpx(&self,track_id:String)->Result<String,String>{
         self.with_state(|s|s.store.track_gpx(id(&track_id)?).map_err(|e|e.to_string()))
     }
+    pub fn viewport_filtered(&self,west:f64,south:f64,east:f64,north:f64,field:String,value_json:String)->Result<String,String>{
+        if value_json.len()>4096{return Err("RESOURCE_LIMIT".into())}
+        let value=serde_json::from_str(&value_json).map_err(|_|"INVALID_FILTER".to_owned())?;
+        self.with_state(|s|s.store.viewport_filtered([west,south,east,north],&field,&value).map_err(|e|e.to_string()))
+    }
     pub fn viewport_geojson(&self,west:f64,south:f64,east:f64,north:f64)->Result<String,String>{
         self.with_state(|s|s.store.viewport_geojson([west,south,east,north]).map_err(|e|e.to_string()))
     }
