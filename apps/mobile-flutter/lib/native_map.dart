@@ -112,7 +112,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final coords=_vertices.map((v)=>[v.longitude,v.latitude]).toList();
     final features=<Map<String,dynamic>>[
       for(final p in coords){'type':'Feature','properties':{},'geometry':{'type':'Point','coordinates':p}},
-      if(coords.length>=2){'type':'Feature','properties':{},'geometry':{'type':'LineString','coordinates':_drawing=='polygon'&&coords.length>=3?[...coords,coords.first]:coords}},
+      if(coords.length>=2){'type':'Feature','properties':{},'geometry':{'type':'LineString','coordinates':(_drawing=='polygon'||_drawing=='measure_area')&&coords.length>=3?[...coords,coords.first]:coords}},
     ];
     await map.setGeoJsonSource('draft',{'type':'FeatureCollection','features':features});
   }
@@ -120,7 +120,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     if(_editingBusy||_drawing==null||_vertices.length>=4095||!p.latitude.isFinite||!p.longitude.isFinite||p.latitude.abs()>90||p.longitude.abs()>180)return;
     final epoch=++_draftEpoch;final dataEpoch=widget.controller.dataEpoch;setState(()=>_editingBusy=true);
     try{
-      if(_snapping&&_drawing!='measure'){
+      if(_snapping&&!_isMeasurement){
         final zoom=_map?.cameraPosition?.zoom??18;
         final metres=(8*156543.03392804097*math.cos(p.latitude*math.pi/180)/math.pow(2,zoom)).clamp(0.1,100.0).toDouble();
         final raw=await widget.controller.local.snapLocal(x:p.longitude,y:p.latitude,toleranceM:metres);
@@ -137,8 +137,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   Future<void> _endDraft(bool save)async{
     if(_editingBusy)return;
     final kind=_drawing;if(kind==null)return;
-    if(save&&kind=='measure'){return;}
-    if(!save&&kind!='measure'&&_vertices.isNotEmpty){
+    if(save&&_isMeasurement){return;}
+    if(!save&&!_isMeasurement&&_vertices.isNotEmpty){
       final discard=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(widget.controller.vi?'Bỏ bản nháp?':'Discard draft?'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(widget.controller.vi?'Tiếp tục vẽ':'Keep editing')),TextButton(onPressed:()=>Navigator.pop(d,true),child:Text(widget.controller.vi?'Bỏ':'Discard'))]));
       if(discard!=true||!mounted)return;
     }
@@ -156,6 +156,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final vi=widget.controller.vi;
     final kind=await showModalBottomSheet<String>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(leading:const Icon(Icons.straighten),title:Text(vi?'Đo khoảng cách':'Measure distance'),onTap:()=>Navigator.pop(sheet,'measure')),
+      ListTile(leading:const Icon(Icons.crop_square),title:Text(vi?'Đo diện tích / chu vi':'Measure area / perimeter'),onTap:()=>Navigator.pop(sheet,'measure_area')),
       if(widget.onSurvey!=null)ListTile(leading:const Icon(Icons.gps_fixed),title:Text(vi?'Điểm mốc / Tracklog':'Waypoints / Tracklog'),onTap:()=>Navigator.pop(sheet,'survey')),
       for(final item in ['point','line','polygon'])ListTile(title:Text(item=='point'?(vi?'Điểm':'Point'):item=='line'?(vi?'Đường':'Line'):(vi?'Vùng':'Polygon')),onTap:()=>Navigator.pop(sheet,item)),
       ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(false));}),
@@ -209,6 +210,26 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }catch(_){
       if(mounted&&epoch==_locationEpoch)setState(()=>_gpsError=widget.controller.vi?'Không lấy được GPS · kiểm tra quyền và tín hiệu':'GPS unavailable · check permission and signal');
     }finally{if(mounted&&epoch==_locationEpoch)setState(()=>_locating=false);}
+  }
+  bool get _isMeasurement=>_drawing=='measure'||_drawing=='measure_area';
+  double get _area {
+    if(_vertices.length<3)return 0;
+    // Spherical approximate area, normalized longitude increments at the dateline.
+    const radius=6371008.8;
+    var sum=0.0;
+    for(var i=0;i<_vertices.length;i++){
+      final a=_vertices[i],b=_vertices[(i+1)%_vertices.length];
+      final delta=((b.longitude-a.longitude+540)%360-180)*math.pi/180;
+      sum+=delta*(math.sin(a.latitude*math.pi/180)+math.sin(b.latitude*math.pi/180));
+    }
+    final area=(sum*radius*radius/2).abs();
+    final sphere=4*math.pi*radius*radius;
+    return math.min(area,sphere-area).clamp(0.0,sphere).toDouble();
+  }
+  double get _perimeter {
+    if(_vertices.length<3)return _distance;
+    final a=_vertices.first,b=_vertices.last;
+    return _distance+Geolocator.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude);
   }
   double get _distance {
     var total=0.0;
@@ -290,9 +311,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'CRS không được Core hỗ trợ hoặc chuyển đổi thất bại.':'CRS unsupported by Core or transformation failed.')));
     }finally{if(job!=null){try{await job.close();}catch(_){}}}
     if(!mounted||scope!=c.selected||result==null||result.length!=2)return;
+    final transformed=result;
     await showDialog<void>(context:context,builder:(d)=>AlertDialog(
       title:Text('EPSG:$target'),
-      content:SelectableText('X: ${result![0]}\nY: ${result[1]}'),
+      content:SelectableText('X: ${transformed[0]}\nY: ${transformed[1]}'),
       actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Đóng':'Close'))],
     ));
   }
@@ -359,7 +381,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
             control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude)))),
             control(Icons.edit_location_alt_outlined,vi?'Nhập tọa độ':'Enter coordinates',_editingBusy?null:()=>unawaited(_coordinateVertex())),
             control(Icons.undo,vi?'Xóa đỉnh cuối':'Remove last vertex',_editingBusy||_vertices.isEmpty?null:(){setState(()=>_vertices.removeLast());unawaited(_preview());}),
-            if(_drawing!='measure')control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
+            if(!_isMeasurement)control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
             control(Icons.close,vi?'Hủy':'Cancel',_editingBusy?null:()=>unawaited(_endDraft(false))),
           ],
         ])),
@@ -375,7 +397,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
-          if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính GPS':'geodesic estimate')),
+          if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính trắc địa':'geodesic estimate')),
+          if(_drawing=='measure_area')Text('~ ${_area.toStringAsFixed(1)} m² · ${(_area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${_perimeter.toStringAsFixed(1)} m · '+(vi?'ước tính, không dùng nghiệm thu':'estimate only')),
           if(_gpsError!=null)Text(_gpsError!,style:Theme.of(context).textTheme.bodySmall),
           Text(_failed?(vi?'Lỗi tải lớp local':'Local layer unavailable'):_truncated?(vi?'Giới hạn hiển thị · phóng to':'Display limit · zoom in'):_drawing!=null?'${_drawing!} · ${_vertices.length}':_selected!=null?'ID: ${_selected!}':(vi?'GeoPackage cục bộ':'Local GeoPackage'),maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
         ]),
