@@ -1,6 +1,6 @@
 import React, {lazy, Suspense} from "react";
 import {createRoot} from "react-dom/client";
-import {entryRoute} from "./entry-route";
+import {entryRoute,desktopEntry} from "./entry-route";
 import "./style.css";
 import "./design-system.css";
 
@@ -11,7 +11,7 @@ const Qgis = lazy(() => import("./QgisConnectPage").then(m => ({default: m.QgisC
 const Publisher = lazy(() => import("./PublisherPortal").then(m => ({default: m.PublisherPortal})));
 const routes = {public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
-const Desktop = import.meta.env.VITE_OVG_DESKTOP === "1" ? lazy(() => import("./desktop/DesktopEntry")) : null;
+const Desktop = desktopEntry(location,import.meta.env.VITE_OVG_DESKTOP === "1") ? lazy(() => import("./desktop/DesktopEntry")) : null;
 if (!Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
 const Page = Desktop ?? routes[route];
 if (!Desktop && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
