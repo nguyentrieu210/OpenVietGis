@@ -19,6 +19,7 @@ import 'workspaces.dart';
 import 'unified_page.dart';
 import 'cloud_session.dart';
 import 'cloud_page.dart';
+import 'marketplace_page.dart';
 
 const offlineStyle = <String,Object>{
   'version':8, 'sources': <String,Object>{},
@@ -34,6 +35,7 @@ final controllerProvider=ChangeNotifierProvider<WorkspaceController>((ref){
 });
 final cloudProvider=ChangeNotifierProvider<CloudSession>((ref)=>CloudSession());
 final router=GoRouter(routes:[
+  GoRoute(path:'/marketplace',builder:(context,state)=>const MarketplaceRoute()),
   GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
   GoRoute(path:'/offline-raster',builder:(context,state)=>const OfflineRasterPage()),
@@ -107,7 +109,7 @@ class _MapPageState extends ConsumerState<MapPage> {
           entry(Icons.public,tr(vi,'VN-2000 / chuyển múi chiếu','VN-2000 projection'),ready?()=>context.push('/vn2000'):null),
           entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
           entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
-          entry(Icons.extension,tr(vi,'Plugin','Plugins'),null,subtitle:tr(vi,'Runtime chưa sẵn sàng','Runtime not qualified')),
+          entry(Icons.extension,tr(vi,'Plugin Marketplace','Plugin Marketplace'),_draft?null:()=>context.push('/marketplace'),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),
           const Divider(),
           entry(Icons.language,tr(vi,'Đổi ngôn ngữ','Change language'),_draft?null:()=>unawaited(c.toggleLanguage())),
         ]))),
@@ -254,4 +256,9 @@ class SearchRoute extends ConsumerWidget{
 class CloudRoute extends ConsumerWidget{
  const CloudRoute({super.key});
  @override Widget build(BuildContext context,WidgetRef ref)=>CloudPage(session:ref.watch(cloudProvider),vi:ref.watch(controllerProvider).vi);
+}
+
+class MarketplaceRoute extends ConsumerWidget{
+ const MarketplaceRoute({super.key});
+ @override Widget build(BuildContext context,WidgetRef ref)=>MarketplacePage(session:ref.watch(cloudProvider));
 }
