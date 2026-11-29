@@ -19,13 +19,6 @@ def main() -> None:
     from types import SimpleNamespace
     from unittest.mock import patch
 
-    from integrations.qgis_plugin.openvietgis_connector.managed_client import (
-        ManagedDeltaPage,
-        ManagedSessionInfo,
-    )
-    from integrations.qgis_plugin.openvietgis_connector.plugin import (
-        OpenVietGisConnectorDialog,
-    )
     from qgis.core import (
         QgsApplication,
         QgsFeature,
@@ -35,6 +28,14 @@ def main() -> None:
     )
     from qgis.PyQt.QtCore import QVariant
     from qgis.PyQt.QtWidgets import QMessageBox
+
+    from integrations.qgis_plugin.openvietgis_connector.managed_client import (
+        ManagedDeltaPage,
+        ManagedSessionInfo,
+    )
+    from integrations.qgis_plugin.openvietgis_connector.plugin import (
+        OpenVietGisConnectorDialog,
+    )
 
     app = QgsApplication([], False, os.environ.get("OVG_QGIS_QA_PROFILE", ""))
     app.initQgis()

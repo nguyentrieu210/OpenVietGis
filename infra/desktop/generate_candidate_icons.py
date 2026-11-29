@@ -44,6 +44,9 @@ def main():
     (OUT/"icon.png").write_bytes(data)
     # ICO embeds an RGBA PNG, used by Tauri's Windows context macro.
     (OUT/"icon.ico").write_bytes(struct.pack("<HHHBBBBHHII",0,1,1,128,128,0,0,1,32,len(data),22)+data)
+    spike_icons = ROOT / "infra/desktop/wave0/tauri-spike/icons"
+    spike_icons.mkdir(parents=True, exist_ok=True)
+    (spike_icons / "icon.png").write_bytes(data)
     print("Generated deterministic Tauri development PNG and ICO")
 
 if __name__ == "__main__":
