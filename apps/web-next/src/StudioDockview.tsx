@@ -1,7 +1,7 @@
 import {createContext,useContext,useEffect,useState,type ReactNode,type ComponentProps} from "react";
 import {Workbench,layoutKey,saveLayout,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
 import {PluginDockHost} from "./PluginWorkspace";
-import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
+import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
 import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/styles.css";
 import "./studio-dockview.css";
@@ -36,7 +36,7 @@ export function studioDockPanels(contribution?:Contribution){
 }
 export default function StudioDockview({scope,slots,contribution,blocked,focus}:{scope:Scope;slots:Slots;contribution?:Contribution;blocked:boolean;focus:boolean}){
  const [api,setApi]=useState<Api|null>(null);
- const [catalog,setCatalog]=useState(()=>loadWorkspaceCatalog(localStorage,scope));
+ const [catalog,setCatalog]=useState(()=>{try{return loadWorkspaceCatalog(localStorage,scope)}catch{return defaultWorkspaceCatalog(scope)}});
  const [name,setName]=useState(""),[notice,setNotice]=useState("");
  const activeScope={...scope,workspace:catalog.active};
  const dynamic=studioDockPanels(contribution);
@@ -48,7 +48,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus}:
  const locked=blocked||focus||!api;
  const commitCatalog=(next:WorkspaceCatalog)=>{
   if(!saveWorkspaceCatalog(localStorage,scope,next)){setNotice("Không lưu được danh sách bố cục.");return false}
-  if(next.active!==catalog.active)setApi(null);
+  if(next.active!==catalog.active){location.reload();return true}
   setCatalog(next);setNotice("");return true;
  };
  const flush=()=>!!api&&saveLayout(localStorage,layoutKey(activeScope),api.toJSON(),panels);
@@ -77,5 +77,5 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus}:
   if(next&&commitCatalog(next)){try{localStorage.removeItem(layoutKey(activeScope))}catch{/* orphaned presentation only */}}
  };
  const fallback=()=>{if(blocked)return;const url=new URL(location.href);url.searchParams.delete("dockview");location.assign(url.href)};
- return <SlotsContext.Provider value={content}><div className="ovg-studio-dockview" data-testid="studio-dockview"><Workbench scope={activeScope} panels={panels} preset="map" locale="vi" onReady={setApi} managed locked={blocked} canReset={()=>!blocked&&!focus&&window.confirm("Khôi phục bố cục mặc định? Bản đồ có thể được tải lại.")} visiblePanels={visible}><details className="ovg-workspace-presets"><summary>Không gian làm việc</summary><div className="ovg-workspace-presets-body"><label>Bố cục<select aria-label="Bố cục đã lưu" disabled={locked} value={catalog.active} onChange={e=>change(e.target.value)}>{catalog.entries.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label>Tên bố cục<input aria-label="Tên bố cục" disabled={locked} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label><div><button type="button" disabled={locked||!name.trim()} onClick={()=>create(false)}>Tạo mới</button><button type="button" disabled={locked||!name.trim()} onClick={()=>create(true)}>Nhân bản</button><button type="button" disabled={locked||!name.trim()} onClick={rename}>Đổi tên</button><button type="button" disabled={locked||catalog.active===scope.workspace} onClick={remove}>Xóa bố cục</button></div>{notice&&<small role="status">{notice}</small>}<small>Bố cục riêng trên thiết bị này. Chuyển bố cục có thể khởi tạo lại bản đồ.</small></div></details><button type="button" disabled={blocked} onClick={fallback}>Bố cục cổ điển</button></Workbench></div></SlotsContext.Provider>;
+ return <SlotsContext.Provider value={content}><div className="ovg-studio-dockview" data-testid="studio-dockview"><Workbench scope={activeScope} panels={panels} preset="map" locale="vi" onReady={setApi} managed locked={blocked} canReset={()=>!blocked&&!focus&&window.confirm("Khôi phục bố cục mặc định? Bản đồ có thể được tải lại.")} visiblePanels={visible}><details className="ovg-workspace-presets"><summary>Không gian làm việc</summary><div className="ovg-workspace-presets-body"><label>Bố cục<select aria-label="Bố cục đã lưu" disabled={locked} value={catalog.active} onChange={e=>change(e.target.value)}>{catalog.entries.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label><label>Tên bố cục<input aria-label="Tên bố cục" disabled={locked} value={name} maxLength={80} onChange={e=>setName(e.target.value)}/></label><div><button type="button" disabled={locked||!name.trim()} onClick={()=>create(false)}>Tạo mới</button><button type="button" disabled={locked||!name.trim()} onClick={()=>create(true)}>Nhân bản</button><button type="button" disabled={locked||!name.trim()} onClick={rename}>Đổi tên</button><button type="button" disabled={locked||catalog.active===scope.workspace} onClick={remove}>Xóa bố cục</button></div>{notice&&<small role="status">{notice}</small>}<small>Bố cục riêng trên thiết bị này. Chuyển bố cục sẽ tải lại không gian làm việc.</small></div></details><button type="button" disabled={blocked} onClick={fallback}>Bố cục cổ điển</button></Workbench></div></SlotsContext.Provider>;
 }

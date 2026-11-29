@@ -90,7 +90,34 @@ try{
   const focusButton=page.getByRole("button",{name:"Tập trung bản đồ",exact:true});
   await focusButton.click();await page.getByRole("button",{name:"Khôi phục khung",exact:true}).click();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")));
-  console.log("PASS actual Studio Dockview panel movement and map focus retain map canvas");
+  await command("MAPVIEW");
+  const secondary=workbench.locator('[data-slot="comparison"] .ovg-secondary-map');
+  await secondary.waitFor();
+  const other=await secondary.locator(".maplibregl-canvas").elementHandle();
+  assert.ok(other,"Comparison panel must host its real map renderer");
+  await panel.selectOption("comparison");
+  await workbench.getByRole("button",{name:"Gắn dưới",exact:true}).click();
+  assert.ok(await other.evaluate(el=>el.isConnected),"Moving the comparison panel must retain its renderer");
+  assert.ok(await original.evaluate(el=>el.isConnected),"Moving comparison must retain primary map");
+  await secondary.getByRole("button",{name:"Đóng Bản đồ so sánh",exact:true}).click();
+  await secondary.waitFor({state:"detached"});
+  await command("TEMPORAL");
+  const temporal=workbench.locator('[data-slot="temporal"] .ovg-secondary-map');
+  await temporal.waitFor();await temporal.getByRole("button",{name:"Đóng Temporal Controller",exact:true}).click();
+  await temporal.waitFor({state:"detached"});
+  console.log("PASS actual Studio Dockview primary, comparison and temporal map movement and focus");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  await workbench.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục kiểm thử");
+  await Promise.all([page.waitForEvent("framenavigated",{predicate:frame=>frame===page.mainFrame()}),workbench.getByRole("button",{name:"Nhân bản",exact:true}).click()]);
+  await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000});
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục kiểm thử");
+  await workbench.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục đổi tên");
+  await workbench.getByRole("button",{name:"Đổi tên",exact:true}).click();
+  assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục đổi tên");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  console.log("PASS named workspace duplicate, reload and rename");
+
  }
  await command("NEWLAYER");
  const d=page.getByRole("dialog",{name:"Tạo layer rỗng"});await d.waitFor();
