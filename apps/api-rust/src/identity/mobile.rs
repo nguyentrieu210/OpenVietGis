@@ -91,6 +91,8 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
         .route("/mobile/organizations/{org}/projects/{project}/offline-package", post(offline_package))
+        .route("/mobile/organizations/{org}/projects/{project}/commits", post(mobile_commit))
+        .route("/mobile/organizations/{org}/projects/{project}/commits/{operation}", get(mobile_receipt))
         .layer(DefaultBodyLimit::max(8192))
 }
 #[derive(Deserialize)]
@@ -429,4 +431,50 @@ async fn offline_package(
     let challenge_signature=signer.sign(proof.as_bytes()).to_bytes();
     read.commit().await?;
     Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"challenge_signature":STANDARD.encode(challenge_signature),"package":STANDARD.encode(package),"server_ms":now,"profile":"mobile_offline_read_only"})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MobileCommitBody{
+    source_id:Uuid,operation_id:String,base_content_revision:String,base_schema_revision:String,
+    consent:bool,operations:Vec<ovg_storage::editing::EditOperation>,
+}
+fn online_edits_enabled()->bool{std::env::var("OVG_MOBILE_ONLINE_EDIT_ENABLED").as_deref()==Ok("1")}
+fn edit_error(e:ovg_storage::editing::EditError)->IdentityError{
+    use ovg_storage::editing::EditError;
+    let code=match e{EditError::Detail(c,_)|EditError::Spatial(c,_,_)=>c,EditError::Platform{status,..}=>status,EditError::InvalidRequest=>422,EditError::Internal(_)=>500};
+    IdentityError::Http(StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),"mobile edit rejected")
+}
+fn mobile_operation(id:&str,session:Uuid)->bool{
+    id.strip_prefix(&format!("mobile-{session}-")).is_some_and(|suffix|Uuid::parse_str(suffix).is_ok_and(|u|!u.is_nil()&&u.to_string()==suffix))
+}
+async fn mobile_commit(State(state):State<AppState>,Path((org,project)):Path<(Uuid,Uuid)>,headers:HeaderMap,Json(body):Json<MobileCommitBody>)->Result<PrivateJson<Value>,IdentityError>{
+    use ovg_storage::editing::{EditScope,Guard,CommitRequest,Permission,OpType};
+    let raw=access(&headers)?;let (client,_,_)=config(&state)?;let pool=database(&state)?;
+    if !online_edits_enabled(){return Err(IdentityError::Http(StatusCode::SERVICE_UNAVAILABLE,"mobile editing disabled"));}
+    let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
+    let pin=|v:&str|v.len()==64&&v.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'));
+    if !body.consent||body.source_id.is_nil()||!mobile_operation(&body.operation_id,actor.session_id)||!pin(&body.base_content_revision)||!pin(&body.base_schema_revision)||body.operations.is_empty()||body.operations.len()>16||body.operations.iter().any(|op|op.op_type==OpType::Delete){return Err(IdentityError::InvalidPayload);}
+    let mut edit=EditScope::begin_mobile(pool,org,project,&client,raw,Guard::ScopedAllowed).await.map_err(edit_error)?;
+    edit.authorize(Permission::Edit).await.map_err(edit_error)?;
+    // Geometry writes restricted to native WGS84 (never reinterpret a transformed read).
+    if body.operations.iter().any(|op|op.geometry.is_some()){
+      let crs:Option<i32>=sqlx::query_scalar("SELECT stored_crs FROM spatial.data_sources WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active'").bind(org).bind(project).bind(body.source_id).fetch_optional(&mut **edit.tx_mut()).await.map_err(|_|unavailable())?.flatten();
+      if crs!=Some(4326){return Err(IdentityError::Http(StatusCode::UNPROCESSABLE_ENTITY,"native WGS84 geometry required"));}
+    }
+    let operation=body.operation_id.clone();
+    edit.commit_changeset(body.source_id,CommitRequest{operation_id:body.operation_id,base_content_revision:body.base_content_revision,base_schema_revision:Some(body.base_schema_revision),acknowledge_native_crs:None,summary:"Mobile online edit".into(),operations:body.operations}).await.map_err(edit_error)?;
+    let receipt=edit.managed_receipt(&operation).await.map_err(edit_error)?;
+    edit.commit().await.map_err(edit_error)?;
+    Ok(no_store(receipt))
+}
+async fn mobile_receipt(State(state):State<AppState>,Path((org,project,operation)):Path<(Uuid,Uuid,String)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+    use ovg_storage::editing::{EditScope,Guard};
+    let raw=access(&headers)?;let (client,_,_)=config(&state)?;let pool=database(&state)?;
+    let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
+    if !mobile_operation(&operation,actor.session_id){return Err(IdentityError::Http(StatusCode::NOT_FOUND,"receipt not found"));}
+    let mut edit=EditScope::begin_mobile(pool,org,project,&client,raw,Guard::ReadScopedAllowed).await.map_err(edit_error)?;
+    let value=edit.managed_receipt(&operation).await.map_err(edit_error)?;
+    edit.commit().await.map_err(edit_error)?;
+    Ok(no_store(value))
 }
