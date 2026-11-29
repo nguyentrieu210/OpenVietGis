@@ -16,3 +16,5 @@
 .ovg-ai-dock-host>.ai-copilot-host{display:flex;flex:1;min-height:0}
 .ovg-ai-dock-host .ovg-ai-copilot-docked{display:flex;flex:1;min-height:0;width:100%;z-index:auto}
 .ovg-ai-dock-host .ovg-ai-copilot-docked [data-ai=panel]{position:relative;inset:auto;width:100%;height:100%;max-width:none;max-height:none;z-index:auto;border:0;border-radius:0;box-shadow:none}
+
+.ovg-docked-scene-host{flex:1;min-height:0;min-width:0;overflow:auto;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}.ovg-docked-scene-host>.ovg-scene-layers{position:relative;inset:auto;width:100%;max-width:none;max-height:none;box-sizing:border-box;box-shadow:none;border:0;border-radius:0;overflow:visible;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}.ovg-docked-scene-host>p{padding:10px}
