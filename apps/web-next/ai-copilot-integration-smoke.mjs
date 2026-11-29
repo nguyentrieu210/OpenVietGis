@@ -76,7 +76,8 @@ try{
  await page.locator('[data-ai="provider-consent"]').check();await page.getByRole("button",{name:"Thực thi",exact:true}).click();
  await page.getByText(/Verified fixture/).waitFor();assert.equal(nativeRequests,1);assert.equal(await page.locator('[data-ai="provider-consent"]').isChecked(),false);
  await page.getByRole("button",{name:"Chụp ảnh bản đồ",exact:true}).click();
- await page.locator('[data-ai="preview"]').waitFor({timeout:8000});
+ await page.waitForFunction(()=>{const preview=document.querySelector('[data-ai="preview"]'),status=document.querySelector('[data-ai="image-status"]');return preview&&!preview.hidden||Boolean(status?.textContent)},null,{timeout:8000});
+ assert.ok(await page.locator('[data-ai="preview"]').isVisible(),await page.locator('[data-ai="image-status"]').innerText());
  await page.locator('[data-ai="provider-consent"]').check();await page.getByRole("button",{name:"Thực thi",exact:true}).click();
  await page.getByText(/Xác nhận riêng ảnh bản đồ/).waitFor();assert.equal(nativeRequests,1);
  await page.locator('[data-ai="vision-consent"]').check();await page.getByRole("button",{name:"Thực thi",exact:true}).click();
