@@ -1,4 +1,4 @@
-.qgis-studio .top{min-height:43px;max-height:none;padding:4px 12px;gap:14px;background:#132d3a;color:#f3f8fa;position:relative;z-index:35}
+.qgis-studio .top{min-height:43px;max-height:none;padding:4px 12px;gap:14px;background:#132d3a;color:#f3f8fa;position:relative;z-index:4100}
 .qgis-studio .ovg-breadcrumb{display:flex;align-items:center;gap:6px;min-width:0;flex:1}
 .qgis-studio .ovg-breadcrumb label{display:flex;align-items:center;flex-direction:row;gap:5px;min-width:0;border:1px solid #ffffff21;background:#ffffff09;border-radius:5px;height:29px;padding:0 5px;max-width:360px;box-sizing:border-box}
 .qgis-studio .ovg-breadcrumb select{border:0!important;background:transparent;color:#eaf8f6;font-size:12px;max-width:100%;height:27px;min-width:0;padding:2px 4px}
