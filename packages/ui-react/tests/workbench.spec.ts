@@ -119,3 +119,22 @@ test('studio preset preserves at least 65 percent central document width at 1280
  await page.mouse.move(target!.x+target!.width/2,target!.y+target!.height/2);await page.mouse.down();await page.mouse.move(900,target!.y+target!.height/2,{steps:12});await page.mouse.up();
  await expect.poll(ratio).toBeGreaterThanOrEqual(.65);await expect(map).toHaveAttribute('data-mount',mount!);
 });
+
+
+test('sub-minimum viewport normalizes tool docks without horizontal page overflow',async({page})=>{
+ await page.setViewportSize({width:700,height:480});await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.width)).toBeGreaterThanOrEqual(360);
+ await expect.poll(async()=>Math.round((await map.boundingBox())!.height)).toBeGreaterThanOrEqual(240);
+ const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);expect(overflow).toBeLessThanOrEqual(1);
+});
+
+
+test('splitters expose separator semantics and keyboard resize through Dockview',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');const map=page.getByTestId('map-panel');
+ const mount=await map.getAttribute('data-mount');const sash=page.locator('.dv-sash[role="separator"]').first();await expect(sash).toBeVisible();
+ await expect(sash).toHaveAttribute('tabindex','0');await expect(sash).toHaveAttribute('aria-label','Resize panel');
+ const before=(await map.boundingBox())!;await sash.focus();const orientation=await sash.getAttribute('aria-orientation');await page.keyboard.press(orientation==='vertical'?'ArrowRight':'ArrowDown');
+ await expect.poll(async()=>{const after=(await map.boundingBox())!;return orientation==='vertical'?Math.abs(after.width-before.width):Math.abs(after.height-before.height)}).toBeGreaterThan(5);
+ await expect(map).toHaveAttribute('data-mount',mount!);
+});

@@ -84,12 +84,18 @@ export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockv
 export function constrainWorkbench(api:DockviewApi,width:number,height:number,specs:readonly PanelSpec[]){
  const map=api.getPanel('map');if(!map||map.api.isMaximized()||width<1||height<1)return;
  const documents=new Set(specs.filter(s=>s.document).map(s=>s.id));
- if(api.groups.some(g=>g.panels.some(p=>p.id!=='map'&&documents.has(p.id))))return;
- const tools=api.groups.filter(g=>g!==map.group&&g.api.location.type==='grid'&&g.api.isVisible);
+ const tools=api.groups.filter(g=>g!==map.group&&g.api.location.type==='grid'&&g.api.isVisible&&!g.panels.some(p=>documents.has(p.id)));
  const side=tools.filter(g=>g.height>map.group.height*.6&&g.width<width-8);
  const budget=width*(side.length>1?.5:.35);
- for(const g of side){const limit=Math.max(120,Math.min(420,Math.floor(budget/Math.max(1,side.length))));if(g.width>limit+2)g.api.setSize({width:limit});}
- for(const g of tools.filter(g=>!side.includes(g))){const limit=Math.max(80,Math.floor(height*.35));if(g.height>limit+2)g.api.setSize({height:limit});}
+ for(const g of side){const mapReserve=Math.min(360,Math.max(0,width-120));const limit=Math.max(120,Math.min(420,Math.floor(budget/Math.max(1,side.length)),width-mapReserve));if(g.width>limit+2)g.api.setSize({width:limit});}
+ const bottom=tools.filter(g=>!side.includes(g));
+ for(const g of bottom){const mapReserve=Math.min(240,Math.max(0,height-80));const limit=Math.max(80,Math.min(Math.floor(height*.35),height-mapReserve));if(g.height>limit+2)g.api.setSize({height:limit});}
+ // At constrained viewports, preserve the active document by tabbing secondary
+ // tool groups together instead of allowing a row of narrow docks to exhaust it.
+ let normalized=false;
+ if(width<780&&map.group.width>0&&map.group.width<360&&side.length>1){const target=side[0]!;for(const source of side.slice(1).reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.width>=360)break}}
+ if(height<500&&map.group.height>0&&map.group.height<240&&bottom.length){const target=side[0]??map.group;for(const source of bottom.slice().reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.height>=240)break}}
+ if(normalized)map.api.setActive();
 }
 export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
@@ -147,6 +153,14 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
  useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0){api.layout(host.clientWidth,host.clientHeight,true);constrainWorkbench(api,host.clientWidth,host.clientHeight,live.current.panels)}})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
+ // Dockview 8.x sashes are pointer-only. Add separator semantics and route keyboard
+ // resizing back through Dockview's own pointer primitive so constraints stay canonical.
+ useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;const cleanups=new Map<HTMLElement,()=>void>();
+  const bind=(sash:HTMLElement)=>{if(cleanups.has(sash))return;const split=sash.closest<HTMLElement>(".dv-split-view-container");const horizontal=!!split?.classList.contains("dv-horizontal");sash.setAttribute("role","separator");sash.setAttribute("aria-orientation",horizontal?"vertical":"horizontal");sash.setAttribute("aria-label",locale==="vi"?"Thay đổi kích thước bảng":"Resize panel");sash.tabIndex=0;
+   const key=(e:KeyboardEvent)=>{if(effectiveLock)return;const delta=horizontal?(e.key==="ArrowLeft"?-16:e.key==="ArrowRight"?16:0):(e.key==="ArrowUp"?-16:e.key==="ArrowDown"?16:0);if(!delta)return;e.preventDefault();e.stopPropagation();const b=sash.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;const init={bubbles:true,cancelable:true,pointerId:1,pointerType:"mouse",buttons:1,clientX:x,clientY:y};sash.dispatchEvent(new PointerEvent("pointerdown",init));document.dispatchEvent(new PointerEvent("pointermove",{...init,clientX:x+(horizontal?delta:0),clientY:y+(horizontal?0:delta)}));document.dispatchEvent(new PointerEvent("pointerup",{...init,buttons:0,clientX:x+(horizontal?delta:0),clientY:y+(horizontal?0:delta)}));};
+   sash.addEventListener("keydown",key);cleanups.set(sash,()=>sash.removeEventListener("keydown",key));};
+  const sync=()=>host.querySelectorAll<HTMLElement>(".dv-sash").forEach(bind);sync();const mutation=new MutationObserver(sync);mutation.observe(host,{childList:true,subtree:true});return()=>{mutation.disconnect();for(const dispose of cleanups.values())dispose();cleanups.clear()};
+ },[api,locale,effectiveLock]);
  const t=labels[locale];
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
