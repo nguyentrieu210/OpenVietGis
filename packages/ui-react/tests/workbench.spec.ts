@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
-const layoutKey=(s:{account:string;project:string;workspace:string})=>'ovg:workbench:v1:'+JSON.stringify([s.account,s.project,s.workspace]);
+const layoutKey=(s:{account:string;organization?:string;project:string;workspace:string;device?:string})=>'ovg:workbench:v2:'+JSON.stringify([s.account,s.organization??'',s.project,s.workspace,s.device??'']);
+const legacyLayoutKey=(s:{account:string;project:string;workspace:string})=>'ovg:workbench:v1:'+JSON.stringify([s.account,s.project,s.workspace]);
 test('tab split float and restore retain canvas state while moving panels',async({page})=>{
  await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
  const mount=await map.getAttribute('data-mount');await map.getByRole('button',{name:'Edit 0'}).click();
@@ -146,4 +147,14 @@ test('user layout lock is scoped and blocks docking until explicitly unlocked',a
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');await expect(page.getByRole('button',{name:'Dock right'})).toBeDisabled();
  await page.reload();await expect(page.getByRole('button',{name:'Unlock layout'})).toBeVisible();
  await page.getByRole('button',{name:'Unlock layout'}).click();await expect(page.getByRole('button',{name:'Dock right'})).toBeEnabled();
+});
+
+
+test('migrates a valid v1 layout into scoped v2 storage without asking user to clear data',async({page})=>{
+ await page.goto('/?workbench');const scope={account:'a',project:'p1',workspace:'gis'};const v2=layoutKey(scope),v1=legacyLayoutKey(scope);
+ await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
+ await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),v2)).toBe(true);
+ await page.evaluate(([newKey,oldKey])=>{const raw=localStorage.getItem(newKey)!;localStorage.setItem(oldKey,raw);localStorage.removeItem(newKey)},[v2,v1]);
+ await page.reload();await expect(page.getByTestId('attributes-panel')).toBeVisible();
+ await expect.poll(async()=>page.evaluate(([newKey,oldKey])=>localStorage.getItem(newKey)!==null&&localStorage.getItem(oldKey)===null,[v2,v1])).toBe(true);
 });

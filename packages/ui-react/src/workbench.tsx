@@ -25,12 +25,13 @@ function RegisteredPanel(props:IDockviewPanelProps){
 }
 export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,browserPopout:false,nativeWindow:false});
 export type Preset='qgis'|'map'|'analysis'|'studio';
-export type Scope={account:string;project:string;workspace:string};
+export type Scope={account:string;organization?:string;project:string;workspace:string;device?:string};
 type StorageLike=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 const keyId=/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/;
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const finite=(x:unknown)=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100000;
-export function layoutKey(scope:Scope){for(const id of Object.values(scope))if(!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v1:'+JSON.stringify([scope.account,scope.project,scope.workspace])}
+export function legacyLayoutKey(scope:Scope){for(const id of [scope.account,scope.project,scope.workspace])if(!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v1:'+JSON.stringify([scope.account,scope.project,scope.workspace])}
+export function layoutKey(scope:Scope){for(const id of Object.values(scope))if(id!==undefined&&!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v2:'+JSON.stringify([scope.account,scope.organization??'',scope.project,scope.workspace,scope.device??''])}
 export function validateRegistry(specs:readonly PanelSpec[]){
  const ids=new Set<string>();for(const s of specs){if(!keyId.test(s.id)||ids.has(s.id)||!s.title.trim()||s.title.length>160)throw Error('Invalid panel registry');ids.add(s.id)}
  if(specs.length>64||!ids.has('map')||!specs.find(s=>s.id==='map')?.persistent)throw Error('Required map panel missing');
@@ -109,17 +110,17 @@ export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Pre
  api.getPanel('map')?.api.setActive();
 }
 export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null}){
- const key=layoutKey(scope);
- // Changing the account/project/workspace remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost}>{children}</ScopedWorkbench>
+ const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope);
+ // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
+ return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost}>{children}</ScopedWorkbench>
 }
-function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null}){
+function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null}){
  validateRegistry(panels);
  const bodyRef=useRef<HTMLDivElement>(null);
  const sizing=useRef(false);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
- const [userLocked,setUserLocked]=useState(()=>{try{return localStorage.getItem(storageKey+':locked')==='1'}catch{return false}});
+ const [userLocked,setUserLocked]=useState(()=>{try{const current=localStorage.getItem(storageKey+':locked'),legacy=current===null?localStorage.getItem(legacyStorageKey+':locked'):null;const value=current??legacy;if(current===null&&legacy!==null){localStorage.setItem(storageKey+':locked',legacy);localStorage.removeItem(legacyStorageKey+':locked')}return value==='1'}catch{return false}});
  const windowFlight=useRef(false);
  const live=useRef({panels,onReady,onPersistence,onWindowBusy});live.current={panels,onReady,onPersistence,onWindowBusy};
  const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
@@ -130,7 +131,7 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const specs=new Map(panels.map(s=>[s.id,s]));
  const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
-  let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
+  let restored=false;try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
   disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(host&&!sizing.current){sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels)}finally{sizing.current=false}}persist(a)},120)}));
   disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
