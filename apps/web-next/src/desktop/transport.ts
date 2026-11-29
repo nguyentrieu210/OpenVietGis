@@ -30,6 +30,8 @@ export type PhotoProgress={completed:number;copied:number;total_files:number;tot
 export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
 export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
+export type DisplayKey={x:number;y:number;width:number;height:number};
+export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export const desktop={
   photoXYZ:async(handle:string,id:string,z:number,x:number,y:number,signal:AbortSignal):Promise<Uint8ClampedArray>=>{
     if(![z,x,y].every(Number.isSafeInteger)||z<0||z>24||x<0||y<0||x>=2**z||y>=2**z)throw Error("INVALID_TILE");
@@ -76,6 +78,8 @@ export const desktop={
   photoStatus:(handle:string,id:string)=>host().core.invoke<PhotoProgress|null>("desktop_photo_status",{handle,id}),
   photoCancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_cancel",{handle,id}),
   photoInspect:(handle:string)=>host().core.invoke<PhotoInventory|null>("desktop_photo_inspect",{handle}),
+  displays:()=>host().core.invoke<WorkspaceDisplay[]>("desktop_displays"),
+  moveDisplay:(target:DisplayKey)=>host().core.invoke<void>("desktop_move_display",{target}),
   capabilities:()=>host().core.invoke<Capabilities>("desktop_capabilities"),
   providers:()=>host().core.invoke<{id:string;format:string;modes:string[];profile:string;candidate:boolean}[]>("desktop_providers"),
   integrity:(handle:string)=>host().core.invoke<Record<string,unknown>>("desktop_integrity",{handle}),
@@ -177,7 +181,20 @@ export const nativeProviders={
  pointSummary:(handle:string,layer:string,expected:string,spatial:boolean)=>host().core.invoke<Record<string,unknown>>("native_point_summary",{handle,layer,expected,spatial}),
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[]}|null>("native_raster_preview",{handle,band})
 };
+export type ProcessingRef={layer:string;feature:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join";
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string};
+export type ProcessingCapability={id:string;enabled:boolean;input?:string;coordinate_model?:string;reason?:string};
+export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={
+ exportLayoutPdf:(handle:string,expected:string,jpeg:number[])=>host().core.invoke<boolean>("unified_export_layout_pdf",{handle,expected,jpeg}),
+ exportLayout:(handle:string,expected:string,png:number[])=>host().core.invoke<boolean>("unified_export_layout",{handle,expected,png}),
+ processingRegistry:(handle:string)=>host().core.invoke<ProcessingCapability[]>("unified_processing_registry",{handle}),
+ process:(handle:string,expected:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<ProcessingResult>("unified_process",{handle,expected,request,publish,requestId}),
+ snapCandidates:(handle:string,expected:string,layers:string[],bbox:[number,number,number,number],exclude:ProcessingRef|null)=>host().core.invoke<{revision:string;rows:{layer:string;feature:string;geometry:GeoJSON.Geometry}[]}>("unified_snap_candidates",{handle,expected,layers,bbox,exclude}),
+
+ portableTransform:(handle:string,expected:string,source:number,target:number,xy:[number,number][])=>host().core.invoke<{coordinates:[number,number][];operation:string;source:number;target:number}>("unified_portable_transform",{handle,expected,source,target,xy}),
+ feature:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<GeoJSON.Feature>("unified_feature",{handle,layer,feature,expected}),
  importGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<{revision:string}|null>("unified_import_geojson",{handle,layer,expected}),
  exportGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<number|null>("unified_export_geojson",{handle,layer,expected}),
  backup:(handle:string,expected:string)=>host().core.invoke<boolean>("unified_backup",{handle,expected}),
@@ -210,8 +227,21 @@ export const unified={
 export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff";
 export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[]}|null};
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
-export type PersistentAsset={id:string;kind:UnifiedAssetKind;epsg:number|null;bytes:number;sha256:string};
+export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
 export const unifiedAssets={
+ scene:async(handle:string,id:string,expected:string,chunk:number,signal:AbortSignal,spatial?:{bounds:[number,number,number,number,number,number];level:number})=>{
+  if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk,requestId,bounds:spatial?.bounds??null,level:spatial?.level??null});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
+ },
+
+ renderRaster:async(handle:string,id:string,expected:string,z:number,x:number,y:number,band:number|null,stretch:[number,number]|null,signal:AbortSignal)=>{
+  if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_render_raster",{handle,id,expected,z,x,y,band,stretch,requestId});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
+ },
  tiffTile:async(handle:string,id:string,band:number,z:number,x:number,y:number,stretch:[number,number],signal?:AbortSignal)=>{
   if(signal?.aborted)throw new DOMException("Aborted","AbortError");
   const requestId=crypto.randomUUID();
@@ -260,7 +290,56 @@ export const remoteCopc={
  cancel:remoteTiff.cancel
 };
 
+export type CadEditorStatus={session:string;state:"editing"|"ready"|"recoverable";format:"dwg"|"dxf";changed:boolean;bytes:number;sha256:string;parent:string|null};
+export type CadVersion={asset:string;parent:string;parent_sha:string};
+export type CadCanvasFeature={type:"Feature";geometry:{type:"Point";coordinates:number[]}|{type:"LineString";coordinates:number[][]};properties:{handle:string;layer:string;entity:string}};
+export type CadStroke={handle:string;layer:string;kind:string;paths:[number,number][][];fill:boolean};
+export type CadEdit={type:"translate";dx:number;dy:number}|{type:"vertex";path:number;vertex:number;x:number;y:number}|{type:"radius";radius:number}|{type:"arc_angles";start:number;end:number}|{type:"block_transform";scale_x:number;scale_y:number;rotation:number};
+export type CadLink={layer:string;asset:string;root:string;automatic:boolean;source_epsg:number;bindings:{handle:string;feature:string}[]};
+export type EngineEdit={type:"move";dx:number;dy:number}|{type:"rotate";x:number;y:number;angle:number}|{type:"scale";x:number;y:number;factor:number};
+export type CadNavigation={undo:string|null;redo:string|null;position:number;length:number};
+export type EngineStep={type:"transform";entity:string;edit:EngineEdit}|{type:"undo"}|{type:"redo"};
+export type GisCreate={type:"point"|"line"|"polyline"|"hatch"}|{type:"circle";radius:number}|{type:"arc";radius:number;start:number;end:number}|{type:"block";name:string;scale:number;rotation:number};
+export type CaptureRenderer="cpu"|"gpu"|"auto";
+export type NativeFrame={reused:boolean;render_ms:number;request_ms:number;renderer:"cpu"|"gpu";gpu_fallback:boolean;gpu_software:boolean;sha256:string;png:number[];width:number;height:number;pixel_to_world:[number,number,number,number,number,number];entities:{handle:string;type:string;layer:string;bounds:[number,number,number,number]}[]};
+export type CadHistoryUsage={assets:number;logical_bytes:number;physical_payload_bytes:number;deduplicated_bytes:number;aliases:number;asset_limit:number;logical_limit:number};
+export type NativeHistoryNavigation={undo:boolean;redo:boolean;position:number;length:number;commands:number;limit:number};
 export const nativeCad={
+ engineCloseViewport:(handle:string)=>host().core.invoke<void>("native_cad_engine_close_viewport",{handle}),
+ engineNavigation:(handle:string,asset:string,expected:string)=>host().core.invoke<NativeHistoryNavigation>("native_cad_engine_navigation",{handle,asset,expected}),
+ engineCommands:(handle:string,asset:string,expected:string)=>host().core.invoke<EngineStep[]|null>("native_cad_engine_commands",{handle,asset,expected}),
+ historyUsage:(handle:string,expected:string)=>host().core.invoke<CadHistoryUsage>("native_cad_history_usage",{handle,expected}),
+ engineCapture:(handle:string,asset:string,expected:string,bounds:number[]|null,selected:string|null,renderer:CaptureRenderer)=>host().core.invoke<NativeFrame>("native_cad_engine_capture",{handle,asset,expected,bounds,selected,renderer}),
+ engineBatch:(handle:string,asset:string,expected:string,sha256:string,steps:EngineStep[])=>host().core.invoke<PersistentAsset>("native_cad_engine_batch",{handle,asset,expected,sha256,steps}),
+ engineCreateFromGis:(handle:string,asset:string,expected:string,layer:string,feature:string,sourceEpsg:number,kind:GisCreate)=>host().core.invoke<{asset:string;entity:string;sha256:string}>("native_cad_engine_create_from_gis",{handle,asset,expected,layer,feature,sourceEpsg,kind}),
+ linkNavigation:(handle:string,layer:string,expected:string)=>host().core.invoke<CadNavigation>("native_cad_link_navigation",{handle,layer,expected}),
+ linkStep:(handle:string,layer:string,expected:string,redo:boolean)=>host().core.invoke<{asset:string;revision:string}>("native_cad_link_step",{handle,layer,expected,redo,operation:crypto.randomUUID()}),
+ projectCrs:(handle:string,asset:string,expected:string,name:string,sourceEpsg:number)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string}>("native_cad_project_crs",{handle,asset,expected,operation:crypto.randomUUID(),layer:crypto.randomUUID(),name,sourceEpsg}),
+ linkRegisterCrs:(handle:string,layer:string,asset:string,expected:string,automatic:boolean,sourceEpsg:number)=>host().core.invoke<string>("native_cad_link_register_crs",{handle,layer,asset,expected,automatic,sourceEpsg}),
+ linkHistory:(handle:string,layer:string,expected:string)=>host().core.invoke<string[]>("native_cad_link_history",{handle,layer,expected}),
+ linkRestore:(handle:string,layer:string,target:string,expected:string)=>host().core.invoke<{asset:string;revision:string}>("native_cad_link_restore",{handle,layer,target,expected,operation:crypto.randomUUID()}),
+ reconcileAll:(handle:string,expected:string,paused:string[])=>host().core.invoke<{revision:string;results:{layer:string;name:string;direction?:string;asset?:string;error?:string}[]}>("native_cad_reconcile_all",{handle,expected,paused}),
+ engineEntities:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;entities:{handle:string;type:string;layer:string}[]}>("native_cad_engine_entities",{handle,asset,expected}),
+ engineTransform:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:EngineEdit)=>host().core.invoke<PersistentAsset>("native_cad_engine_transform",{handle,asset,expected,sha256,entity,edit}),
+ linkStatus:(handle:string,layer:string,expected:string)=>host().core.invoke<CadLink|null>("native_cad_link_status",{handle,layer,expected}),
+ linkRegister:(handle:string,layer:string,asset:string,expected:string,automatic:boolean)=>host().core.invoke<string>("native_cad_link_register",{handle,layer,asset,expected,automatic,assertWgs84:true}),
+ linkAutomatic:(handle:string,layer:string,expected:string,automatic:boolean)=>host().core.invoke<string>("native_cad_link_automatic",{handle,layer,expected,automatic}),
+ linkReconcile:(handle:string,layer:string,expected:string,automatic:boolean)=>host().core.invoke<{direction:"unchanged"|"cad_to_gis"|"gis_to_cad";asset:string;revision:string}>("native_cad_link_reconcile",{handle,layer,expected,automatic,operation:crypto.randomUUID()}),
+ syncLayer:(handle:string,layer:string,asset:string,child:string|null,expected:string)=>host().core.invoke<{revision?:string;features?:number;asset?:string;sha256?:string}>("native_cad_sync_layer",{handle,layer,asset,child,expected,operation:crypto.randomUUID(),assertWgs84:true}),
+ reshape:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:CadEdit)=>host().core.invoke<PersistentAsset>("native_cad_reshape",{handle,asset,expected,sha256,entity,edit}),
+ preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
+ canvas:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;features:CadCanvasFeature[]}>("native_cad_canvas",{handle,asset,expected,assertWgs84:true}),
+ canvasCommit:(handle:string,asset:string,expected:string,sha256:string,entity:string,geometry:CadCanvasFeature["geometry"])=>host().core.invoke<PersistentAsset>("native_cad_canvas_commit",{handle,asset,expected,sha256,entity,geometry,assertWgs84:true}),
+ gisToDxf:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<PersistentAsset>("native_cad_gis_to_dxf",{handle,layer,feature,expected,assertWgs84:true}),
+ projectDxf:(handle:string,asset:string,expected:string,name:string)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string}>("native_cad_project_dxf",{handle,asset,expected,name,operation:crypto.randomUUID(),layer:crypto.randomUUID(),assertWgs84:true}),
+ editProject:(handle:string,asset:string,expected:string)=>host().core.invoke<CadEditorStatus>("native_cad_edit_project",{handle,asset,expected}),
+ adopt:(handle:string,session:string,revision:string,expected:string)=>host().core.invoke<PersistentAsset>("native_cad_edit_adopt",{handle,session,revision,expected}),
+ versions:(handle:string)=>host().core.invoke<CadVersion[]>("native_cad_versions",{handle}),
+ editOpen:(handle:string)=>host().core.invoke<CadEditorStatus|null>("native_cad_edit_open",{handle}),
+ editList:(handle:string)=>host().core.invoke<CadEditorStatus[]>("native_cad_edit_list",{handle}),
+ editPoll:(handle:string,session:string)=>host().core.invoke<CadEditorStatus>("native_cad_edit_poll",{handle,session}),
+ editSave:(handle:string,session:string,expected:string)=>host().core.invoke<{bytes:number;sha256:string;format:"dwg"|"dxf"}|null>("native_cad_edit_save",{handle,session,expected}),
+ editDiscard:(handle:string,session:string)=>host().core.invoke<void>("native_cad_edit_discard",{handle,session}),
  status:()=>host().core.invoke<{available:boolean;source_revision:string;mode:string}>("native_cad_status"),
  convert:(handle:string,requestId:string)=>host().core.invoke<{bytes:number;sha256:string;format:"dwg"|"dxf"}|null>("native_cad_convert",{handle,requestId}),
  cancel:remoteTiff.cancel

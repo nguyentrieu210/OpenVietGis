@@ -47,6 +47,6 @@ pub fn restore(source:&Path,stage:&Path)->Result<()>{
  }
  drop(oracle);
  {let s=LocalStore::open(&path,MAX).map_err(|_|"INVALID_SNAPSHOT")?;s.checkpoint().map_err(|_|"STORAGE_UNAVAILABLE")?;}
- fs::File::open(&path).and_then(|f|f.sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ fs::OpenOptions::new().write(true).open(&path).and_then(|f|f.sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
  Ok(())
 }

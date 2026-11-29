@@ -125,7 +125,7 @@ pub fn migrate(sources:&[Source],dest:&Path,cancel:&AtomicBool)->Result<Vec<Migr
  }
  if !s.integrity()?{return Err(Error::Invalid)}s.checkpoint()?;drop(s);
  check_cancel(cancel)?;
- fs::File::open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+ fs::OpenOptions::new().write(true).open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
  fs::hard_link(&candidate,dest).map_err(|_|Error::Storage)?;
  Ok(reports)
 }

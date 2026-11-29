@@ -61,7 +61,8 @@ impl Unified{
   Store::restore_copy(path,&self.path(id),&AtomicBool::new(false)).map_err(err)?;Ok(Project{id})
  }
  pub fn shutdown(&self)->UResult<()>{let mut s=self.open.lock().map_err(|_|"SESSION_FAILED")?;for (_,store) in s.values(){store.checkpoint().map_err(err)?;}s.clear();self.assets.lock().map_err(|_|"SESSION_FAILED")?.clear();Ok(())}
- pub fn close(&self,h:Uuid)->UResult<()>{let mut s=self.open.lock().map_err(|_|"SESSION_FAILED")?;s.get(&h).ok_or("STALE_HANDLE")?.1.checkpoint().map_err(err)?;s.remove(&h);self.assets.lock().map_err(|_|"SESSION_FAILED")?.retain(|(handle,_),_|*handle!=h);Ok(())}
+ pub fn close(&self,h:Uuid)->UResult<()>{self.close_checked(h,||Ok(()))}
+ pub fn close_checked(&self,h:Uuid,check:impl FnOnce()->UResult<()>)->UResult<()>{let mut s=self.open.lock().map_err(|_|"SESSION_FAILED")?;check()?;s.get(&h).ok_or("STALE_HANDLE")?.1.checkpoint().map_err(err)?;s.remove(&h);self.assets.lock().map_err(|_|"SESSION_FAILED")?.retain(|(handle,_),_|*handle!=h);Ok(())}
  pub fn with<T>(&self,h:Uuid,f:impl FnOnce(&Store)->UResult<T>)->UResult<T>{let s=self.open.lock().map_err(|_|"SESSION_FAILED")?;f(&s.get(&h).ok_or("STALE_HANDLE")?.1)}
  pub fn attach_asset(&self,h:Uuid,path:&std::path::Path,kind:&str,epsg:Option<u32>,expected:u64)->UResult<ovg_project_store::asset_store::AssetMeta>{
   use std::io::Read;
@@ -152,6 +153,12 @@ impl Unified{
  }
  pub fn with_asset<T>(&self,h:Uuid,id:Uuid,f:impl FnOnce(&mut crate::unified_assets::Entry)->UResult<T>)->UResult<T>{
   self.with(h,|_|{let mut a=self.assets.lock().map_err(|_|"SESSION_FAILED")?;f(a.get_mut(&(h,id)).ok_or("STALE_HANDLE")?)})
+ }
+ pub fn with_asset_revision<T>(&self,h:Uuid,id:Uuid,expected:u64,f:impl FnOnce(&mut crate::unified_assets::Entry)->UResult<T>)->UResult<T>{
+  self.with(h,|store|{
+   if store.revision().map_err(err)?!=expected{return Err("REVISION_CONFLICT")}
+   let mut a=self.assets.lock().map_err(|_|"SESSION_FAILED")?;f(a.get_mut(&(h,id)).ok_or("STALE_HANDLE")?)
+  })
  }
  #[cfg(feature="native-ogr")]
  pub fn export_parquet(&self,h:Uuid,layer:Uuid,path:&std::path::Path,expected:u64)->UResult<u64>{
@@ -252,7 +259,7 @@ pub(crate) async fn work<T:Send+'static>(window:WebviewWindow,u:Unified,f:impl F
 #[tauri::command]pub async fn unified_list(window:WebviewWindow,u:State<'_,Unified>)->Reply<Vec<Project>>{work(window,u.inner().clone(),|s|s.list()).await}
 #[tauri::command]pub async fn unified_create(window:WebviewWindow,u:State<'_,Unified>)->Reply<Project>{work(window,u.inner().clone(),|s|s.create()).await}
 #[tauri::command]pub async fn unified_open(window:WebviewWindow,u:State<'_,Unified>,id:Uuid)->Reply<Opened>{work(window,u.inner().clone(),move|s|s.open(id)).await}
-#[tauri::command]pub async fn unified_close(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<()>{work(window,u.inner().clone(),move|s|s.close(handle)).await}
+#[tauri::command]pub async fn unified_close(window:WebviewWindow,u:State<'_,Unified>,editors:State<'_,crate::cad_bridge::CadEditors>,handle:Uuid)->Reply<()>{let ed=editors.inner().clone();work(window,u.inner().clone(),move|s|{s.close_checked(handle,||ed.ensure_closed(handle))?;crate::cad_bridge::engine::close_viewport(Some(handle));Ok(())}).await}
 #[tauri::command]pub async fn unified_catalog(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<ovg_project_store::catalog::Catalog>{work(window,u.inner().clone(),move|s|s.with(handle,|s|s.catalog().map_err(err))).await}
 #[tauri::command]pub async fn unified_add_layer(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,name:String,expected:String)->Reply<String>{work(window,u.inner().clone(),move|s|s.with(handle,|s|Ok(s.add_layer(Uuid::new_v4(),&name,number(&expected)?).map_err(err)?.to_string()))).await}
 #[tauri::command]pub async fn unified_add_relation(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,source:Uuid,target:Uuid,kind:String,expected:String)->Reply<String>{work(window,u.inner().clone(),move|s|s.with(handle,|s|Ok(s.add_relation(Uuid::new_v4(),source,target,&kind,number(&expected)?).map_err(err)?.to_string()))).await}
@@ -301,6 +308,88 @@ pub async fn unified_restore(window:WebviewWindow,u:State<'_,Unified>)->Reply<Op
   let p=file.into_path().map_err(|_|"INVALID_STORAGE")?;
   s.restore(&p).map(Some)
  }).await
+}
+#[tauri::command]
+pub async fn unified_export_layout(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,png:Vec<u8>)->Reply<bool>{
+ let app=window.app_handle().clone();
+ work(window,u.inner().clone(),move|s|{
+  use std::io::Write;
+  if png.len()<33||png.len()>8*1024*1024||png[..8]!=[137,80,78,71,13,10,26,10]||&png[12..16]!=b"IHDR"{return Err("INVALID_LAYOUT")}
+  let w=u32::from_be_bytes(png[16..20].try_into().unwrap());let h=u32::from_be_bytes(png[20..24].try_into().unwrap());
+  if (w,h)!=(1754,1240)&&(w,h)!=(1240,1754){return Err("INVALID_LAYOUT_SIZE")}
+  let rev=number(&expected)?;s.with(handle,|store|if store.revision().map_err(err)?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
+  let Some(file)=app.dialog().file().add_filter("A4 map PNG",&["png"]).set_file_name("map-a4.png").blocking_save_file() else{return Ok(false)};
+  let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+  if path.extension().and_then(|v|v.to_str())!=Some("png"){return Err("UNSUPPORTED_FORMAT")}
+  s.with(handle,|store|{
+   if store.revision().map_err(err)?!=rev{return Err("REVISION_CONFLICT")}
+   let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.write_all(&png).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.persist_noclobber(&path).map_err(|_|"DESTINATION_UNAVAILABLE")?;Ok(true)
+  })
+ }).await
+}
+#[tauri::command]
+pub async fn unified_export_layout_pdf(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,jpeg:Vec<u8>)->Reply<bool>{
+ let app=window.app_handle().clone();
+ work(window,u.inner().clone(),move|s|{
+  use std::io::Write;
+  let pdf=crate::layout_pdf::encode(&jpeg)?;
+  let rev=number(&expected)?;s.with(handle,|store|if store.revision().map_err(err)?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
+  let Some(file)=app.dialog().file().add_filter("A4 map PDF",&["pdf"]).set_file_name("map-a4.pdf").blocking_save_file() else{return Ok(false)};
+  let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+  if path.extension().and_then(|v|v.to_str())!=Some("pdf"){return Err("UNSUPPORTED_FORMAT")}
+  s.with(handle,|store|{
+   if store.revision().map_err(err)?!=rev{return Err("REVISION_CONFLICT")}
+   let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.write_all(&pdf).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.persist_noclobber(&path).map_err(|_|"DESTINATION_UNAVAILABLE")?;Ok(true)
+  })
+ }).await
+}
+#[tauri::command]
+pub async fn unified_processing_registry(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|_|Ok(crate::w3_geometry::registry()))).await
+}
+#[tauri::command]
+pub async fn unified_process(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,request:crate::w3_geometry::Request,publish:bool,request_id:Uuid)->Reply<Value>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+ let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
+ work(window,u.inner().clone(),move|s|{let _slot=slot;s.with(handle,|store|crate::w3_geometry::run(store,number(&expected)?,request,&read.token.flag,publish))}).await
+}
+#[tauri::command]
+pub async fn unified_snap_candidates(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,layers:Vec<Uuid>,bbox:[f64;4],exclude:Option<crate::w3_geometry::FeatureRef>)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let r=number(&expected)?;if layers.is_empty()||layers.len()>8||bbox.iter().any(|x|!x.is_finite())||bbox[0]>=bbox[2]||bbox[1]>=bbox[3]||bbox[0]< -180.||bbox[2]>180.||bbox[1]< -85.05112878||bbox[3]>85.05112878||bbox[2]-bbox[0]>2.||bbox[3]-bbox[1]>2.{return Err("SNAP_BOUNDS_UNSUPPORTED")}
+  let mut seen=std::collections::HashSet::new();let mut rows=Vec::new();let mut bytes=0;
+  for layer in layers{if !seen.insert(layer){return Err("INVALID_LAYER")}
+   let mut cursor=0;
+   loop{let p=store.query(layer,bbox,cursor,64,r).map_err(err)?;
+    for f in p.rows{if exclude.is_some_and(|v|v.layer==layer&&v.feature==f.id){continue}
+     let g=ovg_spatial::parse_xy_wkb(&f.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+     let value=serde_json::json!({"layer":layer,"feature":f.id,"geometry":ovg_spatial::to_geojson(&g.geometry)});
+     bytes+=value.to_string().len();if rows.len()>=128||bytes>1024*1024{return Err("SNAP_DENSITY_LIMIT")}rows.push(value);
+    }
+    match p.next{Some(n) if n>cursor=>cursor=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
+   }
+  }Ok(serde_json::json!({"revision":r.to_string(),"rows":rows}))
+ })).await
+}
+#[tauri::command]
+pub async fn unified_portable_transform(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,source:u32,target:u32,xy:Vec<[f64;2]>)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  if store.revision().map_err(err)?!=number(&expected)?{return Err("REVISION_CONFLICT")}
+  crate::w3_processing::transform(source,target,&xy)
+ })).await
+}
+#[tauri::command]
+pub async fn unified_feature(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,feature:Uuid,expected:String)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let(revision,img)=store.feature(layer,feature,number(&expected)?).map_err(err)?;
+  let g=ovg_spatial::parse_xy_wkb(&img.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+  let v=serde_json::json!({"type":"Feature","id":feature,"geometry":ovg_spatial::to_geojson(&g.geometry),"properties":{"revision":revision.to_string(),"attributes":img.attributes}});
+  if v.to_string().len()>2*1024*1024{return Err("RESOURCE_LIMIT")}Ok(v)
+ })).await
 }
 #[tauri::command]
 pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,z:u8,x:u32,y:u32,request_id:Uuid)->Reply<tauri::ipc::Response>{

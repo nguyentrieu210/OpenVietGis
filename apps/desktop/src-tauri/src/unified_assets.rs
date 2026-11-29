@@ -166,6 +166,44 @@ mod durable_tests{
 }
 
 #[tauri::command]
+pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,chunk:u32,request_id:Uuid,bounds:Option<[f64;6]>,level:Option<i32>)->Reply<tauri::ipc::Response>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+ let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
+ let bytes=work(window,u.inner().clone(),move|s|{
+  let _slot=slot;if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+  let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|{
+   if bounds.is_some()||level.is_some(){
+    let b=bounds.ok_or("BBOX_REQUIRED")?;let l=level.ok_or("LOD_REQUIRED")?;
+    if chunk!=0||e.info.kind!="copc"||e.info.epsg!=Some(4326)||b.iter().any(|v|!v.is_finite())||b[0]< -180.||b[3]>180.||b[1]< -85.||b[4]>85.||b[2]< -12000.||b[5]>100000.||b[3]-b[0]>4.00000002||b[4]-b[1]>4.00000002{return Err("INVALID_COPC_CAMERA_QUERY")}
+    return match &e.asset{Asset::Cloud(a)=>a.query_lod(b,l,&read.token.flag),_=>Err("SCENE_ASSET_UNSUPPORTED")}
+   }
+   match &mut e.asset{
+   Asset::Glb(a) if chunk==0=>Ok(a.bytes()),
+   Asset::Las(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
+   Asset::Cloud(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
+   _=>Err("SCENE_ASSET_UNSUPPORTED")
+  }})?;
+  if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}if b.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}Ok(b)
+ }).await?;Ok(tauri::ipc::Response::new(bytes))
+}
+#[tauri::command]
+pub async fn unified_render_raster(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,z:u8,x:u32,y:u32,band:Option<usize>,stretch:Option<[f64;2]>,request_id:Uuid)->Reply<tauri::ipc::Response>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+ let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
+ let bytes=work(window,u.inner().clone(),move|s|{
+  let _slot=slot;if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+  if z>22||x>=1u32<<z||y>=1u32<<z{return Err("INVALID_TILE")}
+  let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|match &e.asset{
+   Asset::Raster(a,_) if band.is_none()&&stretch.is_none()=>a.tile(z,x,y).map_err(|_|"INVALID_TILE")?.ok_or("TILE_NOT_FOUND"),
+   #[cfg(feature="native-ogr")] Asset::Tiff(a)=>a.map_tile(band.ok_or("BAND_REQUIRED")?,z,x,y,stretch.ok_or("STRETCH_REQUIRED")?,&read.token.flag),
+   _=>Err("INVALID_ASSET")
+  })?;
+  if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+  if b.len()<33||b.len()>4*1024*1024||b[..8]!=[137,80,78,71,13,10,26,10]||&b[12..16]!=b"IHDR"{return Err("INVALID_TILE")}
+  let w=u32::from_be_bytes(b[16..20].try_into().unwrap());let h=u32::from_be_bytes(b[20..24].try_into().unwrap());if !matches!(w,256|512)||h!=w{return Err("INVALID_TILE")}Ok(b)
+ }).await?;Ok(tauri::ipc::Response::new(bytes))
+}
+#[tauri::command]
 pub async fn unified_tiff_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,band:usize,z:u8,x:u32,y:u32,stretch:[f64;2],request_id:Uuid)->Reply<tauri::ipc::Response>{
  #[cfg(feature="native-ogr")]{
   trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
