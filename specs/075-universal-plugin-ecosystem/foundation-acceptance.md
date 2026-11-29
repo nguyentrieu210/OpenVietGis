@@ -11,7 +11,7 @@ Parent dac99e49dc38ca09170eaae585d938918fc3d8d5; candidate is the commit contain
 | F006 | Web host, native adapter candidates and shared wire vectors | Dart/Flutter and Desktop managed transport qualification, real-device and accessibility acceptance |
 | F007 | Rust/TS/Python signing tools, reference fixtures, Dart candidate | Full generated SDK parity and timed sample publish/install on two hosts |
 | F008 | Developer submission/review/export and rotation | Release publication integration, channels, private catalog, full browser workflow |
-| F009 | Sandbox ledger, signed offer acceptance, reconciliation, certificates, central floors | BLOCKED: native Paddle adapter and sandbox provider evidence are missing. Provider webhook/outbox, renewal and settlement lifecycle, offline device lease issuance remain open. |
+| F009 | Sandbox ledger, signed offer acceptance, reconciliation, certificates, central floors | BLOCKED: payment provider adapter and real sandbox evidence are missing. Provider webhook/outbox, renewal and settlement lifecycle, offline device lease issuance remain open. |
 | F010 | Append-only RLS storage, scoped receipt export and graph receipts | Full migration chain on integrated DB, backup/restore, data-preserving uninstall/export |
 | F011 | Four signed reference documents; House Numbering 45 unit tests and QGIS stdlib regression | Two installed reference workflows through auth, database, actual host; native QGIS bilateral sync |
 | F012 | Component tests and reproducible resolver load | Exact merged candidate, reference HTTP load, full regression, independent security/supply-chain review and rollback |
