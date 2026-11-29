@@ -16,7 +16,7 @@ export function entryRoute(pathname: string, search: string): EntryRoute {
 // Native packaged origins match the Rust Host allowlist. Never let a packaged
 // window fall through to the public website, even if Vite was built without
 // the desktop flag or the IPC bridge fails to initialize.
-export function desktopEntry(location: Pick<Location,"protocol"|"hostname"|"port"|"username"|"password">,desktopBuild=false):boolean {
+export function desktopEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"username"|"password">,desktopBuild=false):boolean {
   if(desktopBuild)return true;
   if(location.port||location.username||location.password)return false;
   return (location.protocol==="tauri:"&&location.hostname==="localhost")||
