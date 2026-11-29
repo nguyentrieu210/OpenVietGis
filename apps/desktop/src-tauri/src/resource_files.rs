@@ -23,7 +23,31 @@ pub struct Cad { features:Vec<Value> }
 impl Cad{
  // WGS84 XY must be explicitly asserted by the caller. No implicit CAD CRS.
  pub fn open(path:&Path)->Result<Self>{Self::open_profile(path,false)}
- pub fn open_linked(path:&Path)->Result<Self>{Self::open_profile(path,true)}
+ pub fn open_linked(path:&Path)->Result<Self>{
+  match Self::open_profile(path,true){
+   Ok(v)=>Ok(v),Err("UNSUPPORTED_DXF_ENTITY")=>Self::open_extended(path),Err(e)=>Err(e)
+  }
+ }
+ fn open_extended(path:&Path)->Result<Self>{
+  let strokes=crate::cad_preview::open_linked(path)?;
+  let mut out=Vec::new();
+  for s in strokes{
+   if s.paths.is_empty()||s.paths.iter().any(|p|p.is_empty()||p.iter().any(|v|!xy(v[0],v[1]))){return Err("INVALID_CRS_COORDINATE")}
+   let geometry=match s.kind.as_str(){
+    "POINT"=>json!({"type":"Point","coordinates":s.paths[0][0]}),
+    "LINE"|"LWPOLYLINE"|"ARC"|"CIRCLE"=>json!({"type":"LineString","coordinates":s.paths[0]}),
+    "HATCH" if s.paths.len()==1=>json!({"type":"Polygon","coordinates":s.paths}),
+    "HATCH"=>return Err("HATCH_RING_TOPOLOGY_UNSUPPORTED"),
+    "INSERT"=>{
+     let geoms:Vec<_>=s.paths.iter().map(|p|if p.len()==1{json!({"type":"Point","coordinates":p[0]})}else{json!({"type":"LineString","coordinates":p})}).collect();
+     json!({"type":"GeometryCollection","geometries":geoms})
+    },
+    _=>return Err("UNSUPPORTED_DXF_ENTITY")
+   };
+   out.push(json!({"type":"Feature","geometry":geometry,"properties":{"handle":s.handle,"layer":s.layer,"entity":s.kind}}));
+  }
+  Ok(Self{features:out})
+ }
  fn open_profile(path:&Path,allow_empty:bool)->Result<Self>{
    let b=small(path)?;let s=std::str::from_utf8(&b).map_err(|_|"UNSUPPORTED_DXF")?;
    let lines:Vec<_>=s.lines().collect();if lines.len()%2!=0||lines.len()>200_000{return Err("INVALID_DXF")}

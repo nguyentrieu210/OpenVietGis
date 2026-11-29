@@ -36,7 +36,7 @@ fn arc(f:&[Pair<'_>],circle:bool)->R<Vec<XY>>{
  let sweep=if circle{TAU}else{(get(f,51)?.to_radians()-start).rem_euclid(TAU)};
  if sweep<=1e-12{return Err("INVALID_ARC")}
  let n=((sweep/TAU*128.).ceil()as usize).max(2);
- let v=(0..=n).map(|i|{let a=start+sweep*i as f64/n as f64;[p[0]+r*a.cos(),p[1]+r*a.sin()]}).collect();Ok(v)
+ let mut v:Vec<XY>=(0..=n).map(|i|{let a=start+sweep*i as f64/n as f64;[p[0]+r*a.cos(),p[1]+r*a.sin()]}).collect();if circle{v[n]=v[0]}Ok(v)
 }
 fn hatch(f:&[Pair<'_>])->R<Vec<Vec<XY>>>{
  // Only solid, non-associative, closed, straight polyline boundaries.
@@ -93,16 +93,18 @@ fn render(kind:&str,f:&[Pair<'_>],blocks:&HashMap<String,Block<'_>>,stack:&mut H
   if path.iter().flatten().any(|v|!v.is_finite()||v.abs()>1e12){return Err("INVALID_COORDINATE")}
  }Ok(paths)
 }
-pub fn open(path:&Path)->R<Vec<Stroke>>{
+pub fn open(path:&Path)->R<Vec<Stroke>>{open_profile(path,false)}
+pub fn open_linked(path:&Path)->R<Vec<Stroke>>{open_profile(path,true)}
+fn open_profile(path:&Path,linked:bool)->R<Vec<Stroke>>{
  let mut bytes=Vec::new();std::fs::File::open(path).map_err(|_|"FILE_UNAVAILABLE")?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|_|"FILE_UNAVAILABLE")?;
  if bytes.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}
  let s=std::str::from_utf8(&bytes).map_err(|_|"UNSUPPORTED_DXF")?;
  let lines:Vec<_>=s.lines().collect();if lines.len()%2!=0||lines.len()>200000{return Err("INVALID_DXF")}
  let pairs:Vec<Pair<'_>>=lines.chunks_exact(2).map(|p|Ok((p[0].trim().parse().map_err(|_|"INVALID_DXF")?,p[1].trim()))).collect::<R<_>>()?;
- let mut section="";let mut block:Option<(String,Block<'_>)>=None;let mut blocks=HashMap::new();let mut entities=Vec::new();let mut i=0;
+ let mut section="";let mut found_entities=false;let mut block:Option<(String,Block<'_>)>=None;let mut blocks=HashMap::new();let mut entities=Vec::new();let mut i=0;
  while i<pairs.len(){
   let(code,k)=pairs[i];if code!=0{i+=1;continue}
-  if k=="SECTION"{if !section.is_empty()||pairs.get(i+1).map(|p|p.0)!=Some(2){return Err("INVALID_SECTION")}section=pairs[i+1].1;i+=2;continue}
+  if k=="SECTION"{if !section.is_empty()||pairs.get(i+1).map(|p|p.0)!=Some(2){return Err("INVALID_SECTION")}section=pairs[i+1].1;if section=="ENTITIES"{if linked&&found_entities{return Err("INVALID_SECTION")}found_entities=true}i+=2;continue}
   if k=="ENDSEC"{if block.is_some(){return Err("INVALID_BLOCK")}section="";i+=1;continue}
   let start=i+1;i=start;while i<pairs.len()&&pairs[i].0!=0{i+=1}
   let f=&pairs[start..i];
@@ -112,26 +114,28 @@ pub fn open(path:&Path)->R<Vec<Stroke>>{
     "ENDBLK"=>{let(n,b)=block.take().ok_or("INVALID_BLOCK")?;if blocks.insert(n,b).is_some(){return Err("DUPLICATE_BLOCK")}},
     _=>{let b=&mut block.as_mut().ok_or("INVALID_BLOCK")?.1;if b.entities.len()>=512{return Err("BLOCK_LIMIT")}b.entities.push((k,f.to_vec()));}
    },
-   "ENTITIES"=>{if entities.len()>=512{return Err("CANVAS_ENTITY_LIMIT")}entities.push((k,f.to_vec()));},
+   "ENTITIES"=>{if linked&&f.iter().any(|(c,v)|(*c==67&&*v!="0")||(*c==410&&!v.eq_ignore_ascii_case("Model"))){return Err("PAPER_SPACE_UNSUPPORTED")}if entities.len()>=512{return Err("CANVAS_ENTITY_LIMIT")}entities.push((k,f.to_vec()));},
    _=>{}
   }
  }
- if block.is_some()||!section.is_empty()||entities.is_empty(){return Err("INVALID_DXF")}
+ if block.is_some()||!section.is_empty()||entities.is_empty()||(linked&&(!found_entities||pairs.last()!=Some(&(0,"EOF")))){return Err("INVALID_DXF")}
  let mut budget=MAX_POINTS;let mut seen=HashSet::new();let mut out=Vec::new();
  for(k,f)in entities{
   let handle=field(&f,5)?.to_ascii_uppercase();let layer=field(&f,8)?;
-  if handle.is_empty()||handle.len()>16||!handle.bytes().all(|v|v.is_ascii_hexdigit())||!seen.insert(handle.clone())||layer.len()>256||layer.is_empty(){return Err("INVALID_DXF_IDENTITY")}
+  if (linked&&handle.starts_with('0'))||handle.is_empty()||handle.len()>16||!handle.bytes().all(|v|v.is_ascii_hexdigit())||!seen.insert(handle.clone())||layer.len()>256||layer.is_empty()||layer.chars().any(char::is_control){return Err("INVALID_DXF_IDENTITY")}
   let paths=render(k,&f,&blocks,&mut HashSet::new(),&mut budget)?;
   out.push(Stroke{handle,layer:layer.into(),kind:k.into(),paths,fill:k=="HATCH"});
  }Ok(out)
 }
 /// Authoritative edits operate on native DXF group records, never on sampled
 /// curves. Only the selected supported top-level entity is changed.
-#[derive(Clone,Copy,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize)]
 #[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
 pub enum CadEdit{
  Translate{dx:f64,dy:f64},
+ LineEndpoints{start:XY,end:XY},
  Vertex{path:usize,vertex:usize,x:f64,y:f64},
+ Vertices{path:usize,points:Vec<XY>},
  Radius{radius:f64},
  ArcAngles{start:f64,end:f64},
  BlockTransform{scale_x:f64,scale_y:f64,rotation:f64},
@@ -167,7 +171,7 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
    match matches.as_slice(){[j]=>values.push((*j,finite(value)?)),[] if allow_insert=>add.push((code,finite(value)?)),_=>return Err("INVALID_DXF")}
    Ok(())
   };
-  match *operation{
+  match operation.clone(){
    CadEdit::Translate{dx,dy}=>{
     if finite(dx).is_err()||finite(dy).is_err()||(dx==0.&&dy==0.){return Err("INVALID_TRANSLATION")}
     let mut boundary=false;let mut seeds=false;
@@ -183,6 +187,10 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
      };
      values.push((j,finite(num(field(j))?+delta)?));
     }
+   },
+   CadEdit::LineEndpoints{start:a,end:b} if kind=="LINE"=>{
+    if a==b{return Err("DEGENERATE_LINE")}
+    single(10,a[0],false)?;single(20,a[1],false)?;single(11,b[0],false)?;single(21,b[1],false)?;
    },
    CadEdit::Radius{radius} if matches!(kind,"ARC"|"CIRCLE")=>{
     if radius<=0.{return Err("INVALID_RADIUS")}single(40,radius,false)?;
@@ -214,6 +222,25 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
     values.push((*xs.get(vertex).ok_or("INVALID_VERTEX")?,finite(x)?));
     values.push((*ys.get(vertex).ok_or("INVALID_VERTEX")?,finite(y)?));
    },
+   CadEdit::Vertices{path,points} if matches!(kind,"LWPOLYLINE"|"HATCH")=>{
+    let(a,b)=if kind=="LWPOLYLINE"{
+     if path!=0{return Err("INVALID_PATH")} (start,stop)
+    }else{
+     // Boundary edits for the explicitly supported non-associative solid
+     // hatch profile. Refuse seed-bearing hatches rather than invalidate seeds.
+     if (start..stop).any(|j|codes[j]==98&&num(field(j)).ok()!=Some(0.)){return Err("HATCH_SEED_EDIT_UNSUPPORTED")}
+     let begins:Vec<_>=(start..stop).filter(|j|codes[*j]==92).collect();
+     let a=*begins.get(path).ok_or("INVALID_PATH")?;
+     let stop=begins.get(path+1).copied().unwrap_or(stop);
+     let b=(a..stop).find(|j|codes[*j]==97).ok_or("INVALID_HATCH")?;
+     (a,b)
+    };
+    let xs:Vec<_>=(a..b).filter(|j|codes[*j]==10).collect();
+    let ys:Vec<_>=(a..b).filter(|j|codes[*j]==20).collect();
+    if xs.len()!=ys.len(){return Err("INVALID_POLYLINE")}
+    if points.len()!=xs.len()||points.len()>4096{return Err("INVALID_VERTEX_COUNT")}
+    for((x,y),v)in xs.iter().zip(&ys).zip(points){values.push((*x,finite(v[0])?));values.push((*y,finite(v[1])?));}
+   },
    _=>return Err("CAD_EDIT_TYPE_UNSUPPORTED")
   }
   for(j,v)in values{
@@ -238,7 +265,7 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
  for(a,b)in before.iter().zip(&after){
   if a.handle!=handle{if a!=b{return Err("CAD_FIDELITY_FAILED")}continue}
   if a.handle!=b.handle||a.layer!=b.layer||a.kind!=b.kind||a.fill!=b.fill||a.paths.len()!=b.paths.len(){return Err("CAD_FIDELITY_FAILED")}
-  if let CadEdit::Translate{dx,dy}=*operation{
+  if let CadEdit::Translate{dx,dy}=operation.clone(){
    for(p,q)in a.paths.iter().zip(&b.paths){
     if p.len()!=q.len(){return Err("CAD_FIDELITY_FAILED")}
     for(x,y)in p.iter().zip(q){for k in 0..2{let expected=x[k]+if k==0{dx}else{dy};if (expected-y[k]).abs()>1e-7+expected.abs()*1e-12{return Err("CAD_FIDELITY_FAILED")}}}

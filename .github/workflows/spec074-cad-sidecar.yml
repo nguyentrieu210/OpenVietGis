@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: '2'
+      RUSTUP_TOOLCHAIN: stable
       CAD_PIN: 3e738a2447d0cccf196f3b0f81823cd6a3e1d62d
       CI: 'true'
     steps:

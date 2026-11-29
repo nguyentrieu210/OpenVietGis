@@ -3,7 +3,8 @@ import RemoteCopcPanel from "./RemoteCopcPanel";
 import RemoteTiffPanel from "./RemoteTiffPanel";
 import {useEffect,useRef,useState} from "react";
 import {unified,nativeProviders,unifiedAssets,nativeCad,type UnifiedAsset,type UnifiedAssetKind,type AssetRead,type PersistentAsset,type NativeProviderStatus,type Opened,type Project,type UnifiedCatalog,type UnifiedPlan,type UnifiedCursor,type UnifiedBatch,type AttributeField} from "./transport";
-import maplibregl,{type GeoJSONSource} from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
+import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 export default function UnifiedWorkbench(){
  const [projects,setProjects]=useState<Project[]>([]),[opened,setOpened]=useState<Opened>(),[catalog,setCatalog]=useState<UnifiedCatalog>();

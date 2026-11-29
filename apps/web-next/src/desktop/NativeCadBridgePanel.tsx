@@ -8,7 +8,8 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
  const [versions,setVersions]=useState<CadVersion[]>([]);
  const [link,setLink]=useState<CadLink|null>(null),[linkReady,setLinkReady]=useState(false),[autoBusy,setAutoBusy]=useState(false),[autoError,setAutoError]=useState(""),[autoTick,setAutoTick]=useState(0);
  const [editorChecked,setEditorChecked]=useState(false);
- const autoLock=useRef(false),paused=useRef<string|null>(null),linkEpoch=useRef(0);
+ const [history,setHistory]=useState<string[]>([]),[restoreTarget,setRestoreTarget]=useState("");
+ const autoLock=useRef(false),paused=useRef<Map<string,string>>(new Map()),linkEpoch=useRef(0);
  useEffect(()=>{let active=true;void nativeCad.versions(handle).then(v=>{if(active)setVersions(v)}).catch(e=>{if(active)setMessage(String(e))});return()=>{active=false}},[handle,revision]);
  const request=useRef<string|null>(null),alive=useRef(true),generation=useRef(0),lock=useRef(false);
  useEffect(()=>{alive.current=true;const g=++generation.current;
@@ -22,25 +23,32 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
   const poll=async()=>{try{const s=await nativeCad.editPoll(handle,editor.session);if(!active)return;setEditor(s);if(s.state==="editing")timer=setTimeout(()=>void poll(),1500)}catch(e){if(active)setMessage(String(e))}};
   timer=setTimeout(()=>void poll(),1500);return()=>{active=false;clearTimeout(timer)}
  },[handle,editor?.session,editor?.state]);
- useEffect(()=>{paused.current=null;setAutoError("");setLink(null);setLinkReady(false)},[handle,layer]);
+ useEffect(()=>{paused.current.clear();setAutoError("")},[handle]);
+ useEffect(()=>{setLink(null);setLinkReady(false)},[handle,layer]);
  useEffect(()=>{
   const epoch=++linkEpoch.current;
   if(!layer){setLink(null);setLinkReady(false);return}
   if(busy||editor||!editorChecked||autoLock.current)return;
   setLinkReady(false);
-  const key=handle+":"+layer;
   const check=async()=>{
    try{
     const l=await nativeCad.linkStatus(handle,layer,revision);
     if(epoch!==linkEpoch.current)return;
     setLink(l);setLinkReady(true);
-    if(!l?.automatic||paused.current===key||lock.current||autoLock.current)return;
+    const h=l?await nativeCad.linkHistory(handle,layer,revision):[];if(epoch!==linkEpoch.current)return;setHistory(h);setRestoreTarget(t=>h.includes(t)&&t!==l?.asset?t:h.at(-2)??"");
+    if(lock.current||autoLock.current)return;
     autoLock.current=true;setAutoBusy(true);let changed=false;
     try{
-     const r=await nativeCad.linkReconcile(handle,layer,revision,true);
-     changed=r.direction!=="unchanged";
-     if(changed&&alive.current){if(epoch===linkEpoch.current)setMessage("Đã tự đồng bộ "+r.direction);await onChanged()}
-    }catch(e){if(epoch===linkEpoch.current){paused.current=key;setAutoError(String(e))}}
+     const r=await nativeCad.reconcileAll(handle,revision,[...paused.current.keys()]);
+     changed=r.revision!==revision;
+     if(alive.current){
+      for(const v of r.results){if(v.error)paused.current.set(v.layer,v.name+": "+v.error)}
+      setAutoError([...paused.current.values()].join(" · "));
+      const n=r.results.filter(v=>v.direction&&v.direction!=="unchanged").length;
+      if(n>0)setMessage("Đã tự đồng bộ "+n+" lớp");
+      if(changed)await onChanged();
+     }
+    }catch(e){if(epoch===linkEpoch.current)setAutoError(String(e))}
     finally{autoLock.current=false;if(alive.current){setAutoBusy(false);if(changed||epoch!==linkEpoch.current)setAutoTick(n=>n+1)}}
    }catch(e){if(epoch===linkEpoch.current){setLinkReady(false);setAutoError(String(e))}}
   };
@@ -62,21 +70,26 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
   const r=await nativeCad.adopt(handle,editor.session,revision,editor.sha256);
   if(alive.current){setEditor(undefined);setMessage("Đã lưu phiên bản CAD "+r.id);await onChanged();}
  });
- const projectDxf=(id:string)=>run(async()=>{if(!window.confirm("Xác nhận DXF đã dùng WGS84 XY, chỉ POINT/LINE. Tạo lớp GIS độc lập, không sửa ngược bản CAD?"))return;const r=await nativeCad.projectDxf(handle,id,revision,"CAD "+id.slice(0,8));if(alive.current){setMessage("Đã tạo lớp GIS "+r.count+" đối tượng");await onChanged()}});
+ const projectDxf=(id:string)=>run(async()=>{if(!window.confirm("Xác nhận DXF đã dùng WGS84 XY, POINT/LINE và entity mở rộng hỗ trợ. Tạo lớp GIS độc lập, không sửa ngược bản CAD?"))return;const r=await nativeCad.projectDxf(handle,id,revision,"CAD "+id.slice(0,8));if(alive.current){setMessage("Đã tạo lớp GIS "+r.count+" đối tượng");await onChanged()}});
  const sync=(asset:string,child:string|null)=>run(async()=>{if(!layer||!window.confirm("Đồng bộ lớp GIS đang chọn với DXF WGS84 POINT/LINE (tối đa 64 thay đổi. Dùng liên kết CAD–GIS để thêm/xóa hai chiều; đồng bộ cũ chỉ hỗ trợ GIS → CAD cập nhật Handle). Xung đột sẽ bị từ chối. Tiếp tục?"))return;
   const r=await nativeCad.syncLayer(handle,layer,asset,child,revision);if(alive.current){setMessage(r.asset?"Tạo phiên bản CAD "+r.asset:"Đã cập nhật "+r.features+" đối tượng");await onChanged()}
  });
  const registerLink=(asset:string)=>run(async()=>{
-  if(!layer||!window.confirm("Liên kết lớp GIS đang chọn với bản DXF WGS84 POINT/LINE đã hội tụ? Chỉ đồng bộ tự động khi bật riêng; phiên bản nguồn vẫn được lưu."))return;
+  if(!layer||!window.confirm("Liên kết lớp GIS đang chọn với bản DXF WGS84 đã hội tụ (curve chỉ ghi ngược phép dịch chuyển tương thích)? Chỉ đồng bộ tự động khi bật riêng; phiên bản nguồn vẫn được lưu."))return;
   await nativeCad.linkRegister(handle,layer,asset,revision,false);await onChanged();
  });
  const autoToggle=()=>run(async()=>{
-  if(!link)return;if(!link.automatic&&!window.confirm("Bật đồng bộ tự động khi lớp này đang mở? Thêm/xóa entity sẽ tạo phiên bản CAD mới, xung đột sẽ dừng."))return;
-  await nativeCad.linkAutomatic(handle,layer,revision,!link.automatic);paused.current=null;setAutoError("");await onChanged();
+  if(!link)return;if(!link.automatic&&!window.confirm("Bật đồng bộ tự động cho lớp này trong dự án đang mở? Thêm/xóa entity sẽ tạo phiên bản CAD mới, xung đột sẽ dừng."))return;
+  await nativeCad.linkAutomatic(handle,layer,revision,!link.automatic);paused.current.delete(layer);setAutoError([...paused.current.values()].join(" · "));await onChanged();
  });
  const reconcile=()=>run(async()=>{
   if(!link)return;const r=await nativeCad.linkReconcile(handle,layer,revision,false);
-  paused.current=null;setAutoError("");setMessage(r.direction==="unchanged"?"Không có thay đổi": "Đã đồng bộ "+r.direction);await onChanged();
+  paused.current.delete(layer);setAutoError([...paused.current.values()].join(" · "));setMessage(r.direction==="unchanged"?"Không có thay đổi": "Đã đồng bộ "+r.direction);await onChanged();
+ });
+ const restore=()=>run(async()=>{
+  if(!link||!restoreTarget||!window.confirm("Khôi phục phiên bản lịch sử thành một bản CAD mới và cập nhật lớp GIS? Có thể thêm hoặc xóa lại entity; lịch sử và bản gốc vẫn được giữ."))return;
+  const r=await nativeCad.linkRestore(handle,layer,restoreTarget,revision);
+  paused.current.delete(layer);setAutoError([...paused.current.values()].join(" · "));setMessage("Đã khôi phục phiên bản "+r.asset);await onChanged();
  });
  const save=()=>run(async()=>{if(!editor||editor.state==="editing"||!editor.changed)return;
   if(!window.confirm(editor.state==="recoverable"?"Editor kết thúc bất thường. Xuất bản sao phục hồi chưa được nghiệm thu?":"Xuất bản vẽ đã chỉnh sửa thành file mới?"))return;
@@ -86,8 +99,8 @@ export default function NativeCadBridgePanel({handle,revision,assets,layer,onCha
  return <details><summary>OpenVietCAD native editor</summary>
  <p>{status?.available?"Có sidecar CAD":"Chưa đóng gói sidecar CAD"} · {status?.source_revision.slice(0,12)}</p>
  <p>Editor riêng chỉnh sửa DWG/DXF; GIS quản lý bản sao và xuất kết quả. Không ghi đè file nguồn. Chưa nhúng toàn bộ engine CAD vào bản đồ.</p>
- {link&&<div><p>Liên kết CAD: {link.asset.slice(0,8)} · {link.bindings.length} Handle (bao gồm đã xóa) · {link.automatic?"Tự động khi lớp đang mở":"Thủ công"}</p><button disabled={busy||autoBusy||!linkReady||!!editor} onClick={()=>void autoToggle()}>{link.automatic?"Tắt tự động":"Bật tự động"}</button><button disabled={busy||autoBusy||!linkReady||!!editor} onClick={()=>void reconcile()}>Đồng bộ liên kết ngay</button></div>}
- {autoError&&<p role="alert">Đồng bộ tự động tạm dừng: {autoError}. Kiểm tra xung đột và đồng bộ lại.</p>}
+ {link&&<div><p>Liên kết CAD: {link.asset.slice(0,8)} · {link.bindings.length} Handle (bao gồm đã xóa) · {link.automatic?"Tự động trong dự án đang mở":"Thủ công"}</p><button disabled={busy||autoBusy||!linkReady||!!editor} onClick={()=>void autoToggle()}>{link.automatic?"Tắt tự động":"Bật tự động"}</button><button disabled={busy||autoBusy||!linkReady||!!editor} onClick={()=>void reconcile()}>Đồng bộ liên kết ngay</button>{history.length>1&&<><label>Phiên bản lịch sử <select value={restoreTarget} onChange={e=>setRestoreTarget(e.target.value)}>{history.filter(h=>h!==link.asset).map((h,i)=><option key={h} value={h}>{i+1} · {h.slice(0,8)}</option>)}</select></label><button disabled={busy||autoBusy||!linkReady||!!editor||!restoreTarget} onClick={()=>void restore()}>Khôi phục / hoàn tác phiên bản</button></>}</div>}
+ {autoError&&<div role="alert">Lớp tạm dừng: {autoError}. <button disabled={busy||autoBusy||!!editor} onClick={()=>{paused.current.clear();setAutoError("");setAutoTick(n=>n+1)}}>Kiểm tra lại tất cả liên kết</button></div>}
  <button disabled={!status?.available||busy||!!editor} onClick={()=>void open()}>Mở editor DWG / DXF</button>
  {assets.filter(a=>a.kind==="cad-native-dwg"||a.kind==="cad-native-dxf").map(a=><div key={a.id}><span>{a.kind.endsWith("dwg")?"DWG":"DXF"} · {a.id.slice(0,8)} · cha: {versions.find(v=>v.asset===a.id)?.parent.slice(0,8)??"gốc"}</span> <button disabled={!status?.available||busy||!!editor} onClick={()=>void openStored(a.id)}>Chỉnh sửa phiên bản</button>{status?.available&&!editor&&<CadEnginePanel handle={handle} asset={a.id} revision={revision} onChanged={onChanged} disabled={busy||autoBusy}/>} {a.kind==="cad-native-dxf"&&<button disabled={busy} onClick={()=>void projectDxf(a.id)}>Tạo lớp GIS WGS84</button>}{a.kind==="cad-native-dxf"&&!editor&&<><CadCanvasPanel handle={handle} asset={a} revision={revision} onChanged={onChanged}/><CadPreviewPanel handle={handle} asset={a.id} revision={revision} onChanged={onChanged}/>{!link&&linkReady&&layer&&<button disabled={busy||autoBusy} onClick={()=>void registerLink(a.id)}>Liên kết lớp CAD–GIS</button>}<button disabled={busy||autoBusy||!layer||!!link} onClick={()=>void sync(a.id,null)}>Lớp GIS → bản CAD mới</button>{versions.filter(v=>v.parent===a.id).map(v=><button key={v.asset} disabled={busy||autoBusy||!layer||!!link} onClick={()=>void sync(a.id,v.asset)}>CAD {v.asset.slice(0,8)} → lớp GIS</button>)}</>}</div>)}
  <button disabled={!status?.available||busy} onClick={()=>void convert()}>Chuyển đổi DWG / DXF</button>

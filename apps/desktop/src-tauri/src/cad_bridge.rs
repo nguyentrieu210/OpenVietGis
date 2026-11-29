@@ -324,7 +324,8 @@ fn project_dxf(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation
  let path=dir.path().join("source.dxf");
  let cancel=AtomicBool::new(false);
  store.materialize_asset(asset,&path,&cancel).map_err(|_|"CAD_ASSET_READ_FAILED")?;
- let cad=crate::resource_files::Cad::open(&path)?;
+ let cad=crate::resource_files::Cad::open_linked(&path)?;
+ if cad.features().is_empty(){return Err("INVALID_DXF")}
  let root=cad_root(store,asset)?;
  let rows=cad.features().iter().map(|v|{
   let handle=v["properties"]["handle"].as_str().ok_or(Error::Invalid)?;

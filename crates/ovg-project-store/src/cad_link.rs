@@ -49,6 +49,33 @@ impl Store{
   tx.execute("INSERT INTO cad_link VALUES(?1,?2,?3,?4)",params![layer.to_string(),asset.to_string(),root.to_string(),automatic])?;
   insert_bindings(&tx,layer,bindings)?;commit_batch(tx)?;Ok(n)
  }
+ /// Only versions that were actually linked, not arbitrary sibling assets.
+ pub fn cad_link_history(&self,layer:Uuid,expected:u64)->Result<Vec<Uuid>>{
+  let db=self.db.lock().map_err(lock_err)?;if rev(&db)?!=expected{return Err(Error::Conflict)}
+  let link=read(&db,layer)?.ok_or(Error::Invalid)?;
+  let mut q=db.prepare("SELECT previous,asset FROM cad_link_publication WHERE layer=?1 ORDER BY revision LIMIT 33")?;
+  let mut rows=q.query([layer.to_string()])?;let mut out=Vec::new();
+  while let Some(r)=rows.next()?{
+   let previous=uuid(&r.get::<_,String>(0)?)?;let asset=uuid(&r.get::<_,String>(1)?)?;
+   if out.is_empty(){out.push(previous)}
+   if out.last()!=Some(&previous)||out.len()>=32{return Err(Error::Invalid)}
+   out.push(asset);
+  }
+  if out.is_empty(){out.push(link.asset)}
+  if out.last()!=Some(&link.asset){return Err(Error::Invalid)}Ok(out)
+ }
+ /// Recover the last live image from the bounded journal for an existing tombstone.
+ /// Never guess attributes when the required history is unavailable.
+ pub fn cad_deleted_image(&self,layer:Uuid,feature:Uuid,expected:u64)->Result<Image>{
+  let db=self.db.lock().map_err(lock_err)?;if rev(&db)?!=expected{return Err(Error::Conflict)}
+  let (r,img)=current(&db,layer,feature)?;if r==0||img.is_some(){return Err(Error::Conflict)}
+  let data:Option<String>=db.query_row(
+   "SELECT e.value FROM (SELECT revision,before_json FROM journal ORDER BY revision DESC LIMIT 4096) j, json_each(j.before_json,'$[0]') e WHERE json_extract(e.value,'$.layer')=?1 AND json_extract(e.value,'$.feature')=?2 ORDER BY j.revision DESC LIMIT 1",
+   params![layer.to_string(),feature.to_string()],|r|r.get(0)).optional()?;
+  let edit:Edit=decode(&data.ok_or(Error::Unsupported)?)?;
+  if edit.expected.checked_add(1)!=Some(r){return Err(Error::Conflict)}
+  edit.image.ok_or(Error::Unsupported)
+ }
  pub fn cad_link_automatic(&self,layer:Uuid,expected:u64,automatic:bool)->Result<u64>{
   let mut db=self.db.lock().map_err(lock_err)?;let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
   if read(&tx,layer)?.is_none(){return Err(Error::Invalid)}let n=next(&tx,expected)?;

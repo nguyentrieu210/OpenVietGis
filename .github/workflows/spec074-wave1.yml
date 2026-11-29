@@ -19,6 +19,8 @@ jobs:
       matrix:
         os: [windows-latest, macos-14, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -73,6 +75,8 @@ jobs:
   native-providers:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -89,6 +93,8 @@ jobs:
   desktop-optional-profiles:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
