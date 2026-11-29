@@ -12,6 +12,8 @@ final class MobileSignIn {
  final http.Client Function() clientFactory;
  NativeIdentityClient? _identity;
  MobileCredentials? _credentials;
+ ManagedClient? _catalog;
+ bool get catalogReady=>signedIn&&_catalog!=null;
  String? _device;
  Uri? _origin;
  String? _organization,_project;
@@ -68,6 +70,10 @@ final class MobileSignIn {
    if(token!=credentials.refresh)throw StateError('VAULT_MISMATCH');
    if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
    _credentials=credentials;
+   final client=clientFactory();
+   try{
+    _catalog=ManagedClient(credentials.scope,ScopedMobileTransport(scope:credentials.scope,credentials:credentials,rotate:(_)async=>throw StateError('REAUTHENTICATE'),client:client,dedicatedReadOnly:true));
+   }catch(_){client.close();rethrow;}
    return true;
   }catch(_){
    if(credentials!=null){
@@ -75,14 +81,30 @@ final class MobileSignIn {
     try{await identity?.revoke(credentials);}catch(_){}
    }
    identity?.close();
+   if(epoch==_epoch){_catalog?.close();_catalog=null;}
    if(epoch==_epoch){_identity=null;_credentials=null;_pending=false;}
    rethrow;
   }finally{if(epoch==_epoch)_busy=false;}
  }
+ Future<T> _read<T>(Future<T> Function(ManagedClient) action)async{
+  final client=_catalog,epoch=_epoch;
+  if(!catalogReady||client==null)throw StateError('PROJECT_READ_UNAVAILABLE');
+  try{
+   final value=await action(client).timeout(const Duration(seconds:30));
+   if(epoch!=_epoch||!catalogReady||!identical(client,_catalog))throw StateError('SCOPE_CLOSED');
+   return value;
+  }catch(_){
+   if(epoch==_epoch&&identical(client,_catalog)){client.close();_catalog=null;}
+   rethrow;
+  }
+ }
+ Future<Map<String,dynamic>> readLayers({String? afterId})=>_read((c)=>c.mobileProjectLayers(afterId:afterId,limit:50));
+ Future<Map<String,dynamic>> readPlugins()=>_read((c)=>c.mobileProjectPlugins());
  /// Close local state first. Revocation is best effort and never retried
  /// with an uncertain token; return false if server revocation is unknown.
  Future<bool> cancel()async{
   ++_epoch;_pending=false;_busy=false;
+  _catalog?.close();_catalog=null;
   final identity=_identity,credentials=_credentials,device=_device;
   _identity=null;_credentials=null;_device=null;_origin=null;_organization=null;_project=null;
   await links.cancel();
