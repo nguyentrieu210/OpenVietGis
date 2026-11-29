@@ -39,6 +39,12 @@ pub fn read_live_survey_gga(line:String,received_ms:String)->Result<String,Strin
     let fix=ovg_mobile_engine::survey::parse_live_gga(&line,utc).map_err(|e|e.to_string())?;
     serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
 }
+pub fn survey_vn2000_catalog()->String{
+    ovg_mobile_engine::crs::native_vn2000_catalog().to_string()
+}
+pub fn project_survey_vn2000(source_epsg:u32,target_epsg:u32,x:f64,y:f64)->Result<Vec<f64>,String>{
+    ovg_mobile_engine::crs::vn2000_native(source_epsg,target_epsg,x,y).map(|p|p.to_vec()).map_err(|e|e.to_string())
+}
 pub fn survey_crs_profile(epsg:u32)->Result<String,String>{
     ovg_mobile_engine::crs::profile(epsg).map(|v|v.to_string()).map_err(|e|e.to_string())
 }
