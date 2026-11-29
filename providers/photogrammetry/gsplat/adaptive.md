@@ -1,0 +1,2 @@
+# Adaptive training candidate
+World-space means-gradient heuristic accumulated on visible packed gaussian_ids, periodic low-opacity pruning and bounded anisotropic split, two children with reduced radius and opacity, preserve Adam moment rows for unchanged points and reset split rows. Cap 500k and configured max_gaussians, growth <=5% per refinement (at least one candidate for small sets). Not gsplat DefaultStrategy, no measured quality or VRAM bound; transient allocations during resizing may exceed steady-state. Requires actual gsplat 1.5.3 CUDA qualification.

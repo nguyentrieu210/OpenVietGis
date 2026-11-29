@@ -1,4 +1,4 @@
-"""Experimental gsplat 1.5.3 provider. Fixed-count initial training lane.
+"""Experimental gsplat 1.5.3 provider. Bounded adaptive training candidate.
 All inputs are host-authorized immutable files. No downloads or pickle loads.
 """
 import argparse
@@ -123,6 +123,67 @@ def export(path,params,origin,scale,degree):
     os.link(tmp,path)
     tmp.unlink()
 
+def optimizer_for(params,rates):
+    return torch.optim.Adam([{"params":[v],"lr":rates[k],"name":k}
+                             for k,v in params.items()],eps=1e-8)
+
+@torch.no_grad()
+def refine(params,optimizer,rates,scores,seen,cap):
+    """Split high-gradient visible primitives; prune observed low-opacity ones.
+    Preserve Adam moments for untouched rows; reset moments for split rows.
+    """
+    n=len(params["means"])
+    opacity=params["opacities"].sigmoid()
+    keep=torch.isfinite(opacity)&((opacity>=0.01)|(seen<4))
+    if int(keep.sum())<4:
+        keep=torch.ones_like(keep)
+    kept=torch.where(keep)[0]
+    score=scores/seen.clamp_min(1)
+    candidates=torch.where(keep&(seen>=4)&(score>1e-5)&
+                           (params["scales"].exp().amax(dim=1)>1e-4))[0]
+    room=min(cap-len(kept),max(1,n//20),len(candidates))
+    chosen=candidates[torch.argsort(score[candidates],descending=True,stable=True)[:room]] if room>0 else kept[:0]
+    if len(kept)==n and len(chosen)==0:
+        return params,optimizer,0,0
+    ids=torch.cat((kept,chosen))
+    changed=torch.isin(ids,chosen)
+    values={k:v.detach().index_select(0,ids).clone() for k,v in params.items()}
+    if len(chosen):
+        q=torch.nn.functional.normalize(params["quats"][chosen],dim=-1)
+        axis=params["scales"][chosen].argmax(dim=1)
+        basis=torch.nn.functional.one_hot(axis,num_classes=3).to(q.dtype)
+        u=q[:,1:]
+        rotated=basis+2*q[:,:1]*torch.cross(u,basis,dim=1)+2*torch.cross(u,torch.cross(u,basis,dim=1),dim=1)
+        extent=params["scales"][chosen].exp().gather(1,axis[:,None])
+        shift=rotated*extent*0.5
+        loc=torch.searchsorted(kept,chosen)
+        values["means"][loc]-=shift
+        values["means"][len(kept):]+=shift
+        values["scales"][loc]-=math.log(1.6)
+        values["scales"][len(kept):]-=math.log(1.6)
+        alpha=opacity[chosen].clamp(1e-6,1-1e-6)
+        child=(1-(1-alpha).sqrt()).clamp(1e-6,1-1e-6)
+        logits=torch.logit(child)
+        values["opacities"][loc]=logits
+        values["opacities"][len(kept):]=logits
+    updated=torch.nn.ParameterDict({k:torch.nn.Parameter(v) for k,v in values.items()})
+    next_opt=optimizer_for(updated,rates)
+    for k,old in params.items():
+        state=optimizer.state.get(old,{})
+        if not state:
+            continue
+        fresh={}
+        for key,value in state.items():
+            if torch.is_tensor(value) and value.shape==old.shape:
+                a=value.index_select(0,ids).clone()
+                a[changed]=0
+                fresh[key]=a
+            else:
+                fresh[key]=value.clone() if torch.is_tensor(value) else value
+        next_opt.state[updated[k]]=fresh
+    require(4<=len(ids)<=cap,"refinement cap")
+    return updated,next_opt,len(chosen),n-len(kept)
+
 def train(args):
     require(importlib.metadata.version("gsplat")=="1.5.3","qualified API version required")
     require(torch.cuda.is_available() and torch.cuda.device_count()==1,"exactly one assigned CUDA device")
@@ -151,20 +212,41 @@ def train(args):
       "shN":torch.nn.Parameter(torch.zeros((n,(args.sh_degree+1)**2-1,3),device=device)),
     })
     rates={"means":1.6e-4,"scales":5e-3,"quats":1e-3,"opacities":5e-2,"sh0":2.5e-3,"shN":1.25e-4}
-    optimizer=torch.optim.Adam([{"params":[v],"lr":rates[k]} for k,v in params.items()],eps=1e-8)
+    optimizer=optimizer_for(params,rates)
+    scores=torch.zeros(n,device=device)
+    seen=torch.zeros(n,device=device)
+    # World-space position gradients, not gsplat DefaultStrategy.
+    refine_start=min(500,max(100,args.iterations//5))
+    refine_end=int(args.iterations*0.8)
     for step in range(args.iterations):
         v=random.choice(train_views)
         target,view,K=camera_image(root,v,origin,scale)
         optimizer.zero_grad(set_to_none=True)
-        image,_,_=render(params,view,K,v["width"],v["height"],args.sh_degree)
+        image,_,info=render(params,view,K,v["width"],v["height"],args.sh_degree)
         loss=(image-target).abs().mean()
         require(bool(torch.isfinite(loss)),"nonfinite loss")
         loss.backward()
+        with torch.no_grad():
+            ids=info["gaussian_ids"].reshape(-1).long().unique()
+            if len(ids):
+                grad=params["means"].grad
+                require(grad is not None,"missing means gradient")
+                value=grad[ids].norm(dim=-1)
+                require(bool(torch.isfinite(value).all()),"nonfinite gradient")
+                scores.index_add_(0,ids,value)
+                seen.index_add_(0,ids,torch.ones_like(value))
         optimizer.step()
         with torch.no_grad():
             params["scales"].clamp_(-12,0)
             params["opacities"].clamp_(-12,12)
             params["quats"].copy_(torch.nn.functional.normalize(params["quats"],dim=-1))
+        if refine_start<=step<refine_end and (step+1)%100==0:
+            optimizer.zero_grad(set_to_none=True)
+            params,optimizer,split,pruned=refine(params,optimizer,rates,scores,seen,args.max_gaussians)
+            n=len(params["means"])
+            scores=torch.zeros(n,device=device)
+            seen=torch.zeros(n,device=device)
+            print(json.dumps({"iteration":step+1,"split":split,"pruned":pruned,"gaussians":n}),flush=True)
         if step%100==0:
             print(json.dumps({"iteration":step+1,"loss":float(loss.detach())}),flush=True)
     metrics=[]
