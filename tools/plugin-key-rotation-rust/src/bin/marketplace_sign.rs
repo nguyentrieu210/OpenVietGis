@@ -265,7 +265,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, SecondsFormat, Utc};
     use ed25519_dalek::{Signature, VerifyingKey};
 
     #[test]
