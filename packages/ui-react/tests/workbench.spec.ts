@@ -81,9 +81,9 @@ test('hide and reveal a tool group without disposing map or tool content',async(
  await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
  const mount=await map.getAttribute('data-mount');
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');
- await page.getByRole('button',{name:'Hide group',exact:true}).click();
+ await page.getByRole('button',{name:'Auto-hide group',exact:true}).click();
  await expect(page.getByTestId('layers-panel')).not.toBeVisible();
- await page.getByRole('button',{name:'Show all groups',exact:true}).click();
+ await page.getByRole('button',{name:'Show hidden groups',exact:true}).click();
  await expect(page.getByTestId('layers-panel')).toBeVisible();
  await expect(map).toHaveAttribute('data-mount',mount!);
 });
@@ -100,8 +100,8 @@ test('switch workspace without page navigation and preserve each scoped layout',
 test('revoking a hidden plugin group resumes layout persistence',async({page})=>{
  await page.goto('/?workbench');await expect(page.getByTestId('map-panel')).toBeVisible();
  await page.getByRole('button',{name:'Toggle plugin'}).click();await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click();
- await page.getByRole('button',{name:'Hide group',exact:true}).click();await expect(page.getByRole('button',{name:'Show all groups'})).toBeVisible();
- await page.getByRole('button',{name:'Toggle plugin'}).click();await expect(page.getByRole('button',{name:'Show all groups'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Auto-hide group',exact:true}).click();await expect(page.getByRole('button',{name:'Show hidden groups'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await expect(page.getByRole('button',{name:'Show hidden groups'})).toHaveCount(0);
  await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
  await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),layoutKey({account:'a',project:'p1',workspace:'gis'}))).toBe(true);
 });
@@ -137,4 +137,13 @@ test('splitters expose separator semantics and keyboard resize through Dockview'
  const before=(await map.boundingBox())!;await sash.focus();const orientation=await sash.getAttribute('aria-orientation');await page.keyboard.press(orientation==='vertical'?'ArrowRight':'ArrowDown');
  await expect.poll(async()=>{const after=(await map.boundingBox())!;return orientation==='vertical'?Math.abs(after.width-before.width):Math.abs(after.height-before.height)}).toBeGreaterThan(5);
  await expect(map).toHaveAttribute('data-mount',mount!);
+});
+
+
+test('user layout lock is scoped and blocks docking until explicitly unlocked',async({page})=>{
+ await page.goto('/?workbench');await page.getByRole('button',{name:'Lock layout'}).click();
+ await expect(page.getByRole('button',{name:'Unlock layout'})).toHaveAttribute('aria-pressed','true');
+ await page.getByLabel('Panel',{exact:true}).selectOption('layers');await expect(page.getByRole('button',{name:'Dock right'})).toBeDisabled();
+ await page.reload();await expect(page.getByRole('button',{name:'Unlock layout'})).toBeVisible();
+ await page.getByRole('button',{name:'Unlock layout'}).click();await expect(page.getByRole('button',{name:'Dock right'})).toBeEnabled();
 });

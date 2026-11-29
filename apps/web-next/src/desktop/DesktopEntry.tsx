@@ -42,6 +42,7 @@ export default function DesktopEntry(){
   const [jobActive,setJobActive]=useState(false);
   const active=useRef<Opened|undefined>(undefined);
   const running=useRef(false);
+  const nativeCommandRef=useRef<(id:string)=>void>(()=>{});
   const mounted=useRef(true);
   const job=useRef<{handle:string;id:string}|undefined>(undefined);
   const refresh=useCallback(async()=>setProjects(await desktop.list()),[]);
@@ -80,7 +81,7 @@ export default function DesktopEntry(){
     mounted.current=true;
     void execute(async()=>{const c=await desktop.capabilities();if(c.protocol_version!==1||!c.standalone)throw new Error("INCOMPATIBLE_HOST");setCaps(c);await refresh();setConnection(await localPlugins.status())});
     let unlisten:(()=>void)|undefined;let disposed=false;
-    void desktop.menu(id=>{if(unifiedRef.current){setMessage("Dùng các lệnh dự án trong workspace SQLite.");return}if(id==="new")void execute(create);if(id==="close-workspace")void execute(close)})
+    void desktop.menu(id=>nativeCommandRef.current(id))
       .then(fn=>{if(disposed)fn();else unlisten=fn}).catch(e=>setMessage(String(e)));
     return()=>{disposed=true;mounted.current=false;unlisten?.();for(const w of documentsRef.current)void desktop.close(w.handle).catch(()=>{})};
   },[execute,refresh,create,close]);
@@ -132,6 +133,7 @@ export default function DesktopEntry(){
     command("view.attributes",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.attributes")),
     command("layer.manage",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
     command("layer.import_geojson",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.import_geojson")),
+    command("layer.export_geojson",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.export_geojson")),
     command("workspace.gis",ready,()=>returnLocal("gis")),
     command("workspace.cad",projectReady,()=>switchAdvanced("cad")),
     command("workspace.3d",projectReady,()=>switchAdvanced("scene")),
@@ -145,6 +147,7 @@ export default function DesktopEntry(){
     command("command.palette",true,()=>setPalette(v=>!v)),
   ];
   const commandContext=():CommandContext=>({scope:opened?.id??"desktop-home",locale:"vi",platform:"desktop",documentType:unifiedMode?advancedMode:mode,capabilities:new Set(Object.entries(caps??{}).filter(([,v])=>v===true).map(([k])=>k))});
+  nativeCommandRef.current=(id:string)=>{const registry=new CommandRegistry();for(const c of commands)registry.register(c);void registry.execute(id,commandContext).catch(err=>setMessage(err instanceof Error?err.message:String(err)))};
   useEffect(()=>{const registry=new CommandRegistry();for(const c of commands)registry.register(c);const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPalette(false);return}void registry.keyboard(e,commandContext).catch(err=>setMessage(err instanceof Error?err.message:String(err)))};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[commands]);
   useEffect(()=>{document.title=opened&&!home&&!unifiedMode?(recent[opened.id]?.name??"Dự án")+" — OpenVietGIS Studio":"OpenVietGIS Studio"},[opened,home,unifiedMode,recent]);
   return <div className="ovg-desktop ovg-studio">

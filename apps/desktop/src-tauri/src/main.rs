@@ -21,6 +21,7 @@ mod snapshot_restore;
 mod project_backup;
 mod project_state;
 mod photo_workspace;
+mod command_catalog;
 #[cfg(test)]
 mod recovery_tests;
 #[path="../../../../infra/desktop/wave0/protocol.rs"]
@@ -422,6 +423,12 @@ async fn desktop_compact_layer(window:WebviewWindow,host:State<'_,Host>,handle:U
 }
 fn main(){
     tauri::Builder::default()
+        .menu(command_catalog::build_menu)
+        .on_menu_event(|app,event|{
+            if command_catalog::COMMAND_IDS.contains(&event.id().as_ref()){
+                if let Some(window)=app.get_webview_window("main"){let _=window.emit("desktop-menu",event.id().as_ref());}
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         // Separate read plane; no data provider is qualified in W1. Reject every
         // valid resource as unavailable, never return synthetic project data.

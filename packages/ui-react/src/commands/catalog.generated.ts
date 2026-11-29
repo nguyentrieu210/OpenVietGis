@@ -216,27 +216,6 @@ export const commandCatalog=[
     "shortcut": null
   },
   {
-    "id": "view.photo",
-    "group": {
-      "vi": "Flycam",
-      "en": "Photogrammetry"
-    },
-    "labels": {
-      "vi": "Bảng xử lý Flycam",
-      "en": "Photogrammetry panel"
-    },
-    "icon": "camera",
-    "platforms": [
-      "desktop"
-    ],
-    "documentTypes": [
-      "photo"
-    ],
-    "capability": null,
-    "permission": null,
-    "shortcut": null
-  },
-  {
     "id": "search.open",
     "group": {
       "vi": "Hiển thị",
@@ -249,13 +228,32 @@ export const commandCatalog=[
     "icon": "search",
     "platforms": [
       "web",
-      "desktop",
       "mobile"
     ],
     "documentTypes": [],
     "capability": null,
     "permission": null,
     "shortcut": null
+  },
+  {
+    "id": "command.palette",
+    "group": {
+      "vi": "Hiển thị",
+      "en": "View"
+    },
+    "labels": {
+      "vi": "Tìm lệnh",
+      "en": "Command palette"
+    },
+    "icon": "command",
+    "platforms": [
+      "web",
+      "desktop"
+    ],
+    "shortcut": "ctrl+k",
+    "documentTypes": [],
+    "capability": null,
+    "permission": null
   },
   {
     "id": "layer.manage",
@@ -348,6 +346,27 @@ export const commandCatalog=[
     "shortcut": null
   },
   {
+    "id": "survey.gps",
+    "group": {
+      "vi": "GIS",
+      "en": "GIS"
+    },
+    "labels": {
+      "vi": "Khảo sát GPS",
+      "en": "GPS survey"
+    },
+    "icon": "gps",
+    "platforms": [
+      "mobile"
+    ],
+    "documentTypes": [
+      "gis"
+    ],
+    "capability": null,
+    "permission": null,
+    "shortcut": null
+  },
+  {
     "id": "workspace.cad",
     "group": {
       "vi": "CAD",
@@ -383,6 +402,27 @@ export const commandCatalog=[
       "desktop"
     ],
     "documentTypes": [],
+    "capability": null,
+    "permission": null,
+    "shortcut": null
+  },
+  {
+    "id": "view.photo",
+    "group": {
+      "vi": "Flycam",
+      "en": "Photogrammetry"
+    },
+    "labels": {
+      "vi": "Bảng xử lý Flycam",
+      "en": "Photogrammetry panel"
+    },
+    "icon": "camera",
+    "platforms": [
+      "desktop"
+    ],
+    "documentTypes": [
+      "photo"
+    ],
     "capability": null,
     "permission": null,
     "shortcut": null
@@ -469,22 +509,20 @@ export const commandCatalog=[
     "shortcut": null
   },
   {
-    "id": "survey.gps",
+    "id": "window.move_display",
     "group": {
-      "vi": "GIS",
-      "en": "GIS"
+      "vi": "Cửa sổ",
+      "en": "Window"
     },
     "labels": {
-      "vi": "Khảo sát GPS",
-      "en": "GPS survey"
+      "vi": "Di chuyển sang màn hình khác",
+      "en": "Move to another display"
     },
-    "icon": "gps",
+    "icon": "monitor",
     "platforms": [
-      "mobile"
+      "desktop"
     ],
-    "documentTypes": [
-      "gis"
-    ],
+    "documentTypes": [],
     "capability": null,
     "permission": null,
     "shortcut": null
@@ -502,27 +540,7 @@ export const commandCatalog=[
     "icon": "cloud",
     "platforms": [
       "web",
-      "desktop",
       "mobile"
-    ],
-    "documentTypes": [],
-    "capability": null,
-    "permission": null,
-    "shortcut": null
-  },
-  {
-    "id": "window.move_display",
-    "group": {
-      "vi": "Cửa sổ",
-      "en": "Window"
-    },
-    "labels": {
-      "vi": "Di chuyển sang màn hình khác",
-      "en": "Move to another display"
-    },
-    "icon": "monitor",
-    "platforms": [
-      "desktop"
     ],
     "documentTypes": [],
     "capability": null,
@@ -547,26 +565,6 @@ export const commandCatalog=[
     "capability": null,
     "permission": null,
     "shortcut": null
-  },
-  {
-    "id": "command.palette",
-    "group": {
-      "vi": "Hiển thị",
-      "en": "View"
-    },
-    "labels": {
-      "vi": "Tìm lệnh",
-      "en": "Command palette"
-    },
-    "icon": "command",
-    "platforms": [
-      "web",
-      "desktop"
-    ],
-    "shortcut": "ctrl+k",
-    "documentTypes": [],
-    "capability": null,
-    "permission": null
   }
 ] as const;
 export type CatalogCommand=(typeof commandCatalog)[number];

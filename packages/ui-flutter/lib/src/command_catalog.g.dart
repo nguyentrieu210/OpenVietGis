@@ -16,22 +16,22 @@ const ovgCommandCatalog=<OvgCommandSpec>[
   OvgCommandSpec(id:'edit.redo',groupVi:'Biên tập',groupEn:'Edit',labelVi:'Làm lại',labelEn:'Redo',icon:'redo',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:'ctrl+shift+z'),
   OvgCommandSpec(id:'view.layers',groupVi:'Hiển thị',groupEn:'View',labelVi:'Lớp & dữ liệu',labelEn:'Layers and data',icon:'layers',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:null),
   OvgCommandSpec(id:'view.attributes',groupVi:'Hiển thị',groupEn:'View',labelVi:'Bảng thuộc tính',labelEn:'Attribute table',icon:'table',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:null),
-  OvgCommandSpec(id:'view.photo',groupVi:'Flycam',groupEn:'Photogrammetry',labelVi:'Bảng xử lý Flycam',labelEn:'Photogrammetry panel',icon:'camera',platforms:const ['desktop'],documentTypes:const ['photo'],shortcut:null),
-  OvgCommandSpec(id:'search.open',groupVi:'Hiển thị',groupEn:'View',labelVi:'Tìm kiếm',labelEn:'Search',icon:'search',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'search.open',groupVi:'Hiển thị',groupEn:'View',labelVi:'Tìm kiếm',labelEn:'Search',icon:'search',platforms:const ['web','mobile'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'command.palette',groupVi:'Hiển thị',groupEn:'View',labelVi:'Tìm lệnh',labelEn:'Command palette',icon:'command',platforms:const ['web','desktop'],documentTypes:const [],shortcut:'ctrl+k'),
   OvgCommandSpec(id:'layer.manage',groupVi:'Lớp',groupEn:'Layer',labelVi:'Quản lý lớp',labelEn:'Manage layers',icon:'layers',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:null),
   OvgCommandSpec(id:'layer.import_geojson',groupVi:'Lớp',groupEn:'Layer',labelVi:'Nhập GeoJSON',labelEn:'Import GeoJSON',icon:'file-import',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:null),
   OvgCommandSpec(id:'layer.export_geojson',groupVi:'Lớp',groupEn:'Layer',labelVi:'Xuất GeoJSON',labelEn:'Export GeoJSON',icon:'file-export',platforms:const ['web','desktop','mobile'],documentTypes:const ['gis'],shortcut:null),
   OvgCommandSpec(id:'workspace.gis',groupVi:'GIS',groupEn:'GIS',labelVi:'Không gian GIS',labelEn:'GIS workspace',icon:'map',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'survey.gps',groupVi:'GIS',groupEn:'GIS',labelVi:'Khảo sát GPS',labelEn:'GPS survey',icon:'gps',platforms:const ['mobile'],documentTypes:const ['gis'],shortcut:null),
   OvgCommandSpec(id:'workspace.cad',groupVi:'CAD',groupEn:'CAD',labelVi:'Không gian CAD',labelEn:'CAD workspace',icon:'drafting',platforms:const ['web','desktop'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'workspace.3d',groupVi:'3D',groupEn:'3D',labelVi:'Không gian 3D',labelEn:'3D workspace',icon:'cube',platforms:const ['web','desktop'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'view.photo',groupVi:'Flycam',groupEn:'Photogrammetry',labelVi:'Bảng xử lý Flycam',labelEn:'Photogrammetry panel',icon:'camera',platforms:const ['desktop'],documentTypes:const ['photo'],shortcut:null),
   OvgCommandSpec(id:'workspace.photo',groupVi:'Flycam',groupEn:'Photogrammetry',labelVi:'Xử lý ảnh Flycam',labelEn:'Photogrammetry workspace',icon:'camera',platforms:const ['desktop'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'workspace.processing',groupVi:'Xử lý',groupEn:'Processing',labelVi:'Công cụ xử lý',labelEn:'Processing tools',icon:'processing',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'workspace.plugins',groupVi:'Plugins',groupEn:'Plugins',labelVi:'Plugin & công cụ mở rộng',labelEn:'Plugins and extensions',icon:'extension',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'workspace.layout',groupVi:'Cửa sổ',groupEn:'Window',labelVi:'In & xuất bản',labelEn:'Print and layout',icon:'print',platforms:const ['web','desktop'],documentTypes:const [],shortcut:null),
-  OvgCommandSpec(id:'survey.gps',groupVi:'GIS',groupEn:'GIS',labelVi:'Khảo sát GPS',labelEn:'GPS survey',icon:'gps',platforms:const ['mobile'],documentTypes:const ['gis'],shortcut:null),
-  OvgCommandSpec(id:'cloud.connect',groupVi:'Kết nối',groupEn:'Connection',labelVi:'Kết nối máy chủ',labelEn:'Connect server',icon:'cloud',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'window.move_display',groupVi:'Cửa sổ',groupEn:'Window',labelVi:'Di chuyển sang màn hình khác',labelEn:'Move to another display',icon:'monitor',platforms:const ['desktop'],documentTypes:const [],shortcut:null),
-  OvgCommandSpec(id:'help.diagnostics',groupVi:'Trợ giúp',groupEn:'Help',labelVi:'Chẩn đoán hệ thống',labelEn:'System diagnostics',icon:'diagnostics',platforms:const ['desktop'],documentTypes:const [],shortcut:null),
-  OvgCommandSpec(id:'command.palette',groupVi:'Hiển thị',groupEn:'View',labelVi:'Tìm lệnh',labelEn:'Command palette',icon:'command',platforms:const ['web','desktop'],documentTypes:const [],shortcut:'ctrl+k')
+  OvgCommandSpec(id:'cloud.connect',groupVi:'Kết nối',groupEn:'Connection',labelVi:'Kết nối máy chủ',labelEn:'Connect server',icon:'cloud',platforms:const ['web','mobile'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'help.diagnostics',groupVi:'Trợ giúp',groupEn:'Help',labelVi:'Chẩn đoán hệ thống',labelEn:'System diagnostics',icon:'diagnostics',platforms:const ['desktop'],documentTypes:const [],shortcut:null)
 ];
 OvgCommandSpec ovgCommandSpec(String id)=>ovgCommandCatalog.firstWhere((c)=>c.id==id);

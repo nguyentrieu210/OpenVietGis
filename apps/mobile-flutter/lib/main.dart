@@ -54,13 +54,15 @@ Future<void> cleanOldExports() async {
     // Cache cleanup must not prevent local workspace startup.
   }
 }
-class OpenVietGis extends StatelessWidget {
+class OpenVietGis extends ConsumerWidget {
   const OpenVietGis({super.key});
   @override
-  Widget build(BuildContext context)=>MaterialApp.router(
-    title:'OpenVietGIS', theme:ovgNativeTheme(Brightness.light),darkTheme:ovgNativeTheme(Brightness.dark),themeMode:ThemeMode.system,
-    routerConfig:router,
-  );
+  Widget build(BuildContext context,WidgetRef ref){
+    final c=ref.watch(controllerProvider);
+    final mode=switch(c.themeMode){'light'=>ThemeMode.light,'dark'=>ThemeMode.dark,_=>ThemeMode.system};
+    final density=switch(c.density){'compact'=>OvgDensity.compact,'comfortable'=>OvgDensity.comfortable,_=>OvgDensity.touch};
+    return MaterialApp.router(title:'OpenVietGIS',theme:ovgNativeTheme(Brightness.light,density:density),darkTheme:ovgNativeTheme(Brightness.dark,density:density),themeMode:mode,routerConfig:router);
+  }
 }
 class MapPage extends ConsumerWidget{
   const MapPage({super.key});
@@ -73,6 +75,11 @@ class MapPage extends ConsumerWidget{
         IconButton(tooltip:commandLabel('search.open'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
         IconButton(tooltip:commandLabel('project.open'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
         IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
+        PopupMenuButton<String>(tooltip:tr(vi,'Giao diện','Appearance'),icon:const Icon(Icons.contrast),onSelected:(value){if(value.startsWith('theme:'))unawaited(c.setThemeMode(value.substring(6)));else if(value.startsWith('density:'))unawaited(c.setDensity(value.substring(8)));},itemBuilder:(context)=>[
+          PopupMenuItem(enabled:false,child:Text(tr(vi,'Giao diện','Theme'))),
+          PopupMenuItem(value:'theme:system',child:Text('${c.themeMode=='system'?'✓ ':''}${tr(vi,'Hệ thống','System')}')),PopupMenuItem(value:'theme:light',child:Text('${c.themeMode=='light'?'✓ ':''}${tr(vi,'Sáng','Light')}')),PopupMenuItem(value:'theme:dark',child:Text('${c.themeMode=='dark'?'✓ ':''}${tr(vi,'Tối','Dark')}')),
+          PopupMenuItem(enabled:false,child:Text(tr(vi,'Mật độ','Density'))),PopupMenuItem(value:'density:compact',child:Text('${c.density=='compact'?'✓ ':''}${tr(vi,'Gọn','Compact')}')),PopupMenuItem(value:'density:comfortable',child:Text('${c.density=='comfortable'?'✓ ':''}${tr(vi,'Thoáng','Comfortable')}')),PopupMenuItem(value:'density:touch',child:Text('${c.density=='touch'?'✓ ':''}${tr(vi,'Cảm ứng','Touch')}')),
+        ]),
       ]),
       body:OvgAdaptiveWorkspace(
         toolsLabel:tr(vi,'Công cụ','Tools'),

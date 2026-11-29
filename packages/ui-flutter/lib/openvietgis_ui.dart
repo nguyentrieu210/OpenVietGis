@@ -34,4 +34,11 @@ class OvgAdaptiveWorkspace extends StatelessWidget {
   ]);
  });
 }
-ThemeData ovgNativeTheme(Brightness brightness)=>OvgTokens.theme(brightness,density:OvgDensity.touch);
+ThemeData ovgNativeTheme(Brightness brightness,{OvgDensity density=OvgDensity.touch}){
+ final base=OvgTokens.theme(brightness,density:density);const minimum=Size(48,48);
+ return base.copyWith(
+  filledButtonTheme:FilledButtonThemeData(style:(base.filledButtonTheme.style??const ButtonStyle()).copyWith(minimumSize:const WidgetStatePropertyAll(minimum))),
+  outlinedButtonTheme:OutlinedButtonThemeData(style:(base.outlinedButtonTheme.style??const ButtonStyle()).copyWith(minimumSize:const WidgetStatePropertyAll(minimum))),
+  textButtonTheme:TextButtonThemeData(style:(base.textButtonTheme.style??const ButtonStyle()).copyWith(minimumSize:const WidgetStatePropertyAll(minimum))),
+ );
+}

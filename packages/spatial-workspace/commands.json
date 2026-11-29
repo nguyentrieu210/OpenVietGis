@@ -1,32 +1,476 @@
 {
   "version": 1,
   "commands": [
-    {"id":"project.new","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Dự án mới","en":"New project"},"icon":"project-new","platforms":["web","desktop","mobile"],"shortcut":"ctrl+n"},
-    {"id":"project.open","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Mở dự án","en":"Open project"},"icon":"folder-open","platforms":["web","desktop","mobile"]},
-    {"id":"project.restore","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Khôi phục dự án","en":"Restore project"},"icon":"restore","platforms":["desktop","mobile"]},
-    {"id":"project.restore_gpkg","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Khôi phục GeoPackage","en":"Restore GeoPackage"},"icon":"database-restore","platforms":["desktop"]},
-    {"id":"project.backup","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Sao lưu dự án","en":"Back up project"},"icon":"backup","platforms":["desktop","mobile"]},
-    {"id":"project.close","group":{"vi":"Tệp","en":"File"},"labels":{"vi":"Đóng dự án","en":"Close project"},"icon":"close","platforms":["web","desktop","mobile"],"shortcut":"ctrl+shift+w"},
-    {"id":"edit.undo","group":{"vi":"Biên tập","en":"Edit"},"labels":{"vi":"Hoàn tác","en":"Undo"},"icon":"undo","platforms":["web","desktop","mobile"],"documentTypes":["gis"],"shortcut":"ctrl+z"},
-    {"id":"edit.redo","group":{"vi":"Biên tập","en":"Edit"},"labels":{"vi":"Làm lại","en":"Redo"},"icon":"redo","platforms":["web","desktop","mobile"],"documentTypes":["gis"],"shortcut":"ctrl+shift+z"},
-    {"id":"view.layers","group":{"vi":"Hiển thị","en":"View"},"labels":{"vi":"Lớp & dữ liệu","en":"Layers and data"},"icon":"layers","platforms":["web","desktop","mobile"],"documentTypes":["gis"]},
-    {"id":"view.attributes","group":{"vi":"Hiển thị","en":"View"},"labels":{"vi":"Bảng thuộc tính","en":"Attribute table"},"icon":"table","platforms":["web","desktop","mobile"],"documentTypes":["gis"]},
-    {"id":"view.photo","group":{"vi":"Flycam","en":"Photogrammetry"},"labels":{"vi":"Bảng xử lý Flycam","en":"Photogrammetry panel"},"icon":"camera","platforms":["desktop"],"documentTypes":["photo"]},
-    {"id":"search.open","group":{"vi":"Hiển thị","en":"View"},"labels":{"vi":"Tìm kiếm","en":"Search"},"icon":"search","platforms":["web","desktop","mobile"]},
-    {"id":"layer.manage","group":{"vi":"Lớp","en":"Layer"},"labels":{"vi":"Quản lý lớp","en":"Manage layers"},"icon":"layers","platforms":["web","desktop","mobile"],"documentTypes":["gis"]},
-    {"id":"layer.import_geojson","group":{"vi":"Lớp","en":"Layer"},"labels":{"vi":"Nhập GeoJSON","en":"Import GeoJSON"},"icon":"file-import","platforms":["web","desktop","mobile"],"documentTypes":["gis"]},
-    {"id":"layer.export_geojson","group":{"vi":"Lớp","en":"Layer"},"labels":{"vi":"Xuất GeoJSON","en":"Export GeoJSON"},"icon":"file-export","platforms":["web","desktop","mobile"],"documentTypes":["gis"]},
-    {"id":"workspace.gis","group":{"vi":"GIS","en":"GIS"},"labels":{"vi":"Không gian GIS","en":"GIS workspace"},"icon":"map","platforms":["web","desktop","mobile"]},
-    {"id":"workspace.cad","group":{"vi":"CAD","en":"CAD"},"labels":{"vi":"Không gian CAD","en":"CAD workspace"},"icon":"drafting","platforms":["web","desktop"]},
-    {"id":"workspace.3d","group":{"vi":"3D","en":"3D"},"labels":{"vi":"Không gian 3D","en":"3D workspace"},"icon":"cube","platforms":["web","desktop"]},
-    {"id":"workspace.photo","group":{"vi":"Flycam","en":"Photogrammetry"},"labels":{"vi":"Xử lý ảnh Flycam","en":"Photogrammetry workspace"},"icon":"camera","platforms":["desktop"]},
-    {"id":"workspace.processing","group":{"vi":"Xử lý","en":"Processing"},"labels":{"vi":"Công cụ xử lý","en":"Processing tools"},"icon":"processing","platforms":["web","desktop","mobile"]},
-    {"id":"workspace.plugins","group":{"vi":"Plugins","en":"Plugins"},"labels":{"vi":"Plugin & công cụ mở rộng","en":"Plugins and extensions"},"icon":"extension","platforms":["web","desktop","mobile"]},
-    {"id":"workspace.layout","group":{"vi":"Cửa sổ","en":"Window"},"labels":{"vi":"In & xuất bản","en":"Print and layout"},"icon":"print","platforms":["web","desktop"]},
-    {"id":"survey.gps","group":{"vi":"GIS","en":"GIS"},"labels":{"vi":"Khảo sát GPS","en":"GPS survey"},"icon":"gps","platforms":["mobile"],"documentTypes":["gis"]},
-    {"id":"cloud.connect","group":{"vi":"Kết nối","en":"Connection"},"labels":{"vi":"Kết nối máy chủ","en":"Connect server"},"icon":"cloud","platforms":["web","desktop","mobile"]},
-    {"id":"window.move_display","group":{"vi":"Cửa sổ","en":"Window"},"labels":{"vi":"Di chuyển sang màn hình khác","en":"Move to another display"},"icon":"monitor","platforms":["desktop"]},
-    {"id":"help.diagnostics","group":{"vi":"Trợ giúp","en":"Help"},"labels":{"vi":"Chẩn đoán hệ thống","en":"System diagnostics"},"icon":"diagnostics","platforms":["desktop"]},
-    {"id":"command.palette","group":{"vi":"Hiển thị","en":"View"},"labels":{"vi":"Tìm lệnh","en":"Command palette"},"icon":"command","platforms":["web","desktop"],"shortcut":"ctrl+k"}
+    {
+      "id": "project.new",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Dự án mới",
+        "en": "New project"
+      },
+      "icon": "project-new",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "shortcut": "ctrl+n"
+    },
+    {
+      "id": "project.open",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Mở dự án",
+        "en": "Open project"
+      },
+      "icon": "folder-open",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "project.restore",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Khôi phục dự án",
+        "en": "Restore project"
+      },
+      "icon": "restore",
+      "platforms": [
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "project.restore_gpkg",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Khôi phục GeoPackage",
+        "en": "Restore GeoPackage"
+      },
+      "icon": "database-restore",
+      "platforms": [
+        "desktop"
+      ]
+    },
+    {
+      "id": "project.backup",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Sao lưu dự án",
+        "en": "Back up project"
+      },
+      "icon": "backup",
+      "platforms": [
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "project.close",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Đóng dự án",
+        "en": "Close project"
+      },
+      "icon": "close",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "shortcut": "ctrl+shift+w"
+    },
+    {
+      "id": "edit.undo",
+      "group": {
+        "vi": "Biên tập",
+        "en": "Edit"
+      },
+      "labels": {
+        "vi": "Hoàn tác",
+        "en": "Undo"
+      },
+      "icon": "undo",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ],
+      "shortcut": "ctrl+z"
+    },
+    {
+      "id": "edit.redo",
+      "group": {
+        "vi": "Biên tập",
+        "en": "Edit"
+      },
+      "labels": {
+        "vi": "Làm lại",
+        "en": "Redo"
+      },
+      "icon": "redo",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ],
+      "shortcut": "ctrl+shift+z"
+    },
+    {
+      "id": "view.layers",
+      "group": {
+        "vi": "Hiển thị",
+        "en": "View"
+      },
+      "labels": {
+        "vi": "Lớp & dữ liệu",
+        "en": "Layers and data"
+      },
+      "icon": "layers",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "view.attributes",
+      "group": {
+        "vi": "Hiển thị",
+        "en": "View"
+      },
+      "labels": {
+        "vi": "Bảng thuộc tính",
+        "en": "Attribute table"
+      },
+      "icon": "table",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "search.open",
+      "group": {
+        "vi": "Hiển thị",
+        "en": "View"
+      },
+      "labels": {
+        "vi": "Tìm kiếm",
+        "en": "Search"
+      },
+      "icon": "search",
+      "platforms": [
+        "web",
+        "mobile"
+      ]
+    },
+    {
+      "id": "command.palette",
+      "group": {
+        "vi": "Hiển thị",
+        "en": "View"
+      },
+      "labels": {
+        "vi": "Tìm lệnh",
+        "en": "Command palette"
+      },
+      "icon": "command",
+      "platforms": [
+        "web",
+        "desktop"
+      ],
+      "shortcut": "ctrl+k"
+    },
+    {
+      "id": "layer.manage",
+      "group": {
+        "vi": "Lớp",
+        "en": "Layer"
+      },
+      "labels": {
+        "vi": "Quản lý lớp",
+        "en": "Manage layers"
+      },
+      "icon": "layers",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "layer.import_geojson",
+      "group": {
+        "vi": "Lớp",
+        "en": "Layer"
+      },
+      "labels": {
+        "vi": "Nhập GeoJSON",
+        "en": "Import GeoJSON"
+      },
+      "icon": "file-import",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "layer.export_geojson",
+      "group": {
+        "vi": "Lớp",
+        "en": "Layer"
+      },
+      "labels": {
+        "vi": "Xuất GeoJSON",
+        "en": "Export GeoJSON"
+      },
+      "icon": "file-export",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "workspace.gis",
+      "group": {
+        "vi": "GIS",
+        "en": "GIS"
+      },
+      "labels": {
+        "vi": "Không gian GIS",
+        "en": "GIS workspace"
+      },
+      "icon": "map",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "survey.gps",
+      "group": {
+        "vi": "GIS",
+        "en": "GIS"
+      },
+      "labels": {
+        "vi": "Khảo sát GPS",
+        "en": "GPS survey"
+      },
+      "icon": "gps",
+      "platforms": [
+        "mobile"
+      ],
+      "documentTypes": [
+        "gis"
+      ]
+    },
+    {
+      "id": "workspace.cad",
+      "group": {
+        "vi": "CAD",
+        "en": "CAD"
+      },
+      "labels": {
+        "vi": "Không gian CAD",
+        "en": "CAD workspace"
+      },
+      "icon": "drafting",
+      "platforms": [
+        "web",
+        "desktop"
+      ]
+    },
+    {
+      "id": "workspace.3d",
+      "group": {
+        "vi": "3D",
+        "en": "3D"
+      },
+      "labels": {
+        "vi": "Không gian 3D",
+        "en": "3D workspace"
+      },
+      "icon": "cube",
+      "platforms": [
+        "web",
+        "desktop"
+      ]
+    },
+    {
+      "id": "view.photo",
+      "group": {
+        "vi": "Flycam",
+        "en": "Photogrammetry"
+      },
+      "labels": {
+        "vi": "Bảng xử lý Flycam",
+        "en": "Photogrammetry panel"
+      },
+      "icon": "camera",
+      "platforms": [
+        "desktop"
+      ],
+      "documentTypes": [
+        "photo"
+      ]
+    },
+    {
+      "id": "workspace.photo",
+      "group": {
+        "vi": "Flycam",
+        "en": "Photogrammetry"
+      },
+      "labels": {
+        "vi": "Xử lý ảnh Flycam",
+        "en": "Photogrammetry workspace"
+      },
+      "icon": "camera",
+      "platforms": [
+        "desktop"
+      ]
+    },
+    {
+      "id": "workspace.processing",
+      "group": {
+        "vi": "Xử lý",
+        "en": "Processing"
+      },
+      "labels": {
+        "vi": "Công cụ xử lý",
+        "en": "Processing tools"
+      },
+      "icon": "processing",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "workspace.plugins",
+      "group": {
+        "vi": "Plugins",
+        "en": "Plugins"
+      },
+      "labels": {
+        "vi": "Plugin & công cụ mở rộng",
+        "en": "Plugins and extensions"
+      },
+      "icon": "extension",
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    {
+      "id": "workspace.layout",
+      "group": {
+        "vi": "Cửa sổ",
+        "en": "Window"
+      },
+      "labels": {
+        "vi": "In & xuất bản",
+        "en": "Print and layout"
+      },
+      "icon": "print",
+      "platforms": [
+        "web",
+        "desktop"
+      ]
+    },
+    {
+      "id": "window.move_display",
+      "group": {
+        "vi": "Cửa sổ",
+        "en": "Window"
+      },
+      "labels": {
+        "vi": "Di chuyển sang màn hình khác",
+        "en": "Move to another display"
+      },
+      "icon": "monitor",
+      "platforms": [
+        "desktop"
+      ]
+    },
+    {
+      "id": "cloud.connect",
+      "group": {
+        "vi": "Kết nối",
+        "en": "Connection"
+      },
+      "labels": {
+        "vi": "Kết nối máy chủ",
+        "en": "Connect server"
+      },
+      "icon": "cloud",
+      "platforms": [
+        "web",
+        "mobile"
+      ]
+    },
+    {
+      "id": "help.diagnostics",
+      "group": {
+        "vi": "Trợ giúp",
+        "en": "Help"
+      },
+      "labels": {
+        "vi": "Chẩn đoán hệ thống",
+        "en": "System diagnostics"
+      },
+      "icon": "diagnostics",
+      "platforms": [
+        "desktop"
+      ]
+    }
   ]
 }
