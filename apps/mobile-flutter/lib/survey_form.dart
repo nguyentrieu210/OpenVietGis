@@ -37,7 +37,7 @@ Future<Map<String,dynamic>?> showSurveyForm(BuildContext context,{
        initialValue:values[f['name']]==true?'true':values[f['name']]==false?'false':'unset',
        decoration:InputDecoration(labelText:'${f['name']}${f['required']==true?' *':''}'),
        items:[DropdownMenuItem(value:'unset',child:Text(vi?'Chưa chọn':'Unset')),DropdownMenuItem(value:'true',child:Text(vi?'Có':'Yes')),DropdownMenuItem(value:'false',child:Text(vi?'Không':'No'))],
-       validator:(v)=>f['required']==true&&v=='unset'?(vi?'Bắt buộc':'Required'):null,
+       validator:(v)=>f['required']==true&&(v==null||v=='unset')?(vi?'Bắt buộc':'Required'):null,
        onChanged:(v)=>refresh(()=>values[f['name'] as String]=v=='unset'?null:v=='true'),
       )
      else Padding(padding:const EdgeInsets.only(bottom:12),child:TextFormField(
@@ -52,7 +52,7 @@ Future<Map<String,dynamic>?> showSurveyForm(BuildContext context,{
      if(!form.currentState!.validate())return;
      for(final f in fields){
       final name=f['name'] as String,kind=f['kind'];
-      if(kind=='boolean')continue;
+      if(kind=='boolean'){values[name]=values[name] is bool?values[name]:null;continue;}
       final v=controllers[name]!.text;
       values[name]=v.isEmpty?null:kind=='integer'?int.parse(v.trim()):kind=='number'?double.parse(v.trim()):v;
      }
