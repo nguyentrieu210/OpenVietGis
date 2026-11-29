@@ -150,6 +150,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(discard!=true||!mounted)return;
     }
     if(save){
+      final minimum=kind=='polygon'?3:kind=='line'?2:1;
+      if(_vertices.length<minimum){
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.controller.vi?'Chưa đủ đỉnh để lưu':'Not enough vertices to save')));return;
+      }
       setState(()=>_editingBusy=true);
       try{await widget.controller.draw(kind,[for(final p in _vertices)...[p.longitude,p.latitude]],{});}
       catch(_){if(mounted){setState(()=>_editingBusy=false);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Invalid geometry or attribute constraints')));}return;}
@@ -167,9 +171,13 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       ListTile(leading:const Icon(Icons.navigation_outlined),title:Text(vi?'Dẫn hướng điểm mốc':'Waypoint guidance'),onTap:()=>Navigator.pop(sheet,'navigate')),
       if(widget.onSurvey!=null)ListTile(leading:const Icon(Icons.gps_fixed),title:Text(vi?'Điểm mốc / Tracklog':'Waypoints / Tracklog'),onTap:()=>Navigator.pop(sheet,'survey')),
       for(final item in ['point','line','polygon'])ListTile(title:Text(item=='point'?(vi?'Điểm':'Point'):item=='line'?(vi?'Đường':'Line'):(vi?'Vùng':'Polygon')),onTap:()=>Navigator.pop(sheet,item)),
-      ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(false));}),
-      ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(true));}),
+      ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:()=>Navigator.pop(sheet,'undo')),
+      ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:()=>Navigator.pop(sheet,'redo')),
     ])));
+    if((kind=='undo'||kind=='redo')&&mounted){
+      try{await widget.controller.history(kind=='redo');}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không thực hiện được lịch sử chỉnh sửa':'Unable to apply edit history')));}
+      return;
+    }
     if(kind=='navigate'&&mounted){await _waypoint();return;}
     if(kind=='survey'&&mounted){widget.onSurvey?.call();return;}
     if(kind!=null&&mounted){setState(()=>_drawing=kind);widget.onDraftChanged?.call(true);}
@@ -384,12 +392,12 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }finally{x.dispose();y.dispose();}
     if(chosen==null||!mounted)return;
     setState(()=>_destination=chosen);
-    await _gpsMarker();
+    try{await _gpsMarker();}catch(_){if(mounted)setState(()=>_failed=true);}
     if(mounted)await _locate();
   }
   Future<void> _clearWaypoint()async{
     setState(()=>_destination=null);
-    await _gpsMarker();
+    try{await _gpsMarker();}catch(_){if(mounted)setState(()=>_failed=true);}
   }
   Future<void> showLayers()async{
     if(_drawing!=null)return;
