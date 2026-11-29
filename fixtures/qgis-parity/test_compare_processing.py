@@ -175,6 +175,8 @@ class ComparisonTest(unittest.TestCase):
             "source_feature_id": "pt2", "overlay_feature_id": None,
             "code": "pt2", "x": 60.0, "y": 60.0,
         })
+        self.q["actual"]["mixed_crs_reproject"]["features"] = 2
+        self.r["actual"]["mixed_crs_reproject"]["features"] = 2
         rrows[0]["x"], rrows[0]["y"] = 60.0, 60.0
         rrows[1]["x"], rrows[1]["y"] = 50.0, 50.0
         with self.assertRaisesRegex(ValueError, "Reproject coordinate mismatch"):
