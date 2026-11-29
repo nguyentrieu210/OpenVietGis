@@ -127,13 +127,40 @@ pub struct QualifiedAlignment{
 }
 pub fn qualify_alignment(flight:&PreparedFlight,expected_model:&str,epsg:u16,vertical_datum:&str,
  marks:&[GroundMark<'_>],policy:super::control_network::Policy,cancel:&AtomicBool)->Result<QualifiedAlignment,Error>{
+ qualify_model(&flight.root,&flight.model,&flight.model_sha256,expected_model,epsg,vertical_datum,marks,policy,cancel)
+}
+/// Reopen a verified persisted camera model without rerunning sparse reconstruction.
+/// Input identity is supplied by the existing trusted sparse receipt.
+pub fn reopen_model(root:&Path,expected_model:&str,registered:usize,cancel:&AtomicBool)->Result<local_worker::Prepared,Error>{
+ if !root.is_absolute()||!super::digest(expected_model)||!(2..=4096).contains(&registered){return Err(Error::Invalid);}
+ for rel in ["","model-text","dense","dense/images","dense/sparse"]{
+ if !fs::symlink_metadata(root.join(rel))?.file_type().is_dir(){return Err(Error::Invalid);}
+ }
+ let read=|name:&str,cap:u64|->Result<String,Error>{
+ let path=root.join("model-text").join(name);let m=fs::symlink_metadata(&path)?;
+ if !m.file_type().is_file()||m.len()>cap{return Err(Error::Limit);}
+ let mut s=String::new();File::open(path)?.take(cap+1).read_to_string(&mut s)?;
+ if s.len()as u64!=m.len(){return Err(Error::Invalid);}Ok(s)
+ };
+ let cameras=read("cameras.txt",16<<20)?;let images=read("images.txt",128<<20)?;
+ let views=colmap_model::parse(&cameras,&images,registered).map_err(|_|Error::Invalid)?;
+ if views.len()!=registered||model_digest(root,&views,cancel)?!=expected_model{return Err(Error::Invalid);}
+ Ok(local_worker::Prepared{images:root.join("dense/images"),views})
+}
+pub fn qualify_saved_model(root:&Path,expected_model:&str,registered:usize,epsg:u16,vertical_datum:&str,
+ marks:&[GroundMark<'_>],policy:super::control_network::Policy,cancel:&AtomicBool)->Result<QualifiedAlignment,Error>{
+ let model=reopen_model(root,expected_model,registered,cancel)?;
+ qualify_model(root,&model,expected_model,expected_model,epsg,vertical_datum,marks,policy,cancel)
+}
+fn qualify_model(root:&Path,model:&local_worker::Prepared,model_sha:&str,expected_model:&str,epsg:u16,vertical_datum:&str,
+ marks:&[GroundMark<'_>],policy:super::control_network::Policy,cancel:&AtomicBool)->Result<QualifiedAlignment,Error>{
  use super::{control_network,gcp};
- if expected_model!=flight.model_sha256||!((32601..=32660).contains(&epsg)||(32701..=32760).contains(&epsg))||
+ if expected_model!=model_sha||!((32601..=32660).contains(&epsg)||(32701..=32760).contains(&epsg))||
  vertical_datum.trim().is_empty()||vertical_datum.len()>128||vertical_datum.chars().any(char::is_control)||
  marks.len()>512||policy.min_controls<3||policy.min_checks<3{return Err(Error::Invalid);}
- if model_digest(&flight.root,&flight.model.views,cancel)?!=flight.model_sha256{return Err(Error::Invalid);}
- let views:BTreeMap<_,_>=flight.model.views.iter().map(|v|(v.id,v)).collect();
- if views.len()!=flight.model.views.len(){return Err(Error::Invalid);}
+ if model_digest(root,&model.views,cancel)?!=model_sha{return Err(Error::Invalid);}
+ let views:BTreeMap<_,_>=model.views.iter().map(|v|(v.id,v)).collect();
+ if views.len()!=model.views.len(){return Err(Error::Invalid);}
  let mut observations=Vec::with_capacity(marks.len());
  let mut total=0usize;
  for m in marks{
@@ -156,7 +183,7 @@ pub fn qualify_alignment(flight:&PreparedFlight,expected_model:&str,epsg:u16,ver
  let report=control_network::align(&input,policy).map_err(Error::Control)?;
  if cancel.load(Ordering::Acquire){return Err(Error::Cancelled);}
  if !report.passed{return Err(Error::Checkpoint);}
- Ok(QualifiedAlignment{model_sha256:flight.model_sha256.clone(),alignment:report.alignment,epsg,vertical_datum:vertical_datum.to_owned(),report})
+ Ok(QualifiedAlignment{model_sha256:model_sha.to_owned(),alignment:report.alignment,epsg,vertical_datum:vertical_datum.to_owned(),report})
 }
 /// Host-issued provenance must bind the fused cloud to the same local frame,
 /// model hash and vertical datum; a matching digest alone cannot prove geometry.
