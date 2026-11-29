@@ -1,0 +1,2 @@
+# W15 Gaussian primitive ingestion
+Strict canonical float32 binary little-endian 3DGS PLY schema (SH degrees 0–3), streaming validation, log-scale/opacity/quaternion decoding, finite and resource bounds, exact EOF. Emits position, anisotropic scale, unit quaternion, opacity and DC coefficients; higher SH are validated but not retained in emitted primitive. This is ingestion, not training, rendering, or survey geometry. Two synthetic tests authored, not run.
