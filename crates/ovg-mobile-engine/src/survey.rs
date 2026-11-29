@@ -52,3 +52,24 @@ pub fn parse_gga(line:&str,utc_ms:i64)->Result<Fix,Error>{
  let fix=Fix{lon:angle(f[4],f[5],false)?,lat:angle(f[2],f[3],true)?,accuracy_m:None,altitude_m:Some(f[9].parse().map_err(|_|Error::InvalidBatch)?),utc_ms,provider:"nmea".into(),quality:quality.into(),satellites:Some(satellites)};
  validate_fix(&fix)?;Ok(fix)
 }
+
+#[cfg(test)]
+mod live_tests{
+ use super::*;
+ fn gga(time:&str)->String{
+  let body=format!("GNGGA,{time},1050.000,N,10642.000,E,4,12,0.9,20.0,M,0.0,M,,");
+  format!("${body}*{:02X}",body.bytes().fold(0u8,|a,b|a^b))
+ }
+ #[test]
+ fn live_gga_midnight_and_stale(){
+  let day=20_000i64*86_400_000;
+  let fix=parse_live_gga(&gga("235959.000"),day+1000).unwrap();
+  assert_eq!(fix.utc_ms,day-1000);
+  assert_eq!(fix.quality,"rtk_fixed");
+  assert_eq!(fix.satellites,Some(12));
+  assert_eq!(fix.accuracy_m,None);
+  assert!(parse_live_gga(&gga("120000.000"),day+1000).is_err());
+  assert_eq!(parse_live_gga(&gga("000001.000"),day-1000).unwrap().utc_ms,day+1000);
+  assert!(parse_live_gga("$GNGGA,000001.000*00",day+1000).is_err());
+ }
+}
