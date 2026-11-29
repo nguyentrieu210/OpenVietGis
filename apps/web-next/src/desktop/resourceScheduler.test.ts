@@ -32,6 +32,21 @@ describe("revision-scoped rendering",()=>{
   expect(s.stats()).toMatchObject({active:2,pending:1});finish[0]!(new ArrayBuffer(1));await a;await tick();expect(finish.length).toBe(3);
   finish[1]!(new ArrayBuffer(1));finish[2]!(new ArrayBuffer(1));await Promise.all([b,c]);
  });
+ it("dispatches higher priority first and bounds deduplicated subscribers",async()=>{
+  const s=new RenderScheduler(64,1,32,4);s.activate("a");let release!:(b:ArrayBuffer)=>void;
+  const a=s.read("a","active",signal().signal,()=>new Promise(r=>release=r));
+  const order:string[]=[];const low=s.read("a","low",signal().signal,async()=>{order.push("low");return new ArrayBuffer(1)},0);
+  const high=s.read("a","high",signal().signal,async()=>{order.push("high");return new ArrayBuffer(1)},3);
+  await tick();release(new ArrayBuffer(1));await Promise.all([a,low,high]);expect(order).toEqual(["high","low"]);
+  let done!:(b:ArrayBuffer)=>void;const requests=Array.from({length:16},()=>s.read("a","shared",signal().signal,()=>new Promise(r=>done=r)));
+  await expect(s.read("a","shared",signal().signal,async()=>new ArrayBuffer(1))).rejects.toThrow("RESOURCE_BUSY");await tick();done(new ArrayBuffer(1));await Promise.all(requests);
+  expect(s.stats().completed).toBe(4);
+ });
+ it("bounds zero-byte tile cache entry count",async()=>{
+  const s=new RenderScheduler(16,1,4,4);s.activate("a");
+  for(let i=0;i<2055;i++)await s.read("a",String(i),signal().signal,async()=>new ArrayBuffer(0));
+  expect(s.stats().entries).toBe(2048);
+ });
  it("reports a reproducible cold/warm scheduler microbenchmark",async()=>{
   const s=new RenderScheduler(64*1024*1024,4,64);s.activate("fixture");
   const sizes=Array.from({length:40},(_,i)=>65536+i*1024),load=vi.fn(async(n:number)=>new ArrayBuffer(sizes[n]!));
