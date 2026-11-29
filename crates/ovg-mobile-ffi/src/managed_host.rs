@@ -4,6 +4,9 @@
 use std::{path::{Path,PathBuf},sync::Mutex,time::{Instant,SystemTime,UNIX_EPOCH}};
 use ovg_managed_mobile::{Scope,Error,lease::{Clock,Lease},store::Store,sync::{Commit,Receipt}};
 use zeroize::Zeroizing;
+use sha2::{Digest,Sha256};
+use ed25519_dalek::{Signature,VerifyingKey};
+use ovg_project_store::media::MediaKeys;
 use uuid::Uuid;
 
 const MAX_BYTES:usize=16*1024*1024;
@@ -101,6 +104,7 @@ pub(crate) fn with_active<T>(action:impl FnOnce(&ManagedHost)->Result<T,Error>)-
  result
 }
 pub(crate) fn detach()->Result<(),Error>{
+ PENDING.lock().map_err(|_|Error::Locked)?.take();
  let mut active=ACTIVE.lock().map_err(|_|Error::Locked)?;
  if let Some(host)=active.take(){host.lock()?;}Ok(())
 }
@@ -139,4 +143,51 @@ mod tests {
   assert!(matches!(with_active(|host|host.status(None,25)),Err(Error::Locked)));
   detach().unwrap();
  }
+}
+
+/// Compile-time deployment pins: never trust a key supplied by a response.
+fn trust(scope:&Scope)->Result<(VerifyingKey,&'static str),Error>{
+ if Some(scope.origin.as_str())!=option_env!("OVG_MOBILE_OFFLINE_TRUST_ORIGIN")||scope.origin!=scope.issuer{return Err(Error::Locked);}
+ let raw=option_env!("OVG_MOBILE_OFFLINE_TRUST_KEY_HEX").ok_or(Error::Locked)?;
+ let id=option_env!("OVG_MOBILE_OFFLINE_TRUST_KEY_ID").filter(|s|!s.is_empty()).ok_or(Error::Locked)?;
+ if raw.len()!=64||!raw.is_ascii(){return Err(Error::Locked);}
+ let mut key=[0u8;32];
+ for(i,b)in key.iter_mut().enumerate(){*b=u8::from_str_radix(&raw[2*i..2*i+2],16).map_err(|_|Error::Locked)?;}
+ Ok((VerifyingKey::from_bytes(&key).map_err(|_|Error::Locked)?,id))
+}
+struct Pending { scope:Scope, challenge:String, clock:HostClock }
+static PENDING:Mutex<Option<Pending>>=Mutex::new(None);
+pub(crate) fn begin_enrollment(scope:Scope)->Result<String,Error>{
+ scope.validate()?;trust(&scope)?;
+ if !crate::media_keys::PlatformKeys::available(){return Err(Error::Locked);}
+ let mut pending=PENDING.lock().map_err(|_|Error::Locked)?;
+ if ACTIVE.lock().map_err(|_|Error::Locked)?.is_some(){return Err(Error::Conflict);}
+ let challenge=Uuid::new_v4().simple().to_string();
+ *pending=Some(Pending{scope,challenge:challenge.clone(),clock:HostClock::new()});
+ Ok(challenge)
+}
+pub(crate) fn install_enrollment(root:&Path,scope:&Scope,payload:&[u8],signature:&[u8],proof:&[u8],package:&[u8])->Result<(),Error>{
+ let mut pending=PENDING.lock().map_err(|_|Error::Locked)?;
+ let p=pending.take().ok_or(Error::Locked)?;
+ if &p.scope!=scope||p.clock.start.elapsed().as_secs()>60||payload.len()>8192||package.len()>10*1024*1024{return Err(Error::Locked);}
+ let (key,key_id)=trust(scope)?;
+ let sig:[u8;64]=signature.try_into().map_err(|_|Error::Invalid)?;
+ let proof_sig:[u8;64]=proof.try_into().map_err(|_|Error::Invalid)?;
+ let digest=Sha256::digest(payload).iter().map(|b|format!("{b:02x}")).collect::<String>();
+ let proof_message=format!("ovg-mobile-offline-v1:{}:{}",p.challenge,digest);
+ key.verify_strict(proof_message.as_bytes(),&Signature::from_bytes(&proof_sig)).map_err(|_|Error::Locked)?;
+ let claims:ovg_managed_mobile::lease::Claims=serde_json::from_slice(payload).map_err(|_|Error::Invalid)?;
+ if claims.can_edit{return Err(Error::Locked);}
+ let anchor=p.clock.now()?;
+ let elapsed=i64::try_from(anchor.monotonic_ms).map_err(|_|Error::Locked)?;
+ let server_ms=claims.issued_ms.checked_add(elapsed).ok_or(Error::Locked)?;
+ let lease=Lease::verify(payload,&sig,&key,key_id,scope,server_ms,anchor)?;
+ let mut h=Sha256::new();h.update(b"ovg-managed-sqlcipher-key-v1");h.update(scope.digest()?);
+ let digest=h.finalize();let mut bytes=[0u8;16];bytes.copy_from_slice(&digest[..16]);bytes[6]=(bytes[6]&15)|0x80;bytes[8]=(bytes[8]&63)|0x80;
+ let key_scope=Uuid::from_bytes(bytes);
+ crate::media_keys::PlatformKeys::provision(key_scope).map_err(|_|Error::Locked)?;
+ let raw_key=crate::media_keys::PlatformKeys.key_for(key_scope).map_err(|_|Error::Locked)?;
+ let host=ManagedHost::open(root,scope.clone(),lease,raw_key,p.clock)?;
+ host.install(package)?;
+ attach(host)
 }

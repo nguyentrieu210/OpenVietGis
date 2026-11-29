@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:path_provider/path_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
 import 'mobile_identity_links.dart';
@@ -118,6 +120,24 @@ final class MobileSignIn {
   return SyncQueuePage.parse(raw,after:after);
  }
  Future<void> lockSync()=>managedSyncLock();
+ Future<void> enrollOffline(List<String> layers)async{
+  final scope=identityScope,device=_device,epoch=_epoch;
+  if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
+  final scopeJson=jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session});
+  try{
+   final root=await getApplicationSupportDirectory();
+   final challenge=await managedOfflineBegin(scopeJson:scopeJson);
+   final response=await _read((c)=>c.mobileOfflinePackage(layers,challenge:challenge,consent:true));
+   if(epoch!=_epoch||!catalogReady||response['profile']!='mobile_offline_read_only')throw StateError('SCOPE_CLOSED');
+   Uint8List bytes(String field,int max){
+    final s=response[field];
+    if(s is! String||s.length>((max+2)~/3)*4)throw StateError('OFFLINE_PACKAGE_LIMIT');
+    final b=base64Decode(s);if(b.length>max)throw StateError('OFFLINE_PACKAGE_LIMIT');return b;
+   }
+   await managedOfflineInstall(rootPath:root.path,scopeJson:scopeJson,lease:bytes('lease',8192),signature:bytes('signature',64),challengeSignature:bytes('challenge_signature',64),package:bytes('package',10*1024*1024));
+   if(epoch!=_epoch||!catalogReady){await lockSync();throw StateError('SCOPE_CLOSED');}
+  }catch(_){await lockSync();rethrow;}
+ }
  /// Close local state first. Revocation is best effort and never retried
  /// with an uncertain token; return false if server revocation is unknown.
  Future<bool> cancel()async{

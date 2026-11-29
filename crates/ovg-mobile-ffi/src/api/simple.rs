@@ -701,3 +701,24 @@ pub fn managed_sync_lock()->Result<(),String>{
     crate::managed_host::detach().map_err(|e|e.to_string())?;
     Ok(())
 }
+
+pub fn managed_offline_begin(scope_json:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  return crate::managed_host::begin_enrollment(scope).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_offline_install(root_path:String,scope_json:String,lease:Vec<u8>,signature:Vec<u8>,challenge_signature:Vec<u8>,package:Vec<u8>)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  return crate::managed_host::install_enrollment(Path::new(&root_path),&scope,&lease,&signature,&challenge_signature,&package).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(root_path,scope_json,lease,signature,challenge_signature,package);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}

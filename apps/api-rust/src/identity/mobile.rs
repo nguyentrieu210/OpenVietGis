@@ -345,7 +345,7 @@ mod mobile_feature_tests {
  * host must pin the public key out of band; the response never grants trust. */
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OfflinePackageRequest { layers: Vec<Uuid>, consent: bool }
+struct OfflinePackageRequest { layers: Vec<Uuid>, consent: bool, challenge: String }
 
 fn offline_enrolled(org:Uuid, project:Uuid, user:Uuid, device:Uuid)->bool {
     let wanted=format!("{org}/{project}/{user}/{device}");
@@ -368,7 +368,7 @@ async fn offline_package(
     let pool=database(&state)?;
     let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
     let denied=||IdentityError::Http(StatusCode::FORBIDDEN,"offline cache enrollment required");
-    if !input.consent || input.layers.is_empty() || input.layers.len()>8
+    if !input.consent || input.challenge.len()!=32 || !input.challenge.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f')) || input.layers.is_empty() || input.layers.len()>8
        || input.layers.iter().any(Uuid::is_nil)
        || input.layers.iter().collect::<std::collections::HashSet<_>>().len()!=input.layers.len()
        || !offline_enrolled(org,project,actor.user_id,actor.device_id) {
@@ -408,7 +408,7 @@ async fn offline_package(
                 rows.push(json!({"feature_id":item["feature_id"],"geometry":geometry,"properties":item["attributes"],"content_revision":content}));
             }
             // Bound serialized payload before acquiring another page.
-            if serde_json::to_vec(&rows).map_err(|_|unavailable())?.len()>12*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
+            if serde_json::to_vec(&rows).map_err(|_|unavailable())?.len()>10*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
             match page["next_after_feature_id"].as_str(){
                 None=>break,
                 Some(next) if after.as_deref()!=Some(next)=>after=Some(next.to_owned()),
@@ -416,7 +416,7 @@ async fn offline_package(
             }
         }
         pages.push(json!({"layer_id":layer,"source_id":source_id,"content_revision":content,"schema_revision":schema,"cursor":cursor,"permission_epoch":epoch,"cacheable":true,"features":rows,"has_more":false,"next_offset":null}));
-        if serde_json::to_vec(&pages).map_err(|_|unavailable())?.len()>12*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
+        if serde_json::to_vec(&pages).map_err(|_|unavailable())?.len()>10*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
     }
     if read.mobile_offline_epoch().await?!=(cursor,epoch){return Err(IdentityError::Http(StatusCode::CONFLICT,"offline package changed"));}
     let package=serde_json::to_vec(&pages).map_err(|_|unavailable())?;
@@ -425,6 +425,8 @@ async fn offline_package(
     let claims=json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":false});
     let payload=serde_json::to_vec(&claims).map_err(|_|unavailable())?;
     let signature=signer.sign(&payload).to_bytes();
+    let proof=format!("ovg-mobile-offline-v1:{}:{}",input.challenge,hex::encode(Sha256::digest(&payload)));
+    let challenge_signature=signer.sign(proof.as_bytes()).to_bytes();
     read.commit().await?;
-    Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"package":STANDARD.encode(package),"server_ms":now,"profile":"mobile_offline_read_only"})))
+    Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"challenge_signature":STANDARD.encode(challenge_signature),"package":STANDARD.encode(package),"server_ms":now,"profile":"mobile_offline_read_only"})))
 }
