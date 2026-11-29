@@ -1,0 +1,2 @@
+# W15 experimental training provider ABI
+Host-only Linux NVIDIA runner ABI. The bundled training entrypoint is disabled with exit 78 because no Rust-native trainer exists. The Rust host interface has dataset digest checks and PLY/receipt validation, but this does not make a provider available. No Gaussian training capability is enabled; native implementation, parity tests, qualified pack, GPU evidence and independent quality acceptance are required.

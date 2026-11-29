@@ -1,0 +1,1 @@
+Desktop raw JPEG -> verified staged snapshot -> CPU COLMAP sparse/undistort -> persisted sparse receipt. Linux only, operator supplies OVG_PHOTO_COLMAP and OVG_PHOTO_COLMAP_SHA256 plus qualified sandbox/quota. UI status/cancel. No dense/DSM/ortho yet, no Windows route, no hardware or compile verification. Retain failed job directories for reconciliation.

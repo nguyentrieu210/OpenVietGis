@@ -28,7 +28,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # Temporary exact source pin until PR 103 is merged; switch to local path deps at convergence.
 ovg-mobile-engine = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "b5b58ca7096735bb6460b21df925e86695e47184" }
 ovg-local-storage = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "b5b58ca7096735bb6460b21df925e86695e47184" }
-ovg-spatial = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "b5b58ca7096735bb6460b21df925e86695e47184" }
+ovg-spatial = { path = "../../../crates/ovg-spatial" }
 geo = { version = "=0.31.0", default-features = false }
 rusqlite = { version = "=0.32.1", features = ["bundled"] }
 tempfile = "3"
@@ -43,3 +43,13 @@ ovg-project-store = { path = "../../../crates/ovg-project-store" }
 ovg-native-providers = { path = "../../../crates/ovg-native-providers" }
 
 sha2 = "0.10"
+
+ovg-processing = { path = "../../../crates/ovg-processing" }
+
+# Keep the mobile/storage source pin until its branch merges, but use exactly
+# one shared crate identity throughout the native desktop graph.
+[patch."https://github.com/nguyentrieu210/OpenVietGis"]
+ovg-core = { path = "../../../crates/ovg-core" }
+ovg-spatial = { path = "../../../crates/ovg-spatial" }
+ovg-processing = { path = "../../../crates/ovg-processing" }
+ovg-sync = { path = "../../../crates/ovg-sync" }

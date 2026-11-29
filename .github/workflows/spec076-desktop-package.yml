@@ -1,0 +1,49 @@
+name: SPEC 076 unsigned desktop package candidates
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/spec076-desktop-package.yml'
+      - 'apps/desktop/src-tauri/tauri.package.conf.json'
+permissions:
+  contents: read
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: nsis
+          - os: ubuntu-22.04
+            bundle: deb
+          - os: macos-14
+            bundle: dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      VITE_OVG_DESKTOP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @openvietgis/web-next build
+      - run: cargo install tauri-cli --version 2.8.4 --locked
+      - run: cargo tauri icon ../../../infra/desktop/candidate-icon.svg
+        working-directory: apps/desktop/src-tauri
+      - run: cargo tauri build --bundles ${{ matrix.bundle }} --config tauri.package.conf.json
+        working-directory: apps/desktop/src-tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-desktop-${{ matrix.os }}
+          path: apps/desktop/src-tauri/target/release/bundle/
+          if-no-files-found: error

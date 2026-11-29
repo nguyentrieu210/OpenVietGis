@@ -1,0 +1,4 @@
+# No RINEX solver is provided by SPEC 076 yet.
+FROM alpine:3.21
+RUN printf '#!/bin/sh\necho "Rust-native RINEX solver is not available; capability disabled" >&2\nexit 78\n' > /usr/local/bin/ovg-provider-unavailable && chmod 0555 /usr/local/bin/ovg-provider-unavailable
+ENTRYPOINT ["/usr/local/bin/ovg-provider-unavailable"]

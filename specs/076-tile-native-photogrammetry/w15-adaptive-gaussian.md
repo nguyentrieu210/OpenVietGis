@@ -1,0 +1,2 @@
+# W15 adaptive Gaussian optimization
+Trainer now periodically prunes observed low-opacity primitives and splits high world-space gradient candidates along major covariance axis, under configured cap. Preserves Adam state for unaffected rows, resets split moments, evaluates final count in existing quality report. Uses packed gaussian_ids visibility, not screen-space DefaultStrategy. No actual GPU test, no empirical comparison or hard VRAM cap.

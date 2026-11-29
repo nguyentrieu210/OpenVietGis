@@ -21,6 +21,19 @@ function host():Host {
   return h;
 }
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
+export type PhotoCamera={id:number;name:string;width:number;height:number};
+export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
+export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
+export type PhotoDenseGrid={origin_x:number;origin_y:number;gsd:number;width:number;height:number;min_coverage:number};
+export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:string;epsg:number;vertical_datum:string;control_count:number;check_count:number;xy_rmse:number;z_rmse:number;max_3d:number;rejected_controls:string[]};
+export type PhotoSparseProgress={phase:number;completed:number;total:number};
+export type PhotoSparseReceipt={job_id:string;input_sha256:string;model_sha256:string;registered:number;total:number};
+export type PhotoInventory={count:number;bytes:number;pixels:number;gps_count:number;metadata_errors:number;non_default_orientation:number;min_width:number;max_width:number;min_height:number;max_height:number};
+export type PhotoDataset={count:number;bytes:number;manifest_sha256:string};
+export type PhotoProgress={completed:number;copied:number;total_files:number;total_bytes:number};
+export type PhotoRenderProgress={completed_tiles:number;total_tiles:number;cancelling:boolean};
+export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:number;pixels:number;covered:number;written_bytes:number;epsg:number}};
+export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export type LocalPluginManifest={extension_key:string;version:string;api_compatibility:string;display_name:string;description:string;permissions:string[];commands:{id:string;label:string;required_permission:string}[];capabilities:string[]};
@@ -31,6 +44,60 @@ export const localPlugins={
  run:(handle:string,expected:string,key:string,version:string,command:string,consent:boolean)=>host().core.invoke<{revision:string;data:unknown}>("desktop_plugin_run",{handle,expected,key,version,command,consent}),
 };
 export const desktop={
+  photoXYZ:async(handle:string,id:string,z:number,x:number,y:number,signal:AbortSignal):Promise<Uint8ClampedArray>=>{
+    if(![z,x,y].every(Number.isSafeInteger)||z<0||z>24||x<0||y<0||x>=2**z||y>=2**z)throw Error("INVALID_TILE");
+    if(signal.aborted)throw new DOMException("Aborted","AbortError");
+    const requestId=crypto.randomUUID();
+    const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+    signal.addEventListener("abort",cancel,{once:true});
+    try{
+      const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_xyz",{handle,id,z,x,y,requestId});
+      if(signal.aborted)throw new DOMException("Aborted","AbortError");
+      const b=raw instanceof ArrayBuffer?new Uint8ClampedArray(raw):Uint8ClampedArray.from(raw);
+      if(b.length!==262144)throw Error("INVALID_TILE");
+      return b;
+    }finally{signal.removeEventListener("abort",cancel)}
+  },
+  photoOverview:async(handle:string,id:string,signal:AbortSignal):Promise<PhotoOverview>=>{
+    const requestId=crypto.randomUUID();
+    if(signal.aborted)throw new DOMException("Aborted","AbortError");
+    const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+    signal.addEventListener("abort",cancel,{once:true});
+    try{
+      const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_overview",{handle,id,requestId});
+      if(signal.aborted)throw new DOMException("Aborted","AbortError");
+      const b=raw instanceof ArrayBuffer?new Uint8Array(raw):Uint8Array.from(raw);
+      if(b.length<4||b.length>4+2048+4194304)throw Error("INVALID_PREVIEW");
+      const n=new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(0,true);
+      if(n===0||n>2048||n+4>b.length)throw Error("INVALID_PREVIEW");
+      const m=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(b.subarray(4,4+n))) as Omit<PhotoOverview,"rgba">;
+      if(!Number.isInteger(m.width)||!Number.isInteger(m.height)||m.width<1||m.height<1||m.width>1024||m.height>1024||
+        !Array.isArray(m.corners)||m.corners.length!==4||m.corners.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>84)||
+        b.length-4-n!==4*m.width*m.height)throw Error("INVALID_PREVIEW");
+      return {...m,rgba:new Uint8ClampedArray(b.subarray(4+n))};
+    }finally{signal.removeEventListener("abort",cancel)}
+  },
+  photoRenderPrepared:(handle:string,id:string)=>host().core.invoke<PhotoRenderReceipt|null>("desktop_photo_render_prepared",{handle,id}),
+  photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
+  photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
+  photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
+  photoCameraImage:async(handle:string,sparseId:string,viewId:number)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_camera_image",{handle,sparseId,viewId});return b instanceof ArrayBuffer?new Uint8Array(b):Uint8Array.from(b);},
+  photoProducts:(handle:string)=>host().core.invoke<PhotoProduct[]>("desktop_photo_products",{handle}),
+  photoExportProducts:(handle:string,id:string,productId:string,dtm:boolean,tiles=false)=>host().core.invoke<string|null>("desktop_photo_export_products",{handle,id,productId,dtm,tiles}),
+  photoTerrainScene:async(handle:string,productId:string)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_terrain_scene",{handle,productId});return b instanceof ArrayBuffer?b:Uint8Array.from(b).buffer;},
+  photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),
+  photoAlignments:(handle:string)=>host().core.invoke<PhotoAlignmentReceipt[]>("desktop_photo_alignments",{handle}),
+  photoDense:(handle:string,id:string,alignmentId:string,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,grid}),
+  photoDenseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_dense_status",{handle,id}),
+  photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
+  photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),
+  photoSparse:(handle:string,id:string,ordered:boolean)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered}),
+  photoSparseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_sparse_status",{handle,id}),
+  photoStage:(handle:string,id:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_stage",{handle,id}),
+  photoStatus:(handle:string,id:string)=>host().core.invoke<PhotoProgress|null>("desktop_photo_status",{handle,id}),
+  photoCancel:(handle:string,id:string)=>host().core.invoke<void>("desktop_photo_cancel",{handle,id}),
+  photoInspect:(handle:string)=>host().core.invoke<PhotoInventory|null>("desktop_photo_inspect",{handle}),
   displays:()=>host().core.invoke<WorkspaceDisplay[]>("desktop_displays"),
   moveDisplay:(target:DisplayKey)=>host().core.invoke<void>("desktop_move_display",{target}),
   capabilities:()=>host().core.invoke<Capabilities>("desktop_capabilities"),

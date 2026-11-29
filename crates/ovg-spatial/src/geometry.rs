@@ -1053,6 +1053,25 @@ mod tests {
     }
 
     #[test]
+    fn strict_xy_accepts_plain_and_rejects_nested_srid_and_z() {
+        let limits = ValidationLimits::default();
+        let point = Geometry::Point(Point::new(1., 2.));
+        let xy = encode_wkb(&point, None).unwrap();
+        assert!(parse_xy_wkb(&xy, &limits).is_ok());
+        let srid = encode_wkb(&point, Some(4326)).unwrap();
+        assert!(parse_xy_wkb(&srid, &limits).is_err());
+        assert!(parse_wkb(&srid, &limits).is_ok());
+        let mut nested = vec![1];
+        nested.extend(7u32.to_le_bytes());
+        nested.extend(1u32.to_le_bytes());
+        nested.extend(&srid);
+        assert!(parse_xy_wkb(&nested, &limits).is_err());
+        let mut z = xy.clone();
+        z[1..5].copy_from_slice(&1001u32.to_le_bytes());
+        z.extend(3f64.to_le_bytes());
+        assert!(parse_xy_wkb(&z, &limits).is_err());
+    }
+    #[test]
     fn rejects_unclosed_ring_non_finite_and_giant_geometry() {
         let limits = ValidationLimits {
             max_vertices: 5,
