@@ -1,10 +1,15 @@
-import {useEffect,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
+import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
 import {DockviewReact,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button} from './primitives';
 
 export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';initialWidth?:number;initialHeight?:number};
+const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
+function RegisteredPanel(props:IDockviewPanelProps){
+ const Render=useContext(RegistryContext).get(props.api.id)?.render;
+ return Render?<Render {...props}/>:null;
+}
 export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,browserPopout:false,nativeWindow:false});
 export type Preset='qgis'|'map'|'analysis';
 export type Scope={account:string;project:string;workspace:string};
@@ -62,8 +67,9 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  validateRegistry(panels);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const live=useRef({panels,onReady,onPersistence});live.current={panels,onReady,onPersistence};
- const [registry]=useState(()=>Object.fromEntries(panels.map(s=>[s.id,s.render])));
- const registryIds=Object.keys(registry).sort().join('|');if(registryIds!==panels.map(s=>s.id).sort().join('|'))throw Error('Remount workbench for registry changes');
+ const registryIds=panels.map(s=>s.id).sort().join('|');
+ const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
+ const specs=new Map(panels.map(s=>[s.id,s]));
  const persist=(a:DockviewApi)=>{try{live.current.onPersistence?.(saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels))}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
@@ -71,18 +77,33 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
   disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
+ // The Dockview React child applies its component options before this host effect.
+ // Registry revocation is not a user layout action and must also work while locked.
+ useEffect(()=>{
+  if(!api)return;
+  const available=new Map(panels.map(s=>[s.id,s]));
+  for(const p of [...api.panels]){
+   const spec=available.get(p.id);
+   if(!spec||(managed&&visiblePanels&&!spec.persistent&&!visiblePanels.includes(p.id)))api.removePanel(p);
+   else if(p.api.title!==spec.title)p.api.setTitle(spec.title);
+  }
+  for(const s of panels){
+   if(api.getPanel(s.id)||(!s.persistent&&!(managed&&visiblePanels?.includes(s.id))))continue;
+   api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80});
+  }
+ },[api,panels,managed,visiblePanels]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  const tab=({api:panelApi}:IDockviewPanelHeaderProps)=><span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||panels.some(s=>s.id===panelApi.id&&s.persistent)} disabled={locked} aria-label={'Close '+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed)panelApi.close()}}>×</button></span>;
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
  const find=()=>api?.getPanel(activeSelection);
- const open=()=>{if(!api||locked)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:'within'}})};
+ const open=()=>{if(!api||locked)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
  const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!locked&&p&&map&&p.id!==map.id)p.api.moveTo({group:map.group,position:direction})};
  const float=()=>{const p=find();if(!locked&&p&&api&&p.id!=='map')api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})};
- return <section className="ovg-workbench"><div className="ovg-workbench-tools">
+ return <RegistryContext.Provider value={specs}><section className="ovg-workbench"><div className="ovg-workbench-tools">
  <select aria-label="Panel" value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
  <Button disabled={locked} onClick={open}>Open panel</Button><Button disabled={locked} onClick={()=>move('left')}>Dock left</Button><Button disabled={locked} onClick={()=>move('right')}>Dock right</Button><Button disabled={locked} onClick={()=>move('bottom')}>Dock bottom</Button><Button disabled={locked} onClick={()=>move('center')}>Dock tab</Button><Button disabled={locked} onClick={float}>Float panel</Button>
  <Button disabled={locked} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>Maximize / restore</Button>
  <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset,managed?visiblePanels:undefined)}}>Reset layout</Button>{children}</div>
- <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={tab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={()=>[]} disableDnd={locked} /></div></section>
+ <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={tab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={()=>[]} disableDnd={locked} /></div></section></RegistryContext.Provider>
 }

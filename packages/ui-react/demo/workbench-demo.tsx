@@ -10,6 +10,7 @@ function MapPanel({api}:IDockviewPanelProps){
 const Simple=({api}:IDockviewPanelProps)=><div data-testid={api.id+'-panel'}>{api.title} content</div>;
 const panels:PanelSpec[]=[{id:'map',title:'Map',render:MapPanel,persistent:true},{id:'layers',title:'Layers',render:Simple},{id:'inspector',title:'Inspector',render:Simple},{id:'attributes',title:'Attributes',render:Simple}];
 export function WorkbenchDemo(){
- const [account,setAccount]=useState('a'),[saved,setSaved]=useState(false);
- return <div style={{height:'98vh'}}><Workbench scope={{account,project:'p1',workspace:'gis'}} panels={panels} canReset={()=>true} onPersistence={setSaved}><button onClick={()=>setAccount(a=>a==='a'?'b':'a')}>Switch account</button><output data-testid="saved">{saved?'saved':'not saved'}</output></Workbench></div>;
+ const [account,setAccount]=useState('a'),[saved,setSaved]=useState(false),[installed,setInstalled]=useState(false),[locked,setLocked]=useState(false);
+ const dynamic=installed?[...panels,{id:'plugin:survey:results',title:'Survey results',render:Simple,placement:'right' as const}]:panels;
+ return <div style={{height:'98vh'}}><Workbench scope={{account,project:'p1',workspace:'gis'}} panels={dynamic} locked={locked} canReset={()=>true} onPersistence={setSaved}><button onClick={()=>setAccount(a=>a==='a'?'b':'a')}>Switch account</button><button onClick={()=>setInstalled(x=>!x)}>Toggle plugin</button><button onClick={()=>setLocked(x=>!x)}>Toggle lock</button><output data-testid="saved">{saved?'saved':'not saved'}</output></Workbench></div>;
 }

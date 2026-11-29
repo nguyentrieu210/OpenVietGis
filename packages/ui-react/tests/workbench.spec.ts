@@ -47,3 +47,18 @@ test('splitter resize preserves canvas and reset recovers defaults',async({page}
  await expect(map).toHaveAttribute('data-mount',mount!);
  await page.getByRole('button',{name:'Close Inspector'}).click();await page.getByRole('button',{name:'Reset layout'}).click();await expect(page.getByTestId('inspector-panel')).toBeVisible();
 });
+test('dynamic registry adds and revokes a plugin without remounting the map, even when locked',async({page})=>{
+ await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ const mount=await map.getAttribute('data-mount');await map.getByRole('button',{name:'Edit 0'}).click();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');
+ await page.getByRole('button',{name:'Open panel'}).click();
+ await expect(page.getByTestId('plugin:survey:results-panel')).toBeVisible();
+ await page.getByRole('button',{name:'Toggle lock'}).click();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();
+ await expect(page.getByTestId('plugin:survey:results-panel')).toHaveCount(0);
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+ const k=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(async()=>page.evaluate(key=>Object.keys(JSON.parse(localStorage.getItem(key)||'{}').layout?.panels||{}).includes('plugin:survey:results'),k)).toBe(false);
+});
