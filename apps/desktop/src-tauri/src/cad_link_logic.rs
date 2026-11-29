@@ -243,6 +243,62 @@ fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value,epsg:u32)->R<()>{
  };
  crate::cad_preview::edit(src,out,h,&edit)
 }
+/// Validate a single, unbound GIS feature against a converged CAD base.
+ /// Read twice (before native process and at publication) under the same CAS.
+pub(super) fn native_create_preflight(store:&Store,layer:Uuid,asset:Uuid,feature:Uuid,rev:u64,epsg:u32)->R<Image>{
+ let link=store.cad_link(layer,rev).map_err(|_|"STORE_QUERY_FAILED")?.ok_or("CAD_LINK_REQUIRED")?;
+ if link.asset!=asset||link.source_epsg!=epsg{return Err("CAD_LINK_SOURCE_CHANGED")}
+ if link.automatic{return Err("CAD_NATIVE_CREATE_REQUIRES_MANUAL_LINK")}
+ if store.cad_versions().map_err(|_|"STORE_QUERY_FAILED")?.iter().any(|v|v.parent==asset){return Err("CAD_PENDING_CHILD")}
+ let(_d,_p,meta,base)=load_link_crs(store,asset,rev,epsg)?;
+ let(rows,bindings)=linked_rows(store,&link,&base,&meta,rev)?;
+ if rows.len()!=base.features().len()+1||rows.len()>64{return Err("CAD_CREATE_REQUIRES_SINGLE_GIS_ADDITION")}
+ if bindings.values().any(|v|*v==feature){return Err("CAD_FEATURE_ALREADY_BOUND")}
+ for f in base.features(){
+  let id=bindings[get_handle(f)?];let row=rows.iter().find(|r|r.id==id).ok_or("CAD_CREATE_REQUIRES_CONVERGED_BASE")?;
+  if row.image.wkb!=cad_wkb(&f["geometry"])?{return Err("CAD_CREATE_REQUIRES_CONVERGED_BASE")}
+ }
+ Ok(rows.into_iter().find(|r|r.id==feature).ok_or("STALE_FEATURE")?.image)
+}
+fn ring_equivalent(a:&Value,b:&Value,tol:f64)->R<bool>{
+ if a["type"]!="Polygon"||b["type"]!="Polygon"{return matching_geometry_tol(a,b,tol)}
+ let a=xy_paths(a)?;let b=xy_paths(b)?;
+ if a.len()!=1||b.len()!=1||a[0].len()!=b[0].len()||a[0].len()<4{return Ok(false)}
+ let (p,q)=(&a[0],&b[0]);if p.first()!=p.last()||q.first()!=q.last(){return Ok(false)}
+ let n=p.len()-1;
+ let same=|x:[f64;2],y:[f64;2]|(x[0]-y[0]).abs()<=tol&&(x[1]-y[1]).abs()<=tol;
+ Ok((0..n).any(|start|same(p[0],q[start])&&((0..n).all(|i|same(p[i],q[(start+i)%n]))||(0..n).all(|i|same(p[i],q[(start+n-i)%n])))))
+}
+/// Publish verified native DXF and original feature UUID together. For Point
+/// only accepts identical feature geometry (ring rotation/reversal is equivalent).
+pub(super) fn publish_native_creation(store:&Store,layer:Uuid,asset:Uuid,feature:Uuid,rev:u64,epsg:u32,path:&Path,sha:&str,handle:&str,kind:&str)->R<Value>{
+ let input=native_create_preflight(store,layer,asset,feature,rev,epsg)?;
+ let link=store.cad_link(layer,rev).map_err(|_|"STORE_QUERY_FAILED")?.ok_or("CAD_LINK_REQUIRED")?;
+ let(_d,_p,meta,base)=load_link_crs(store,asset,rev,epsg)?;
+ let(rows,bindings)=linked_rows(store,&link,&base,&meta,rev)?;
+ if bindings.contains_key(handle){return Err("CAD_HANDLE_REUSE")}
+ if digest(path,MAX)?.1!=sha{return Err("CAD_ENGINE_SAVE_UNVERIFIED")}
+ let after=crate::resource_files::Cad::open_native(path)?.project(epsg)?;
+ if after.features().len()!=base.features().len()+1{return Err("CAD_FIDELITY_FAILED")}
+ let added=after.features().iter().find(|f|f["properties"]["handle"]==handle).ok_or("CAD_FIDELITY_FAILED")?;
+ if added["properties"]["entity"]!=kind{return Err("CAD_ENTITY_TYPE_MISMATCH")}
+ let source=ovg_spatial::parse_xy_wkb(&input.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+ let source=ovg_spatial::to_geojson(&source.geometry);
+ let tol=if epsg==4326{1e-11}else{1e-7};
+ if !ring_equivalent(&source,&added["geometry"],tol)?{return Err("CAD_CREATE_GEOMETRY_CHANGED")}
+ for f in base.features(){
+  let h=get_handle(f)?;let next=after.features().iter().find(|x|x["properties"]["handle"]==h).ok_or("CAD_FIDELITY_FAILED")?;
+  if next["properties"]!=f["properties"]||cad_wkb(&next["geometry"])?!=cad_wkb(&f["geometry"])?{return Err("CAD_ENGINE_DEPENDENT_EDIT_REFUSED")}
+ }
+ let id=Uuid::new_v4();let mut edits=Vec::new();
+ for row in rows{
+  let h=if row.id==feature{handle}else{link.bindings.iter().find(|b|b.feature==row.id).ok_or("CAD_BINDING_MISSING")?.handle.as_str()};
+  let f=after.features().iter().find(|f|f["properties"]["handle"]==h).ok_or("CAD_FIDELITY_FAILED")?;
+  edits.push(Edit{layer,feature:row.id,expected:row.revision,image:Some(Image{wkb:cad_wkb(&f["geometry"])?,attributes:attrs(row.image.attributes,link.root,id,sha,f,epsg)})});
+ }
+ let n=store.commit_cad_link(layer,asset,id,Some(CadPublication{id,path,sha,parent_sha:&meta.sha256}),&Batch{operation:Uuid::new_v4(),expected_project:rev,edits,links:vec![]},&[Binding{handle:handle.into(),feature}],&AtomicBool::new(false)).map_err(|_|"CAD_LINK_COMMIT_FAILED")?;
+ Ok(serde_json::json!({"asset":id,"entity":handle,"sha256":sha,"revision":n.to_string(),"feature":feature}))
+}
 fn reverse(store:&Store,link:&CadLink,rev:u64,operation:Uuid)->R<Value>{
  let(dir,mut path,meta,base)=load_link_crs(store,link.asset,rev,link.source_epsg)?;
  let(rows,bindings)=linked_rows(store,link,&base,&meta,rev)?;
@@ -407,7 +463,7 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   let(_d,s,_a,l)=fixture();assert_eq!(reconcile(&s,l,2,Uuid::new_v4(),true),Err("STORE_QUERY_FAILED"));
  }
  #[test]fn restore_undo_redo_preserves_ids_and_custom_attributes(){
-  let(_d,s,a,l)=fixture();let f=cad_feature_id(a,"AB");let added=Uuid::new_v4();
+  let(d,s,a,l)=fixture();let f=cad_feature_id(a,"AB");let added=Uuid::new_v4();
   let w=cad_wkb(&serde_json::json!({"type":"Point","coordinates":[108.,11.]})).unwrap();
   s.apply(&Batch{operation:Uuid::new_v4(),expected_project:3,edits:vec![Edit{layer:l,feature:f,expected:1,image:None},Edit{layer:l,feature:added,expected:0,image:Some(Image{wkb:w,attributes:serde_json::json!({"note":"retain"})})}],links:vec![]}).unwrap();
   reconcile(&s,l,4,Uuid::new_v4(),true).unwrap();let child=s.cad_link(l,5).unwrap().unwrap().asset;
@@ -419,6 +475,9 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   assert!(s.feature(l,f,7).is_err());assert_eq!(s.feature(l,added,7).unwrap().1.attributes["note"],"retain");
   assert_eq!(s.cad_link_history(l,7).unwrap().len(),4);assert_eq!(s.cad_link_navigation(l,7).unwrap().undo,Some(a));assert!(s.cad_link_navigation(l,7).unwrap().redo.is_none());assert!(s.integrity().unwrap());
   assert_eq!(reconcile(&s,l,7,Uuid::new_v4(),true).unwrap()["direction"],"unchanged");
+  let usage=s.cad_history_usage(7).unwrap();assert_eq!(usage["aliases"],2);assert!(usage["deduplicated_bytes"].as_u64().unwrap()>0);assert_eq!(usage["physical_payload_bytes"].as_u64().unwrap()*2,usage["logical_bytes"].as_u64().unwrap());
+  let id=s.cad_link(l,7).unwrap().unwrap().asset;let dest=d.path().join("alias-materialized.dxf");let meta=s.materialize_asset(id,&dest,&AtomicBool::new(false)).unwrap();assert_eq!(meta.sha256,digest(&dest,MAX).unwrap().1);
+  s.checkpoint().unwrap();
  }
  #[test]fn reconcile_all_isolates_conflicting_layers(){
   let(d,s,a,l)=fixture();let p=d.path().join("second.dxf");fs::write(&p,drawing(&[("BB",106.)])).unwrap();
@@ -516,6 +575,29 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   assert_eq!(img.attributes["cad_entity"],"LWPOLYLINE");assert_eq!(img.wkb,cad_wkb(&g).unwrap());
   let link=s.cad_link(l,5).unwrap().unwrap();let q=d.path().join("next.dxf");s.materialize_asset(link.asset,&q,&AtomicBool::new(false)).unwrap();
   let raw=fs::read_to_string(q).unwrap();assert!(raw.contains("AcDbPolyline"));assert!(raw.contains("330\n10\n"));assert!(s.integrity().unwrap());
+ }
+
+ #[test]fn native_creation_publishes_original_uuid_and_attributes_atomically(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("base.dxf");let next=d.path().join("native-output.dxf");
+  let raw="0\nSECTION\n2\nENTITIES\n0\nPOINT\n5\nAB\n8\n0\n10\n106\n20\n11\n0\nENDSEC\n0\nEOF\n";
+  fs::write(&p,raw).unwrap();let s=Store::create(&d.path().join("p.sqlite")).unwrap();let a=Uuid::new_v4();let l=Uuid::new_v4();let hash=digest(&p,MAX).unwrap().1;
+  s.attach_cad_version(a,"cad-native-dxf",&p,0,&hash,None,&AtomicBool::new(false)).unwrap();project_dxf(&s,a,1,Uuid::new_v4(),l,"native").unwrap();register(&s,l,a,2,false).unwrap();
+  let f=Uuid::new_v4();let g=serde_json::json!({"type":"Point","coordinates":[107.,12.]});
+  s.apply(&Batch{operation:Uuid::new_v4(),expected_project:3,edits:vec![Edit{layer:l,feature:f,expected:0,image:Some(Image{wkb:cad_wkb(&g).unwrap(),attributes:serde_json::json!({"farm":"A"})})}],links:vec![]}).unwrap();
+  assert!(native_create_preflight(&s,l,a,f,4,4326).is_ok());
+  let edited=raw.replace("0\nENDSEC","0\nPOINT\n5\nAC\n8\n0\n10\n108\n20\n12\n0\nENDSEC");
+  fs::write(&next,&edited).unwrap();let bad=digest(&next,MAX).unwrap().1;
+  assert_eq!(publish_native_creation(&s,l,a,f,4,4326,&next,&bad,"AC","POINT"),Err("CAD_CREATE_GEOMETRY_CHANGED"));
+  assert_eq!(s.revision().unwrap(),4);assert_eq!(s.assets().unwrap().len(),1);
+  fs::write(&next,edited.replace("10\n108","10\n107")).unwrap();let sha=digest(&next,MAX).unwrap().1;
+  let receipt=publish_native_creation(&s,l,a,f,4,4326,&next,&sha,"AC","POINT").unwrap();assert_eq!(receipt["feature"],f.to_string());
+  let link=s.cad_link(l,5).unwrap().unwrap();assert_eq!(link.bindings.iter().find(|b|b.handle=="AC").unwrap().feature,f);
+  let (_,img)=s.feature(l,f,5).unwrap();assert_eq!(img.attributes["farm"],"A");assert_eq!(img.attributes["cad_handle"],"AC");assert_eq!(img.wkb,cad_wkb(&g).unwrap());
+  assert!(s.integrity().unwrap());assert_eq!(s.assets().unwrap().len(),2);
+  assert!(publish_native_creation(&s,l,a,f,4,4326,&next,&sha,"AC","POINT").is_err());
+  let before=serde_json::json!({"type":"Polygon","coordinates":[[[0.,0.],[1.,0.],[0.,1.],[0.,0.]]]});
+  let after=serde_json::json!({"type":"Polygon","coordinates":[[[1.,0.],[0.,0.],[0.,1.],[1.,0.]]]});
+  assert!(ring_equivalent(&before,&after,1e-11).unwrap());
  }
 
 }

@@ -42,7 +42,7 @@ fn row(i:u64)->BulkRow{
   let (schema,_)=include_str!("../src/schema.sql").split_once("-- V3 additive assets and bulk import").unwrap();
   db.execute_batch(schema).unwrap();db.pragma_update(None,"application_id",0x4f564750i64).unwrap();db.pragma_update(None,"user_version",2).unwrap();}
  let s=Store::reopen(&p).unwrap();assert_eq!(s.revision().unwrap(),0);assert!(s.assets().unwrap().is_empty());assert!(s.integrity().unwrap());drop(s);
- let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,9);
+ let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,10);
 }
 #[test]fn detects_tampered_resource_chunk(){
  let d=tempfile::tempdir().unwrap();let p=d.path().join("p.sqlite");let src=d.path().join("src");std::fs::write(&src,b"original").unwrap();
@@ -58,7 +58,7 @@ fn row(i:u64)->BulkRow{
   db.execute("INSERT INTO layer(id,name) VALUES(?1,'old')",[id.to_string()]).unwrap();
  }
  let s=Store::reopen(&p).unwrap();assert_eq!(s.catalog().unwrap().layers[0].id,id);assert!(s.cad_link(id,0).unwrap().is_none());assert!(s.integrity().unwrap());drop(s);
- let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,9);
+ let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,10);
 }
 #[test]fn linked_asset_and_feature_commit_rolls_back_together(){
  use ovg_project_store::{Batch,Edit,cad_link::{Binding,CadPublication}};
@@ -84,8 +84,24 @@ fn row(i:u64)->BulkRow{
  s.attach_cad_version(a,"cad-native-dxf",&src,0,&sha,None,&cancel).unwrap();
  s.import_layer_stream(Uuid::new_v4(),l,"legacy",1,[Ok(r)],&cancel).unwrap();
  s.register_cad_link(l,a,2,&[Binding{handle:"AB".into(),feature:id}],true).unwrap();s.checkpoint().unwrap();drop(s);
- {let db=rusqlite::Connection::open(&p).unwrap();db.execute_batch("DROP TABLE cad_link_navigation; DROP TABLE cad_link_crs; PRAGMA user_version=8;").unwrap();}
+ {let db=rusqlite::Connection::open(&p).unwrap();db.execute_batch("DROP TABLE cad_command_receipt; DROP TABLE cad_payload_alias; DROP TABLE cad_link_navigation; DROP TABLE cad_link_crs; PRAGMA user_version=8;").unwrap();}
  let s=Store::reopen(&p).unwrap();let link=s.cad_link(l,3).unwrap().unwrap();
  assert_eq!(link.source_epsg,4326);assert_eq!(link.bindings[0].feature,id);assert!(s.integrity().unwrap());
  assert_eq!(s.cad_link_navigation(l,3).unwrap().length,1);
+}
+
+#[test]fn v9_migration_and_command_receipt_are_atomic(){
+ use sha2::{Digest,Sha256};
+ let d=tempfile::tempdir().unwrap();let p=d.path().join("p.sqlite");let a=d.path().join("a.dxf");let b=d.path().join("b.dxf");
+ std::fs::write(&a,b"base").unwrap();std::fs::write(&b,b"next").unwrap();
+ let ah=format!("{:x}",Sha256::digest(b"base"));let bh=format!("{:x}",Sha256::digest(b"next"));
+ let base=Uuid::new_v4();let child=Uuid::new_v4();let cancel=AtomicBool::new(false);
+ let s=Store::create(&p).unwrap();s.attach_cad_version(base,"cad-native-dxf",&a,0,&ah,None,&cancel).unwrap();s.checkpoint().unwrap();drop(s);
+ {let db=rusqlite::Connection::open(&p).unwrap();db.execute_batch("DROP TABLE cad_command_receipt; DROP TABLE cad_payload_alias; PRAGMA user_version=9;").unwrap();}
+ let s=Store::reopen(&p).unwrap();assert!(s.integrity().unwrap());
+ assert!(s.attach_cad_command_version(child,"cad-native-dxf",&b,1,&bh,base,&ah,&serde_json::json!([{"type":"shell","cmd":"anything"}]),&cancel).is_err());
+ assert_eq!(s.revision().unwrap(),1);assert_eq!(s.assets().unwrap().len(),1);
+ let steps=serde_json::json!([{"type":"transform","entity":"AB","edit":{"type":"move","dx":1.,"dy":2.}},{"type":"undo"},{"type":"redo"}]);
+ s.attach_cad_command_version(child,"cad-native-dxf",&b,1,&bh,base,&ah,&steps,&cancel).unwrap();assert_eq!(s.cad_commands(child,2).unwrap(),Some(steps.clone()));
+ s.checkpoint().unwrap();drop(s);let s=Store::reopen(&p).unwrap();assert_eq!(s.cad_commands(child,2).unwrap(),Some(steps));assert!(s.integrity().unwrap());
 }

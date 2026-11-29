@@ -125,7 +125,8 @@ impl Store{
   let link=read(&tx,layer)?.ok_or(Error::Invalid)?;if link.asset!=base{return Err(Error::Conflict)}
   if let Some(p)=publication{
    if p.id!=target||p.sha.len()!=64{return Err(Error::Invalid)}
-   Self::attach_tx(&tx,p.id,"cad-native-dxf",None,p.path,cancel,Some(p.sha),Some((base,p.parent_sha)))?;
+   if let Some(old)=restore{Self::attach_cad_alias_tx(&tx,p.id,old,base,p.parent_sha,p.sha,p.path,cancel)?;}
+   else{Self::attach_tx(&tx,p.id,"cad-native-dxf",None,p.path,cancel,Some(p.sha),Some((base,p.parent_sha)))?;}
   }
   let parent:Option<String>=tx.query_row("SELECT parent FROM cad_version WHERE asset=?1",[target.to_string()],|r|r.get(0)).optional()?;
   if parent.as_deref()!=Some(base.to_string().as_str())||root(&tx,target)?!=link.root{return Err(Error::Conflict)}
