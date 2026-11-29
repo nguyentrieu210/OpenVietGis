@@ -11,6 +11,7 @@ Not a completed or released SPEC. The original revision 2 task baseline contains
 
 ## Remaining release blockers
 - Real CPU/GPU flight runs and provider packaging across Windows/Linux/macOS; Windows raw-flight workflow, provider provenance and actual resource containment.
+- A file-level hash inventory now exists for the COLMAP 4.2.1 Windows no-CUDA archive; bundled dependency license mapping, SPDX and signed SBOM/redistribution approval are still missing.
 - Learned matching, global SfM/seams/survey optimization at scale; independently qualified RTK/PPK datum/geoid resources and VN-2000 end-to-end output.
 - DTM/COG/COPC/3D Tiles export UI, Cesium/point cloud integration, image-based GCP editor, product catalog and incremental/temporal integration.
 - Neural surface and multispectral/thermal/AI qualification; authenticated remote execution, failure recovery and multi-GPU benchmarks.
