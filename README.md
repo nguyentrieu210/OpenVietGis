@@ -4,7 +4,11 @@
 
 **Open-source geospatial platform.**
 
-One core. Multiple platforms. Open ecosystem.
+One platform. Every spatial dimension.
+
+![OpenVietGIS synthetic cartographic showcase](apps/web-next/public/brand/product/city-street.svg)
+
+Original synthetic map sample; not real cadastral data. [Explore the interactive showcase](https://openvietgis.cloud/#workflow).
 
 [WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [Tiếng Việt](README.vi.md) · [License](LICENSE)
 

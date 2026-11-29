@@ -4,7 +4,11 @@
 
 **Nền tảng GIS mã nguồn mở đa nền tảng.**
 
-One core. Multiple platforms. Open ecosystem.
+One platform. Every spatial dimension.
+
+![OpenVietGIS synthetic cartographic showcase](apps/web-next/public/brand/product/city-street.svg)
+
+Bản đồ tổng hợp do OpenVietGIS tạo, không phải dữ liệu địa chính thực. [Khám phá bản đồ tương tác](https://openvietgis.cloud/#workflow).
 
 [WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [English](README.md) · [License](LICENSE)
 
