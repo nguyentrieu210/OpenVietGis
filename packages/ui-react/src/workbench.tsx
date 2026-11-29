@@ -138,7 +138,8 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const selectedSpec=specs.get(activeSelection);
  const popout=async()=>{
   const p=find();
-  if(!api||!p||!browserPopoutUrl||effectiveLock||windowFlight.current||!selectedSpec?.readOnlyPopout||p.group.panels.length!==1)return;
+  if(!api||!p||!browserPopoutUrl||effectiveLock||windowFlight.current||!selectedSpec?.readOnlyPopout)return;
+  if(p.group.panels.length!==1){setWindowNotice(locale==='vi'?'Gắn khung riêng trước khi tách cửa sổ.':'Dock the panel separately before detaching.');return}
   try{
    const url=new URL(browserPopoutUrl,location.href);
    if(url.origin!==location.origin||!['https:','http:'].includes(url.protocol)||url.search||url.hash)throw Error('Invalid popout origin');

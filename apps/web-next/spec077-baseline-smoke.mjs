@@ -118,6 +118,27 @@ try{
   assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục đổi tên");
   await workbench.getByText("Không gian làm việc",{exact:true}).click();
   console.log("PASS named workspace duplicate, reload and rename");
+  await workbench.getByRole("button",{name:"Tổng quan",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor();
+  await panel.selectOption("overview");
+  const popupPromise=page.waitForEvent("popup",{timeout:15000});
+  await workbench.getByRole("button",{name:"Tách cửa sổ",exact:true}).click();
+  const popup=await popupPromise;
+  await popup.getByText("Chỉ đọc · không chứa dữ liệu đối tượng.",{exact:true}).waitFor();
+  assert.equal(new URL(popup.url()).origin,new URL(page.url()).origin);
+  await workbench.getByRole("button",{name:"Gắn lại cửa sổ",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor();
+  await workbench.getByRole("button",{name:"Tổng quan",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor({state:"detached"});
+  console.log("PASS same-origin read-only popout and rejoin");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  const downloadPromise=page.waitForEvent("download");
+  await workbench.getByRole("button",{name:"Xuất JSON",exact:true}).click();
+  const download=await downloadPromise;
+  assert.equal(download.suggestedFilename(),"openvietgis-layout.json");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  console.log("PASS portable layout file export");
+
   const modes=page.getByRole("group",{name:"Không gian làm việc"});
   await modes.getByRole("button",{name:"CAD",exact:true}).click();
   const cad=page.getByTestId("cad-dockview");

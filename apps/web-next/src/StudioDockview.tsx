@@ -55,6 +55,8 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  useEffect(()=>{const map=api?.getPanel("map");if(!map)return;if(focus&&!map.api.isMaximized())map.api.maximize();else if(!focus&&map.api.isMaximized())map.api.exitMaximized()},[api,focus]);
  const locked=blocked||mode!=="gis"||focus||!api||windowBusy;
  guard.current=locked;
+ useEffect(()=>{if(locked)operationEpoch.current++},[locked]);
+ useEffect(()=>{if(mode!=="gis"||blocked){for(const w of api?.getPopouts()??[])w.window.close()}},[api,mode,blocked]);
  useEffect(()=>()=>{operationEpoch.current++},[]);
  const commitCatalog=(next:WorkspaceCatalog)=>{
   if(!saveWorkspaceCatalog(localStorage,scope,next)){setNotice("Không lưu được danh sách bố cục.");return false}
