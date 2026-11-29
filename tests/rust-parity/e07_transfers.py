@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Strict E07 round-trip gate against both the baseline and Rust candidate.
 
 Uses the same isolated database/session setup as run.py, never production.
