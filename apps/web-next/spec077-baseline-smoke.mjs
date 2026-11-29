@@ -7,7 +7,7 @@ try{
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:100,content_revision:i===2?revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=false,pluginCalls=0,chunkCalls=0,manual,commits=[],revision="a".repeat(64),history=[],reverts=[];
- page.on("request",r=>{if(/\/assets\/studio-[^/]+\.js/.test(r.url()))chunkCalls++});
+ page.on("request",r=>{if(/\/assets\/studio-[^/]+\.js/.test(r.url())&&!/\/assets\/studio-contract-[^/]+\.js/.test(r.url()))chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Test UI",status:"active"};
@@ -24,6 +24,7 @@ try{
   else if(p.endsWith("/projects/"+pid))body={id:pid,organization_id:org,name:"Bình Hưng",status:"active"};
   else if(p.endsWith("/layers/manual")){manual=route.request().postDataJSON();body={operation_id:manual.operation_id,layer_id:"new-layer",source_id:"new-source"}}
   else if(p.endsWith("/access/mine"))body={restricted:false,rules:[]};
+  else if(p.endsWith("/cad/documents"))body={items:[]};
   else if(p.endsWith("/layers"))body={items:[layer(1),layer(2)],next_after_id:null};
   else if(p.endsWith("/extensions/activations")&&method==="GET")body={items:active?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:"2.0.0",runtime_compatible:true,status:"active"}]:[]};
   else if(p.endsWith("/extensions/activations")&&method==="POST"){active=true;body={id:"activation",extension_key:"house_numbering",manifest_version:"2.0.0",runtime_compatible:true,status:"active"}}
@@ -37,7 +38,7 @@ try{
  });
  await page.goto(url,{waitUntil:"domcontentloaded"});
  await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000}).catch(async e=>{console.log("BODY", (await page.locator("body").innerText()).slice(0,3000));console.log("URL",page.url());throw e});
- assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
+ assert.equal(pluginCalls,0,"Core must not request domain endpoints");assert.equal(chunkCalls,0,"Core must not load the domain studio chunk");
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
  assert.equal(await page.locator(".live-left label.live-layer").count(),2);
 
@@ -75,22 +76,96 @@ try{
  await gridScroll.evaluate(el=>el.scrollTop=0);await firstRow.waitFor();assert.ok(await firstRow.isChecked());
  await table.getByRole("button",{name:"Đóng bảng thuộc tính",exact:true}).click();
  console.log("PASS shared TanStack row window and GIS selection across scrolling");
- if(new URL(process.env.OVG_TEST_URL||page.url()).searchParams.get("dockview")==="1"){
+ if(new URL(process.env.OVG_TEST_URL||page.url()).searchParams.get("dockview")!=="0"){
   const workbench=page.getByTestId("studio-dockview");
   await workbench.waitFor();
   const canvas=workbench.locator(".maplibregl-canvas").first();await canvas.waitFor();
   const original=await canvas.elementHandle();
-  const panel=workbench.getByLabel("Panel",{exact:true});
-  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Dock tab",exact:true}).click();
-  await panel.selectOption("map");await workbench.getByRole("button",{name:"Open panel",exact:true}).click();
-  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Dock right",exact:true}).click();
-  await workbench.getByRole("button",{name:"Float panel",exact:true}).click();
-  await workbench.getByRole("button",{name:"Dock left",exact:true}).click();
+  const panel=workbench.getByLabel("Khung làm việc",{exact:true});
+  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Gom tab",exact:true}).click();
+  await panel.selectOption("map");await workbench.getByRole("button",{name:"Mở khung",exact:true}).click();
+  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Gắn phải",exact:true}).click();
+  await workbench.getByRole("button",{name:"Khung nổi",exact:true}).click();
+  await workbench.getByRole("button",{name:"Gắn trái",exact:true}).click();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")),"Studio map canvas must not remount");
   const focusButton=page.getByRole("button",{name:"Tập trung bản đồ",exact:true});
   await focusButton.click();await page.getByRole("button",{name:"Khôi phục khung",exact:true}).click();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")));
-  console.log("PASS actual Studio Dockview panel movement and map focus retain map canvas");
+  await command("MAPVIEW");
+  const secondary=workbench.locator('[data-slot="comparison"] .ovg-secondary-map');
+  await secondary.waitFor();
+  const other=await secondary.locator(".maplibregl-canvas").elementHandle();
+  assert.ok(other,"Comparison panel must host its real map renderer");
+  await panel.selectOption("comparison");
+  await workbench.getByRole("button",{name:"Gắn dưới",exact:true}).click();
+  assert.ok(await other.evaluate(el=>el.isConnected),"Moving the comparison panel must retain its renderer");
+  assert.ok(await original.evaluate(el=>el.isConnected),"Moving comparison must retain primary map");
+  await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).click();
+  const second=workbench.locator('[data-slot="comparison2"] .ovg-secondary-map');
+  await second.waitFor();await second.locator(".maplibregl-canvas").waitFor();
+  await second.getByRole("checkbox",{name:"Theo góc nhìn chính"}).check();
+  assert.equal(await secondary.getByRole("checkbox",{name:"Theo góc nhìn chính"}).isChecked(),false);
+  await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).click();
+  const third=workbench.locator('[data-slot="comparison3"] .ovg-secondary-map');
+  await panel.selectOption("comparison3");
+  await workbench.getByRole("button",{name:"Mở khung",exact:true}).click();
+  await third.waitFor();await third.locator(".maplibregl-canvas").waitFor();
+  assert.ok(await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).isDisabled());
+  await third.getByRole("button",{name:"Đóng Bản đồ so sánh 3",exact:true}).click();
+  await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).waitFor();
+  await panel.selectOption("comparison2");
+  await workbench.getByRole("button",{name:"Mở khung",exact:true}).click();
+  await second.getByRole("button",{name:"Đóng Bản đồ so sánh 2",exact:true}).click();
+  assert.ok(await original.evaluate(el=>el.isConnected),"Multi-view must retain primary renderer");
+  await secondary.getByRole("button",{name:"Đóng Bản đồ so sánh",exact:true}).click();
+  await secondary.waitFor({state:"detached"});
+  await command("TEMPORAL");
+  const temporal=workbench.locator('[data-slot="temporal"] .ovg-secondary-map');
+  await temporal.waitFor();await temporal.getByRole("button",{name:"Đóng Temporal Controller",exact:true}).click();
+  await temporal.waitFor({state:"detached"});
+  console.log("PASS actual Studio Dockview primary, comparison and temporal map movement and focus");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  await workbench.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục kiểm thử");
+  await Promise.all([page.waitForEvent("framenavigated",{predicate:frame=>frame===page.mainFrame()}),workbench.getByRole("button",{name:"Nhân bản",exact:true}).click()]);
+  await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000});
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục kiểm thử");
+  await workbench.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục đổi tên");
+  await workbench.getByRole("button",{name:"Đổi tên",exact:true}).click();
+  assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục đổi tên");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  console.log("PASS named workspace duplicate, reload and rename");
+  await workbench.getByRole("button",{name:"Tổng quan",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor();
+  await panel.selectOption("overview");
+  const popupPromise=page.waitForEvent("popup",{timeout:15000});
+  await workbench.getByRole("button",{name:"Tách cửa sổ",exact:true}).click();
+  const popup=await popupPromise;
+  await popup.getByText("Chỉ đọc · không chứa dữ liệu đối tượng.",{exact:true}).waitFor();
+  assert.equal(new URL(popup.url()).origin,new URL(page.url()).origin);
+  await workbench.getByRole("button",{name:"Gắn lại cửa sổ",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor();
+  await workbench.getByRole("button",{name:"Tổng quan",exact:true}).click();
+  await workbench.locator('[data-slot="overview"]').waitFor({state:"detached"});
+  console.log("PASS same-origin read-only popout and rejoin");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  const downloadPromise=page.waitForEvent("download");
+  await workbench.getByRole("button",{name:"Xuất JSON",exact:true}).click();
+  const download=await downloadPromise;
+  assert.equal(download.suggestedFilename(),"openvietgis-layout.json");
+  await workbench.getByText("Không gian làm việc",{exact:true}).click();
+  console.log("PASS portable layout file export");
+
+  const modes=page.getByRole("group",{name:"Không gian làm việc"});
+  await modes.getByRole("button",{name:"CAD",exact:true}).click();
+  const cad=page.getByTestId("cad-dockview");
+  await cad.getByTestId("cad-dock-drawing").waitFor();
+  await cad.getByTestId("cad-dock-links").waitFor();
+  await modes.getByRole("button",{name:"GIS",exact:true}).click();
+  await workbench.getByTestId("map-canvas").waitFor();
+  console.log("PASS CAD Dockview host and return to GIS");
+
+
  }
  await command("NEWLAYER");
  const d=page.getByRole("dialog",{name:"Tạo layer rỗng"});await d.waitFor();
@@ -108,7 +183,7 @@ try{
  console.log("PASS modal keyboard focus, Escape, reopen, create layer submit");
  if(await page.getByTestId("studio-dockview").count()){
   await page.getByRole("button",{name:"Bố cục cổ điển",exact:true}).click();
-  await page.getByRole("button",{name:"Bố cục mới (Beta)",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Mở Workbench",exact:true}).waitFor();
   assert.equal(await page.getByTestId("studio-dockview").count(),0);
   console.log("PASS rollback to classic layout");
  }

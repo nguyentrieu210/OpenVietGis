@@ -13,7 +13,7 @@ import {apiClient as client} from "./workbenches/app/api";
 import {msg} from "./api-error-message";
 import {invalidateProjectAccess} from "./project-access-flight";
 
-const studioEntryPath=()=>workspaceEntryPath(location.pathname)+(new URLSearchParams(location.search).get("dockview")==="1"?"?dockview=1":"");
+const studioEntryPath=()=>{const mode=new URLSearchParams(location.search).get("dockview");return workspaceEntryPath(location.pathname)+(mode==="0"?"?dockview=0":mode==="1"?"?dockview=1":"")};
 
 // Fetch the heavy spatial workspace only after identity and entry checks pass.
 const Tenant = React.lazy(async()=>{

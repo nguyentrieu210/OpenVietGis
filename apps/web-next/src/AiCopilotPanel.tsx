@@ -11,11 +11,14 @@ import type {PartnerMapBridge} from "./partner-map-bridge";
  * not published valid same-origin OAuth resource metadata remains hidden.
  * Project eligibility is enforced by the caller and revalidated by the relay.
  */
-export function AiCopilotPanel({org,pid,bridge,mode}:{org:string;pid:string;bridge:RefObject<PartnerMapBridge|null>;mode:"gis"|"cad"|"3d"}) {
+export function AiCopilotPanel({org,pid,bridge,mode,docked=false,onDismiss}:{org:string;pid:string;bridge:RefObject<PartnerMapBridge|null>;mode:"gis"|"cad"|"3d";docked?:boolean;onDismiss?:()=>void}) {
  const host=useRef<HTMLSpanElement>(null),modeRef=useRef(mode),modeEpoch=useRef(0);if(modeRef.current!==mode){modeRef.current=mode;modeEpoch.current++}
+ const dismissRef=useRef(onDismiss);dismissRef.current=onDismiss;
+ const [available,setAvailable]=useState(false);
  const [mobile,setMobile]=useState(()=>window.matchMedia("(max-width:900px)").matches);
  useEffect(()=>{const query=window.matchMedia("(max-width:900px)");const onChange=()=>setMobile(query.matches);query.addEventListener("change",onChange);return()=>query.removeEventListener("change",onChange);},[]);
  useEffect(()=>{
+   setAvailable(false);
    const controller=new AbortController();
    let unmount:(()=>void)|undefined;
    void (async()=>{
@@ -30,11 +33,13 @@ export function AiCopilotPanel({org,pid,bridge,mode}:{org:string;pid:string;brid
        if(metadata.resource!==origin+"/mcp"||!Array.isArray(metadata.authorization_servers)||
           !metadata.authorization_servers.includes(origin+"/realms/openvietgis"))return;
        if(controller.signal.aborted||!host.current)return;
-       unmount=mountAiCopilot(host.current,{organizationId:org,projectId:pid,getBridge:()=>bridge.current,getMode:()=>modeRef.current,getContextEpoch:()=>modeEpoch.current,requestAgent:requestAi,runCad:(method,args)=>executeCadCopilot(org,pid,method,args)});
+       unmount=mountAiCopilot(host.current,{organizationId:org,projectId:pid,getBridge:()=>bridge.current,getMode:()=>modeRef.current,getContextEpoch:()=>modeEpoch.current,requestAgent:requestAi,docked,onDismiss:()=>dismissRef.current?.(),runCad:(method,args)=>executeCadCopilot(org,pid,method,args)});
+       setAvailable(true);
      }catch{/* Copilot remains unavailable until the approved service is ready. */}
    })();
    return()=>{controller.abort();unmount?.()};
- },[org,pid,bridge,mobile]);
+ },[org,pid,bridge,docked,docked?false:mobile]);
  const element=<span ref={host} className="ai-copilot-host"/>;
+ if(docked)return <div className="ovg-ai-dock-host">{element}{!available&&<div role="status"><p>AI chưa sẵn sàng hoặc dịch vụ MCP chưa được xác minh.</p><button type="button" onClick={onDismiss}>Đóng AI Copilot</button></div>}</div>;
  return mobile?createPortal(element,document.body):element;
 }

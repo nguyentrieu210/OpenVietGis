@@ -51,6 +51,7 @@ pub fn api_v1_router() -> Router<AppState> {
         .merge(crate::presence::router())
         .merge(crate::spatial_replay::router())
         .merge(crate::ops::router())
+        .merge(crate::workbench_layout::router())
 }
 
 async fn health_summary(State(state): State<AppState>) -> Json<Value> {
