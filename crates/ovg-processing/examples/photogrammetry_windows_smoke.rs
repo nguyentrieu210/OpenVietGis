@@ -35,7 +35,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let binary = PathBuf::from(args.next().ok_or("missing colmap.exe")?);
     let root = PathBuf::from(args.next().ok_or("missing stage root")?);
-    if args.next().is_some() || root.exists() {
+    let max_images = args
+        .next()
+        .map(|v| v.to_string_lossy().parse::<u32>())
+        .transpose()?
+        .unwrap_or(20);
+    let timeout_seconds = args
+        .next()
+        .map(|v| v.to_string_lossy().parse::<u64>())
+        .transpose()?
+        .unwrap_or(600);
+    let memory_gib = args
+        .next()
+        .map(|v| v.to_string_lossy().parse::<u64>())
+        .transpose()?
+        .unwrap_or(2);
+    let input_gib = args
+        .next()
+        .map(|v| v.to_string_lossy().parse::<u64>())
+        .transpose()?
+        .unwrap_or(2);
+    if args.next().is_some()
+        || root.exists()
+        || !(1..=1000).contains(&max_images)
+        || !(1..=43200).contains(&timeout_seconds)
+        || !(1..=7).contains(&memory_gib)
+        || !(1..=32).contains(&input_gib)
+    {
         return Err("unexpected arguments or stage root already exists".into());
     }
     let mut source = fs::read_dir(images_dir)?
@@ -43,14 +69,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     source.retain(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("jpg")));
     source.sort();
-    source.truncate(20);
+    source.truncate(max_images as usize);
+    let input_bytes = input_gib * 1024 * 1024 * 1024;
     let staged = ingest::stage_jpeg(
         &root,
         &source,
         Policy {
-            max_files: 100,
+            max_files: max_images as usize,
             max_file_bytes: 64 * 1024 * 1024,
-            max_total_bytes: 2 * 1024 * 1024 * 1024,
+            max_total_bytes: input_bytes,
             header: images::Limits {
                 max_header_bytes: 1024 * 1024,
                 max_side: 8192,
@@ -73,10 +100,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         pairing: colmap::Pairing::Sequential { overlap: 5 },
     };
     let limits = Limits {
-        timeout: Duration::from_secs(600),
-        address_space_bytes: 2 * 1024 * 1024 * 1024,
-        max_file_bytes: 2 * 1024 * 1024 * 1024,
-        input_bytes: 2 * 1024 * 1024 * 1024,
+        timeout: Duration::from_secs(timeout_seconds),
+        address_space_bytes: memory_gib * 1024 * 1024 * 1024,
+        max_file_bytes: input_bytes,
+        input_bytes,
     };
     println!("fixture_images={}", staged.len());
     println!("input_manifest_sha256={manifest}");
