@@ -3,7 +3,7 @@ import type {TransferJob} from "@openvietgis/client-sdk";
 import {dispatchPlan,dispatchConfirmedBatch,type DispatchOutcome} from "./transfer-dispatch";
 const id=(n:number)=>"10000000-0000-0000-0000-"+String(n).padStart(12,"0"),org=id(1),project=id(2);
 const now=Date.parse("2026-11-29T00:00:00Z");
-const job=(n:number)=>({id:id(n),organization_id:org,project_id:project,kind:"import",operation_id:id(n+100),source_asset_id:id(3),status:"queued",attempt_count:0,scheduled_at:"2026-11-28T00:00:00Z",updated_at:"2026-11-27T00:00:00Z"} as TransferJob);
+const job=(n:number)=>({id:id(n),organization_id:org,project_id:project,kind:"import",operation_id:id(n+100),source_asset_id:id(3),request_fingerprint:"a".repeat(64),status:"queued",attempt_count:0,scheduled_at:"2026-11-28T00:00:00Z",updated_at:"2026-11-27T00:00:00Z"} as TransferJob);
 const completed=(j:TransferJob)=>({...j,status:"succeeded",attempt_count:j.attempt_count+1} as TransferJob);
 it("caps candidates and rejects foreign and duplicate records",()=>{
  const jobs=Array.from({length:12},(_,i)=>job(i+10));
@@ -26,4 +26,12 @@ it("stops when scope disappears, rejects foreign read and mismatched attempt rec
  await dispatchConfirmedBatch(p,org,project,{...io,alive:()=>false});expect(calls).toBe(0);
  await expect(dispatchConfirmedBatch(p,org,project,{...io,read:async()=>({...j,organization_id:project})})).rejects.toThrow();expect(calls).toBe(0);
  await expect(dispatchConfirmedBatch(p,org,project,{...io,dispatch:async()=>({...completed(j),attempt_count:3})})).rejects.toThrow();
+});
+
+it("passes original reviewed pin to server instead of an unguarded retry",async()=>{
+ const j=job(10),pins=dispatchPlan([j],org,project,now);
+ await dispatchConfirmedBatch(pins,org,project,{alive:()=>true,now:()=>now,read:async()=>j,dispatch:async(id,pin)=>{
+  expect(id).toBe(j.id);expect(pin).toEqual({operation_id:j.operation_id,source_asset_id:j.source_asset_id,request_fingerprint:j.request_fingerprint,attempt_count:0,status:"queued",updated_at:j.updated_at,scheduled_at:j.scheduled_at});
+  return completed(j);
+ },onOutcome:()=>{}});
 });

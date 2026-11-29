@@ -148,6 +148,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/jobs/{job_id}/retry-pinned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Retry only if all reviewed job pins match the locked current job. Existing human write authorization is required. */
+        post: operations["retryPinnedTransferJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}/projects/{project_id}/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
@@ -291,7 +308,10 @@ export interface components {
             /** @default [] */
             approved_conversions: string[];
             inspection_fingerprint: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description One-shot not-before time within 30 days; authenticated manual dispatch via retry after due.
+             */
             scheduled_at?: string | null;
         };
         ExportPreviewInput: {
@@ -383,6 +403,17 @@ export interface components {
             comparison_report: {
                 [key: string]: unknown;
             };
+        };
+        RetryTransferPin: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: uuid */
+            source_asset_id: string;
+            request_fingerprint: string;
+            attempt_count: number;
+            status: string;
+            updated_at: string;
+            scheduled_at: string | null;
         };
         TransferJob: {
             /** Format: uuid */
@@ -633,6 +664,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Pending imports excludes terminal jobs; dispatchable imports selects only due or recoverable candidates under the server clock. Both are scoped and bounded. Neither starts jobs. */
                 filter?: "all" | "pending_imports" | "dispatchable_imports";
             };
             header?: never;
@@ -724,6 +756,37 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Updated job state after authorized retry attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferJob"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
+            409: components["responses"]["TransferError"];
+        };
+    };
+    retryPinnedTransferJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                job_id: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryTransferPin"];
+            };
+        };
+        responses: {
+            /** @description Updated job after authorized pinned retry */
             200: {
                 headers: {
                     [name: string]: unknown;

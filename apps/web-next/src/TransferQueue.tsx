@@ -1,6 +1,6 @@
 import {dispatchPlan,dispatchConfirmedBatch,type DispatchPin,type DispatchOutcome} from "./transfer-dispatch";
 import React,{useEffect,useRef,useState} from "react";
-import {listTransferJobs,getTransferJob,retryTransferJob,cancelTransferJob,loadCsrfToken,type ApiClient,type TransferJob} from "@openvietgis/client-sdk";
+import {listTransferJobs,getTransferJob,retryTransferJob,retryPinnedTransferJob,cancelTransferJob,loadCsrfToken,type ApiClient,type TransferJob} from "@openvietgis/client-sdk";
 import {canDispatchImport,validQueueJob} from "./plugin-etl-import";
 const LIMIT=100;
 export function TransferQueue({client,org,project,onPublished}:{client:ApiClient;org:string;project:string;onPublished:()=>void}){
@@ -28,7 +28,7 @@ export function TransferQueue({client,org,project,onPublished}:{client:ApiClient
   try{
    await dispatchConfirmedBatch(pins,org,project,{alive,now:Date.now,
     read:id=>getTransferJob(client,org,project,id),
-    dispatch:async id=>{await loadCsrfToken(client);if(!alive())throw Error("Phạm vi đã thay đổi.");return retryTransferJob(client,org,project,id)},
+    dispatch:async (id,pin)=>{await loadCsrfToken(client);if(!alive())throw Error("Phạm vi đã thay đổi.");return retryPinnedTransferJob(client,org,project,id,pin)},
     onOutcome:o=>{setOutcomes(prev=>[...prev,o]);if(o.jobStatus==="succeeded")published=true}
    });
   }catch(e){if(alive())setError("Đã dừng lô; kiểm tra lịch sử trước khi xác nhận lại. "+(e instanceof Error?e.message:""))}

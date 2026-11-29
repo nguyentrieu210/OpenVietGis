@@ -179,6 +179,17 @@ export async function retryTransferJob(
   );
 }
 
+export type RetryTransferPin = components["schemas"]["RetryTransferPin"];
+/** Fail closed if server does not implement atomic reviewed-attempt checks. */
+export async function retryPinnedTransferJob(
+  client:ApiClient,organizationId:string,projectId:string,jobId:string,pin:RetryTransferPin
+):Promise<TransferJob>{
+  return wrapTransfer(()=>client.request<TransferJob>(
+    `${projectBase(organizationId,projectId)}/jobs/${encodeURIComponent(jobId)}/retry-pinned`,
+    {method:"POST",body:JSON.stringify(pin)}
+  ));
+}
+
 export async function getDerivedArtifact(
   client: ApiClient,
   organizationId: string,

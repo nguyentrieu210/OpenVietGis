@@ -141,6 +141,10 @@ pub(crate) fn router() -> Router<AppState> {
             post(retry_transfer_job),
         )
         .route(
+            &format!("{P}/jobs/{{job_id}}/retry-pinned"),
+            post(retry_pinned_transfer_job),
+        )
+        .route(
             &format!("{P}/artifacts/{{artifact_id}}"),
             get(get_derived_artifact),
         )
@@ -1594,13 +1598,68 @@ fn import_dispatchable(
         _ => false,
     }
 }
+/// Compare the user's reviewed attempt against the locked durable record.
+/// Separate route ensures an older server cannot silently ignore the pin.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetryPin {
+    operation_id: Uuid,
+    source_asset_id: Uuid,
+    request_fingerprint: String,
+    attempt_count: i32,
+    status: String,
+    updated_at: String,
+    scheduled_at: Option<String>,
+}
+fn matches_retry_pin(job: &ovg_storage::transfers::Job, pin: &RetryPin) -> bool {
+    !pin.operation_id.is_nil()
+        && !pin.source_asset_id.is_nil()
+        && hex64(&pin.request_fingerprint)
+        && job.kind == "import"
+        && job.source_asset_id == Some(pin.source_asset_id)
+        && job.wire["operation_id"] == json!(pin.operation_id)
+        && job.request_fingerprint == pin.request_fingerprint
+        && job.attempt_count == pin.attempt_count
+        && job.status == pin.status
+        && job.wire["updated_at"].as_str() == Some(pin.updated_at.as_str())
+        && job.wire["scheduled_at"].as_str() == pin.scheduled_at.as_deref()
+}
+async fn retry_pinned_transfer_job(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+    raw: Bytes,
+) -> Reply {
+    let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    if raw.len() > 4096 {
+        return Err(invalid());
+    }
+    let pin: RetryPin = body(&raw)?;
+    if !matches_retry_pin(&job, &pin) {
+        return Err(TransferError::conflict(
+            "JOB_REVIEW_CHANGED",
+            "Import job differs from the reviewed attempt. Refresh and confirm again.",
+        )
+        .into());
+    }
+    retry_locked(&state, &auth, scope, job).await
+}
 async fn retry_transfer_job(
     State(state): State<AppState>,
     auth: HumanSession,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
-    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    retry_locked(&state, &auth, scope, job).await
+}
+async fn retry_locked(
+    state: &AppState,
+    auth: &HumanSession,
+    mut scope: TransferScope<'_>,
+    job: ovg_storage::transfers::Job,
+) -> Reply {
     if !import_dispatchable(&job, now_micros()) {
         return Err(TransferError::conflict("JOB_NOT_RETRYABLE","Import must be due, recoverable, or active for at least 15 minutes; maximum five attempts.").into());
     }
@@ -1781,6 +1840,45 @@ mod transfer_unit_tests {
         }
     }
 
+    #[test]
+    fn pinned_retry_matches_exact_reviewed_attempt() {
+        let asset = Uuid::new_v4();
+        let operation = Uuid::new_v4();
+        let j = ovg_storage::transfers::Job {
+            id: Uuid::new_v4(),
+            kind: "import".into(),
+            status: "queued".into(),
+            request_fingerprint: "a".repeat(64),
+            attempt_count: 0,
+            source_asset_id: Some(asset),
+            options: json!({}),
+            wire: json!({"operation_id":operation,"updated_at":"2026-11-29T00:00:00.123456Z","scheduled_at":"2026-11-29T01:00:00Z"}),
+        };
+        let exact = json!({"operation_id":operation,"source_asset_id":asset,"request_fingerprint":"a".repeat(64),"attempt_count":0,"status":"queued","updated_at":"2026-11-29T00:00:00.123456Z","scheduled_at":"2026-11-29T01:00:00Z"});
+        assert!(matches_retry_pin(
+            &j,
+            &serde_json::from_value(exact.clone()).unwrap()
+        ));
+        for (key, value) in [
+            ("operation_id", json!(Uuid::new_v4())),
+            ("source_asset_id", json!(Uuid::new_v4())),
+            ("request_fingerprint", json!("b".repeat(64))),
+            ("attempt_count", json!(1)),
+            ("status", json!("active")),
+            ("updated_at", json!("2026-11-29T00:00:00.123457Z")),
+            ("scheduled_at", Value::Null),
+        ] {
+            let mut altered = exact.clone();
+            altered[key] = value;
+            assert!(!matches_retry_pin(
+                &j,
+                &serde_json::from_value(altered).unwrap()
+            ));
+        }
+        let mut extra = exact;
+        extra["unexpected"] = json!(true);
+        assert!(serde_json::from_value::<RetryPin>(extra).is_err());
+    }
     #[test]
     fn scheduled_and_interrupted_import_dispatch_policy() {
         let now = "2026-01-01T10:00:00Z"

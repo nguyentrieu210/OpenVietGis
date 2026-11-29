@@ -204,6 +204,30 @@ paths:
         '403': { $ref: '#/components/responses/ErrorDetail' }
         '404': { $ref: '#/components/responses/ErrorDetail' }
         '409': { $ref: '#/components/responses/TransferError' }
+  /api/v1/organizations/{organization_id}/projects/{project_id}/jobs/{job_id}/retry-pinned:
+    post:
+      operationId: retryPinnedTransferJob
+      description: Retry only if all reviewed job pins match the locked current job. Existing human write authorization is required.
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/JobId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryTransferPin'
+      responses:
+        '200':
+          description: Updated job after authorized pinned retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferJob'
+        '403': { $ref: '#/components/responses/ErrorDetail' }
+        '404': { $ref: '#/components/responses/ErrorDetail' }
+        '409': { $ref: '#/components/responses/TransferError' }
   /api/v1/organizations/{organization_id}/projects/{project_id}/artifacts/{artifact_id}:
     get:
       operationId: getDerivedArtifact
@@ -516,6 +540,18 @@ components:
         comparison_report:
           type: object
           additionalProperties: true
+    RetryTransferPin:
+      type: object
+      additionalProperties: false
+      required: [operation_id, source_asset_id, request_fingerprint, attempt_count, status, updated_at, scheduled_at]
+      properties:
+        operation_id: { type: string, format: uuid }
+        source_asset_id: { type: string, format: uuid }
+        request_fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        attempt_count: { type: integer, minimum: 0, maximum: 4 }
+        status: { type: string }
+        updated_at: { type: string }
+        scheduled_at: { type: [string, 'null'] }
     TransferJob:
       type: object
       required: [id, organization_id, project_id, operation_id, kind, request_fingerprint, status, actor_type, actor_id, actor_display_snapshot, attempt_count, created_at, updated_at, attempts]
