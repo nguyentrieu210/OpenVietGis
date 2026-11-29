@@ -133,6 +133,22 @@ impl<'a> ProjectRead<'a> {
             ProjectReadPolicy::LayerAcl, Some((client, raw))).await
     }
 
+    /// The mobile offline issuer uses the same unscoped edit authorization
+    /// and transaction locks as the web editor. Caller must separately
+    /// authorize the device and offline policy before issuing a lease.
+    pub async fn begin_mobile_offline_edit(
+        pool: &'a DbPool, organization_id: Uuid, project_id: Uuid,
+        client: &crate::mobile_identity::Client, raw: &str,
+    ) -> Result<Self, AppError> {
+        let actor = crate::mobile_identity::authenticate(pool, client, raw)
+            .await.map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+                _ => AppError::unauthorized("authentication required"),
+            })?;
+        Self::open(pool, organization_id, project_id, actor.user_id, actor.session_id,
+            ProjectReadPolicy::UnrestrictedEdit, Some((client, raw))).await
+    }
+
     /// Proof of project.edit on a writable (active) project. Organization and
     /// project rows are locked FOR UPDATE like the reference mutation guard.
     pub async fn begin_edit(
@@ -365,7 +381,7 @@ impl<'a> ProjectRead<'a> {
         policy: ProjectReadPolicy,
         mobile: Option<(&crate::mobile_identity::Client, &str)>,
     ) -> Result<Self, AppError> {
-        if mobile.is_some() && !matches!(policy, ProjectReadPolicy::LayerAcl) {
+        if mobile.is_some() && !matches!(policy, ProjectReadPolicy::LayerAcl | ProjectReadPolicy::UnrestrictedEdit) {
             return Err(AppError::forbidden("mobile read policy required"));
         }
         let edit = matches!(

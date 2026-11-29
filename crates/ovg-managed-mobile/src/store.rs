@@ -31,10 +31,9 @@ impl Store{
   if digest!=lease.claims().package_digest{
    // A fresh signed read-only package may replace the same scoped cache.
    // Invalidate the old view before staging; never erase an unsent intent.
-   if lease.claims().can_edit{return Err(Error::Conflict);}
    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
    let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
-   if pending!=0{return Err(Error::Conflict);}
+   if pending!=0&&!lease.claims().can_edit{return Err(Error::Conflict);}
    tx.execute("UPDATE meta SET package_digest=?1,ready=0 WHERE id=1",[&lease.claims().package_digest])?;
    tx.commit()?;
   }
@@ -61,13 +60,16 @@ impl Store{
   let (ready,old_cursor):(bool,i64)=tx.query_row("SELECT ready,cursor FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
   if cursor<old_cursor||ready&&old_cursor!=cursor{return Err(Error::Conflict);}
   let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
-  if pending!=0{return Err(Error::Conflict);}
+  if pending!=0&&!self.lease.claims().can_edit{return Err(Error::Conflict);}
   tx.execute_batch("DELETE FROM features; DELETE FROM layers; DELETE FROM delta_pages;")?;
   for p in pages{
    if p.has_more||p.next_offset.is_some()||!p.cacheable||p.cursor!=cursor||cursor<0||p.permission_epoch!=epoch||!rev(&p.content_revision)||!rev(&p.schema_revision)||p.layer_id.is_nil()||p.source_id.is_nil()||p.features.len()>5000{return Err(Error::Invalid);}
    let l=p.layer_id.to_string();tx.execute("INSERT INTO layers VALUES(?1,?2,?3,?4)",params![l,p.source_id.to_string(),p.content_revision,p.schema_revision])?;
    for f in p.features{if !f.valid(){return Err(Error::Invalid);}tx.execute("INSERT INTO features VALUES(?1,?2,?3)",params![l,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
   }
+  // Preserve every unresolved intent. A new signed snapshot may invalidate
+  // its base revision, but cannot turn unknown/sending into a retry.
+  tx.execute("UPDATE outbox SET state='conflict' WHERE state='queued' AND NOT EXISTS(SELECT 1 FROM layers l WHERE l.source=outbox.source AND l.content=json_extract(CAST(outbox.payload AS TEXT),'$.base_content_revision') AND l.schema=json_extract(CAST(outbox.payload AS TEXT),'$.base_schema_revision'))",[])?;
   tx.execute("UPDATE meta SET cursor=?1,ready=1 WHERE id=1",[cursor])?;tx.commit()?;Ok(())
  }
  pub fn feature(&mut self,clock:&Clock,layer:Uuid,id:&str)->Result<Option<super::sync::Feature>,Error>{
@@ -116,12 +118,20 @@ impl Store{
   if d.next_cursor>start{tx.execute("INSERT INTO delta_pages VALUES(?1,?2,?3)",params![start,d.next_cursor,hash(bytes).as_slice()])?;}
   tx.execute("UPDATE meta SET cursor=?1 WHERE id=1",[d.next_cursor])?;tx.commit()?;Ok(())
  }
+ pub fn edit_allowed(&mut self,clock:&Clock)->Result<bool,Error>{self.guard(clock,false)?;Ok(self.lease.claims().can_edit)}
+ pub fn inspect_intent(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
+  self.guard(clock,false)?;
+  let (payload,state):(Vec<u8>,String)=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT payload,state FROM outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  if payload.len()>65536{return Err(Error::Limit);}
+  let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
+  Ok(serde_json::json!({"intent":commit,"state":state}))
+ }
  pub fn enqueue(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
   self.guard(clock,true)?;commit.validate()?;
   if commit.session_id!=self.scope.session{return Err(Error::Scope);}
   let data=serde_json::to_vec(commit).map_err(|_|Error::Invalid)?;if data.len()>MAX{return Err(Error::Limit);}
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
-  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
+  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
   if valid==0{return Err(Error::Conflict);}
   let old:Option<Vec<u8>>=tx.query_row("SELECT digest FROM outbox WHERE id=?1",[&commit.operation_id],|r|r.get(0)).optional()?;
   if let Some(h)=old{if h==hash(&data){return Ok(());}return Err(Error::Conflict);}

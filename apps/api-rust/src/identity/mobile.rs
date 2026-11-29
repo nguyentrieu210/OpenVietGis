@@ -94,6 +94,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/organizations/{org}/projects/{project}/offline-package", post(offline_package))
         .route("/mobile/organizations/{org}/projects/{project}/commits", post(mobile_commit))
         .route("/mobile/organizations/{org}/projects/{project}/commits/{operation}", get(mobile_receipt))
+        .route("/mobile/organizations/{org}/projects/{project}/signed-receipts/{operation}", get(mobile_signed_receipt))
         .layer(DefaultBodyLimit::max(8192))
 }
 #[derive(Deserialize)]
@@ -348,8 +349,14 @@ mod mobile_feature_tests {
  * host must pin the public key out of band; the response never grants trust. */
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OfflinePackageRequest { layers: Vec<Uuid>, consent: bool, challenge: String }
+struct OfflinePackageRequest { layers: Vec<Uuid>, consent: bool, challenge: String, #[serde(default)] request_edit: bool }
 
+fn offline_edit_enrolled(org:Uuid,project:Uuid,user:Uuid,device:Uuid)->bool{
+    if !online_edits_enabled(){return false;}
+    let wanted=format!("{org}/{project}/{user}/{device}");
+    std::env::var("OVG_MOBILE_OFFLINE_EDIT_ALLOWLIST").ok().filter(|s|s.len()<=65536)
+        .is_some_and(|s|s.split(',').any(|entry|entry.trim()==wanted))
+}
 fn offline_enrolled(org:Uuid, project:Uuid, user:Uuid, device:Uuid)->bool {
     let wanted=format!("{org}/{project}/{user}/{device}");
     std::env::var("OVG_MOBILE_OFFLINE_READ_ALLOWLIST").ok()
@@ -383,7 +390,10 @@ async fn offline_package(
     let seed:[u8;32]=hex::decode(key).map_err(|_|unavailable())?.try_into().map_err(|_|unavailable())?;
     if seed.iter().all(|b|*b==0){return Err(unavailable());}
     let signer=SigningKey::from_bytes(&seed);
-    let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_read(pool,org,project,&client,raw).await?;
+    if input.request_edit&&!offline_edit_enrolled(org,project,actor.user_id,actor.device_id){return Err(denied());}
+    let mut read=if input.request_edit{
+        ovg_storage::catalog::ProjectRead::begin_mobile_offline_edit(pool,org,project,&client,raw).await?
+    }else{ovg_storage::catalog::ProjectRead::begin_mobile_read(pool,org,project,&client,raw).await?};
     if read.is_gis_scoped(){return Err(denied());}
     let (cursor,epoch)=read.mobile_offline_epoch().await?;
     let mut pages=Vec::new();
@@ -425,13 +435,13 @@ async fn offline_package(
     let package=serde_json::to_vec(&pages).map_err(|_|unavailable())?;
     let now=chrono::Utc::now().timestamp_millis();
     // Read-only short lease; no edit authority and no cross-session reuse.
-    let claims=json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":false});
+    let claims=json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":input.request_edit});
     let payload=serde_json::to_vec(&claims).map_err(|_|unavailable())?;
     let signature=signer.sign(&payload).to_bytes();
     let proof=format!("ovg-mobile-offline-v1:{}:{}",input.challenge,hex::encode(Sha256::digest(&payload)));
     let challenge_signature=signer.sign(proof.as_bytes()).to_bytes();
     read.commit().await?;
-    Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"challenge_signature":STANDARD.encode(challenge_signature),"package":STANDARD.encode(package),"server_ms":now,"profile":"mobile_offline_read_only"})))
+    Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"challenge_signature":STANDARD.encode(challenge_signature),"package":STANDARD.encode(package),"server_ms":now,"profile":if input.request_edit{"mobile_offline_edit_candidate"}else{"mobile_offline_read_only"}})))
 }
 
 #[derive(Deserialize)]
@@ -439,6 +449,7 @@ async fn offline_package(
 struct MobileCommitBody{
     source_id:Uuid,operation_id:String,base_content_revision:String,base_schema_revision:String,
     consent:bool,operations:Vec<ovg_storage::editing::EditOperation>,
+    #[serde(default)] signed_receipt:bool,
 }
 fn online_edits_enabled()->bool{std::env::var("OVG_MOBILE_ONLINE_EDIT_ENABLED").as_deref()==Ok("1")}
 fn edit_error(e:ovg_storage::editing::EditError)->IdentityError{
@@ -451,7 +462,7 @@ fn mobile_operation(id:&str,session:Uuid)->bool{
 }
 async fn mobile_commit(State(state):State<AppState>,Path((org,project)):Path<(Uuid,Uuid)>,headers:HeaderMap,Json(body):Json<MobileCommitBody>)->Result<PrivateJson<Value>,IdentityError>{
     use ovg_storage::editing::{EditScope,Guard,CommitRequest,Permission,OpType};
-    let raw=access(&headers)?;let (client,_,_)=config(&state)?;let pool=database(&state)?;
+    let raw=access(&headers)?;let (client,issuer,_)=config(&state)?;let pool=database(&state)?;
     if !online_edits_enabled(){return Err(IdentityError::Http(StatusCode::SERVICE_UNAVAILABLE,"mobile editing disabled"));}
     let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
     let pin=|v:&str|v.len()==64&&v.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'));
@@ -462,9 +473,15 @@ async fn mobile_commit(State(state):State<AppState>,Path((org,project)):Path<(Uu
     if body.operations.iter().any(|op|op.geometry.is_some()){
       edit.require_mobile_wgs84(body.source_id).await.map_err(edit_error)?;
     }
+    // A signed receipt is a separate, opt-in candidate path. Refuse an
+    // offline upload if the enrolled device has lost write permission.
+    if body.signed_receipt&&!offline_edit_enrolled(org,project,actor.user_id,actor.device_id){
+        return Err(IdentityError::Http(StatusCode::FORBIDDEN,"offline edit enrollment required"));
+    }
     let operation=body.operation_id.clone();
     edit.commit_changeset(body.source_id,CommitRequest{operation_id:body.operation_id,base_content_revision:body.base_content_revision,base_schema_revision:Some(body.base_schema_revision),acknowledge_native_crs:None,summary:"Mobile online edit".into(),operations:body.operations}).await.map_err(edit_error)?;
     let receipt=edit.managed_receipt(&operation).await.map_err(edit_error)?;
+    let receipt=if body.signed_receipt{signed_mobile_receipt(&issuer,org,project,&actor,receipt)?}else{receipt};
     edit.commit().await.map_err(edit_error)?;
     Ok(no_store(receipt))
 }
@@ -501,4 +518,29 @@ async fn project_feature_current(
     if serde_json::to_vec(&value).map_err(|_|unavailable())?.len()>4*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"conflict review limit"));}
     read.commit().await?;
     Ok(no_store(value))
+}
+
+fn signed_mobile_receipt(issuer:&str,org:Uuid,project:Uuid,actor:&mobile::MobileActor,receipt:Value)->Result<Value,IdentityError>{
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use ed25519_dalek::{Signer,SigningKey};
+    let key_id=std::env::var("OVG_MOBILE_OFFLINE_KEY_ID").map_err(|_|unavailable())?;
+    if key_id.is_empty()||key_id.len()>128{return Err(unavailable());}
+    let key=std::env::var("OVG_MOBILE_OFFLINE_SIGNING_KEY_HEX").map_err(|_|unavailable())?;
+    let seed:[u8;32]=hex::decode(key).map_err(|_|unavailable())?.try_into().map_err(|_|unavailable())?;
+    if seed.iter().all(|b|*b==0){return Err(unavailable());}
+    let signer=SigningKey::from_bytes(&seed);
+    let payload=serde_json::to_vec(&json!({"profile":"ovg-mobile-receipt-v1","key_id":key_id,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"receipt":receipt})).map_err(|_|unavailable())?;
+    let signature=signer.sign(&payload).to_bytes();
+    Ok(json!({"payload":STANDARD.encode(payload),"signature":STANDARD.encode(signature)}))
+}
+async fn mobile_signed_receipt(State(state):State<AppState>,Path((org,project,operation)):Path<(Uuid,Uuid,String)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+    use ovg_storage::editing::{EditScope,Guard};
+    let raw=access(&headers)?;let (client,issuer,_)=config(&state)?;let pool=database(&state)?;
+    let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
+    if !mobile_operation(&operation,actor.session_id){return Err(IdentityError::Http(StatusCode::NOT_FOUND,"receipt not found"));}
+    let mut edit=EditScope::begin_mobile(pool,org,project,&client,raw,Guard::ReadScopedAllowed).await.map_err(edit_error)?;
+    let value=edit.managed_receipt(&operation).await.map_err(edit_error)?;
+    let signed=signed_mobile_receipt(&issuer,org,project,&actor,value)?;
+    edit.commit().await.map_err(edit_error)?;
+    Ok(no_store(signed))
 }

@@ -69,6 +69,18 @@ impl ManagedHost {
   let intent:Commit=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
   self.access(|s,c|s.enqueue(c,&intent))
  }
+ pub(crate) fn edit_allowed(&self)->Result<bool,Error>{self.access(|s,c|s.edit_allowed(c))}
+ pub(crate) fn inspect_intent(&self,id:&str)->Result<serde_json::Value,Error>{self.access(|s,c|s.inspect_intent(c,id))}
+ pub(crate) fn signed_receipt(&self,payload:&[u8],signature:&[u8])->Result<(),Error>{
+  if payload.len()>65536{return Err(Error::Limit);}
+  let(key,key_id)=trust(&self.scope)?;
+  let sig:[u8;64]=signature.try_into().map_err(|_|Error::Invalid)?;
+  key.verify_strict(payload,&Signature::from_bytes(&sig)).map_err(|_|Error::Locked)?;
+  let value:serde_json::Value=serde_json::from_slice(payload).map_err(|_|Error::Invalid)?;
+  if value["profile"]!="ovg-mobile-receipt-v1"||value["key_id"]!=key_id||value["scope"]!=serde_json::to_value(&self.scope).map_err(|_|Error::Invalid)?{return Err(Error::Scope);}
+  let receipt:Receipt=serde_json::from_value(value["receipt"].clone()).map_err(|_|Error::Invalid)?;
+  self.access(|s,c|s.receipt(c,&receipt))
+ }
  pub(crate) fn status(&self,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{self.access(|s,c|s.outbox_status(c,after,limit))}
  pub(crate) fn begin_send(&self,id:&str)->Result<Vec<u8>,Error>{self.access(|s,c|s.begin_send(c,id))}
  pub(crate) fn unknown(&self,id:&str)->Result<(),Error>{self.access(|s,c|s.unknown(c,id))}
@@ -178,7 +190,6 @@ pub(crate) fn install_enrollment(root:&Path,scope:&Scope,payload:&[u8],signature
  let proof_message=format!("ovg-mobile-offline-v1:{}:{}",p.challenge,digest);
  key.verify_strict(proof_message.as_bytes(),&Signature::from_bytes(&proof_sig)).map_err(|_|Error::Locked)?;
  let claims:ovg_managed_mobile::lease::Claims=serde_json::from_slice(payload).map_err(|_|Error::Invalid)?;
- if claims.can_edit{return Err(Error::Locked);}
  let anchor=p.clock.now()?;
  let elapsed=i64::try_from(anchor.monotonic_ms).map_err(|_|Error::Locked)?;
  let server_ms=claims.issued_ms.checked_add(elapsed).ok_or(Error::Locked)?;

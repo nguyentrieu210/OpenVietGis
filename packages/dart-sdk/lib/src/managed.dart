@@ -77,13 +77,17 @@ final class ManagedClient {
     if(limit<1||limit>100)throw ArgumentError('Invalid page size');
     return _request('GET',_registry([..._mobileProject,'layers'],{'limit':'$limit',if(afterId!=null)'after_id':afterId}));
   }
-  Future<Json> mobileOfflinePackage(List<String> layers,{required String challenge,required bool consent}){
+  Future<Json> mobileOfflinePackage(List<String> layers,{required String challenge,required bool consent,bool requestEdit=false}){
     if(!consent||layers.isEmpty||layers.length>8||layers.toSet().length!=layers.length||!layers.every(Scope.isUuid)||!RegExp(r'^[a-f0-9]{32}$').hasMatch(challenge))throw ArgumentError('Invalid offline enrollment');
-    return _post([..._mobileProject,'offline-package'],{'layers':layers,'challenge':challenge,'consent':true});
+    return _post([..._mobileProject,'offline-package'],{'layers':layers,'challenge':challenge,'consent':true,'request_edit':requestEdit});
   }
   Future<Json> mobileCommit(Json body){
     if(body['consent']!=true||body['operation_id'] is! String||!(body['operation_id'] as String).startsWith('mobile-${scope.session}-'))throw ArgumentError('Invalid mobile edit');
     return _post([..._mobileProject,'commits'],body);
+  }
+  Future<Json> mobileSignedReceipt(String operationId){
+    if(!operationId.startsWith('mobile-${scope.session}-')||!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');
+    return _request('GET',_registry([..._mobileProject,'signed-receipts',operationId]));
   }
   Future<Json> mobileReceipt(String operationId){
     if(!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');

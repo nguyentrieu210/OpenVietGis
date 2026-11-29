@@ -684,7 +684,7 @@ pub fn managed_sync_status(scope_json:String,after:Option<String>,limit:u32)->Re
             if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
             let cursor=host.cursor()?;
             let rows=host.status(after.as_deref(),limit as usize)?;
-            Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows}).to_string())
+            Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows,"can_edit":host.edit_allowed()?}).to_string())
         }) {
             Ok(value)=>Ok(value),
             Err(ovg_managed_mobile::Error::Locked|ovg_managed_mobile::Error::Reset|ovg_managed_mobile::Error::Scope)=>Ok(serde_json::json!({"state":"locked","items":[]}).to_string()),
@@ -752,4 +752,54 @@ pub fn edit_survey_dxf(bytes:Vec<u8>,handle:String,operation_json:String)->Resul
  if operation_json.len()>256*1024{return Err("CAD_EDIT_LIMIT".into());}
  let operation=serde_json::from_str(&operation_json).map_err(|_|"CAD_EDIT_INVALID".to_owned())?;
  ovg_mobile_engine::cad_preview::edit_bytes(&bytes,&handle,&operation).map_err(str::to_owned)
+}
+
+#[cfg(feature="managed-sync-candidate")]
+fn scoped_managed<T>(scope_json:&str,action:impl FnOnce(&crate::managed_host::ManagedHost)->Result<T,ovg_managed_mobile::Error>)->Result<T,String>{
+ if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+ let scope:ovg_managed_mobile::Scope=serde_json::from_str(scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+ scope.validate().map_err(|e|e.to_string())?;
+ crate::managed_host::with_active(|host|{if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}action(host)}).map_err(|e|e.to_string())
+}
+/// Offline candidate edit intent only; does not mutate canonical cache geometry.
+pub fn managed_stage_edit(scope_json:String,intent_json:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if intent_json.len()>8192{return Err("EDIT_LIMIT".into());}
+  let c:ovg_managed_mobile::sync::Commit=serde_json::from_str(&intent_json).map_err(|_|"INVALID_EDIT".to_owned())?;
+  if c.allow_deletes||c.operations.len()!=1||c.operations[0]["op_type"]!="update"||!c.operation_id.starts_with(&format!("mobile-{}-",c.session_id)){return Err("EDIT_PROFILE_DENIED".into());}
+  scoped_managed(&scope_json,|host|host.enqueue(intent_json.as_bytes()))
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,intent_json);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_outbox_intent(scope_json:String,operation_id:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.inspect_intent(&operation_id).map(|v|v.to_string()))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_begin_send(scope_json:String,operation_id:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|String::from_utf8(host.begin_send(&operation_id)?).map_err(|_|ovg_managed_mobile::Error::Invalid))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_mark_outcome(scope_json:String,operation_id:String,conflict:bool)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|if conflict{host.conflict(&operation_id)}else{host.unknown(&operation_id)})}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id,conflict);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_discard_edit(scope_json:String,operation_id:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.discard(&operation_id))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_accept_signed_receipt(scope_json:String,payload:Vec<u8>,signature:Vec<u8>)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.signed_receipt(&payload,&signature))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,payload,signature);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }
