@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState} from "react";
-import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer} from "./transport";
+import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer,type NativeHistoryNavigation} from "./transport";
 type Entity={handle:string;type:string;layer:string};
 export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,onChanged,disabled=false}:{handle:string;asset:string;revision:string;layer:string;sourceEpsg:number;onChanged:()=>Promise<void>;disabled?:boolean}){
  const [entities,setEntities]=useState<Entity[]>([]),[sha,setSha]=useState(""),[selected,setSelected]=useState(""),[mode,setMode]=useState<EngineEdit["type"]>("move"),[values,setValues]=useState(["0","0"]),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const [nav,setNav]=useState<NativeHistoryNavigation>();
  const [receipt,setReceipt]=useState<EngineStep[]|null>(null);
  const [frame,setFrame]=useState<NativeFrame>(),[image,setImage]=useState(""),[steps,setSteps]=useState<EngineStep[]>([]);
  const [feature,setFeature]=useState(""),[createMode,setCreateMode]=useState<GisCreate["type"]>("point"),[radius,setRadius]=useState("1"),[angles,setAngles]=useState(["0","90"]),[block,setBlock]=useState(""),[scale,setScale]=useState("1"),[rotation,setRotation]=useState("0");
@@ -16,6 +17,7 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
  const epoch=useRef(0),lock=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
  useEffect(()=>{epoch.current++;setEntities([]);setSha("");setSelected("");setError("");setReceipt(null);setFrame(undefined);setSteps([]);setShift([0,0]);pan.current=null;return()=>{epoch.current++}},[handle,asset,revision]);
+ useEffect(()=>{let live=true;setNav(undefined);void nativeCad.engineNavigation(handle,asset,revision).then(v=>{if(live)setNav(v)}).catch(()=>{});return()=>{live=false}},[handle,asset,revision]);
  const run=async(f:(g:number)=>Promise<void>)=>{if(lock.current||disabled)return;lock.current=true;setBusy(true);setError("");const g=epoch.current;try{await f(g)}catch(e){if(g===epoch.current)setError(String(e))}finally{lock.current=false;if(mounted.current)setBusy(false)}};
  const load=()=>run(async g=>{
   if(!window.confirm("Mở bản sao trong OpenVietCAD native headless? Chỉ sử dụng bản vẽ bạn tin cậy."))return;
@@ -55,6 +57,12 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
   if(g===epoch.current){setSteps([]);setFrame(undefined);setSha("");setSelected("");setEntities([])}
   if(mounted.current)await onChanged();
  });
+ const navigate=(redo:boolean)=>run(async g=>{
+  if(!sha||!window.confirm("Phát lại nhật ký native và "+(redo?"Redo":"Undo")+" trên bản sao? Nếu bản dựng không khớp, từ chối ghi."))return;
+  await nativeCad.engineBatch(handle,asset,revision,sha,[{type:redo?"redo":"undo"}]);
+  if(g===epoch.current){setSteps([]);setFrame(undefined);setSha("");setSelected("");setEntities([])}
+  if(mounted.current)await onChanged()
+ });
  const create=()=>run(async g=>{
   if(!layer||!feature||!Number.isInteger(sourceEpsg)||sourceEpsg<=0)return;
   const kind:GisCreate=createMode==="circle"?{type:createMode,radius:Number(radius)}:createMode==="arc"?{type:createMode,radius:Number(radius),start:Number(angles[0]),end:Number(angles[1])}:createMode==="block"?{type:createMode,name:block,scale:Number(scale),rotation:Number(rotation)}:{type:createMode};
@@ -81,13 +89,14 @@ export default function CadEnginePanel({handle,asset,revision,layer,sourceEpsg,o
    {frame.entities.map(e=><rect key={e.handle} x={e.bounds[0]} y={e.bounds[1]} width={Math.max(4,e.bounds[2]-e.bounds[0])} height={Math.max(4,e.bounds[3]-e.bounds[1])} fill="transparent" stroke={selected===e.handle?"#f59e0b":"transparent"} strokeWidth={2} style={{cursor:"pointer"}} onClick={()=>setSelected(e.handle)}><title>{e.handle} · {e.type} · {e.layer}</title></rect>)}
   </g></svg><p>Renderer: {frame.renderer}{frame.gpu_software?" · software GPU":""}{frame.gpu_fallback?" · fallback":""}. Kéo nút giữa để pan và render lại. Chưa phải canvas GPU liên tục.</p></>}
 
+  {nav&&nav.commands>0&&<p>Stack native: {nav.position}/{nav.length-1} · {nav.commands}/{nav.limit} lệnh phát lại. <button disabled={busy||disabled||!sha||!nav.undo||nav.commands>=nav.limit} onClick={()=>void navigate(false)}>Undo phiên trước</button><button disabled={busy||disabled||!sha||!nav.redo||nav.commands>=nav.limit} onClick={()=>void navigate(true)}>Redo phiên trước</button></p>}
   {sha&&<><label>Entity <select value={selected} disabled={busy||disabled} onChange={e=>setSelected(e.target.value)}>{entities.map(v=><option key={v.handle} value={v.handle}>{v.handle} · {v.type} · {v.layer}</option>)}</select></label>
   <label>Thao tác <select value={mode} disabled={busy||disabled} onChange={e=>changeMode(e.target.value as EngineEdit["type"])}><option value="move">Di chuyển</option><option value="rotate">Xoay</option><option value="scale">Scale đều</option></select></label>
   {labels.map((l,i)=><label key={l}>{l}<input type="number" step="any" value={values[i]??""} disabled={busy||disabled} onChange={e=>setValues(old=>old.map((v,j)=>j===i?e.target.value:v))}/></label>)}
   <button disabled={busy||disabled||!selected} onClick={()=>void commit()}>Tạo phiên bản CAD đã xác minh</button>
   <button disabled={busy||disabled||!selected||steps.length>=16} onClick={queue}>Thêm lệnh vào chuỗi</button>
-  <button disabled={busy||disabled||steps.length>=16||!steps.length} onClick={()=>setSteps(s=>[...s,{type:"undo"}])}>Thêm Undo</button>
-  <button disabled={busy||disabled||steps.length>=16||!steps.length} onClick={()=>setSteps(s=>[...s,{type:"redo"}])}>Thêm Redo</button>
+  <button disabled={busy||disabled||steps.length>=16||(!steps.length&&!nav?.undo)} onClick={()=>setSteps(s=>[...s,{type:"undo"}])}>Thêm Undo</button>
+  <button disabled={busy||disabled||steps.length>=16||(!steps.length&&!nav?.redo)} onClick={()=>setSteps(s=>[...s,{type:"redo"}])}>Thêm Redo</button>
   {steps.length>0&&<><ol>{steps.map((s,i)=><li key={i}>{s.type==="transform"?s.entity+" · "+s.edit.type:s.type}</li>)}</ol><button disabled={busy||disabled} onClick={()=>setSteps(s=>s.slice(0,-1))}>Bỏ lệnh cuối</button><button disabled={busy||disabled} onClick={()=>void applyBatch()}>Chạy chuỗi native ({steps.length}/16)</button></>}</>}
   {layer&&<details><summary>Tạo CAD từ GIS (giữ UUID khi liên kết)</summary>
    <label>UUID feature trong lớp đang chọn <input value={feature} onChange={e=>setFeature(e.target.value)} disabled={busy||disabled}/></label>

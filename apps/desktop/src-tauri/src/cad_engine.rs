@@ -89,7 +89,7 @@ impl Engine{
  fn entities(&mut self,detail:&str)->R<std::collections::BTreeMap<String,Value>>{
   let r=self.call(serde_json::json!({"op":"query","detail":detail,"limit":513}))?;
   let records=r["entities"].as_array().ok_or("CAD_ENGINE_INVALID_RESPONSE")?;
-  if records.len()>512||r["count"].as_u64()!=Some(records.len()as u64)||!r["next_offset"].is_null(){return Err("CAD_ENGINE_ENTITY_LIMIT")}
+  if records.len()>512||r["count"].as_u64()!=Some(records.len()as u64)||r["returned"].as_u64()!=Some(records.len()as u64)||!r["next_offset"].is_null(){return Err("CAD_ENGINE_ENTITY_LIMIT")}
   let mut out=std::collections::BTreeMap::new();
   for v in records{let h=v["handle"].as_str().filter(|h|valid_handle(h)).ok_or("CAD_ENGINE_INVALID_HANDLE")?;
    if out.insert(h.into(),v.clone()).is_some(){return Err("CAD_ENGINE_DUPLICATE_HANDLE")}
@@ -144,32 +144,105 @@ fn unchanged_others(before:&Records,after:&Records,handle:&str)->R<()>{
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
 pub enum EngineStep{Transform{entity:String,edit:EngineEdit},Undo,Redo}
-fn execute_steps(engine:&mut Engine,doc:u64,steps:&[EngineStep])->R<()>{
- if steps.is_empty()||steps.len()>16{return Err("CAD_ENGINE_BATCH_LIMIT")}
- let original=engine.entities("full")?;let mut stack=vec![original.clone()];let mut cursor=0usize;
- for step in steps{
+// Persist only typed commands, never arbitrary engine requests. Rebuild the
+// engine's actual native history from an immutable base when reopening a
+// command-authored version. History fingerprints bound adapter memory.
+const REPLAY_LIMIT:usize=64;
+fn fingerprint(records:&Records)->R<[u8;32]>{
+ let bytes=serde_json::to_vec(records).map_err(|_|"CAD_ENGINE_INVALID_RESPONSE")?;
+ if bytes.len()>LINE{return Err("CAD_ENGINE_RESPONSE_LIMIT")}
+ Ok(Sha256::digest(bytes).into())
+}
+#[derive(Debug)]
+struct HistoryCursor{position:usize,length:usize}
+impl HistoryCursor{
+ fn new()->Self{Self{position:0,length:1}}
+ fn step(&mut self,step:&EngineStep)->R<()>{
   match step{
-   EngineStep::Transform{entity,edit}=>{
-    let current=&stack[cursor];if !valid_handle(entity)||!current.get(entity).is_some_and(supported){return Err("CAD_ENGINE_ENTITY_UNSUPPORTED")}
-    let mut req=parameters(*edit)?;req["op"]=serde_json::json!("entities_transform");req["handles"]=serde_json::json!([entity]);
-    let r=engine.mutate(doc,req)?;
-    if r["affected"].as_u64()!=Some(1)||r["created"].as_array().is_some_and(|a|!a.is_empty()){return Err("CAD_ENGINE_TRANSFORM_UNVERIFIED")}
-    let after=engine.entities("full")?;unchanged_others(current,&after,entity)?;
-    stack.truncate(cursor+1);stack.push(after);cursor+=1;
-   },
-   EngineStep::Undo=>{
-    let next=cursor.checked_sub(1).ok_or("CAD_ENGINE_HISTORY_END")?;
-    engine.mutate(doc,serde_json::json!({"op":"undo"}))?;
-    if engine.entities("full")?!=stack[next]{return Err("CAD_ENGINE_UNDO_UNVERIFIED")}cursor=next;
-   },
-   EngineStep::Redo=>{
-    let next=cursor+1;if next>=stack.len(){return Err("CAD_ENGINE_HISTORY_END")}
-    engine.mutate(doc,serde_json::json!({"op":"redo"}))?;
-    if engine.entities("full")?!=stack[next]{return Err("CAD_ENGINE_REDO_UNVERIFIED")}cursor=next;
-   }
-  }
+   EngineStep::Transform{entity,edit}=>{if !valid_handle(entity){return Err("CAD_ENGINE_INVALID_HANDLE")}parameters(*edit)?;self.position+=1;self.length=self.position+1;},
+   EngineStep::Undo=>{self.position=self.position.checked_sub(1).ok_or("CAD_ENGINE_HISTORY_END")?;},
+   EngineStep::Redo=>{if self.position+1>=self.length{return Err("CAD_ENGINE_HISTORY_END")}self.position+=1;}
+  }Ok(())
  }
- if stack[cursor]==original{return Err("CAD_DRAWING_UNCHANGED")}Ok(())
+}
+struct NativeHistory{states:Vec<[u8;32]>,cursor:HistoryCursor,current:Records}
+impl NativeHistory{
+ fn start(engine:&mut Engine)->R<Self>{
+  let current=engine.entities("full")?;
+  Ok(Self{states:vec![fingerprint(&current)?],cursor:HistoryCursor::new(),current})
+ }
+ fn apply(&mut self,engine:&mut Engine,doc:u64,steps:&[EngineStep])->R<()>{
+  if steps.is_empty()||steps.len()>16{return Err("CAD_ENGINE_BATCH_LIMIT")}
+  let initial=fingerprint(&self.current)?;
+  for step in steps{
+   self.cursor.step(step)?;
+   let after=match step{
+    EngineStep::Transform{entity,edit}=>{
+     if !self.current.get(entity).is_some_and(supported){return Err("CAD_ENGINE_ENTITY_UNSUPPORTED")}
+     let mut req=parameters(*edit)?;req["op"]=serde_json::json!("entities_transform");req["handles"]=serde_json::json!([entity]);
+     let r=engine.mutate(doc,req)?;
+     if r["affected"].as_u64()!=Some(1)||r["created"].as_array().is_some_and(|a|!a.is_empty()){return Err("CAD_ENGINE_TRANSFORM_UNVERIFIED")}
+     let after=engine.entities("full")?;unchanged_others(&self.current,&after,entity)?;
+     self.states.truncate(self.cursor.position);self.states.push(fingerprint(&after)?);after
+    },
+    EngineStep::Undo|EngineStep::Redo=>{
+     let undo=matches!(step,EngineStep::Undo);
+     engine.mutate(doc,serde_json::json!({"op":if undo{"undo"}else{"redo"}}))?;
+     let after=engine.entities("full")?;
+     if fingerprint(&after)?!=self.states[self.cursor.position]{return Err(if undo{"CAD_ENGINE_UNDO_UNVERIFIED"}else{"CAD_ENGINE_REDO_UNVERIFIED"})}
+     after
+    }
+   };
+   self.current=after;
+  }
+  if fingerprint(&self.current)?==initial{return Err("CAD_DRAWING_UNCHANGED")}Ok(())
+ }
+}
+fn execute_steps(engine:&mut Engine,doc:u64,steps:&[EngineStep])->R<()>{NativeHistory::start(engine)?.apply(engine,doc,steps)}
+/// Walk only consecutive command receipts; external editor/import/restore
+/// versions deliberately start a new stack. Never follow caller-supplied paths.
+fn history_plan(store:&ovg_project_store::Store,asset:Uuid,rev:u64)->R<(Uuid,Vec<Vec<EngineStep>>,HistoryCursor,usize)>{
+ let assets=store.assets().map_err(|_|"CAD_HISTORY_UNAVAILABLE")?;
+ if !assets.iter().any(|a|a.id==asset&&matches!(a.kind.as_str(),"cad-native-dxf"|"cad-native-dwg")){return Err("STALE_ASSET")}
+ let versions=store.cad_versions().map_err(|_|"CAD_HISTORY_UNAVAILABLE")?;
+ let mut at=asset;let mut receipts=Vec::new();let mut seen=std::collections::HashSet::new();let mut total=0;
+ while let Some(raw)=store.cad_commands(at,rev).map_err(|_|"CAD_HISTORY_UNAVAILABLE")?{
+  if !seen.insert(at)||seen.len()>32{return Err("CAD_HISTORY_INVALID")}
+  let steps:Vec<EngineStep>=serde_json::from_value(raw).map_err(|_|"CAD_HISTORY_INVALID")?;
+  if steps.is_empty()||steps.len()>16{return Err("CAD_HISTORY_INVALID")}
+  total+=steps.len();if total>REPLAY_LIMIT{return Err("CAD_HISTORY_REPLAY_LIMIT")}
+  receipts.push(steps);at=versions.iter().find(|v|v.asset==at).ok_or("CAD_HISTORY_INVALID")?.parent;
+ }
+ receipts.reverse();let mut cursor=HistoryCursor::new();
+ for steps in &receipts{for step in steps{cursor.step(step)?;}}
+ Ok((at,receipts,cursor,total))
+}
+fn checked_document(engine:&mut Engine,doc:u64)->R<Value>{
+ let state=engine.call(serde_json::json!({"protocol":1,"op":"state"}))?;
+ if state["document_id"].as_u64()!=Some(doc)||state["session_id"]!=engine.session||state["block_editor"]!=Value::Null||state["xrefs"].as_array().is_none_or(|v|!v.is_empty()){return Err("CAD_HISTORY_EXTERNAL_CONTEXT")}
+ let audit=engine.call(serde_json::json!({"protocol":1,"op":"audit","document_id":doc}))?;
+ if audit["summary"]["errors"].as_u64()!=Some(0)||audit["target"]["lossless"]!=true{return Err("CAD_HISTORY_AUDIT_FAILED")}
+ // Compare native audit manifest and exact full entity records, not volatile
+ // session IDs, camera, source path or timestamps.
+ let records=engine.entities("full")?;
+ let tables=engine.call(serde_json::json!({"op":"records","collection":"all","limit":2049}))?;
+ let rows=tables["records"].as_array().filter(|v|v.len()<=2048&&tables["count"].as_u64()==Some(v.len()as u64)&&tables["next_offset"].is_null()).ok_or("CAD_HISTORY_RECORD_LIMIT")?;
+ let mut stable=Vec::new();
+ for row in rows{
+  if row["collection"]=="header"{continue} // timestamp/handle seed may be regenerated by verified save
+  stable.push(serde_json::to_string(row).map_err(|_|"CAD_HISTORY_INVALID")?);
+ }stable.sort();
+ let header=engine.call(serde_json::json!({"op":"header"}))?;
+ Ok(serde_json::json!({"entities":records,"records":stable,"header":header,"manifest":audit["manifest"],"bounds":audit["bounds"],"version":audit["source"]["version"],"target":audit["target"]}))
+}
+fn continue_history(exe:&Path,dir:&Path,current:&Path,base:&Path,receipts:&[Vec<EngineStep>],steps:&[EngineStep],dst:&Path)->R<String>{
+ let expected={let mut e=Engine::start(exe,dir)?;let doc=e.open(current)?;checked_document(&mut e,doc)?};
+ let mut e=Engine::start(exe,dir)?;let doc=e.open(base)?;
+ let mut h=NativeHistory::start(&mut e)?;
+ for batch in receipts{h.apply(&mut e,doc,batch)?;}
+ if checked_document(&mut e,doc)?!=expected{return Err("CAD_HISTORY_REPLAY_MISMATCH")}
+ h.apply(&mut e,doc,steps)?;
+ verified_save(&mut e,doc,dst)
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
@@ -247,18 +320,43 @@ pub async fn native_cad_engine_entities(window:WebviewWindow,u:State<'_,Unified>
   Ok(serde_json::json!({"sha256":a.sha256,"entities":entities}))
  }).await
 }
+fn publish_steps(s:&Unified,handle:Uuid,asset:Uuid,rev:u64,sha256:&str,exe:&Path,steps:&[EngineStep])->R<ovg_project_store::asset_store::AssetMeta>{
+ let(dir,src,a,base,receipts)=s.with(handle,|store|{
+  let(dir,src,a)=stage(store,asset,rev)?;
+  if a.sha256!=sha256{return Err("CAD_PARENT_DIGEST_CHANGED")}
+  let(base,receipts,mut cursor,total)=history_plan(store,asset,rev)?;
+  if total+steps.len()>REPLAY_LIMIT{return Err("CAD_HISTORY_REPLAY_LIMIT")}
+  for step in steps{cursor.step(step)?;}
+  let path=if base==asset{src.clone()}else{
+   let p=dir.path().join(format!("history-base.{}",format(&src)?));
+   let old=store.materialize_asset(base,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
+   if old.kind!=a.kind{return Err("CAD_HISTORY_INVALID")}
+   drawing(&p,format(&src)?)?;p
+  };
+  Ok((dir,src,a,path,receipts))
+ })?;
+ let dst=dir.path().join(format!("edited.{}",format(&src)?));
+ let hash=if receipts.is_empty(){
+  let mut e=Engine::start(exe,dir.path())?;let doc=e.open(&src)?;execute_steps(&mut e,doc,steps)?;verified_save(&mut e,doc,&dst)?
+ }else{continue_history(exe,dir.path(),&src,&base,&receipts,steps,&dst)?};
+ let commands=serde_json::json!(steps);
+ s.with(handle,|store|store.attach_cad_command_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,asset,&a.sha256,&commands,&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))
+}
+#[tauri::command]
+pub async fn native_cad_engine_navigation(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let rev=unified::number(&expected)?;let (_,_,cursor,total)=history_plan(store,asset,rev)?;
+  Ok(serde_json::json!({"undo":cursor.position>0,"redo":cursor.position+1<cursor.length,"position":cursor.position,"length":cursor.length,"commands":total,"limit":REPLAY_LIMIT}))
+ })).await
+}
 #[tauri::command]
 pub async fn native_cad_engine_transform(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,sha256:String,entity:String,edit:EngineEdit)->Reply<ovg_project_store::asset_store::AssetMeta>{
  trusted(&window)?;if !cfg!(feature="native-cad"){return Err("CAD_RUNTIME_NOT_PACKAGED".into())}
  let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
  work(window,u.inner().clone(),move|s|{
   let rev=unified::number(&expected)?;let exe=executable(&root)?;
-  let(dir,src,a)=s.with(handle,|store|stage(store,asset,rev))?;
-  if a.sha256!=sha256{return Err("CAD_PARENT_DIGEST_CHANGED")}
-  let dst=dir.path().join(format!("edited.{}",format(&src)?));
-  let hash=transform(&exe,dir.path(),&src,&dst,&entity,edit)?;
-  let commands=serde_json::json!([EngineStep::Transform{entity,edit}]);
-  s.with(handle,|store|store.attach_cad_command_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,asset,&a.sha256,&commands,&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))
+  let steps=vec![EngineStep::Transform{entity,edit}];
+  publish_steps(&s,handle,asset,rev,&sha256,&exe,&steps)
  }).await
 }
 #[tauri::command]
@@ -281,13 +379,7 @@ pub async fn native_cad_engine_batch(window:WebviewWindow,u:State<'_,Unified>,ha
  let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
  work(window,u.inner().clone(),move|s|{
   let rev=unified::number(&expected)?;let exe=executable(&root)?;
-  let(dir,src,a)=s.with(handle,|store|stage(store,asset,rev))?;
-  if a.sha256!=sha256{return Err("CAD_PARENT_DIGEST_CHANGED")}
-  let dst=dir.path().join(format!("edited.{}",format(&src)?));
-  let mut e=Engine::start(&exe,dir.path())?;let doc=e.open(&src)?;
-  execute_steps(&mut e,doc,&steps)?;let hash=verified_save(&mut e,doc,&dst)?;
-  let commands=serde_json::json!(steps);
-  s.with(handle,|store|store.attach_cad_command_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,asset,&a.sha256,&commands,&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))
+  publish_steps(&s,handle,asset,rev,&sha256,&exe,&steps)
  }).await
 }
 #[tauri::command]
@@ -333,6 +425,27 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
  #[test]fn native_engine_process_bound(){
   let first=EngineLease::acquire().unwrap();assert!(EngineLease::acquire().is_err());drop(first);assert!(EngineLease::acquire().is_ok());
  }
+ #[test]fn durable_history_cursor_branching(){
+  let mut cursor=HistoryCursor::new();let step=EngineStep::Transform{entity:"AB".into(),edit:EngineEdit::Move{dx:1.,dy:0.}};
+  assert!(cursor.step(&EngineStep::Undo).is_err());cursor.step(&step).unwrap();cursor.step(&step).unwrap();
+  cursor.step(&EngineStep::Undo).unwrap();assert_eq!((cursor.position,cursor.length),(1,3));
+  cursor.step(&EngineStep::Redo).unwrap();cursor.step(&EngineStep::Undo).unwrap();cursor.step(&step).unwrap();
+  assert!(cursor.step(&EngineStep::Redo).is_err());assert_eq!((cursor.position,cursor.length),(2,3));
+ }
+ #[test]fn persisted_history_plan_reopens_and_stops_at_noncommand_base(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("p.sqlite");let src=d.path().join("a.dxf");
+  let a=Uuid::new_v4();let b=Uuid::new_v4();let c=Uuid::new_v4();let cancel=AtomicBool::new(false);
+  fs::write(&src,b"base").unwrap();let ah=digest(&src,MAX).unwrap().1;let s=ovg_project_store::Store::create(&p).unwrap();
+  s.attach_cad_version(a,"cad-native-dxf",&src,0,&ah,None,&cancel).unwrap();
+  fs::write(&src,b"edited").unwrap();let bh=digest(&src,MAX).unwrap().1;
+  let step=EngineStep::Transform{entity:"AB".into(),edit:EngineEdit::Move{dx:1.,dy:0.}};
+  s.attach_cad_command_version(b,"cad-native-dxf",&src,1,&bh,a,&ah,&serde_json::json!([step]),&cancel).unwrap();
+  fs::write(&src,b"undo").unwrap();let ch=digest(&src,MAX).unwrap().1;
+  s.attach_cad_command_version(c,"cad-native-dxf",&src,2,&ch,b,&bh,&serde_json::json!([EngineStep::Undo]),&cancel).unwrap();s.checkpoint().unwrap();drop(s);
+  let s=ovg_project_store::Store::reopen(&p).unwrap();
+  let (base,receipts,cursor,total)=history_plan(&s,c,3).unwrap();assert_eq!(base,a);assert_eq!(receipts.len(),2);assert_eq!(total,2);assert_eq!((cursor.position,cursor.length),(0,2));
+  assert!(history_plan(&s,c,2).is_err());assert!(history_plan(&s,Uuid::new_v4(),3).is_err());
+ }
  #[test]fn typed_transform_limits(){
   assert!(parameters(EngineEdit::Move{dx:2.,dy:3.}).is_ok());assert!(parameters(EngineEdit::Move{dx:f64::NAN,dy:0.}).is_err());
   assert!(parameters(EngineEdit::Scale{x:0.,y:0.,factor:0.}).is_err());assert!(parameters(EngineEdit::Rotate{x:0.,y:0.,angle:360.}).is_err());
@@ -371,6 +484,25 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
   let hash=verified_save(&mut e,doc,&dst).unwrap();assert_eq!(digest(&dst,MAX).unwrap().1,hash);drop(e);
   let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&dst).unwrap();let entities=e.entities("full").unwrap();
   assert_eq!(entities[&h]["start"],serde_json::json!([5.,2.,0.]));assert_eq!(entities.len(),2);
+ }
+ #[test]
+ #[ignore = "requires exact packaged OpenVietCAD executable"]
+ fn packaged_engine_history_across_restart(){
+  let exe=PathBuf::from(std::env::var_os("OVG_CAD_ENGINE_BINARY").expect("packaged engine path")).canonicalize().unwrap();
+  let dir=tempfile::tempdir().unwrap();let base=dir.path().join("base.dxf");let one=dir.path().join("one.dxf");let two=dir.path().join("two.dxf");let three=dir.path().join("three.dxf");
+  let mut e=Engine::start(&exe,dir.path()).unwrap();e.call(serde_json::json!({"op":"new"})).unwrap();
+  let doc=e.call(serde_json::json!({"protocol":1,"op":"state"})).unwrap()["document_id"].as_u64().unwrap();
+  let h=create_entity(&mut e,doc,serde_json::json!({"type":"Line","start":[0,0],"end":[10,0]})).unwrap();
+  verified_save(&mut e,doc,&base).unwrap();drop(e);
+  let step=EngineStep::Transform{entity:h.clone(),edit:EngineEdit::Move{dx:5.,dy:2.}};
+  let mut e=Engine::start(&exe,dir.path()).unwrap();let doc=e.open(&base).unwrap();
+  execute_steps(&mut e,doc,&[step.clone()]).unwrap();verified_save(&mut e,doc,&one).unwrap();drop(e);
+  let receipts=vec![vec![step.clone()]];
+  continue_history(&exe,dir.path(),&one,&base,&receipts,&[EngineStep::Undo],&two).unwrap();
+  let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&two).unwrap();assert_eq!(e.entities("full").unwrap()[&h]["start"],serde_json::json!([0.,0.,0.]));drop(e);
+  let receipts=vec![vec![step],vec![EngineStep::Undo]];
+  continue_history(&exe,dir.path(),&two,&base,&receipts,&[EngineStep::Redo],&three).unwrap();
+  let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&three).unwrap();assert_eq!(e.entities("full").unwrap()[&h]["start"],serde_json::json!([5.,2.,0.]));
  }
  #[test]
  #[ignore = "requires exact packaged OpenVietCAD executable"]
