@@ -102,3 +102,39 @@ pub(crate) fn detach()->Result<(),Error>{
  let mut active=ACTIVE.lock().map_err(|_|Error::Locked)?;
  if let Some(host)=active.take(){host.lock()?;}Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ fn scope()->Scope{
+  Scope{origin:"https://gis.example.invalid".into(),issuer:"test".into(),subject:Uuid::new_v4(),organization:Uuid::new_v4(),project:Uuid::new_v4(),device:Uuid::new_v4(),session:Uuid::new_v4()}
+ }
+ #[test]
+ fn native_cache_paths_are_scoped_and_separate(){
+  let root=std::env::temp_dir().join(format!("ovg-native-host-{}",Uuid::new_v4()));
+  std::fs::create_dir(&root).unwrap();
+  let a=scope();let mut b=a.clone();b.project=Uuid::new_v4();
+  let first=path_for(&root,&a).unwrap();let second=path_for(&root,&b).unwrap();
+  assert_ne!(first,second);
+  assert_eq!(first,path_for(&root,&a).unwrap());
+  assert_eq!(first.parent().unwrap().file_name().unwrap(),"managed-v1");
+  std::fs::create_dir(&first).unwrap();
+  assert!(path_for(&root,&a).is_err());
+  std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]
+ fn process_clock_is_not_reusable_across_native_hosts(){
+  let a=HostClock::new();let b=HostClock::new();
+  let first=a.now().unwrap();let second=a.now().unwrap();
+  assert_eq!(first.boot_id,second.boot_id);
+  assert!(second.monotonic_ms>=first.monotonic_ms);
+  assert_ne!(first.boot_id,b.now().unwrap().boot_id);
+ }
+ #[test]
+ fn inactive_authority_cannot_read_or_write(){
+  detach().unwrap();
+  assert!(matches!(with_active(|host|host.cursor()),Err(Error::Locked)));
+  assert!(matches!(with_active(|host|host.status(None,25)),Err(Error::Locked)));
+  detach().unwrap();
+ }
+}
