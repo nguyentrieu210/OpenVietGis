@@ -846,6 +846,7 @@ mod tests {
                             | "kriging"
                             | "kriging_surface"
                             | "raster_warp"
+                            | "precision_sketch"
                             | "affine_fit"
                     )
                 )

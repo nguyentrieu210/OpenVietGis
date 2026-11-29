@@ -76,6 +76,11 @@ enum Request {
         height: usize,
         resampling: Resampling,
     },
+    PrecisionSketch {
+        crs: u32,
+        origin: [f64; 2],
+        steps: Vec<SketchStep>,
+    },
     AffineFit {
         target_crs: u32,
         control_points: Vec<[f64; 4]>,
@@ -100,6 +105,15 @@ struct RasterSource {
 enum Resampling {
     Nearest,
     Bilinear,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SketchStep {
+    Coordinate { point: [f64; 2] },
+    Polar { distance: f64, bearing_deg: f64 },
+    Relative { distance: f64, deflection_deg: f64 },
+    Undo,
+    Redo,
 }
 fn bounded(v: f64, max: f64) -> bool {
     v.is_finite() && v.abs() <= max
@@ -1088,6 +1102,115 @@ fn kriging_surface(
         "holdout":holdout,"variance_basis":"latent_field_conditional_on_fitted_model","grid":{"width":width,"height":height,"bounds":bounds,"pixel_size":[dx,dy],"row_order":"north_to_south","pixel_registration":"area","values":values,"model_variance":variances},"effect":"preview_only"}),
     )
 }
+/// Bounded draft replay, with north-clockwise grid bearing. Relative turn
+/// uses the previous segment's grid bearing, positive clockwise. Never
+/// silently snaps a constrained endpoint or changes a stored feature.
+fn precision_sketch(crs: u32, origin: [f64; 2], steps: Vec<SketchStep>) -> Result<Value, AppError> {
+    let limit = if crs == 3857 {
+        20_037_508.342789244
+    } else {
+        30_000_000.
+    };
+    let valid = |p: [f64; 2]| p.iter().all(|v| bounded(*v, limit));
+    if !planar(crs) || !valid(origin) || steps.len() > 128 {
+        return Err(bad());
+    }
+    let mut points = vec![origin];
+    let mut future = Vec::new();
+    let bearing = |a: [f64; 2], b: [f64; 2]| {
+        (b[0] - a[0])
+            .atan2(b[1] - a[1])
+            .to_degrees()
+            .rem_euclid(360.)
+    };
+    let polar = |a: [f64; 2], d: f64, b: f64| -> Result<[f64; 2], AppError> {
+        if !d.is_finite()
+            || !(0.001..=1_000_000.).contains(&d)
+            || !b.is_finite()
+            || !(0.0..360.0).contains(&b)
+        {
+            return Err(bad());
+        }
+        let (sin, cos) = b.to_radians().sin_cos();
+        // Exact cardinal directions avoid tiny floating residuals.
+        let (sin, cos) = match b {
+            0. => (0., 1.),
+            90. => (1., 0.),
+            180. => (0., -1.),
+            270. => (-1., 0.),
+            _ => (sin, cos),
+        };
+        Ok([a[0] + d * sin, a[1] + d * cos])
+    };
+    for step in steps {
+        let last = *points.last().unwrap();
+        let next = match step {
+            SketchStep::Undo => {
+                if points.len() == 1 {
+                    return Err(bad());
+                }
+                future.push(points.pop().unwrap());
+                continue;
+            }
+            SketchStep::Redo => {
+                let p = future.pop().ok_or_else(bad)?;
+                points.push(p);
+                continue;
+            }
+            SketchStep::Coordinate { point } => point,
+            SketchStep::Polar {
+                distance,
+                bearing_deg,
+            } => polar(last, distance, bearing_deg)?,
+            SketchStep::Relative {
+                distance,
+                deflection_deg,
+            } => {
+                if points.len() < 2 || !bounded(deflection_deg, 180.) {
+                    return Err(bad());
+                }
+                let b = bearing(points[points.len() - 2], last);
+                polar(last, distance, (b + deflection_deg).rem_euclid(360.))?
+            }
+        };
+        if !valid(next)
+            || distance(last[0], last[1], next[0], next[1]) < 0.001
+            || points.len() >= 129
+        {
+            return Err(bad());
+        }
+        points.push(next);
+        future.clear();
+    }
+    let segments=points.windows(2).map(|p|json!({"length_map_units":distance(p[0][0],p[0][1],p[1][0],p[1][1]),"bearing_grid_deg":bearing(p[0],p[1])})).collect::<Vec<_>>();
+    let total = segments
+        .iter()
+        .map(|s| s["length_map_units"].as_f64().unwrap())
+        .sum::<f64>();
+    let export = if crs == 3857 && points.len() >= 2 {
+        use crate::{Coord2D, PortableTransformKernel, TransformBackend};
+        let kernel = PortableTransformKernel::new();
+        let coords = points
+            .iter()
+            .map(|p| {
+                let q = kernel.transform_point(3857, 4326, Coord2D::new(p[0], p[1]))?;
+                Ok::<_, AppError>([q.x, q.y])
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if coords.windows(2).any(|p| (p[1][0] - p[0][0]).abs() > 180.) {
+            Value::Null
+        } else {
+            json!({"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":coords},"properties":{"length_map_units":total}}]})
+        }
+    } else {
+        Value::Null
+    };
+    Ok(
+        json!({"schema":"openvietgis.precision.sketch.v1","crs":crs,"effect":"preview_only","points":points,
+ "segments":segments,"length_map_units":total,"bearing_basis":"north_clockwise_grid","distance_basis":"projected_map_units_not_ground_distance",
+ "can_undo":points.len()>1,"can_redo":!future.is_empty(),"export_geojson":export}),
+    )
+}
 pub fn preview(raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 {
         return Err(bad());
@@ -1142,6 +1265,7 @@ pub fn preview(raw: &str) -> Result<Value, AppError> {
             height,
             resampling,
         ),
+        Request::PrecisionSketch { crs, origin, steps } => precision_sketch(crs, origin, steps),
         Request::AffineFit {
             target_crs,
             control_points,
@@ -1284,6 +1408,54 @@ mod tests {
         let mut bad = v;
         bad["samples"][1]["x"] = json!(0);
         assert!(run(bad).is_err());
+    }
+    #[test]
+    fn precision_sketch_exact_grid_locks_and_history() {
+        let mut v = json!({"operation":"precision_sketch","crs":3857,"origin":[100,200],"steps":[{"kind":"polar","distance":10,"bearing_deg":90},{"kind":"relative","distance":20,"deflection_deg":-90},{"kind":"undo"}]});
+        let r = run(v.clone()).unwrap();
+        assert_eq!(r["points"], json!([[100., 200.], [110., 200.]]));
+        assert_eq!(r["can_redo"], true);
+        v["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"redo"}));
+        let r = run(v.clone()).unwrap();
+        assert_eq!(
+            r["points"],
+            json!([[100., 200.], [110., 200.], [110., 220.]])
+        );
+        assert_eq!(r["length_map_units"], 30.);
+        assert_eq!(r["segments"][1]["bearing_grid_deg"], 0.);
+        assert_eq!(r["export_geojson"]["type"], "FeatureCollection");
+        v["steps"].as_array_mut().unwrap().extend([
+            json!({"kind":"undo"}),
+            json!({"kind":"coordinate","point":[110,210]}),
+        ]);
+        assert_eq!(run(v.clone()).unwrap()["can_redo"], false);
+        v["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"redo"}));
+        assert!(run(v).is_err());
+    }
+    #[test]
+    fn precision_sketch_rejects_unresolved_and_out_of_domain_constraints() {
+        let mut v = json!({"operation":"precision_sketch","crs":3857,"origin":[0,0],"steps":[]});
+        for step in [
+            json!({"kind":"undo"}),
+            json!({"kind":"redo"}),
+            json!({"kind":"relative","distance":1,"deflection_deg":90}),
+            json!({"kind":"polar","distance":0,"bearing_deg":0}),
+            json!({"kind":"polar","distance":1,"bearing_deg":360}),
+            json!({"kind":"coordinate","point":[0,0]}),
+            json!({"kind":"coordinate","point":[30000000,0]}),
+        ] {
+            v["steps"] = json!([step]);
+            assert!(run(v.clone()).is_err());
+        }
+        v["crs"] = json!(4326);
+        v["steps"] = json!([]);
+        assert!(run(v).is_err());
     }
     #[test]
     fn raster_warp_export_fixture() {

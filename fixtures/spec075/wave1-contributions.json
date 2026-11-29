@@ -743,7 +743,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Core vertex-first/segment snapping on supplied projected XY candidates. Tolerance in map units. Apply constraints and undo/redo using existing editing workbench; no automatic edit."
+          "text": "Use snap for Core vertex/segment snapping or precision_sketch for explicit projected coordinates, distance and grid bearing, relative clockwise turns, undo/redo draft replay. EPSG:3857 draft lines export as WGS84 GeoJSON. Save through Core Editing/Import; no automatic edits or persisted undo/redo from plugin."
         },
         {
           "kind": "input",
@@ -775,26 +775,24 @@
       ]
     },
     "sample": {
-      "operation": "snap",
-      "crs": 3405,
-      "target": [
-        5,
-        1
+      "operation": "precision_sketch",
+      "crs": 3857,
+      "origin": [
+        100,
+        200
       ],
-      "vertices": [],
-      "segments": [
-        [
-          [
-            0,
-            0
-          ],
-          [
-            10,
-            0
-          ]
-        ]
-      ],
-      "tolerance": 2
+      "steps": [
+        {
+          "kind": "polar",
+          "distance": 10,
+          "bearing_deg": 90
+        },
+        {
+          "kind": "relative",
+          "distance": 20,
+          "deflection_deg": -90
+        }
+      ]
     },
     "additional_actions": []
   },
