@@ -49,7 +49,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   Map<String,dynamic>? _rasterMeta;
   bool _rasterBusy=false;
   int _rasterEpoch=0;
-  double _opacity=1;
+  double _opacity=1,_pointSize=6,_lineWidth=2;
+  String _symbolColor='#00695c';
+  bool _showPoints=true,_showLines=true,_showPolygons=true;
+  String? _filterField,_filterValue;
+  static const _palette=['#00695c','#1565c0','#c62828','#ef6c00','#6a1b9a','#455a64'];
   int _styleEpoch=0;
   CameraPosition? _restoreCamera;
   Position? _fix;
@@ -116,7 +120,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           if(widget.controller.busy)continue;
           final bounds=await map.getVisibleRegion();
           if(bounds.southwest.longitude>bounds.northeast.longitude){await map.setGeoJsonSource(_source,_empty);if(mounted)setState(()=>_truncated=true);continue;}
-          final raw=await widget.controller.viewport(bounds.southwest.longitude,bounds.southwest.latitude,bounds.northeast.longitude,bounds.northeast.latitude);
+          final field=_filterField,value=_filterValue;
+          final raw=field==null||value==null?await widget.controller.viewport(bounds.southwest.longitude,bounds.southwest.latitude,bounds.northeast.longitude,bounds.northeast.latitude):await widget.controller.local.viewportFiltered(west:bounds.southwest.longitude,south:bounds.southwest.latitude,east:bounds.northeast.longitude,north:bounds.northeast.latitude,field:field,valueJson:value);
           if(!mounted||epoch!=_epoch)continue;
           final v=jsonDecode(raw) as Map<String,dynamic>;
           await map.setGeoJsonSource(_source,v['data'] as Map<String,dynamic>);
@@ -130,7 +135,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   Future<void> _tap(dynamic point)async{
     final map=_map;final epoch=_epoch;if(map==null||!_visible||!_loaded)return;
     try{
-      final hits=await map.queryRenderedFeatures(point,_layers,null);
+      final layers=[if(_showPolygons)'local-fill',if(_showLines||_showPolygons)'local-line',if(_showPoints)'local-point'];
+      if(layers.isEmpty)return;
+      final hits=await map.queryRenderedFeatures(point,layers,null);
       if(!mounted||epoch!=_epoch)return;
       final old=_selected;
       if(old!=null)await map.removeFeatureState(_source,featureId:old);
@@ -312,6 +319,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       _camera=_restoreCamera;
     }
     _opacity=number('opacity',0,1)??1;
+    _pointSize=number('pointSize',3,16)??6;_lineWidth=number('lineWidth',1,8)??2;
+    if(_palette.contains(p['symbolColor']))_symbolColor=p['symbolColor'] as String;
+    _showPoints=p['showPoints']!=false;_showLines=p['showLines']!=false;_showPolygons=p['showPolygons']!=false;
     _visible=p['visible'] is bool?p['visible'] as bool:true;
     _snapping=p['snapping'] is bool?p['snapping'] as bool:true;
     // Network sources always require a new explicit choice after reopening.
@@ -322,7 +332,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     unawaited(widget.controller.saveMapPreferences(_preferenceScope,{
       'lon':c.target.longitude,'lat':c.target.latitude,'zoom':c.zoom,
       'bearing':((c.bearing%360)+360)%360,'tilt':c.tilt,
-      'opacity':_opacity,'visible':_visible,'snapping':_snapping,
+      'opacity':_opacity,'visible':_visible,'snapping':_snapping,'pointSize':_pointSize,'lineWidth':_lineWidth,'symbolColor':_symbolColor,'showPoints':_showPoints,'showLines':_showLines,'showPolygons':_showPolygons,
     }));
   }
   void _cameraIdle(){
@@ -522,9 +532,16 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     for(final layer in layers.cast<Map>()){
       final paint=layer['paint'] as Map?;
       switch(layer['id']){
-        case 'local-fill':paint!['fill-opacity']=0.5*_opacity;break;
-        case 'local-line':paint!['line-opacity']=_opacity;break;
-        case 'local-point':paint!['circle-opacity']=_opacity;break;
+        case 'local-fill':
+          paint!['fill-opacity']=0.5*_opacity;paint['fill-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          layer['layout']={'visibility':_showPolygons?'visible':'none'};break;
+        case 'local-line':
+          paint!['line-opacity']=_opacity;paint['line-width']=_lineWidth;paint['line-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          layer['layout']={'visibility':_showLines||_showPolygons?'visible':'none'};
+          layer['filter']=['in',['geometry-type'],['literal',[if(_showLines)'LineString',if(_showPolygons)'Polygon']]];break;
+        case 'local-point':
+          paint!['circle-opacity']=_opacity;paint['circle-radius']=_pointSize;paint['circle-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          layer['layout']={'visibility':_showPoints?'visible':'none'};break;
       }
     }
     return jsonEncode(style);
@@ -615,7 +632,12 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     if(!mounted||_drawing!=null||!_foreground)return;
     var rasterId=_rasterId;
     var visible=_visible;
-    var opacity=_opacity;
+    var opacity=_opacity,pointSize=_pointSize,lineWidth=_lineWidth;
+    var color=_symbolColor,points=_showPoints,lines=_showLines,polygons=_showPolygons;
+    var filterField=_filterField??'',filterInput=_filterValue??'',filterKind='text';
+    if(_filterValue!=null){try{final v=jsonDecode(_filterValue!);filterKind=v is String?'text':v is bool?'boolean':v==null?'null':'number';filterInput=v?.toString()??'';}catch(_){}}
+    String? filterJson;
+    var filtering=_filterField!=null;
     var basemap=_basemap;
     var customTiles=_customTiles,customAttribution=_customAttribution;
     String? invalid;
@@ -623,6 +645,24 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       ListTile(title:Text(vi?'Lớp bản đồ':'Map layers'),subtitle:Text(vi?'GeoPackage cục bộ · WGS84':'Local GeoPackage · WGS84')),
       SwitchListTile(title:Text(vi?'Lớp dữ liệu cục bộ':'Local data layer'),value:visible,onChanged:(value)=>update(()=>visible=value)),
       ListTile(title:Text(vi?'Độ trong suốt lớp':'Layer opacity'),subtitle:Slider(value:opacity,onChanged:visible?(v)=>update(()=>opacity=v):null),trailing:Text('${(opacity*100).round()}%')),
+      ExpansionTile(title:Text(vi?'Ký hiệu và nhóm hình học':'Symbology and geometry groups'),children:[
+        SwitchListTile(title:Text(vi?'Điểm':'Points'),value:points,onChanged:(v)=>update(()=>points=v)),
+        SwitchListTile(title:Text(vi?'Đường':'Lines'),value:lines,onChanged:(v)=>update(()=>lines=v)),
+        SwitchListTile(title:Text(vi?'Vùng':'Polygons'),value:polygons,onChanged:(v)=>update(()=>polygons=v)),
+        Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
+        ListTile(title:Text(vi?'Kích thước điểm':'Point size'),subtitle:Slider(value:pointSize,min:3,max:16,onChanged:(v)=>update(()=>pointSize=v)),trailing:Text(pointSize.toStringAsFixed(0))),
+        ListTile(title:Text(vi?'Độ rộng nét':'Line width'),subtitle:Slider(value:lineWidth,min:1,max:8,onChanged:(v)=>update(()=>lineWidth=v)),trailing:Text(lineWidth.toStringAsFixed(1))),
+      ]),
+      ExpansionTile(title:Text(vi?'Lọc thuộc tính':'Attribute filter'),children:[
+        SwitchListTile(title:Text(vi?'Bật bộ lọc bằng giá trị':'Enable equality filter'),value:filtering,onChanged:(v)=>update(()=>filtering=v)),
+        if(filtering)Padding(padding:const EdgeInsets.all(12),child:Column(children:[
+          Text(vi?'Lọc đúng kiểu dữ liệu trong phạm vi khung nhìn. Không sửa hoặc xóa dữ liệu.':'Typed equality within viewport. Does not change data.'),
+          TextFormField(initialValue:filterField,maxLength:128,decoration:InputDecoration(labelText:vi?'Tên trường':'Field'),onChanged:(v)=>filterField=v.trim()),
+          DropdownButton<String>(value:filterKind,isExpanded:true,items:[for(final k in ['text','number','boolean','null'])DropdownMenuItem(value:k,child:Text(k))],onChanged:(v){if(v!=null)update(()=>filterKind=v);}),
+          if(filterKind!='null')TextFormField(initialValue:filterInput,maxLength:1024,decoration:InputDecoration(labelText:filterKind=='boolean'?'true / false':(vi?'Giá trị':'Value')),onChanged:(v)=>filterInput=v),
+        ])),
+        if(invalid!=null)Text(invalid!),
+      ]),
       const Divider(),
       ListTile(title:Text(vi?'Bản đồ nền':'Basemap')),
       ListTile(leading:Icon(basemap=='offline'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'Nền trống · ngoại tuyến':'Blank offline'),onTap:()=>update(()=>basemap='offline')),
@@ -636,6 +676,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         if(invalid!=null)Text(invalid!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       ])),
       Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:(){
+        if(filtering){
+          final n=double.tryParse(filterInput.trim());
+          if(filterField.isEmpty||(filterKind=='number'&&(n==null||!n.isFinite))||(filterKind=='boolean'&&!['true','false'].contains(filterInput.trim()))){update(()=>invalid=vi?'Bộ lọc không hợp lệ':'Invalid filter');return;}
+          filterJson=jsonEncode(filterKind=='text'?filterInput:filterKind=='number'?(int.tryParse(filterInput.trim())??n):filterKind=='boolean'?filterInput.trim()=='true':null);
+        }else{filterJson=null;}
         if(basemap=='custom'){
           final uri=Uri.tryParse(customTiles.replaceAll('{z}','0').replaceAll('{x}','0').replaceAll('{y}','0'));
           if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||customTiles.length>2048||!customTiles.contains('{z}')||!customTiles.contains('{x}')||!customTiles.contains('{y}')||customAttribution.isEmpty||customAttribution.length>160){
@@ -657,9 +702,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(!ok){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không mở được gói PMTiles':'Unable to open PMTiles archive')));return;}
     }
     if(basemap!='pmtiles'&&_rasterServer!=null){_rasterEpoch++;unawaited(_releaseRaster());}
-    final rebuild=rasterChanged||basemap!=_basemap||opacity!=_opacity||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
+    final rebuild=rasterChanged||basemap!=_basemap||opacity!=_opacity||pointSize!=_pointSize||lineWidth!=_lineWidth||color!=_symbolColor||points!=_showPoints||lines!=_showLines||polygons!=_showPolygons||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
     setState((){
       _rasterId=basemap=='pmtiles'?rasterId:null;
+      _pointSize=pointSize;_lineWidth=lineWidth;_symbolColor=color;_showPoints=points;_showLines=lines;_showPolygons=polygons;
+      _filterField=filtering?filterField:null;_filterValue=filterJson;_selected=null;
       _visible=visible;_opacity=opacity;_basemap=basemap;_customTiles=customTiles;_customAttribution=customAttribution;
       if(rebuild)_rebuildMap();
     });
@@ -742,6 +789,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
               style:Theme.of(context).textTheme.bodySmall)),
             IconButton(tooltip:vi?'Xóa đích':'Clear destination',onPressed:()=>unawaited(_clearWaypoint()),icon:const Icon(Icons.close,size:18),visualDensity:VisualDensity.compact),
           ]),
+          if(_filterField!=null)Text(vi?'Đang lọc: $_filterField':'Filter: $_filterField',maxLines:1,overflow:TextOverflow.ellipsis),
           if(_gpsError!=null)Text(_gpsError!,style:Theme.of(context).textTheme.bodySmall),
           Text(_failed?(vi?'Lỗi tải lớp local':'Local layer unavailable'):_truncated?(vi?'Giới hạn hiển thị · phóng to':'Display limit · zoom in'):_drawing!=null?'${_drawing!} · ${_vertices.length}':_selected!=null?'ID: ${_selected!}':(vi?'GeoPackage cục bộ':'Local GeoPackage'),maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
         ]),
