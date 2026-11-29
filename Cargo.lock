@@ -1073,6 +1073,7 @@ dependencies = [
  "chrono",
  "jpeg-decoder",
  "ovg-core",
+ "ovg-spatial",
  "rayon",
  "serde",
  "serde_json",
