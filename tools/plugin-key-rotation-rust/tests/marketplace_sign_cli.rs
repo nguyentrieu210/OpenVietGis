@@ -182,3 +182,78 @@ fn license_cli_normalizes_and_signs_certificate_and_rejects_wrong_authority() {
     assert!(!rejected.exists());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn trust_cli_checks_catalog_membership_and_requires_a_monotonic_predecessor() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/spec075/python-signed-catalog.json"
+    ))
+    .unwrap();
+    let dir = temp_dir();
+    let root = dir.join("root.pem");
+    let root_public = dir.join("root.txt");
+    let operator = dir.join("operator.txt");
+    let catalog = dir.join("catalog.json");
+    let revocations = dir.join("revocations.json");
+    let first = dir.join("first.json");
+    let second = dir.join("second.json");
+    let rejected = dir.join("rejected.json");
+    let binary = env!("CARGO_BIN_EXE_marketplace-sign");
+    assert!(Command::new(binary)
+        .arg("keygen")
+        .arg(&root)
+        .arg(&root_public)
+        .status()
+        .unwrap()
+        .success());
+    fs::write(&operator, fixture["operator_public_key"].as_str().unwrap()).unwrap();
+    fs::write(&catalog, serde_json::to_vec(&fixture["v2"]).unwrap()).unwrap();
+    fs::write(
+        &revocations,
+        br#"{"revoked_release_digests":[],"revoked_publisher_keys":[],"revoked_operator_keys":[]}"#,
+    )
+    .unwrap();
+
+    let command = |sequence: &str, output: &std::path::Path| {
+        let mut cmd = Command::new(binary);
+        cmd.arg("sign-trust")
+            .arg(&root)
+            .arg(&operator)
+            .arg(&catalog)
+            .arg(&revocations)
+            .args([sequence, "2026-11-29T00:00:00Z", "2026-12-01T00:00:00Z"])
+            .arg(output);
+        cmd
+    };
+    assert!(command("1", &first).status().unwrap().success());
+    assert!(command("2", &second)
+        .arg("--previous")
+        .arg(&first)
+        .status()
+        .unwrap()
+        .success());
+    let signed: Value = serde_json::from_slice(&fs::read(second.as_path()).unwrap()).unwrap();
+    let key =
+        ed25519_dalek::SigningKey::from_pkcs8_pem(&fs::read_to_string(&root).unwrap()).unwrap();
+    assert_eq!(signed["policy"]["sequence"], 2);
+    verify(
+        &key.verifying_key(),
+        &signed["policy"],
+        signed["signature"].as_str().unwrap(),
+    );
+
+    assert!(!command("2", &rejected)
+        .arg("--previous")
+        .arg(&second)
+        .status()
+        .unwrap()
+        .success());
+    assert!(!rejected.exists());
+
+    let mut altered = fixture["v2"].clone();
+    altered["releases"].as_array_mut().unwrap().pop().unwrap();
+    fs::write(&catalog, serde_json::to_vec(&altered).unwrap()).unwrap();
+    assert!(!command("1", &rejected).status().unwrap().success());
+    assert!(!rejected.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
