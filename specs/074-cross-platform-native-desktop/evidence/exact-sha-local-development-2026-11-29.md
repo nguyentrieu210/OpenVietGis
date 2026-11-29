@@ -39,3 +39,8 @@
 - `cargo +stable run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- package-cad-sidecar --source <pinned-source> --binary <binary> --resource-root <temp-resource-root>` — exit 0; generated pinned manifest, license and source pointer.
 - `cargo +stable run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- verify-cad-package --resource-root <temp-resource-root>` — exit 0; verified manifest digest and license/source metadata, then launched the packaged binary in a temporary directory with restricted environment and validated its bounded stdio `--serve` ready/state handshake.
 - This qualifies a local Windows binary build and package handshake only. It does not qualify a Tauri installer, signing, upgrade/rollback, malware/security review, CAD editing workflows, or macOS/Linux packages; those acceptance gates remain open.
+
+## Desktop frontend regression — code SHA `314eba1d7b4db8a74019b8dad55424d4100b9f43`
+
+- `corepack pnpm@12.21.0 --filter @openvietgis/web-next exec vitest run src/desktop` — exit 0, 9 files and 40 tests passed, including transport, resource scheduler, point streaming, local tiles and desktop layout tests.
+- Windows x64 / Node `24.20.0`; repository engine warning requires Node `>=26 <27`. The targeted suite does not replace pinned-runtime CI or integrated browser/WebView/platform acceptance.
