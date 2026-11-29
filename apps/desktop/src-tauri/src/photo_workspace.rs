@@ -68,16 +68,16 @@ const MAX_DATASET:u64=8*1024*1024*1024;
 #[serde(deny_unknown_fields)]
 pub struct Dataset{pub count:u32,pub bytes:u64,pub manifest_sha256:String}
 #[derive(Serialize)]pub struct Progress{pub completed:u64,pub copied:u64,pub total_files:u64,pub total_bytes:u64}
-struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64}
+struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64,phase:AtomicU64}
 static ACTIVE:OnceLock<Mutex<Option<Arc<Active>>>>=OnceLock::new();
 fn active()->&'static Mutex<Option<Arc<Active>>>{ACTIVE.get_or_init(||Mutex::new(None))}
-#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render}
+#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse}
 struct Guard(Arc<Active>);
 impl Drop for Guard{fn drop(&mut self){if let Ok(mut s)=active().lock(){if s.as_ref().is_some_and(|v|Arc::ptr_eq(v,&self.0)){*s=None;}}}}
 fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
  let mut s=active().lock().map_err(|_|"SESSION_FAILED")?;
  if s.is_some(){return Err("PHOTO_JOB_BUSY");}
- let job=Arc::new(Active{handle,id,kind,cancel:AtomicBool::new(false),completed:AtomicU64::new(0),copied:AtomicU64::new(0),total_files:AtomicU64::new(0),total_bytes:AtomicU64::new(0)});
+ let job=Arc::new(Active{handle,id,kind,cancel:AtomicBool::new(false),completed:AtomicU64::new(0),copied:AtomicU64::new(0),total_files:AtomicU64::new(0),total_bytes:AtomicU64::new(0),phase:AtomicU64::new(0)});
  *s=Some(job.clone());Ok(Guard(job))
 }
 fn read_dataset(project:&std::path::Path)->Result<Option<Dataset>,&'static str>{
@@ -259,4 +259,61 @@ pub async fn desktop_photo_xyz(window:WebviewWindow,host:State<'_,Host>,handle:U
  if stop(){return Err("CANCELLED");}if b.len()!=256*256*4{return Err("INVALID_TILE");}Ok(b.to_vec())
  }).await?;
  Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[derive(Serialize)]pub struct SparseProgress{pub phase:u64,pub completed:u64,pub total:u64}
+#[derive(Serialize,serde::Deserialize)]pub struct SparseReceipt{pub job_id:Uuid,pub input_sha256:String,pub model_sha256:String,pub registered:usize,pub total:usize}
+#[tauri::command]
+pub fn desktop_photo_sparse_status(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid)->Reply<Option<SparseProgress>>{
+ crate::trusted(&window)?;host.generation(handle).map_err(str::to_owned)?;
+ let s=active().lock().map_err(|_|"SESSION_FAILED".to_owned())?;
+ Ok(s.as_ref().filter(|v|v.handle==handle&&v.id==id&&v.kind==JobKind::Sparse).map(|v|SparseProgress{phase:v.phase.load(Ordering::Acquire),completed:v.completed.load(Ordering::Acquire),total:v.total_files.load(Ordering::Acquire)}))
+}
+/// Operator-provisioned, hash-pinned Linux worker only. The webview cannot
+/// set executable paths, arguments, resource limits or bypass qualification.
+#[cfg(target_os="linux")]
+fn sparse_runtime(project:&std::path::Path)->Result<(ovg_processing::photogrammetry::local_worker::ApprovedPack,ovg_processing::photogrammetry::hardware::Snapshot),&'static str>{
+ use ovg_processing::photogrammetry::{local_worker,autotune,hardware};
+ let binary=std::env::var_os("OVG_PHOTO_COLMAP").map(PathBuf::from).ok_or("PHOTO_PROVIDER_NOT_CONFIGURED")?;
+ let sha256=std::env::var("OVG_PHOTO_COLMAP_SHA256").map_err(|_|"PHOTO_PROVIDER_NOT_CONFIGURED")?;
+ if !binary.is_absolute()||sha256.len()!=64||!sha256.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return Err("PHOTO_PROVIDER_NOT_CONFIGURED");}
+ let(physical_bytes,available_bytes)=autotune::linux_memory().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
+ let out=std::process::Command::new("/usr/bin/df").env_clear().env("LC_ALL","C").args(["-P","-B1","--"]).arg(project).output().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
+ if !out.status.success()||out.stdout.len()>8192{return Err("PHOTO_TELEMETRY_FAILED");}
+ let data=std::str::from_utf8(&out.stdout).map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
+ let row:Vec<_>=data.lines().nth(1).ok_or("PHOTO_TELEMETRY_FAILED")?.split_whitespace().collect();
+ if row.len()<6{return Err("PHOTO_TELEMETRY_FAILED");}
+ let volume_bytes=row[1].parse::<u64>().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
+ let free_bytes=row[3].parse::<u64>().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
+ let logical_cpus=std::thread::available_parallelism().map_err(|_|"PHOTO_TELEMETRY_FAILED")?.get().min(u16::MAX as usize)as u16;
+ Ok((local_worker::ApprovedPack{binary,sha256},hardware::Snapshot{physical_bytes,available_bytes,volume_bytes,free_bytes,logical_cpus,gpu:None}))
+}
+#[tauri::command]
+pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,ordered:bool)->Reply<SparseReceipt>{
+ crate::run(window,host.inner().clone(),move|h|{
+ #[cfg(not(target_os="linux"))]{let _=(h,handle,id,ordered);return Err("PHOTO_SPARSE_UNSUPPORTED_PLATFORM");}
+ #[cfg(target_os="linux")]{
+ use ovg_processing::photogrammetry::flight::{self,Stage};
+ let project=h.photo_project_dir(handle)?;
+ let guard=acquire(handle,id,JobKind::Sparse)?;let job=&guard.0;
+ let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
+ let(pack,telemetry)=sparse_runtime(&project)?;
+ let runs=project.join("photogrammetry-reconstruction");fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
+ if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}
+ let dest=runs.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
+ let q=flight::prepare_staged(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
+ std::time::Duration::from_secs(12*3600),&job.cancel,|stage,n,total|{
+ if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
+ let phase=match stage{Stage::Import=>1,Stage::Sparse=>2,Stage::Undistort=>3,Stage::AwaitAlignment=>4,_=>0};
+ job.phase.store(phase,Ordering::Release);job.total_files.store(total,Ordering::Release);job.completed.store(n,Ordering::Release);
+ }).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let receipt=SparseReceipt{job_id:id,input_sha256:q.input_sha256,model_sha256:q.model_sha256,registered:q.registered,total:q.total};
+ use std::io::Write;
+ let mut f=File::options().write(true).create_new(true).open(dest.join("sparse-receipt.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ f.write_all(&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?).map_err(|_|"STORAGE_UNAVAILABLE")?;f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ Ok(receipt)
+ }
+ }).await
 }

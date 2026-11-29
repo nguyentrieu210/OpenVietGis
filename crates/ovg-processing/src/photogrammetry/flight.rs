@@ -82,6 +82,19 @@ pub fn prepare(root:&Path,paths:&[PathBuf],pack:&local_worker::ApprovedPack,tele
  progress(Stage::AwaitAlignment,registered as u64,paths.len()as u64);
  Ok(PreparedFlight{root:root.to_path_buf(),model,plan,input_sha256:input,model_sha256,registered,total:paths.len()})
 }
+/// Reconstruct from an already staged project dataset, retaining a separate
+/// worker snapshot. Source manifest is verified before and after reconstruction.
+pub fn prepare_staged(input:&Path,expected:&str,count:u32,bytes:u64,root:&Path,pack:&local_worker::ApprovedPack,
+ telemetry:hardware::Snapshot,ordered:bool,timeout:Duration,cancel:&AtomicBool,progress:impl FnMut(Stage,u64,u64))->Result<PreparedFlight,Error>{
+ if !input.is_absolute()||!root.is_absolute()||root.starts_with(input)||!super::digest(expected)||count<2||count>4096||bytes==0||bytes>8*hardware::GIB{return Err(Error::Invalid);}
+ let stop=||cancel.load(Ordering::Acquire);
+ if !fs::symlink_metadata(input.join("images"))?.file_type().is_dir(){return Err(Error::Invalid);}
+ if ingest::verify_staged(input,count,bytes,stop).map_err(Error::Ingest)?!=expected{return Err(Error::Invalid);}
+ let paths:Vec<_>=(1..=count).map(|i|input.join("images").join(format!("image_{i:06}.jpg"))).collect();
+ let f=prepare(root,&paths,pack,telemetry,16_000_000,ordered,timeout,cancel,progress)?;
+ if f.input_sha256!=expected||ingest::verify_staged(input,count,bytes,stop).map_err(Error::Ingest)?!=expected{return Err(Error::Invalid);}
+ Ok(f)
+}
 /// Alignment and external DEM must be independently qualified in the same metric
 /// CRS and bound to this exact reconstructed model by the trusted host.
 pub struct AlignedSurface{pub model_sha256:String,pub alignment:colmap_model::Alignment,pub dem:PathBuf,pub dem_sha256:String,pub grid:ortho::Grid,pub epsg:u16,pub footprints:BTreeMap<String,super::tiles::Window>}

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "./transport";
+import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
@@ -9,6 +9,16 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const request=useRef<string|null>(null);
  const [renders,setRenders]=useState<PhotoRenderReceipt[]>([]),[renderProgress,setRenderProgress]=useState<PhotoRenderProgress|null>(null);
  const [rendering,setRendering]=useState(false);
+ const [ordered,setOrdered]=useState(false),[sparse,setSparse]=useState<PhotoSparseReceipt|null>(null),[sparseProgress,setSparseProgress]=useState<PhotoSparseProgress|null>(null),[reconstructing,setReconstructing]=useState(false);
+ const reconstruct=async()=>{
+  if(locked.current||!dataset)return;
+  locked.current=true;setBusy(true);setReconstructing(true);setError("");setSparseProgress(null);
+  const id=crypto.randomUUID();request.current=id;
+  const timer=setInterval(()=>{void desktop.photoSparseStatus(handle,id).then(p=>{if(alive.current&&request.current===id&&p)setSparseProgress(p)}).catch(()=>{})},400);
+  try{const result=await desktop.photoSparse(handle,id,ordered);if(alive.current)setSparse(result);}
+  catch(e){if(alive.current)setError(String(e));}
+  finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setReconstructing(false);setSparseProgress(null);}}
+ };
  useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]); 
  const stage=async()=>{
   if(locked.current||dataset)return;
@@ -39,7 +49,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   <p>Kiểm tra ảnh JPEG cục bộ trước khi xử lý. Không tải ảnh lên mạng, không sửa ảnh gốc.</p>
   <button disabled={busy} onClick={()=>void inspect()}>{busy?"Đang kiểm tra…":"Chọn ảnh flycam"}</button>
   <button disabled={busy||!!dataset} onClick={()=>void stage()}>Lưu bộ ảnh vào dự án (tối đa 8 GiB)</button>
-  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
+  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{reconstructing?"Hủy tái tạo":rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
   {progress&&<div role="status"><progress max={Math.max(1,progress.total_bytes)} value={progress.copied}/><span>{progress.completed}/{progress.total_files} ảnh · {(progress.copied/1024**2).toFixed(1)} MiB</span></div>}
   {dataset&&<p>Đã lưu {dataset.count} ảnh · {(dataset.bytes/1024**2).toFixed(1)} MiB · SHA-256 {dataset.manifest_sha256.slice(0,12)}…</p>}
   {inventory&&<dl>
@@ -51,6 +61,14 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
    <dt>EXIF cần kiểm tra</dt><dd>{inventory.metadata_errors}</dd>
    <dt>Hướng ảnh khác mặc định</dt><dd>{inventory.non_default_orientation}</dd>
   </dl>}
+  <section>
+   <h3>Tái tạo camera từ ảnh gốc</h3>
+   <p>Thử nghiệm Linux với COLMAP do quản trị viên cấu hình. Chưa phải ghép ảnh hoàn chỉnh; bước này tạo mô hình camera và ảnh đã khử méo.</p>
+   <label><input type="checkbox" checked={ordered} disabled={busy} onChange={e=>setOrdered(e.target.checked)}/> Ảnh đã nhập theo thứ tự bay (bắt buộc nếu trên 250 ảnh)</label>
+   <button disabled={busy||!dataset} onClick={()=>void reconstruct()}>Tái tạo camera</button>
+   {reconstructing&&<p role="status">{["Đang kiểm tra","Sao chép ảnh","Tái tạo sparse","Khử méo","Chờ căn chỉnh tọa độ"][sparseProgress?.phase??0]??"Đang xử lý"} {sparseProgress?.total?<progress max={sparseProgress.total} value={sparseProgress.completed}/>:null}</p>}
+   {sparse&&<p>Đã đăng ký {sparse.registered}/{sparse.total} ảnh · Model {sparse.model_sha256.slice(0,12)}… · Cần căn chỉnh tọa độ và tạo bề mặt trước khi ghép ảnh.</p>}
+  </section>
   <section>
    <h3>Render CPU thử nghiệm</h3>
    <p>Chọn thư mục bộ dữ liệu đã chuẩn bị (manifest.json, camera pinhole, DEM và ảnh đã khử méo). Không nhận trực tiếp ảnh flycam thô.</p>
