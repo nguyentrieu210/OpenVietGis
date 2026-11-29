@@ -28,6 +28,7 @@ final class MobileCredentials {
 final class ScopedMobileTransport implements HumanTransport {
   @override final Scope scope;
   final http.Client _client;
+  final bool dedicatedReadOnly;
   final Future<MobileCredentials> Function(String refresh) _rotate;
   final RefreshGate<MobileCredentials> _refresh = RefreshGate();
   MobileCredentials? _credentials;
@@ -35,7 +36,7 @@ final class ScopedMobileTransport implements HumanTransport {
 
   ScopedMobileTransport({required this.scope, required MobileCredentials credentials,
     required Future<MobileCredentials> Function(String refresh) rotate,
-    required http.Client client}) : _credentials=credentials, _rotate=rotate, _client=client {
+    required http.Client client,this.dedicatedReadOnly=false}) : _credentials=credentials, _rotate=rotate, _client=client {
     if (!scope.same(credentials.scope)) throw ArgumentError('Credential scope mismatch');
   }
 
@@ -49,6 +50,7 @@ final class ScopedMobileTransport implements HumanTransport {
       return p.length == 8 && p[3] == 'organizations' && p[4] == scope.organization &&
         p[5] == 'projects' && p[6] == scope.project && ['layers','plugins'].contains(p[7]);
     }
+    if (dedicatedReadOnly) return false;
     if (p[2] == 'organizations') {
       if (p.length < 5 || p[3] != scope.organization) return false;
       if (p[4] == 'projects') return p.length >= 7 && p[5] == scope.project;
