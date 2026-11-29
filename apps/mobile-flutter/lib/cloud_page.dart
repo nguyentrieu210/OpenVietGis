@@ -29,14 +29,15 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   final List<Map<String,dynamic>> _layers=[],_plugins=[];
   String? _nextLayer,_nextFeature,_selectedFeature;
   int _mapRevision=0;
-  bool _showMap=false,_offlineView=false;
+  bool _showMap=false,_offlineView=false,_offlineEditable=false;
+  int _syncRefresh=0;
   String? _offlineLayer;
   Map<String,dynamic>? _featureLayer;
   final List<Map<String,dynamic>> _features=[];
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
   void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
-  void _clearCatalog(){_conflict=null;_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
+  void _clearCatalog(){_offlineEditable=false;_conflict=null;_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
   @override void dispose(){
@@ -103,13 +104,13 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       _featureLayer=layer;_features.addAll(page.rows);_nextFeature=page.next;_mapRevision++;_selectedFeature=null;
     }catch(_){if(!_signin.catalogReady){_clearCatalog();}else{_clearFeatures();}_message=t('Không đọc được đối tượng hoặc revision đã thay đổi. Tải lại danh sách lớp để xác minh quyền và phiên bản.','Feature read failed or revision changed. Reload the layer catalog to verify access and pins.');}
   });
-  Future<void> _enroll(Map<String,dynamic> layer)async{
-    final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(t('Cấp quyền offline','Enroll offline')),content:Text(t('Lưu bản sao mã hóa chỉ đọc; quyền có thời hạn và phải được máy chủ cấp.','Store an encrypted read-only copy under a short server-authorized lease.')),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(t('Đồng ý','Consent')))]));
+  Future<void> _enroll(Map<String,dynamic> layer,{bool edit=false})async{
+    final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(t('Cấp quyền offline','Enroll offline')),content:Text(edit?t('Xin quyền ghi offline giới hạn trong phiên hiện tại. Bản chỉnh lưu vào Outbox mã hóa, chỉ gửi khi được xác nhận.','Request a session-bound offline edit lease. Encrypted edits are queued until explicitly submitted.'):t('Lưu bản sao mã hóa chỉ đọc; quyền có thời hạn và phải được máy chủ cấp.','Store an encrypted read-only copy under a short server-authorized lease.')),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(t('Đồng ý','Consent')))]));
     if(yes!=true||!mounted)return;
     await _run(()async{
       final epoch=_catalogEpoch;
-      _offlineLayer=null;_clearFeatures();_offlineExpiry?.cancel();
-      try{await _signin.enrollOffline([layer['id'] as String]);if(!mounted||epoch!=_catalogEpoch){await _signin.lockSync();return;}_offlineLayer=layer['id'] as String;_watchOffline();_message=t('Đã cài gói offline mã hóa; chỉ đọc.','Encrypted read-only package installed.');}
+      _offlineLayer=null;_offlineEditable=false;_clearFeatures();_offlineExpiry?.cancel();
+      try{await _signin.enrollOffline([layer['id'] as String],requestEdit:edit);if(!mounted||epoch!=_catalogEpoch){await _signin.lockSync();return;}_offlineLayer=layer['id'] as String;_offlineEditable=(await _signin.readSyncStatus()).canEdit;_syncRefresh++;_watchOffline();_message=_offlineEditable?t('Đã cấp quyền ghi offline thử nghiệm trong phiên này.','Session-bound candidate offline edit lease installed.'):t('Đã cài gói offline mã hóa; chỉ đọc.','Encrypted read-only package installed.');}
       catch(_){_offlineLayer=null;_message=t('Không được cấp gói offline hoặc bản build chưa có khóa tin cậy.','Offline package denied or build trust is not configured.');}
     });
   }
@@ -130,13 +131,14 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
         final page=await _signin.readSyncStatus();
         if(!mounted||epoch!=_catalogEpoch)return;
         if(page.availability.name!='active')throw StateError('LEASE_EXPIRED');
-      }catch(_){if(mounted&&epoch==_catalogEpoch)setState((){_offlineLayer=null;_clearFeatures();_message=t('Quyền offline đã hết hạn hoặc bị khóa.','Offline lease expired or locked.');});_offlineExpiry?.cancel();}
+        if(_offlineEditable!=page.canEdit)setState(()=>_offlineEditable=page.canEdit);
+      }catch(_){if(mounted&&epoch==_catalogEpoch)setState((){_offlineLayer=null;_offlineEditable=false;_clearFeatures();_message=t('Quyền offline đã hết hạn hoặc bị khóa.','Offline lease expired or locked.');});_offlineExpiry?.cancel();}
       finally{_checkingOffline=false;}
     });
   }
   Future<void> _editOnline(Map<String,dynamic> item)async{
     final layer=_featureLayer,scope=_signin.identityScope;
-    if(layer==null||scope==null||_offlineView||_working||_uncertainOperation!=null||!_signin.catalogReady)return;
+    if(layer==null||scope==null||(_offlineView&&!_offlineEditable)||_working||_uncertainOperation!=null||!_signin.catalogReady)return;
     final attrs=item['attributes'] as Map<String,dynamic>;
     // Field IDs are canonical; no guessed types, additions or deletions.
     final editable=attrs.entries.where((e)=>e.value is String||e.value is num||e.value is bool).take(64).toList();
@@ -196,7 +198,14 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   }
   bool _nativeWgs84(Map<String,dynamic> layer)=>layer['crs'] is Map&&layer['crs']['code']==4326;
   Future<void> _commitOperation(Map<String,dynamic> layer,Scope scope,Map<String,dynamic> operation)async{
-    if(_working||_offlineView||_uncertainOperation!=null||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
+    if(_working||(_offlineView&&!_offlineEditable)||_uncertainOperation!=null||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
+    if(_offlineView){
+      await _run(()async{
+        try{await _signin.stageOffline(layer,operation);_syncRefresh++;_message=t('Đã lưu bản chỉnh trong Outbox mã hóa; chưa ghi máy chủ.','Edit staged in encrypted outbox; not yet committed to server.');}
+        catch(_){_message=t('Không lưu được bản chỉnh: kiểm tra lease và revision.','Cannot stage edit: check lease and revision.');}
+      });
+      return;
+    }
     final id='mobile-${scope.session}-${MobileSignIn.newDevice()}';
     final body=<String,dynamic>{'source_id':layer['source_id'],'operation_id':id,'base_content_revision':layer['content_revision'],'base_schema_revision':layer['schema_revision'],'consent':true,'operations':[operation]};
     if(utf8.encode(jsonEncode(body)).length>8192){setState(()=>_message=t('Yêu cầu vượt giới hạn 8 KiB.','Request exceeds 8 KiB.'));return;}
@@ -308,16 +317,16 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null)Card(child:ListTile(leading:const Icon(Icons.verified_user),title:Text(t('Phiên danh tính thử nghiệm','Candidate identity session')),subtitle:Text(scope.subject))),
           if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
-            MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:()async{await _signin.lockSync();if(mounted)setState((){_offlineLayer=null;_clearFeatures();});}),
+            MobileSyncPanel(key:ValueKey('${scope.session}:$_syncRefresh'),vi:widget.vi,read:_signin.readSyncStatus,inspect:_signin.inspectOffline,send:_signin.sendOffline,recover:_signin.recoverOffline,discard:_signin.discardOffline,lock:()async{await _signin.lockSync();if(mounted)setState((){_offlineLayer=null;_offlineEditable=false;_clearFeatures();});}),
             if(_signin.deviceId!=null)SelectableText('Device ID: ${_signin.deviceId}'),
             if(_conflict!=null)Wrap(children:[FilledButton(onPressed:_working?null:()=>unawaited(_reviewConflict()),child:Text(t('Đối soát xung đột','Review conflict'))),TextButton(onPressed:_working?null:()=>setState(()=>_conflict=null),child:Text(t('Bỏ bản chỉnh','Discard draft')))]),
             if(_uncertainOperation!=null)SelectableText('Operation ID: $_uncertainOperation'),
             OutlinedButton(onPressed:_working?null:()=>unawaited(_recoverReceipt()),child:Text(t('Tra cứu biên nhận','Recover receipt'))),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
-            Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
+            Text(t('Đọc đối tượng online hoặc xin cấp gói offline ký số.','Read online features or request a signed offline package.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
             if(_loadedLayers)Text('${_layers.length} '+t('lớp đã tải','layers loaded')),
-            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:_offlineLayer==row['id']?t('Làm mới bản sao offline','Refresh offline copy'):t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
+            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:_offlineLayer==row['id']?t('Làm mới bản sao offline','Refresh offline copy'):t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),IconButton(tooltip:t('Xin quyền ghi offline thử nghiệm','Request candidate offline edit lease'),icon:const Icon(Icons.edit_calendar),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row,edit:true))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
             if(_featureLayer!=null)...[
               const Divider(),
               Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
@@ -329,8 +338,8 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
                 for(final entry in (selected['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
               ])),
               for(final item in _features)ExpansionTile(title:Text(item['feature_id'].toString()),subtitle:Text((item['geometry'] as Map)['type'].toString()),children:[
-                if(!_offlineView)OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editOnline(item)),child:Text(t('Sửa thuộc tính online','Edit attributes online'))),
-                if(!_offlineView&&_featureLayer!=null&&_nativeWgs84(_featureLayer!)&&['Point','LineString','Polygon'].contains((item['geometry'] as Map)['type']))OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editGeometry(item)),child:Text(t('Sửa tọa độ online','Edit coordinates online'))),
+                if(!_offlineView||_offlineEditable)OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editOnline(item)),child:Text(_offlineView?t('Lưu chỉnh sửa offline','Stage offline edit'):t('Sửa thuộc tính online','Edit attributes online'))),
+                if((!_offlineView||_offlineEditable)&&_featureLayer!=null&&_nativeWgs84(_featureLayer!)&&['Point','LineString','Polygon'].contains((item['geometry'] as Map)['type']))OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editGeometry(item)),child:Text(_offlineView?t('Lưu tọa độ offline','Stage coordinates offline'):t('Sửa tọa độ online','Edit coordinates online'))),
                 for(final entry in (item['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
               ]),
               if(_nextFeature!=null&&_features.length<200)TextButton(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadFeatures(_featureLayer!,more:true)),child:Text(t('Tải thêm đối tượng','Load more features'))),

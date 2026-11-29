@@ -149,7 +149,7 @@ final class MobileSignIn {
    return <String,dynamic>{'feature_id':item['feature_id'],'geometry':item['geometry'],'attributes':Map<String,dynamic>.from(item['properties'] as Map)};
   }).toList();
  }
- Future<void> enrollOffline(List<String> layers)async{
+ Future<void> enrollOffline(List<String> layers,{bool requestEdit=false})async{
   final scope=identityScope,device=_device,epoch=_epoch;
   if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
   final scopeJson=jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session});
@@ -159,8 +159,8 @@ final class MobileSignIn {
    await lockSync();
    final root=await getApplicationSupportDirectory();
    final challenge=await managedOfflineBegin(scopeJson:scopeJson);
-   final response=await _read((c)=>c.mobileOfflinePackage(layers,challenge:challenge,consent:true));
-   if(epoch!=_epoch||!catalogReady||response['profile']!='mobile_offline_read_only')throw StateError('SCOPE_CLOSED');
+   final response=await _read((c)=>c.mobileOfflinePackage(layers,challenge:challenge,consent:true,requestEdit:requestEdit));
+   if(epoch!=_epoch||!catalogReady||response['profile']!=(requestEdit?'mobile_offline_edit_candidate':'mobile_offline_read_only'))throw StateError('SCOPE_CLOSED');
    Uint8List bytes(String field,int max){
     final s=response[field];
     if(s is! String||s.length>((max+2)~/3)*4)throw StateError('OFFLINE_PACKAGE_LIMIT');
@@ -169,6 +169,52 @@ final class MobileSignIn {
    await managedOfflineInstall(rootPath:root.path,scopeJson:scopeJson,lease:bytes('lease',8192),signature:bytes('signature',64),challengeSignature:bytes('challenge_signature',64),package:bytes('package',10*1024*1024));
    if(epoch!=_epoch||!catalogReady){await lockSync();throw StateError('SCOPE_CLOSED');}
   }catch(_){await lockSync();rethrow;}
+ }
+ String _nativeScope(){
+  final scope=identityScope,device=_device;
+  if(!signedIn||scope==null||device==null)throw StateError('OFFLINE_SCOPE_REQUIRED');
+  return jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session});
+ }
+ Future<void> stageOffline(Map<String,dynamic> layer,Map<String,dynamic> operation)async{
+  final scope=identityScope;if(scope==null)throw StateError('OFFLINE_SCOPE_REQUIRED');
+  final intent={'session_id':scope.session,'source_id':layer['source_id'],'base_content_revision':layer['content_revision'],'base_schema_revision':layer['schema_revision'],'operation_id':'mobile-${scope.session}-${newDevice()}','allow_deletes':false,'operations':[operation]};
+  await managedStageEdit(scopeJson:_nativeScope(),intentJson:jsonEncode(intent));
+ }
+ Future<Map<String,dynamic>> inspectOffline(String id)async=>jsonDecode(await managedOutboxIntent(scopeJson:_nativeScope(),operationId:id)) as Map<String,dynamic>;
+ Future<void> discardOffline(String id)=>managedDiscardEdit(scopeJson:_nativeScope(),operationId:id);
+ Future<void> _acceptReceipt(String nativeScope,Map<String,dynamic> receipt)async{
+  Uint8List decode(String name,int max){
+   final value=receipt[name];if(value is! String||value.length>((max+2)~/3)*4)throw StateError('RECEIPT_LIMIT');
+   final raw=base64Decode(value);if(raw.length>max)throw StateError('RECEIPT_LIMIT');return raw;
+  }
+  await managedAcceptSignedReceipt(scopeJson:nativeScope,payload:decode('payload',65536),signature:decode('signature',64));
+ }
+ Future<void> sendOffline(String id)async{
+  final nativeScope=_nativeScope(),epoch=_epoch,client=_catalog;
+  if(!catalogReady||client==null)throw StateError('ONLINE_REQUIRED');
+  // The Rust store transitions to sending before handing out immutable bytes.
+  // Any timeout or ambiguous failure is recorded as unknown, never retried.
+  final raw=await managedBeginSend(scopeJson:nativeScope,operationId:id);
+  try{
+   final intent=jsonDecode(raw) as Map<String,dynamic>;
+   if(intent['operation_id']!=id||epoch!=_epoch||!catalogReady)throw StateError('SCOPE_CHANGED');
+   final receipt=await client.mobileCommit({'source_id':intent['source_id'],'operation_id':id,'base_content_revision':intent['base_content_revision'],'base_schema_revision':intent['base_schema_revision'],'operations':intent['operations'],'consent':true,'signed_receipt':true}).timeout(const Duration(seconds:30));
+   if(epoch!=_epoch||!catalogReady)throw StateError('SCOPE_CHANGED');
+   await _acceptReceipt(nativeScope,receipt);
+  }on ProtocolError catch(e){
+   try{await managedMarkOutcome(scopeJson:nativeScope,operationId:id,conflict:e.status==409||e.status==422||e.status==413);}catch(_){}
+   rethrow;
+  }catch(_){
+   try{await managedMarkOutcome(scopeJson:nativeScope,operationId:id,conflict:false);}catch(_){}
+   rethrow;
+  }
+ }
+ Future<void> recoverOffline(String id)async{
+  final nativeScope=_nativeScope(),epoch=_epoch,client=_catalog;
+  if(!catalogReady||client==null)throw StateError('ONLINE_REQUIRED');
+  final receipt=await client.mobileSignedReceipt(id).timeout(const Duration(seconds:30));
+  if(epoch!=_epoch||!catalogReady)throw StateError('SCOPE_CHANGED');
+  await _acceptReceipt(nativeScope,receipt);
  }
  /// Close local state first. Revocation is best effort and never retried
  /// with an uncertain token; return false if server revocation is unknown.

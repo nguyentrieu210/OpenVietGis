@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'mobile_sync_status.dart';
 
@@ -7,7 +8,9 @@ class MobileSyncPanel extends StatefulWidget{
  final bool vi;
  final Future<SyncQueuePage> Function({String? after}) read;
  final Future<void> Function() lock;
- const MobileSyncPanel({super.key,required this.vi,required this.read,required this.lock});
+ final Future<Map<String,dynamic>> Function(String)? inspect;
+ final Future<void> Function(String)? send,recover,discard;
+ const MobileSyncPanel({super.key,required this.vi,required this.read,required this.lock,this.inspect,this.send,this.recover,this.discard});
  @override State<MobileSyncPanel> createState()=>_MobileSyncPanelState();
 }
 class _MobileSyncPanelState extends State<MobileSyncPanel> with WidgetsBindingObserver{
@@ -42,6 +45,27 @@ class _MobileSyncPanelState extends State<MobileSyncPanel> with WidgetsBindingOb
   catch(_){if(mounted)setState(()=>_error=t('Chưa xác nhận đóng kho.','Store lock unconfirmed.'));}
   finally{if(mounted)setState(()=>_busy=false);}
  }
+ Future<void> _action(SyncQueueItem item,String action)async{
+  if(_busy||!_foreground)return;
+  final callback=switch(action){'send'=>widget.send,'recover'=>widget.recover,'discard'=>widget.discard,_=>null};
+  if(callback==null)return;
+  final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(action=='send'?t('Gửi bản chỉnh','Submit edit'):action=='recover'?t('Tra cứu biên nhận','Recover receipt'):t('Hủy bản chỉnh','Discard edit')),content:Text(action=='send'?t('Gửi đúng một thao tác đã lưu. Không tự gửi lại.','Submit the saved intent once, without automatic retry.'):action=='recover'?t('Chỉ tra cứu kết quả đã được máy chủ ký.','Read the server-signed receipt only.'):t('Bản chỉnh chưa gửi hoặc xung đột sẽ được đánh dấu hủy.','Mark a queued or conflicting intent discarded.')),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(t('Xác nhận','Confirm')))]));
+  if(yes!=true||!mounted||!_foreground)return;
+  setState(()=>_busy=true);
+  try{await callback(item.id);}
+  catch(_){if(mounted)setState(()=>_error=t('Chưa hoàn tất thao tác; kiểm tra lại trạng thái.','Action incomplete; check its status.'));}
+  finally{if(mounted){setState(()=>_busy=false);await _load(null);}}
+ }
+ Future<void> _inspect(SyncQueueItem item)async{
+  if(_busy||widget.inspect==null||!_foreground)return;
+  final epoch=_epoch;
+  try{
+   final v=await widget.inspect!(item.id);
+   if(!mounted||epoch!=_epoch||!_foreground)return;
+   final raw=const JsonEncoder.withIndent('  ').convert(v['intent']);
+   await showDialog<void>(context:context,builder:(d)=>AlertDialog(title:Text(label(item.state)),content:SizedBox(width:440,child:SingleChildScrollView(child:SelectableText(raw))),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(t('Đóng','Close')))]));
+  }catch(_){if(mounted)setState(()=>_error=t('Không đọc được bản chỉnh mã hóa.','Encrypted intent unavailable.'));}
+ }
  String label(SyncQueueState state)=>switch(state){
   SyncQueueState.queued=>t('Chờ gửi','Queued'),
   SyncQueueState.sending=>t('Đang gửi','Sending'),
@@ -60,9 +84,17 @@ class _MobileSyncPanelState extends State<MobileSyncPanel> with WidgetsBindingOb
    if(page!=null)...[
     Text(switch(page.availability){SyncAvailability.unavailable=>t('Bản build chưa hỗ trợ kho quản lý offline.','Managed offline store unavailable in this build.'),SyncAvailability.locked=>t('Kho đang khóa hoặc chưa có quyền offline hợp lệ.','Store locked or missing valid offline lease.'),SyncAvailability.active=>'Cursor: ${page.cursor}'}),
     if(page.availability==SyncAvailability.active)...[
-     Text(t('Chỉ đọc trạng thái. Không tự gửi lại hoặc ghi đè thao tác xung đột.','Status only. Never replay uncertain or overwrite conflicting edits.')),
+     Text(page.canEdit?t('Quyền ghi offline được cấp; gửi từng thao tác khi online. Không tự gửi lại giao dịch chưa rõ.','Offline edit lease granted. Submit individual intents online; never replay unknown outcomes.'):t('Quyền chỉ đọc.','Read-only lease.')),
      Text('${page.items.where((e)=>e.needsReview).length} '+t('thao tác cần đối soát trên trang này','items to review on this page')),
-     for(final item in page.items)ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:Icon(item.needsReview?Icons.warning_amber:Icons.sync),title:Text(label(item.state)),subtitle:Text('${item.id}\n${item.source}',maxLines:3,overflow:TextOverflow.ellipsis)),
+     for(final item in page.items)Card(child:Column(children:[
+      ListTile(dense:true,leading:Icon(item.needsReview?Icons.warning_amber:Icons.sync),title:Text(label(item.state)),subtitle:Text('${item.id}\n${item.source}',maxLines:3,overflow:TextOverflow.ellipsis)),
+      Wrap(children:[
+       if(widget.inspect!=null)TextButton(onPressed:_busy?null:()=>unawaited(_inspect(item)),child:Text(t('Xem bản chỉnh','Inspect intent'))),
+       if(page.canEdit&&item.state==SyncQueueState.queued&&widget.send!=null)TextButton(onPressed:_busy?null:()=>unawaited(_action(item,'send')),child:Text(t('Gửi','Send'))),
+       if((item.state==SyncQueueState.unknown||item.state==SyncQueueState.sending)&&widget.recover!=null)TextButton(onPressed:_busy?null:()=>unawaited(_action(item,'recover')),child:Text(t('Tra cứu','Recover'))),
+       if(page.canEdit&&(item.state==SyncQueueState.conflict||item.state==SyncQueueState.queued)&&widget.discard!=null)TextButton(onPressed:_busy?null:()=>unawaited(_action(item,'discard')),child:Text(t('Hủy bản chỉnh','Discard'))),
+      ]),
+     ])),
      Wrap(spacing:8,children:[
       TextButton(onPressed:_busy||_history.isEmpty?null:(){final previous=_history.removeLast();unawaited(_load(previous));},child:Text(t('Trang trước','Previous'))),
       TextButton(onPressed:_busy||page.items.length<25?null:(){_history.add(_after);unawaited(_load(page.items.last.id));},child:Text(t('Trang sau','Next'))),
