@@ -23,3 +23,12 @@ describe("shared universal declarative contract",()=>{
   ]) expect(()=>parseReadOnlyPluginDocument(patch,permissions,key)).toThrow("INVALID_PLUGIN_V2_CONTRACT");
  });
 });
+
+
+import wave1 from "../../../fixtures/spec075/wave1-contributions.json";
+it("validates Wave 1 candidates and rejects missing reviewed permissions",()=>{
+ for(const f of wave1){
+  expect(parseReadOnlyPluginDocument(f.document,[f.permission],f.key)).toEqual(f.document);
+  expect(()=>parseReadOnlyPluginDocument(f.document,[],f.key)).toThrow();
+ }
+});

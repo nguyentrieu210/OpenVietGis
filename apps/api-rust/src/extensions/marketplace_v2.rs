@@ -158,6 +158,7 @@ fn verified_all(
         if let Some(caps) = legacy.manifest["capabilities"].as_array() {
             if caps.iter().any(|v| v.as_str() == Some("map_view")) {
                 allowed.insert(format!("ext.{}.processing_plan", e.extension_key));
+                allowed.insert(format!("ext.{}.professional_preview", e.extension_key));
             }
             for cap in ["host_context", "host_notice", "map_view"] {
                 if caps.iter().any(|v| v.as_str() == Some(cap)) {

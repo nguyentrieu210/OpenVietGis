@@ -496,6 +496,11 @@ async fn run(
             .map_err(|_| invalid("invalid layer id"))?;
             layer_summary(&read.get_layer(id).await?)
         }
+        "gis_professional_preview" => ovg_spatial::professional_preview::preview(
+            body.input["request"]
+                .as_str()
+                .ok_or_else(|| invalid("professional request required"))?,
+        )?,
         "gis_processing_plan" => {
             super::processing_plan::preview(
                 read,
@@ -763,6 +768,40 @@ mod tests {
                 manifest: manifest.clone(),
             }],
         )
+    }
+    #[test]
+    fn wave1_candidates_use_only_scoped_reviewed_commands() {
+        let fixtures: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/spec075/wave1-contributions.json"
+        ))
+        .unwrap();
+        for f in fixtures.as_array().unwrap() {
+            let key = f["key"].as_str().unwrap();
+            let doc = Document::parse(&serde_json::to_vec(&f["document"]).unwrap()).unwrap();
+            let perms =
+                std::collections::BTreeSet::from([f["permission"].as_str().unwrap().to_owned()]);
+            let caps = std::collections::BTreeSet::from(["map_view".to_owned()]);
+            let policies = ovg_module_sdk::host_profile::read_only_policies(key, &caps);
+            ovg_module_sdk::host_profile::validate_read_only(&doc, &perms, &policies).unwrap();
+            assert!(ovg_module_sdk::host_profile::validate_read_only(
+                &doc,
+                &std::collections::BTreeSet::new(),
+                &policies
+            )
+            .is_err());
+            let denied = ovg_module_sdk::host_profile::read_only_policies(
+                key,
+                &std::collections::BTreeSet::new(),
+            );
+            assert!(
+                ovg_module_sdk::host_profile::validate_read_only(&doc, &perms, &denied).is_err()
+            );
+            if doc.actions[0].command_id == "gis_professional_preview" {
+                assert!(
+                    ovg_spatial::professional_preview::preview(&f["sample"].to_string()).is_ok()
+                );
+            }
+        }
     }
     #[test]
     fn shared_host_wire_vectors_match_broker_contract() {
