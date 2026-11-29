@@ -54,7 +54,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     if(ok){
       _expiry?.cancel();
       _message=t('Đã xác minh danh tính. Quyền dự án và đồng bộ chưa được mở.','Identity verified. Project access and sync remain disabled.');
-      _expiry=Timer(const Duration(seconds:570),(){if(mounted)unawaited(_cancel());});
+      _expiry=Timer.periodic(const Duration(seconds:5),(timer){if(!_signin.signedIn){timer.cancel();if(mounted)unawaited(_cancel());}});
     }else{_message=t('Chưa nhận callback hợp lệ. Quay lại trình duyệt hoặc hủy.','No valid callback received. Return to the browser or cancel.');}
   });
   Future<void> _cancel()=>_run(()async{
