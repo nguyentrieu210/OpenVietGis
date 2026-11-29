@@ -24,6 +24,7 @@ impl HostClock {
 /// Neither the lease verifier nor the key source is a Flutter API.
 pub(crate) struct ManagedHost {
  store:Mutex<Option<Store>>,
+ scope:Scope,
  clock:HostClock,
 }
 fn path_for(root:&Path,scope:&Scope)->Result<PathBuf,Error>{
@@ -43,9 +44,10 @@ fn path_for(root:&Path,scope:&Scope)->Result<PathBuf,Error>{
 impl ManagedHost {
  pub(crate) fn open(root:&Path,scope:Scope,lease:Lease,key:Zeroizing<[u8;32]>,clock:HostClock)->Result<Self,Error>{
   let path=path_for(root,&scope)?;
-  let store=Store::open(&path,key,scope,lease,&clock.now()?)?;
-  Ok(Self{store:Mutex::new(Some(store)),clock})
+  let store=Store::open(&path,key,scope.clone(),lease,&clock.now()?)?;
+  Ok(Self{store:Mutex::new(Some(store)),scope,clock})
  }
+ pub(crate) fn matches_scope(&self,scope:&Scope)->bool{&self.scope==scope}
  fn access<T>(&self,action:impl FnOnce(&mut Store,&Clock)->Result<T,Error>)->Result<T,Error>{
   let mut guard=self.store.lock().map_err(|_|Error::Locked)?;
   let clock=match self.clock.now(){Ok(c)=>c,Err(e)=>{guard.take();return Err(e)}};
