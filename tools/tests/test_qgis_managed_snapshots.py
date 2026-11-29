@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-
 from integrations.qgis_plugin.openvietgis_connector.client import ApiError
 from integrations.qgis_plugin.openvietgis_connector.managed_client import (
     diff_managed_snapshots,
