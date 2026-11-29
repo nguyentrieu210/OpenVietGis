@@ -1,13 +1,13 @@
 import React,{useEffect,useRef,useState} from "react";
-import * as maplibregl from "maplibre-gl";
-import type {StyleSpecification} from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
+import * as maplibregl from "../map-surface";
+import type {StyleSpecification} from "../map-surface";
 import type {Lang} from "./release";
 export default function InteractiveCity({lang}:{lang:Lang}){
  const host=useRef<HTMLDivElement>(null),map=useRef<maplibregl.Map|null>(null);
  const [mode,setMode]=useState<"street"|"3d">("street"),[error,setError]=useState(false),[ready,setReady]=useState(false);
  const [selected,setSelected]=useState("");
  useEffect(()=>{let active=true;let instance:maplibregl.Map|undefined;try{
+ maplibregl.configureMapSurface();
  const style:StyleSpecification={version:8,sources:{city:{type:"geojson",data:"/brand/product/synthetic-city.geojson",attribution:"OpenVietGIS · synthetic sample"}},layers:[
  {id:"background",type:"background",paint:{"background-color":"#0b1929"}},
  {id:"water",type:"fill",source:"city",filter:["==",["get","kind"],"water"],paint:{"fill-color":"#164364"}},
