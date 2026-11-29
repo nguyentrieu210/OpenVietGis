@@ -56,4 +56,3 @@ describe("desktop transport",()=>{
     expect(()=>desktop.capabilities()).toThrow("DESKTOP_HOST_REQUIRED");
   });
 });
-
