@@ -1,5 +1,5 @@
 //! Local LAZ/COPC provider. Opens immutable private staging files per bounded read.
-use std::{fs,io::{Read,Seek,SeekFrom,Cursor},path::Path};
+use std::{fs,io::{Read,Seek,SeekFrom,Cursor},path::Path,sync::atomic::{AtomicBool,Ordering},collections::{HashSet,BTreeSet}};
 type Result<T>=std::result::Result<T,&'static str>;
 const MAX:u64=512*1024*1024;
 const POINTS:u64=2048;
@@ -9,7 +9,7 @@ const MAX_CHUNKS:u32=1_000_000;
 #[derive(Debug)]
 struct Chunk{first:u64,count:u64,offset:u64,bytes:u64}
 struct Indexed{header:las::Header,vlr:laz::LazVlr,chunks:Vec<Chunk>}
-pub struct Cloud{file:tempfile::NamedTempFile,count:u64,copc:bool,index:Option<Indexed>}
+pub struct Cloud{file:tempfile::NamedTempFile,count:u64,copc:Option<CopcIndex>,index:Option<Indexed>}
 impl Indexed{
  fn open(path:&Path,header:las::Header,size:u64)->Result<Self>{
   let vlr=header.laz_vlr().map_err(|_|"INVALID_LAZ")?;
@@ -70,6 +70,74 @@ impl Indexed{
   if result.len()!=count as usize*24{return Err("TRUNCATED_LAZ")}Ok(result)
  }
 }
+// Read only COPC hierarchy pages inside the immutable staged file. Cross-check
+// every data node with the already validated LAZ chunk table. No recursion,
+// unbounded page traversal, or upstream COPC seek is used for local queries.
+struct CopcNode{key:[i32;4],chunk:usize,bounds:[f64;6]}
+struct CopcIndex{nodes:Vec<CopcNode>}
+fn u64_at(b:&[u8],i:usize)->u64{u64::from_le_bytes(b[i..i+8].try_into().unwrap())}
+fn i32_at(b:&[u8],i:usize)->i32{i32::from_le_bytes(b[i..i+4].try_into().unwrap())}
+fn overlap(a:[f64;6],b:[f64;6])->bool{(0..3).all(|i|a[i]<=b[i+3]&&a[i+3]>=b[i])}
+impl CopcIndex{
+ fn open(path:&Path,index:&Indexed,size:u64)->Result<Self>{
+  let mut info=index.header.all_vlrs().filter(|v|v.user_id.eq_ignore_ascii_case("copc")&&v.record_id==1);
+  let raw=&info.next().ok_or("INVALID_COPC")?.data;
+  if raw.len()!=160||info.next().is_some()||!index.vlr.uses_variable_size_chunks(){return Err("INVALID_COPC")}
+  let center=[f64::from_bits(u64_at(raw,0)),f64::from_bits(u64_at(raw,8)),f64::from_bits(u64_at(raw,16))];
+  let half=f64::from_bits(u64_at(raw,24));let spacing=f64::from_bits(u64_at(raw,32));
+  if center.iter().any(|v|!v.is_finite()||v.abs()>1e12)||!half.is_finite()||half<=0.||half>1e12||!spacing.is_finite()||spacing<=0.{return Err("INVALID_COPC")}
+  let root=(u64_at(raw,40),u64_at(raw,48));
+  let last=index.chunks.last().ok_or("INVALID_COPC")?;let data_end=last.offset+last.bytes;
+  let mut f=fs::File::open(path).map_err(|_|"INVALID_COPC")?;
+  let mut pages=vec![(root.0,root.1,None::<[i32;4]>)];let mut ranges=BTreeSet::new();let mut keys=HashSet::new();let mut used=HashSet::new();let mut nodes=Vec::new();let mut entries=0usize;
+  while let Some((offset,length,parent))=pages.pop(){
+   let end=offset.checked_add(length).filter(|n|*n<=size).ok_or("INVALID_COPC")?;
+   if offset<data_end||length==0||length%32!=0||length>2*1024*1024||ranges.len()>=4096||ranges.range(..=(offset,u64::MAX)).next_back().is_some_and(|(_,b)|*b>offset)||ranges.range((offset,0)..).next().is_some_and(|(a,_)|*a<end){return Err("COPC_HIERARCHY_LIMIT")}
+   ranges.insert((offset,end));entries+=length as usize/32;if entries>65536{return Err("COPC_HIERARCHY_LIMIT")}
+   let mut page=vec![0u8;length as usize];f.seek(SeekFrom::Start(offset)).and_then(|_|f.read_exact(&mut page)).map_err(|_|"INVALID_COPC")?;
+   let mut found_parent=parent.is_none();
+   for row in page.chunks_exact(32){
+    let key=[i32_at(row,0),i32_at(row,4),i32_at(row,8),i32_at(row,12)];let depth=key[0];
+    if !(0..=24).contains(&depth)||key[1..].iter().any(|v|*v<0||*v>=1i32<<depth){return Err("INVALID_COPC_KEY")}
+    if let Some(p)=parent{if depth<p[0]||(1..4).any(|i|key[i]>>(depth-p[0])!=p[i]){return Err("INVALID_COPC_KEY")}if key==p{found_parent=true}}
+    let pos=u64_at(row,16);let bytes=i32_at(row,24);let points=i32_at(row,28);
+    if points == -1{
+     if bytes<=0||parent==Some(key)||pages.len()>=4096{return Err("COPC_HIERARCHY_LIMIT")}
+     pages.push((pos,bytes as u64,Some(key)));continue
+    }
+    if points<0||!keys.insert(key){return Err("INVALID_COPC_KEY")}
+    if points==0{if pos!=0||bytes!=0{return Err("INVALID_COPC")}continue}
+    let ci=index.chunks.binary_search_by_key(&pos,|c|c.offset).map_err(|_|"COPC_CHUNK_MISMATCH")?;
+    let c=&index.chunks[ci];
+    if bytes<=0||c.bytes!=bytes as u64||c.count!=points as u64||!used.insert(ci){return Err("COPC_CHUNK_MISMATCH")}
+    let width=2.*half/(1u32<<depth)as f64;let mut bounds=[0.;6];
+    for i in 0..3{bounds[i]=center[i]-half+width*key[i+1]as f64;bounds[i+3]=bounds[i]+width}
+    nodes.push(CopcNode{key,chunk:ci,bounds});
+   }
+   if !found_parent{return Err("INVALID_COPC_KEY")}
+  }
+  if used.len()!=index.chunks.len()||!keys.contains(&[0;4]){return Err("COPC_CHUNK_MISMATCH")}
+  for k in &keys{if k[0]>0&&!keys.contains(&[k[0]-1,k[1]>>1,k[2]>>1,k[3]>>1]){return Err("INVALID_COPC_KEY")}}
+  nodes.sort_by_key(|n|(n.key,n.chunk));Ok(Self{nodes})
+ }
+ fn query(&self,index:&Indexed,path:&Path,b:[f64;6],min:i32,max:i32,cancel:&AtomicBool)->Result<Vec<u8>>{
+  if !(0..=16).contains(&min)||!(min..=16).contains(&max)||b.iter().any(|v|!v.is_finite()||v.abs()>1e12)||(0..3).any(|i|b[i]>b[i+3]){return Err("INVALID_QUERY")}
+  let mut out=Vec::new();let mut decoded=0u64;let mut read=0u64;
+  for node in self.nodes.iter().filter(|n|(min..=max).contains(&n.key[0])&&overlap(n.bounds,b)){
+   if cancel.load(Ordering::Acquire){return Err("CANCELLED")}
+   let c=&index.chunks[node.chunk];decoded+=c.count;read+=c.bytes;
+   if decoded>131072||read>32*1024*1024{return Err("POINT_DENSITY_LIMIT")}
+   let data=index.range(path,c.first,c.count)?;
+   for p in data.chunks_exact(24){
+    let xyz=[f64::from_bits(u64_at(p,0)),f64::from_bits(u64_at(p,8)),f64::from_bits(u64_at(p,16))];
+    if (0..3).all(|i|xyz[i]>=b[i]&&xyz[i]<=b[i+3]){
+     if out.len()>=POINTS as usize*24{return Err("POINT_DENSITY_LIMIT")}out.extend_from_slice(p)
+    }
+   }
+  }
+  if cancel.load(Ordering::Acquire){return Err("CANCELLED")}Ok(out)
+ }
+}
 impl Cloud{
  pub fn open(path:&Path,copc:bool)->Result<Self>{
   let m=fs::symlink_metadata(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
@@ -82,7 +150,7 @@ impl Cloud{
   let header=las::Header::new(fs::File::open(file.path()).map_err(|_|"INVALID_LAZ")?).map_err(|_|"INVALID_LAZ")?;let count=header.number_of_points();
   if count==0||count>100_000_000{return Err("RESOURCE_LIMIT")}
   let index=if header.point_format().is_compressed{Some(Indexed::open(file.path(),header,size)?)}else{None};
-  if copc{copc_rs::CopcReader::from_path(file.path()).map_err(|_|"INVALID_COPC")?;}
+  let copc=if copc{Some(CopcIndex::open(file.path(),index.as_ref().ok_or("INVALID_COPC")?,size)?)}else{None};
   Ok(Self{file,count,copc,index})
  }
  pub fn count(&self)->u64{self.count}
@@ -99,18 +167,13 @@ impl Cloud{
   Ok(out)
  }
  pub fn query(&self,b:[f64;6],level:i32)->Result<Vec<u8>>{
-  if !self.copc{return Err("UNSUPPORTED_SPATIAL_QUERY")}
-  if !(0..=16).contains(&level)||b.iter().any(|v|!v.is_finite())||(0..3).any(|i|b[i]>b[i+3]){return Err("INVALID_QUERY")}
-  use copc_rs::{Bounds,BoundsSelection,CopcReader,LodSelection,Vector};
-  let mut r=CopcReader::from_path(self.file.path()).map_err(|_|"INVALID_COPC")?;
-  let bounds=Bounds{min:Vector{x:b[0],y:b[1],z:b[2]},max:Vector{x:b[3],y:b[4],z:b[5]}};
-  let points=r.points(LodSelection::Level(level),BoundsSelection::Within(bounds)).map_err(|_|"INVALID_COPC")?;
-  let mut out=Vec::new();
-  for p in points.take(POINTS as usize+1){
-    if out.len()>=POINTS as usize*24{return Err("POINT_DENSITY_LIMIT")}
-    append(&mut out,[p.x,p.y,p.z])?;
-  }
-  Ok(out)
+  self.query_range(b,level,level,&AtomicBool::new(false))
+ }
+ pub fn query_lod(&self,b:[f64;6],level:i32,cancel:&AtomicBool)->Result<Vec<u8>>{
+  self.query_range(b,0,level,cancel)
+ }
+ fn query_range(&self,b:[f64;6],min:i32,max:i32,cancel:&AtomicBool)->Result<Vec<u8>>{
+  self.copc.as_ref().ok_or("UNSUPPORTED_SPATIAL_QUERY")?.query(self.index.as_ref().ok_or("INVALID_COPC")?,self.file.path(),b,min,max,cancel)
  }
 }
 fn append(out:&mut Vec<u8>,p:[f64;3])->Result<()>{
@@ -161,6 +224,31 @@ mod tests{
   }c.done().unwrap();drop(c);
   let cloud=Cloud::open(&dest,false).unwrap();assert!(cloud.index.as_ref().unwrap().vlr.uses_variable_size_chunks());
   for n in [2u32,0,1,2]{let b=cloud.chunk(n).unwrap();for(i,p)in b.chunks_exact(24).enumerate(){assert_eq!(f64::from_le_bytes(p[..8].try_into().unwrap()),(u64::from(n)*POINTS+i as u64)as f64);}}
+ }
+ fn copc_fixture_path()->std::path::PathBuf{
+  let path=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web-next/src/fixtures/point-cloud/ellipsoid.copc.laz");
+  if path.exists(){path}else{Path::new(env!("CARGO_MANIFEST_DIR")).join("apps/web-next/src/fixtures/point-cloud/ellipsoid.copc.laz")}
+ }
+ #[test]fn malformed_copc_page_cycle_and_chunk_mismatch_refused(){
+  let path=copc_fixture_path();let original=fs::read(&path).unwrap();
+  let h=las::Header::new(fs::File::open(&path).unwrap()).unwrap();let info=h.all_vlrs().find(|v|v.user_id=="copc"&&v.record_id==1).unwrap();
+  let offset=u64_at(&info.data,40)as usize;let length=u64_at(&info.data,48)as i32;
+  let d=tempfile::tempdir().unwrap();let bad=d.path().join("bad.laz");
+  let mut cyclic=original.clone();cyclic[offset+16..offset+24].copy_from_slice(&(offset as u64).to_le_bytes());cyclic[offset+24..offset+28].copy_from_slice(&length.to_le_bytes());cyclic[offset+28..offset+32].copy_from_slice(&(-1i32).to_le_bytes());
+  fs::write(&bad,cyclic).unwrap();assert!(matches!(Cloud::open(&bad,true),Err("COPC_HIERARCHY_LIMIT")));
+  let mut mismatch=original;let count=i32_at(&mismatch,offset+28);mismatch[offset+28..offset+32].copy_from_slice(&(count+1).to_le_bytes());fs::write(&bad,mismatch).unwrap();
+  assert!(matches!(Cloud::open(&bad,true),Err("COPC_CHUNK_MISMATCH")));
+ }
+ #[test]fn actual_copc_fixture_matches_sequential_and_cancellation(){
+  let path=copc_fixture_path();
+  let cloud=Cloud::open(&path,true).unwrap();let idx=cloud.copc.as_ref().unwrap();assert_eq!(idx.nodes.len(),5);
+  let first=cloud.chunk(0).unwrap();let p=[f64::from_bits(u64_at(&first,0)),f64::from_bits(u64_at(&first,8)),f64::from_bits(u64_at(&first,16))];
+  let b=[p[0]-0.01,p[1]-0.01,p[2]-0.01,p[0]+0.01,p[1]+0.01,p[2]+0.01];
+  let actual=cloud.query_lod(b,1,&AtomicBool::new(false)).unwrap();
+  let mut expected=Vec::new();let mut reader=las::Reader::from_path(&path).unwrap();
+  while let Some(q)=reader.read_point().unwrap(){let xyz=[q.x,q.y,q.z];if (0..3).all(|i|xyz[i]>=b[i]&&xyz[i]<=b[i+3]){let mut bytes=Vec::new();append(&mut bytes,xyz).unwrap();expected.push(bytes)}}
+  let mut actual:Vec<_>=actual.chunks_exact(24).map(|q|q.to_vec()).collect();actual.sort();expected.sort();assert!(!actual.is_empty());assert_eq!(actual,expected);
+  assert_eq!(cloud.query_lod(b,1,&AtomicBool::new(true)),Err("CANCELLED"));assert_eq!(cloud.query_lod([-1e8,-1e8,-1e8,1e8,1e8,1e8],1,&AtomicBool::new(false)),Err("POINT_DENSITY_LIMIT"));
  }
  #[test]fn invalid_chunk_table_count_refused_before_allocation(){
   let d=tempfile::tempdir().unwrap();let p=d.path().join("bad.laz");let mut w=las::Writer::from_path(&p,las::Header::default()).unwrap();

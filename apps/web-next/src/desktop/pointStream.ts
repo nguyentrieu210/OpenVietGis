@@ -22,3 +22,33 @@ export async function streamPointWindow(total:number,start:number,count:number,s
   if(i===0||(i+1)%4===0||i===indices.length-1){await onBatch(points.slice(),i+1,indices.length);signal.throwIfAborted()}
  }return points.length;
 }
+
+export type CameraRegion={bounds:[number,number,number,number,number,number];level:number;key:string};
+/** Approximate geographic camera window, not a frustum or projected CRS transform.
+ * Snap the center to a quarter-cell so small camera moves share cache entries.
+ * A view crossing the antimeridian is clipped to the selected hemisphere. */
+export function cameraRegion(c:{longitude:number;latitude:number;zoom:number}):CameraRegion{
+ if(![c.longitude,c.latitude,c.zoom].every(Number.isFinite)||Math.abs(c.longitude)>180||Math.abs(c.latitude)>85||c.zoom<0||c.zoom>22)throw Error("INVALID_CAMERA");
+ const z=Math.floor(c.zoom),half=Math.min(1.75,Math.max(.000025,360/2**Math.max(8,z)*2));
+ const lonHalf=Math.min(2,half/Math.max(.15,Math.cos(c.latitude*Math.PI/180)));
+ const snap=(v:number,h:number)=>Math.round(v/(h/4))*(h/4);
+ const x=snap(c.longitude,lonHalf),y=snap(c.latitude,half);
+ const round=(v:number)=>Number(v.toFixed(8));
+ const bounds:[number,number,number,number,number,number]=[round(Math.max(-180,x-lonHalf)),round(Math.max(-85,y-half)),-12000,round(Math.min(180,x+lonHalf)),round(Math.min(85,y+half)),100000];
+ const level=Math.max(0,Math.min(16,z-7));
+ return {bounds,level,key:JSON.stringify([bounds,level])};
+}
+export function decodeSpatialPoints(bytes:ArrayBuffer):ScenePoint[]{
+ if(bytes.byteLength%24!==0||bytes.byteLength>CHUNK*24)throw Error("INVALID_POINT_CHUNK");
+ return bytes.byteLength===0?[]:decodePointChunk(bytes,bytes.byteLength/24);
+}
+/** Coarsen only on explicit density refusal. Preserve all other errors and
+ * never publish results from an aborted camera request. */
+export async function readCameraPoints(region:CameraRegion,signal:AbortSignal,read:(bounds:CameraRegion["bounds"],level:number,signal:AbortSignal)=>Promise<ArrayBuffer>){
+ for(let level=region.level;level>=0;level--){
+  signal.throwIfAborted();
+  try{const bytes=await read(region.bounds,level,signal);signal.throwIfAborted();return {points:decodeSpatialPoints(bytes),level};}
+  catch(e){signal.throwIfAborted();if(level===0||!String(e).includes("POINT_DENSITY_LIMIT"))throw e;}
+ }
+ throw Error("POINT_DENSITY_LIMIT");
+}
