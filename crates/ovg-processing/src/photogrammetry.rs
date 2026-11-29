@@ -44,6 +44,7 @@ pub mod mesh_simplify;
 pub mod mesh_lod;
 pub mod texture_atlas;
 pub mod texture_visibility;
+pub mod texture_bake;
 pub mod depth_mesh;
 pub mod tsdf;
 pub mod tsdf_blocks;
