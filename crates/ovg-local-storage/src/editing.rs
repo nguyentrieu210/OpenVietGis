@@ -147,6 +147,9 @@ impl LocalStore{
     tx.commit()?;Ok(true)
  }
  pub fn snap_local(&self,x:f64,y:f64,tolerance_m:f64)->Result<String,Error>{
+    self.snap_local_excluding(x,y,tolerance_m,None)
+ }
+ pub fn snap_local_excluding(&self,x:f64,y:f64,tolerance_m:f64,exclude:Option<Uuid>)->Result<String,Error>{
     if !x.is_finite()||!y.is_finite()||x.abs()>180.||y.abs()>85.||!tolerance_m.is_finite()||tolerance_m<=0.||tolerance_m>100.{return Err(Error::Invalid);}
     let dx=tolerance_m/(110000.*y.to_radians().cos());let dy=tolerance_m/110000.;
     let bbox=[x-dx,y-dy,x+dx,y+dy];
@@ -156,6 +159,7 @@ impl LocalStore{
     if rows.len()>256||!Self::query_in(&tx,bbox,last,1)?.is_empty(){return Err(Error::Limit);}
     let mut best:Option<(Uuid,u64,edit::Snap)>=None;
     for (_,f) in rows{
+      if exclude==Some(f.feature_id){continue;}
       if let Some(hit)=edit::snap(&f.wkb,x,y,tolerance_m).map_err(|_|Error::Invalid)?{
         if best.as_ref().is_none_or(|(_,_,b)|hit.distance_m<b.distance_m-1e-9||((hit.distance_m-b.distance_m).abs()<=1e-9&&hit.vertex&&!b.vertex)){
           best=Some((f.feature_id,f.revision,hit));
