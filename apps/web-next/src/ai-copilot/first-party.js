@@ -84,7 +84,7 @@ export function mountAiCopilot(host, {organizationId, projectId, getBridge,getMo
       if(active!==s||disposed||p.id!==get("provider").value||JSON.stringify(context())!==JSON.stringify(pin)||JSON.stringify(bridge.view())!==view)throw Error("Bản đồ thay đổi, cần chụp lại.");
       image={shot,view,pin,at:performance.now(),provider:p.id};
       get("preview").src="data:image/jpeg;base64,"+shot.data;show("preview",true);show("remove-image",true);get("image-status").textContent=shot.width+" × "+shot.height+" px · ảnh tĩnh, chỉ canvas GIS";
-    }catch{clearImage();get("image-status").textContent="Không thể chụp bản đồ hiện tại. Thử lại khi bản đồ đã tải xong."}
+    }catch(e){clearImage();const message=e instanceof Error?e.message:"";get("image-status").textContent=["Bản đồ hoặc quyền truy cập không sẵn sàng.","Chờ bản đồ tải và dừng di chuyển.","Bản đồ đã thay đổi.","Canvas không khả dụng.","Không thể đọc ảnh bản đồ.","Ảnh bản đồ vượt giới hạn.","Không nhận được khung hình bản đồ."].includes(message)?message:"Không thể chụp bản đồ hiện tại. Thử lại khi bản đồ đã tải xong."}
     finally{capturing=false;get("capture").disabled=false;}
   }
   async function runAcp(){
