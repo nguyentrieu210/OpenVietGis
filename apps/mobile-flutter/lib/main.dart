@@ -107,6 +107,7 @@ class _MapPageState extends ConsumerState<MapPage> {
         body:Stack(children:[
           Positioned.fill(child:NativeLocalMap(
             key:_mapKey,controller:c,
+            onSurvey:()=>context.push('/survey'),
             onDraftChanged:(value){if(mounted)setState(()=>_draft=value);},
           )),
           Positioned(top:8,left:8,right:8,child:SafeArea(bottom:false,child:Builder(builder:(shell)=>Align(
