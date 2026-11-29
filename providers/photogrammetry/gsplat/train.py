@@ -184,9 +184,9 @@ def refine(params,optimizer,rates,scores,seen,cap):
     require(4<=len(ids)<=cap,"refinement cap")
     return updated,next_opt,len(chosen),n-len(kept)
 
-def train(args):
+def train(args,rank=0,world=1):
     require(importlib.metadata.version("gsplat")=="1.5.3","qualified API version required")
-    require(torch.cuda.is_available() and torch.cuda.device_count()==1,"exactly one assigned CUDA device")
+    require(torch.cuda.is_available() and torch.cuda.device_count()==world,"exact assigned CUDA device count")
     require(100<=args.iterations<=100000 and 4<=args.max_gaussians<=500000 and 0<=args.sh_degree<=3,"training limits")
     root=args.dataset.parent
     manifest=json.loads(args.dataset.read_text())
@@ -197,7 +197,7 @@ def train(args):
     scale=float(np.max(np.linalg.norm(xyz.astype(np.float64)-origin,axis=1)))
     require(math.isfinite(scale) and scale>1e-6,"degenerate seed")
     n=len(xyz);device="cuda"
-    random.seed(42);torch.manual_seed(42)
+    random.seed(42+rank);torch.manual_seed(42)
     means=torch.tensor((xyz.astype(np.float64)-origin)/scale,dtype=torch.float32,device=device)
     sh0=torch.tensor((rgb-0.5)/SH0,device=device)[:,None,:]
     # Uniform initial radius is a baseline, not nearest-neighbour initialization.
@@ -235,20 +235,34 @@ def train(args):
                 require(bool(torch.isfinite(value).all()),"nonfinite gradient")
                 scores.index_add_(0,ids,value)
                 seen.index_add_(0,ids,torch.ones_like(value))
+        if world>1:
+            # Fixed-count replicated parameters; same ordered collectives on all ranks.
+            for key in sorted(params.keys()):
+                v=params[key]
+                if v.numel()==0:
+                    continue
+                if v.grad is None:
+                    v.grad=torch.zeros_like(v)
+                torch.distributed.all_reduce(v.grad,op=torch.distributed.ReduceOp.SUM)
+                v.grad.div_(world)
         optimizer.step()
         with torch.no_grad():
             params["scales"].clamp_(-12,0)
             params["opacities"].clamp_(-12,12)
             params["quats"].copy_(torch.nn.functional.normalize(params["quats"],dim=-1))
-        if refine_start<=step<refine_end and (step+1)%100==0:
+        if world==1 and refine_start<=step<refine_end and (step+1)%100==0:
             optimizer.zero_grad(set_to_none=True)
             params,optimizer,split,pruned=refine(params,optimizer,rates,scores,seen,args.max_gaussians)
             n=len(params["means"])
             scores=torch.zeros(n,device=device)
             seen=torch.zeros(n,device=device)
             print(json.dumps({"iteration":step+1,"split":split,"pruned":pruned,"gaussians":n}),flush=True)
-        if step%100==0:
+        if rank==0 and step%100==0:
             print(json.dumps({"iteration":step+1,"loss":float(loss.detach())}),flush=True)
+    if world>1:
+        torch.distributed.barrier()
+        if rank!=0:
+            return
     metrics=[]
     with torch.no_grad():
         for v in test_views:
