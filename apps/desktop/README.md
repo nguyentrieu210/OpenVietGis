@@ -4,6 +4,7 @@ Standalone desktop host under SPEC 074, with the existing web-next Vite/React ap
 Build from repository root with the project Node/pnpm versions:
 - pnpm install --frozen-lockfile
 - Set VITE_OVG_DESKTOP=1 in your shell, then pnpm --filter @openvietgis/web-next build
+- `cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "$PWD"`
 - cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
 - cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 - cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

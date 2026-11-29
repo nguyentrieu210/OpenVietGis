@@ -849,7 +849,8 @@ pub fn parse_wkb(bytes: &[u8], limits: &ValidationLimits) -> Result<SpatialGeome
     Ok(parsed)
 }
 
-/// Parse plain ISO XY WKB, rejecting Z/M and SRID flags recursively.
+/// Parse plain ISO XY WKB without silently discarding Z/M or nested SRIDs.
+/// CRS is supplied independently by the caller. Existing server WKB behavior is unchanged.
 pub fn parse_xy_wkb(
     bytes: &[u8],
     limits: &ValidationLimits,

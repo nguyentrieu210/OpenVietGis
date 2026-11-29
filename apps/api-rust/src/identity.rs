@@ -26,6 +26,9 @@ use uuid::Uuid;
 use crate::oidc_worker::{self, OidcWorkerError};
 use crate::{ApiError, AppState};
 
+#[cfg(feature = "mobile-auth-candidate")]
+mod mobile;
+
 pub(crate) struct HumanSession {
     verified: VerifiedSession,
     token: String,
@@ -176,7 +179,7 @@ fn session_cookie<'a>(headers: &'a HeaderMap, cookie_name: &str) -> Option<&'a s
 }
 
 pub(crate) fn router() -> Router<AppState> {
-    Router::new()
+    let router = Router::new()
         .route("/bootstrap/status", get(bootstrap_status))
         .route("/bootstrap/initialize", post(bootstrap_initialize))
         .route("/me", get(get_me))
@@ -195,7 +198,10 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/auth/login/{provider}", get(begin_login))
         .route("/auth/callback/{provider}", get(complete_login))
-        .route("/auth/csrf", get(get_csrf))
+        .route("/auth/csrf", get(get_csrf));
+    #[cfg(feature = "mobile-auth-candidate")]
+    let router = router.merge(mobile::router());
+    router
 }
 
 type PrivateJson<T> = ([(header::HeaderName, &'static str); 1], Json<T>);
@@ -448,67 +454,20 @@ fn normalize_avatar(input: &str) -> Result<String, IdentityError> {
     Ok(data_url)
 }
 
-// Reuse the system image codec already shipped with the format workers.
-// Only bounded, decoded RGB pixels enter the encoder, not the client JPEG.
-// This avoids adding an unapproved IJG Rust dependency to the workspace.
+// Re-encode only bounded, decoded RGB pixels; the client JPEG and its metadata
+// never reach the encoder.
 fn encode_avatar_rgb(rgb: &[u8], side: u16) -> Result<Vec<u8>, IdentityError> {
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
-
     if rgb.len() != usize::from(side) * usize::from(side) * 3 || side > AVATAR_SIDE {
         return Err(invalid_avatar());
     }
-    let script = "import sys,io; from PIL import Image; n=int(sys.argv[1]); \
-                  raw=sys.stdin.buffer.read(n*n*3+1); \
-                  assert len(raw)==n*n*3; \
-                  im=Image.frombytes('RGB',(n,n),raw); \
-                  out=io.BytesIO(); im.save(out,format='JPEG',quality=85); \
-                  sys.stdout.buffer.write(out.getvalue())";
-    let mut child = Command::new("/usr/bin/timeout")
-        .args([
-            "--kill-after=1s",
-            "5s",
-            "/usr/bin/python3",
-            "-I",
-            "-B",
-            "-c",
-            script,
-        ])
-        .arg(side.to_string())
-        .env_clear()
-        .env("LANG", "C.UTF-8")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut output = Vec::new();
+    jpeg_encoder::Encoder::new(&mut output, 85)
+        .encode(rgb, side, side, jpeg_encoder::ColorType::Rgb)
         .map_err(|_| invalid_avatar())?;
-    let result = (|| -> std::io::Result<Vec<u8>> {
-        let mut input = child
-            .stdin
-            .take()
-            .ok_or_else(|| std::io::Error::other("encoder stdin"))?;
-        input.write_all(rgb)?;
-        drop(input);
-        let mut output = Vec::new();
-        child
-            .stdout
-            .take()
-            .ok_or_else(|| std::io::Error::other("encoder stdout"))?
-            .take(112_501)
-            .read_to_end(&mut output)?;
-        if output.len() > 112_500 {
-            return Err(std::io::Error::other("encoder output limit"));
-        }
-        if !child.wait()?.success() || !output.starts_with(&[0xff, 0xd8]) {
-            return Err(std::io::Error::other("encoder failed"));
-        }
-        Ok(output)
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+    if output.len() > 112_500 {
+        return Err(invalid_avatar());
     }
-    result.map_err(|_| invalid_avatar())
+    Ok(output)
 }
 
 async fn put_avatar(

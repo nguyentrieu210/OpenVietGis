@@ -16,6 +16,7 @@ path = "src/main.rs"
 [features]
 default = ["house-numbering"]
 e11-candidate = []
+mobile-auth-candidate = []
 house-numbering = ["dep:ovg-module-house-numbering"]
 
 [dependencies]
@@ -31,6 +32,7 @@ hmac.workspace = true
 http.workspace = true
 hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+jpeg-encoder = "=0.6.1"
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 miniz_oxide = "0.8"
 ovg-core.workspace = true
@@ -42,6 +44,7 @@ ovg-storage.workspace = true
 ovg-sync.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+semver = "1"
 sha1 = "0.10"
 sha2.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process"] }

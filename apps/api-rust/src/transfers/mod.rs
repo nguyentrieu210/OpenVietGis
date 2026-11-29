@@ -37,6 +37,85 @@ use self::store::{Staged, Store};
 use crate::identity::HumanSession;
 use crate::AppState;
 
+/// Check ETL output with the exact Core import codec before offering it
+/// for manual publication. No job, asset or source is created here.
+pub(crate) fn verify_etl_roundtrip(
+    geojson: &Value,
+    expected: &Value,
+    rows: &[Value],
+) -> Result<(), ovg_core::AppError> {
+    verify_vector_roundtrip(geojson, expected, rows, "Point")
+}
+pub(crate) fn verify_vector_roundtrip(
+    geojson: &Value,
+    expected: &Value,
+    rows: &[Value],
+    family: &str,
+) -> Result<(), ovg_core::AppError> {
+    let bad = || {
+        ovg_core::AppError::validation(
+            "ETL_SCHEMA_ROUNDTRIP_MISMATCH",
+            "Core import would change field identity, type, nullability or value",
+        )
+    };
+    let parsed = codec::parse_geojson(&serde_json::to_vec(geojson).map_err(|_| bad())?)
+        .map_err(|_| bad())?;
+    let expected = expected.as_array().ok_or_else(bad)?;
+    if !parsed.findings.is_empty()
+        || parsed.family != family
+        || parsed.dims != "XY"
+        || parsed.records.len() != rows.len()
+        || parsed.fields.len() != expected.len()
+    {
+        return Err(bad());
+    }
+    for field in &parsed.fields {
+        let f = expected
+            .iter()
+            .find(|f| f["field_id"] == field.source_name)
+            .ok_or_else(bad)?;
+        if field.field_id != field.source_name
+            || f["type"] != field.field_type
+            || f["nullable"] != field.nullable
+        {
+            return Err(bad());
+        }
+    }
+    for ((r, want), feature) in parsed
+        .records
+        .iter()
+        .zip(rows)
+        .zip(geojson["features"].as_array().ok_or_else(bad)?)
+    {
+        let same_coordinates = if family == "Point" {
+            r.geom.positions().next().map(|p| json!(p))
+                == Some(feature["geometry"]["coordinates"].clone())
+        } else if family == "LineString" {
+            serde_json::from_value::<Vec<[f64; 2]>>(feature["geometry"]["coordinates"].clone())
+                .is_ok_and(|coords| r.geom.positions().eq(coords))
+        } else {
+            false
+        };
+        if feature["id"].as_str() != Some(r.feature_id.as_str()) || !same_coordinates {
+            return Err(bad());
+        }
+        for (field, value) in parsed.fields.iter().zip(&r.attrs) {
+            let def = ovg_storage::editing::domain::FieldDef {
+                field_id: field.field_id.clone(),
+                field_type: field.field_type.into(),
+                nullable: field.nullable,
+                schema_revision: String::new(),
+            };
+            let got = ovg_storage::editing::domain::canonical_attribute(&def, value)
+                .map_err(|_| bad())?;
+            if want.get(&field.field_id) != Some(&got) {
+                return Err(bad());
+            }
+        }
+    }
+    Ok(())
+}
+
 const PAGE_ROWS: i64 = 1000;
 const FLUSH_BYTES: usize = 64 * 1024;
 const MAX_BINARY_EXPORT_INPUT: usize = 32 * 1024 * 1024;
@@ -60,6 +139,18 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             &format!("{P}/jobs/{{job_id}}/retry"),
             post(retry_transfer_job),
+        )
+        .route(
+            &format!("{P}/jobs/{{job_id}}/retry-pinned"),
+            post(retry_pinned_transfer_job),
+        )
+        .route(
+            &format!("{P}/jobs/{{job_id}}/delegations"),
+            get(list_import_delegations).post(prepare_import_delegation),
+        )
+        .route(
+            &format!("{P}/jobs/{{job_id}}/delegations/{{grant_id}}/revoke"),
+            post(revoke_import_delegation),
         )
         .route(
             &format!("{P}/artifacts/{{artifact_id}}"),
@@ -297,6 +388,7 @@ struct ImportConfirmBody {
     #[serde(default)]
     approved_conversions: Vec<String>,
     inspection_fingerprint: String,
+    scheduled_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 async fn upload_import_asset(
@@ -479,12 +571,14 @@ async fn confirm_import(
     let source_name = py_strip(&request.source_name).to_string();
     let layer_name = py_strip(&request.layer_name).to_string();
     let approved = sorted_unique(&request.approved_conversions);
-    let request_fp = fingerprint(&json!({
-        "inspection_fingerprint": inspection.fingerprint,
-        "source_name": source_name,
-        "layer_name": layer_name,
-        "approved_conversions": approved,
-    }));
+    let mut intent = json!({
+        "inspection_fingerprint":inspection.fingerprint,"source_name":source_name,
+        "layer_name":layer_name,"approved_conversions":approved,
+    });
+    if let Some(due) = request.scheduled_at {
+        intent["scheduled_at"] = json!(due);
+    }
+    let request_fp = fingerprint(&intent);
     if let Some(existing) = scope.get_job_by_operation(request.operation_id).await? {
         if existing.request_fingerprint != request_fp {
             return Err(TransferError::conflict(
@@ -521,8 +615,19 @@ async fn confirm_import(
         )
         .into());
     }
-    let job_id = Uuid::new_v4();
     let now = now_micros();
+    if request
+        .scheduled_at
+        .is_some_and(|d| d <= now || d > now + Duration::days(30))
+    {
+        return Err(TransferError::validation(
+            "INVALID_IMPORT_SCHEDULE",
+            "Schedule must be in the next 30 days.",
+        )
+        .into());
+    }
+    let deferred = request.scheduled_at.is_some();
+    let job_id = Uuid::new_v4();
     scope
         .create_job(&NewJob {
             id: job_id,
@@ -542,11 +647,21 @@ async fn confirm_import(
                 "target_crs": inspection.target_crs,
                 "declared_encoding": inspection.resolved_encoding,
                 "approved_conversions": approved,
+                "scheduled_at":request.scheduled_at,
             }),
             inspection_report: inspection.wire.clone(),
             created_at: now,
+            deferred,
         })
         .await?;
+    if deferred {
+        let job = scope
+            .get_job(job_id, false)
+            .await?
+            .ok_or_else(|| TransferError::internal("queued job missing"))?;
+        scope.commit().await?;
+        return Ok(Json(job.wire).into_response());
+    }
     scope.record_attempt(job_id, 1, now).await?;
     scope.commit().await?;
     let job = execute_import(
@@ -554,6 +669,7 @@ async fn confirm_import(
         &auth,
         ids,
         job_id,
+        1,
         &asset,
         inspection,
         &source_name,
@@ -569,6 +685,7 @@ async fn fail_job(
     auth: &HumanSession,
     ids: Ids,
     job_id: Uuid,
+    attempt: i32,
     error: TransferError,
     interrupted: (&'static str, &'static str),
 ) -> Fail {
@@ -589,7 +706,9 @@ async fn fail_job(
     };
     let recorded = async {
         let mut scope = reopen(state, auth, ids, false).await?;
-        scope.update_job(job_id, update).await?;
+        if scope.is_current_attempt(job_id, attempt).await? {
+            scope.update_job(job_id, update).await?;
+        }
         scope.commit().await
     }
     .await;
@@ -608,6 +727,7 @@ async fn execute_import(
     auth: &HumanSession,
     ids: Ids,
     job_id: Uuid,
+    attempt: i32,
     asset: &Asset,
     inspection: Inspection,
     source_name: &str,
@@ -618,6 +738,7 @@ async fn execute_import(
         auth,
         ids,
         job_id,
+        attempt,
         asset,
         inspection,
         source_name,
@@ -631,6 +752,7 @@ async fn execute_import(
             auth,
             ids,
             job_id,
+            attempt,
             error,
             (
                 "IMPORT_EXECUTION_INTERRUPTED",
@@ -647,6 +769,7 @@ async fn run_import(
     auth: &HumanSession,
     ids: Ids,
     job_id: Uuid,
+    attempt: i32,
     asset: &Asset,
     inspection: Inspection,
     source_name: &str,
@@ -681,6 +804,12 @@ async fn run_import(
     }
     let family = parsed.family;
     let mut scope = reopen(state, auth, ids, true).await?;
+    if !scope.is_current_attempt(job_id, attempt).await? {
+        return Err(TransferError::conflict(
+            "IMPORT_ATTEMPT_SUPERSEDED",
+            "Import attempt is no longer active.",
+        ));
+    }
     for (index, record) in parsed.records.iter().enumerate() {
         if !is_ready(&record.geom, Some(family), source_crs, false) {
             return Err(TransferError::validation(
@@ -821,6 +950,7 @@ async fn run_import(
     let job = scope
         .publish_imported_source(
             job_id,
+            attempt,
             asset.id,
             &source,
             &field_rows,
@@ -1065,6 +1195,7 @@ async fn confirm_export(
             }),
             inspection_report: preview.wire.clone(),
             created_at: now,
+            deferred: false,
         })
         .await?;
     scope.record_attempt(job_id, 1, now).await?;
@@ -1076,6 +1207,7 @@ async fn confirm_export(
             &auth,
             ids,
             job_id,
+            1,
             error,
             (
                 "EXPORT_EXECUTION_INTERRUPTED",
@@ -1380,7 +1512,14 @@ async fn list_transfer_jobs(
             .ok_or_else(invalid)?,
     };
     scope.authorize(false).await?;
-    let items = scope.list_jobs(limit).await?;
+    let items = match query.get("filter").map(String::as_str) {
+        None | Some("all") => scope.list_jobs(limit).await?,
+        Some("pending_imports") => scope.list_pending_imports(limit).await?,
+        Some("dispatchable_imports") => {
+            scope.list_dispatchable_imports(limit, now_micros()).await?
+        }
+        _ => return Err(invalid().into()),
+    };
     Ok(Json(json!({ "items": items })).into_response())
 }
 
@@ -1442,42 +1581,145 @@ async fn cancel_transfer_job(
     Ok(Json(updated.wire).into_response())
 }
 
-async fn retry_transfer_job(
+use ovg_storage::transfers::delegation::import_dispatchable;
+
+/// Compare the user's reviewed attempt against the locked durable record.
+/// Separate route ensures an older server cannot silently ignore the pin.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetryPin {
+    operation_id: Uuid,
+    source_asset_id: Uuid,
+    request_fingerprint: String,
+    attempt_count: i32,
+    status: String,
+    updated_at: String,
+    scheduled_at: Option<String>,
+}
+fn matches_retry_pin(job: &ovg_storage::transfers::Job, pin: &RetryPin) -> bool {
+    !pin.operation_id.is_nil()
+        && !pin.source_asset_id.is_nil()
+        && hex64(&pin.request_fingerprint)
+        && job.kind == "import"
+        && job.source_asset_id == Some(pin.source_asset_id)
+        && job.wire["operation_id"] == json!(pin.operation_id)
+        && job.request_fingerprint == pin.request_fingerprint
+        && job.attempt_count == pin.attempt_count
+        && job.status == pin.status
+        && job.wire["updated_at"].as_str() == Some(pin.updated_at.as_str())
+        && job.wire["scheduled_at"].as_str() == pin.scheduled_at.as_deref()
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrepareDelegation {
+    pin: RetryPin,
+    grant_id: Uuid,
+    principal_id: Uuid,
+    credential_id: Uuid,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    max_attempt: i32,
+    acknowledge_staged_only: bool,
+}
+async fn prepare_import_delegation(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+    raw: Bytes,
+) -> Reply {
+    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    if raw.len() > 4096 {
+        return Err(invalid());
+    }
+    let req: PrepareDelegation = body(&raw)?;
+    if !req.acknowledge_staged_only {
+        return Err(invalid());
+    }
+    if !matches_retry_pin(&job, &req.pin) {
+        return Err(TransferError::conflict(
+            "JOB_REVIEW_CHANGED",
+            "Refresh and review the exact scheduled job.",
+        )
+        .into());
+    }
+    let result = scope
+        .prepare_import_delegation(
+            &job,
+            req.principal_id,
+            req.credential_id,
+            req.expires_at,
+            req.max_attempt,
+            req.grant_id,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
+}
+async fn list_import_delegations(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, false).await?;
+    let result = scope.list_import_delegations(job.id).await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
+}
+async fn revoke_import_delegation(
     State(state): State<AppState>,
     auth: HumanSession,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
-    if job.status != "recoverable_failed" {
+    let grant_id = param(&params, "grant_id").ok_or_else(invalid)?;
+    let result = scope.revoke_import_delegation(job.id, grant_id).await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
+}
+async fn retry_pinned_transfer_job(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+    raw: Bytes,
+) -> Reply {
+    let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    if raw.len() > 4096 {
+        return Err(invalid());
+    }
+    let pin: RetryPin = body(&raw)?;
+    if !matches_retry_pin(&job, &pin) {
         return Err(TransferError::conflict(
-            "JOB_NOT_RETRYABLE",
-            "Only recoverable failed jobs may be retried.",
+            "JOB_REVIEW_CHANGED",
+            "Import job differs from the reviewed attempt. Refresh and confirm again.",
         )
         .into());
+    }
+    retry_locked(&state, &auth, scope, job).await
+}
+async fn retry_transfer_job(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    retry_locked(&state, &auth, scope, job).await
+}
+async fn retry_locked(
+    state: &AppState,
+    auth: &HumanSession,
+    mut scope: TransferScope<'_>,
+    job: ovg_storage::transfers::Job,
+) -> Reply {
+    if !import_dispatchable(&job, now_micros()) {
+        return Err(TransferError::conflict("JOB_NOT_RETRYABLE","Import must be due, recoverable, or active for at least 15 minutes; maximum five attempts.").into());
     }
     let ids = (scope.organization_id(), scope.project_id());
-    let next = job.attempt_count + 1;
-    scope
-        .update_job(
-            job.id,
-            JobUpdate {
-                status: "active",
-                attempt_count: Some(next),
-                ..JobUpdate::default()
-            },
-        )
-        .await?;
-    scope.record_attempt(job.id, next, now_micros()).await?;
-    scope.commit().await?;
-    if job.kind != "import" {
-        return Err(TransferError::conflict(
-            "EXPORT_RETRY_UNSUPPORTED",
-            "Re-issue an authorized export preview and confirm for this revision.",
-        )
-        .into());
-    }
-    let mut scope = reopen(&state, &auth, ids, false).await?;
+    // Validate before claiming a new attempt. All checks and transition hold
+    // the same job/project lock, so concurrent retry cannot claim twice.
     let asset_id = job
         .source_asset_id
         .ok_or_else(|| TransferError::internal("import job without asset"))?;
@@ -1488,7 +1730,6 @@ async fn retry_transfer_job(
         "Source asset unavailable for retry.",
     )
     .await?;
-    drop(scope);
     let opts = &job.options;
     let text = |key: &str| opts.get(key).and_then(Value::as_str);
     let inspection = inspect_payload(
@@ -1503,13 +1744,43 @@ async fn retry_transfer_job(
         ),
     )
     .await?;
+    let approved = opts["approved_conversions"]
+        .as_array()
+        .ok_or_else(invalid)?;
+    if !inspection.confirmable
+        || job.wire["inspection_report"]["inspection_fingerprint"] != inspection.fingerprint
+        || inspection
+            .conversions
+            .iter()
+            .any(|c| c.requires_approval && !approved.iter().any(|a| a.as_str() == Some(c.code)))
+    {
+        return Err(TransferError::conflict(
+            "STALE_INSPECTION",
+            "Import inspection or required approvals changed; inspect again.",
+        )
+        .into());
+    }
     let source_name = text("source_name").unwrap_or_default().to_string();
     let layer_name = text("layer_name").unwrap_or_default().to_string();
+    let next = job.attempt_count + 1;
+    scope
+        .update_job(
+            job.id,
+            JobUpdate {
+                status: "active",
+                attempt_count: Some(next),
+                ..JobUpdate::default()
+            },
+        )
+        .await?;
+    scope.record_attempt(job.id, next, now_micros()).await?;
+    scope.commit().await?;
     let job = execute_import(
         &state,
         &auth,
         ids,
         job.id,
+        next,
         &asset,
         inspection,
         &source_name,
@@ -1623,6 +1894,84 @@ mod transfer_unit_tests {
         }
     }
 
+    #[test]
+    fn pinned_retry_matches_exact_reviewed_attempt() {
+        let asset = Uuid::new_v4();
+        let operation = Uuid::new_v4();
+        let j = ovg_storage::transfers::Job {
+            id: Uuid::new_v4(),
+            kind: "import".into(),
+            status: "queued".into(),
+            request_fingerprint: "a".repeat(64),
+            attempt_count: 0,
+            source_asset_id: Some(asset),
+            options: json!({}),
+            wire: json!({"operation_id":operation,"updated_at":"2026-11-29T00:00:00.123456Z","scheduled_at":"2026-11-29T01:00:00Z"}),
+        };
+        let exact = json!({"operation_id":operation,"source_asset_id":asset,"request_fingerprint":"a".repeat(64),"attempt_count":0,"status":"queued","updated_at":"2026-11-29T00:00:00.123456Z","scheduled_at":"2026-11-29T01:00:00Z"});
+        assert!(matches_retry_pin(
+            &j,
+            &serde_json::from_value(exact.clone()).unwrap()
+        ));
+        for (key, value) in [
+            ("operation_id", json!(Uuid::new_v4())),
+            ("source_asset_id", json!(Uuid::new_v4())),
+            ("request_fingerprint", json!("b".repeat(64))),
+            ("attempt_count", json!(1)),
+            ("status", json!("active")),
+            ("updated_at", json!("2026-11-29T00:00:00.123457Z")),
+            ("scheduled_at", Value::Null),
+        ] {
+            let mut altered = exact.clone();
+            altered[key] = value;
+            assert!(!matches_retry_pin(
+                &j,
+                &serde_json::from_value(altered).unwrap()
+            ));
+        }
+        let mut extra = exact;
+        extra["unexpected"] = json!(true);
+        assert!(serde_json::from_value::<RetryPin>(extra).is_err());
+    }
+    #[test]
+    fn scheduled_and_interrupted_import_dispatch_policy() {
+        let now = "2026-01-01T10:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
+        let mut j = ovg_storage::transfers::Job {
+            id: Uuid::new_v4(),
+            kind: "import".into(),
+            status: "queued".into(),
+            request_fingerprint: "a".repeat(64),
+            attempt_count: 0,
+            source_asset_id: Some(Uuid::new_v4()),
+            options: json!({"scheduled_at":now+Duration::minutes(1)}),
+            wire: json!({"updated_at":now}),
+        };
+        assert!(!import_dispatchable(&j, now));
+        assert!(import_dispatchable(&j, now + Duration::minutes(1)));
+        j.status = "active".into();
+        j.attempt_count = 1;
+        assert!(!import_dispatchable(&j, now + Duration::minutes(14)));
+        assert!(import_dispatchable(&j, now + Duration::minutes(15)));
+        j.status = "recoverable_failed".into();
+        assert!(import_dispatchable(&j, now));
+        j.attempt_count = 5;
+        assert!(!import_dispatchable(&j, now));
+        j.attempt_count = 1;
+        for status in ["cancelled", "succeeded", "failed", "denied"] {
+            j.status = status.into();
+            assert!(!import_dispatchable(&j, now));
+        }
+        j.status = "recoverable_failed".into();
+        j.kind = "export".into();
+        assert!(!import_dispatchable(&j, now));
+        j.kind = "import".into();
+        j.status = "queued".into();
+        j.attempt_count = 0;
+        j.options = json!({});
+        assert!(!import_dispatchable(&j, now));
+    }
     #[test]
     fn transfer_limits_are_bounded() {
         assert_eq!(PAGE_ROWS, 1000);

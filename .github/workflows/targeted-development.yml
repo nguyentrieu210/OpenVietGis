@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ovg-focused-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_INCREMENTAL: '0'
@@ -20,6 +20,7 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       python: ${{ steps.scope.outputs.python }}
       mcp: ${{ steps.scope.outputs.mcp }}
+      parity: ${{ steps.scope.outputs.parity }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +33,19 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          python3 -m unittest discover -s tools/tests -p test_ci_focus.py
           python3 tools/ci_focus.py
+  parity:
+    needs: scope
+    if: needs.scope.outputs.parity == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Processing comparator regression without engine build
+        run: python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
   rust:
     needs: scope
     if: needs.scope.outputs.rust == 'true'
@@ -92,9 +105,18 @@ jobs:
         with:
           node-version: '26'
           cache: pnpm
+      - name: Candidate E17 contract before dependency installation
+        run: node --test tests/e17/contract.mjs
       - run: pnpm install --frozen-lockfile
       - name: Typecheck changed web surface
         run: pnpm -r typecheck
+      - name: Fast consumer unit tests (browser E2E is a separate gate)
+        run: |
+          pnpm --filter @openvietgis/client-sdk --filter @openvietgis/spatial-workspace --filter @openvietgis/web-next test
+      - name: Component browser tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm --filter @openvietgis/ui-react test
   python:
     needs: scope
     if: needs.scope.outputs.python == 'true'
@@ -115,7 +137,7 @@ jobs:
           python3 -m unittest discover -s tools/tests -p 'test_ci_focus.py'
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
-    needs: [scope, rust, mcp, web, python]
+    needs: [scope, rust, mcp, web, python, parity]
     runs-on: ubuntu-24.04
     env:
       SCOPE: ${{ needs.scope.result }}
@@ -123,11 +145,17 @@ jobs:
       MCP: ${{ needs.mcp.result }}
       WEB: ${{ needs.web.result }}
       PYTHON: ${{ needs.python.result }}
+      PARITY: ${{ needs.parity.result }}
+      RUST_REQUIRED: ${{ needs.scope.outputs.rust }}
+      MCP_REQUIRED: ${{ needs.scope.outputs.mcp }}
+      WEB_REQUIRED: ${{ needs.scope.outputs.web }}
+      PYTHON_REQUIRED: ${{ needs.scope.outputs.python }}
+      PARITY_REQUIRED: ${{ needs.scope.outputs.parity }}
     steps:
       - name: Report diagnostic result only
         run: |
           test "$SCOPE" = success
-          for result in "$RUST" "$MCP" "$WEB" "$PYTHON"; do
-            case "$result" in success|skipped) ;; *) exit 1 ;; esac
+          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB" "$PYTHON_REQUIRED:$PYTHON" "$PARITY_REQUIRED:$PARITY"; do
+            case "$result" in true:success|false:skipped) ;; *) exit 1 ;; esac
           done
           echo 'Focused checks only. Not full CI, not release approval.' >> "$GITHUB_STEP_SUMMARY"

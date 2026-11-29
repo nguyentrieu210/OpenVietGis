@@ -12,7 +12,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const request=useRef<string|null>(null);
  const [renders,setRenders]=useState<PhotoRenderReceipt[]>([]),[renderProgress,setRenderProgress]=useState<PhotoRenderProgress|null>(null);
  const [rendering,setRendering]=useState(false);
- useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]); 
+ useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{
   if(locked.current||dataset)return;
   locked.current=true;setBusy(true);setError("");setProgress(null);

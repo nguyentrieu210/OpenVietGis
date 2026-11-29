@@ -95,6 +95,6 @@ uv run --project apps/api ruff check \
   integrations/qgis_plugin/openvietgis_connector/{client.py,workspace.py,plugin.py}
 
 # Đóng gói tệp ZIP và kiểm tra SHA-256
-python tools/package_qgis_plugin.py --output dist/openvietgis_connector-0.3.0.zip
+cargo run --locked -p qgis-plugin-packager -- --output dist/openvietgis_connector-0.3.0.zip
 cd dist && sha256sum -c openvietgis_connector-0.3.0.zip.sha256
 ```

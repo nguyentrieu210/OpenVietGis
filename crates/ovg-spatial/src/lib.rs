@@ -1,6 +1,7 @@
 //! Portable GeoJSON/WKB validation and VN-2000 / WGS84 / Web Mercator CRS kernels.
 
 pub mod geometry;
+pub mod professional_preview;
 pub mod transform;
 
 pub use geometry::{

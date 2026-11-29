@@ -326,6 +326,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
  "const-oid",
+ "pem-rfc7468",
  "zeroize",
 ]
 
@@ -375,6 +376,7 @@ checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
+ "rand_core",
  "serde",
  "sha2",
  "subtle",
@@ -851,6 +853,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1011,6 +1019,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jpeg-decoder",
+ "jpeg-encoder",
  "miniz_oxide",
  "ovg-core",
  "ovg-module-house-numbering",
@@ -1019,6 +1028,7 @@ dependencies = [
  "ovg-spatial",
  "ovg-storage",
  "ovg-sync",
+ "semver",
  "serde",
  "serde_json",
  "sha1",
@@ -1060,9 +1070,14 @@ dependencies = [
 name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
+ "chrono",
+ "ed25519-dalek",
+ "hex",
  "ovg-core",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "uuid",
 ]
 
@@ -1100,8 +1115,10 @@ version = "0.2.0"
 dependencies = [
  "base64",
  "chrono",
+ "ed25519-dalek",
  "getrandom 0.2.17",
  "ovg-core",
+ "ovg-module-sdk",
  "ovg-spatial",
  "serde",
  "serde_json",
@@ -1171,6 +1188,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pem-rfc7468"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88b39c9bfcfc231068454382784bb460aae594343fb030d46e9f50a645418412"
+dependencies = [
+ "base64ct",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1199,6 +1225,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
+name = "plugin-key-rotation"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "ed25519-dalek",
+ "ovg-module-sdk",
+ "pkcs8",
+ "rand_core",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1223,6 +1264,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "qgis-plugin-packager"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+ "sha2",
 ]
 
 [[package]]

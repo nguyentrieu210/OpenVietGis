@@ -128,11 +128,12 @@ export async function listTransferJobs(
   client: ApiClient,
   organizationId: string,
   projectId: string,
-  limit = 50
+  limit = 50,
+  filter: "all" | "pending_imports" | "dispatchable_imports" = "all"
 ): Promise<TransferJobList> {
   return wrapTransfer(() =>
     client.request<TransferJobList>(
-      `${projectBase(organizationId, projectId)}/jobs?limit=${encodeURIComponent(String(limit))}`
+      `${projectBase(organizationId, projectId)}/jobs?limit=${encodeURIComponent(String(limit))}${filter!=="all"?"&filter="+encodeURIComponent(filter):""}`
     )
   );
 }
@@ -176,6 +177,35 @@ export async function retryTransferJob(
       { method: "POST" }
     )
   );
+}
+
+export type RetryTransferPin = components["schemas"]["RetryTransferPin"];
+/** Fail closed if server does not implement atomic reviewed-attempt checks. */
+export async function retryPinnedTransferJob(
+  client:ApiClient,organizationId:string,projectId:string,jobId:string,pin:RetryTransferPin
+):Promise<TransferJob>{
+  return wrapTransfer(()=>client.request<TransferJob>(
+    `${projectBase(organizationId,projectId)}/jobs/${encodeURIComponent(jobId)}/retry-pinned`,
+    {method:"POST",body:JSON.stringify(pin)}
+  ));
+}
+
+export type PrepareImportDelegation=components["schemas"]["PrepareImportDelegation"];
+export type ImportDelegationRecord=components["schemas"]["ImportDelegationRecord"];
+export type ImportDelegationList=components["schemas"]["ImportDelegationList"];
+export type ImportDelegationRevoked=components["schemas"]["ImportDelegationRevoked"];
+function delegationPath(org:string,project:string,job:string){
+ return `${projectBase(org,project)}/jobs/${encodeURIComponent(job)}/delegations`;
+}
+/** Staged consent only. Never interpret a record as an active worker grant. */
+export function prepareImportDelegation(client:ApiClient,org:string,project:string,job:string,input:PrepareImportDelegation){
+ return wrapTransfer(()=>client.request<ImportDelegationRecord>(delegationPath(org,project,job),{method:"POST",body:JSON.stringify(input)}));
+}
+export function listImportDelegations(client:ApiClient,org:string,project:string,job:string){
+ return wrapTransfer(()=>client.request<ImportDelegationList>(delegationPath(org,project,job)));
+}
+export function revokeImportDelegation(client:ApiClient,org:string,project:string,job:string,grant:string){
+ return wrapTransfer(()=>client.request<ImportDelegationRevoked>(`${delegationPath(org,project,job)}/${encodeURIComponent(grant)}/revoke`,{method:"POST"}));
 }
 
 export async function getDerivedArtifact(

@@ -19,6 +19,7 @@ pub const MARKETPLACE_SCHEMA: &str = "openvietgis.marketplace.v1";
 pub struct CatalogRelease {
     pub publisher_id: String,
     pub publisher_name: String,
+    pub publisher_public_key: String,
     pub manifest: Value,
     pub signature: String,
 }
@@ -100,7 +101,7 @@ pub fn validate_catalog(payload: &Value) -> Result<Vec<CatalogRelease>, AppError
     }
     let publishers_raw = obj["publishers"].as_array().ok_or_else(invalid)?;
     let releases_raw = obj["releases"].as_array().ok_or_else(invalid)?;
-    if publishers_raw.len() > 100 || releases_raw.len() > 500 {
+    if publishers_raw.len() > 100 || releases_raw.len() > 1000 {
         return Err(invalid());
     }
 
@@ -193,6 +194,7 @@ pub fn validate_catalog(payload: &Value) -> Result<Vec<CatalogRelease>, AppError
         releases.push(CatalogRelease {
             publisher_id: pid.to_owned(),
             publisher_name: pub_name.clone(),
+            publisher_public_key: pub_key.clone(),
             manifest: r["manifest"].clone(),
             signature: signature.to_owned(),
         });
@@ -262,6 +264,26 @@ mod tests {
             ui_contributions: json!([]),
             enabled: true,
         }
+    }
+
+    #[test]
+    fn spec073_marketplace_v1_unicode_golden_signature_is_unchanged() {
+        // Public RFC 8032 test key; signature generated independently with Python
+        // using the existing developer CLI canonicalization. No production key.
+        let public = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+        let signature = "UHI02kNJlIHgIL/EnbUTKpbzZG+xOB8eQqf6Y3tYOzXrVtrQ9lhkwHggr5oRq1kfH42pOpNa5jVPk+NhjsWyCw==";
+        let canonical = r#"{"manifest":{"api_compatibility":"1.x","capabilities":[],"commands":[],"description":"","display_name":"Số nhà Việt Nam","entity_schemas":{},"extension_key":"partner_demo_tool","permissions":[],"ui_contributions":[],"version":"1.0.0"},"publisher_id":"demo"}"#;
+        let mut payload: Value = serde_json::from_str(canonical).unwrap();
+        assert_eq!(
+            marketplace_canonical(&payload).unwrap(),
+            canonical.as_bytes()
+        );
+        assert!(verify_ed25519(public, &payload, signature).is_ok());
+        payload["manifest"]["display_name"] = json!("Changed");
+        assert!(verify_ed25519(public, &payload, signature).is_err());
+        payload["manifest"]["display_name"] = json!("Số nhà Việt Nam");
+        payload["manifest"]["mobile"] = json!({"schema_version": 2});
+        assert!(verify_ed25519(public, &payload, signature).is_err());
     }
 
     #[test]

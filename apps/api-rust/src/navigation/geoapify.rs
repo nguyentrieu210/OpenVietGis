@@ -93,7 +93,7 @@ fn admit(limits: &mut Limits, now: Instant, day: u64, daily_max: u32, cost: u32)
     true
 }
 fn eligible(limits: &Limits, slot: usize, now: Instant) -> bool {
-    !limits.auth_blocked[slot].is_some_and(|until| until > now)
+    limits.auth_blocked[slot].is_none_or(|until| until <= now)
 }
 fn record_failure(limits: &mut Limits, slot: usize, status: u16, now: Instant) {
     match status {
@@ -103,7 +103,7 @@ fn record_failure(limits: &mut Limits, slot: usize, status: u16, now: Instant) {
     }
 }
 fn quota_open(limits: &Limits, now: Instant) -> bool {
-    !limits.quota_blocked.is_some_and(|until| until > now)
+    limits.quota_blocked.is_none_or(|until| until <= now)
 }
 async fn fetch(url: Url, route: bool) -> Result<Json<Value>, ApiError> {
     // Shared across both credentials: no quota-based key rotation.
