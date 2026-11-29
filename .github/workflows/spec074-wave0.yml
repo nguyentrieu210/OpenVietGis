@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - 'infra/desktop/wave0/**'
-      - 'infra/desktop/generate_candidate_icons.py'
+      - 'infra/desktop/tooling/**'
       - 'specs/074-cross-platform-native-desktop/**'
       - '.github/workflows/spec074-wave0.yml'
 permissions:
@@ -29,13 +29,9 @@ jobs:
         working-directory: infra/desktop/wave0/tauri-spike
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Generate deterministic Tauri spike icons
-        run: python infra/desktop/generate_candidate_icons.py
-        working-directory: ${{ github.workspace }}
       - uses: dtolnay/rust-toolchain@stable
+      - name: Generate deterministic Tauri spike icons
+        run: cargo run --locked --manifest-path ../../../tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
       - run: rustc -Vv
@@ -77,7 +73,7 @@ jobs:
       - run: |
           for crate in ovg-mobile-engine ovg-local-storage; do
             cargo metadata --manifest-path "mobile-baseline/crates/$crate/Cargo.toml" --filter-platform "${{ matrix.target }}" --format-version 1 > "$crate.json"
-            python3 infra/desktop/wave0/check_native_graph.py "$crate.json"
+            cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- check-native-graph "$crate.json"
           done
       - uses: actions/upload-artifact@v4
         if: always()
