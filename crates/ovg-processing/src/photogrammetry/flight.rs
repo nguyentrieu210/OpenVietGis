@@ -3,7 +3,7 @@
 use super::{autotune,hardware,ingest,images,colmap,local_worker,colmap_model,jpeg_source,ortho,pipeline,disk_store};
 use sha2::{Digest,Sha256};
 use std::{fs::{self,File},io::Read,path::{Path,PathBuf},collections::{BTreeMap,BTreeSet},time::{Duration,Instant},sync::atomic::{AtomicBool,Ordering}};
-#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Unsupported,AmbiguousModel,Registration,Io(std::io::Error),Tune(autotune::Error),Ingest(ingest::Error),Worker(local_worker::Error),Render(pipeline::Error),Control(super::control_network::Error),Checkpoint,Surface(super::cloud_dsm::Error),Dense(super::cuda_candidate::Error),Fusion(super::cloud_fusion::Error),Partition(super::dense_partition::Error),WorkerPanic}
+#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Unsupported,AmbiguousModel,Registration,Io(std::io::Error),Tune(autotune::Error),Ingest(ingest::Error),Worker(local_worker::Error),Render(pipeline::Error),Control(super::control_network::Error),Checkpoint,Surface(super::cloud_dsm::Error),Dense(super::cuda_candidate::Error),Fusion(super::cloud_fusion::Error),Partition(super::dense_partition::Error),WorkerPanic,Tsdf(super::tsdf_blocks::Error)}
 impl From<std::io::Error> for Error{fn from(e:std::io::Error)->Self{Self::Io(e)}}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]pub enum Stage{Import,Sparse,Undistort,AwaitAlignment,Dense,Surface,Render,Complete}
 pub struct PreparedFlight{root:PathBuf,model:local_worker::Prepared,plan:autotune::Plan,pub input_sha256:String,pub model_sha256:String,pub registered:usize,pub total:usize}
@@ -343,6 +343,44 @@ pub fn reconstruct_clustered_cloud(flight:&PreparedFlight,aligned:&QualifiedAlig
  if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256{return Err(Error::Invalid);}
  let ids:Vec<_>=clusters.iter().map(|c|c.id).collect();
  super::cloud_fusion::fuse(&inputs,&ids,&aligned.model_sha256,&work.join("fusion-scratch"),cloud_out,fusion,||cancel.load(Ordering::Acquire)).map_err(Error::Fusion)
+}
+
+/// Trusted host TSDF route using geometric depth receipts from a qualified
+/// dense worker. The caller supplies a complete or explicitly selected view
+/// inventory; no implicit acceptance of missing views. Bounding box is metric.
+pub fn reconstruct_tsdf(flight:&PreparedFlight,aligned:&QualifiedAlignment,depth_root:&Path,
+ receipts:&BTreeMap<String,(String,u64)>,output:&Path,origin:[f64;3],spacing:f64,
+ bounds:([f64;3],[f64;3]),p:super::tsdf_blocks::Policy,cancel:&AtomicBool)
+ ->Result<super::tsdf_blocks::Receipt,Error>{
+ if aligned.model_sha256!=flight.model_sha256||!output.is_absolute()||output.exists()||
+ output.starts_with(&flight.root)||output.starts_with(depth_root)||
+ receipts.len()<usize::from(p.volume.min_views)||receipts.len()>p.max_views||
+ p.max_work_bytes>flight.plan.admission.budget.host_bytes||
+ p.max_output_bytes>flight.plan.admission.budget.scratch_bytes{return Err(Error::Invalid);}
+ if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256{return Err(Error::Invalid);}
+ let mut inputs=Vec::with_capacity(receipts.len());
+ for v in &flight.model.views{
+ if let Some((sha,bytes))=receipts.get(&v.name){
+ inputs.push(super::tsdf_source::DepthInput{view:v.clone(),sha256:sha.clone(),bytes:*bytes});
+ }
+ }
+ if inputs.len()!=receipts.len(){return Err(Error::Invalid);}
+ let mut source=super::tsdf_source::Source::open(depth_root,&aligned.model_sha256,&inputs,aligned.alignment,
+ flight.plan.admission.budget.scratch_bytes,cancel).map_err(Error::Tsdf)?;
+ let ids=super::tsdf_source::blocks_for_bounds(origin,spacing,p.block_cells,bounds.0,bounds.1,p.max_blocks).map_err(Error::Tsdf)?;
+ let identity=source.identity.clone();
+ // Private staging so the public package is never published before final
+ // model identity verification. Rename is within the same filesystem.
+ let parent=output.parent().ok_or(Error::Invalid)?;
+ let staging=parent.join(format!(".tsdf-flight-{}",uuid::Uuid::new_v4()));
+ let result=(||{
+ let q=super::tsdf_blocks::build(&mut source,&identity,&ids,&staging,origin,spacing,aligned.epsg,p,
+ ||cancel.load(Ordering::Acquire)).map_err(Error::Tsdf)?;
+ if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256||output.exists(){return Err(Error::Invalid);}
+ if cancel.load(Ordering::Acquire){return Err(Error::Cancelled);}
+ fs::rename(&staging,output)?;Ok(q)
+ })();
+ if result.is_err(){let _=fs::remove_dir_all(&staging);}result
 }
 #[cfg(test)]mod tests{
  use super::*;
