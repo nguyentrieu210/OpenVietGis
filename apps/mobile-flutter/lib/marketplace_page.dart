@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'cloud_session.dart';
+import 'plugin_inventory.dart';
 
 /// Public metadata only; a compatible release does not grant install or runtime authority.
 Future<Map<String,dynamic>> fetchPluginPage(http.Client client,Uri origin,{required String host,required String query,int offset=0,String? snapshot})async{
@@ -45,17 +46,51 @@ class _MarketplacePageState extends State<MarketplacePage>{
  String? _snapshot,_error,_origin;
  int? _next;
  int _total=0,_epoch=0;
- bool _busy=false,_searched=false;
+ bool _busy=false,_searched=false,_inventoryBusy=false;
+ PluginInventory? _inventory;
+ String? _inventoryError;
+ int _inventoryEpoch=0;
  String get _host=>Platform.isIOS?'ios':'android';
  bool get _supported=>Platform.isAndroid||Platform.isIOS;
  @override void initState(){super.initState();widget.session.addListener(_sessionChanged);}
- @override void dispose(){_epoch++;_client?.close();widget.session.removeListener(_sessionChanged);_query.dispose();super.dispose();}
+ @override void dispose(){_epoch++;_inventoryEpoch++;_client?.close();widget.session.removeListener(_sessionChanged);_query.dispose();super.dispose();}
  void _sessionChanged(){
   if(!mounted)return;
+  _inventoryEpoch++;
+  setState((){_inventory=null;_inventoryBusy=false;_inventoryError=null;});
   if(_origin!=widget.session.health?.origin.toString()){
    _epoch++;_client?.close();_client=null;
    setState((){_rows=[];_snapshot=null;_next=null;_total=0;_searched=false;_busy=false;_error=null;_origin=null;});
   }
+ }
+ Future<void> _loadInventory()async{
+  if(!widget.session.authenticated||_inventoryBusy)return;
+  final client=widget.session.managed,epoch=++_inventoryEpoch;
+  setState((){_inventoryBusy=true;_inventory=null;_inventoryError=null;});
+  try{
+   final inventory=await PluginInventory.load(client);
+   if(!mounted||epoch!=_inventoryEpoch||!widget.session.authenticated||!identical(client,widget.session.managed))return;
+   setState(()=>_inventory=inventory);
+  }catch(_){if(mounted&&epoch==_inventoryEpoch)setState(()=>_inventoryError='Không đọc được danh sách plugin theo quyền hiện tại.');}
+  finally{if(mounted&&epoch==_inventoryEpoch)setState(()=>_inventoryBusy=false);}
+ }
+ Widget _inventoryPanel(){
+  final inventory=_inventory;
+  return ExpansionTile(title:const Text('Plugin của tổ chức và dự án'),children:[
+   if(!widget.session.authenticated)const ListTile(title:Text('Chưa xác thực Mobile'),subtitle:Text('Danh sách đăng ký và kích hoạt chỉ đọc qua phiên người dùng đã được cấp quyền.')),
+   OutlinedButton(onPressed:!widget.session.authenticated||_inventoryBusy?null:()=>unawaited(_loadInventory()),child:const Text('Đọc trạng thái từ máy chủ')),
+   if(_inventoryBusy)const LinearProgressIndicator(),
+   if(_inventoryError!=null)Text(_inventoryError!),
+   if(inventory!=null)...[
+    Text('${inventory.manifests.length} manifest đăng ký · ${inventory.activations.length} kích hoạt dự án'),
+    for(final a in inventory.activations)ListTile(
+     title:Text(a['extension_key'].toString()),
+     subtitle:Text('v${a['manifest_version']??'—'} · ${a['status']} · revision ${a['revision']}'),
+     trailing:const Icon(Icons.lock_outline),
+    ),
+    const Text('Trạng thái kích hoạt trên máy chủ không cấp quyền thực thi plugin trên Mobile.'),
+   ],
+  ]);
  }
  Future<void> _search({bool more=false})async{
   final origin=widget.session.health?.origin;
@@ -76,6 +111,7 @@ class _MarketplacePageState extends State<MarketplacePage>{
    const Text('Danh mục bản phát hành do máy chủ cung cấp. Chỉ đọc metadata; tương thích không đồng nghĩa đã cài, được cấp quyền hoặc chạy được trên Mobile.'),
    if(origin==null)const Text('Kiểm tra kết nối máy chủ trong mục Kết nối OpenVietGIS trước.'),
    if(origin!=null)Text('Máy chủ: $origin · $_host'),
+   _inventoryPanel(),
    TextField(controller:_query,enabled:!_busy,maxLength:200,decoration:const InputDecoration(labelText:'Tìm plugin'),onChanged:(_){setState((){_next=null;_rows=[];_searched=false;});}),
    FilledButton.icon(onPressed:origin==null||_busy||!_supported?null:()=>unawaited(_search()),icon:const Icon(Icons.search),label:const Text('Tìm bản phát hành tương thích')),
    if(_busy)const LinearProgressIndicator(),
@@ -90,6 +126,7 @@ class _MarketplacePageState extends State<MarketplacePage>{
      ListTile(title:const Text('Quyền yêu cầu'),subtitle:Text((row['envelope'] as Map)['permissions'].toString())),
      ListTile(title:const Text('Giấy phép'),subtitle:Text(row['license_required']==true?'Yêu cầu quyền sử dụng':'Không báo yêu cầu giấy phép')),
      ListTile(title:const Text('Digest bản phát hành'),subtitle:SelectableText(row['release_digest'].toString())),
+     if(_inventory!=null)ListTile(title:const Text('Trạng thái trong dự án'),subtitle:Text(_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', ').isEmpty?'Không có kích hoạt phiên bản này':_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', '))),
      const ListTile(title:Text('Cài đặt / kích hoạt'),subtitle:Text('Chưa mở: cần xác thực Mobile, trust roots và runtime được nghiệm thu.')),
     ],
    )),
