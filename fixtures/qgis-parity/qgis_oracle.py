@@ -73,14 +73,19 @@ def run(root: Path, out: Path) -> dict:
                 raise ValueError(f"Invalid source or CRS: {name}")
             return layer
 
-        def process(algorithm, params):
+        def process(algorithm, params, expected_crs=crs):
             if QgsApplication.processingRegistry().algorithmById(algorithm) is None:
                 raise RuntimeError(f"Missing QGIS algorithm: {algorithm}")
             result = processing.run(
                 algorithm, {**params, "OUTPUT": "memory:"}, context=context,
             )["OUTPUT"]
-            if not result.isValid() or result.crs().authid() != crs.authid():
+            if not result.isValid():
                 raise RuntimeError(f"Invalid output: {algorithm}")
+            if result.crs().authid() != expected_crs.authid():
+                raise RuntimeError(
+                    f"Unexpected output CRS for {algorithm}: "
+                    f"{result.crs().authid()} != {expected_crs.authid()}"
+                )
             return result
 
         parcels, overlay, point, invalid = [load(n) for n in ("parcels", "clip", "point", "invalid")]
@@ -99,6 +104,27 @@ def run(root: Path, out: Path) -> dict:
             raise ValueError("Invalid WGS84 processing fixtures")
 
         mixed_union = process("native:union", {"INPUT": parcels, "OVERLAY": wgs_clip})
+        union_fields = [field.name() for field in mixed_union.fields()]
+        union_rows_for_log = []
+        for feature in mixed_union.getFeatures():
+            geometry = feature.geometry()
+            attributes = {name: feature[name] for name in union_fields}
+            union_rows_for_log.append({
+                "source_feature_id": attributes.get("source_feature_id"),
+                "overlay_feature_id": attributes.get("overlay_feature_id"),
+                "geometry_type": int(geometry.type()),
+                "area_m2": geometry.area(),
+                "wkt": geometry.asWkt(),
+            })
+        print(
+            "QGIS mixed-CRS Union measurement: "
+            + json.dumps({
+                "features": mixed_union.featureCount(),
+                "area_m2": sum(row["area_m2"] for row in union_rows_for_log),
+                "rows": union_rows_for_log,
+            }, ensure_ascii=False, sort_keys=True),
+            flush=True,
+        )
         mixed_join = process("native:joinattributesbylocation", {
             "INPUT": point, "JOIN": wgs_point, "PREDICATE": [0],
             "JOIN_FIELDS": [], "METHOD": 1, "DISCARD_NONMATCHING": True,
@@ -108,7 +134,7 @@ def run(root: Path, out: Path) -> dict:
             "INPUT": wgs_point, "JOIN": point, "PREDICATE": [0],
             "JOIN_FIELDS": [], "METHOD": 1, "DISCARD_NONMATCHING": True,
             "PREFIX": "join_",
-        })
+        }, expected_crs=QgsCoordinateReferenceSystem("EPSG:4326"))
         projected = processing.run(
             "native:reprojectlayer",
             {"INPUT": wgs_point, "TARGET_CRS": crs, "OUTPUT": "memory:"},
@@ -119,18 +145,19 @@ def run(root: Path, out: Path) -> dict:
 
         mixed_actual = {}
 
-        def feature_rows(layer):
+        def feature_rows(layer, joined=False):
             names = [field.name() for field in layer.fields()]
             rows = []
             for feature in layer.getFeatures():
                 geometry = feature.geometry()
                 attributes = {name: feature[name] for name in names}
                 row = {
-                    "source_feature_id": attributes.get("source_feature_id")
-                        or attributes.get("join_source_feature_id"),
-                    "overlay_feature_id": attributes.get("overlay_feature_id")
-                        or attributes.get("join_overlay_feature_id")
-                        or attributes.get("join_source_feature_id"),
+                    "source_feature_id": attributes.get("source_feature_id"),
+                    "overlay_feature_id": (
+                        attributes.get("join_overlay_feature_id")
+                        or attributes.get("join_source_feature_id")
+                        if joined else attributes.get("overlay_feature_id")
+                    ),
                     "geometry_type": int(geometry.type()),
                     "attributes": attributes,
                 }
@@ -161,11 +188,11 @@ def run(root: Path, out: Path) -> dict:
         }
         mixed_actual["mixed_crs_spatial_join"] = {
             "features": mixed_join.featureCount(),
-            "rows": feature_rows(mixed_join),
+            "rows": feature_rows(mixed_join, joined=True),
         }
         mixed_actual["reverse_mixed_crs_spatial_join"] = {
             "features": reverse_mixed_join.featureCount(),
-            "rows": feature_rows(reverse_mixed_join),
+            "rows": feature_rows(reverse_mixed_join, joined=True),
         }
         mixed_actual["mixed_crs_reproject"] = {
             "crs": projected.crs().authid(),
