@@ -4,7 +4,7 @@
 use super::gaussian;
 use sha2::{Digest,Sha256};
 use std::{fs::{self,File},io::Read,path::Path,time::Duration};
-#[derive(Debug)]pub enum Error{Invalid,Limit,Unsupported,Cancelled,Timeout,Failed,Io(std::io::Error),Ply(gaussian::Error)}
+#[derive(Debug)]pub enum Error{Invalid,Limit,Unsupported,Cancelled,Timeout,Failed,Quality,Io(std::io::Error),Ply(gaussian::Error)}
 impl From<std::io::Error> for Error{fn from(e:std::io::Error)->Self{Self::Io(e)}}
 #[derive(Debug,Clone)]pub struct Policy{
  pub image_id:String,pub gpu_uuid:String,pub host_bytes:u64,pub threads:u16,pub timeout:Duration,
@@ -96,8 +96,62 @@ pub fn run(input:&Path,output:&Path,expected_dataset:&str,p:&Policy,mut stop:imp
  Ok(Receipt{dataset_sha256:expected_dataset.into(),provider_image:p.image_id.clone(),ply_sha256:sha,summary})
  }
 }
+
+/// Provider-reported holdout screening, not an independent evaluator.
+/// The expected holdout list must originate from the host's approved split.
+#[derive(Debug,Clone,Copy)]pub struct QualityPolicy{pub min_test_views:usize,pub min_mean_psnr_db:f64,pub min_view_psnr_db:f64,pub min_mean_alpha:f64}
+#[derive(Debug,serde::Deserialize)]#[serde(deny_unknown_fields)]pub struct ViewMetric{pub file:String,pub psnr_db:f64,pub mean_alpha:f64}
+#[derive(Debug,serde::Deserialize)]#[serde(deny_unknown_fields)]pub struct Metrics{
+ pub version:u32,pub train_views:usize,pub test_views:usize,pub gaussians:u64,pub iterations:u32,
+ pub mean_psnr_db:f64,pub views:Vec<ViewMetric>
+}
+#[derive(Debug)]pub struct ScreenedReceipt{pub model:Receipt,pub metrics:Metrics,pub metrics_sha256:String}
+pub fn screen(m:&Metrics,expected:&[String],expected_train:usize,n:u64,iterations:u32,p:QualityPolicy)->Result<(),Error>{
+ use std::collections::BTreeSet;
+ if p.min_test_views==0||p.min_test_views>128||
+ ![p.min_mean_psnr_db,p.min_view_psnr_db].iter().all(|v|v.is_finite()&&(0. ..=120.).contains(v))||
+ !p.min_mean_alpha.is_finite()||!(0. ..=1.).contains(&p.min_mean_alpha)||
+ expected.len()<p.min_test_views||expected.len()>128||expected_train<4||
+ m.version!=1||m.train_views!=expected_train||m.test_views!=expected.len()||m.views.len()!=expected.len()||
+ m.gaussians!=n||m.iterations!=iterations||!m.mean_psnr_db.is_finite(){return Err(Error::Invalid);}
+ let names:BTreeSet<_>=expected.iter().map(String::as_str).collect();
+ if names.len()!=expected.len()||names.iter().any(|v|!super::colmap_model::safe_name(v)||!v.ends_with(".jpg")){return Err(Error::Invalid);}
+ let mut seen=BTreeSet::new();let(mut mean,mut alpha)=(0.,0.);
+ for v in &m.views{
+ if !names.contains(v.file.as_str())||!seen.insert(v.file.as_str())||!v.psnr_db.is_finite()||
+ !(0. ..=120.).contains(&v.psnr_db)||!v.mean_alpha.is_finite()||!(0. ..=1.).contains(&v.mean_alpha){return Err(Error::Invalid);}
+ if v.psnr_db<p.min_view_psnr_db{return Err(Error::Quality);}
+ mean+=v.psnr_db;alpha+=v.mean_alpha;
+ }
+ mean/=m.views.len()as f64;alpha/=m.views.len()as f64;
+ if (mean-m.mean_psnr_db).abs()>1e-6{return Err(Error::Invalid);}
+ if mean<p.min_mean_psnr_db||alpha<p.min_mean_alpha{return Err(Error::Quality);}Ok(())
+}
+/// Same staging semantics as run(): failed screening leaves unapproved artifacts
+/// for host cleanup. No successful screened receipt is issued below thresholds.
+pub fn run_screened(input:&Path,output:&Path,expected_dataset:&str,p:&Policy,
+ holdout:&[String],expected_train:usize,quality:QualityPolicy,mut stop:impl FnMut()->bool)->Result<ScreenedReceipt,Error>{
+ if holdout.is_empty()||holdout.len()>128||expected_train<4{return Err(Error::Invalid);}
+ let model=run(input,output,expected_dataset,p,&mut stop)?;
+ let path=output.join("metrics.json");
+ let sha=digest(&path,256*1024,&mut stop)?;
+ let bytes=super::disk_store::bounded_read(&path,256*1024).map_err(|_|Error::Invalid)?;
+ if super::disk_store::hash(&bytes)!=sha{return Err(Error::Invalid);}
+ let metrics:Metrics=serde_json::from_slice(&bytes).map_err(|_|Error::Invalid)?;
+ screen(&metrics,holdout,expected_train,model.summary.count,p.iterations,quality)?;
+ if digest(&output.join("model.ply"),p.output.max_bytes,&mut stop)?!=model.ply_sha256{return Err(Error::Invalid);}
+ if stop(){return Err(Error::Cancelled);}
+ Ok(ScreenedReceipt{model,metrics,metrics_sha256:sha})
+}
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn screens_exact_heldout_set_and_quality(){
+ let m=Metrics{version:1,train_views:4,test_views:1,gaussians:10,iterations:100,mean_psnr_db:25.,views:vec![ViewMetric{file:"test.jpg".into(),psnr_db:25.,mean_alpha:0.9}]};
+ let p=QualityPolicy{min_test_views:1,min_mean_psnr_db:24.,min_view_psnr_db:20.,min_mean_alpha:0.5};
+ assert!(screen(&m,&["test.jpg".into()],4,10,100,p).is_ok());
+ assert!(matches!(screen(&m,&["other.jpg".into()],4,10,100,p),Err(Error::Invalid)));
+ assert!(matches!(screen(&m,&["test.jpg".into()],4,10,100,QualityPolicy{min_mean_psnr_db:30.,..p}),Err(Error::Quality)));
+ }
  #[test]fn requires_pinned_image_and_physical_gpu(){
  let mut p=Policy{image_id:format!("sha256:{}","a".repeat(64)),gpu_uuid:"GPU-12345678-1234-1234-1234-123456789abc".into(),host_bytes:4<<30,threads:4,timeout:Duration::from_secs(60),iterations:1000,max_gaussians:100,sh_degree:0,max_dataset_bytes:1<<30,output:gaussian::Policy{max_points:100,max_bytes:1<<20,max_abs_coordinate:100.,max_scale:10.,max_abs_sh:100.}};
  assert!(valid(&p));p.image_id="trainer:latest".into();assert!(!valid(&p));p.image_id=format!("sha256:{}","a".repeat(64));p.gpu_uuid="all".into();assert!(!valid(&p));
