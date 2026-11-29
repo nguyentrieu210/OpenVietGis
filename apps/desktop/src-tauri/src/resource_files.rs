@@ -181,7 +181,10 @@ impl Las{
 pub struct Glb{ bytes:Vec<u8> }
 impl Glb{
  pub fn open(path:&Path)->Result<Self>{
-   let b=small(path)?;
+   Self::from_bytes(small(path)?)
+ }
+ pub fn from_bytes(b:Vec<u8>)->Result<Self>{
+   if b.len() as u64>MAX_SMALL{return Err("RESOURCE_LIMIT")}
    if b.len()<20||&b[..4]!=b"glTF"||le32(&b,4)!=2||le32(&b,8)as usize!=b.len()||le32(&b,16)!=0x4e4f534a{return Err("INVALID_GLB")}
    let n=le32(&b,12)as usize;let end=20usize.checked_add(n).ok_or("INVALID_GLB")?;
    let v:Value=serde_json::from_slice(b.get(20..end).ok_or("INVALID_GLB")?).map_err(|_|"INVALID_GLB")?;

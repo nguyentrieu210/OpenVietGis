@@ -318,6 +318,18 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
  const color=c.Color.fromCssColorString("#326dba"),highlight=c.Color.fromCssColorString("#f59e0b");
  const select=(id:string)=>{for(const [key,entities] of footprintEntities)for(const entity of entities)if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(key===id?highlight:color);for(const [key,v] of vectorEntities)for(const entity of v.items){const tint=key===id?highlight:v.color;if(entity.point)entity.point.color=new c.ConstantProperty(tint);if(entity.polyline)entity.polyline.material=new c.ColorMaterialProperty(tint);if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(tint.withAlpha(.4))}render()};
  const applyModelHighlight=()=>{for(const [id,{primitive,groups}] of modelLayers){if(!primitive.ready)continue;for(const group of groups){const a=primitive.getGeometryInstanceAttributes(group.id);if(a)a.color=c.ColorGeometryInstanceAttribute.toValue(id===selectedModel?highlight:group.color,a.color)}}};
+ const replaceModels=(incoming:readonly NamedModel[])=>{
+  if(!widget||disposed)return;
+  checkSceneBudget(incoming.map(v=>v.placement.model));
+  if(new Set(incoming.map(v=>v.id)).size!==incoming.length||incoming.some(v=>!v.id||["terrain","footprints","point-cloud","local-mesh"].includes(v.id)))throw Error("Invalid model identities");
+  const staged=new Map<string,{primitive:Cesium.Primitive;groups:MeshGroup[]}>();
+  try{
+   for(const m of incoming){const groups=modelGroups(c,m.id,m.placement);staged.set(m.id,{primitive:meshPrimitive(c,groups),groups})}
+   for(const v of staged.values())widget.scene.primitives.add(v.primitive);
+  }catch(e){for(const v of staged.values()){if(!widget.scene.primitives.remove(v.primitive)&&!v.primitive.isDestroyed())v.primitive.destroy()}throw e}
+  for(const v of modelLayers.values())widget.scene.primitives.remove(v.primitive);
+  modelLayers.clear();for(const [id,v] of staged)modelLayers.set(id,v);selectedModel="";render();
+ };
  const selectModel=(id:string)=>{selectedModel=id;applyModelHighlight();render()};
  const setLayerVisible=(id:string,visible:boolean)=>{if(id==="footprints"){footprintsVisible=visible;for(const items of footprintEntities.values())for(const item of items)item.show=visible}else if(id==="terrain"&&terrain)terrain.show=visible;else if(id==="point-cloud"){cloudVisible=visible;if(pointCloud)pointCloud.show=visible}else if(id==="local-mesh"){meshVisible=visible;if(localMesh)localMesh.show=visible}else{const m=modelLayers.get(id);if(m)m.primitive.show=visible}render()};
  try{
@@ -373,7 +385,7 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   // Render once before the mode transaction can commit.
   widget.resize();widget.render();
   if(signal.aborted)throw abortError();
-  return {select,selectModel,setLayerVisible,replaceVectors,replacePointCloud,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
+  return {select,selectModel,setLayerVisible,replaceVectors,replacePointCloud,replaceModels,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
  }catch(e){dispose();throw e}
 }
 

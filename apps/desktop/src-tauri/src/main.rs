@@ -13,6 +13,7 @@ mod cad_preview;
 mod mvt;
 mod gpkg_import;
 mod resource_files;
+mod local_tiles;
 mod compressed_points;
 mod snapshot_restore;
 mod project_backup;
