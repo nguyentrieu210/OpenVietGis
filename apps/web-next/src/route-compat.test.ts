@@ -1,9 +1,9 @@
 import {describe,it,expect} from "vitest";
-import {readWorkspaceRoute,workspaceEntryPath,selectWorkspaceId} from "./route-compat";
+import {readWorkspaceRoute,workspaceEntryPath,selectWorkspaceId,isWorkspaceMapRoute} from "./route-compat";
 describe("workspace compatibility",()=>{
  it.each(["/app","", "/devui/app"])("maps project workbench from %s",base=>expect(readWorkspaceRoute(base+"/organizations/org2/projects/project2/queries")).toMatchObject({org:"org2",project:"project2",tool:"queries"}));
  it("ignores unknown and prototype names",()=>{expect(readWorkspaceRoute("/app/organizations/o/projects/p/toString").tool).toBeNull();expect(readWorkspaceRoute("/app/organizations/o/projects/p/map").tool).toBeNull()});
- it("distinguishes the canonical map from the catalog workbench",()=>{expect(readWorkspaceRoute("/app/organizations/o/projects/p/spatial")).toMatchObject({org:"o",project:"p",tool:null,map:true});expect(readWorkspaceRoute("/app/organizations/o/projects/p/map")).toMatchObject({tool:null,map:true});expect(readWorkspaceRoute("/app/organizations/o/projects/p/catalog")).toMatchObject({tool:"spatial",map:false})});
+ it("distinguishes the canonical map from the catalog without changing the route object contract",()=>{const base="/app/organizations/o/projects/p/";expect(readWorkspaceRoute(base+"spatial")).toEqual({org:"o",project:"p",tool:null,account:false});expect(isWorkspaceMapRoute(base+"spatial")).toBe(true);expect(isWorkspaceMapRoute(base+"map")).toBe(true);expect(isWorkspaceMapRoute("/devui"+base+"map")).toBe(true);expect(readWorkspaceRoute(base+"catalog")).toEqual({org:"o",project:"p",tool:"spatial",account:false});expect(isWorkspaceMapRoute(base+"catalog")).toBe(false);expect(isWorkspaceMapRoute("/app/organizations/%E0/projects/p/map")).toBe(false)});
  it("rejects malformed encoding",()=>expect(readWorkspaceRoute("/app/organizations/%E0/projects/p/queries").org).toBe(""));
 });
 

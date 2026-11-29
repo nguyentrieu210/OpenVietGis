@@ -96,7 +96,7 @@ import "./ui-density.css";
 import {appPath} from "./Landing";
 import {InviteTeam} from "./InviteFlow";
 import {readHouseQrFocus,clearHouseQrFocus} from "./HouseQrLink";
-import {initialWorkspaceRoute,readWorkspaceRoute,selectWorkspaceId} from "./route-compat";
+import {initialWorkspaceRoute,initialWorkspaceMap,readWorkspaceRoute,selectWorkspaceId} from "./route-compat";
 import {resolveResumeMode} from "./workspace-resume";
 import {projectAccessFlight,invalidateProjectAccess} from "./project-access-flight";
 import {publishProjectAccessInvalidation,subscribeProjectAccessInvalidation} from "./project-access-sync";
@@ -190,7 +190,7 @@ function LiveStudio({org,project,expire,extension,openManager,openIntegrations,m
  const [headerSlot,setHeaderSlot]=useState<HTMLElement|null>(null);
  useEffect(()=>{setHeaderSlot(document.getElementById("ovg-workspace-topbar"))},[]);
  const [initialMode]=useState(()=>resolveResumeMode({accountId,organizationId:org,projectId:pid},
-   !!((initialWorkspaceRoute.tool||initialWorkspaceRoute.map)&&initialWorkspaceRoute.org===org&&initialWorkspaceRoute.project===pid)||!!readHouseQrFocus(),key=>localStorage.getItem(key)));
+   !!((initialWorkspaceRoute.tool||initialWorkspaceMap)&&initialWorkspaceRoute.org===org&&initialWorkspaceRoute.project===pid)||!!readHouseQrFocus(),key=>localStorage.getItem(key)));
  const [workspaceMode,setWorkspaceMode]=useState(initialMode);
  // Cold CAD starts with authorization only. Once GIS is explicitly entered,
  // retain the existing map lifecycle for linked navigation and draft safety.

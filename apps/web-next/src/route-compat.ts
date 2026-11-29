@@ -1,12 +1,21 @@
 import type {WorkbenchId} from "./workbench-contract";
+const workspaceRoutePattern=/^\/(?:app\/)?organizations\/([^/]+)(?:\/projects\/([^/]+)(?:\/([^/]+))?)?(?:\/|$)/;
 const tools:Record<string,WorkbenchId>={catalog:"spatial",transfers:"transfers",editing:"editing",queries:"queries",processing:"processing",cartography:"cartography","platform-hub":"ops",cad:"cad",external:"external",collab:"collab"};
 export function readWorkspaceRoute(path:string){
  const clean=path.replace(/^\/devui(?=\/)/,"");
- const match=/^\/(?:app\/)?organizations\/([^/]+)(?:\/projects\/([^/]+)(?:\/([^/]+))?)?(?:\/|$)/.exec(clean);
- if(!match)return {org:"",project:"",tool:null as WorkbenchId|null,map:false,account:clean==="/identity"||clean==="/app/account"};
- try{return {org:decodeURIComponent(match[1]!),project:match[2]?decodeURIComponent(match[2]):"",tool:Object.hasOwn(tools,match[3]??"")?tools[match[3]!]!:null,map:match[3]==="spatial"||match[3]==="map",account:false}}catch{return {org:"",project:"",tool:null,map:false,account:false}}
+ const match=workspaceRoutePattern.exec(clean);
+ if(!match)return {org:"",project:"",tool:null as WorkbenchId|null,account:clean==="/identity"||clean==="/app/account"};
+ try{return {org:decodeURIComponent(match[1]!),project:match[2]?decodeURIComponent(match[2]):"",tool:Object.hasOwn(tools,match[3]??"")?tools[match[3]!]!:null,account:false}}catch{return {org:"",project:"",tool:null,account:false}}
 }
-export const initialWorkspaceRoute=readWorkspaceRoute(typeof location==="undefined"?"/":location.pathname);
+// Keep the frozen E17 route object contract intact. Map entry is a separate predicate.
+export function isWorkspaceMapRoute(path:string):boolean {
+ const match=workspaceRoutePattern.exec(path.replace(/^\/devui(?=\/)/,""));
+ const route=readWorkspaceRoute(path);
+ return !!route.org&&!!route.project&&(match?.[3]==="spatial"||match?.[3]==="map");
+}
+const initialPath=typeof location==="undefined"?"/":location.pathname;
+export const initialWorkspaceRoute=readWorkspaceRoute(initialPath);
+export const initialWorkspaceMap=isWorkspaceMapRoute(initialPath);
 
 // Resolve the current path, not a snapshot taken before login or navigation.
 export function workspaceEntryPath(path:string):string {
