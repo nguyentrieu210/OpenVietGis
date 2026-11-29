@@ -28,6 +28,8 @@ pub mod depth;
 pub mod surface;
 pub mod cloud_dsm;
 pub mod tiled_surface;
+pub mod tiled_dtm;
+pub mod hydrology;
 pub mod ground_filter;
 pub mod pmf;
 pub mod terrain_analysis;
