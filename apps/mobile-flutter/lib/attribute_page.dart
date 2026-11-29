@@ -40,6 +40,21 @@ class _AttributePageState extends State<AttributePage>{
          for(var i=0;i<fields.length;i++)Card(key:ValueKey(fields[i]),child:Padding(padding:const EdgeInsets.all(8),child:Column(children:[
            TextFormField(initialValue:fields[i]['name'] as String,onChanged:(v)=>fields[i]['name']=v.trim(),decoration:InputDecoration(labelText:vi?'Tên trường':'Field name')),
            DropdownButton<String>(value:fields[i]['kind'] as String,isExpanded:true,items:const [DropdownMenuItem(value:'text',child:Text('Text')),DropdownMenuItem(value:'integer',child:Text('Integer')),DropdownMenuItem(value:'number',child:Text('Number')),DropdownMenuItem(value:'boolean',child:Text('Boolean'))],onChanged:(v){if(v!=null)refresh((){fields[i]['kind']=v;fields[i]['max_length']=null;fields[i]['min']=null;fields[i]['max']=null;});}),
+           if(fields[i]['kind']=='text')TextFormField(
+             key:ValueKey('length-$i'),
+             initialValue:fields[i]['max_length']?.toString()??'',
+             decoration:InputDecoration(labelText:vi?'Số ký tự tối đa (tùy chọn)':'Maximum characters (optional)'),
+             keyboardType:TextInputType.number,
+             onChanged:(v)=>fields[i]['max_length']=v.trim().isEmpty?null:int.tryParse(v.trim())??-1,
+           ),
+           if(fields[i]['kind']=='number'||fields[i]['kind']=='integer')
+             for(final bound in ['min','max'])TextFormField(
+               key:ValueKey('$bound-$i'),
+               initialValue:fields[i][bound]?.toString()??'',
+               decoration:InputDecoration(labelText:bound=='min'?(vi?'Giá trị nhỏ nhất':'Minimum'):(vi?'Giá trị lớn nhất':'Maximum')),
+               keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),
+               onChanged:(v)=>fields[i][bound]=v.trim().isEmpty?null:double.tryParse(v.trim())??double.nan,
+             ),
            SwitchListTile(title:Text(vi?'Bắt buộc':'Required'),value:fields[i]['required']==true,onChanged:(v)=>refresh(()=>fields[i]['required']=v)),
            TextButton(onPressed:()=>refresh(()=>fields.removeAt(i)),child:Text(vi?'Bỏ trường':'Remove field')),
          ]))),
@@ -47,7 +62,13 @@ class _AttributePageState extends State<AttributePage>{
        ]))),
        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),FilledButton(onPressed:(){
          final names=fields.map((f)=>f['name'] as String).toList();
-         if(names.isEmpty||names.any((n)=>n.isEmpty||n.length>128)||names.toSet().length!=names.length)return;
+         if(names.isEmpty||names.any((n)=>n.isEmpty||n.length>128)||names.toSet().length!=names.length||
+           fields.any((f){
+             final len=f['max_length'],min=f['min'],max=f['max'];
+             return (len is num&&(len<0||len>65536))||(min is num&&!min.isFinite)||(max is num&&!max.isFinite)||(min is num&&max is num&&min>max);
+           })){
+           ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(content:Text(vi?'Tên trường hoặc giới hạn không hợp lệ':'Invalid field names or constraints')));return;
+         }
          Navigator.pop(d,fields);
        },child:Text(vi?'Áp dụng':'Apply'))],
      )));
