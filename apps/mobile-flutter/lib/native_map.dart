@@ -14,7 +14,6 @@ import 'geometry_draft.dart';
 import 'src/rust/api/simple.dart';
 
 const _source='local';
-const _layers=['local-fill','local-line','local-point'];
 const _empty=<String,dynamic>{'type':'FeatureCollection','features':[]};
 const _style=<String,Object>{
   'version':8,
@@ -538,7 +537,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         case 'local-line':
           paint!['line-opacity']=_opacity;paint['line-width']=_lineWidth;paint['line-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
           layer['layout']={'visibility':_showLines||_showPolygons?'visible':'none'};
-          layer['filter']=['in',['geometry-type'],['literal',[if(_showLines)'LineString',if(_showPolygons)'Polygon']]];break;
+          layer['filter']=['in',['geometry-type'],['literal',[if(_showLines)'LineString',if(_showPolygons)'Polygon',if(!_showLines&&!_showPolygons)'__hidden__']]];break;
         case 'local-point':
           paint!['circle-opacity']=_opacity;paint['circle-radius']=_pointSize;paint['circle-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
           layer['layout']={'visibility':_showPoints?'visible':'none'};break;
