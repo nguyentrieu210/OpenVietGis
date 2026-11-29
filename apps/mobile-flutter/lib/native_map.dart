@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'workspaces.dart';
+import 'survey_form.dart';
 import 'src/rust/api/simple.dart';
 
 const _source='local';
@@ -155,7 +156,20 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.controller.vi?'Chưa đủ đỉnh để lưu':'Not enough vertices to save')));return;
       }
       setState(()=>_editingBusy=true);
-      try{await widget.controller.draw(kind,[for(final p in _vertices)...[p.longitude,p.latitude]],{});}
+      try{
+        final c=widget.controller,scope=c.selected;
+        final schema=jsonDecode(await c.local.attributeSchemaJson());
+        if(!mounted||scope!=c.selected)return;
+        Map<String,dynamic> attrs={};
+        if(schema is List&&schema.isNotEmpty){
+          final fields=schema.cast<Map<String,dynamic>>();
+          final value=await showSurveyForm(context,vi:c.vi,fields:fields);
+          if(!mounted)return;
+          if(value==null||scope!=c.selected){setState(()=>_editingBusy=false);return;}
+          attrs=value;
+        }
+        await c.draw(kind,[for(final p in _vertices)...[p.longitude,p.latitude]],attrs);
+      }
       catch(_){if(mounted){setState(()=>_editingBusy=false);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Invalid geometry or attribute constraints')));}return;}
     }
     if(!mounted)return;
