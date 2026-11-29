@@ -66,10 +66,11 @@ class MobileAppLinks(private val activity: Activity, messenger: BinaryMessenger,
             uri.encodedPath == path && uri.userInfo == null
 
     fun receive(intent: Intent?) {
-        if (!waiting || !verified() || intent?.action != Intent.ACTION_VIEW) return
+        if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
+        if (!valid(uri, "/mobile/callback")) return
         val raw = uri.toString()
-        if (valid(uri, "/mobile/callback") && uri.query == null &&
+        if (waiting && verified() && uri.query == null &&
             !uri.fragment.isNullOrEmpty() && raw.length <= 8192 && pending == null) {
             pending = raw
         }
