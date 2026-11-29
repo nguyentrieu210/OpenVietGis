@@ -1,6 +1,8 @@
-//! Independent managed-host candidate. No executable, IPC, network adapter or
+//! Independent managed-host candidate. No executable, IPC or
 //! production trust roots yet. Only trusted native host code may construct it.
 pub mod auth;
+pub mod clock;
+pub mod transport;
 use ovg_managed_mobile::{
     lease::{Clock, Lease},
     store::Store,
@@ -113,7 +115,7 @@ pub struct Response {
 /// Contract: HTTPS, no redirects, no credential exposure, 30s absolute deadline,
 /// bounded streamed response before allocation, no retries. Host provides only
 /// dedicated human credentials with current scope, never cookies/service tokens.
-/// Not a public renderer interface. No production implementation in this crate.
+/// Not a public renderer interface. Native HTTPS candidate in transport.rs.
 pub trait HumanTransport {
     fn scope(&self) -> &Scope;
     fn request(&mut self, route: &Route, body: Option<&[u8]>) -> R<Response>;
@@ -203,7 +205,9 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         }
     }
     fn request(&mut self, route: Route, body: Option<&[u8]>) -> R<Response> {
-        self.checked_clock()?;
+        let c = self.checked_clock()?;
+        let guard = self.store.cursor(&c);
+        self.store_result(guard)?;
         if body.is_some_and(|b| b.len() > LIMIT) {
             return Err(Error::Invalid);
         }
@@ -216,7 +220,9 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
             }
             Err(e) => return Err(e),
         };
-        self.checked_clock()?;
+        let c = self.checked_clock()?;
+        let guard = self.store.cursor(&c);
+        self.store_result(guard)?;
         if r.final_url != expected || matches!(r.status, 300..=399 | 401 | 403 | 410) {
             self.lock();
             return Err(Error::Locked);
