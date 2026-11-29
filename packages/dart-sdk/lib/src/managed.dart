@@ -70,6 +70,14 @@ final class ManagedClient {
   List<String> get _processing=>[..._project,'processing'];
   Future<Json> _post(List<String> p,Json body)=>_request('POST',_registry(p),utf8.encode(jsonEncode(body)));
   void _id(String id){if(!Scope.isUuid(id))throw ArgumentError('Invalid UUID');}
+  List<String> get _mobileProject=>['mobile',..._project];
+  /// Dedicated candidate endpoints. Never use browser or service credentials.
+  Future<Json> mobileProjectLayers({String? afterId,int limit=50}){
+    if(afterId!=null)_id(afterId);
+    if(limit<1||limit>100)throw ArgumentError('Invalid page size');
+    return _request('GET',_registry([..._mobileProject,'layers'],{'limit':'$limit',if(afterId!=null)'after_id':afterId}));
+  }
+  Future<Json> mobileProjectPlugins()=>_request('GET',_registry([..._mobileProject,'plugins']));
   Future<Json> marketplaceCatalog()=>_request('GET',_registry(['marketplace','catalog']));
   Future<Json> installedManifests()=>_request('GET',_registry([..._org,'extensions','manifests']));
   Future<Json> projectActivations()=>_request('GET',_registry([..._extensions,'activations']));
