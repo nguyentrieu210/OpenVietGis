@@ -68,12 +68,15 @@ class MapPage extends ConsumerStatefulWidget {
 }
 class _MapPageState extends ConsumerState<MapPage> {
   bool _draft=false;
-  final _mapKey=GlobalKey<NativeLocalMapState>();
+  var _mapKey=GlobalKey<NativeLocalMapState>();
+  String? _mapScope;
 
   @override
   Widget build(BuildContext context) {
     final c=ref.watch(controllerProvider);
     final vi=c.vi;
+    // New workspace gets a fresh platform view; never retain a prior scope's map frame.
+    if(_mapScope!=c.selected){_mapScope=c.selected;_mapKey=GlobalKey<NativeLocalMapState>();_draft=false;}
     final ready=c.ready&&!c.busy&&!_draft;
     Widget action(IconData icon,String label,VoidCallback? run)=>IconButton(
       tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
