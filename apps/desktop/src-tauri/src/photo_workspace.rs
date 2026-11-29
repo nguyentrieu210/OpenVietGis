@@ -630,3 +630,32 @@ pub async fn desktop_photo_cloud_preview(window:WebviewWindow,host:State<'_,Host
  h.generation(handle)?;Ok(CloudPreview{frame:"local reconstruction".into(),points,total})
  }).await
 }
+/// One bounded, offline DSM terrain model, using the same GLB encoder as
+/// exported 3D Tiles. The caller cannot provide paths, URLs or arbitrary GLB.
+#[tauri::command]
+pub async fn desktop_photo_terrain_scene(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,product_id:Uuid)->Reply<tauri::ipc::Response>{
+ let bytes=crate::run(window,host.inner().clone(),move|h|{
+ use ovg_processing::photogrammetry::{ortho,mesh,tileset};
+ use sha2::{Sha256,Digest};
+ let project=h.photo_project_dir(handle)?;let(root,p)=product(&project,product_id)?;
+ let n=u64::from(p.grid.width)*u64::from(p.grid.height);
+ if p.vertical_datum!="WGS84 ellipsoidal"||n>50000||p.grid.width<2||p.grid.height<2{return Err("PHOTO_TERRAIN_SCENE_LIMIT");}
+ let path=root.join("dem.raw");
+ let meta=fs::symlink_metadata(&path).map_err(|_|"INVALID_SURFACE")?;
+ if !meta.file_type().is_file()||meta.len()!=n*4{return Err("INVALID_SURFACE");}
+ let mut b=Vec::with_capacity(n as usize*4);File::open(path).map_err(|_|"INVALID_SURFACE")?.take(n*4+1).read_to_end(&mut b).map_err(|_|"INVALID_SURFACE")?;
+ if b.len()as u64!=n*4||format!("{:x}",Sha256::digest(&b))!=p.dsm_sha256{return Err("INVALID_SURFACE");}
+ let z:Vec<f32>=b.chunks_exact(4).map(|q|f32::from_le_bytes(q.try_into().unwrap())).collect();drop(b);
+ let g=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
+ let m=mesh::terrain(g,&z,0.,50000,100000,10.).map_err(|_|"INVALID_MESH")?;
+ let (leaf,glb)=tileset::terrain_leaf(&m,p.epsg,4<<20).map_err(|_|"PHOTO_TERRAIN_SCENE_LIMIT")?;
+ // ENU axes define geodetic longitude/latitude; origin is at ellipsoid height zero.
+ let lon=leaf.axes[2][1].atan2(leaf.axes[2][0]).to_degrees();
+ let lat=leaf.axes[2][2].asin().to_degrees();
+ if !lon.is_finite()||!lat.is_finite()||lat.abs()>85.||leaf.bounds.min.iter().chain(leaf.bounds.max.iter()).any(|v|v.abs()>10000.){return Err("PHOTO_TERRAIN_SCENE_LIMIT");}
+ let header=serde_json::to_vec(&serde_json::json!({"anchor":[lon,lat,0.],"triangles":m.triangles.len(),"sha256":leaf.sha256})).map_err(|_|"INVALID_MESH")?;
+ let mut out=Vec::with_capacity(4+header.len()+glb.len());out.extend((header.len()as u32).to_le_bytes());out.extend(header);out.extend(glb);
+ h.generation(handle)?;Ok(out)
+ }).await?;
+ Ok(tauri::ipc::Response::new(bytes))
+}

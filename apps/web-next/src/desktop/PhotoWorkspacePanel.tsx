@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import PhotoGcpEditor from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
+import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoDenseGrid,type PhotoProduct} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
@@ -13,7 +14,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const [rendering,setRendering]=useState(false);
  const [ordered,setOrdered]=useState(false),[sparse,setSparse]=useState<PhotoSparseReceipt|null>(null),[sparseProgress,setSparseProgress]=useState<PhotoSparseProgress|null>(null),[reconstructing,setReconstructing]=useState(false);
  const [saved,setSaved]=useState<PhotoSparseReceipt[]>([]),[alignment,setAlignment]=useState<PhotoAlignmentReceipt|null>(null),[aligning,setAligning]=useState(false);
- const [products,setProducts]=useState<PhotoProduct[]>([]),[cloudId,setCloudId]=useState(""),[exportStatus,setExportStatus]=useState("");
+ const [products,setProducts]=useState<PhotoProduct[]>([]),[cloudId,setCloudId]=useState(""),[terrainId,setTerrainId]=useState(""),[exportStatus,setExportStatus]=useState("");
  const exportProduct=async(p:PhotoProduct,dtm:boolean,tiles=false)=>{
   if(locked.current)return;locked.current=true;setBusy(true);setError("");setExportStatus("");
   const id=crypto.randomUUID();request.current=id;
@@ -51,7 +52,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   catch(e){if(alive.current)setError(String(e));}
   finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setReconstructing(false);setSparseProgress(null);}}
  };
- useEffect(()=>{alive.current=true;setProducts([]);setCloudId("");void desktop.photoProducts(handle).then(v=>{if(alive.current)setProducts(v)}).catch(e=>{if(alive.current)setError(String(e))});setAlignments([]);void desktop.photoAlignments(handle).then(v=>{if(alive.current)setAlignments(v)}).catch(e=>{if(alive.current)setError(String(e))});setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
+ useEffect(()=>{alive.current=true;setProducts([]);setCloudId("");setTerrainId("");void desktop.photoProducts(handle).then(v=>{if(alive.current)setProducts(v)}).catch(e=>{if(alive.current)setError(String(e))});setAlignments([]);void desktop.photoAlignments(handle).then(v=>{if(alive.current)setAlignments(v)}).catch(e=>{if(alive.current)setError(String(e))});setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{
   if(locked.current||dataset)return;
   locked.current=true;setBusy(true);setError("");setProgress(null);
@@ -128,8 +129,9 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
    <p>Bản xem trước kỹ thuật cục bộ, raster XYZ lấy mẫu theo mức zoom. Chưa nghiệm thu độ chính xác tọa độ, chưa dùng đo đạc. GPU chưa bật.</p>
   </section>
   <section><h3>Sản phẩm đã tái dựng</h3>
-  {products.map(p=><div key={p.job_id}><p>{p.job_id.slice(0,8)} · EPSG:{p.epsg} · {p.points.toLocaleString("vi-VN")} điểm</p><button disabled={busy} onClick={()=>void exportProduct(p,false)}>Xuất DSM GeoTIFF</button><button disabled={busy} onClick={()=>void exportProduct(p,true)}>Xuất DSM + DTM</button><button disabled={busy||p.vertical_datum!=="WGS84 ellipsoidal"||p.grid.width*p.grid.height>1_000_000} onClick={()=>void exportProduct(p,false,true)}>Xuất DSM + 3D Tiles địa hình</button><button disabled={busy} onClick={()=>setCloudId(cloudId===p.job_id?"":p.job_id)}>Xem cloud 3D</button></div>)}
+  {products.map(p=><div key={p.job_id}><p>{p.job_id.slice(0,8)} · EPSG:{p.epsg} · {p.points.toLocaleString("vi-VN")} điểm</p><button disabled={busy} onClick={()=>void exportProduct(p,false)}>Xuất DSM GeoTIFF</button><button disabled={busy} onClick={()=>void exportProduct(p,true)}>Xuất DSM + DTM</button><button disabled={busy||p.vertical_datum!=="WGS84 ellipsoidal"||p.grid.width*p.grid.height>1_000_000} onClick={()=>void exportProduct(p,false,true)}>Xuất DSM + 3D Tiles địa hình</button><button disabled={busy} onClick={()=>setCloudId(cloudId===p.job_id?"":p.job_id)}>Xem cloud 3D</button><button disabled={busy||p.vertical_datum!=="WGS84 ellipsoidal"||p.grid.width*p.grid.height>50000} onClick={()=>setTerrainId(terrainId===p.job_id?"":p.job_id)}>Xem DSM trên Cesium</button></div>)}
   {cloudId&&!busy&&<PhotoCloudPanel key={cloudId} handle={handle} productId={cloudId}/>}
+  {terrainId&&!busy&&<PhotoTerrainPanel key={terrainId} handle={handle} productId={terrainId}/>}
   {exportStatus&&<p role="status">{exportStatus}</p>}</section>
   {error&&<p role="alert">{error}</p>}
  </details>;
