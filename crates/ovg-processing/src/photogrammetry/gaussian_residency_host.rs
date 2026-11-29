@@ -1,10 +1,10 @@
 //! Experimental Linux resident CUDA supervisor. Dedicated prequalified
 //! rootless Podman account and immutable, private shard package required.
 //! Host owns GPU lease, VRAM/disk quota and orphan reconciliation.
-use super::{gaussian_shards as shards,gaussian_residency as protocol,ortho::Camera};
+use super::{gaussian_shards as shards,gaussian_full_lod as lod,gaussian_residency as protocol,ortho::Camera};
 use std::{fs,path::Path,process::{Child,Command,Stdio},
  sync::mpsc::{self,Receiver,SyncSender,RecvTimeoutError},time::{Duration,Instant}};
-#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Timeout,Failed,Io(std::io::Error),Protocol(protocol::Error),Shard(shards::Error)}
+#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Timeout,Failed,Io(std::io::Error),Protocol(protocol::Error),Shard(shards::Error),Lod(lod::Error)}
 impl From<std::io::Error> for Error{fn from(e:std::io::Error)->Self{Self::Io(e)}}
 pub struct Policy{pub image_id:String,pub gpu_uuid:String,pub host_bytes:u64,pub threads:u16,
  pub lifetime:Duration,pub frame_timeout:Duration,pub residency:protocol::Policy}
@@ -18,11 +18,25 @@ fn valid(p:&Policy)->bool{
  !p.frame_timeout.is_zero()&&p.frame_timeout<=p.lifetime&&p.residency.valid()
 }
 impl Host{
- pub fn open(package:&Path,expected:&str,p:&Policy,mut stop:impl FnMut()->bool)->Result<Self,Error>{
+ pub fn open(package:&Path,expected:&str,p:&Policy,stop:impl FnMut()->bool)->Result<Self,Error>{
+ Self::open_inner(package,expected,p,None,stop)
+ }
+ pub fn open_lod(package:&Path,expected_hierarchy:&str,p:&Policy,target_px:f64,stop:impl FnMut()->bool)->Result<Self,Error>{
+ if !target_px.is_finite()||target_px<=0.{return Err(Error::Invalid);}
+ Self::open_inner(package,expected_hierarchy,p,Some(target_px),stop)
+ }
+ fn open_inner(package:&Path,expected:&str,p:&Policy,target:Option<f64>,mut stop:impl FnMut()->bool)->Result<Self,Error>{
  if !valid(p)||!package.is_absolute()||!super::digest(expected)||!Path::new("/usr/bin/podman").is_file(){return Err(Error::Invalid);}
  let package=package.canonicalize()?;let path=package.to_str().ok_or(Error::Invalid)?;
  if !fs::symlink_metadata(package.join("objects"))?.file_type().is_dir(){return Err(Error::Invalid);}
- let manifest=shards::open(&package,expected).map_err(Error::Shard)?;
+ let (manifest,manifest_sha,hierarchy)=if let Some(target)=target{
+ let q=lod::open(&package,expected).map_err(Error::Lod)?;
+ let sha=q.hierarchy.package_sha256.clone();(q.manifest,sha,Some((q.hierarchy,target)))
+ }else{
+ // A hierarchy package's flat manifest contains duplicate representations.
+ if fs::symlink_metadata(package.join("hierarchy.json")).is_ok(){return Err(Error::Invalid);}
+ (shards::open(&package,expected).map_err(Error::Shard)?,expected.to_owned(),None)
+ };
  if path.contains([',',':','\n','\r']){return Err(Error::Invalid);}
  if stop(){return Err(Error::Cancelled);}
  let name=format!("ovg-gs-session-{}",uuid::Uuid::new_v4());
@@ -34,7 +48,7 @@ impl Host{
  .arg(format!("--device=nvidia.com/gpu={}",p.gpu_uuid))
  .arg("--mount").arg(format!("type=bind,src={path},destination=/package,ro"))
  .arg("--entrypoint=/opt/ovg/shard-session-gaussian").arg(&p.image_id)
- .args(["--package","/package","--manifest-sha"]).arg(expected)
+ .args(["--package","/package","--manifest-sha"]).arg(&manifest_sha)
  .arg("--max-frames").arg(p.residency.session.max_frames.to_string())
  .arg("--max-pixels").arg(p.residency.session.max_pixels.to_string()).arg("--tile-side").arg(p.residency.session.tile_side.to_string())
  .arg("--max-tiles").arg(p.residency.session.max_tiles.to_string())
@@ -47,7 +61,10 @@ impl Host{
  // Exactly one outstanding request. The I/O thread owns pipes and may block;
  // the caller retains the child handle and can terminate the container.
  let spawned=std::thread::Builder::new().name("ovg-gaussian-session-io".into()).spawn(move||{
- let mut s=match protocol::Session::open(reader,writer,manifest,policy){Ok(s)=>s,Err(e)=>{let _=out.send(Reply::Error(e));return;}};
+ let session=match hierarchy{
+ Some((h,target))=>protocol::Session::open_lod(reader,writer,manifest,h,target,policy),
+ None=>protocol::Session::open(reader,writer,manifest,policy)};
+ let mut s=match session{Ok(s)=>s,Err(e)=>{let _=out.send(Reply::Error(e));return;}};
  if out.send(Reply::Ready).is_err(){return;}
  while let Ok(q)=rx.recv(){
  match s.render(q.camera,q.width,q.height,||false){

@@ -88,6 +88,20 @@ class Residency:
                 "quats":tensor(q),"sh0":tensor(sh[:,:3])[:,None,:],
                 "shN":tensor(sh[:,3:].reshape(n,3,-1).transpose(0,2,1))}
 
+    def prefetch(self,ids):
+        # Never evict useful resident shards for speculation. Frame already
+        # sent; this is idle prefetch, not overlapped asynchronous rasterization.
+        spare=min(self.budget-self.bytes,self.budget//10,16*1024**2)
+        for i in ids:
+            if i in self.cache:
+                continue
+            size=self.m["shards"][i]["count"]*self.row_bytes
+            if size>spare:
+                continue
+            self.cache[i]=self.load(i)
+            self.bytes+=size
+            spare-=size
+
     def prepare(self,ids):
         wanted=set(ids)
         need=sum(self.m["shards"][i]["count"]*self.row_bytes for i in ids)
@@ -130,10 +144,13 @@ def main(a):
             return
         require(len(line)<=65536 and line.endswith(b"\n"),"request cap")
         v=json.loads(line)
-        require(set(v)=={"version","id","camera","shards"} and v["version"]==2 and type(v["id"])is int and v["id"]==seq,"request")
+        require(set(v) in ({"version","id","camera","shards"},{"version","id","camera","shards","prefetch"}) and v["version"]==2 and type(v["id"])is int and v["id"]==seq,"request")
         ids=v["shards"]
         require(isinstance(ids,list) and len(ids)<=a.max_shards and all(type(i)is int and 0<=i<len(m["shards"]) for i in ids),"shard ids")
         require(ids==sorted(set(ids)),"duplicate or unsorted ids")
+        prefetch=v.get("prefetch",[])
+        require(isinstance(prefetch,list) and len(prefetch)<=16 and all(type(i)is int and 0<=i<len(m["shards"]) for i in prefetch),"prefetch ids")
+        require(len(set(prefetch))==len(prefetch) and not set(ids).intersection(prefetch),"prefetch overlap")
         points=sum(m["shards"][i]["count"] for i in ids)
         require(points<=a.max_points,"point budget")
         view,K,w,h=camera_object(v["camera"],origin,scale)
@@ -142,6 +159,7 @@ def main(a):
         payload=bytes(w*h*4) if params is None else tiled(params,view,K,w,h,m["degree"],a.tile_side)
         del params
         frame(out,b"OVSF",seq,w,h,payload)
+        cache.prefetch(prefetch)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
