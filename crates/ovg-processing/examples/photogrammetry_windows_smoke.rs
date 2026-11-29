@@ -53,8 +53,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             max_total_bytes: 2 * 1024 * 1024 * 1024,
             header: images::Limits {
                 max_header_bytes: 1024 * 1024,
-                max_side: 4096,
-                max_pixels: 32_000_000,
+                max_side: 8192,
+                max_pixels: 50_000_000,
             },
         },
     )
