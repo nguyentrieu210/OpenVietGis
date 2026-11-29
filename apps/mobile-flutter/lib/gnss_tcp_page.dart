@@ -45,7 +45,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
     return b[0]==10||(b[0]==172&&b[1]>=16&&b[1]<=31)||(b[0]==192&&b[1]==168)?address:null;
   }
   Future<void> _connect()async{
-    if(_connecting||_socket!=null||!_foreground||_saving)return;
+    if(_connecting||_socket!=null||!_foreground||_saving||_trackBusy)return;
     final address=_privateAddress(_host.text),port=int.tryParse(_port.text.trim());
     if(address==null||port==null||port<1||port>65535){
       setState(()=>_error='Nhập IPv4 mạng riêng và cổng hợp lệ.');return;
@@ -104,7 +104,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
       if(!mounted||epoch!=_epoch||!_foreground)return;
       await w.trackState(trackId:id,action:'resume');
       if(!mounted||epoch!=_epoch||!_foreground){await w.trackState(trackId:id,action:'pause');return;}
-      setState((){_track=id;_trackWorkspace=w;_recording=true;});
+      setState((){if(_track==null){_saved=0;_filtered=0;_lastUtc=0;}_track=id;_trackWorkspace=w;_recording=true;});
     }catch(_){if(mounted)setState(()=>_error='Không bắt đầu được track GNSS.');}
     finally{if(mounted)setState(()=>_trackBusy=false);}
   }
@@ -146,7 +146,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   }
   bool _fresh(Map<String,dynamic> fix)=>DateTime.now().millisecondsSinceEpoch-(fix['utc_ms'] as num).toInt()<30000&&((fix['utc_ms'] as num).toInt()-DateTime.now().millisecondsSinceEpoch)<30000;
   Future<void> _save()async{
-    final fix=_fix,c=widget.controller;
+    final fix=_fix,c=widget.controller,epoch=_epoch;
     if(fix==null||_saving||!_foreground||!_fresh(fix)||c.selected!=_scope||(_fixedOnly&&fix['quality']!='rtk_fixed'))return;
     setState(()=>_saving=true);
     try{
@@ -171,7 +171,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
           if(result==null)return;attrs=result;
         }
       }
-      if(!mounted||!_foreground||c.selected!=_scope||_socket==null||!_fresh(fix))throw StateError('STALE_FIX');
+      if(!mounted||!_foreground||c.selected!=_scope||_socket==null||epoch!=_epoch||!_fresh(fix))throw StateError('STALE_FIX');
       await c.draw('point',[(fix['lon'] as num).toDouble(),(fix['lat'] as num).toDouble()],attrs);
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã lưu điểm GNSS')));
     }catch(_){if(mounted)setState(()=>_error='Không lưu được điểm GNSS hoặc dữ liệu đã quá hạn.');}
@@ -183,11 +183,12 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
       const Text('Kết nối đọc NMEA trực tiếp qua Wi-Fi/LAN riêng với thiết bị hoặc cầu nối TCP. Không gửi tọa độ, lệnh hoặc thông tin đăng nhập. Không phải NTRIP, Bluetooth hay USB.'),
       TextField(controller:_host,enabled:!connected&&!_connecting,decoration:const InputDecoration(labelText:'IPv4 thiết bị')),
       TextField(controller:_port,enabled:!connected&&!_connecting,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Cổng TCP')),
-      FilledButton(onPressed:_saving?null:connected||_connecting?_disconnect:()=>unawaited(_connect()),child:Text(connected||_connecting?'Ngắt kết nối':'Kết nối')),
+      FilledButton(onPressed:_saving||_trackBusy?null:connected||_connecting?_disconnect:()=>unawaited(_connect()),child:Text(connected||_connecting?'Ngắt kết nối':'Kết nối')),
       Text(_connecting?'Đang kết nối':connected?'Đã mở TCP · chờ GGA hợp lệ':'Chưa kết nối'),
       Text('GGA hợp lệ: $_accepted · từ chối: $_rejected'),
       if(_error!=null)Text(_error!),
       SwitchListTile(title:const Text('Chỉ nhận RTK Fixed khi lưu'),subtitle:const Text('Lọc theo trạng thái máy thu, không bảo đảm độ chính xác centimet.'),value:_fixedOnly,onChanged:_recording||_trackBusy||_saving?null:(v)=>setState(()=>_fixedOnly=v)),
+      const Text('Track dùng chung kho khảo sát GPS. Track đã kết thúc có thể xuất GPX từ danh sách track khảo sát.'),
       Text('Track GNSS: ${_recording?'đang ghi':_track!=null?'tạm dừng':'chưa ghi'} · $_saved điểm · $_filtered bỏ qua'),
       Wrap(spacing:8,children:[
         FilledButton(onPressed:connected&&!_recording&&!_trackBusy&&!_saving?_startTrack:null,child:Text(_track==null?'Bắt đầu track':'Tiếp tục track')),
