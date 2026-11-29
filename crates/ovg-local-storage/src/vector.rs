@@ -6,7 +6,7 @@ use uuid::Uuid;
 const MAX_INPUT:usize=16*1024*1024;
 const MAX_ROWS:usize=4096;
 
-fn strict_coords(v:&Value,depth:usize)->Result<(),Error>{
+pub(super) fn strict_coords(v:&Value,depth:usize)->Result<(),Error>{
     if depth>6{return Err(Error::Invalid);}
     let a=v.as_array().ok_or(Error::Invalid)?;
     if a.is_empty(){return Err(Error::Invalid);}
