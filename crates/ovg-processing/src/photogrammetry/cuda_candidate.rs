@@ -71,11 +71,21 @@ pub fn run(root:&Path,c:&colmap::Config,model_index:u32,source_views:u16,cache_g
 /// Host stages the exact prepared binary model, images and their provenance.
 /// No second undistortion: GCP pixel observations remain in the same frame.
 pub fn run_prepared(root:&Path,c:&colmap::Config,source_views:u16,cache_gib:u16,p:&Policy,
- names:&[String],mut cancelled:impl FnMut()->bool)->Result<fused_ply::Summary,Error>{
+ names:&[String],cancelled:impl FnMut()->bool)->Result<fused_ply::Summary,Error>{
+ run_prepared_inner(root,c,source_views,cache_gib,p,names,None,cancelled)
+}
+/// Local worker executes an explicitly planned cluster in a private snapshot
+/// of the same globally registered model. Output is a candidate cluster cloud.
+pub fn run_prepared_cluster(root:&Path,c:&colmap::Config,source_views:u16,cache_gib:u16,p:&Policy,
+ names:&[String],cluster:&super::dense_partition::Cluster,cancelled:impl FnMut()->bool)->Result<fused_ply::Summary,Error>{
+ run_prepared_inner(root,c,source_views,cache_gib,p,names,Some(cluster),cancelled)
+}
+fn run_prepared_inner(root:&Path,c:&colmap::Config,source_views:u16,cache_gib:u16,p:&Policy,
+ names:&[String],cluster:Option<&super::dense_partition::Cluster>,mut cancelled:impl FnMut()->bool)->Result<fused_ply::Summary,Error>{
  if !valid(p)||!root.is_absolute()||c.device!=Device::Cuda||c.gpu_index!=Some(0)||
  c.threads>p.threads||u64::from(cache_gib)*(1<<30)>p.host_bytes/2||
  names.len()!=c.image_count as usize{return Err(Error::Invalid);}
- #[cfg(not(target_os="linux"))]{let _=(source_views,&mut cancelled);Err(Error::Unsupported)}
+ #[cfg(not(target_os="linux"))]{let _=(source_views,cluster,&mut cancelled);Err(Error::Unsupported)}
  #[cfg(target_os="linux")]{
  use std::{fs,io::Write,collections::BTreeSet,time::Instant};
  if !Path::new("/usr/bin/podman").is_file(){return Err(Error::Unsupported);}
@@ -101,10 +111,13 @@ pub fn run_prepared(root:&Path,c:&colmap::Config,source_views:u16,cache_gib:u16,
  if !m.file_type().is_file()||m.len()==0{return Err(Error::Invalid);}
  total=total.checked_add(m.len()).ok_or(Error::Limit)?;if total>p.max_input_bytes{return Err(Error::Limit);}
  }
- let cfg=colmap::patch_match_config(names,source_views).map_err(|_|Error::Invalid)?;
+ let (cfg,fusion)=match cluster{
+ Some(cluster)=>super::dense_partition::config(cluster,names,source_views).map_err(|_|Error::Invalid)?,
+ None=>(colmap::patch_match_config(names,source_views).map_err(|_|Error::Invalid)?,format!("{}\n",names.join("\n")))
+ };
  let stereo=dense.join("stereo");fs::create_dir(&stereo)?;
  for n in ["depth_maps","normal_maps","consistency_graphs"]{fs::create_dir(stereo.join(n))?;}
- for (name,data) in [("patch-match.cfg",cfg),("fusion.cfg",format!("{}\n",names.join("\n")))]{
+ for (name,data) in [("patch-match.cfg",cfg),("fusion.cfg",fusion)]{
  let mut file=fs::OpenOptions::new().write(true).create_new(true).open(stereo.join(name))?;
  file.write_all(data.as_bytes())?;file.sync_all()?;
  }

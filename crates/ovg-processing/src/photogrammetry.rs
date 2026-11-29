@@ -72,6 +72,7 @@ pub mod tileset;
 pub mod dense_io;
 pub mod fused_ply;
 pub mod dense_job;
+pub mod dense_partition;
 pub mod gaussian;
 pub mod gaussian_render;
 pub mod gaussian_lod;
