@@ -20,7 +20,7 @@ The public site uses only real software captures of authorized public geographic
 
 ## Donations
 
-Display the existing owner-approved VietQR prominently in a compact top-of-page support strip. The Donate action opens the existing full-size donation modal, with voluntary support messaging and existing recipient details unchanged. Do not generate or replace the payment code or account details. The strip remains usable at mobile widths.
+Keep a compact Donate action in the single-row desktop header and display the existing owner-approved VietQR in a small hero support card. No separate full-width donation banner. The Donate action opens the existing full-size donation modal, with voluntary support messaging and existing recipient details unchanged. Do not generate or replace the payment code or account details. The header action and hero card remain usable at mobile widths.
 
 ## Navigation and interaction
 
