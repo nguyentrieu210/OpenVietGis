@@ -139,6 +139,9 @@ impl NativeWorkspace {
     pub fn merge_features(&self,first_id:String,first_revision:String,second_id:String,second_revision:String)->Result<(),String>{
         self.with_state(|s|s.store.merge_features(id(&first_id)?,first_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?,id(&second_id)?,second_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?).map_err(|e|e.to_string()))
     }
+    pub fn attribute_schema_json(&self)->Result<String,String>{
+        self.with_state(|s|s.store.attribute_schema_json().map_err(|e|e.to_string()))
+    }
     pub fn set_attribute_schema(&self,fields_json:String)->Result<(),String>{
         if fields_json.len()>256*1024{return Err("RESOURCE_LIMIT".into());}
         self.with_state(|s|{
