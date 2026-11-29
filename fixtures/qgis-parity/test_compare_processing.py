@@ -117,6 +117,22 @@ class ComparisonTest(unittest.TestCase):
             _polygon_signature(equivalent, "test"),
         )
 
+    def test_union_wkt_binary64_roundtrip_spellings_match(self):
+        # Reproduce the independently measured QGIS/Rust artifact spellings.
+        for row in self.r["actual"]["mixed_crs_union"]["rows"]:
+            row["wkt"] = row["wkt"].replace(
+                "50.00000000000000711", "50.00000000000001"
+            ).replace("100.00000000000001421", "100.00000000000001")
+        self.assertEqual(len(self.run_compare()["checks"]), 8)
+
+    def test_union_wkt_adjacent_binary64_values_are_not_equal(self):
+        # The short Rust spelling is one ULP above 50. Zero tolerance
+        # still rejects replacing that coordinate by exactly 50.
+        row = self.r["actual"]["mixed_crs_union"]["rows"][0]
+        row["wkt"] = row["wkt"].replace("50.00000000000000711", "50")
+        with self.assertRaisesRegex(ValueError, "Union WKT topology mismatch"):
+            self.run_compare()
+
     def test_polygon_signature_preserves_edge_topology(self):
         square = {"wkt": "POLYGON ((0 0, 4 0, 4 4, 0 4, 0 0))"}
         crossed = {"wkt": "POLYGON ((0 0, 4 4, 4 0, 0 4, 0 0))"}
@@ -169,6 +185,8 @@ class ComparisonTest(unittest.TestCase):
             "LINESTRING (0 0, 4 4)",
             "POLYGON ((0 0, NaN 0, 4 4, 0 4, 0 0))",
             "POLYGON ((0-1 0, 4 0, 4 4, 0 4, 0 0))",
+            "POLYGON ((0 0, 1e999 0, 4 4, 0 0))",
+            "POLYGON ((0 0, 1e-999 0, 4 4, 0 0))",
         ):
             with self.subTest(wkt=wkt), self.assertRaisesRegex(
                 ValueError, "Invalid 2D polygon WKT"

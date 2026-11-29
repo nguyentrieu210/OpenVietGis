@@ -3,7 +3,7 @@ import argparse
 import json
 import math
 import re
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -175,12 +175,16 @@ def _polygon_signature(row: dict, algorithm: str) -> tuple:
             value = Decimal(token)
             if not value.is_finite():
                 fail()
-            if value.is_zero():
-                return Decimal(0)
-            with localcontext() as context:
-                context.prec = max(50, len(value.as_tuple().digits) + 5)
-                return value.normalize()
-        except (InvalidOperation, ValueError):
+            # GEOS/PostGIS and QGIS use IEEE-754 binary64 XY coordinates.
+            # QGIS fixed-decimal and Rust shortest-roundtrip WKT can spell the
+            # very same binary value differently. Compare that value exactly,
+            # not a decimal grid or epsilon: adjacent floats stay distinct,
+            # including the one-ULP overlay sliver in this fixture.
+            binary = float(value)
+            if not math.isfinite(binary) or (binary == 0 and not value.is_zero()):
+                fail()
+            return Decimal.from_float(binary) if binary else Decimal(0)
+        except (InvalidOperation, ValueError, OverflowError):
             fail()
 
     def canonical_ring(points: list[tuple[Decimal, Decimal]]) -> tuple:
