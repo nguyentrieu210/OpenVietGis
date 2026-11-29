@@ -95,6 +95,7 @@ class _MapPageState extends ConsumerState<MapPage> {
           entry(Icons.folder_open,tr(vi,'Dự án cục bộ','Local projects'),_draft?null:()=>context.push('/workspaces')),
           entry(Icons.storage,tr(vi,'Kho dữ liệu Unified','Unified Store'),ready?()=>context.push('/unified'):null,subtitle:tr(vi,'Thử nghiệm','Experimental')),
           entry(Icons.file_open,tr(vi,'Nhập GeoJSON','Import GeoJSON'),ready?()=>unawaited(importFile(context,c)):null),
+          entry(Icons.table_rows,tr(vi,'Nhập CSV tọa độ','Import CSV coordinates'),ready?()=>unawaited(importCsvFile(context,c)):null),
           entry(Icons.share,tr(vi,'Xuất GeoJSON','Export GeoJSON'),ready?()=>unawaited(exportFile(context,c)):null),
           entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
           entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
@@ -176,6 +177,38 @@ Future<void> importFile(BuildContext context,WorkspaceController c)async{
     final n=await c.importGeojson(Uint8List.fromList(bytes));
     if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Đã nhập $n đối tượng','Imported $n features'))));
   }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Không thể nhập. Không ghi một phần dữ liệu.','Import failed. No partial writes.'))));}
+}
+Future<void> importCsvFile(BuildContext context,WorkspaceController c)async{
+  final vi=c.vi,scope=c.selected;
+  final x=TextEditingController(text:'longitude'),y=TextEditingController(text:'latitude'),epsg=TextEditingController(text:'4326');
+  var delimiter=44;
+  final form=GlobalKey<FormState>();
+  try{
+    final pick=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['csv','txt'],withData:false);
+    if(pick==null||!context.mounted)return;
+    final item=pick.files.single;
+    if(item.path==null||item.size>16*1024*1024)throw StateError('INPUT_LIMIT');
+    final confirmed=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(context,refresh)=>AlertDialog(
+      title:Text(tr(vi,'Nhập bảng tọa độ CSV','Import coordinate CSV')),
+      content:Form(key:form,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text(tr(vi,'Chọn đúng tên cột và CRS nguồn. Dữ liệu được nhập vào kho local bằng Rust.','Enter exact column names and source CRS. Native Rust imports into the local store.')),
+        TextFormField(controller:x,decoration:const InputDecoration(labelText:'X / longitude'),validator:(v)=>v==null||v.trim().isEmpty?tr(vi,'Bắt buộc','Required'):null),
+        TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y / latitude'),validator:(v)=>v==null||v.trim().isEmpty||v.trim()==x.text.trim()?tr(vi,'Cột Y phải khác X','Y must differ from X'):null),
+        TextFormField(controller:epsg,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'EPSG nguồn / Source EPSG'),validator:(v){final n=int.tryParse(v??'');return n==null||n<1||n>2147483647?tr(vi,'EPSG không hợp lệ','Invalid EPSG'):null;}),
+        DropdownButton<int>(value:delimiter,isExpanded:true,items:const [DropdownMenuItem(value:44,child:Text('Comma (,)')),DropdownMenuItem(value:59,child:Text('Semicolon (;)')),DropdownMenuItem(value:9,child:Text('Tab'))],onChanged:(v){if(v!=null)refresh(()=>delimiter=v);}),
+      ])))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(tr(vi,'Hủy','Cancel'))),FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,true);},child:Text(tr(vi,'Nhập','Import')))],
+    )));
+    if(confirmed!=true||!context.mounted)return;
+    final bytes=await File(item.path!).openRead().fold<List<int>>([], (all,chunk){
+      if(all.length+chunk.length>16*1024*1024)throw StateError('INPUT_LIMIT');
+      return all..addAll(chunk);
+    });
+    if(c.selected!=scope||c.busy)throw StateError('WORKSPACE_CHANGED');
+    final n=await c.importCsv(Uint8List.fromList(bytes),x:x.text.trim(),y:y.text.trim(),epsg:int.parse(epsg.text),delimiter:delimiter);
+    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Đã nhập $n đối tượng','Imported $n features'))));
+  }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Nhập CSV thất bại. Kiểm tra cột, CRS và định dạng.','CSV import failed. Check columns, CRS and format.'))));}
+  finally{x.dispose();y.dispose();epsg.dispose();}
 }
 Future<void> exportFile(BuildContext context,WorkspaceController c)async{
   final vi=c.vi;final workspace=c.selected;
