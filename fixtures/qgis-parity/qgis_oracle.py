@@ -11,7 +11,7 @@ from pathlib import Path
 
 FIXTURES = (
     "attributes.csv", "clip.geojson", "clip-wgs84.geojson", "dem.tif", "expected.json", "invalid.geojson",
-    "line.dxf", "nir.tif", "parcels.geojson", "point.geojson", "point-wgs84.geojson", "red.tif",
+    "line.dxf", "nir.tif", "parcels.geojson", "point.geojson", "point-wgs84.geojson", "parcel-wgs84.geojson", "red.tif",
 )
 
 
@@ -99,8 +99,10 @@ def run(root: Path, out: Path) -> dict:
         # the same checksum-pinned fixtures used by the Rust/PostGIS harness.
         wgs_clip = QgsVectorLayer(str(root / "clip-wgs84.geojson"), "clip_wgs84", "ogr")
         wgs_point = QgsVectorLayer(str(root / "point-wgs84.geojson"), "point_wgs84", "ogr")
+        wgs_parcel = QgsVectorLayer(str(root / "parcel-wgs84.geojson"), "parcel_wgs84", "ogr")
         if (not wgs_clip.isValid() or wgs_clip.crs().authid() != "EPSG:4326"
-                or not wgs_point.isValid() or wgs_point.crs().authid() != "EPSG:4326"):
+                or not wgs_point.isValid() or wgs_point.crs().authid() != "EPSG:4326"
+                or not wgs_parcel.isValid() or wgs_parcel.crs().authid() != "EPSG:4326"):
             raise ValueError("Invalid WGS84 processing fixtures")
 
         mixed_union = process("native:union", {"INPUT": parcels, "OVERLAY": wgs_clip})
@@ -126,12 +128,12 @@ def run(root: Path, out: Path) -> dict:
             flush=True,
         )
         mixed_join = process("native:joinattributesbylocation", {
-            "INPUT": point, "JOIN": wgs_point, "PREDICATE": [0],
+            "INPUT": point, "JOIN": wgs_parcel, "PREDICATE": [0],
             "JOIN_FIELDS": [], "METHOD": 1, "DISCARD_NONMATCHING": True,
             "PREFIX": "join_",
         })
         reverse_mixed_join = process("native:joinattributesbylocation", {
-            "INPUT": wgs_point, "JOIN": point, "PREDICATE": [0],
+            "INPUT": wgs_point, "JOIN": parcels, "PREDICATE": [0],
             "JOIN_FIELDS": [], "METHOD": 1, "DISCARD_NONMATCHING": True,
             "PREFIX": "join_",
         }, expected_crs=QgsCoordinateReferenceSystem("EPSG:4326"))

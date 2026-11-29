@@ -42,11 +42,11 @@ class ComparisonTest(unittest.TestCase):
                 "dissolve_zone": {"features": 2, "areas_m2": {"A": 20000, "B": 10000}},
                 "mixed_crs_union": {"features": 6, "area_m2": 30000.000000000004, "rows": union_rows()},
                 "mixed_crs_spatial_join": {"features": 1, "rows": [
-                    {"source_feature_id": "pt", "overlay_feature_id": "pt",
-                     "source_code": "pt", "overlay_code": "pt"}]},
+                    {"source_feature_id": "pt", "overlay_feature_id": "p1",
+                     "source_code": "pt", "overlay_code": "p1"}]},
                 "reverse_mixed_crs_spatial_join": {"features": 1, "rows": [
-                    {"source_feature_id": "pt", "overlay_feature_id": "pt",
-                     "source_code": "pt", "overlay_code": "pt"}]},
+                    {"source_feature_id": "pt", "overlay_feature_id": "p1",
+                     "source_code": "pt", "overlay_code": "p1"}]},
                 "mixed_crs_reproject": {"crs": "EPSG:3857", "features": 1, "rows": [
                     {"source_feature_id": "pt", "overlay_feature_id": None,
                      "code": "pt", "x": 50.0, "y": 50.0}]},

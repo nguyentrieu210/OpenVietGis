@@ -55,12 +55,17 @@ def fixture_layers(f):
             ("clip","A",f"POLYGON(({wgs_clip_ring}))")],crs=4326)
         wgs_point=layer("spec065_point_wgs84","Point",[
             ("pt","A",f"POINT({coordinate(50,50)})")],crs=4326)
-    return parcels,clip,point,wgs_clip,wgs_point
+        wgs_parcel_ring = ",".join(
+            coordinate(x,y) for x,y in ((0,0),(100,0),(100,100),(0,100),(0,0))
+        )
+        wgs_parcel=layer("spec065_parcel_wgs84","Polygon",[
+            ("p1","A",f"POLYGON(({wgs_parcel_ring}))")],crs=4326)
+    return parcels,clip,point,wgs_clip,wgs_point,wgs_parcel
 
 
 def check_processing(post,get,foreign,fixtures):
     parcels,clip,point=fixtures[:3]
-    wgs_clip,wgs_point=fixtures[3:]
+    wgs_clip,wgs_point,wgs_parcel=fixtures[3:]
     assert {r["id"] for r in get("/processing/algorithms")["items"]}=={"buffer","clip","dissolve","difference","intersection","union","reproject","spatial_join"}
     def pin(layer):
         return {k: layer[k] for k in ("source_id", "content_revision", "schema_revision")}
@@ -114,23 +119,25 @@ def check_processing(post,get,foreign,fixtures):
     # Pinned QGIS 3.44 returns six pieces, including a ~1.9e-12 m²
     # overlay-only edge sliver; retain the piece for engine parity.
     cross_union, cross_union_metrics = result(job("union",parcels,{},wgs_clip),6,30000)
-    cross_join, _ = result(job("spatial_join",point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},wgs_point),1,0)
-    reverse_cross_join, _ = result(job("spatial_join",wgs_point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},point),1,0)
+    # Use an interior point/polygon pair in both CRS directions. The polygon
+    # margin avoids relying on exact equality after two independent transforms.
+    cross_join, _ = result(job("spatial_join",point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},wgs_parcel),1,0)
+    reverse_cross_join, _ = result(job("spatial_join",wgs_point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},parcels),1,0)
     reverse_reproject, _ = result(job("reproject",wgs_point,{"target_srid":3857}),1,0)
     assert reverse_reproject["output_crs"]==3857
     with psycopg.connect(OWNER) as conn:
-        def assert_joined_attributes(output_source_id, source_layer, overlay_layer):
+        def assert_joined_attributes(output_source_id, source_layer, overlay_layer, source_fid, overlay_fid):
             output = conn.execute(
                 "SELECT attributes FROM spatial.reference_features WHERE source_id=%s",
                 (output_source_id,),
             ).fetchone()[0]
             source = conn.execute(
-                "SELECT attributes FROM spatial.reference_features WHERE source_id=%s AND feature_id='pt'",
-                (source_layer["source_id"],),
+                "SELECT attributes FROM spatial.reference_features WHERE source_id=%s AND feature_id=%s",
+                (source_layer["source_id"],source_fid),
             ).fetchone()[0]
             overlay = conn.execute(
-                "SELECT attributes FROM spatial.reference_features WHERE source_id=%s AND feature_id='pt'",
-                (overlay_layer["source_id"],),
+                "SELECT attributes FROM spatial.reference_features WHERE source_id=%s AND feature_id=%s",
+                (overlay_layer["source_id"],overlay_fid),
             ).fetchone()[0]
             source_fields = conn.execute(
                 "SELECT field_id FROM spatial.source_fields WHERE source_id=%s ORDER BY ordinal,field_id",
@@ -144,10 +151,10 @@ def check_processing(post,get,foreign,fixtures):
                 assert output[f"input_{index}"] == source[field_id]
             for index, (field_id,) in enumerate(overlay_fields):
                 assert output[f"overlay_{index}"] == overlay[field_id]
-            assert output["source_feature_id"] == "pt"
-            assert output["overlay_feature_id"] == "pt"
-        assert_joined_attributes(cross_join["output_source_id"],point,wgs_point)
-        assert_joined_attributes(reverse_cross_join["output_source_id"],wgs_point,point)
+            assert output["source_feature_id"] == source_fid
+            assert output["overlay_feature_id"] == overlay_fid
+        assert_joined_attributes(cross_join["output_source_id"],point,wgs_parcel,"pt","p1")
+        assert_joined_attributes(reverse_cross_join["output_source_id"],wgs_point,parcels,"pt","p1")
         x,y,attributes = conn.execute(
             "SELECT ST_X(geometry),ST_Y(geometry),attributes FROM spatial.reference_features WHERE source_id=%s",
             (reverse_reproject["output_source_id"],),
@@ -348,8 +355,8 @@ def check_processing(post,get,foreign,fixtures):
         "dissolve_zone":{"features":dissolve_metrics["features"],"areas_m2":areas},
         "mixed_crs_union":{"features":cross_union_metrics["features"],"area_m2":cross_union_metrics["area_m2"],
                            "rows":processing_rows(cross_union["output_source_id"],parcels,wgs_clip)},
-        "mixed_crs_spatial_join":{"features":1,"rows":processing_rows(cross_join["output_source_id"],point,wgs_point)},
-        "reverse_mixed_crs_spatial_join":{"features":1,"rows":processing_rows(reverse_cross_join["output_source_id"],wgs_point,point)},
+        "mixed_crs_spatial_join":{"features":1,"rows":processing_rows(cross_join["output_source_id"],point,wgs_parcel)},
+        "reverse_mixed_crs_spatial_join":{"features":1,"rows":processing_rows(reverse_cross_join["output_source_id"],wgs_point,parcels)},
         "mixed_crs_reproject":{"crs":"EPSG:3857","features":1,"rows":processing_rows(reverse_reproject["output_source_id"],wgs_point)},
     }
 
@@ -377,6 +384,24 @@ def verify_processing_fixture(fixtures,directory):
                 assert matched and matched[0],(name,fid,"geometry mismatch")
                 if name=="parcels":
                     assert matched[1]==feature["properties"]["zone"],(name,fid,"group mismatch")
+        for name, layer in zip(
+            ("clip-wgs84","point-wgs84","parcel-wgs84"), fixtures[3:], strict=True
+        ):
+            expected=json.loads((root/(name+".geojson")).read_text())["features"]
+            n=conn.execute(
+                "SELECT count(*) FROM spatial.reference_features WHERE source_id=%s",
+                (layer["source_id"],),
+            ).fetchone()[0]
+            assert n==len(expected),(name,n)
+            for feature in expected:
+                matched=conn.execute(
+                    "SELECT ST_Equals(geometry,ST_SetSRID(ST_GeomFromGeoJSON(%s),4326)),"
+                    "ST_SRID(geometry),attributes->>'code' "
+                    "FROM spatial.reference_features WHERE source_id=%s AND feature_id=%s",
+                    (json.dumps(feature["geometry"]),layer["source_id"],feature["id"]),
+                ).fetchone()
+                assert matched and matched[0] and matched[1]==4326,(name,feature["id"],"geometry mismatch")
+                assert matched[2]==feature["properties"]["code"],(name,feature["id"],"attribute mismatch")
     return hashlib.sha256((root/"SHA256SUMS.txt").read_bytes()).hexdigest()
 
 
