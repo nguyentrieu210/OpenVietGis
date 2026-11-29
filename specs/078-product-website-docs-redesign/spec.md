@@ -18,6 +18,10 @@ Deep ink/navy hero, high-contrast cyan/teal accent, generous but purposeful spac
 
 The public site uses only real software captures of authorized public geographic data or explicitly approved projects. No synthetic cartographic illustration, simulated software, or interactive synthetic city showcase. The gallery retains the workflow anchor and offers full-size screenshots, source attribution and truthful environment labels. Where verified public screenshots are unavailable, omit images and retain accurate capability text. Do not imply screenshots certify backend or native release acceptance. Retain the official module and release registries, including house numbering. Conceptual architecture diagrams may remain clearly labeled.
 
+## Donations
+
+Display the existing owner-approved VietQR prominently in a compact top-of-page support strip. The Donate action opens the existing full-size donation modal, with voluntary support messaging and existing recipient details unchanged. Do not generate or replace the payment code or account details. The strip remains usable at mobile widths.
+
 ## Navigation and interaction
 
 Preserve the shared SPA shell across /, /features, /download, /download/archive, /docs, /plugins, /community and /changelog. Product navigation groups capabilities; developer navigation links existing documentation and SDK. Mobile menu works by keyboard and touch. Browser Back/Forward, legacy marketplace URL and deep links remain functional. All normal login and registration CTAs open the existing embedded same-origin Keycloak modal; external identity providers retain their required top-level consent behavior. Entering the workspace still requires the current session and existing permissions.

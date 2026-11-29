@@ -66,6 +66,9 @@ Conceptual architecture; not a claim that every host has converged.
 
 ## Community & license
 
+[Support the project](https://openvietgis.cloud/#donate) · voluntary donations via the existing VietQR on the website.
+
+
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
