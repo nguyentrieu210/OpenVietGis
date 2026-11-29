@@ -13,9 +13,14 @@ workspace = true
 name = "plugin-key-rotation"
 path = "src/main.rs"
 
+[[bin]]
+name = "marketplace-sign"
+path = "src/bin/marketplace_sign.rs"
+
 [dependencies]
 base64.workspace = true
-ed25519-dalek = { version = "2", features = ["pem"] }
+ed25519-dalek = { version = "2", features = ["pem", "rand_core"] }
 pkcs8 = { version = "0.10", features = ["pem"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 serde_json.workspace = true
 uuid.workspace = true

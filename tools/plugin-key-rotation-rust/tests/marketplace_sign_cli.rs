@@ -1,0 +1,111 @@
+use std::{fs, process::Command};
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use ed25519_dalek::{pkcs8::DecodePrivateKey, Signature, Verifier, VerifyingKey};
+use serde_json::{json, Value};
+
+fn temp_dir() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("marketplace-sign-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&path).unwrap();
+    path
+}
+
+fn verify(public: &VerifyingKey, payload: &Value, signature: &str) {
+    let bytes = serde_json::to_vec(payload).unwrap();
+    // serde_json uses sorted object keys here, matching the API's canonical payload.
+    let signature = Signature::from_slice(&STANDARD.decode(signature).unwrap()).unwrap();
+    public.verify(&bytes, &signature).unwrap();
+}
+
+#[test]
+fn keygen_publisher_proof_and_release_signing_are_api_verifiable() {
+    let dir = temp_dir();
+    let private = dir.join("publisher-private.pem");
+    let public_path = dir.join("publisher-public.txt");
+    let registration_path = dir.join("registration.json");
+    let manifest_path = dir.join("manifest.json");
+    let release_path = dir.join("release.json");
+    let binary = env!("CARGO_BIN_EXE_marketplace-sign");
+
+    assert!(Command::new(binary)
+        .args([
+            "keygen",
+            private.to_str().unwrap(),
+            public_path.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let private_key =
+        ed25519_dalek::SigningKey::from_pkcs8_pem(&fs::read_to_string(&private).unwrap()).unwrap();
+    let public_key = private_key.verifying_key();
+    assert_eq!(
+        fs::read_to_string(&public_path).unwrap().trim(),
+        STANDARD.encode(public_key.as_bytes())
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let user = "00112233-4455-6677-8899-aabbccddeeff";
+    assert!(Command::new(binary)
+        .args([
+            "publisher-proof",
+            user,
+            "Example Publisher",
+            public_path.to_str().unwrap(),
+            private.to_str().unwrap(),
+            registration_path.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let registration: Value =
+        serde_json::from_slice(&fs::read(registration_path).unwrap()).unwrap();
+    let registration_payload = json!({"purpose":"openvietgis.publisher.v1","user_id":user,"name":"Example Publisher","public_key":STANDARD.encode(public_key.as_bytes())});
+    verify(
+        &public_key,
+        &registration_payload,
+        registration["proof"].as_str().unwrap(),
+    );
+
+    fs::write(
+        &manifest_path,
+        br#"{"extension_key":"partner_dev_inspector","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    assert!(Command::new(binary)
+        .args([
+            "sign-release",
+            "dev",
+            manifest_path.to_str().unwrap(),
+            private.to_str().unwrap(),
+            release_path.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let release: Value = serde_json::from_slice(&fs::read(release_path).unwrap()).unwrap();
+    let payload = json!({"publisher_id":"dev","manifest":release["manifest"]});
+    verify(
+        &public_key,
+        &payload,
+        release["signature"].as_str().unwrap(),
+    );
+
+    assert!(!Command::new(binary)
+        .args([
+            "keygen",
+            private.to_str().unwrap(),
+            dir.join("other-public.txt").to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    fs::remove_dir_all(dir).unwrap();
+}

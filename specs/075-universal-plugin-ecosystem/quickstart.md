@@ -11,7 +11,7 @@
 Build and run the Rust request signer from the repository root. It accepts the existing unencrypted Ed25519 PKCS#8 PEM key files, writes a new JSON request without overwriting an existing output, and never uploads private keys:
 
 ```sh
-cargo run --locked -p plugin-key-rotation -- <user-uuid> <publisher-id> <expected-key-revision> old-private.pem new-private.pem rotation.json
+cargo run --locked -p plugin-key-rotation --bin plugin-key-rotation -- <user-uuid> <publisher-id> <expected-key-revision> old-private.pem new-private.pem rotation.json
 ```
 
 Inspect `rotation.json`, then submit it while signed in through the Developer Portal. The server rechecks CSRF, publisher ownership, revision and both proofs; a client-created request is not authorization by itself.
