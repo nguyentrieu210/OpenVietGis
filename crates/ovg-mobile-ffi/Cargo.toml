@@ -2,7 +2,7 @@
 name = "ovg-mobile-ffi"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.85.1"
+rust-version = "1.89.0"
 license = "AGPL-3.0-or-later"
 publish = false
 
@@ -11,8 +11,12 @@ publish = false
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+managed-sync-candidate = ["dep:ovg-managed-mobile"]
+
 [dependencies]
-ovg-project-store = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "d0e639e1aa00c65250f256490a05fb315631bdd0" }
+ovg-project-store = { path = "../ovg-project-store" }
+ovg-managed-mobile = { path = "../ovg-managed-mobile", optional = true }
 flutter_rust_bridge = "=2.11.1"
 ovg-mobile-engine = { path = "../ovg-mobile-engine" }
 ovg-local-storage = { path = "../ovg-local-storage" }
@@ -26,12 +30,6 @@ sha2 = "0.10"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
-
-# Temporary cross-PR source convergence. Remove git pin after both branches integrate.
-[patch."https://github.com/nguyentrieu210/OpenVietGis"]
-ovg-mobile-engine = { path = "../ovg-mobile-engine" }
-ovg-local-storage = { path = "../ovg-local-storage" }
-ovg-spatial = { path = "../ovg-spatial" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.21.1"
