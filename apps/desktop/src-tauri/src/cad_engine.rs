@@ -12,6 +12,41 @@ impl EngineLease{
  fn acquire()->R<Self>{ENGINE_BUSY.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).map(|_|Self).map_err(|_|"CAD_ENGINE_BUSY")}
 }
 impl Drop for EngineLease{fn drop(&mut self){ENGINE_BUSY.store(false,Ordering::Release)}}
+const VIEWPORT_IDLE:Duration=Duration::from_secs(8);
+const VIEWPORT_FRAMES:u32=120;
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct ViewportKey{owner:Uuid,asset:Uuid,revision:u64,sha:String}
+struct Viewport{
+ key:ViewportKey,engine:Engine,dir:tempfile::TempDir,doc:u64,last:Instant,frames:u32,
+}
+impl Viewport{
+ fn reusable(&self,key:&ViewportKey,now:Instant)->bool{
+  &self.key==key&&self.frames<VIEWPORT_FRAMES&&viewport_fresh(self.last,self.engine.deadline,now)
+ }
+}
+fn viewport_fresh(last:Instant,deadline:Instant,now:Instant)->bool{
+ now.saturating_duration_since(last)<VIEWPORT_IDLE&&deadline.saturating_duration_since(now)>Duration::from_secs(2)
+}
+static VIEWPORT:std::sync::Mutex<Option<Viewport>>=std::sync::Mutex::new(None);
+static VIEWPORT_SWEEPER:std::sync::OnceLock<()>=std::sync::OnceLock::new();
+fn start_viewport_sweeper(){
+ VIEWPORT_SWEEPER.get_or_init(||{std::thread::spawn(||loop{
+  std::thread::sleep(Duration::from_millis(500));
+  if let Ok(mut cache)=VIEWPORT.try_lock(){
+   if cache.as_ref().is_some_and(|v|!viewport_fresh(v.last,v.engine.deadline,Instant::now())){cache.take();}
+  }
+ });});
+}
+fn release_idle_viewport()->R<()>{
+ let mut cache=VIEWPORT.try_lock().map_err(|_|"CAD_ENGINE_BUSY")?;cache.take();Ok(())
+}
+/// Invalidate only the matching workspace on close. Lock is never held while
+/// calling this function from the project-store critical section.
+pub fn close_viewport(owner:Option<Uuid>){
+ if let Ok(mut cache)=VIEWPORT.lock(){
+  if cache.as_ref().is_some_and(|v|owner.is_none_or(|o|o==v.key.owner)){cache.take();}
+ }
+}
 #[derive(Clone,Copy,Debug,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum CaptureRenderer{Cpu,Gpu,Auto}
@@ -32,6 +67,11 @@ struct Engine{child:Child,input:Option<ChildStdin>,output:Receiver<R<Value>>,dea
 impl Drop for Engine{fn drop(&mut self){self.input.take();let _=self.child.kill();let _=self.child.wait();}}
 impl Engine{
  fn start(exe:&Path,dir:&Path)->R<Self>{
+  // Mutating/readback operations preempt an idle render-only process.
+  release_idle_viewport()?;
+  Self::start_inner(exe,dir)
+ }
+ fn start_inner(exe:&Path,dir:&Path)->R<Self>{
   let lease=EngineLease::acquire()?;let mut cmd=Command::new(exe);cmd.arg("--serve").current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
   for name in ["PATH","SystemRoot","WINDIR","COMSPEC","LANG","LC_ALL"]{if let Some(v)=std::env::var_os(name){cmd.env(name,v);}}
   for name in ["HOME","USERPROFILE","XDG_CONFIG_HOME","XDG_CACHE_HOME","APPDATA","LOCALAPPDATA","TEMP","TMP","TMPDIR"]{cmd.env(name,dir);}
@@ -283,7 +323,7 @@ fn matrix(v:&Value)->R<[f64;6]>{
  let det=out[0]*out[3]-out[1]*out[2];if !det.is_finite()||det==0.{return Err("CAD_ENGINE_CAPTURE_MATRIX_INVALID")}Ok(out)
 }
 fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:Option<&str>,renderer:CaptureRenderer)->R<Value>{
- let out=dir.join("native-viewport.png");
+ let out=dir.join(format!("native-viewport-{}.png",Uuid::new_v4()));
  let mut req=serde_json::json!({"op":"capture","path":out.to_str().ok_or("INVALID_CAD_PATH")?,"layout":"Model","renderer":renderer.name(),"aspect_fit":true,"max_dimension":1024,"view":"extents"});
  if let Some(b)=bounds{if b.iter().any(|v|!bounded(*v))||b[0]>=b[2]||b[1]>=b[3]{return Err("INVALID_CAD_VIEWPORT")}req["bounds"]=serde_json::json!(b);req["view"]=serde_json::json!("region");}
  if let Some(h)=selected{if !valid_handle(h){return Err("CAD_ENGINE_INVALID_HANDLE")}req["highlight_handles"]=serde_json::json!([h]);}
@@ -294,6 +334,7 @@ fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:
  if r["offscreen"]!=true||r["layout"]!="Model"||(!matches!(renderer,CaptureRenderer::Auto)&&actual!=renderer.name()){return Err("CAD_ENGINE_CAPTURE_INVALID")}
  let mut png=Vec::new();file(&out,2*1024*1024)?.take(2*1024*1024+1).read_to_end(&mut png).map_err(|_|"CAD_ENGINE_CAPTURE_INVALID")?;
  if png.len()<33||png.len()>2*1024*1024||&png[..8]!=b"\x89PNG\r\n\x1a\n"||&png[12..16]!=b"IHDR"||u32::from_be_bytes(png[16..20].try_into().unwrap())as u64!=width||u32::from_be_bytes(png[20..24].try_into().unwrap())as u64!=height{return Err("CAD_ENGINE_CAPTURE_INVALID")}
+ fs::remove_file(&out).map_err(|_|"CAD_ENGINE_CAPTURE_INVALID")?;
  let affine=matrix(&r["pixel_to_world_matrix"])?;
  let visible=r["visible_entities"].as_array().filter(|a|a.len()<=512).ok_or("CAD_ENGINE_ENTITY_LIMIT")?;
  let mut entities=Vec::new();
@@ -305,6 +346,29 @@ fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:
   entities.push(serde_json::json!({"handle":h,"type":v["type"],"layer":v["layer"],"bounds":bb}));
  }
  Ok(serde_json::json!({"png":png,"width":width,"height":height,"pixel_to_world":affine,"entities":entities,"renderer":actual,"gpu_fallback":r["gpu_fallback"]==true,"gpu_software":r["gpu_software"]==true}))
+}
+
+fn capture_cached(exe:&Path,key:ViewportKey,bounds:Option<[f64;4]>,selected:Option<&str>,renderer:CaptureRenderer,stage_file:impl FnOnce()->R<(tempfile::TempDir,PathBuf)>)->R<Value>{
+ start_viewport_sweeper();
+ let (mut result,reused)={
+   let mut cache=VIEWPORT.try_lock().map_err(|_|"CAD_ENGINE_BUSY")?;
+   let reused=cache.as_ref().is_some_and(|v|v.reusable(&key,Instant::now()));
+   if !reused{
+    cache.take();
+    let(dir,path)=stage_file()?;
+    if digest(&path,MAX)?.1!=key.sha{return Err("CAD_PARENT_DIGEST_CHANGED")}
+    let mut engine=Engine::start_inner(exe,dir.path())?;let doc=engine.open(&path)?;
+    *cache=Some(Viewport{key:key.clone(),engine,dir,doc,last:Instant::now(),frames:0});
+   }
+   let v=cache.as_mut().ok_or("CAD_ENGINE_EXITED")?;
+   let start=Instant::now();
+   let rendered=capture(&mut v.engine,v.doc,v.dir.path(),bounds,selected,renderer);
+   match rendered{
+    Ok(mut r)=>{v.frames+=1;v.last=Instant::now();r["render_ms"]=serde_json::json!(start.elapsed().as_millis().min(u64::MAX as u128)as u64);(r,reused)},
+    Err(e)=>{cache.take();return Err(e)}
+   }
+  };
+ result["sha256"]=serde_json::json!(key.sha);result["reused"]=serde_json::json!(reused);Ok(result)
 }
 
 #[tauri::command]
@@ -365,12 +429,25 @@ pub async fn native_cad_engine_capture(window:WebviewWindow,u:State<'_,Unified>,
  let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
  work(window,u.inner().clone(),move|s|{
   let rev=unified::number(&expected)?;let exe=executable(&root)?;
-  let(dir,path,a)=s.with(handle,|store|stage(store,asset,rev))?;
-  let mut e=Engine::start(&exe,dir.path())?;let doc=e.open(&path)?;
-  let mut result=capture(&mut e,doc,dir.path(),bounds,selected.as_deref(),renderer)?;
-  s.with(handle,|store|if store.revision().map_err(|_|"STORE_QUERY_FAILED")?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
-  result["sha256"]=serde_json::json!(a.sha256);Ok(result)
+  let meta=s.with(handle,|store|{
+   if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=rev{return Err("REVISION_CONFLICT")}
+   store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")
+  })?;
+  let key=ViewportKey{owner:handle,asset,revision:rev,sha:meta.sha256.clone()};
+  let start=Instant::now();
+  let mut result=capture_cached(&exe,key,bounds,selected.as_deref(),renderer,||{
+   let(dir,path,a)=s.with(handle,|store|stage(store,asset,rev))?;
+   if a.sha256!=meta.sha256{return Err("CAD_PARENT_DIGEST_CHANGED")}Ok((dir,path))
+  })?;
+  // No stale frame returned if another action changed or closed the project.
+  let checked=s.with(handle,|store|if store.revision().map_err(|_|"STORE_QUERY_FAILED")?==rev{Ok(())}else{Err("REVISION_CONFLICT")});
+  if let Err(e)=checked{close_viewport(Some(handle));return Err(e)}
+  result["request_ms"]=serde_json::json!(start.elapsed().as_millis().min(u64::MAX as u128)as u64);Ok(result)
  }).await
+}
+#[tauri::command]
+pub async fn native_cad_engine_close_viewport(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<()>{
+ work(window,u.inner().clone(),move|s|{s.with(handle,|_|Ok(()))?;close_viewport(Some(handle));Ok(())}).await
 }
 #[tauri::command]
 pub async fn native_cad_engine_batch(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,sha256:String,steps:Vec<EngineStep>)->Reply<ovg_project_store::asset_store::AssetMeta>{
@@ -422,6 +499,15 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn viewport_expiry_and_key_isolation(){
+  let now=Instant::now();assert!(viewport_fresh(now,now+Duration::from_secs(90),now));
+  assert!(!viewport_fresh(now-VIEWPORT_IDLE,now+Duration::from_secs(90),now));
+  assert!(!viewport_fresh(now,now+Duration::from_secs(1),now));
+  let key=ViewportKey{owner:Uuid::new_v4(),asset:Uuid::new_v4(),revision:1,sha:"a".into()};
+  let mut other=key.clone();other.revision+=1;assert_ne!(key,other);
+  other=key.clone();other.owner=Uuid::new_v4();assert_ne!(key,other);
+  other=key.clone();other.sha="b".into();assert_ne!(key,other);
+ }
  #[test]fn native_engine_process_bound(){
   let first=EngineLease::acquire().unwrap();assert!(EngineLease::acquire().is_err());drop(first);assert!(EngineLease::acquire().is_ok());
  }
@@ -479,11 +565,31 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
   let frame=capture(&mut e,doc,dir.path(),Some([-5.,-5.,45.,45.]),Some(&h),CaptureRenderer::Cpu).unwrap();
   assert!(frame["png"].as_array().unwrap().len()>33);
   assert!(frame["entities"].as_array().unwrap().iter().any(|v|v["handle"]==h));
+  let second=capture(&mut e,doc,dir.path(),Some([0.,-2.,20.,15.]),Some(&h),CaptureRenderer::Cpu).unwrap();
+  assert_ne!(frame["pixel_to_world"],second["pixel_to_world"]);
+  assert_eq!(e.entities("full").unwrap().len(),2);
   let steps=[EngineStep::Transform{entity:h.clone(),edit:EngineEdit::Move{dx:5.,dy:2.}},EngineStep::Undo,EngineStep::Redo];
   execute_steps(&mut e,doc,&steps).unwrap();
   let hash=verified_save(&mut e,doc,&dst).unwrap();assert_eq!(digest(&dst,MAX).unwrap().1,hash);drop(e);
   let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&dst).unwrap();let entities=e.entities("full").unwrap();
   assert_eq!(entities[&h]["start"],serde_json::json!([5.,2.,0.]));assert_eq!(entities.len(),2);
+ }
+ #[test]
+ #[ignore = "requires exact packaged OpenVietCAD executable"]
+ fn packaged_engine_warm_viewport_cache(){
+  let exe=PathBuf::from(std::env::var_os("OVG_CAD_ENGINE_BINARY").expect("packaged engine path")).canonicalize().unwrap();
+  let d=tempfile::tempdir().unwrap();let base=d.path().join("source.dxf");
+  let mut e=Engine::start(&exe,d.path()).unwrap();e.call(serde_json::json!({"op":"new"})).unwrap();
+  let doc=e.call(serde_json::json!({"protocol":1,"op":"state"})).unwrap()["document_id"].as_u64().unwrap();
+  create_entity(&mut e,doc,serde_json::json!({"type":"Line","start":[0,0],"end":[10,10]})).unwrap();let hash=verified_save(&mut e,doc,&base).unwrap();drop(e);
+  let key=ViewportKey{owner:Uuid::new_v4(),asset:Uuid::new_v4(),revision:1,sha:hash};
+  let first=capture_cached(&exe,key.clone(),None,None,CaptureRenderer::Cpu,||{
+   let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let path=dir.path().join("input.dxf");
+   fs::copy(&base,&path).map_err(|_|"STORAGE_UNAVAILABLE")?;Ok((dir,path))
+  }).unwrap();
+  let second=capture_cached(&exe,key.clone(),Some([0.,0.,5.,5.]),None,CaptureRenderer::Cpu,||Err("UNEXPECTED_RESTAGE")).unwrap();
+  assert_eq!(first["reused"],false);assert_eq!(second["reused"],true);assert_ne!(first["pixel_to_world"],second["pixel_to_world"]);
+  close_viewport(Some(key.owner));assert!(!ENGINE_BUSY.load(Ordering::Acquire));
  }
  #[test]
  #[ignore = "requires exact packaged OpenVietCAD executable"]
