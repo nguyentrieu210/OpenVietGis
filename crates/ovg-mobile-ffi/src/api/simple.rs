@@ -34,6 +34,11 @@ pub fn inspect_survey_gga(line:String,utc_ms:String)->Result<String,String>{
     let fix=ovg_mobile_engine::survey::parse_gga(&line,utc).map_err(|e|e.to_string())?;
     serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
 }
+pub fn read_live_survey_gga(line:String,received_ms:String)->Result<String,String>{
+    let utc=received_ms.parse::<i64>().map_err(|_|"INVALID_UTC".to_owned())?;
+    let fix=ovg_mobile_engine::survey::parse_live_gga(&line,utc).map_err(|e|e.to_string())?;
+    serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
+}
 pub fn survey_crs_profile(epsg:u32)->Result<String,String>{
     ovg_mobile_engine::crs::profile(epsg).map(|v|v.to_string()).map_err(|e|e.to_string())
 }
