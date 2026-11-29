@@ -43,6 +43,7 @@ pub mod mesh;
 pub mod depth_mesh;
 pub mod tsdf;
 pub mod poisson;
+pub mod cloud_normals;
 pub mod streaming;
 pub mod incremental;
 pub mod multispectral;
