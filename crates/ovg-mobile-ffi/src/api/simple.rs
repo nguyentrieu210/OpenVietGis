@@ -272,6 +272,14 @@ impl NativeWorkspace {
     pub fn track_gpx(&self,track_id:String)->Result<String,String>{
         self.with_state(|s|s.store.track_gpx(id(&track_id)?).map_err(|e|e.to_string()))
     }
+    pub fn viewport_styled(&self,west:f64,south:f64,east:f64,north:f64,filter_field:Option<String>,filter_json:Option<String>,label:Option<String>,category:Option<String>)->Result<String,String>{
+        let value:Option<serde_json::Value>=match filter_json{
+            Some(raw)=>{if raw.len()>4096{return Err("RESOURCE_LIMIT".into())}Some(serde_json::from_str(&raw).map_err(|_|"INVALID_FILTER".to_owned())?)},
+            None=>None,
+        };
+        let filter=match (filter_field.as_deref(),value.as_ref()){(Some(k),Some(v))=>Some((k,v)),(None,None)=>None,_=>return Err("INVALID_FILTER".into())};
+        self.with_state(|s|s.store.viewport_styled([west,south,east,north],filter,label.as_deref(),category.as_deref()).map_err(|e|e.to_string()))
+    }
     pub fn viewport_filtered(&self,west:f64,south:f64,east:f64,north:f64,field:String,value_json:String)->Result<String,String>{
         if value_json.len()>4096{return Err("RESOURCE_LIMIT".into())}
         let value=serde_json::from_str(&value_json).map_err(|_|"INVALID_FILTER".to_owned())?;
