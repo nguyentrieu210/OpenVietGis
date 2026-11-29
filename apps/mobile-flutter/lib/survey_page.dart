@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'workspaces.dart';
 import 'survey_form.dart';
 import 'gnss_tcp_page.dart';
+import 'ntrip_page.dart';
 import 'src/rust/api/simple.dart';
 
 class SurveyPage extends StatefulWidget{
@@ -174,6 +175,7 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      Text(vi?'Chỉ lấy vị trí khi yêu cầu. Track dừng khi rời ứng dụng; không ghi nền hoặc gửi lên máy chủ.':'Location is requested explicitly. Tracks pause on leaving the app; no background recording or upload.'),
      if(_error!=null)Text(_error!),
      OvgButton(label:vi?'Lấy vị trí':'Get fix',onPressed:_busy?null:_read,busy:_busy),
+     OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const NtripPage())),icon:const Icon(Icons.router),label:Text(vi?'NTRIP · hiệu chỉnh RTCM3':'NTRIP · RTCM3 corrections')),
      OutlinedButton.icon(onPressed:_busy||_recording?null:_inspectNmea,icon:const Icon(Icons.satellite_alt),label:Text(vi?'Kiểm tra câu GNSS NMEA':'Inspect GNSS NMEA')),
      OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GnssTcpPage(controller:widget.controller))),icon:const Icon(Icons.wifi),label:Text(vi?'GNSS ngoài qua Wi-Fi/LAN':'External GNSS over Wi-Fi/LAN')),
      const Divider(),
