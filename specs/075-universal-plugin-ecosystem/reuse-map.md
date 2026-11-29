@@ -1,6 +1,6 @@
 # SPEC 075 inventory and reuse map
 
-Snapshot reviewed from PR source commit `b924931f6d9f88dab9d0e92a7e5444d090e9c521` on 2026-11-29. This updates the prior `9a4ff24197403de890fc803c2007e245d4a0be14` inventory snapshot; it is still a component/source inventory, not an integrated acceptance or release claim. Classification describes the delivery approach: **Reuse** means an existing workflow remains authoritative and must not be cloned; **Extend** means a new plugin contribution uses an existing Core/module/host boundary; **New** means the catalog capability needs new domain behavior. Every PLG entry still needs its own implementation and oracle in `tasks.md` and `acceptance-matrix.md`.
+Snapshot reconciled at PR source `5703c1d7a8a4fddc661a266354a0e7d3fa5a6dd0` against `main` `c25a915d33df96a6044161b13c20f8481fd116f9` on 2026-11-29. Remote refs matched these commits and `git merge-base --is-ancestor origin/main HEAD` exited 0. Compared with `b924931f`, the only code delta is the Alembic merge revision. **Reuse** keeps an existing workflow authoritative. **Extend** uses an existing Core/module/host boundary. **New** requires new domain behavior. Every PLG entry still needs its own implementation and oracle in `tasks.md` and `acceptance-matrix.md`. This is source evidence for independent F001 review.
 
 ## Current extension platform inventory
 
@@ -62,7 +62,7 @@ These classifications are design guidance from the observed code and the catalog
 ## Inventory gaps to close before implementation
 
 - F001 still needs independent review of the 150-entry map and complete exact inventory reconciliation against the active integration baseline.
-- On PR source `b924931f`, Alembic reports two heads: `0052_relation_write_scope` from the current main base and `0062_etl_job_delegations` from this candidate. E05, E06/E08, E11 and E15 GitHub jobs fail at `upgrade head`; resolving the graph requires integration-lead approval and exact integrated-candidate validation.
+- Revision `0062_etl_job_delegations` stages consent; the service worker is unavailable and the API reports `execution_supported=false`. Revision `0063_merge_0052_0062` joins `0062_etl_job_delegations` and main's `0052_relation_write_scope` without DDL. At source `5703c1d7`, E15 passed a fresh `upgrade head` on isolated PostGIS. Integrated storage, recovery and release acceptance stay open.
 - F002 must freeze the exact canonical JSON/cross-language vectors and resolve the SPEC 073 envelope difference without changing v1 or mobile semantics.
 - Branch tips above were read without checkout or modification. Their artifacts are not integrated into the PR branch; branch-only files cannot be counted as current runtime functionality.
 - The full existing module/command list, API/DB migration lineage and QGIS sync acceptance require exact merged-candidate review before a release decision.
