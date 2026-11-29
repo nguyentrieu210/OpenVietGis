@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'workspaces.dart';
+import 'src/rust/api/simple.dart';
 
 const _source='local';
 const _layers=['local-fill','local-line','local-point'];
@@ -257,6 +259,43 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }
     return jsonEncode(style);
   }
+  Future<void> _transformCenter()async{
+    final camera=_camera;
+    final c=widget.controller;
+    if(camera==null||!c.ready||c.busy)return;
+    final vi=c.vi;
+    final scope=c.selected;
+    final input=TextEditingController(text:'3857');
+    int? target;
+    try{
+      target=await showDialog<int>(context:context,builder:(d)=>AlertDialog(
+        title:Text(vi?'Chuyển tọa độ tâm bản đồ':'Transform map center'),
+        content:TextField(controller:input,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'EPSG đích / Target EPSG',helperText:'Nguồn / Source: EPSG:4326')),
+        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
+        FilledButton(onPressed:(){final n=int.tryParse(input.text.trim());if(n!=null&&n>0&&n<=2147483647)Navigator.pop(d,n);},child:Text(vi?'Chuyển đổi':'Transform'))],
+      ));
+    }finally{input.dispose();}
+    if(target==null||!mounted||scope!=c.selected||c.busy)return;
+    NativeJob? job;
+    List<double>? result;
+    try{
+      job=await c.local.startTransform(sourceEpsg:4326,targetEpsg:target,xy:Float64List.fromList([camera.target.longitude,camera.target.latitude]));
+      final deadline=DateTime.now().add(const Duration(seconds:15));
+      while(!await job.isFinished()){
+        if(!mounted||scope!=c.selected||DateTime.now().isAfter(deadline)){await job.cancel();return;}
+        await Future<void>.delayed(const Duration(milliseconds:80));
+      }
+      result=await job.takeResult();
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'CRS không được Core hỗ trợ hoặc chuyển đổi thất bại.':'CRS unsupported by Core or transformation failed.')));
+    }finally{if(job!=null){try{await job.close();}catch(_){}}}
+    if(!mounted||scope!=c.selected||result==null||result.length!=2)return;
+    await showDialog<void>(context:context,builder:(d)=>AlertDialog(
+      title:Text('EPSG:$target'),
+      content:SelectableText('X: ${result![0]}\nY: ${result[1]}'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Đóng':'Close'))],
+    ));
+  }
   Future<void> showLayers()async{
     if(_drawing!=null)return;
     final vi=widget.controller.vi;
@@ -333,7 +372,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         padding:const EdgeInsets.all(8),
         child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(_basemap=='osm')const Text('© OpenStreetMap contributors',style:TextStyle(fontSize:10)),
-          Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall),
+          InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
           if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính GPS':'geodesic estimate')),
