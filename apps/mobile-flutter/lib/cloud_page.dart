@@ -4,6 +4,7 @@ import 'cloud_session.dart';
 import 'mobile_signin.dart';
 import 'mobile_project_catalog.dart';
 import 'cloud_feature_map.dart';
+import 'mobile_sync_panel.dart';
 
 class CloudPage extends StatefulWidget{
   final CloudSession session;
@@ -37,7 +38,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.resumed&&_signin.pending&&!_working)unawaited(_complete());
-    if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden){if(mounted)setState(_clearCatalog);}
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.hidden){if(mounted)setState(_clearCatalog);unawaited(_signin.lockSync().catchError((Object _){}));}
   }
   Future<void> _run(Future<void> Function() action)async{
     if(_working)return;
@@ -138,6 +139,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null)Card(child:ListTile(leading:const Icon(Icons.verified_user),title:Text(t('Phiên danh tính thử nghiệm','Candidate identity session')),subtitle:Text(scope.subject))),
           if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
+            MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:_signin.lockSync),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
             Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),

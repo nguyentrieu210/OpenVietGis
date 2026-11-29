@@ -33,7 +33,7 @@ final class SyncQueuePage {
   for(final row in rows){
    if(row is! Map<String,dynamic>||row.length!=3)throw StateError('SYNC_ROW_INVALID');
    final id=row['operation_id'],source=row['source_id'];
-   if(id is! String||!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(id)||last!=null&&id.compareTo(last)<=0||source is! String||!Scope.isUuid(source))throw StateError('SYNC_ROW_INVALID');
+   if(id is! String||!RegExp(r'^[A-Za-z0-9_.:-]{1,128}$').hasMatch(id)||last!=null&&id.compareTo(last)<=0||source is! String||!Scope.isUuid(source))throw StateError('SYNC_ROW_INVALID');
    final state=SyncQueueState.values.byName(row['state'] as String);
    items.add(SyncQueueItem(id,source,state));last=id;
   }
