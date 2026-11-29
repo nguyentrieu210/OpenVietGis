@@ -62,3 +62,17 @@ test('dynamic registry adds and revokes a plugin without remounting the map, eve
  const k=layoutKey({account:'a',project:'p1',workspace:'gis'});
  await expect.poll(async()=>page.evaluate(key=>Object.keys(JSON.parse(localStorage.getItem(key)||'{}').layout?.panels||{}).includes('plugin:survey:results'),k)).toBe(false);
 });
+
+test('layout persistence works without an onPersistence observer',async({page})=>{
+ await page.goto('/?workbench&noPersistenceCallback');await expect(page.getByTestId('map-panel')).toBeVisible();
+ await page.getByLabel('Panel',{exact:true}).selectOption('attributes');
+ await page.getByRole('button',{name:'Open panel'}).click();
+ const k=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(async()=>page.evaluate(key=>Boolean(JSON.parse(localStorage.getItem(key)||'{}').layout?.panels?.attributes),k)).toBe(true);
+ await page.reload();await expect(page.getByTestId('attributes-panel')).toBeVisible();
+});
+test('existing tab close controls follow live lock state',async({page})=>{
+ await page.goto('/?workbench');const close=page.getByRole('button',{name:'Close Inspector'});
+ await expect(close).toBeEnabled();await page.getByRole('button',{name:'Toggle lock'}).click();
+ await expect(close).toBeDisabled();await page.getByRole('button',{name:'Toggle lock'}).click();await expect(close).toBeEnabled();
+});

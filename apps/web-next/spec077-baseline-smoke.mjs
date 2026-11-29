@@ -80,12 +80,12 @@ try{
   await workbench.waitFor();
   const canvas=workbench.locator(".maplibregl-canvas").first();await canvas.waitFor();
   const original=await canvas.elementHandle();
-  const panel=workbench.getByLabel("Panel",{exact:true});
-  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Dock tab",exact:true}).click();
-  await panel.selectOption("map");await workbench.getByRole("button",{name:"Open panel",exact:true}).click();
-  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Dock right",exact:true}).click();
-  await workbench.getByRole("button",{name:"Float panel",exact:true}).click();
-  await workbench.getByRole("button",{name:"Dock left",exact:true}).click();
+  const panel=workbench.getByLabel("Khung làm việc",{exact:true});
+  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Gom tab",exact:true}).click();
+  await panel.selectOption("map");await workbench.getByRole("button",{name:"Mở khung",exact:true}).click();
+  await panel.selectOption("layers");await workbench.getByRole("button",{name:"Gắn phải",exact:true}).click();
+  await workbench.getByRole("button",{name:"Khung nổi",exact:true}).click();
+  await workbench.getByRole("button",{name:"Gắn trái",exact:true}).click();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")),"Studio map canvas must not remount");
   const focusButton=page.getByRole("button",{name:"Tập trung bản đồ",exact:true});
   await focusButton.click();await page.getByRole("button",{name:"Khôi phục khung",exact:true}).click();
