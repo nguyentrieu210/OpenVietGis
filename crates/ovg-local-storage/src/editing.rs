@@ -79,6 +79,22 @@ impl LocalStore{
     tx.execute("DELETE FROM ovg_edit_history WHERE seq NOT IN (SELECT seq FROM ovg_edit_history ORDER BY seq DESC LIMIT 64)",[])?;
     tx.commit()?;Ok(())
  }
+ /// Replace geometry without changing attributes, geometry type or optimistic revision.
+ pub fn replace_geometry_json(&self,id:Uuid,expected:u64,geometry:&Value)->Result<(),Error>{
+    if geometry.to_string().len()>512*1024{return Err(Error::Limit);}
+    if geometry.as_object().ok_or(Error::Invalid)?.keys().any(|k|!matches!(k.as_str(),"type"|"coordinates")){return Err(Error::Invalid);}
+    super::vector::strict_coords(&geometry["coordinates"],0)?;
+    let (revision,image)={let mut db=self.lock()?;let tx=db.transaction()?;read(&tx,id)?};
+    if revision!=expected{return Err(Error::Conflict);}
+    let image=image.ok_or(Error::Conflict)?;
+    let limits=ovg_spatial::ValidationLimits{max_vertices:4096,max_rings_per_polygon:128,max_nesting_depth:4};
+    let before=ovg_spatial::parse_xy_wkb(&image.wkb,&limits).map_err(|_|Error::Invalid)?;
+    if ovg_spatial::to_geojson(&before.geometry)["type"]!=geometry["type"]{return Err(Error::Invalid);}
+    let after=ovg_spatial::parse_geojson(geometry,&limits).map_err(|_|Error::Invalid)?;
+    let wkb=ovg_spatial::encode_wkb(&after,None).map_err(|_|Error::Invalid)?;
+    edit::validate(&wkb).map_err(|_|Error::Invalid)?;
+    self.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:expected,wkb:Some(wkb),attributes:image.attributes}])
+ }
  /// Update attributes only, preserving authoritative geometry and requiring the displayed revision.
  pub fn update_attributes(&self,id:Uuid,expected:u64,attrs:Value)->Result<(),Error>{
     let (revision,image)={let mut db=self.lock()?;let tx=db.transaction()?;read(&tx,id)?};
