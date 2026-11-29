@@ -1230,6 +1230,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qgis-plugin-packager"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide",
+ "sha2",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
