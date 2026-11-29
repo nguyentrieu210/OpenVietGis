@@ -11,7 +11,8 @@ import "./qgis-poster-hero.css";
 
 import {apiClient as client} from "./workbenches/app/api";
 // The dev preview (/devui/) keeps its own path so a reload stays on the preview build.
-export const appPath=location.pathname==="/rewrite/copilot.html"?"/rewrite/copilot.html":location.pathname.startsWith("/devui/")?"/devui/":location.pathname==="/app"||location.pathname.startsWith("/app/")?location.pathname:"/app";
+import {workspaceEntryPath} from "./route-compat";
+export const appPath=workspaceEntryPath(location.pathname);
 const authReturnPath=()=>appPath+(appPath.includes("?")?"&":"?")+"auth_complete=1";
 const loginUrl=(provider:string)=>"/api/v1/auth/login/"+encodeURIComponent(provider)+"?return_to="+encodeURIComponent(authReturnPath())+"&prompt=login";
 type Mode="login"|"register";

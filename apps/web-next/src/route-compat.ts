@@ -7,3 +7,11 @@ export function readWorkspaceRoute(path:string){
  try{return {org:decodeURIComponent(match[1]!),project:match[2]?decodeURIComponent(match[2]):"",tool:Object.hasOwn(tools,match[3]??"")?tools[match[3]!]!:null,account:false}}catch{return {org:"",project:"",tool:null,account:false}}
 }
 export const initialWorkspaceRoute=readWorkspaceRoute(typeof location==="undefined"?"/":location.pathname);
+
+// Resolve the current path, not a snapshot taken before login or navigation.
+export function workspaceEntryPath(path:string):string {
+ if(path==="/rewrite/copilot.html")return path;
+ if(path.startsWith("/devui/"))return "/devui/";
+ if(path==="/app"||path.startsWith("/app/")||readWorkspaceRoute(path).org)return path;
+ return "/app";
+}
