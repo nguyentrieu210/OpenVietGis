@@ -23,7 +23,7 @@
       "title": "Topology Inspector / Kiểm tra topology",
       "command": "gis_topology_preview",
       "capability": "topology_preview",
-      "instructions": "Read-only Core topology checks against exact layer revisions: duplicate, invalid, overlap, dangling, outside and gap. Outside/gap require a separate reference boundary. No automatic repair.",
+      "instructions": "Read-only pinned topology: duplicate, invalid, overlap, dangling, outside, gap, adjacency (shared boundary segment without interior overlap), connectivity (exact shared endpoints). Graph checks selected features only, max 128 valid XY EPSG:4326 features. No automatic repair.",
       "sample": {
         "operation": "topology",
         "check": "overlap",
@@ -182,7 +182,7 @@
       "title": "Spatial Statistics / Thống kê không gian",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Projected map coordinates and supplied area, binary distance-band weights, connected-component clusters and descriptive Moran's I. No statistical significance claim.",
+      "instructions": "Distance-band connected components, map-area density and Moran I. Optional 19–999 permutations and explicit nonzero integer seed; conditional random-label test assumes exchangeability. No DBSCAN or calibrated confidence.",
       "sample": {
         "operation": "statistics",
         "crs": 3405,
@@ -209,7 +209,9 @@
             "y": 0,
             "value": 3
           }
-        ]
+        ],
+        "permutations": 99,
+        "seed": 12345
       }
     },
     {
@@ -303,7 +305,7 @@
       "title": "Georeferencer / Định vị ảnh và bản đồ",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp.",
+      "instructions": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp. For actual TIFF files, the trusted Web host can open the existing Core Georeferencer (32 MiB, 2 million pixels, up to 16 bands; separate Core validation).",
       "sample": {
         "operation": "raster_warp",
         "target_crs": 3857,

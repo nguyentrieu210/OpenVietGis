@@ -6,6 +6,7 @@
 //! [`TransferScope::guard`] and [`TransferScope::authorize`].
 
 pub mod delegation;
+mod delegation_records;
 
 use chrono::{DateTime, Utc};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};

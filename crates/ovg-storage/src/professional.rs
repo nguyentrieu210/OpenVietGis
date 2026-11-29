@@ -877,6 +877,115 @@ pub async fn plugin_topology(
         .map_err(db_err)?;
     topology_tx(tx, org, project, req, true).await
 }
+/// Compact exact feature adjacency / endpoint graph, not a road-routing graph.
+fn topology_components(graph: &Value) -> Result<Value, EditError> {
+    let nodes: Vec<String> =
+        serde_json::from_value(graph["nodes"].clone()).map_err(|_| EditError::InvalidRequest)?;
+    let edges: Vec<[String; 2]> =
+        serde_json::from_value(graph["edges"].clone()).map_err(|_| EditError::InvalidRequest)?;
+    if nodes.is_empty()
+        || nodes.len() > 128
+        || edges.len() > 8128
+        || !nodes.windows(2).all(|w| w[0] < w[1])
+    {
+        return Err(EditError::InvalidRequest);
+    }
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut degree = vec![0; nodes.len()];
+    let mut seen = HashSet::new();
+    for [a, b] in &edges {
+        let u = nodes
+            .binary_search(a)
+            .map_err(|_| EditError::InvalidRequest)?;
+        let v = nodes
+            .binary_search(b)
+            .map_err(|_| EditError::InvalidRequest)?;
+        if u >= v || !seen.insert((u, v)) {
+            return Err(EditError::InvalidRequest);
+        }
+        let (x, y) = (root(&mut parent, u), root(&mut parent, v));
+        parent[x.max(y)] = x.min(y);
+        degree[u] += 1;
+        degree[v] += 1;
+    }
+    let mut groups = std::collections::BTreeMap::<usize, Vec<&str>>::new();
+    for (i, n) in nodes.iter().enumerate() {
+        groups.entry(root(&mut parent, i)).or_default().push(n);
+    }
+    let isolated = nodes
+        .iter()
+        .zip(&degree)
+        .filter_map(|(n, d)| (*d == 0).then_some(n))
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"feature_count":nodes.len(),"edge_count":edges.len(),"component_count":groups.len(),
+        "components":groups.into_values().collect::<Vec<_>>(),"isolated_feature_ids":isolated,"edges":edges}),
+    )
+}
+async fn topology_graph(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: Uuid,
+    project: Uuid,
+    src: &PinnedSource,
+    selection: &Selection,
+    check: &str,
+    count: i64,
+    present: i64,
+) -> Result<Value, EditError> {
+    let family = match (check, src.geometry_family.as_str()) {
+        ("adjacency", "Polygon") => "POLYGON",
+        ("connectivity", "LineString") => "LINESTRING",
+        _ => {
+            return Err(EditError::detail(
+                422,
+                "Adjacency requires polygons; connectivity requires lines",
+            ))
+        }
+    };
+    if count != present || !(1..=128).contains(&count) {
+        return Err(EditError::detail(422, "Select 1–128 present features"));
+    }
+    let graph: Option<Value> = sqlx::query_scalar(include_str!("sql/plugin_topology_graph.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&selection.feature_ids)
+        .bind(family)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let graph = graph.ok_or_else(|| {
+        EditError::detail(422, "Invalid geometry or graph vertex budget exceeded")
+    })?;
+    let components = topology_components(&graph)?;
+    Ok(
+        json!({"source_id":src.id,"content_revision":src.content_revision,"schema_revision":src.schema_revision,
+      "crs":4326,"check":check,"complete":true,"population":"selected_features_only",
+      "edge_rule":if family=="POLYGON"{"shared_boundary_segment_without_interior_overlap"}else{"exact_shared_endpoints"},
+      "graph":components,"effect":"preview_only"}),
+    )
+}
+#[cfg(test)]
+mod plugin_graph_tests {
+    use super::*;
+    #[test]
+    fn components_and_isolates() {
+        let g = json!({"nodes":["a","b","c","d"],"edges":[["a","b"],["b","c"]]});
+        let r = topology_components(&g).unwrap();
+        assert_eq!(r["components"], json!([["a", "b", "c"], ["d"]]));
+        assert_eq!(r["isolated_feature_ids"], json!(["d"]));
+        assert!(
+            topology_components(&json!({"nodes":["a","b"],"edges":[["a","b"],["a","b"]]})).is_err()
+        );
+    }
+}
 async fn topology_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org_id: Uuid,
@@ -899,6 +1008,19 @@ async fn topology_tx(
         return Err(EditError::InvalidRequest);
     }
 
+    if plugin && matches!(check, "adjacency" | "connectivity") {
+        return topology_graph(
+            tx,
+            org_id,
+            project_id,
+            &src,
+            &req.primary,
+            check,
+            requested_count,
+            scanned_count,
+        )
+        .await;
+    }
     let primary_sql = selection_sql(
         "$3",
         if req.primary.feature_ids.is_empty() {

@@ -298,7 +298,14 @@ pub(super) async fn topology(read: &mut ProjectRead<'_>, raw: &str) -> Result<Va
     if t.operation != "topology"
         || !matches!(
             t.check.as_str(),
-            "duplicate" | "invalid" | "overlap" | "dangling" | "outside" | "gap"
+            "duplicate"
+                | "invalid"
+                | "overlap"
+                | "dangling"
+                | "outside"
+                | "gap"
+                | "adjacency"
+                | "connectivity"
         )
     {
         return Err(bad());

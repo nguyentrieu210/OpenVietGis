@@ -145,6 +145,14 @@ pub(crate) fn router() -> Router<AppState> {
             post(retry_pinned_transfer_job),
         )
         .route(
+            &format!("{P}/jobs/{{job_id}}/delegations"),
+            get(list_import_delegations).post(prepare_import_delegation),
+        )
+        .route(
+            &format!("{P}/jobs/{{job_id}}/delegations/{{grant_id}}/revoke"),
+            post(revoke_import_delegation),
+        )
+        .route(
             &format!("{P}/artifacts/{{artifact_id}}"),
             get(get_derived_artifact),
         )
@@ -1600,6 +1608,75 @@ fn matches_retry_pin(job: &ovg_storage::transfers::Job, pin: &RetryPin) -> bool 
         && job.status == pin.status
         && job.wire["updated_at"].as_str() == Some(pin.updated_at.as_str())
         && job.wire["scheduled_at"].as_str() == pin.scheduled_at.as_deref()
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrepareDelegation {
+    pin: RetryPin,
+    grant_id: Uuid,
+    principal_id: Uuid,
+    credential_id: Uuid,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    max_attempt: i32,
+    acknowledge_staged_only: bool,
+}
+async fn prepare_import_delegation(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+    raw: Bytes,
+) -> Reply {
+    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    if raw.len() > 4096 {
+        return Err(invalid());
+    }
+    let req: PrepareDelegation = body(&raw)?;
+    if !req.acknowledge_staged_only {
+        return Err(invalid());
+    }
+    if !matches_retry_pin(&job, &req.pin) {
+        return Err(TransferError::conflict(
+            "JOB_REVIEW_CHANGED",
+            "Refresh and review the exact scheduled job.",
+        )
+        .into());
+    }
+    let result = scope
+        .prepare_import_delegation(
+            &job,
+            req.principal_id,
+            req.credential_id,
+            req.expires_at,
+            req.max_attempt,
+            req.grant_id,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
+}
+async fn list_import_delegations(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, false).await?;
+    let result = scope.list_import_delegations(job.id).await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
+}
+async fn revoke_import_delegation(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path(params): Params,
+) -> Reply {
+    let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    let grant_id = param(&params, "grant_id").ok_or_else(invalid)?;
+    let result = scope.revoke_import_delegation(job.id, grant_id).await?;
+    scope.commit().await?;
+    Ok(Json(result).into_response())
 }
 async fn retry_pinned_transfer_job(
     State(state): State<AppState>,

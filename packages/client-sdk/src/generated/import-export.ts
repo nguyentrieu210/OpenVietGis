@@ -165,6 +165,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/jobs/{job_id}/delegations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Human project manager only. Prepared records are not active execution authority. */
+        get: operations["listImportDelegations"];
+        put?: never;
+        /** @description Record staged consent only; does not enable service execution. */
+        post: operations["prepareImportDelegation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/projects/{project_id}/jobs/{job_id}/delegations/{grant_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revokeImportDelegation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}/projects/{project_id}/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
@@ -414,6 +448,70 @@ export interface components {
             status: string;
             updated_at: string;
             scheduled_at: string | null;
+        };
+        PrepareImportDelegation: {
+            pin: components["schemas"]["RetryTransferPin"];
+            /** Format: uuid */
+            grant_id: string;
+            /** Format: uuid */
+            principal_id: string;
+            /** Format: uuid */
+            credential_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            max_attempt: number;
+            /** @constant */
+            acknowledge_staged_only: true;
+        };
+        ImportDelegation: {
+            /** Format: uuid */
+            grant_id: string;
+            /** Format: uuid */
+            organization_id: string;
+            /** Format: uuid */
+            project_id: string;
+            /** Format: uuid */
+            job_id: string;
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: uuid */
+            source_asset_id: string;
+            source_sha256: string;
+            request_fingerprint: string;
+            inspection_fingerprint: string;
+            /** Format: uuid */
+            grantor_user_id: string;
+            /** Format: uuid */
+            principal_id: string;
+            /** Format: uuid */
+            credential_id: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            not_before: string;
+            /** Format: date-time */
+            expires_at: string;
+            max_attempt: number;
+        };
+        ImportDelegationRecord: {
+            grant: components["schemas"]["ImportDelegation"];
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** @constant */
+            execution_supported: false;
+        };
+        ImportDelegationList: {
+            items: components["schemas"]["ImportDelegationRecord"][];
+            /** @constant */
+            execution_supported: false;
+        };
+        ImportDelegationRevoked: {
+            /** Format: uuid */
+            grant_id: string;
+            /** @constant */
+            revoked: true;
+            /** @constant */
+            execution_supported: false;
         };
         TransferJob: {
             /** Format: uuid */
@@ -798,6 +896,88 @@ export interface operations {
             403: components["responses"]["ErrorDetail"];
             404: components["responses"]["ErrorDetail"];
             409: components["responses"]["TransferError"];
+        };
+    };
+    listImportDelegations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                job_id: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prepared and revoked delegation records */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDelegationList"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+        };
+    };
+    prepareImportDelegation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                job_id: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareImportDelegation"];
+            };
+        };
+        responses: {
+            /** @description Prepared delegation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDelegationRecord"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            409: components["responses"]["TransferError"];
+        };
+    };
+    revokeImportDelegation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+                project_id: components["parameters"]["ProjectId"];
+                job_id: components["parameters"]["JobId"];
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked staged record */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportDelegationRevoked"];
+                };
+            };
+            403: components["responses"]["ErrorDetail"];
+            404: components["responses"]["ErrorDetail"];
         };
     };
     getDerivedArtifact: {

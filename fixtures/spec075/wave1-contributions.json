@@ -74,7 +74,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Read-only Core topology checks against exact layer revisions: duplicate, invalid, overlap, dangling, outside and gap. Outside/gap require a separate reference boundary. No automatic repair."
+          "text": "Read-only pinned topology: duplicate, invalid, overlap, dangling, outside, gap, adjacency (shared boundary segment without interior overlap), connectivity (exact shared endpoints). Graph checks selected features only, max 128 valid XY EPSG:4326 features. No automatic repair."
         },
         {
           "kind": "input",
@@ -397,7 +397,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Projected map coordinates and supplied area, binary distance-band weights, connected-component clusters and descriptive Moran's I. No statistical significance claim."
+          "text": "Distance-band connected components, map-area density and Moran I. Optional 19–999 permutations and explicit nonzero integer seed; conditional random-label test assumes exchangeability. No DBSCAN or calibrated confidence."
         },
         {
           "kind": "input",
@@ -454,7 +454,9 @@
           "y": 0,
           "value": 3
         }
-      ]
+      ],
+      "permutations": 99,
+      "seed": 12345
     },
     "additional_actions": []
   },
@@ -644,7 +646,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp."
+          "text": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp. For actual TIFF files, the trusted Web host can open the existing Core Georeferencer (32 MiB, 2 million pixels, up to 16 bands; separate Core validation)."
         },
         {
           "kind": "input",

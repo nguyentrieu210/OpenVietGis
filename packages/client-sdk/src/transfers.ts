@@ -190,6 +190,24 @@ export async function retryPinnedTransferJob(
   ));
 }
 
+export type PrepareImportDelegation=components["schemas"]["PrepareImportDelegation"];
+export type ImportDelegationRecord=components["schemas"]["ImportDelegationRecord"];
+export type ImportDelegationList=components["schemas"]["ImportDelegationList"];
+export type ImportDelegationRevoked=components["schemas"]["ImportDelegationRevoked"];
+function delegationPath(org:string,project:string,job:string){
+ return `${projectBase(org,project)}/jobs/${encodeURIComponent(job)}/delegations`;
+}
+/** Staged consent only. Never interpret a record as an active worker grant. */
+export function prepareImportDelegation(client:ApiClient,org:string,project:string,job:string,input:PrepareImportDelegation){
+ return wrapTransfer(()=>client.request<ImportDelegationRecord>(delegationPath(org,project,job),{method:"POST",body:JSON.stringify(input)}));
+}
+export function listImportDelegations(client:ApiClient,org:string,project:string,job:string){
+ return wrapTransfer(()=>client.request<ImportDelegationList>(delegationPath(org,project,job)));
+}
+export function revokeImportDelegation(client:ApiClient,org:string,project:string,job:string,grant:string){
+ return wrapTransfer(()=>client.request<ImportDelegationRevoked>(`${delegationPath(org,project,job)}/${encodeURIComponent(grant)}/revoke`,{method:"POST"}));
+}
+
 export async function getDerivedArtifact(
   client: ApiClient,
   organizationId: string,

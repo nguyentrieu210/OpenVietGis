@@ -38,5 +38,6 @@ durably claimed attempt number, grant, job, principal and credential.
 
 The initial policy deliberately limits grants to a single scheduled snapshot
 import and a named credential. A rotated credential requires a fresh grant.
-There is no autonomous scheduling, grant persistence, issuance/revocation
-endpoint or delegated TransferScope in this slice.
+Migration 0062 and human manager prepare/list/revoke endpoints persist staged consent.
+The API explicitly returns execution_supported=false; RLS denies service access.
+There is no autonomous scheduling or delegated TransferScope.

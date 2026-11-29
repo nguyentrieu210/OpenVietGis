@@ -1,17 +1,17 @@
 # Acceptance matrix
-Status all NOT RUN. Record commit SHA, runner, fixture checksum, expected/actual, tolerance, profile, output/log artifact and reviewer. Unsupported profiles cannot be marked passed. Each plugin must additionally pass authorized/denied invocation, upgrade/disable/export, malformed input, cancellation where applicable, tenant isolation, accessibility and regressions.
+Status: Wave 1 component checks PARTIAL; remaining release gates NOT RUN. See wave1-consolidated-acceptance.md. Record commit SHA, runner, fixture checksum, expected/actual, tolerance, profile, output/log artifact and reviewer. Unsupported profiles cannot be marked passed. Each plugin must additionally pass authorized/denied invocation, upgrade/disable/export, malformed input, cancellation where applicable, tenant isolation, accessibility and regressions.
 | ID | Domain oracle | Proposed profile | Evidence |
 |---|---|---|---|
-| PLG-001 | compare polygon overlay area and attributes with independent fixtures | W/D; M field subset | NOT RUN |
-| PLG-002 | find seeded overlap/gap and repair only approved features | W/D; M field subset | NOT RUN |
-| PLG-003 | bow-tie fixture repaired with audit and original retained | W/D; M field subset | NOT RUN |
-| PLG-004 | known graph shortest path and unreachable node | W/D; M field subset | NOT RUN |
-| PLG-005 | reference statistic and reproducible seed | W/D; M field subset | NOT RUN |
-| PLG-006 | holdout error and variogram parameters recorded | W/D; M field subset | NOT RUN |
-| PLG-007 | independent control points and reject missing CRS | W/D; M field subset | NOT RUN |
-| PLG-008 | known affine control points and residual report | W/D; M field subset | NOT RUN |
-| PLG-009 | known geometry tolerance and undo/redo | W/D; M field subset | NOT RUN |
-| PLG-010 | round-trip schema, restart and idempotent rerun | W/D; M field subset | NOT RUN |
+| PLG-001 | compare polygon overlay area and attributes with independent fixtures | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-002 | find seeded overlap/gap and repair only approved features | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-003 | bow-tie fixture repaired with audit and original retained | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-004 | known graph shortest path and unreachable node | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-005 | reference statistic and reproducible seed | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-006 | holdout error and variogram parameters recorded | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-007 | independent control points and reject missing CRS | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-008 | known affine control points and residual report | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-009 | known geometry tolerance and undo/redo | W/D; M field subset | PARTIAL — consolidated review |
+| PLG-010 | round-trip schema, restart and idempotent rerun | W/D; M field subset | PARTIAL — consolidated review |
 | PLG-011 | propose then confirm a mutation; deny cross-project tool | W/D; M capability-gated | NOT RUN |
 | PLG-012 | publish bounded agent and replay logged tool trace | W/D; M capability-gated | NOT RUN |
 | PLG-013 | parallel tasks converge and cancel without orphan jobs | W/D; M capability-gated | NOT RUN |

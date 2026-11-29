@@ -46,6 +46,10 @@ enum Request {
         samples: Vec<Sample>,
         distance_band: f64,
         area_m2: f64,
+        #[serde(default)]
+        permutations: Option<u32>,
+        #[serde(default)]
+        seed: Option<u32>,
     },
     Transform {
         source_crs: u32,
@@ -458,7 +462,14 @@ pub fn network_preview_with_rules(
       "distance_basis":"web_mercator_map_units_not_ground_distance","turn_restrictions_applied":!rules.prohibited_turns.is_empty(),"direction_rule_count":rules.directions.len(),"prohibited_turn_count":rules.prohibited_turns.len(),"export_geojson":export_geojson,"effect":"preview_only"}),
     )
 }
-fn statistics(crs: u32, s: Vec<Sample>, band: f64, area: f64) -> Result<Value, AppError> {
+fn statistics(
+    crs: u32,
+    s: Vec<Sample>,
+    band: f64,
+    area: f64,
+    permutations: Option<u32>,
+    seed: Option<u32>,
+) -> Result<Value, AppError> {
     if !planar(crs)
         || !valid_samples(&s)
         || !bounded(band, 1e7)
@@ -508,11 +519,56 @@ fn statistics(crs: u32, s: Vec<Sample>, band: f64, area: f64) -> Result<Value, A
     } else {
         None
     };
+    let permutation_test = match (permutations, seed) {
+        (None, None) => Value::Null,
+        (Some(k), Some(seed)) if (19..=999).contains(&k) && seed != 0 => {
+            let observed = moran.ok_or_else(bad)?;
+            // Fixed xorshift32 and rejection sampling for reproducible Fisher-Yates.
+            let mut state = seed;
+            let mut uniform = |bound: u32| {
+                let limit = u32::MAX - u32::MAX % bound;
+                loop {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    if state <= limit {
+                        return (state - 1) % bound;
+                    }
+                }
+            };
+            let centered = s.iter().map(|p| p.value - mean).collect::<Vec<_>>();
+            let expected = -1. / (n - 1) as f64;
+            let mut extreme = 0;
+            for _ in 0..k {
+                let mut shuffled = centered.clone();
+                for i in (1..n).rev() {
+                    let j = uniform((i + 1) as u32) as usize;
+                    shuffled.swap(i, j);
+                }
+                let c = (0..n)
+                    .map(|i| {
+                        neighbors[i]
+                            .iter()
+                            .map(|&j| shuffled[i] * shuffled[j])
+                            .sum::<f64>()
+                    })
+                    .sum::<f64>();
+                let v = n as f64 / weights as f64 * c / variance;
+                if (v - expected).abs() + 1e-12 >= (observed - expected).abs() {
+                    extreme += 1;
+                }
+            }
+            json!({"method":"two_sided_random_label_permutation","seed":seed,"permutations":k,
+              "expected_moran_i":expected,"extreme_count":extreme,"pseudo_p_value":(extreme+1) as f64/(k+1) as f64,
+              "assumption":"exchangeable_labels_fixed_graph"})
+        }
+        _ => return Err(bad()),
+    };
     Ok(
         json!({"crs":crs,"count":n,"density_per_map_km2":n as f64*1e6/area,"mean":mean,
     "moran_i":moran,"weight_model":"symmetric_binary_distance_band","distance_band":band,
     "cluster_method":"distance_band_connected_components","cluster_labels":labels,"cluster_count":count,
-    "area_basis":"user_supplied_projected_map_area","inference":"descriptive_only"}),
+    "area_basis":"user_supplied_projected_map_area","inference":if permutation_test.is_null(){"descriptive_only"}else{"conditional_random_label_test"},"permutation_test":permutation_test}),
     )
 }
 fn estimate(
@@ -1227,7 +1283,9 @@ pub fn preview(raw: &str) -> Result<Value, AppError> {
             samples,
             distance_band,
             area_m2,
-        } => statistics(crs, samples, distance_band, area_m2),
+            permutations,
+            seed,
+        } => statistics(crs, samples, distance_band, area_m2, permutations, seed),
         Request::Transform {
             source_crs,
             target_crs,
@@ -1284,6 +1342,40 @@ mod tests {
     use super::*;
     fn run(v: Value) -> Result<Value, AppError> {
         preview(&v.to_string())
+    }
+    #[test]
+    fn wave1_independent_numerical_fixture() {
+        let all: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/spec075/wave1-contributions.json"
+        ))
+        .unwrap();
+        let mut cases = serde_json::Map::new();
+        for id in ["PLG-005", "PLG-006", "PLG-007"] {
+            let input = all
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["id"] == id)
+                .unwrap()["sample"]
+                .clone();
+            let output = run(input.clone()).unwrap();
+            cases.insert(id.into(), json!({"input":input,"output":output}));
+        }
+        if let Ok(path) = std::env::var("OVG075_NUMERICAL_FIXTURE_PATH") {
+            std::fs::write(path, serde_json::to_vec(&cases).unwrap()).unwrap();
+        }
+    }
+    #[test]
+    fn moran_seeded_permutation_reference() {
+        let raw = json!({"operation":"statistics","crs":3857,"samples":[{"x":0,"y":0,"value":1},{"x":1,"y":0,"value":1},{"x":10,"y":0,"value":3},{"x":11,"y":0,"value":3}],"distance_band":1.1,"area_m2":100,"permutations":99,"seed":12345});
+        let r = run(raw.clone()).unwrap();
+        assert_eq!(r["moran_i"], 1.);
+        assert_eq!(r, run(raw.clone()).unwrap());
+        let p = r["permutation_test"]["pseudo_p_value"].as_f64().unwrap();
+        assert!((0.01..=1.).contains(&p));
+        let mut invalid = raw;
+        invalid["seed"] = json!(0);
+        assert!(run(invalid).is_err());
     }
     #[test]
     fn network_turn_restriction_uses_incoming_edge_state() {

@@ -189,3 +189,43 @@ async fn paginated_catalog_disabled_and_snapshot_conflict() {
         }
     }
 }
+
+#[tokio::test]
+async fn staged_etl_delegation_is_human_only() {
+    let app = Router::new()
+        .nest("/api/v1", routes::api_v1_router())
+        .with_state(AppState::new(AppConfig::default(), None).unwrap());
+    let base="/api/v1/organizations/11000000-0000-0000-0000-000000000001/projects/31000000-0000-0000-0000-000000000001/jobs/41000000-0000-0000-0000-000000000001";
+    for (method, path) in [
+        ("GET", format!("{base}/delegations")),
+        ("POST", format!("{base}/delegations")),
+        (
+            "POST",
+            format!("{base}/delegations/71000000-0000-0000-0000-000000000001/revoke"),
+        ),
+    ] {
+        for bearer in [false, true] {
+            let mut req = Request::builder().method(method).uri(&path);
+            if bearer {
+                req = req.header("Authorization", "Bearer synthetic-fixture-only");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("{base}/retry-delegated"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
