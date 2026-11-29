@@ -66,7 +66,7 @@ pub fn availability(platform: Platform, api: &str, web_enabled: bool) -> HostAva
         reason,
     }
 }
-pub const READ_COMMANDS: [(&str, &str); 8] = [
+pub const READ_COMMANDS: [(&str, &str); 9] = [
     ("host_context", "host_context"),
     ("host_notice", "host_notice"),
     ("gis_layers", "map_view"),
@@ -75,6 +75,7 @@ pub const READ_COMMANDS: [(&str, &str); 8] = [
     ("gis_professional_preview", "professional_preview"),
     ("gis_topology_preview", "topology_preview"),
     ("gis_network_preview", "network_preview"),
+    ("gis_repair_preview", "repair_preview"),
 ];
 /// Same reviewed capability mapping for all hosts. This validates the document,
 /// but only a currently qualified host can obtain authorization to execute.
@@ -89,6 +90,7 @@ pub fn read_only_policies(key: &str, caps: &BTreeSet<String>) -> BTreeMap<String
                         | "professional_preview"
                         | "topology_preview"
                         | "network_preview"
+                        | "repair_preview"
                 ) && caps.contains("map_view"))
         })
         .map(|(command, cap)| {
@@ -136,7 +138,8 @@ pub fn validate_read_only(
             "gis_processing_plan"
             | "gis_professional_preview"
             | "gis_topology_preview"
-            | "gis_network_preview" => field("request", true),
+            | "gis_network_preview"
+            | "gis_repair_preview" => field("request", true),
             _ => false,
         };
         if !valid {

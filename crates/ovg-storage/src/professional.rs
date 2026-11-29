@@ -56,6 +56,7 @@ pub struct SchemaParams {
 #[derive(Debug, Clone)]
 struct PinnedSource {
     id: Uuid,
+    kind: String,
     stored_crs: i32,
     schema_state: String,
     geometry_family: String,
@@ -190,6 +191,7 @@ async fn pinned_tx(
     }
 
     Ok(PinnedSource {
+        kind,
         id: src_row.try_get("id").map_err(db_err)?,
         stored_crs: stored_crs.unwrap_or(4326),
         schema_state: src_row.try_get("schema_state").map_err(db_err)?,
@@ -1598,5 +1600,70 @@ pub async fn plugin_network_lines(
     }
     Ok(
         json!({"source_id":src.id,"content_revision":src.content_revision,"schema_revision":src.schema_revision,"crs":src.stored_crs,"lines":rows}),
+    )
+}
+
+/// Read-only, single-feature repair review under the current project scope.
+/// Never changes the source; the trusted host may submit a separate Core
+/// changeset, subject to its own edit ACL and revision checks.
+pub async fn plugin_repair_feature(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    spec: &Selection,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" || spec.feature_ids.len() != 1 {
+        return Err(EditError::InvalidRequest);
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let src = pinned_tx(tx, org, project, spec, false, false).await?;
+    if src.geometry_family != "Polygon" || src.stored_crs != 4326 || src.feature_count > 5000 {
+        return Err(EditError::detail(
+            422,
+            "Repair requires a ready EPSG:4326 Polygon source with at most 5000 features",
+        ));
+    }
+    let (count, present) = topology_population(tx, org, project, &src, spec).await?;
+    if count != 1 || present != 1 {
+        return Err(EditError::detail(422, "Select one present polygon"));
+    }
+    let result: Value = sqlx::query_scalar(include_str!("sql/plugin_repair_feature.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids[0])
+        .bind(&src.content_revision)
+        .bind(&src.schema_revision)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(op_err)?
+        .ok_or_else(|| EditError::detail(422, "Invalid or oversized repair input"))?;
+    if validate_ready_geojson(&result["original"], Some("Polygon"), 4326).is_err() {
+        return Err(EditError::detail(
+            422,
+            "Original coordinate domain unsupported",
+        ));
+    }
+    if result["valid"] != true
+        || result["empty"] != false
+        || !matches!(result["type"].as_str(), Some("POLYGON" | "MULTIPOLYGON"))
+    {
+        return Err(EditError::detail(
+            422,
+            "Repair did not yield valid polygonal geometry",
+        ));
+    }
+    let apply_eligible = src.kind != "reference_fixture"
+        && result["type"] == "POLYGON"
+        && validate_ready_geojson(&result["repaired"], Some("Polygon"), 4326).is_ok();
+    Ok(
+        json!({"schema":"openvietgis.repair.review.v1","layer_id":spec.layer_id,"source_id":src.id,
+       "feature_id":spec.feature_ids[0],"content_revision":src.content_revision,"schema_revision":src.schema_revision,
+       "crs":4326,"result":result,"apply_eligible":apply_eligible,"effect":"preview_only",
+       "original_invalid":true,"restore_invalid_original_supported":false}),
     )
 }

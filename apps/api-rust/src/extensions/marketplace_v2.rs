@@ -161,6 +161,7 @@ fn verified_all(
                 allowed.insert(format!("ext.{}.professional_preview", e.extension_key));
                 allowed.insert(format!("ext.{}.topology_preview", e.extension_key));
                 allowed.insert(format!("ext.{}.network_preview", e.extension_key));
+                allowed.insert(format!("ext.{}.repair_preview", e.extension_key));
             }
             for cap in ["host_context", "host_notice", "map_view"] {
                 if caps.iter().any(|v| v.as_str() == Some(cap)) {

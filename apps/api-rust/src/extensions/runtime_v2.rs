@@ -496,6 +496,15 @@ async fn run(
             .map_err(|_| invalid("invalid layer id"))?;
             layer_summary(&read.get_layer(id).await?)
         }
+        "gis_repair_preview" => {
+            super::professional_preview::repair_feature(
+                read,
+                body.input["request"]
+                    .as_str()
+                    .ok_or_else(|| invalid("repair request required"))?,
+            )
+            .await?
+        }
         "gis_network_preview" => {
             super::professional_preview::network(
                 read,

@@ -41,7 +41,7 @@
       "title": "Geometry Repair / Sửa hình học",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Preview MakeValid for supplied XY polygon in EPSG:4326. Original retained in result; no edit or automatic save. Multipart output may require further supported geometry conversion.",
+      "instructions": "Preview supplied polygon or review one stored invalid EPSG:4326 Polygon at exact layer revisions. Only a single valid Polygon can be confirmed through Core changeset; multipart is preview/export only. Invalid original is retained in history but cannot be restored by ordinary revert.",
       "sample": {
         "operation": "repair",
         "crs": 4326,
@@ -72,7 +72,26 @@
             ]
           ]
         }
-      }
+      },
+      "additional_actions": [
+        {
+          "id": "repair_feature",
+          "label": "Kiểm tra và sửa đối tượng / Repair feature",
+          "command": "gis_repair_preview",
+          "capability": "repair_preview",
+          "sample": {
+            "operation": "repair_feature",
+            "primary": {
+              "layer_id": "10000000-0000-0000-0000-000000000001",
+              "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "feature_ids": [
+                "fixture_polygon"
+              ]
+            }
+          }
+        }
+      ]
     },
     {
       "id": "PLG-004",

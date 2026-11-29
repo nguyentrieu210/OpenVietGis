@@ -1,13 +1,16 @@
+import {repairDraft,repairRuntimeIdentity,type RepairDraft} from "./plugin-repair-review";
+import {verifyEditReceipt} from "./edit-transaction";
 import React,{useEffect,useRef,useState} from "react";
-import {getPluginV2Runtime,invokePluginV2,confirmPluginProcessing,setPluginV2Grant,loadCsrfToken,type ApiClient,type PluginV2Runtime,type PluginV2Widget,type PluginProcessingProposal} from "@openvietgis/client-sdk";
+import {commitChangeset,getPluginV2Runtime,invokePluginV2,confirmPluginProcessing,setPluginV2Grant,loadCsrfToken,type ApiClient,type PluginV2Runtime,type PluginV2Widget,type PluginProcessingProposal} from "@openvietgis/client-sdk";
 
 export function DeclarativePluginPanel({client,org,project,manifest,canManage,onClose}:{client:ApiClient;org:string;project:string;manifest:string;canManage:boolean;onClose:()=>void}){
  const [runtime,setRuntime]=useState<PluginV2Runtime|null>(null),[values,setValues]=useState<Record<string,string>>({}),[output,setOutput]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [proposal,setProposal]=useState<PluginProcessingProposal|null>(null);
+ const [repair,setRepair]=useState<RepairDraft|null>(null),[repairAck,setRepairAck]=useState(false);
  const active=useRef<AbortController|null>(null),flight=useRef(false),generation=useRef(0),runtimeIdentity=useRef("");
  useEffect(()=>{
-  const ctrl=new AbortController();active.current=ctrl;setRuntime(null);setProposal(null);setValues({});setOutput("");setError("");setBusy(false);flight.current=false;runtimeIdentity.current="";
-  const refresh=()=>{if(flight.current)return;const revision=++generation.current;void getPluginV2Runtime(client,org,project,manifest,ctrl.signal).then(r=>{if(!ctrl.signal.aborted&&!flight.current&&revision===generation.current){const identity=r.release_digest+":"+r.lock_digest+":"+r.grant_revision+":"+r.catalog_epoch;if(runtimeIdentity.current!==identity||!r.granted){setOutput("");setProposal(null)}runtimeIdentity.current=identity;setRuntime(r);setError("")}}).catch(()=>{if(!ctrl.signal.aborted&&!flight.current&&revision===generation.current){setRuntime(null);setProposal(null);setOutput("");setError("Plugin khai báo chưa được bật hoặc không còn đủ quyền.")}})};
+  const ctrl=new AbortController();active.current=ctrl;setRuntime(null);setProposal(null);setRepair(null);setRepairAck(false);setValues({});setOutput("");setError("");setBusy(false);flight.current=false;runtimeIdentity.current="";
+  const refresh=()=>{if(flight.current)return;const revision=++generation.current;void getPluginV2Runtime(client,org,project,manifest,ctrl.signal).then(r=>{if(!ctrl.signal.aborted&&!flight.current&&revision===generation.current){const identity=repairRuntimeIdentity(r);if(runtimeIdentity.current!==identity||!r.granted){setOutput("");setProposal(null)}runtimeIdentity.current=identity;setRuntime(r);setError("")}}).catch(()=>{if(!ctrl.signal.aborted&&!flight.current&&revision===generation.current){setRuntime(null);setProposal(null);setRepair(null);setRepairAck(false);setOutput("");setError("Plugin khai báo chưa được bật hoặc không còn đủ quyền.")}})};
   refresh();const timer=window.setInterval(refresh,15000);
   return()=>{window.clearInterval(timer);ctrl.abort();active.current=null};
  },[client,org,project,manifest]);
@@ -23,12 +26,15 @@ export function DeclarativePluginPanel({client,org,project,manifest,canManage,on
    else if(field.kind==="boolean"){if(value!=="true"&&value!=="false"){setError("Giá trị boolean không hợp lệ");return}input[key]=value==="true"}
    else {const n=Number(value);if(!Number.isFinite(n)||(field.kind==="integer"&&!Number.isSafeInteger(n))){setError("Giá trị số không hợp lệ");return}input[key]=n}
   }
-  ++generation.current;flight.current=true;setBusy(true);setError("");setOutput("");setProposal(null);
+  ++generation.current;flight.current=true;setBusy(true);setError("");setOutput("");setProposal(null);setRepair(null);setRepairAck(false);
   try{
    await loadCsrfToken(client);if(ctrl.signal.aborted)return;
    const result=await invokePluginV2(client,org,project,runtime,actionId,input,crypto.randomUUID(),ctrl.signal);
    if(!ctrl.signal.aborted){
     setOutput(JSON.stringify(result.output,null,2));
+    if(action.command_id==="gis_repair_preview"&&result.command_id===action.command_id&&typeof input.request==="string"){
+     setRepair(repairDraft(result.output,input.request,result.receipt_id,crypto.randomUUID(),runtime));
+    }
     if(result.command_id==="gis_processing_plan"){
      const p=result.output as Partial<PluginProcessingProposal>;
      if(p&&p.requires_human_confirmation===true&&typeof p.proposal_id==="string"&&typeof p.plan_digest==="string"&&/^[0-9a-f]{64}$/.test(p.plan_digest))setProposal(p as PluginProcessingProposal);
@@ -39,10 +45,10 @@ export function DeclarativePluginPanel({client,org,project,manifest,canManage,on
  };
  const changeGrant=async(enabled:boolean)=>{
   const ctrl=active.current;if(!canManage||!runtime||!ctrl||ctrl.signal.aborted||flight.current)return;
-  ++generation.current;flight.current=true;setBusy(true);setError("");setOutput("");setProposal(null);
+  ++generation.current;flight.current=true;setBusy(true);setError("");setOutput("");setProposal(null);setRepair(null);setRepairAck(false);
   try{await loadCsrfToken(client);if(ctrl.signal.aborted)return;
    const result=await setPluginV2Grant(client,org,project,runtime,enabled,ctrl.signal);
-   if(!ctrl.signal.aborted){runtimeIdentity.current=runtime.release_digest+":"+runtime.lock_digest+":"+result.grant_revision+":"+runtime.catalog_epoch;setRuntime({...runtime,granted:result.granted,grant_revision:result.grant_revision})}
+   if(!ctrl.signal.aborted){runtimeIdentity.current=repairRuntimeIdentity({...runtime,grant_revision:result.grant_revision});setRuntime({...runtime,granted:result.granted,grant_revision:result.grant_revision})}
   }catch{if(!ctrl.signal.aborted)setError("Không thể cập nhật quyền. Hãy mở lại plugin.")}
   finally{if(!ctrl.signal.aborted){flight.current=false;setBusy(false)}}
  };
@@ -51,8 +57,24 @@ export function DeclarativePluginPanel({client,org,project,manifest,canManage,on
   ++generation.current;flight.current=true;setBusy(true);setError("");
   try{await loadCsrfToken(client);if(ctrl.signal.aborted)return;
    const result=await confirmPluginProcessing(client,org,project,runtime,proposal,ctrl.signal);
-   if(!ctrl.signal.aborted){setProposal(null);setOutput("Job "+result.job.id+" · "+result.job.status+". Mở công cụ Processing của Core để chạy hoặc hủy.")}
+   if(!ctrl.signal.aborted){setProposal(null);setRepair(null);setRepairAck(false);setOutput("Job "+result.job.id+" · "+result.job.status+". Mở công cụ Processing của Core để chạy hoặc hủy.")}
   }catch{if(!ctrl.signal.aborted)setError("Không thể xác nhận. Đề xuất có thể hết hạn hoặc dữ liệu đã đổi.")}
+  finally{if(!ctrl.signal.aborted){flight.current=false;setBusy(false)}}
+ };
+ // A user-owned Core edit, not a plugin mutation command. No property edits
+ // or arbitrary operation types are accepted from the plugin result.
+ const confirmRepair=async()=>{
+  const ctrl=active.current,d=repair;
+  if(!canManage||!runtime?.granted||!d||!repairAck||!ctrl||ctrl.signal.aborted||flight.current)return;
+  ++generation.current;flight.current=true;setBusy(true);setError("");
+  try{
+   const current=await getPluginV2Runtime(client,org,project,manifest,ctrl.signal);
+   if(ctrl.signal.aborted)return;
+   if(!current.granted||repairRuntimeIdentity(current)!==d.runtimeIdentity)throw Error("stale repair");
+   const csrf=await loadCsrfToken(client);if(ctrl.signal.aborted)return;
+   const receipt=verifyEditReceipt(await commitChangeset(client,org,project,d.sourceId,d.body,csrf),d.sourceId,d.body);
+   if(!ctrl.signal.aborted){setRepair(null);setRepairAck(false);setOutput("Đã lưu changeset "+receipt.id+". Bản gốc được ghi trong lịch sử. Core không cho khôi phục trực tiếp hình học gốc không hợp lệ.");}
+  }catch{if(!ctrl.signal.aborted)setError("Chưa xác nhận kết quả lưu. Kiểm tra lịch sử changeset; nếu thử lại, giữ nguyên yêu cầu này. Dữ liệu hoặc quyền có thể đã thay đổi.")}
   finally{if(!ctrl.signal.aborted){flight.current=false;setBusy(false)}}
  };
  const exportResult=()=>{
@@ -69,5 +91,5 @@ export function DeclarativePluginPanel({client,org,project,manifest,canManage,on
    default:return null;
   }
  });
- return <section className="partner-form" aria-label="Plugin khai báo v2"><button onClick={onClose}>Đóng plugin v2</button><p className="live-note">Runtime thử nghiệm · đọc và đề xuất xử lý · không chạy mã tải về.</p>{!runtime&&!error&&<p>Đang xác minh plugin…</p>}{runtime&&<div><p>Quyền thực thi: {runtime.granted?"Đã cấp":"Chưa cấp"}</p><ul>{runtime.permissions.map(p=><li key={p}>{p.endsWith(".map_view")?"Đọc tên lớp, loại hình học, số đối tượng và mã lớp trong dự án":p.endsWith(".network_preview")?"Đọc tuyến đường được phép, tìm đường theo đỉnh chung; không ghi lớp":p.endsWith(".topology_preview")?"Đọc hình học và kiểm tra topology trên lớp được phép trong dự án":p.endsWith(".professional_preview")?"Tính toán xem trước trên dữ liệu nhập; không ghi vào dự án":p.endsWith(".processing_plan")?"Đề xuất job GIS, chỉ quản lý dự án xác nhận mới được xếp hàng":p}</li>)}</ul>{runtime.dependency_lock.length>0&&<details><summary>Phiên bản đã khóa ({runtime.dependency_lock.length})</summary><ul>{runtime.dependency_lock.map(p=><li key={p.key}>{p.key} · {p.version}</li>)}</ul></details>}{canManage&&<button disabled={busy} onClick={()=>void changeGrant(!runtime.granted)}>{runtime.granted?"Thu hồi quyền":"Cấp quyền cho phiên bản này"}</button>}{runtime.granted&&render(runtime.document.widgets)}</div>}{error&&<p role="alert">{error}</p>}{output&&<pre aria-live="polite">{output}</pre>}{output.startsWith("{")&&runtime?.granted&&<button type="button" disabled={busy} onClick={exportResult}>Xuất kết quả JSON / Export JSON</button>}{proposal&&canManage&&<div><p>Đề xuất hết hạn sau 5 phút. Xác nhận sẽ tạo job có thể xuất lớp dữ liệu mới qua Core; chưa chạy thuật toán.</p><button disabled={busy} onClick={()=>void confirm()}>Xác nhận đưa job vào hàng đợi</button><button disabled={busy} onClick={()=>{setProposal(null);setOutput("")}}>Bỏ đề xuất</button></div>}</section>
+ return <section className="partner-form" aria-label="Plugin khai báo v2"><button onClick={onClose}>Đóng plugin v2</button><p className="live-note">Runtime thử nghiệm · đọc và đề xuất xử lý · không chạy mã tải về.</p>{!runtime&&!error&&<p>Đang xác minh plugin…</p>}{runtime&&<div><p>Quyền thực thi: {runtime.granted?"Đã cấp":"Chưa cấp"}</p><ul>{runtime.permissions.map(p=><li key={p}>{p.endsWith(".map_view")?"Đọc tên lớp, loại hình học, số đối tượng và mã lớp trong dự án":p.endsWith(".repair_preview")?"Đọc một polygon lỗi theo revision và xem trước sửa; lưu qua quyền chỉnh sửa Core riêng":p.endsWith(".network_preview")?"Đọc tuyến đường được phép, tìm đường theo đỉnh chung; không ghi lớp":p.endsWith(".topology_preview")?"Đọc hình học và kiểm tra topology trên lớp được phép trong dự án":p.endsWith(".professional_preview")?"Tính toán xem trước trên dữ liệu nhập; không ghi vào dự án":p.endsWith(".processing_plan")?"Đề xuất job GIS, chỉ quản lý dự án xác nhận mới được xếp hàng":p}</li>)}</ul>{runtime.dependency_lock.length>0&&<details><summary>Phiên bản đã khóa ({runtime.dependency_lock.length})</summary><ul>{runtime.dependency_lock.map(p=><li key={p.key}>{p.key} · {p.version}</li>)}</ul></details>}{canManage&&<button disabled={busy} onClick={()=>void changeGrant(!runtime.granted)}>{runtime.granted?"Thu hồi quyền":"Cấp quyền cho phiên bản này"}</button>}{runtime.granted&&render(runtime.document.widgets)}</div>}{error&&<p role="alert">{error}</p>}{output&&<pre aria-live="polite">{output}</pre>}{output.startsWith("{")&&runtime?.granted&&<button type="button" disabled={busy} onClick={exportResult}>Xuất kết quả JSON / Export JSON</button>}{repair&&canManage&&<div className="partner-form"><strong>Xác nhận sửa đối tượng {repair.featureId}</strong><p>Chỉ cập nhật hình học Polygon đơn qua changeset của Core, giữ thuộc tính. Core lưu hình học trước/sau, nhưng không cho revert về polygon vốn không hợp lệ. Hãy xuất bản xem trước nếu cần lưu bản gốc.</p><label><input type="checkbox" checked={repairAck} disabled={busy} onChange={e=>setRepairAck(e.target.checked)}/>Tôi đã kiểm tra hình học và chấp nhận giới hạn khôi phục.</label><button disabled={busy||!repairAck||!runtime?.granted} onClick={()=>void confirmRepair()}>Xác nhận lưu sửa hình học</button></div>}{proposal&&canManage&&<div><p>Đề xuất hết hạn sau 5 phút. Xác nhận sẽ tạo job có thể xuất lớp dữ liệu mới qua Core; chưa chạy thuật toán.</p><button disabled={busy} onClick={()=>void confirm()}>Xác nhận đưa job vào hàng đợi</button><button disabled={busy} onClick={()=>{setProposal(null);setRepair(null);setRepairAck(false);setOutput("")}}>Bỏ đề xuất</button></div>}</section>
 }

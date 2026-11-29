@@ -121,7 +121,8 @@
     "id": "PLG-003",
     "key": "partner_fixture_geometry_repair",
     "permissions": [
-      "ext.partner_fixture_geometry_repair.professional_preview"
+      "ext.partner_fixture_geometry_repair.professional_preview",
+      "ext.partner_fixture_geometry_repair.repair_preview"
     ],
     "document": {
       "slot": "workspace",
@@ -134,7 +135,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Preview MakeValid for supplied XY polygon in EPSG:4326. Original retained in result; no edit or automatic save. Multipart output may require further supported geometry conversion."
+          "text": "Preview supplied polygon or review one stored invalid EPSG:4326 Polygon at exact layer revisions. Only a single valid Polygon can be confirmed through Core changeset; multipart is preview/export only. Invalid original is retained in history but cannot be restored by ordinary revert."
         },
         {
           "kind": "input",
@@ -147,6 +148,12 @@
           "id": "preview",
           "label": "Xem trước / Preview",
           "action": "preview"
+        },
+        {
+          "kind": "button",
+          "id": "repair_feature",
+          "label": "Kiểm tra và sửa đối tượng / Repair feature",
+          "action": "repair_feature"
         }
       ],
       "actions": [
@@ -154,6 +161,19 @@
           "id": "preview",
           "command_id": "gis_professional_preview",
           "permission": "ext.partner_fixture_geometry_repair.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        },
+        {
+          "id": "repair_feature",
+          "command_id": "gis_repair_preview",
+          "permission": "ext.partner_fixture_geometry_repair.repair_preview",
           "consent": "read",
           "timeout_ms": 30000,
           "input": {
@@ -196,7 +216,25 @@
         ]
       }
     },
-    "additional_actions": []
+    "additional_actions": [
+      {
+        "id": "repair_feature",
+        "label": "Kiểm tra và sửa đối tượng / Repair feature",
+        "command": "gis_repair_preview",
+        "capability": "repair_preview",
+        "sample": {
+          "operation": "repair_feature",
+          "primary": {
+            "layer_id": "10000000-0000-0000-0000-000000000001",
+            "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "feature_ids": [
+              "fixture_polygon"
+            ]
+          }
+        }
+      }
+    ]
   },
   {
     "id": "PLG-004",

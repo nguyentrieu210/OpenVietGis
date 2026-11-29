@@ -169,6 +169,31 @@ struct NetworkLayer {
     end: [f64; 2],
     tolerance: f64,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepairFeature {
+    operation: String,
+    primary: Selected,
+}
+pub(super) async fn repair_feature(
+    read: &mut ProjectRead<'_>,
+    raw: &str,
+) -> Result<Value, AppError> {
+    if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(bad());
+    }
+    let req: RepairFeature = serde_json::from_str(raw).map_err(|_| bad())?;
+    if req.operation != "repair_feature" {
+        return Err(bad());
+    }
+    let result = ovg_storage::professional::plugin_repair_feature(read, &req.primary.checked()?)
+        .await
+        .map_err(super::processing_plan::edit_error)?;
+    if serde_json::to_vec(&result).map_err(|_| bad())?.len() > 256 * 1024 {
+        return Err(bad());
+    }
+    Ok(result)
+}
 pub(super) async fn network(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
         return Err(bad());
