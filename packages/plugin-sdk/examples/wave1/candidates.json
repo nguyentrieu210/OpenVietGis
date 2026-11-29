@@ -218,29 +218,58 @@
       "title": "Geostatistics / Địa thống kê",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "IDW or ordinary kriging with supplied exponential covariance range, partial sill and nugget. Leave-one-out error and conditional model variance at specified targets; no fitted variogram or raster export.",
+      "instructions": "IDW, ordinary kriging with supplied parameters, or bounded automatic exponential variogram fit and raster grid. Surface: 6–32 samples, up to 32 × 32 cells, projected CRS, explicit extent. Refitted leave-one-out for 7+ samples. Download prediction and model-variance GeoTIFF separately. Extrapolation outside sample hull; model variance is not calibrated confidence.",
       "sample": {
-        "operation": "kriging",
-        "crs": 3405,
-        "range": 10,
-        "partial_sill": 2,
-        "nugget": 0,
+        "operation": "kriging_surface",
+        "crs": 3857,
+        "bounds": [
+          0,
+          0,
+          30,
+          20
+        ],
+        "width": 4,
+        "height": 3,
         "samples": [
           {
             "x": 0,
             "y": 0,
-            "value": 10
+            "value": 1
           },
           {
-            "x": 2,
+            "x": 10,
             "y": 0,
-            "value": 20
-          }
-        ],
-        "targets": [
+            "value": 2
+          },
           {
-            "x": 1,
-            "y": 0
+            "x": 20,
+            "y": 0,
+            "value": 4
+          },
+          {
+            "x": 30,
+            "y": 0,
+            "value": 7
+          },
+          {
+            "x": 0,
+            "y": 20,
+            "value": 2
+          },
+          {
+            "x": 10,
+            "y": 20,
+            "value": 3
+          },
+          {
+            "x": 20,
+            "y": 20,
+            "value": 5
+          },
+          {
+            "x": 30,
+            "y": 20,
+            "value": 8
           }
         ]
       }

@@ -60,6 +60,13 @@ enum Request {
         partial_sill: f64,
         nugget: f64,
     },
+    KrigingSurface {
+        crs: u32,
+        samples: Vec<Sample>,
+        bounds: [f64; 4],
+        width: usize,
+        height: usize,
+    },
     AffineFit {
         target_crs: u32,
         control_points: Vec<[f64; 4]>,
@@ -681,58 +688,91 @@ fn kriging(
             }
         }
     }
+    let predict = kriging_predictor(&s, range, sill, nugget)?;
+    let predictions = targets
+        .into_iter()
+        .map(|p| {
+            let (v, var) = predict(p)?;
+            Ok(json!({"x":p.x,"y":p.y,"value":v,"model_variance":var}))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let mut sq = 0.;
+    let mut abs = 0.;
+    for (i, p) in s.iter().enumerate() {
+        let train = s
+            .iter()
+            .enumerate()
+            .filter_map(|(j, s)| (i != j).then_some(*s))
+            .collect::<Vec<_>>();
+        let (v, _) = kriging_predictor(&train, range, sill, nugget)?(Point { x: p.x, y: p.y })?;
+        let e = v - p.value;
+        sq += e * e;
+        abs += e.abs();
+    }
+    Ok(
+        json!({"crs":crs,"method":"ordinary_kriging","model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"user_supplied"},
+ "predictions":predictions,"holdout":{"method":"leave_one_out","rmse":(sq/s.len() as f64).sqrt(),"mae":abs/s.len() as f64},"variance_basis":"latent_field_conditional_on_supplied_model","raster_export":false}),
+    )
+}
+fn kriging_predictor(
+    samples: &[Sample],
+    range: f64,
+    sill: f64,
+    nugget: f64,
+) -> Result<impl Fn(Point) -> Result<(f64, f64), AppError> + '_, AppError> {
     let total = sill + nugget;
     let fraction = sill / total;
     let cov = |a: &Sample, b: &Sample| fraction * (-distance(a.x, a.y, b.x, b.y) / range).exp();
-    let predict = |samples: &[Sample], p: Point| -> Result<(f64, f64), AppError> {
-        let n = samples.len();
-        let mut l = vec![vec![0.; n]; n];
-        for i in 0..n {
-            for j in 0..=i {
-                let mut v = if i == j {
-                    1.
-                } else {
-                    cov(&samples[i], &samples[j])
-                };
-                for k in 0..j {
-                    v -= l[i][k] * l[j][k];
+
+    let n = samples.len();
+    let mut l = vec![vec![0.; n]; n];
+    for i in 0..n {
+        for j in 0..=i {
+            let mut v = if i == j {
+                1.
+            } else {
+                cov(&samples[i], &samples[j])
+            };
+            for k in 0..j {
+                v -= l[i][k] * l[j][k];
+            }
+            if i == j {
+                if !v.is_finite() || v <= 1e-12 {
+                    return Err(bad());
                 }
-                if i == j {
-                    if !v.is_finite() || v <= 1e-12 {
-                        return Err(bad());
-                    }
-                    l[i][j] = v.sqrt();
-                } else {
-                    l[i][j] = v / l[j][j];
-                }
+                l[i][j] = v.sqrt();
+            } else {
+                l[i][j] = v / l[j][j];
             }
         }
-        let solve = |rhs: &[f64]| {
-            let mut x = rhs.to_vec();
-            for i in 0..n {
-                for j in 0..i {
-                    x[i] -= l[i][j] * x[j];
-                }
-                x[i] /= l[i][i];
+    }
+    let solve = move |rhs: &[f64]| {
+        let mut x = rhs.to_vec();
+        for i in 0..n {
+            for j in 0..i {
+                x[i] -= l[i][j] * x[j];
             }
-            for i in (0..n).rev() {
-                for j in i + 1..n {
-                    x[i] -= l[j][i] * x[j];
-                }
-                x[i] /= l[i][i];
+            x[i] /= l[i][i];
+        }
+        for i in (0..n).rev() {
+            for j in i + 1..n {
+                x[i] -= l[j][i] * x[j];
             }
-            x
-        };
+            x[i] /= l[i][i];
+        }
+        x
+    };
+    let b = solve(&vec![1.; n]);
+    let denom = b.iter().sum::<f64>();
+    if !denom.is_finite() || denom <= 0. {
+        return Err(bad());
+    }
+    Ok(move |p: Point| -> Result<(f64, f64), AppError> {
         let c = samples
             .iter()
             .map(|q| fraction * (-distance(p.x, p.y, q.x, q.y) / range).exp())
             .collect::<Vec<_>>();
         let a = solve(&c);
-        let b = solve(&vec![1.; n]);
-        let denom = b.iter().sum::<f64>();
-        if !denom.is_finite() || denom <= 0. {
-            return Err(bad());
-        }
         let adjust = (1. - a.iter().sum::<f64>()) / denom;
         let w = a
             .iter()
@@ -746,30 +786,153 @@ fn kriging(
             return Err(bad());
         }
         Ok((val, var.max(0.) * total))
-    };
-    let predictions = targets
-        .into_iter()
-        .map(|p| {
-            let (v, var) = predict(&s, p)?;
-            Ok(json!({"x":p.x,"y":p.y,"value":v,"model_variance":var}))
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
+    })
+}
+
+// Deterministic bounded exponential semivariogram fit. Pairwise squared
+// residuals are descriptive, not independent likelihood observations.
+fn fit_variogram(s: &[Sample]) -> Result<(f64, f64, f64, f64), AppError> {
+    if s.len() < 6 || s.len() > 32 || !valid_samples(s) {
+        return Err(bad());
+    }
+    let mut pairs = Vec::new();
+    for i in 0..s.len() {
+        for j in i + 1..s.len() {
+            let d = distance(s[i].x, s[i].y, s[j].x, s[j].y);
+            if d < 0.001 {
+                return Err(bad());
+            }
+            pairs.push((d, 0.5 * (s[i].value - s[j].value).powi(2)));
+        }
+    }
+    let min = pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let max = pairs.iter().map(|p| p.0).fold(0., f64::max);
+    if max < min * 1.5 {
+        return Err(bad());
+    }
+    let n = pairs.len() as f64;
+    let mean = pairs.iter().map(|p| p.1).sum::<f64>() / n;
+    if mean < 1e-12 {
+        return Err(bad());
+    }
+    let lo = (min / 3.).max(0.001);
+    let hi = (max * 3.).min(1e7);
+    if hi <= lo {
+        return Err(bad());
+    }
+    let mut best: Option<(f64, f64, f64, f64)> = None;
+    for i in 0..=48 {
+        let range = lo * (hi / lo).powf(i as f64 / 48.);
+        let (mut x, mut xx, mut xy) = (0., 0., 0.);
+        for &(d, y) in &pairs {
+            let z = -(-d / range).exp_m1();
+            x += z;
+            xx += z * z;
+            xy += z * y;
+        }
+        let det = n * xx - x * x;
+        if det <= 1e-12 * n * xx {
+            continue;
+        }
+        let slope = (n * xy - x * n * mean) / det;
+        let intercept = mean - slope * x / n;
+        // Constrained least squares: interior and the nugget=0 boundary.
+        // Reject pure nugget (no supported spatial covariance) instead of
+        // inventing a spatially correlated surface.
+        for (sill, nugget) in [(slope, intercept), (xy / xx, 0.)] {
+            if sill < 1e-12 || nugget < 0. || !bounded(sill, 1e18) || !bounded(nugget, 1e18) {
+                continue;
+            }
+            let error = pairs
+                .iter()
+                .map(|&(d, y)| (nugget + sill * (-(-d / range).exp_m1()) - y).powi(2))
+                .sum::<f64>()
+                / n;
+            if error.is_finite() && best.is_none_or(|b| error < b.3) {
+                best = Some((range, sill, nugget, error));
+            }
+        }
+    }
+    let best = best.ok_or_else(bad)?;
+    let pure_nugget_mse = pairs.iter().map(|p| (p.1 - mean).powi(2)).sum::<f64>() / n;
+    if best.3 >= pure_nugget_mse * (1. - 1e-9) {
+        return Err(bad());
+    }
+    Ok(best)
+}
+fn kriging_surface(
+    crs: u32,
+    s: Vec<Sample>,
+    bounds: [f64; 4],
+    width: usize,
+    height: usize,
+) -> Result<Value, AppError> {
+    let [xmin, ymin, xmax, ymax] = bounds;
+    if !planar(crs)
+        || !(2..=32).contains(&width)
+        || !(2..=32).contains(&height)
+        || bounds.iter().any(|v| !bounded(*v, 30_000_000.))
+        || xmax <= xmin
+        || ymax <= ymin
+    {
+        return Err(bad());
+    }
+    if crs == 3857 && bounds.iter().any(|v| v.abs() > 20_037_508.342789244) {
+        return Err(bad());
+    }
+    let dx = (xmax - xmin) / width as f64;
+    let dy = (ymax - ymin) / height as f64;
+    if dx < 0.001 || dy < 0.001 {
+        return Err(bad());
+    }
+    // Require all input samples in the output extent. Cells outside their
+    // convex hull are extrapolations; no datum transformation is performed.
+    if s.iter()
+        .any(|p| p.x < xmin || p.x > xmax || p.y < ymin || p.y > ymax)
+    {
+        return Err(bad());
+    }
+    let (range, sill, nugget, mse) = fit_variogram(&s)?;
+    let predict = kriging_predictor(&s, range, sill, nugget)?;
+    let mut values = Vec::with_capacity(width * height);
+    let mut variances = Vec::with_capacity(width * height);
+    for row in 0..height {
+        for col in 0..width {
+            let (v, var) = predict(Point {
+                x: xmin + (col as f64 + 0.5) * dx,
+                y: ymax - (row as f64 + 0.5) * dy,
+            })?;
+            values.push(v);
+            variances.push(var);
+        }
+    }
+    // Refit on every training subset, not on held-out observations.
     let mut sq = 0.;
     let mut abs = 0.;
     for (i, p) in s.iter().enumerate() {
         let train = s
             .iter()
             .enumerate()
-            .filter_map(|(j, s)| (i != j).then_some(*s))
+            .filter_map(|(j, p)| (i != j).then_some(*p))
             .collect::<Vec<_>>();
-        let (v, _) = predict(&train, Point { x: p.x, y: p.y })?;
-        let e = v - p.value;
-        sq += e * e;
-        abs += e.abs();
+        // Six-point minimum for the full fit, seven for refitted LOOCV.
+        if train.len() < 6 {
+            break;
+        }
+        let (r, si, nu, _) = fit_variogram(&train)?;
+        let (v, _) = kriging_predictor(&train, r, si, nu)?(Point { x: p.x, y: p.y })?;
+        sq += (v - p.value).powi(2);
+        abs += (v - p.value).abs();
     }
+    let holdout = if s.len() >= 7 {
+        json!({"method":"leave_one_out_refitted","rmse":(sq/s.len() as f64).sqrt(),"mae":abs/s.len() as f64})
+    } else {
+        Value::Null
+    };
     Ok(
-        json!({"crs":crs,"method":"ordinary_kriging","model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"user_supplied"},
- "predictions":predictions,"holdout":{"method":"leave_one_out","rmse":(sq/s.len() as f64).sqrt(),"mae":abs/s.len() as f64},"variance_basis":"latent_field_conditional_on_supplied_model","raster_export":false}),
+        json!({"schema":"openvietgis.kriging.surface.v1","crs":crs,"method":"ordinary_kriging",
+        "model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"bounded_pairwise_least_squares","fit_rmse_semivariance":mse.sqrt()},
+        "holdout":holdout,"variance_basis":"latent_field_conditional_on_fitted_model","grid":{"width":width,"height":height,"bounds":bounds,"pixel_size":[dx,dy],"row_order":"north_to_south","pixel_registration":"area","values":values,"model_variance":variances},"effect":"preview_only"}),
     )
 }
 pub fn preview(raw: &str) -> Result<Value, AppError> {
@@ -802,6 +965,13 @@ pub fn preview(raw: &str) -> Result<Value, AppError> {
             partial_sill,
             nugget,
         } => kriging(crs, samples, targets, range, partial_sill, nugget),
+        Request::KrigingSurface {
+            crs,
+            samples,
+            bounds,
+            width,
+            height,
+        } => kriging_surface(crs, samples, bounds, width, height),
         Request::AffineFit {
             target_crs,
             control_points,
@@ -913,6 +1083,24 @@ mod tests {
             json!({"feature_id":"d","geometry":{"type":"LineString","coordinates":[[0,0],[1,0]]}}),
         );
         assert!(network_preview(&duplicate, [0., 0.], [2., 3.], 0.1).is_err());
+    }
+    #[test]
+    fn fitted_surface_grid_contract_and_determinism() {
+        let v = json!({"operation":"kriging_surface","crs":3857,"bounds":[0,0,30,20],"width":4,"height":3,
+        "samples":[{"x":0,"y":0,"value":1},{"x":10,"y":0,"value":2},{"x":20,"y":0,"value":4},{"x":30,"y":0,"value":7},{"x":0,"y":20,"value":2},{"x":10,"y":20,"value":3},{"x":20,"y":20,"value":5},{"x":30,"y":20,"value":8}]});
+        let r = run(v.clone()).unwrap();
+        assert_eq!(r, run(v.clone()).unwrap());
+        assert_eq!(r["grid"]["values"].as_array().unwrap().len(), 12);
+        assert!(r["grid"]["model_variance"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x.as_f64().unwrap() >= 0.));
+        assert!(r["holdout"]["rmse"].as_f64().unwrap().is_finite());
+        assert_eq!(r["grid"]["row_order"], "north_to_south");
+        let mut invalid = v;
+        invalid["width"] = json!(33);
+        assert!(run(invalid).is_err());
     }
     #[test]
     fn kriging_symmetric_oracle_and_exact_observation() {

@@ -838,7 +838,15 @@ mod tests {
             if doc.actions[0].command_id == "gis_professional_preview"
                 && matches!(
                     f["sample"]["operation"].as_str(),
-                    Some("route" | "statistics" | "idw" | "transform" | "kriging" | "affine_fit")
+                    Some(
+                        "route"
+                            | "statistics"
+                            | "idw"
+                            | "transform"
+                            | "kriging"
+                            | "kriging_surface"
+                            | "affine_fit"
+                    )
                 )
             {
                 assert!(
