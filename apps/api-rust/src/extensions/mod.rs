@@ -9,6 +9,8 @@ pub mod manifests;
 pub mod marketplace;
 pub mod marketplace_developers;
 pub mod marketplace_v2;
+pub mod mobile_entitlement;
+pub mod mobile_v2;
 pub mod partner_platform;
 mod processing_plan;
 mod professional_preview;
