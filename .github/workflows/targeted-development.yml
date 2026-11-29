@@ -41,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -49,11 +50,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ovg-focused-rust
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - name: Check Rust formatting and affected workspace
+      - name: Check Rust formatting and changed packages
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           cargo fmt --all -- --check
-          cargo check --locked --workspace
+          python3 tools/ci_focus.py --rust-check
   mcp:
     needs: scope
     if: needs.scope.outputs.mcp == 'true'

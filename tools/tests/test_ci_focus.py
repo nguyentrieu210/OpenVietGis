@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from tools.ci_focus import SCOPES, classify
+from tools.ci_focus import SCOPES, classify, rust_packages
 
 
 class FocusTests(unittest.TestCase):
@@ -20,3 +22,19 @@ class FocusTests(unittest.TestCase):
             {"python", "web"},
         )
         self.assertEqual(classify(["docs/x.md"]), set())
+
+    def test_direct_rust_packages_and_shared_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            crate = root / "crates" / "example"
+            crate.mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "example"\n')
+            self.assertEqual(
+                rust_packages(["crates/example/src/lib.rs"], root), ["example"]
+            )
+            self.assertEqual(
+                rust_packages(["crates/example/src/lib.rs", "Cargo.lock"], root), []
+            )
+            self.assertEqual(
+                rust_packages(["crates/deleted/src/lib.rs"], root), []
+            )
