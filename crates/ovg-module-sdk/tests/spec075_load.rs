@@ -11,17 +11,17 @@ use std::{
 fn resolver_1000_candidates_100_requests_four_workers() {
     let catalog: Vec<Pin> = (0..1000)
         .map(|i| Pin {
-            key: format!("partner_fixture_{:03}", i / 10),
+            key: format!("demo-plugin-{}", i / 10),
             version: format!("1.0.{}", i % 10),
             digest: format!("{:064x}", i + 1),
             dependencies: if i / 10 == 0 {
                 vec![Dependency {
-                    key: "partner_fixture_001".into(),
+                    key: "demo-plugin-1".into(),
                     range: "^1.0".into(),
                 }]
             } else if i / 10 == 1 {
                 vec![Dependency {
-                    key: "partner_fixture_002".into(),
+                    key: "demo-plugin-2".into(),
                     range: "^1.0".into(),
                 }]
             } else {
@@ -46,10 +46,10 @@ fn resolver_1000_candidates_100_requests_four_workers() {
                     break;
                 }
                 let t = Instant::now();
-                let pins = resolve_lock("partner_fixture_000", "1.0.0", &catalog).unwrap();
+                let pins = resolve_lock("demo-plugin-0", "1.0.0", &catalog).unwrap();
                 times.push(t.elapsed().as_micros());
                 assert_eq!(pins.len(), 3);
-                assert_eq!(pins[0].key, "partner_fixture_002");
+                assert_eq!(pins[0].key, "demo-plugin-2");
                 assert_eq!(pins[0].version, "1.0.9");
                 assert_eq!(pins[1].version, "1.0.9");
                 assert_eq!(pins[2].version, "1.0.0");

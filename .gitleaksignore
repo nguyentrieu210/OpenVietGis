@@ -18,3 +18,9 @@ ffb6fb7a9ae25159e7c08b755dba9e80a38f0b38:specs/064-rust-platform/evidence/baseli
 # accept-key test vector ("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") in unit test.
 beafc1c20db8709a8dde044675f77a37efba1e20:apps/api-rust/src/presence.rs:generic-api-key:578
 
+# Exact historical false positives: deterministic synthetic resolver catalog
+# identifiers in SPEC 075 load fixture. Current test data uses demo-plugin-* IDs.
+6b62117eb5d27953bb7e8d2390fff9b84ccd3d7f:crates/ovg-module-sdk/tests/spec075_load.rs:generic-api-key:19
+6b62117eb5d27953bb7e8d2390fff9b84ccd3d7f:crates/ovg-module-sdk/tests/spec075_load.rs:generic-api-key:24
+6b62117eb5d27953bb7e8d2390fff9b84ccd3d7f:crates/ovg-module-sdk/tests/spec075_load.rs:generic-api-key:52
+
