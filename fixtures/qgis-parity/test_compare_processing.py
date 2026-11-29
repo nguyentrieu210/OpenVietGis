@@ -54,6 +54,8 @@ class ComparisonTest(unittest.TestCase):
         }
         self.r = json.loads(json.dumps(self.q))
         del self.r["qgis_version"]
+        reproject = self.r["actual"]["mixed_crs_reproject"]["rows"][0]
+        reproject["code"] = reproject.pop("source_code")
 
     def run_compare(self):
         (self.qgis / "reference/qgis-oracle.json").write_text(json.dumps(self.q))
