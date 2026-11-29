@@ -50,7 +50,7 @@ impl Store{
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let (ready,old_cursor):(bool,i64)=tx.query_row("SELECT ready,cursor FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
   if ready&&old_cursor!=cursor{return Err(Error::Conflict);}
-  let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state!='acknowledged'",[],|r|r.get(0))?;
+  let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
   if pending!=0{return Err(Error::Conflict);}
   tx.execute_batch("DELETE FROM features; DELETE FROM layers; DELETE FROM delta_pages;")?;
   for p in pages{
@@ -108,7 +108,57 @@ impl Store{
  pub fn begin_send(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
   self.guard(clock,true)?;let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let data:Vec<u8>=tx.query_row("SELECT payload FROM outbox WHERE id=?1 AND state='queued'",[id],|r|r.get(0)).optional()?.ok_or(Error::Unknown)?;
+  let commit:Commit=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
+  commit.validate()?;
+  if commit.session_id!=self.scope.session{return Err(Error::Scope);}
+  let source=commit.source_id.to_string();
+  // Only one in-flight or uncertain operation per source. Never send a
+  // queued intent against a newer base revision or before cache readiness.
+  let blocked:i64=tx.query_row("SELECT count(*) FROM outbox WHERE source=?1 AND state IN ('sending','unknown')", [&source], |r|r.get(0))?;
+  if blocked!=0{return Err(Error::Unknown);}
+  let current:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![source,commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
+  if current==0{
+   tx.execute("UPDATE outbox SET state='conflict' WHERE id=?1",[id])?;
+   tx.commit()?;return Err(Error::Conflict);
+  }
   tx.execute("UPDATE outbox SET state='sending' WHERE id=?1",[id])?;tx.commit()?;Ok(data)
+ }
+ /// Bounded queue status for a conflict-resolution UI. No raw edit body,
+ /// geometry, credentials, or receipt contents leave the encrypted store.
+ pub fn outbox_status(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
+  self.guard(clock,false)?;
+  if !(1..=100).contains(&limit)||after.is_some_and(|v|v.is_empty()||v.len()>128){return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let mut stmt=db.prepare("SELECT id,source,state FROM outbox WHERE (?1 IS NULL OR id>?1) ORDER BY id LIMIT ?2")?;
+  let rows=stmt.query_map(params![after,limit as i64],|r|Ok(serde_json::json!({"operation_id":r.get::<_,String>(0)?,"source_id":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?})))?;
+  Ok(rows.collect::<Result<Vec<_>,_>>()?)
+ }
+ /// Explicit user discard. Unknown/sending edits must be reconciled by a
+ /// receipt; their outcome cannot be assumed. Keep operation IDs reserved.
+ pub fn discard(&mut self,clock:&Clock,id:&str)->Result<(),Error>{
+  self.guard(clock,true)?;
+  if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='discarded' WHERE id=?1 AND state IN ('queued','conflict')",[id])?!=1{return Err(Error::Conflict);}Ok(())
+ }
+ /// Replace a conflicted intent with an explicitly reviewed, newly identified
+ /// commit. The old operation and immutable payload are retained for audit.
+ pub fn replace_conflict(&mut self,clock:&Clock,old_id:&str,replacement:&Commit)->Result<(),Error>{
+  self.guard(clock,true)?;replacement.validate()?;
+  if replacement.session_id!=self.scope.session||old_id==replacement.operation_id{return Err(Error::Scope);}
+  let payload=serde_json::to_vec(replacement).map_err(|_|Error::Invalid)?;
+  if payload.len()>MAX{return Err(Error::Limit);}
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let old:Option<String>=tx.query_row("SELECT source FROM outbox WHERE id=?1 AND state='conflict'",[old_id],|r|r.get(0)).optional()?;
+  let source=replacement.source_id.to_string();
+  if old.as_deref()!=Some(source.as_str()){return Err(Error::Conflict);}
+  let blocked:i64=tx.query_row("SELECT count(*) FROM outbox WHERE source=?1 AND state IN ('sending','unknown')",[&source],|r|r.get(0))?;
+  if blocked!=0{return Err(Error::Unknown);}
+  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![source,replacement.base_content_revision,replacement.base_schema_revision],|r|r.get(0))?;
+  if valid==0{return Err(Error::Conflict);}
+  let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=?1)",[&replacement.operation_id],|r|r.get(0))?;
+  if exists{return Err(Error::Conflict);}
+  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![replacement.operation_id,source,payload,hash(&payload).as_slice()])?;
+  tx.execute("UPDATE outbox SET state='superseded' WHERE id=?1",[old_id])?;
+  tx.commit()?;Ok(())
  }
  pub fn revoke(&mut self){self.locked=true;drop(self.db.take());}
  pub fn state(&mut self,clock:&Clock,id:&str)->Result<String,Error>{
