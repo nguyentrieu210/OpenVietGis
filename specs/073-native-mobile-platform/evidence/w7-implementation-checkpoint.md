@@ -19,3 +19,7 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 ## Cross-SPEC rich CAD link follow-up
 - Align the exact project-store dependency with SPEC074 commit 8f5cae68d8fdea234668ed22dba5b677d60473b9 (schema remains v8). Mobile host remains a GIS consumer, not a native CAD editor.
 - Fixed Python syntax failure in install-media-provider.py from Android candidate run 46187554596; all infra/mobile Python helper sources passed AST parsing. Full Android generation/build and iOS candidate remain unverified.
+
+## Cross-SPEC v9 CRS and navigation follow-up
+- Pin the exact shared SPEC074 store commit 368b3153502602d8b009438b3da6e7ef0a9031a9, additive schema v9. Older v8-only builds must upgrade before opening v9 projects. Mobile preserves CRS/link/navigation metadata but is not a native CAD editor.
+- Fix Android host setup failure in workflow 46222603566 ("activity template changed"): recognize the bodyless generated Kotlin FlutterActivity declaration and the empty-brace variant; refuse custom nonempty bodies. Regex fixtures and all Python helpers passed syntax checks. Actual Flutter host build and iOS remain pending.

@@ -39,7 +39,7 @@ if src.exists():
     p = activities[0]
     source = p.read_text()
     package = re.search(r"(?m)^package ([A-Za-z0-9_.]+)\s*$", source)
-    if not package or not re.search(r"class MainActivity\s*:\s*FlutterActivity\(\)\s*\{\s*\}", source):
+    if not package or not re.search(r"(?m)^\s*class MainActivity\s*:\s*FlutterActivity\(\)[ \t]*(?:\{\s*\})?\s*\Z", source):
         raise SystemExit("activity template changed")
     p.write_text(f"""package {package.group(1)}
 
