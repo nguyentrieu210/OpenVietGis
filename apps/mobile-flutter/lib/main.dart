@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/services.dart';
-import 'ai_platform.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +14,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'workspaces.dart';
+import 'unified_page.dart';
+import 'cloud_session.dart';
+import 'cloud_page.dart';
 
 const offlineStyle = <String,Object>{
   'version':8, 'sources': <String,Object>{},
@@ -29,8 +30,11 @@ final controllerProvider=ChangeNotifierProvider<WorkspaceController>((ref){
   unawaited(c.boot());
   return c;
 });
+final cloudProvider=ChangeNotifierProvider<CloudSession>((ref)=>CloudSession());
 final router=GoRouter(routes:[
+  GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
+  GoRoute(path:'/unified',builder:(context,state)=>const UnifiedPage()),
   GoRoute(path:'/workspaces',builder:(context,state)=>const WorkspacePage()),
   GoRoute(path:'/survey',builder:(context,state)=>const SurveyRoute()),
   GoRoute(path:'/attributes',builder:(context,state)=>const AttributesRoute()),
@@ -82,13 +86,13 @@ class MapPage extends ConsumerWidget{
       floatingActionButton:FloatingActionButton.extended(
         onPressed:()=>showModalBottomSheet<void>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
           ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:(){Navigator.pop(sheet);context.push('/workspaces');}),
+          ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/unified');}),
           ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(importFile(context,c));}),
           ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(exportFile(context,c));}),
           ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/attributes');}),
           ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/survey');}),
           ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/processing');}),
-          ListTile(leading:const Icon(Icons.auto_awesome),title:Text(tr(vi,'AI Copilot','AI Copilot')),subtitle:Text(AiPlatform.status(vi)),onTap:(){Navigator.pop(sheet);unawaited(showAiCloud(context,vi));}),
-          ListTile(leading:const Icon(Icons.cloud_off),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Chưa đủ điều kiện xác thực Mobile','Mobile authentication not qualified')),enabled:false),
+          ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:(){Navigator.pop(sheet);context.push('/cloud');}),
           ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
         ]))),
         icon:const Icon(Icons.menu),label:Text(tr(vi,'Công cụ','Tools')),
@@ -175,10 +179,7 @@ class SearchRoute extends ConsumerWidget{
  @override Widget build(BuildContext context,WidgetRef ref)=>SearchPage(controller:ref.watch(controllerProvider));
 }
 
-Future<void> showAiCloud(BuildContext context,bool vi)async{
-  await showDialog<void>(context:context,builder:(d)=>AlertDialog(
-    title:const Text('AI Copilot · Cloud'),
-    content:Text(AiPlatform.status(vi)+'\n\n'+AiPlatform.cloudUrl),
-    actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(tr(vi,'Đóng','Close'))),
-      TextButton(onPressed:()async{await Clipboard.setData(const ClipboardData(text:AiPlatform.cloudUrl));if(d.mounted)Navigator.pop(d);},child:Text(tr(vi,'Sao chép liên kết','Copy link')))]));
+class CloudRoute extends ConsumerWidget{
+ const CloudRoute({super.key});
+ @override Widget build(BuildContext context,WidgetRef ref)=>CloudPage(session:ref.watch(cloudProvider),vi:ref.watch(controllerProvider).vi);
 }

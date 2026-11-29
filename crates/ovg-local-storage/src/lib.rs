@@ -235,8 +235,11 @@ impl LocalStore {
              backup.run_to_completion(128,Duration::from_millis(5),None)?;}
             copy.pragma_update(None,"journal_mode","DELETE")?;
             drop(copy);
-            fs::File::open(&temp)?.sync_all()?;
+            fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
             fs::hard_link(&temp,destination)?; // same directory, atomic no-clobber publication
+            // Directory fsync is supported on Unix; Windows FlushFileBuffers
+            // requires a writable file handle and does not flush directories.
+            #[cfg(unix)]
             fs::File::open(parent)?.sync_all()?;
             Ok(())
         })();
