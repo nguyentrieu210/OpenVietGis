@@ -813,7 +813,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Typed attribute mapping preview using Core validation. No coercion of strings to integer; exact decimal and timestamp canonicalization. Scheduling/import unavailable."
+          "text": "Typed attribute mapping or transform supplied point features to WGS84. ETL verifies exact Core GeoJSON schema/value roundtrip, rejecting inferred type or nullability drift. Human manager may upload/inspect and confirm a new layer via Core Import. Recovery via Core Jobs; scheduled execution unavailable."
         },
         {
           "kind": "input",
@@ -845,18 +845,33 @@
       ]
     },
     "sample": {
-      "operation": "etl_map",
+      "operation": "etl_transform",
+      "source_crs": 3857,
       "mapping": [
         {
           "source": "qty",
           "target": "quantity",
           "kind": "integer",
           "nullable": false
+        },
+        {
+          "source": "price",
+          "target": "cost",
+          "kind": "decimal",
+          "nullable": false
         }
       ],
-      "rows": [
+      "features": [
         {
-          "qty": 3
+          "id": "point_a",
+          "point": [
+            111319.49079327357,
+            0
+          ],
+          "attributes": {
+            "qty": 3,
+            "price": "1.250"
+          }
         }
       ]
     },

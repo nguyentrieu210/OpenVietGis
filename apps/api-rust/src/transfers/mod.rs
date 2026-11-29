@@ -37,6 +37,71 @@ use self::store::{Staged, Store};
 use crate::identity::HumanSession;
 use crate::AppState;
 
+/// Check ETL output with the exact Core import codec before offering it
+/// for manual publication. No job, asset or source is created here.
+pub(crate) fn verify_etl_roundtrip(
+    geojson: &Value,
+    expected: &Value,
+    rows: &[Value],
+) -> Result<(), ovg_core::AppError> {
+    let bad = || {
+        ovg_core::AppError::validation(
+            "ETL_SCHEMA_ROUNDTRIP_MISMATCH",
+            "Core import would change field identity, type, nullability or value",
+        )
+    };
+    let parsed = codec::parse_geojson(&serde_json::to_vec(geojson).map_err(|_| bad())?)
+        .map_err(|_| bad())?;
+    let expected = expected.as_array().ok_or_else(bad)?;
+    if !parsed.findings.is_empty()
+        || parsed.family != "Point"
+        || parsed.dims != "XY"
+        || parsed.records.len() != rows.len()
+        || parsed.fields.len() != expected.len()
+    {
+        return Err(bad());
+    }
+    for field in &parsed.fields {
+        let f = expected
+            .iter()
+            .find(|f| f["field_id"] == field.source_name)
+            .ok_or_else(bad)?;
+        if field.field_id != field.source_name
+            || f["type"] != field.field_type
+            || f["nullable"] != field.nullable
+        {
+            return Err(bad());
+        }
+    }
+    for ((r, want), feature) in parsed
+        .records
+        .iter()
+        .zip(rows)
+        .zip(geojson["features"].as_array().ok_or_else(bad)?)
+    {
+        if feature["id"].as_str() != Some(r.feature_id.as_str())
+            || r.geom.positions().next().map(|p| json!(p))
+                != Some(feature["geometry"]["coordinates"].clone())
+        {
+            return Err(bad());
+        }
+        for (field, value) in parsed.fields.iter().zip(&r.attrs) {
+            let def = ovg_storage::editing::domain::FieldDef {
+                field_id: field.field_id.clone(),
+                field_type: field.field_type.into(),
+                nullable: field.nullable,
+                schema_revision: String::new(),
+            };
+            let got = ovg_storage::editing::domain::canonical_attribute(&def, value)
+                .map_err(|_| bad())?;
+            if want.get(&field.field_id) != Some(&got) {
+                return Err(bad());
+            }
+        }
+    }
+    Ok(())
+}
+
 const PAGE_ROWS: i64 = 1000;
 const FLUSH_BYTES: usize = 64 * 1024;
 const MAX_BINARY_EXPORT_INPUT: usize = 32 * 1024 * 1024;
@@ -888,7 +953,11 @@ async fn build_preview(
         TransferError::validation("MISSING_CRS", "Source has no verified stored CRS.")
     })?;
     if format != "geojson" && source.feature_count > MAX_TRANSFER_FEATURES as i64 {
-        return Err(TransferError::coded(413,"FEATURE_LIMIT_EXCEEDED","Binary export supports up to 50000 features."));
+        return Err(TransferError::coded(
+            413,
+            "FEATURE_LIMIT_EXCEEDED",
+            "Binary export supports up to 50000 features.",
+        ));
     }
     let fields: Vec<SchemaField<'_>> = source
         .fields

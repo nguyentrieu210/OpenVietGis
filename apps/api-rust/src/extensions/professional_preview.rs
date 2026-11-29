@@ -325,12 +325,89 @@ fn etl(e: Etl) -> Result<Value, AppError> {
  "rows":rows,"row_count":rows.len(),"effect":"preview_only","scheduled_import":false}),
     )
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EtlPoint {
+    id: String,
+    point: [f64; 2],
+    attributes: serde_json::Map<String, Value>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EtlTransform {
+    operation: String,
+    source_crs: u32,
+    mapping: Vec<Mapping>,
+    features: Vec<EtlPoint>,
+}
+/// A deterministic, input-only ETL batch. The native import codec is the
+/// authority for whether the proposed schema can survive a GeoJSON roundtrip.
+fn etl_transform(e: EtlTransform) -> Result<Value, AppError> {
+    use ovg_spatial::{Coord2D, PortableTransformKernel, TransformBackend};
+    if e.operation != "etl_transform" || e.features.is_empty() || e.features.len() > 100 {
+        return Err(bad());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for f in &e.features {
+        if f.id.is_empty()
+            || f.id.len() > 64
+            || !f
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || !seen.insert(&f.id)
+        {
+            return Err(bad());
+        }
+    }
+    let mapped = etl(Etl {
+        operation: "etl_map".into(),
+        mapping: e.mapping,
+        rows: e.features.iter().map(|f| f.attributes.clone()).collect(),
+    })?;
+    let rows = mapped["rows"].as_array().ok_or_else(bad)?;
+    let kernel = PortableTransformKernel::new();
+    let features = e
+        .features
+        .iter()
+        .zip(rows)
+        .map(|(f, row)| {
+            let p =
+                kernel.transform_point(e.source_crs, 4326, Coord2D::new(f.point[0], f.point[1]))?;
+            let g = json!({"type":"Point","coordinates":[p.x,p.y]});
+            ovg_storage::spatial_pins::validate_ready_geojson(&g, Some("Point"), 4326)
+                .map_err(|_| bad())?;
+            let mut properties = row.clone();
+            // Core infers decimal strings only when a fractional separator
+            // is present. Preserve integer-valued exact decimals as "n.0".
+            for field in mapped["schema"].as_array().ok_or_else(bad)? {
+                if field["type"] == "decimal" {
+                    let key = field["field_id"].as_str().ok_or_else(bad)?;
+                    if let Some(v) = properties[key].as_str() {
+                        if !v.contains('.') {
+                            properties[key] = json!(format!("{v}.0"));
+                        }
+                    }
+                }
+            }
+            Ok(json!({"type":"Feature","id":f.id,"geometry":g,"properties":properties}))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let geojson = json!({"type":"FeatureCollection","features":features});
+    crate::transfers::verify_etl_roundtrip(&geojson, &mapped["schema"], rows)?;
+    Ok(
+        json!({"schema":"openvietgis.etl.review.v1","source_crs":e.source_crs,"target_crs":4326,
+      "field_schema":mapped["schema"],"row_count":rows.len(),"export_geojson":geojson,
+      "schema_roundtrip_verified":true,"effect":"preview_only","scheduled_import":false}),
+    )
+}
 pub(super) async fn preview(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
         return Err(bad());
     }
     let v: Value = serde_json::from_str(raw).map_err(|_| bad())?;
     match v["operation"].as_str() {
+        Some("etl_transform") => etl_transform(serde_json::from_str(raw).map_err(|_| bad())?),
         Some("etl_map") => etl(serde_json::from_str(raw).map_err(|_| bad())?),
         Some("snap") => snap(serde_json::from_str(raw).map_err(|_| bad())?),
         Some("repair") => repair(read, serde_json::from_str(raw).map_err(|_| bad())?).await,
@@ -353,6 +430,48 @@ mod tests {
         let mut invalid = e;
         invalid["rows"][0]["qty"] = json!("3");
         assert!(etl(serde_json::from_value(invalid).unwrap()).is_err());
+    }
+    #[test]
+    fn etl_transform_roundtrip_preserves_types_and_rejects_inference_loss() {
+        let v = json!({"operation":"etl_transform","source_crs":3857,"mapping":[
+          {"source":"qty","target":"quantity","kind":"integer","nullable":false},
+          {"source":"price","target":"cost","kind":"decimal","nullable":false},
+          {"source":"label","target":"label","kind":"text","nullable":false}],
+          "features":[{"id":"point_a","point":[111319.49079327357,0],"attributes":{"qty":3,"price":"1.250","label":"Lô A"}}]});
+        let r = etl_transform(serde_json::from_value(v.clone()).unwrap()).unwrap();
+        assert_eq!(
+            r,
+            etl_transform(serde_json::from_value(v.clone()).unwrap()).unwrap()
+        );
+        assert_eq!(
+            r["export_geojson"]["features"][0]["properties"]["cost"],
+            "1.25"
+        );
+        assert!(
+            (r["export_geojson"]["features"][0]["geometry"]["coordinates"][0]
+                .as_f64()
+                .unwrap()
+                - 1.)
+                .abs()
+                < 1e-10
+        );
+        let mut whole = v.clone();
+        whole["features"][0]["attributes"]["price"] = json!("2");
+        let whole = etl_transform(serde_json::from_value(whole).unwrap()).unwrap();
+        assert_eq!(
+            whole["export_geojson"]["features"][0]["properties"]["cost"],
+            "2.0"
+        );
+        let mut wrong = v.clone();
+        wrong["features"][0]["attributes"]["label"] = json!("123.5");
+        assert!(etl_transform(serde_json::from_value(wrong).unwrap()).is_err());
+        let mut wrong = v.clone();
+        wrong["mapping"][0]["nullable"] = json!(true);
+        assert!(etl_transform(serde_json::from_value(wrong).unwrap()).is_err());
+        let mut wrong = v;
+        let duplicate = wrong["features"][0].clone();
+        wrong["features"].as_array_mut().unwrap().push(duplicate);
+        assert!(etl_transform(serde_json::from_value(wrong).unwrap()).is_err());
     }
     #[test]
     fn canonical_snap_and_guard() {
