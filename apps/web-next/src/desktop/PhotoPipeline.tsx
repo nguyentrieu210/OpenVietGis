@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,useId} from "react";
 import {Button} from "../ui/primitives";
 import PhotoGcpEditor from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
@@ -17,6 +17,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const [view,setView]=useState<"none"|"cloud"|"terrain">("none"),[dtm,setDtm]=useState(false),[tiles,setTiles]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
  const request=useRef<string|null>(null),alive=useRef(true);
  const viewer=useRef<HTMLDialogElement>(null);
+ const stagePrefix=useId();
  const [draftDirty,setDraftDirty]=useState(false);
  useEffect(()=>{onDraftDirty?.(draftDirty);return()=>onDraftDirty?.(false)},[draftDirty,onDraftDirty]);
  const reload=async()=>{const [s,a,p]=await Promise.all([desktop.photoSparseList(handle),desktop.photoAlignments(handle),desktop.photoProducts(handle)]);if(alive.current){setSparse(s);setAlignments(a);setProducts(p);setSparseId(v=>s.some(x=>x.job_id===v)?v:s[0]?.job_id??"");setAlignmentId(v=>a.some(x=>x.job_id===v)?v:a[0]?.job_id??"");setProductId(v=>p.some(x=>x.job_id===v)?v:p[0]?.job_id??"")}};
@@ -29,24 +30,24 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const busy=blocked||!!stage;
  const currentSparse=sparse.find(r=>r.job_id===sparseId),currentAlignment=alignments.find(r=>r.job_id===alignmentId);
  return <div className="studio-photo-steps">
- <nav className="studio-photo-ribbon" aria-label="Các bước xử lý"><button onClick={()=>document.getElementById("studio-photo-align")?.scrollIntoView({block:"nearest"})}>2 · Align</button><button onClick={()=>document.getElementById("studio-photo-gcp")?.scrollIntoView({block:"nearest"})}>3 · GCP</button><button onClick={()=>document.getElementById("studio-photo-dense")?.scrollIntoView({block:"nearest"})}>4 · Dense</button><button onClick={()=>document.getElementById("studio-photo-products")?.scrollIntoView({block:"nearest"})}>5 · Xuất</button></nav>
- <section id="studio-photo-align"><h3>02 · Align Photos</h3><p>COLMAP CPU native. Host Linux và provider phải được cấu hình; checksum và tài nguyên được kiểm tra lúc chạy.</p>
+ <nav className="studio-photo-ribbon" aria-label="Các bước xử lý"><button onClick={()=>document.getElementById(stagePrefix+"-align")?.scrollIntoView({block:"nearest"})}>2 · Align</button><button onClick={()=>document.getElementById(stagePrefix+"-gcp")?.scrollIntoView({block:"nearest"})}>3 · GCP</button><button onClick={()=>document.getElementById(stagePrefix+"-dense")?.scrollIntoView({block:"nearest"})}>4 · Dense</button><button onClick={()=>document.getElementById(stagePrefix+"-products")?.scrollIntoView({block:"nearest"})}>5 · Xuất</button></nav>
+ <section id={stagePrefix+"-align"}><h3>02 · Align Photos</h3><p>COLMAP CPU native. Host Linux và provider phải được cấu hình; checksum và tài nguyên được kiểm tra lúc chạy.</p>
  {!caps?.photo_sparse&&<p>Chưa khả dụng trên host này (Windows/macOS hoặc chưa cấu hình COLMAP).</p>}
  <label><input type="checkbox" checked={ordered} disabled={busy} onChange={e=>setOrdered(e.target.checked)}/> Ảnh theo thứ tự chuyến bay</label>
  <Button disabled={busy||draftDirty||!hasDataset||!caps?.photo_sparse} onClick={()=>void run("Align Photos",async id=>{const r=await desktop.photoSparse(handle,id,ordered);setSparseId(r.job_id)},id=>desktop.photoSparseStatus(handle,id))}>Align Photos</Button>
  {sparse.length>0&&<label>Mô hình thưa <select value={sparseId} disabled={busy||draftDirty} onChange={e=>setSparseId(e.target.value)}>{sparse.map((r,i)=><option key={r.job_id} value={r.job_id}>Mô hình {i+1} · {r.registered}/{r.total} ảnh</option>)}</select></label>}
  </section>
- <section id="studio-photo-gcp"><h3>03 · GCP và tọa độ</h3><p>GCP và checkpoint độc lập; engine hiện hỗ trợ UTM. VN-2000/RTK/PPK chưa được xác nhận trong luồng này.</p>
+ <section id={stagePrefix+"-gcp"}><h3>03 · GCP và tọa độ</h3><p>GCP và checkpoint độc lập; engine hiện hỗ trợ UTM. VN-2000/RTK/PPK chưa được xác nhận trong luồng này.</p>
  {currentSparse&&<PhotoGcpEditor key={sparseId} handle={handle} sparse={currentSparse} onDirty={setDraftDirty}/>}
  <Button disabled={busy||!currentSparse} onClick={()=>void run("Kiểm tra GCP",async id=>{const r=await desktop.photoAlign(handle,id,sparseId);if(r)setAlignmentId(r.job_id)})}>Nhập GCP JSON và căn chỉnh</Button>
  {alignments.length>0&&<label>Kết quả căn chỉnh <select value={alignmentId} disabled={busy} onChange={e=>setAlignmentId(e.target.value)}>{alignments.map((r,i)=><option key={r.job_id} value={r.job_id}>Căn chỉnh {i+1} · EPSG:{r.epsg}</option>)}</select></label>}
  {currentAlignment&&<p>Checkpoint: {currentAlignment.check_count} · RMSE XY {currentAlignment.xy_rmse.toFixed(3)} m · Z {currentAlignment.z_rmse.toFixed(3)} m · Datum {currentAlignment.vertical_datum}</p>}
  </section>
- <section id="studio-photo-dense"><h3>04 · Dense cloud, DSM và Orthomosaic</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>GPU dense chưa khả dụng trên host này.</p>}
+ <section id={stagePrefix+"-dense"}><h3>04 · Dense cloud, DSM và Orthomosaic</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>GPU dense chưa khả dụng trên host này.</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
  <Button disabled={busy||!currentAlignment||!caps?.photo_dense} onClick={()=>void run("Dense cloud / DSM / Ortho",async id=>{const r=await desktop.photoDense(handle,id,alignmentId,parseGrid(grid));if(alive.current)onPreview(r)},id=>desktop.photoDenseStatus(handle,id))}>Tạo sản phẩm</Button>
  </section>
- <section id="studio-photo-products"><h3>05 · Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm</option>)}</select></label>
+ <section id={stagePrefix+"-products"}><h3>05 · Xem và xuất sản phẩm</h3><label>Sản phẩm <select value={productId} onChange={e=>{setProductId(e.target.value);setView("none")}} disabled={busy}>{products.map((r,i)=><option key={r.job_id} value={r.job_id}>Sản phẩm {i+1} · EPSG:{r.epsg} · {r.points.toLocaleString("vi-VN")} điểm</option>)}</select></label>
  <Button disabled={!productId} aria-pressed={view==="cloud"} onClick={()=>{setView("cloud");viewer.current?.showModal()}}>Đám mây điểm</Button><Button disabled={!productId} aria-pressed={view==="terrain"} onClick={()=>{setView("terrain");viewer.current?.showModal()}}>Địa hình 3D</Button>
  <dialog ref={viewer} className="studio-survey-dialog studio-product-dialog" aria-label="Xem sản phẩm Flycam" onClose={()=>setView("none")}>
  <header className="studio-survey-header"><strong>{view==="cloud"?"Đám mây điểm":"Địa hình 3D"}</strong><span>EPSG:{products.find(r=>r.job_id===productId)?.epsg??"—"}</span><button onClick={()=>viewer.current?.close()}>Đóng</button></header>

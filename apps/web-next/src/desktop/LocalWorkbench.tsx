@@ -9,6 +9,20 @@ import {vertices,moveVertex} from "./vertices";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
+// All local maps use the same typed native resource router. Only the last
+// mounted map may unregister it; photo handlers are isolated per handle.
+let localProtocolUsers=0;
+function acquireLocalProtocol(){
+ if(localProtocolUsers===0)maplibregl.addProtocol("ovg",async(params,abort)=>{
+  if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
+  const data=await desktop.resource(params.url,abort.signal);
+  if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
+  return {data};
+ });
+ localProtocolUsers++;
+ return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
+}
+
 export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,onActivity}:{handle:string;attributeHost?:HTMLDivElement|null;onActivity?:(busy:boolean)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;
@@ -110,13 +124,8 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   const afterMutation=async()=>{setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");await page("0",filter);if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
-    maplibregl.addProtocol("ovg",async(params,abort)=>{
-      if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
-      const data=await desktop.resource(params.url,abort.signal);
-      if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
-      return {data};
-    });
     if(!canvas.current)return;
+    const releaseProtocol=acquireLocalProtocol();
     let m:maplibregl.Map|undefined;
     try{
       m=new maplibregl.Map({container:canvas.current,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#e8edf0"}}]},center:[viewAtStart.current?.lon??106.7,viewAtStart.current?.lat??11],zoom:viewAtStart.current?.zoom??5,bearing:viewAtStart.current?.bearing??0,pitch:viewAtStart.current?.pitch??0,renderWorldCopies:false,attributionControl:false});
@@ -153,7 +162,7 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
       void run(()=>page());
     }catch(e){setNotice(String(e))}
     const resizeTarget=canvas.current;const observer=resizeTarget&&typeof ResizeObserver!=="undefined"?new ResizeObserver(()=>{if(map.current===m)m?.resize()}):undefined;if(resizeTarget)observer?.observe(resizeTarget);
-    return()=>{observer?.disconnect();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();maplibregl.removeProtocol("ovg")};
+    return()=>{observer?.disconnect();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
   },[handle,invalidate,page,run,select]);
   useEffect(()=>{
     const m=map.current;
@@ -215,7 +224,7 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   useEffect(()=>{
     const m=map.current;if(!ready||!m||!styleReady.current||!photoPreview)return;
     const selected=photoPreview;const abort=new AbortController();const id="photo-overview";
-    const protocol="ovgphoto";let registered=false;
+    const protocol="ovgphoto-"+handle.replace(/[^a-z0-9-]/gi,"").toLowerCase();let registered=false;
     let timer:ReturnType<typeof setTimeout>|undefined;
     let warm:AbortController|undefined;
     let warmHandler:(()=>void)|undefined;
