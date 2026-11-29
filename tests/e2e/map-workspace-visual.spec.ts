@@ -22,7 +22,7 @@ test("empty GIS workspace visual baseline", async ({ page }) => {
     Date.now().toString() + "-visual-empty"
   );
 
-  await page.goto(fixture.root + "/map");
+  await page.goto(fixture.root + "/spatial");
   await expect(page.getByTestId("map-workspace")).toBeVisible();
   await expect(page.getByTestId("map-status")).toHaveAttribute(
     "data-state",
@@ -39,7 +39,7 @@ test("empty GIS workspace visual baseline", async ({ page }) => {
       animations: "disabled",
       mask: [
         page.getByTestId("map-canvas"),
-        page.getByTestId("gis-ribbon").getByRole("heading", { level: 1 })
+        page.getByTestId("gis-ribbon")
       ]
     }
   );
@@ -71,7 +71,7 @@ test("populated GIS workspace visual baseline", async ({ page }) => {
       animations: "disabled",
       mask: [
         page.getByTestId("map-canvas"),
-        page.getByTestId("gis-ribbon").getByRole("heading", { level: 1 })
+        page.getByTestId("gis-ribbon")
       ]
     }
   );
@@ -91,7 +91,7 @@ test("technical drawer closed and open visual baselines", async ({ page }) => {
   const workspace = page.getByTestId("map-workspace");
   const commonMask = [
     page.getByTestId("map-canvas"),
-    page.getByTestId("gis-ribbon").getByRole("heading", { level: 1 })
+    page.getByTestId("gis-ribbon")
   ];
 
   await expect(workspace).toHaveScreenshot(
@@ -137,7 +137,7 @@ test("dirty saved and conflict save-state visual baselines", async ({ page }) =>
     animations: "disabled" as const,
     mask: [
       page.getByTestId("map-canvas"),
-      page.getByTestId("gis-ribbon").getByRole("heading", { level: 1 })
+      page.getByTestId("gis-ribbon")
     ]
   };
 
