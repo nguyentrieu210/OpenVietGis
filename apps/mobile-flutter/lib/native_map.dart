@@ -51,7 +51,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   double _opacity=1,_pointSize=6,_lineWidth=2;
   String _symbolColor='#00695c';
   bool _showPoints=true,_showLines=true,_showPolygons=true;
-  String? _filterField,_filterValue;
+  String? _filterField,_filterValue,_labelField,_categoryField;
+  final List<({double x,double y,String text})> _screenLabels=[];
+  int _labelEpoch=0;
+  double _labelSize=12;
   static const _palette=['#00695c','#1565c0','#c62828','#ef6c00','#6a1b9a','#455a64'];
   int _styleEpoch=0;
   CameraPosition? _restoreCamera;
@@ -115,21 +118,57 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         _pending=false;final epoch=_epoch;final map=_map;if(map==null)break;
         try{
           // A new workspace gets a new platform view. Hide explicitly, otherwise retain the previous same-scope frame.
-          if(!_visible||!widget.controller.ready){await map.setGeoJsonSource(_source,_empty);continue;}
+          if(!_visible||!widget.controller.ready){await map.setGeoJsonSource(_source,_empty);if(mounted)setState(()=>_screenLabels.clear());continue;}
           if(widget.controller.busy)continue;
           final bounds=await map.getVisibleRegion();
           if(bounds.southwest.longitude>bounds.northeast.longitude){await map.setGeoJsonSource(_source,_empty);if(mounted)setState(()=>_truncated=true);continue;}
           final field=_filterField,value=_filterValue;
-          final raw=field==null||value==null?await widget.controller.viewport(bounds.southwest.longitude,bounds.southwest.latitude,bounds.northeast.longitude,bounds.northeast.latitude):await widget.controller.local.viewportFiltered(west:bounds.southwest.longitude,south:bounds.southwest.latitude,east:bounds.northeast.longitude,north:bounds.northeast.latitude,field:field,valueJson:value);
+          final styled=_labelField!=null||_categoryField!=null||field!=null;
+          final raw=styled?await widget.controller.local.viewportStyled(west:bounds.southwest.longitude,south:bounds.southwest.latitude,east:bounds.northeast.longitude,north:bounds.northeast.latitude,filterField:field,filterJson:value,label:_labelField,category:_categoryField):await widget.controller.viewport(bounds.southwest.longitude,bounds.southwest.latitude,bounds.northeast.longitude,bounds.northeast.latitude);
           if(!mounted||epoch!=_epoch)continue;
           final v=jsonDecode(raw) as Map<String,dynamic>;
-          await map.setGeoJsonSource(_source,v['data'] as Map<String,dynamic>);
+          final data=v['data'] as Map<String,dynamic>;
+          await map.setGeoJsonSource(_source,data);
+          if(mounted&&epoch==_epoch)await _placeLabels(map,data,epoch);
           if(!mounted||epoch!=_epoch)continue;
           if(_selected!=null)await map.setFeatureState(_source,_selected!,{'selected':true});
           if(mounted&&epoch==_epoch)setState((){_truncated=v['truncated']==true;_failed=false;});
         }catch(_){if(mounted&&epoch==_epoch)setState(()=>_failed=true);}
       }
     }finally{_running=false;}
+  }
+  Future<void> _placeLabels(MapLibreMapController map,Map<String,dynamic> data,int epoch)async{
+    final generation=++_labelEpoch;
+    if(_labelField==null||!_showPoints){if(mounted)setState(()=>_screenLabels.clear());return;}
+    final positions=<LatLng>[],texts=<String>[];
+    for(final feature in (data['features'] as List).take(512)){
+      final geometry=feature['geometry'] as Map,props=feature['properties'] as Map;
+      final label=props['display_label'];
+      if(label is! String||label.isEmpty||geometry['type']!='Point')continue;
+      final xy=geometry['coordinates'] as List;
+      positions.add(LatLng((xy[1] as num).toDouble(),(xy[0] as num).toDouble()));
+      texts.add(label);
+      if(positions.length>=80)break;
+    }
+    if(positions.isEmpty){if(mounted)setState(()=>_screenLabels.clear());return;}
+    final projected=await map.toScreenLocationBatch(positions);
+    if(!mounted||epoch!=_epoch||generation!=_labelEpoch||map!=_map)return;
+    final size=context.size;
+    if(size==null)return;
+    final labels=<({double x,double y,String text})>[];
+    final occupied=<Rect>[];
+    for(var i=0;i<projected.length&&i<texts.length;i++){
+      final x=projected[i].x.toDouble()+8,y=projected[i].y.toDouble()-18;
+      if(!x.isFinite||!y.isFinite||x<0||y<0||x+120>size.width||y+26>size.height)continue;
+      final rect=Rect.fromLTWH(x,y,120,26);
+      if(occupied.any((other)=>other.overlaps(rect)))continue;
+      occupied.add(rect);labels.add((x:x,y:y,text:texts[i]));
+    }
+    setState(()=>_screenLabels..clear()..addAll(labels));
+  }
+  void _hideLabels(){
+    _labelEpoch++;
+    if(mounted&&_screenLabels.isNotEmpty)setState(()=>_screenLabels.clear());
   }
   Future<void> _tap(dynamic point)async{
     final map=_map;final epoch=_epoch;if(map==null||!_visible||!_loaded)return;
@@ -318,6 +357,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       _camera=_restoreCamera;
     }
     _opacity=number('opacity',0,1)??1;
+    _labelSize=number('labelSize',10,18)??12;
+    String? field(String key){final v=p[key];return v is String&&v.isNotEmpty&&v.length<=128?v:null;}
+    _labelField=field('labelField');_categoryField=field('categoryField');
     _pointSize=number('pointSize',3,16)??6;_lineWidth=number('lineWidth',1,8)??2;
     if(_palette.contains(p['symbolColor']))_symbolColor=p['symbolColor'] as String;
     _showPoints=p['showPoints']!=false;_showLines=p['showLines']!=false;_showPolygons=p['showPolygons']!=false;
@@ -331,7 +373,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     unawaited(widget.controller.saveMapPreferences(_preferenceScope,{
       'lon':c.target.longitude,'lat':c.target.latitude,'zoom':c.zoom,
       'bearing':((c.bearing%360)+360)%360,'tilt':c.tilt,
-      'opacity':_opacity,'visible':_visible,'snapping':_snapping,'pointSize':_pointSize,'lineWidth':_lineWidth,'symbolColor':_symbolColor,'showPoints':_showPoints,'showLines':_showLines,'showPolygons':_showPolygons,
+      'opacity':_opacity,'visible':_visible,'snapping':_snapping,'labelSize':_labelSize,'labelField':_labelField,'categoryField':_categoryField,'pointSize':_pointSize,'lineWidth':_lineWidth,'symbolColor':_symbolColor,'showPoints':_showPoints,'showLines':_showLines,'showPolygons':_showPolygons,
     }));
   }
   void _cameraIdle(){
@@ -498,6 +540,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   }
   void _rebuildMap(){
     _restoreCamera=_map?.cameraPosition??_camera;
+    _labelEpoch++;_screenLabels.clear();
     _epoch++;_timer?.cancel();_map=null;
     _loaded=false;_styleEpoch++;
   }
@@ -528,18 +571,19 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       sources['custom-raster']={'type':'raster','tiles':[_customTiles],'tileSize':256,'maxzoom':22,'attribution':_customAttribution};
       layers.insert(1,{'id':'custom-raster','type':'raster','source':'custom-raster'});
     }
+    final symbol=_categoryField==null?_symbolColor:['coalesce',['get','display_color'],_symbolColor];
     for(final layer in layers.cast<Map>()){
       final paint=layer['paint'] as Map?;
       switch(layer['id']){
         case 'local-fill':
-          paint!['fill-opacity']=0.5*_opacity;paint['fill-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          paint!['fill-opacity']=0.5*_opacity;paint['fill-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',symbol];
           layer['layout']={'visibility':_showPolygons?'visible':'none'};break;
         case 'local-line':
-          paint!['line-opacity']=_opacity;paint['line-width']=_lineWidth;paint['line-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          paint!['line-opacity']=_opacity;paint['line-width']=_lineWidth;paint['line-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',symbol];
           layer['layout']={'visibility':_showLines||_showPolygons?'visible':'none'};
           layer['filter']=['in',['geometry-type'],['literal',[if(_showLines)'LineString',if(_showPolygons)'Polygon',if(!_showLines&&!_showPolygons)'__hidden__']]];break;
         case 'local-point':
-          paint!['circle-opacity']=_opacity;paint['circle-radius']=_pointSize;paint['circle-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',_symbolColor];
+          paint!['circle-opacity']=_opacity;paint['circle-radius']=_pointSize;paint['circle-color']=['case',['boolean',['feature-state','selected'],false],'#f57c00',symbol];
           layer['layout']={'visibility':_showPoints?'visible':'none'};break;
       }
     }
@@ -633,6 +677,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     var visible=_visible;
     var opacity=_opacity,pointSize=_pointSize,lineWidth=_lineWidth;
     var color=_symbolColor,points=_showPoints,lines=_showLines,polygons=_showPolygons;
+    var labelField=_labelField??'',categoryField=_categoryField??'',labelSize=_labelSize;
     var filterField=_filterField??'',filterInput=_filterValue??'',filterKind='text';
     if(_filterValue!=null){try{final v=jsonDecode(_filterValue!);filterKind=v is String?'text':v is bool?'boolean':v==null?'null':'number';filterInput=v?.toString()??'';}catch(_){}}
     String? filterJson;
@@ -651,6 +696,12 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
         ListTile(title:Text(vi?'Kích thước điểm':'Point size'),subtitle:Slider(value:pointSize,min:3,max:16,onChanged:(v)=>update(()=>pointSize=v)),trailing:Text(pointSize.toStringAsFixed(0))),
         ListTile(title:Text(vi?'Độ rộng nét':'Line width'),subtitle:Slider(value:lineWidth,min:1,max:8,onChanged:(v)=>update(()=>lineWidth=v)),trailing:Text(lineWidth.toStringAsFixed(1))),
+      ]),
+      ExpansionTile(title:Text(vi?'Nhãn và phân loại':'Labels and categories'),children:[
+        TextFormField(initialValue:labelField,maxLength:128,onChanged:(v)=>labelField=v.trim(),decoration:InputDecoration(labelText:vi?'Trường nhãn điểm (trống = tắt)':'Point label field (empty = off)')),
+        ListTile(title:Text(vi?'Cỡ chữ nhãn':'Label size'),subtitle:Slider(value:labelSize,min:10,max:18,onChanged:(v)=>update(()=>labelSize=v)),trailing:Text(labelSize.toStringAsFixed(0))),
+        TextFormField(initialValue:categoryField,maxLength:128,onChanged:(v)=>categoryField=v.trim(),decoration:InputDecoration(labelText:vi?'Trường phân loại màu (trống = đơn màu)':'Category field (empty = single color)')),
+        Padding(padding:const EdgeInsets.all(8),child:Text(vi?'Màu tự động theo giá trị; các nhóm có thể trùng màu. Nhãn điểm giới hạn 80 ứng viên và tránh chồng chữ.':'Automatic colors may repeat across categories. Point labels use up to 80 candidates with collision avoidance.')),
       ]),
       ExpansionTile(title:Text(vi?'Lọc thuộc tính':'Attribute filter'),children:[
         SwitchListTile(title:Text(vi?'Bật bộ lọc bằng giá trị':'Enable equality filter'),value:filtering,onChanged:(v)=>update(()=>filtering=v)),
@@ -675,6 +726,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         if(invalid!=null)Text(invalid!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       ])),
       Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:(){
+        if(labelField.length>128||categoryField.length>128){update(()=>invalid=vi?'Tên trường quá dài':'Field name too long');return;}
         if(filtering){
           final n=double.tryParse(filterInput.trim());
           if(filterField.isEmpty||(filterKind=='number'&&(n==null||!n.isFinite))||(filterKind=='boolean'&&!['true','false'].contains(filterInput.trim()))){update(()=>invalid=vi?'Bộ lọc không hợp lệ':'Invalid filter');return;}
@@ -701,11 +753,13 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(!ok){ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không mở được gói PMTiles':'Unable to open PMTiles archive')));return;}
     }
     if(basemap!='pmtiles'&&_rasterServer!=null){_rasterEpoch++;unawaited(_releaseRaster());}
-    final rebuild=rasterChanged||basemap!=_basemap||opacity!=_opacity||pointSize!=_pointSize||lineWidth!=_lineWidth||color!=_symbolColor||points!=_showPoints||lines!=_showLines||polygons!=_showPolygons||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
+    final rebuild=rasterChanged||categoryField!=(_categoryField??'')||basemap!=_basemap||opacity!=_opacity||pointSize!=_pointSize||lineWidth!=_lineWidth||color!=_symbolColor||points!=_showPoints||lines!=_showLines||polygons!=_showPolygons||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
     setState((){
       _rasterId=basemap=='pmtiles'?rasterId:null;
       _pointSize=pointSize;_lineWidth=lineWidth;_symbolColor=color;_showPoints=points;_showLines=lines;_showPolygons=polygons;
       _filterField=filtering?filterField:null;_filterValue=filterJson;_selected=null;
+      _labelField=labelField.isEmpty?null:labelField;_categoryField=categoryField.isEmpty?null:categoryField;_labelSize=labelSize;
+      _labelEpoch++;_screenLabels.clear();
       _visible=visible;_opacity=opacity;_basemap=basemap;_customTiles=customTiles;_customAttribution=customAttribution;
       if(rebuild)_rebuildMap();
     });
@@ -730,9 +784,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         onMapCreated:(map){if(mounted&&styleEpoch==_styleEpoch){_map=map;_applyFocus();}},
         onStyleLoadedCallback:(){if(!mounted||styleEpoch!=_styleEpoch)return;setState(()=>_loaded=true);_cameraIdle();_applyFocus();unawaited(_gpsMarker().catchError((Object _){}));if(_drawing!=null)unawaited(_preview().catchError((Object _){}));},
         onCameraIdle:(){if(styleEpoch==_styleEpoch)_cameraIdle();},
+        onCameraMove:(_){if(styleEpoch==_styleEpoch)_hideLabels();},
         trackCameraPosition:true,
         onMapClick:(p,coord)=>unawaited(_drawing==null?_tap(p):_addVertex(coord)),
       )),
+      for(final label in _screenLabels)Positioned(left:label.x,top:label.y,width:120,child:IgnorePointer(child:Text(label.text,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:_labelSize,color:const Color(0xff17252a),backgroundColor:const Color(0xccffffff))))),
       const Positioned.fill(child:IgnorePointer(child:Center(child:Icon(Icons.add,size:28,shadows:[Shadow(color:Color(0xffffffff),blurRadius:3)])))),
       Positioned(top:58,bottom:84,right:8,child:SafeArea(child:Align(alignment:Alignment.topRight,child:SingleChildScrollView(
         child:Card(margin:EdgeInsets.zero,child:Column(mainAxisSize:MainAxisSize.min,children:[
