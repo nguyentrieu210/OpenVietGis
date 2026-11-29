@@ -4,7 +4,7 @@ use crate::{host::Host,Reply};
 use ovg_processing::photogrammetry::{images,exif};
 use serde::Serialize;
 use std::{collections::BTreeSet,fs::{self,File},io::Read,path::PathBuf};
-use tauri::{State,WebviewWindow};
+use tauri::{Manager,State,WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
