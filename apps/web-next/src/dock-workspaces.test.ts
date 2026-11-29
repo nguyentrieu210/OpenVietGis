@@ -31,3 +31,14 @@ describe("named workbench layouts",()=>{
   expect(loadWorkspaceCatalog(storage,other)).toEqual(defaultWorkspaceCatalog(other));
  });
 });
+
+// Portable projection is tested independently of user storage and file picker.
+import {portableLayout,type PanelSpec} from "@openvietgis/ui-react/workbench";
+it("exports only geometry and rejects unauthorized popouts and components",()=>{
+ const specs:PanelSpec[]=[{id:"map",title:"Bản đồ",persistent:true,render:()=>null}];
+ const raw={version:1,layout:{grid:{width:900,height:600,orientation:"HORIZONTAL",root:{type:"leaf",data:{id:"g1",views:["map"],activeView:"map",secret:"not exported"}}},panels:{map:{id:"map",contentComponent:"map",title:"Bản đồ",renderer:"always",secret:"not exported"}},activeGroup:"g1",token:"not exported"}};
+ const safe=portableLayout(JSON.stringify(raw),specs);
+ expect(safe).toBeTruthy();expect(safe).not.toContain("not exported");
+ expect(portableLayout(JSON.stringify({...raw,layout:{...raw.layout,popoutGroups:[{url:"https://example.invalid"}]}}),specs)).toBeNull();
+ expect(portableLayout(JSON.stringify({...raw,layout:{...raw.layout,panels:{map:{...raw.layout.panels.map,contentComponent:"other"}}}}),specs)).toBeNull();
+});
