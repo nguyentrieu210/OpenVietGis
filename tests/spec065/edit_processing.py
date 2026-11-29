@@ -111,7 +111,9 @@ def check_processing(post,get,foreign,fixtures):
 
     # Mixed-CRS overlays are accepted only through the registered 4326/3857
     # pipeline; the inverse-Mercator fixtures represent the same 100 m shapes.
-    cross_union, cross_union_metrics = result(job("union",parcels,{},wgs_clip),5,30000)
+    # Pinned QGIS 3.44 returns six pieces, including a ~1.9e-12 m²
+    # overlay-only edge sliver; retain the piece for engine parity.
+    cross_union, cross_union_metrics = result(job("union",parcels,{},wgs_clip),6,30000)
     cross_join, _ = result(job("spatial_join",point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},wgs_point),1,0)
     reverse_cross_join, _ = result(job("spatial_join",wgs_point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},point),1,0)
     reverse_reproject, _ = result(job("reproject",wgs_point,{"target_srid":3857}),1,0)
@@ -316,19 +318,20 @@ def check_processing(post,get,foreign,fixtures):
         overlay_code_ordinal = code_ordinal(overlay_layer)
         with psycopg.connect(OWNER) as conn:
             rows = conn.execute(
-                "SELECT attributes, ST_GeometryType(geometry), ST_Area(geometry), "
+                "SELECT feature_id, attributes, ST_GeometryType(geometry), ST_Area(geometry), ST_AsText(geometry), "
                 "CASE WHEN GeometryType(geometry)='POINT' THEN ST_X(geometry) END, "
                 "CASE WHEN GeometryType(geometry)='POINT' THEN ST_Y(geometry) END "
                 "FROM spatial.reference_features WHERE source_id=%s ORDER BY feature_id",
                 (output_source_id,),
             ).fetchall()
         result = []
-        for attributes, geometry_type, area_m2, x, y in rows:
+        for feature_id, attributes, geometry_type, area_m2, wkt, x, y in rows:
             row = {
-                "source_feature_id": attributes.get("source_feature_id"),
+                "source_feature_id": attributes.get("source_feature_id") or (feature_id if overlay_layer is None else None),
                 "overlay_feature_id": attributes.get("overlay_feature_id"),
                 "geometry_type": geometry_type,
                 "area_m2": area_m2,
+                "wkt": wkt,
             }
             if source_code_ordinal is not None:
                 row["source_code"] = attributes.get(f"input_{source_code_ordinal}")

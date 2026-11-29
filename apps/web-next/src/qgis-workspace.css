@@ -242,3 +242,5 @@ html[data-ovg-icons=large] .qgis-toolrow .qgis-icon-button svg{width:24px;height
 .qgis-studio .core-command-list button:disabled>span,.qgis-studio .core-command-list button:disabled>span>small{color:#687b86}
 
 .dock-menu-pop label,.attribute-column-setting label{min-width:0;overflow-wrap:anywhere}.dock-menu-pop select{max-width:100%;min-width:0}.qgis-table-scroll[tabindex]:focus-visible{outline:2px solid var(--ovg-ui-primary);outline-offset:-2px}
+/* Keep the primary command field usable as a touch target in the compact GIS shell. */
+.qgis-studio .core-command input[aria-label="Dòng lệnh GIS"]{min-height:44px;box-sizing:border-box}

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { MapViewport, MapSaveReceipt, SaveMapInput, SpatialFeatureDetail, SpatialLayerList } from "../../packages/client-sdk/src";
 import {
   createMapProject, currentMap, expectUsableMap, fixtureConfiguration, mapMutation, mapRead, mapSignIn,
-  normalMapViewpoint, registerMapReferences, type MapFixture
+  normalMapViewpoint, registerMapReferences, type MapFixture, zoomToVisibleLayers
 } from "./map-fixtures";
 
 test.use({viewport:{width:1280,height:900},trace:"off",screenshot:"off",video:"off"});
@@ -81,7 +81,7 @@ test("three real 10000-feature reference layers settle and pick a real rendered 
   };
   page.on("response",listener);
   try{
-    await page.getByRole("button",{name:"Thu phóng toàn bộ lớp hiển thị",exact:true}).click();
+    await zoomToVisibleLayers(page);
     await expect.poll(()=>frames.size,{timeout:30_000}).toBe(3);
     await Promise.all(snapshots);
   }finally{page.off("response",listener);}
@@ -103,7 +103,7 @@ test("three real 10000-feature reference layers settle and pick a real rendered 
     await testInfo.attach("R004 exact fitted frame measurements",{body:JSON.stringify(report),contentType:"application/json"});
   }
   await expect(page.getByTestId("map-status")).toHaveAttribute("data-state","partial");
-  await expect(page.getByTestId("map-status")).toHaveText("Hiển thị một phần");
+  await expect(page.getByTestId("map-status").locator(".qgis-footer-message")).toContainText("đang hiển thị");
 
   const points=fixture.layers[0]!;
   await page.getByRole("button",{name:"Chọn Points làm lớp hiện hành",exact:true}).click();
