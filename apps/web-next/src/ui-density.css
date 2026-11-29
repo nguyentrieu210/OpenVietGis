@@ -35,4 +35,4 @@
 /* Semantic dark colors for legacy controls without recoloring map/print. */
 [data-ovg-theme=dark] .qgis-studio :is(.lp-body,.lp-footer,.lp-tabs,.ovg-dialog-shell,.core-workbench,.ovg-plugin-workspace) :is(label,legend,.lp-label-heading,.hn-plugin-section>small){color:var(--ovg-ui-ink)}
 [data-ovg-theme=dark] .qgis-studio :is(.lp-body,.lp-footer,.lp-tabs,.ovg-dialog-shell,.core-workbench,.ovg-plugin-workspace) :is(input:not([type=color],[type=range],[type=checkbox],[type=radio]),select,textarea){background:var(--ovg-ui-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important}
-[data-ovg-theme=dark] .qgis-studio :is(.lp-label-heading,.ovg-label-rules,.ovg-label-rule,.hn-plugin-kpis>div,.hn-card,.ovg-tool-loading,.ovg-tool-error){background:var(--ovg-ui-panel);color:var(--ovg-ui-ink);border-color:var(--ovg-ui-line)}
+[data-ovg-theme=dark] .qgis-studio :is(.lp-label-heading,.ovg-label-rules,.ovg-label-rule,.hn-plugin-kpis>div,.ovg-tool-loading,.ovg-tool-error){background:var(--ovg-ui-panel);color:var(--ovg-ui-ink);border-color:var(--ovg-ui-line)}
