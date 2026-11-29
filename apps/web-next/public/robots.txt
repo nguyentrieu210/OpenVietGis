@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /app
+Disallow: /organizations/
+Disallow: /offline-field/
+Disallow: /identity
+Disallow: /api/
+Disallow: /devui/
+Disallow: /*?*auth_complete=
+Sitemap: https://openvietgis.cloud/sitemap.xml
