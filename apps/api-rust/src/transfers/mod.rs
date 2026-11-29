@@ -44,6 +44,14 @@ pub(crate) fn verify_etl_roundtrip(
     expected: &Value,
     rows: &[Value],
 ) -> Result<(), ovg_core::AppError> {
+    verify_vector_roundtrip(geojson, expected, rows, "Point")
+}
+pub(crate) fn verify_vector_roundtrip(
+    geojson: &Value,
+    expected: &Value,
+    rows: &[Value],
+    family: &str,
+) -> Result<(), ovg_core::AppError> {
     let bad = || {
         ovg_core::AppError::validation(
             "ETL_SCHEMA_ROUNDTRIP_MISMATCH",
@@ -54,7 +62,7 @@ pub(crate) fn verify_etl_roundtrip(
         .map_err(|_| bad())?;
     let expected = expected.as_array().ok_or_else(bad)?;
     if !parsed.findings.is_empty()
-        || parsed.family != "Point"
+        || parsed.family != family
         || parsed.dims != "XY"
         || parsed.records.len() != rows.len()
         || parsed.fields.len() != expected.len()
@@ -79,10 +87,16 @@ pub(crate) fn verify_etl_roundtrip(
         .zip(rows)
         .zip(geojson["features"].as_array().ok_or_else(bad)?)
     {
-        if feature["id"].as_str() != Some(r.feature_id.as_str())
-            || r.geom.positions().next().map(|p| json!(p))
-                != Some(feature["geometry"]["coordinates"].clone())
-        {
+        let same_coordinates = if family == "Point" {
+            r.geom.positions().next().map(|p| json!(p))
+                == Some(feature["geometry"]["coordinates"].clone())
+        } else if family == "LineString" {
+            serde_json::from_value::<Vec<[f64; 2]>>(feature["geometry"]["coordinates"].clone())
+                .is_ok_and(|coords| r.geom.positions().eq(coords))
+        } else {
+            false
+        };
+        if feature["id"].as_str() != Some(r.feature_id.as_str()) || !same_coordinates {
             return Err(bad());
         }
         for (field, value) in parsed.fields.iter().zip(&r.attrs) {

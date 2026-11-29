@@ -196,6 +196,61 @@ pub(super) async fn repair_feature(
     }
     Ok(result)
 }
+/// Typed new-layer review, independent of the original source geometry.
+fn line_import_review(
+    geo: &Value,
+    length: f64,
+    kind: &str,
+    source: Option<&Value>,
+) -> Result<Value, AppError> {
+    if !length.is_finite()
+        || length <= 0.
+        || length > 1e12
+        || !matches!(kind, "network_route" | "precision_sketch")
+    {
+        return Err(bad());
+    }
+    let features = geo["features"].as_array().ok_or_else(bad)?;
+    if geo["type"] != "FeatureCollection" || features.len() != 1 {
+        return Err(bad());
+    }
+    let geometry = features[0]["geometry"].clone();
+    ovg_storage::spatial_pins::validate_ready_geojson(&geometry, Some("LineString"), 4326)
+        .map_err(|_| bad())?;
+    let mut props = json!({"length_map_units":format!("{length:.6}"),"result_kind":kind});
+    let mut fields = json!([{"field_id":"length_map_units","type":"decimal","nullable":false},{"field_id":"result_kind","type":"text","nullable":false}]);
+    if let Some(p) = source {
+        for (key, value) in [
+            ("source_id", p["source_id"].as_str()),
+            ("source_revision", p["content_revision"].as_str()),
+            ("source_schema_revision", p["schema_revision"].as_str()),
+        ] {
+            let v = value.ok_or_else(bad)?;
+            props[key] = json!(format!("pin:{v}"));
+            fields
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"field_id":key,"type":"text","nullable":false}));
+        }
+    }
+    let mut canonical = props.clone();
+    for f in fields.as_array().unwrap() {
+        let key = f["field_id"].as_str().unwrap();
+        let def = ovg_storage::editing::domain::FieldDef {
+            field_id: key.into(),
+            field_type: f["type"].as_str().unwrap().into(),
+            nullable: false,
+            schema_revision: String::new(),
+        };
+        canonical[key] = ovg_storage::editing::domain::canonical_attribute(&def, &props[key])
+            .map_err(|_| bad())?;
+    }
+    let output = json!({"type":"FeatureCollection","features":[{"type":"Feature","id":kind,"geometry":geometry,"properties":props}]});
+    crate::transfers::verify_vector_roundtrip(&output, &fields, &[canonical], "LineString")?;
+    Ok(
+        json!({"schema":"openvietgis.vector.import.review.v1","effect":"preview_only","schema_roundtrip_verified":true,"target_crs":4326,"geometry_family":"LineString","row_count":1,"field_schema":fields,"export_geojson":output,"result_kind":kind,"length_precision_decimals":6}),
+    )
+}
 pub(super) async fn network(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
         return Err(bad());
@@ -220,8 +275,18 @@ pub(super) async fn network(read: &mut ProjectRead<'_>, raw: &str) -> Result<Val
         n.tolerance,
         &n.rules,
     )?;
+    let review = if route["export_geojson"].is_object() {
+        line_import_review(
+            &route["export_geojson"],
+            route["cost_map_units"].as_f64().ok_or_else(bad)?,
+            "network_route",
+            Some(&pinned),
+        )?
+    } else {
+        Value::Null
+    };
     Ok(
-        json!({"source_id":pinned["source_id"],"content_revision":pinned["content_revision"],"schema_revision":pinned["schema_revision"],"result":route}),
+        json!({"source_id":pinned["source_id"],"content_revision":pinned["content_revision"],"schema_revision":pinned["schema_revision"],"result":route,"import_review":review}),
     )
 }
 pub(super) async fn topology(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
@@ -411,12 +476,51 @@ pub(super) async fn preview(read: &mut ProjectRead<'_>, raw: &str) -> Result<Val
         Some("etl_map") => etl(serde_json::from_str(raw).map_err(|_| bad())?),
         Some("snap") => snap(serde_json::from_str(raw).map_err(|_| bad())?),
         Some("repair") => repair(read, serde_json::from_str(raw).map_err(|_| bad())?).await,
+        Some("precision_sketch") => {
+            let mut output = ovg_spatial::professional_preview::preview(raw)?;
+            if output["export_geojson"].is_object() {
+                output["import_review"] = line_import_review(
+                    &output["export_geojson"],
+                    output["length_map_units"].as_f64().ok_or_else(bad)?,
+                    "precision_sketch",
+                    None,
+                )?;
+            }
+            Ok(output)
+        }
         _ => ovg_spatial::professional_preview::preview(raw),
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_line_import_roundtrip_keeps_all_vertices_and_provenance() {
+        let geo = json!({"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":[[1,2],[1.1,2.2],[1.2,2.3]]},"properties":{}}]});
+        let pin = json!({"source_id":"10000000-0000-0000-0000-000000000001","content_revision":"a".repeat(64),"schema_revision":"b".repeat(64)});
+        let r = line_import_review(&geo, 12.3456789, "network_route", Some(&pin)).unwrap();
+        assert_eq!(
+            r["export_geojson"]["features"][0]["geometry"],
+            geo["features"][0]["geometry"]
+        );
+        assert_eq!(
+            r["export_geojson"]["features"][0]["properties"]["length_map_units"],
+            "12.345679"
+        );
+        assert_eq!(
+            r["export_geojson"]["features"][0]["properties"]["source_revision"],
+            format!("pin:{}", "a".repeat(64))
+        );
+        assert_eq!(
+            r,
+            line_import_review(&geo, 12.3456789, "network_route", Some(&pin)).unwrap()
+        );
+        let sketch = line_import_review(&geo, 2., "precision_sketch", None).unwrap();
+        assert_eq!(sketch["field_schema"].as_array().unwrap().len(), 2);
+        let mut bad_geo = geo;
+        bad_geo["features"][0]["geometry"]["coordinates"][1] = json!([1, 2, 3]);
+        assert!(line_import_review(&bad_geo, 2., "precision_sketch", None).is_err());
+    }
     #[test]
     fn etl_uses_canonical_core_types_and_is_repeatable() {
         let e = json!({"operation":"etl_map","mapping":[{"source":"qty","target":"quantity","kind":"integer","nullable":false},{"source":"price","target":"cost","kind":"decimal","nullable":false}],"rows":[{"qty":3,"price":"1.250"}]});

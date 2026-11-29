@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import type {ImportInspectionResponse,TransferJob} from "@openvietgis/client-sdk";
-import {parseEtlReview,etlImportIntent,validEtlJob,canDispatchImport,validQueueJob} from "./plugin-etl-import";
+import {parseLineImportReview,parseEtlReview,etlImportIntent,validEtlJob,canDispatchImport,validQueueJob} from "./plugin-etl-import";
 const org="10000000-0000-0000-0000-000000000001",project="20000000-0000-0000-0000-000000000001",asset="30000000-0000-0000-0000-000000000001",op="40000000-0000-0000-0000-000000000001";
 const sha="a".repeat(64);
 const result={schema:"openvietgis.etl.review.v1",effect:"preview_only",schema_roundtrip_verified:true,target_crs:4326,row_count:1,field_schema:[{field_id:"cost",type:"decimal",nullable:false}],export_geojson:{type:"FeatureCollection",features:[{type:"Feature",id:"point_a",geometry:{type:"Point",coordinates:[1,0]},properties:{cost:"1.25"}}]}};
@@ -44,4 +44,21 @@ it("rejects a foreign or malformed durable job before redispatch",()=>{
  expect(validQueueJob(j,org,project,op)).toBe(false);
  expect(validQueueJob({...j,scheduled_at:"invalid"},org,project)).toBe(false);
  expect(validQueueJob({...j,attempt_count:-1},org,project)).toBe(false);
+});
+
+it("creates typed line import intent, rejecting Point inspection or tampered provenance",()=>{
+ const fields=[{field_id:"length_map_units",type:"decimal",nullable:false},{field_id:"result_kind",type:"text",nullable:false},...["source_id","source_revision","source_schema_revision"].map(field_id=>({field_id,type:"text",nullable:false}))];
+ const reviewData={schema:"openvietgis.vector.import.review.v1",effect:"preview_only",schema_roundtrip_verified:true,target_crs:4326,geometry_family:"LineString",result_kind:"network_route",row_count:1,length_precision_decimals:6,
+ field_schema:fields,export_geojson:{type:"FeatureCollection",features:[{type:"Feature",id:"network_route",geometry:{type:"LineString",coordinates:[[1,0],[2,1],[3,2]]},properties:{length_map_units:"12.345679",result_kind:"network_route",source_id:"pin:"+asset,source_revision:"pin:"+sha,source_schema_revision:"pin:"+"b".repeat(64)}}]}};
+ const r=parseLineImportReview(reviewData,"network_route")!;
+ expect(r.geometryFamily).toBe("LineString");
+ expect(etlImportIntent(r,inspection,org,project,"Route",op,sha)).toBeNull();
+ const i={...inspection,inspection:{...inspection.inspection,geometry_family:"LineString",fields:fields.map((f,ordinal)=>({...f,source_name:f.field_id,name:f.field_id,ordinal}))}} as ImportInspectionResponse;
+ expect(etlImportIntent(r,i,org,project,"Route",op,sha)).toMatchObject({operation_id:op,layer_name:"Route",target_crs:4326});
+ expect(parseLineImportReview({...reviewData,field_schema:fields.slice(0,-1)},"network_route")).toBeNull();
+ const f=reviewData.export_geojson.features[0];
+ for(const coordinates of [[[179,0],[-179,0]],[[1,0],[1,0]],[[1,0,1],[2,1,2]]]){
+  expect(parseLineImportReview({...reviewData,export_geojson:{...reviewData.export_geojson,features:[{...f,geometry:{type:"LineString",coordinates}}]}},"network_route")).toBeNull();
+ }
+ expect(parseLineImportReview(reviewData,"precision_sketch")).toBeNull();
 });
