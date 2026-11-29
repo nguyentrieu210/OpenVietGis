@@ -5,6 +5,8 @@
 //! runs inside one tenant transaction whose project authority was verified by
 //! [`TransferScope::guard`] and [`TransferScope::authorize`].
 
+pub mod delegation;
+
 use chrono::{DateTime, Utc};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use serde_json::{json, Value};

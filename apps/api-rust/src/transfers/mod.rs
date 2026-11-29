@@ -1573,31 +1573,8 @@ async fn cancel_transfer_job(
     Ok(Json(updated.wire).into_response())
 }
 
-/// Manual dispatch of a durable due job, or recovery of an interrupted
-/// import. Never reuse expired human credentials for unattended execution.
-fn import_dispatchable(
-    job: &ovg_storage::transfers::Job,
-    now: chrono::DateTime<chrono::Utc>,
-) -> bool {
-    if job.kind != "import" || job.attempt_count < 0 || job.attempt_count >= 5 {
-        return false;
-    }
-    let date = |v: &Value| {
-        v.as_str()
-            .and_then(|s| s.parse::<chrono::DateTime<chrono::Utc>>().ok())
-    };
-    match job.status.as_str() {
-        "queued" => {
-            job.attempt_count == 0 && date(&job.options["scheduled_at"]).is_some_and(|d| d <= now)
-        }
-        "recoverable_failed" => job.attempt_count >= 1,
-        "active" => {
-            job.attempt_count >= 1
-                && date(&job.wire["updated_at"]).is_some_and(|d| d <= now - Duration::minutes(15))
-        }
-        _ => false,
-    }
-}
+use ovg_storage::transfers::delegation::import_dispatchable;
+
 /// Compare the user's reviewed attempt against the locked durable record.
 /// Separate route ensures an older server cannot silently ignore the pin.
 #[derive(Deserialize)]
