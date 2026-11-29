@@ -579,11 +579,16 @@ const WKB_M_FLAG: u32 = 0x4000_0000;
 struct WkbReader<'a> {
     bytes: &'a [u8],
     offset: usize,
+    strict_xy: bool,
 }
 
 impl<'a> WkbReader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0 }
+        Self {
+            bytes,
+            offset: 0,
+            strict_xy: false,
+        }
     }
 
     fn read_u8(&mut self) -> Result<u8, SpatialError> {
@@ -678,6 +683,11 @@ impl<'a> WkbReader<'a> {
             }
         };
         let raw_type = self.read_u32(le)?;
+        if self.strict_xy && !(1..=7).contains(&raw_type) {
+            return Err(SpatialError::InvalidWkb(
+                "strict XY WKB requires plain 2D types and external CRS".into(),
+            ));
+        }
         let has_srid = (raw_type & WKB_SRID_FLAG) != 0;
         let has_z = (raw_type & WKB_Z_FLAG) != 0
             || ((raw_type & 0xFFFF) / 1000 == 1)
@@ -834,6 +844,23 @@ pub fn parse_wkb(bytes: &[u8], limits: &ValidationLimits) -> Result<SpatialGeome
     if reader.offset != bytes.len() {
         return Err(SpatialError::InvalidWkb(
             "trailing bytes after WKB geometry".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Parse plain ISO XY WKB, rejecting Z/M and SRID flags recursively.
+pub fn parse_xy_wkb(
+    bytes: &[u8],
+    limits: &ValidationLimits,
+) -> Result<SpatialGeometry, SpatialError> {
+    let mut reader = WkbReader::new(bytes);
+    reader.strict_xy = true;
+    let mut vertex_count = 0usize;
+    let parsed = reader.read_geometry(limits, 0, &mut vertex_count)?;
+    if reader.offset != bytes.len() {
+        return Err(SpatialError::InvalidWkb(
+            "trailing bytes after WKB geometry".into(),
         ));
     }
     Ok(parsed)
@@ -1024,6 +1051,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn strict_xy_accepts_plain_and_rejects_nested_srid_and_z() {
+        let limits = ValidationLimits::default();
+        let point = Geometry::Point(Point::new(1., 2.));
+        let xy = encode_wkb(&point, None).unwrap();
+        assert!(parse_xy_wkb(&xy, &limits).is_ok());
+        let srid = encode_wkb(&point, Some(4326)).unwrap();
+        assert!(parse_xy_wkb(&srid, &limits).is_err());
+        assert!(parse_wkb(&srid, &limits).is_ok());
+        let mut nested = vec![1];
+        nested.extend(7u32.to_le_bytes());
+        nested.extend(1u32.to_le_bytes());
+        nested.extend(&srid);
+        assert!(parse_xy_wkb(&nested, &limits).is_err());
+        let mut z = xy.clone();
+        z[1..5].copy_from_slice(&1001u32.to_le_bytes());
+        z.extend(3f64.to_le_bytes());
+        assert!(parse_xy_wkb(&z, &limits).is_err());
+    }
     #[test]
     fn rejects_unclosed_ring_non_finite_and_giant_geometry() {
         let limits = ValidationLimits {
