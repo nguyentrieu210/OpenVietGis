@@ -1,6 +1,7 @@
 import {createContext,useContext,type ReactNode} from "react";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
 import "@openvietgis/ui-react/styles.css";
+import DesktopDisplayControl from "./DesktopDisplayControl";
 type PanelId="map"|"controls"|"tools"|"data"|"processing"|"cad"|"scene"|"attributes";
 type Slots=Record<PanelId,ReactNode>;
 const Content=createContext<Slots|null>(null);
@@ -19,5 +20,5 @@ export default function UnifiedDockview({locked,...slots}:Slots&{locked:boolean}
  // A stable device-local presentation scope keeps the authoritative renderer
  // mounted while the parent opens and closes project handles.
  const visible=panels.filter(p=>p.persistent||!!slots[p.id as PanelId]).map(p=>p.id);
- return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed locked={locked} visiblePanels={visible}/></div></Content.Provider>
+ return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></Content.Provider>
 }

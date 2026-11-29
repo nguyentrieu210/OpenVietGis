@@ -107,6 +107,8 @@ try{
   assert.equal(await secondary.getByRole("checkbox",{name:"Theo góc nhìn chính"}).isChecked(),false);
   await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).click();
   const third=workbench.locator('[data-slot="comparison3"] .ovg-secondary-map');
+  await panel.selectOption("comparison3");
+  await workbench.getByRole("button",{name:"Mở khung",exact:true}).click();
   await third.waitFor();await third.locator(".maplibregl-canvas").waitFor();
   assert.ok(await workbench.getByRole("button",{name:"Thêm bản đồ",exact:true}).isDisabled());
   await third.getByRole("button",{name:"Đóng Bản đồ so sánh 3",exact:true}).click();
