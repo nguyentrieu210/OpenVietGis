@@ -171,7 +171,7 @@ pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle
  let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
  let bytes=work(window,u.inner().clone(),move|s|{
   let _slot=slot;if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
-  let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|match &e.asset{
+  let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|match &mut e.asset{
    Asset::Glb(a) if chunk==0=>Ok(a.bytes()),
    Asset::Las(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
    Asset::Cloud(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),

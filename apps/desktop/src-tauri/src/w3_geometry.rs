@@ -138,4 +138,37 @@ mod tests{
   let result=run(&s,2,make(),&c,true).unwrap();assert_eq!(result["count"],1);assert_eq!(s.revision().unwrap(),3);assert_eq!(s.catalog().unwrap().layers.len(),2);
   assert!(run(&s,2,make(),&c,true).is_err());assert!(s.integrity().unwrap());
  }
+ /// Independent PostGIS oracle generated at test time from checked-in SQL.
+ /// Optional in ordinary unit runs; the qualification job requires the fixture.
+ #[test]fn postgis_golden_overlay(){
+  use geo::{Area,Euclidean,Length};
+  let Some(path)=std::env::var_os("OVG_POSTGIS_GOLDEN")else{eprintln!("PostGIS qualification fixture not supplied");return};
+  let v:Value=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+  assert!(v["oracle"].as_str().unwrap().contains("POSTGIS"));
+  let make=|g:&Value|Row{reference:FeatureRef{layer:Uuid::new_v4(),feature:Uuid::new_v4()},geometry:ovg_spatial::parse_geojson(g,&ValidationLimits::default()).unwrap(),attributes:json!({})};
+  let c=AtomicBool::new(false);
+  for (op,key) in [(Operation::Union,"union"),(Operation::Dissolve,"dissolve"),(Operation::Intersect,"intersect")]{
+   let expected=polygon(&make(&v[key]).geometry).unwrap();
+   let left=if op==Operation::Dissolve{vec![make(&v["a"]),make(&v["b"])]}else{vec![make(&v["a"])]};
+   let right=if op==Operation::Dissolve{vec![]}else{vec![make(&v["b"])]};
+   let result=execute(&req(op),&left,&right,&c).unwrap();assert_eq!(result.len(),1);
+   let actual=polygon(&result[0].0).unwrap();assert!(actual.xor(&expected).unsigned_area()<1e-6,"{key} symmetric difference");
+  }
+  let actual=execute(&req(Operation::Clip),&[make(&v["line"])],&[make(&v["a"])],&c).unwrap();
+  let Geometry::MultiLineString(g)=&actual[0].0 else{panic!("clip geometry")};
+  let expected=make(&v["clip"]).geometry;
+  let expected_len=match expected{Geometry::LineString(l)=>Euclidean.length(&l),Geometry::MultiLineString(l)=>Euclidean.length(&l),_=>panic!("oracle line")};
+  assert!((Euclidean.length(g)-expected_len).abs()<1e-7);
+  for (i,b) in [make(&v["b"]),make(&json!({"type":"Point","coordinates":[2.,2.]})),make(&json!({"type":"Point","coordinates":[1.,2.]}))].into_iter().enumerate(){
+   let rows=execute(&req(Operation::SpatialJoin),&[make(&v["a"])],&[b],&c).unwrap();assert_eq!(!rows.is_empty(),v["join"][i].as_bool().unwrap());
+  }
+  let mut r=req(Operation::Buffer);r.distance=Some(100.);
+  let b=execute(&r,&[make(&v["point"])],&[],&c).unwrap();
+  let area=reproject(&b[0].0,4326,3857).unwrap().unsigned_area();
+  let oracle=v["buffer_area_3857"].as_f64().unwrap();
+  // geo and GEOS use different circle tessellation; 1% area tolerance is explicit.
+  assert!((area-oracle).abs()/oracle<0.01,"buffer area {area} vs {oracle}");
+  eprintln!("qualified six operations against {}",v["oracle"]);
+ }
+
 }

@@ -330,6 +330,24 @@ pub async fn unified_export_layout(window:WebviewWindow,u:State<'_,Unified>,hand
  }).await
 }
 #[tauri::command]
+pub async fn unified_export_layout_pdf(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,jpeg:Vec<u8>)->Reply<bool>{
+ let app=window.app_handle().clone();
+ work(window,u.inner().clone(),move|s|{
+  use std::io::Write;
+  let pdf=crate::layout_pdf::encode(&jpeg)?;
+  let rev=number(&expected)?;s.with(handle,|store|if store.revision().map_err(err)?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
+  let Some(file)=app.dialog().file().add_filter("A4 map PDF",&["pdf"]).set_file_name("map-a4.pdf").blocking_save_file() else{return Ok(false)};
+  let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+  if path.extension().and_then(|v|v.to_str())!=Some("pdf"){return Err("UNSUPPORTED_FORMAT")}
+  s.with(handle,|store|{
+   if store.revision().map_err(err)?!=rev{return Err("REVISION_CONFLICT")}
+   let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.write_all(&pdf).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.persist_noclobber(&path).map_err(|_|"DESTINATION_UNAVAILABLE")?;Ok(true)
+  })
+ }).await
+}
+#[tauri::command]
 pub async fn unified_processing_registry(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<Value>{
  work(window,u.inner().clone(),move|s|s.with(handle,|_|Ok(crate::w3_geometry::registry()))).await
 }

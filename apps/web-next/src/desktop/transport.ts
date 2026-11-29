@@ -21,7 +21,11 @@ function host():Host {
   return h;
 }
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
+export type DisplayKey={x:number;y:number;width:number;height:number};
+export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
 export const desktop={
+  displays:()=>host().core.invoke<WorkspaceDisplay[]>("desktop_displays"),
+  moveDisplay:(target:DisplayKey)=>host().core.invoke<void>("desktop_move_display",{target}),
   capabilities:()=>host().core.invoke<Capabilities>("desktop_capabilities"),
   providers:()=>host().core.invoke<{id:string;format:string;modes:string[];profile:string;candidate:boolean}[]>("desktop_providers"),
   integrity:(handle:string)=>host().core.invoke<Record<string,unknown>>("desktop_integrity",{handle}),
@@ -129,6 +133,7 @@ export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right
 export type ProcessingCapability={id:string;enabled:boolean;input?:string;coordinate_model?:string;reason?:string};
 export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={
+ exportLayoutPdf:(handle:string,expected:string,jpeg:number[])=>host().core.invoke<boolean>("unified_export_layout_pdf",{handle,expected,jpeg}),
  exportLayout:(handle:string,expected:string,png:number[])=>host().core.invoke<boolean>("unified_export_layout",{handle,expected,png}),
  processingRegistry:(handle:string)=>host().core.invoke<ProcessingCapability[]>("unified_processing_registry",{handle}),
  process:(handle:string,expected:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<ProcessingResult>("unified_process",{handle,expected,request,publish,requestId}),
