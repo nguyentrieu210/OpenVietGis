@@ -154,6 +154,12 @@ impl Unified{
  pub fn with_asset<T>(&self,h:Uuid,id:Uuid,f:impl FnOnce(&mut crate::unified_assets::Entry)->UResult<T>)->UResult<T>{
   self.with(h,|_|{let mut a=self.assets.lock().map_err(|_|"SESSION_FAILED")?;f(a.get_mut(&(h,id)).ok_or("STALE_HANDLE")?)})
  }
+ pub fn with_asset_revision<T>(&self,h:Uuid,id:Uuid,expected:u64,f:impl FnOnce(&mut crate::unified_assets::Entry)->UResult<T>)->UResult<T>{
+  self.with(h,|store|{
+   if store.revision().map_err(err)?!=expected{return Err("REVISION_CONFLICT")}
+   let mut a=self.assets.lock().map_err(|_|"SESSION_FAILED")?;f(a.get_mut(&(h,id)).ok_or("STALE_HANDLE")?)
+  })
+ }
  #[cfg(feature="native-ogr")]
  pub fn export_parquet(&self,h:Uuid,layer:Uuid,path:&std::path::Path,expected:u64)->UResult<u64>{
   self.with(h,|s|{
@@ -302,6 +308,22 @@ pub async fn unified_restore(window:WebviewWindow,u:State<'_,Unified>)->Reply<Op
   let p=file.into_path().map_err(|_|"INVALID_STORAGE")?;
   s.restore(&p).map(Some)
  }).await
+}
+#[tauri::command]
+pub async fn unified_portable_transform(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,source:u32,target:u32,xy:Vec<[f64;2]>)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  if store.revision().map_err(err)?!=number(&expected)?{return Err("REVISION_CONFLICT")}
+  crate::w3_processing::transform(source,target,&xy)
+ })).await
+}
+#[tauri::command]
+pub async fn unified_feature(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,feature:Uuid,expected:String)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let(revision,img)=store.feature(layer,feature,number(&expected)?).map_err(err)?;
+  let g=ovg_spatial::parse_xy_wkb(&img.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+  let v=serde_json::json!({"type":"Feature","id":feature,"geometry":ovg_spatial::to_geojson(&g.geometry),"properties":{"revision":revision.to_string(),"attributes":img.attributes}});
+  if v.to_string().len()>2*1024*1024{return Err("RESOURCE_LIMIT")}Ok(v)
+ })).await
 }
 #[tauri::command]
 pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,z:u8,x:u32,y:u32,request_id:Uuid)->Reply<tauri::ipc::Response>{

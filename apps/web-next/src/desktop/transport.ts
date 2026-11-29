@@ -124,6 +124,8 @@ export const nativeProviders={
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[]}|null>("native_raster_preview",{handle,band})
 };
 export const unified={
+ portableTransform:(handle:string,expected:string,source:number,target:number,xy:[number,number][])=>host().core.invoke<{coordinates:[number,number][];operation:string;source:number;target:number}>("unified_portable_transform",{handle,expected,source,target,xy}),
+ feature:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<GeoJSON.Feature>("unified_feature",{handle,layer,feature,expected}),
  importGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<{revision:string}|null>("unified_import_geojson",{handle,layer,expected}),
  exportGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<number|null>("unified_export_geojson",{handle,layer,expected}),
  backup:(handle:string,expected:string)=>host().core.invoke<boolean>("unified_backup",{handle,expected}),
@@ -158,6 +160,12 @@ export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:numb
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
 export const unifiedAssets={
+ renderRaster:async(handle:string,id:string,expected:string,z:number,x:number,y:number,band:number|null,stretch:[number,number]|null,signal:AbortSignal)=>{
+  if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_render_raster",{handle,id,expected,z,x,y,band,stretch,requestId});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
+ },
  tiffTile:async(handle:string,id:string,band:number,z:number,x:number,y:number,stretch:[number,number],signal?:AbortSignal)=>{
   if(signal?.aborted)throw new DOMException("Aborted","AbortError");
   const requestId=crypto.randomUUID();

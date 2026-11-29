@@ -1,3 +1,5 @@
+import {RenderScheduler,parseTile} from "./resourceScheduler";
+import DesktopCesiumPanel from "./DesktopCesiumPanel";
 import NativeCadBridgePanel from "./NativeCadBridgePanel";
 import RemoteCopcPanel from "./RemoteCopcPanel";
 import RemoteTiffPanel from "./RemoteTiffPanel";
@@ -11,7 +13,7 @@ export default function UnifiedWorkbench(){
  const [layer,setLayer]=useState(""),[name,setName]=useState(""),[source,setSource]=useState(""),[target,setTarget]=useState(""),[kind,setKind]=useState("one_many");
  const [batch,setBatch]=useState('{"edits":[],"links":[]}'),[filter,setFilter]=useState("[]"),[relation,setRelation]=useState(""),[sourceId,setSourceId]=useState("");
  const [schema,setSchema]=useState("[]"),[cursor,setCursor]=useState<UnifiedCursor|null>(null),[rows,setRows]=useState<GeoJSON.Feature[]>([]);
- const [tileMode,setTileMode]=useState(false),[visibleLayers,setVisibleLayers]=useState<string[]>([]);
+ const [tileMode,setTileMode]=useState(true),[visibleLayers,setVisibleLayers]=useState<string[]>([]);
  const [native,setNative]=useState<NativeProviderStatus>(),[nativeOutput,setNativeOutput]=useState("");
  const [ogrBulkName,setOgrBulkName]=useState("Import OGR"),[ogrRequest,setOgrRequest]=useState<string>(),[tiffMap,setTiffMap]=useState(false),[tiffStyle,setTiffStyle]=useState<{band:number;min:number;max:number}>({band:1,min:0,max:255}),[stretchMin,setStretchMin]=useState("0"),[stretchMax,setStretchMax]=useState("255");
  const [ogrIndex,setOgrIndex]=useState("0"),[fromCrs,setFromCrs]=useState("4326"),[toCrs,setToCrs]=useState("3857"),[xyText,setXyText]=useState("[[106.7,11]]"),[band,setBand]=useState("1");
@@ -20,26 +22,25 @@ export default function UnifiedWorkbench(){
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
  const active=useRef<Opened|undefined>(undefined),locked=useRef(false),alive=useRef(true),div=useRef<HTMLDivElement>(null),map=useRef<maplibregl.Map|undefined>(undefined);
  const refreshEpoch=useRef(0);
- const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>v.filter(id=>c.layers.some(l=>l.id===id)));setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
+ const scheduler=useRef(new RenderScheduler()).current;
+ const renderScope=useRef("");const allowed=useRef<{handle:string;revision:string;layers:Set<string>;asset?:UnifiedAsset;style:typeof tiffStyle}|undefined>(undefined);
+ const [picked,setPicked]=useState<GeoJSON.Feature>();const [snap,setSnap]=useState<[number,number]>();const [globe,setGlobe]=useState(false);
+ useEffect(()=>{const scope=opened&&catalog?opened.handle+":"+catalog.revision+":"+visibleLayers.join(",")+":"+asset?.id+":"+JSON.stringify(tiffStyle)+":"+tiffMap:"";renderScope.current=scope;scheduler.activate(scope);
+ allowed.current=opened&&catalog?{handle:opened.handle,revision:catalog.revision,layers:new Set(tileMode?visibleLayers:[]),asset:asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined,style:tiffStyle}:undefined;
+ setPicked(undefined);setSnap(undefined);return()=>{scheduler.activate("");allowed.current=undefined;renderScope.current=""}},[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode]);
+
+ const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;scheduler.activate("");allowed.current=undefined;renderScope.current="";const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>{const a=v.filter(id=>c.layers.some(l=>l.id===id));return a.length?a:c.layers.slice(0,1).map(l=>l.id)});setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
  const run=async(f:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setMessage("");try{await f()}catch(e){if(alive.current)setMessage(String(e))}finally{locked.current=false;if(alive.current)setBusy(false)}};
  const open=async(id:string)=>{if(active.current?.id===id)return;if(active.current){await unified.close(active.current.handle);active.current=undefined;setOpened(undefined);setCatalog(undefined);setAsset(undefined);setAssetPreview("");setRasterImage("");setPersisted([])}const w=await unified.open(id);if(!alive.current){await unified.close(w.handle);return}active.current=w;setOpened(w);setVisibleLayers([]);await refresh(w.handle)};
  useEffect(()=>{alive.current=true;void run(async()=>{setProjects(await unified.list());setNative(await nativeProviders.status())});return()=>{alive.current=false;if(active.current)void unified.close(active.current.handle).catch(()=>{})}},[]);
  useEffect(()=>{if(!div.current)return;
- maplibregl.addProtocol("ovgt",async(params,abort)=>{
-  const r=/^ovgt:\/\/v1\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]+)\/([^/]+)\/([^/]+)\/([0-9]+)\/([0-9]+)\/([0-9]+)\.png$/.exec(params.url);
-  if(!r)throw Error("INVALID_TILE_URI");
-  return {data:await unifiedAssets.tiffTile(r[1]!,r[2]!,Number(r[3]),Number(r[6]),Number(r[7]),Number(r[8]),[Number(r[4]),Number(r[5])],abort.signal)};
+ maplibregl.addProtocol("ovgwork",async(params,abort)=>{
+  const t=parseTile(params.url),a=allowed.current,scope=renderScope.current;
+  if(!a||t.handle!==a.handle||t.revision!==a.revision)throw Error("STALE_RESOURCE");
+  if(t.kind==="vector"?!a.layers.has(t.id):a.asset?.id!==t.id||a.asset.kind!==(t.kind==="tiff"?"tiff":"mbtiles"))throw Error("RESOURCE_NOT_GRANTED");
+  return {data:await scheduler.read(scope,params.url,abort.signal,signal=>t.kind==="vector"?unified.tile(t.handle,t.id,t.revision,t.z,t.x,t.y,signal):unifiedAssets.renderRaster(t.handle,t.id,t.revision,t.z,t.x,t.y,t.kind==="tiff"?a.style.band:null,t.kind==="tiff"?[a.style.min,a.style.max]:null,signal))};
  });
- maplibregl.addProtocol("ovgr",async(params,abort)=>{
-  const r=/^ovgr:\/\/v1\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]+)\/([0-9]+)\/([0-9]+)\.png$/.exec(params.url);if(!r)throw Error("INVALID_TILE_URI");if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
-  const b=await unifiedAssets.read(r[1]!,r[2]!,{tile:[Number(r[3]),Number(r[4]),Number(r[5])]});if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");return {data:b};
- });
- maplibregl.addProtocol("ovgu",async(params,abort)=>{
-  const m=/^ovgu:\/\/v1\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]+)\/([0-9]+)\/([0-9]+)\/([0-9]+)\.mvt$/.exec(params.url);
-  if(!m)throw Error("INVALID_TILE_URI");
-  return {data:await unified.tile(m[1]!,m[2]!,m[3]!,Number(m[4]),Number(m[5]),Number(m[6]),abort.signal)};
- });
- const m=new maplibregl.Map({container:div.current,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#eef2f4"}}]},center:[106.7,11],zoom:6,renderWorldCopies:false});map.current=m;m.on("load",()=>{m.addSource("features",{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addSource("assets",{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addLayer({id:"fill",source:"features",type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#1976a3","fill-opacity":.25}});m.addLayer({id:"line",source:"features",type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":"#1976a3","line-width":2}});m.addLayer({id:"point",source:"features",type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#1976a3","circle-radius":5}});m.addLayer({id:"asset-line",type:"line",source:"assets",filter:["==",["geometry-type"],"LineString"],paint:{"line-color":"#8548b5","line-width":2}});m.addLayer({id:"asset-point",type:"circle",source:"assets",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#8548b5","circle-radius":3}});setReady(true)});m.on("error",e=>{if(alive.current)setMessage(String(e.error))});m.addControl(new maplibregl.NavigationControl());return()=>{map.current=undefined;m.remove();maplibregl.removeProtocol("ovgu");maplibregl.removeProtocol("ovgr");maplibregl.removeProtocol("ovgt")}},[]);
+ const m=new maplibregl.Map({container:div.current,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#eef2f4"}}]},center:[106.7,11],zoom:6,renderWorldCopies:false,maxTileCacheSize:128});map.current=m;m.on("load",()=>{m.addSource("features",{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addSource("assets",{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addLayer({id:"fill",source:"features",type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#1976a3","fill-opacity":.25}});m.addLayer({id:"line",source:"features",type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":"#1976a3","line-width":2}});m.addLayer({id:"point",source:"features",type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#1976a3","circle-radius":5}});m.addLayer({id:"asset-line",type:"line",source:"assets",filter:["==",["geometry-type"],"LineString"],paint:{"line-color":"#8548b5","line-width":2}});m.addLayer({id:"asset-point",type:"circle",source:"assets",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#8548b5","circle-radius":3}});setReady(true)});m.on("error",e=>{if(alive.current)setMessage(String(e.error))});m.addControl(new maplibregl.NavigationControl());return()=>{map.current=undefined;m.remove();maplibregl.removeProtocol("ovgwork");scheduler.activate("")}},[]);
  useEffect(()=>{
   const m=map.current;if(!m||!ready)return;
   const ids:string[]=[];
@@ -49,7 +50,7 @@ export default function UnifiedWorkbench(){
    if(!catalog.layers.some(l=>l.id===id))continue;
    const key="unified-"+id;ids.push(key);
    const color=["#1976a3","#388659","#a254a1","#b68924"][ids.length%4]!;
-   m.addSource(key,{type:"vector",tiles:[`ovgu://v1/${opened.handle}/${id}/${catalog.revision}/{z}/{x}/{y}.mvt`],minzoom:0,maxzoom:22,promoteId:"stable_id"});
+   m.addSource(key,{type:"vector",tiles:[`ovgwork://v1/${opened.handle}/revisions/${catalog.revision}/vector/${id}/{z}/{x}/{y}.mvt`],minzoom:0,maxzoom:22,promoteId:"stable_id"});
    const src={source:key,"source-layer":"local"} as const;
    m.addLayer({id:key+"-fill",...src,type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":color,"fill-opacity":.25}});
    m.addLayer({id:key+"-line",...src,type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":color,"line-width":2}});
@@ -60,13 +61,30 @@ export default function UnifiedWorkbench(){
  useEffect(()=>{
   const m=map.current;if(!ready||!m)return;
   (m.getSource("assets") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});
-  if(!opened||!asset)return;
+  if(!opened||!catalog||!asset)return;
   if(asset.kind!=="mbtiles"&&!(asset.kind==="tiff"&&tiffMap))return;
-  const url=asset.kind==="tiff"?`ovgt://v1/${opened.handle}/${asset.id}/${tiffStyle.band}/${tiffStyle.min}/${tiffStyle.max}/{z}/{x}/{y}.png`:`ovgr://v1/${opened.handle}/${asset.id}/{z}/{x}/{y}.png`;
+  const url=`ovgwork://v1/${opened.handle}/revisions/${catalog.revision}/${asset.kind==="tiff"?"tiff":"raster"}/${asset.id}/{z}/{x}/{y}.png`;
   m.addSource("asset-raster",{type:"raster",tiles:[url],tileSize:256,maxzoom:22});
   m.addLayer({id:"asset-raster",source:"asset-raster",type:"raster"},"fill");
   return()=>{if(map.current!==m)return;if(m.getLayer("asset-raster"))m.removeLayer("asset-raster");if(m.getSource("asset-raster"))m.removeSource("asset-raster")};
- },[opened,asset,ready,tiffMap,tiffStyle]);
+ },[opened,catalog,asset,ready,tiffMap,tiffStyle]);
+ useEffect(()=>{
+  const m=map.current;if(!m||!ready||!opened||!catalog)return;
+  let current=true,serial=0;
+  const click=async(e:maplibregl.MapMouseEvent)=>{
+   const n=++serial;const f=m.queryRenderedFeatures(e.point).find(v=>v.layer.id.startsWith("unified-")&&typeof v.properties?.stable_id==="string");
+   if(!f){setPicked(undefined);setSnap(undefined);return}
+   const id=f.layer.id.slice(8).replace(/-(fill|line|point)$/,"");
+   try{const row=await unified.feature(opened.handle,id,f.properties.stable_id,catalog.revision);
+    if(current&&n===serial&&active.current?.handle===opened.handle){setPicked(row);setLayer(id);setSourceId(String(row.id));
+     const vertices:number[][]=[];const visit=(v:unknown)=>{if(!Array.isArray(v)||vertices.length>=65536)return;if(v.length===2&&v.every(n=>typeof n==="number"&&Number.isFinite(n)))vertices.push(v);else v.forEach(visit)};
+     if(row.geometry&&"coordinates" in row.geometry)visit(row.geometry.coordinates);
+     let best:[number,number]|undefined,distance=10;for(const v of vertices){const point=m.project([v[0]!,v[1]!]);const d=Math.hypot(point.x-e.point.x,point.y-e.point.y);if(d<=distance){distance=d;best=[v[0]!,v[1]!]}}
+     setSnap(best)}
+   }catch(error){if(current&&n===serial)setMessage(String(error))}
+  };
+  m.on("click",click);return()=>{current=false;m.off("click",click)}
+ },[ready,opened,catalog]);
  const fitTiff=()=>{
   if(asset?.kind!=="tiff"||!asset.metadata||!map.current)return;
   const a=asset.metadata;const [x,dx,rx,y,ry,dy]=a.geotransform;
@@ -142,13 +160,16 @@ export default function UnifiedWorkbench(){
  <div className="ovg-local-tools"><strong>Kho thống nhất · thử nghiệm (dự án mới)</strong>
  <button disabled={busy} onClick={()=>void run(async()=>{const p=await unified.create();setProjects(await unified.list());await open(p.id)})}>Tạo dự án ACID</button><button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Khôi phục hoặc nhập bản SQLite thống nhất vào dự án mới? Không ghi đè nguồn."))return;const p=await unified.restore();if(p){setProjects(await unified.list());await open(p.id)}})}>Khôi phục / nhập kho thống nhất</button>
  <select aria-label="Dự án ACID" value={opened?.id??""} disabled={busy} onChange={e=>{if(e.target.value)void run(()=>open(e.target.value))}}><option value="">Chọn dự án</option>{projects.map(p=><option key={p.id} value={p.id}>{p.id.slice(0,8)}</option>)}</select>
- {opened&&catalog&&<><span>Revision {catalog.revision}</span><button disabled={busy} onClick={()=>void run(async()=>{if(await unified.backup(opened.handle,catalog.revision))setMessage("Đã sao lưu kho thống nhất")})}>Sao lưu SQLite</button><button disabled={!ready||busy} aria-pressed={tileMode} onClick={()=>{if(!visibleLayers.length&&layer)setVisibleLayers([layer]);setTileMode(v=>!v)}}>MVT nhiều lớp</button>{tileMode&&catalog.layers.map(l=><label key={l.id}><input type="checkbox" checked={visibleLayers.includes(l.id)} onChange={()=>setVisibleLayers(v=>v.includes(l.id)?v.filter(x=>x!==l.id):[...v,l.id])}/>{l.name}</label>)}<button disabled={busy} onClick={()=>void run(()=>refresh(opened.handle))}>Đọc lại</button>
+ {opened&&catalog&&<><span>Revision {catalog.revision}</span><button disabled={busy} onClick={()=>void run(async()=>{if(await unified.backup(opened.handle,catalog.revision))setMessage("Đã sao lưu kho thống nhất")})}>Sao lưu SQLite</button><button disabled={!ready||busy} aria-pressed={tileMode} onClick={()=>{if(!visibleLayers.length&&layer)setVisibleLayers([layer]);setTileMode(v=>!v)}}>MVT nhiều lớp</button>{tileMode&&catalog.layers.map(l=><label key={l.id}><input type="checkbox" checked={visibleLayers.includes(l.id)} onChange={()=>setVisibleLayers(v=>v.includes(l.id)?v.filter(x=>x!==l.id):v.length<8?[...v,l.id]:v)}/>{l.name}</label>)}<button disabled={busy} onClick={()=>void run(()=>refresh(opened.handle))}>Đọc lại</button>
  <input aria-label="Tên lớp" value={name} onChange={e=>setName(e.target.value)}/><button disabled={busy||!name.trim()} onClick={()=>void run(async()=>{await unified.addLayer(opened.handle,name,catalog.revision);setName("");await refresh(opened.handle)})}>Tạo lớp</button>
  <select aria-label="Lớp truy vấn" value={layer} onChange={e=>{setLayer(e.target.value);setCursor(null)}}>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select>
  <button disabled={busy||!layer||!ready} onClick={()=>void run(()=>query(false))}>Truy vấn khung nhìn</button><button disabled={busy||!layer} onClick={()=>void run(async()=>{const r=await unified.importGeoJSON(opened.handle,layer,catalog.revision);if(r){await refresh(opened.handle);setMessage("Đã nhập GeoJSON, revision "+r.revision)}})}>Nhập GeoJSON (≤64)</button><button disabled={busy||!layer} onClick={()=>void run(async()=>{const n=await unified.exportGeoJSON(opened.handle,layer,catalog.revision);if(n!==null)setMessage("Đã xuất "+n+" đối tượng")})}>Xuất GeoJSON</button><button disabled={busy||!cursor} onClick={()=>void run(()=>query(true))}>Trang tiếp</button>
  <button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Bù trừ giao dịch feature/link cuối cùng?"))return;await unified.compensate(opened.handle,crypto.randomUUID(),catalog.revision);await refresh(opened.handle)})}>Undo / bù trừ</button></>}
  </div>
  <div ref={div} className="ovg-local-map" aria-label="Bản đồ kho thống nhất"/>
+ {opened&&catalog&&<><button onClick={()=>setGlobe(v=>!v)} aria-pressed={globe}>Địa cầu 3D offline</button>
+ {picked&&<details open><summary>Đối tượng đã chọn · {String(picked.id)}</summary><pre>{JSON.stringify(picked.properties,null,2)}</pre>{snap&&<><output>Snap đỉnh gốc (≤10 px): {snap.join(", ")}</output><button disabled={busy||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm tại đỉnh</button></>}<button onClick={()=>{setPicked(undefined);setSnap(undefined)}}>Bỏ chọn</button></details>}
+ {globe&&<DesktopCesiumPanel key={opened.handle+":"+catalog.revision+":"+asset?.id+":"+tiffMap+":"+JSON.stringify(tiffStyle)} handle={opened.handle} revision={catalog.revision} asset={asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined} style={tiffStyle} center={map.current?[map.current.getCenter().lng,map.current.getCenter().lat]:[106.7,11]}/>}</>}
  {opened&&catalog&&<div className="ovg-local-table">
  <details><summary>Nhập dữ liệu lớn NDJSON</summary><p>Mỗi dòng một GeoJSON Feature WGS84 XY; tối đa 100.000 đối tượng, tạo lớp mới nguyên tử. Không dùng Undo cho thao tác nhập lớp.</p><input aria-label="Tên lớp nhập lớn" value={bulkName} onChange={e=>setBulkName(e.target.value)} maxLength={256}/><button disabled={busy||!bulkName.trim()} onClick={()=>void run(async()=>{const r=await unifiedAssets.importNDJSON(opened.handle,bulkName,catalog.revision);if(r){await refresh(opened.handle);setLayer(r.layer);setMessage("Đã nhập "+r.count+" đối tượng, revision "+r.revision)}})}>Chọn NDJSON</button></details>
  <details><summary>Giao dịch nhiều lớp</summary><p>Layer ID: {catalog.layers.map(l=>l.name+": "+l.id).join(" · ")}</p><textarea aria-label="Batch edits links" rows={5} value={batch} onChange={e=>setBatch(e.target.value)}/><button disabled={busy} onClick={()=>void run(apply)}>Commit nguyên tử</button><button disabled={!layer||busy} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:[106.7,11]},attributes:{}}],links:[]},null,2))}>Mẫu thêm điểm</button></details>
@@ -184,7 +205,7 @@ export default function UnifiedWorkbench(){
   const id=crypto.randomUUID();setOgrRequest(id);
   try{const r=await nativeProviders.importOGRStream(opened.handle,i,ogrBulkName,catalog.revision,id);if(r){await refresh(opened.handle);setLayer(r.layer);setMessage("Đã nhập OGR "+r.count+" đối tượng")}}finally{setOgrRequest(undefined)}
  })}>Nhập OGR theo luồng (lớp mới)</button>{ogrRequest&&<button onClick={()=>void nativeProviders.cancel(ogrRequest).catch(e=>setMessage(String(e)))}>Hủy nhập OGR</button>}<button disabled={busy||!native?.ogr_linked||!layer} onClick={()=>void run(async()=>{const n=await unifiedAssets.exportParquet(opened.handle,layer,catalog.revision);if(n!==null)setMessage("Đã xuất "+n+" đối tượng GeoParquet")})}>Xuất GeoParquet</button>
- <label>EPSG nguồn <input value={fromCrs} onChange={e=>setFromCrs(e.target.value)} maxLength={10}/></label><label>EPSG đích <input value={toCrs} onChange={e=>setToCrs(e.target.value)} maxLength={10}/></label><textarea aria-label="Tọa độ XY JSON" value={xyText} onChange={e=>setXyText(e.target.value)} rows={2}/><button disabled={busy||!native?.ogr_linked} onClick={()=>void run(async()=>{const a=Number(fromCrs),b=Number(toCrs),xy=JSON.parse(xyText);if(![a,b].every(n=>Number.isInteger(n)&&n>0&&n<=4294967295)||!Array.isArray(xy)||xy.length>4096)throw Error("INVALID_COORDINATES");setNativeOutput(JSON.stringify(await nativeProviders.transform(opened.handle,a,b,xy),null,2))})}>Chuyển CRS PROJ</button>
+ <label>EPSG nguồn <input value={fromCrs} onChange={e=>setFromCrs(e.target.value)} maxLength={10}/></label><label>EPSG đích <input value={toCrs} onChange={e=>setToCrs(e.target.value)} maxLength={10}/></label><textarea aria-label="Tọa độ XY JSON" value={xyText} onChange={e=>setXyText(e.target.value)} rows={2}/><button disabled={busy||!native?.ogr_linked} onClick={()=>void run(async()=>{const a=Number(fromCrs),b=Number(toCrs),xy=JSON.parse(xyText);if(![a,b].every(n=>Number.isInteger(n)&&n>0&&n<=4294967295)||!Array.isArray(xy)||xy.length>4096)throw Error("INVALID_COORDINATES");setNativeOutput(JSON.stringify(await nativeProviders.transform(opened.handle,a,b,xy),null,2))})}>Chuyển CRS PROJ</button><button disabled={busy} onClick={()=>void run(async()=>{const a=Number(fromCrs),b=Number(toCrs),xy=JSON.parse(xyText);if(![a,b].every(n=>Number.isInteger(n)&&n>0&&n<=4294967295)||!Array.isArray(xy)||xy.length>4096||xy.some(p=>!Array.isArray(p)||p.length!==2||p.some(n=>typeof n!=="number"||!Number.isFinite(n))))throw Error("INVALID_COORDINATES");setNativeOutput(JSON.stringify(await unified.portableTransform(opened.handle,catalog.revision,a,b,xy),null,2))})}>CRS Rust (VN-2000 cùng datum / WGS84)</button>
  <label>Band TIFF <input value={band} onChange={e=>setBand(e.target.value)} maxLength={3}/></label><button disabled={busy||!native?.ogr_linked} onClick={()=>void run(async()=>{const n=Number(band);if(!Number.isInteger(n)||n<1||n>256)throw Error("INVALID_BAND");const r=await nativeProviders.rasterPreview(opened.handle,n);if(r){const {values,...metadata}=r;setNativeOutput(JSON.stringify({...metadata,valid_samples:values.filter(x=>x!==null).length,sample_first_16:values.slice(0,16)},null,2))}})}>Đọc mẫu GeoTIFF</button>
  <button disabled={busy||!layer||!native?.analytics_linked} onClick={()=>void run(async()=>setNativeOutput(JSON.stringify(await nativeProviders.pointSummary(opened.handle,layer,catalog.revision,false),null,2)))}>DuckDB thống kê điểm</button>
  <button disabled={busy||!layer||!native?.analytics_linked} onClick={()=>void run(async()=>setNativeOutput(JSON.stringify(await nativeProviders.pointSummary(opened.handle,layer,catalog.revision,true),null,2)))}>DuckDB Spatial (extension cục bộ)</button>
