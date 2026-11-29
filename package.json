@@ -29,8 +29,11 @@
     "validate:canonical-smoke": "node apps/web-next/run-canonical-smoke.mjs",
     "validate:scope": "uv run --project apps/api python tools/check_scope.py",
     "dev:identity": "docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml up -d postgres keycloak",
-    "build:web": "pnpm --filter @openvietgis/web-next build",
-    "validate:spec065:shell": "node apps/web-next/qgis-parity-shell-smoke.mjs"
+    "build:web": "node tools/build-platform.mjs web",
+    "validate:spec065:shell": "node apps/web-next/qgis-parity-shell-smoke.mjs",
+    "build:desktop": "node tools/build-platform.mjs desktop",
+    "build:mobile": "node tools/build-platform.mjs mobile",
+    "build:all": "node tools/build-platform.mjs all"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
