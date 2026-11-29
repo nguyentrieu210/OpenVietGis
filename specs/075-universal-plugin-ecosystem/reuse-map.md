@@ -59,6 +59,10 @@ The API implementation and Alembic migration chain coexist in this checkout; Rus
 
 These classifications are design guidance from the observed code and the catalog descriptions, not proof that a named algorithm, provider, legal workflow or host is available. Unsupported capabilities stay unavailable until their own scope, permission, oracle and profile are accepted. No task or PLG item is closed by this map.
 
+## F001 catalog cross-check
+
+At 522cebe0, a PowerShell source check expanded the numeric ranges in the treatment column and compared them with PLG-001 through PLG-150. The reuse map, catalog, task headings and acceptance matrix each contained 150 IDs, with zero missing or duplicate IDs. This checks coverage only. Independent review still needs to verify the selected treatment and cited source owner for each capability, especially entries marked Reuse (091 and 131).
+
 ## Inventory gaps to close before implementation
 
 - F001 still needs independent review of the 150-entry map and complete exact inventory reconciliation against the active integration baseline.
