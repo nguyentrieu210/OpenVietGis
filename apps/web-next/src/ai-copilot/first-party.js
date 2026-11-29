@@ -1,6 +1,6 @@
 import {modeAllows,validSession,pinCommand,assertCommandCurrent,recordHistory} from "./session-guard.js";
 /** First-party panel: mount inside a trusted, authenticated GIS workspace. */
-export function mountAiCopilot(host, {organizationId, projectId, getBridge,getMode=()=>"gis",getContextEpoch=()=>0,runCad,requestAgent}) {
+export function mountAiCopilot(host, {organizationId, projectId, getBridge,getMode=()=>"gis",getContextEpoch=()=>0,runCad,requestAgent,docked=false,onDismiss}) {
   // Explicit session consent is limited to these read-only / temporary commands.
   // All downloads, persisted writes, administration and unknown tools are reviewed individually.
   const SESSION_SAFE=new Set(["map_view","map_selection","map_navigate","gis_layers","gis_features","gis_feature","gis_query","gis_geometry_preview","gis_topology","gis_overlay","gis_layer_visibility","gis_select","gis_raster_layers","gis_processing_job","gis_models","gis_layouts","gis_plugins","gis_plugin_records"]);
@@ -236,7 +236,8 @@ export function mountAiCopilot(host, {organizationId, projectId, getBridge,getMo
     }
   }
   get("toggle").onclick=()=>{get("panel").hidden=!get("panel").hidden;};
-  get("dismiss").onclick=()=>show("panel",false);
+  get("dismiss").onclick=()=>{if(docked)onDismiss?.();else show("panel",false)};
+  if(docked){node.classList.add("ovg-ai-copilot-docked");show("toggle",false);show("panel",true)}
   get("auto").onchange=()=>{setAutomatic(get("auto").checked);status(autoAllowed?"Đã bật tự động duyệt lệnh an toàn":"Đã tắt tự động duyệt");};
   get("always").onclick=()=>{if(!command||!SESSION_SAFE.has(command.method))return;setAutomatic(true);void respond(true);};
   get("connect").onclick=start;get("close").onclick=close;

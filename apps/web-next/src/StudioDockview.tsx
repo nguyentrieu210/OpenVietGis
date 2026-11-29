@@ -5,7 +5,7 @@ import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspa
 import type {StudioDockContribution} from "./studio-contract";
 import "@openvietgis/ui-react/styles.css";
 import "./studio-dockview.css";
-type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"temporal";
+type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"temporal"|"processing"|"modeler"|"ai";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
 type Slots=Record<PanelId,ReactNode>;
@@ -18,7 +18,10 @@ const corePanels:PanelSpec[]=[
  {id:"inspector",title:"Thông tin",render:Slot,placement:"right",initialWidth:300},
  {id:"attributes",title:"Thuộc tính",render:Slot,placement:"below",initialHeight:220},
  {id:"comparison",title:"Bản đồ so sánh",render:Slot,placement:"right",initialWidth:460},
- {id:"temporal",title:"Bản đồ thời gian",render:Slot,placement:"right",initialWidth:460}
+ {id:"temporal",title:"Bản đồ thời gian",render:Slot,placement:"right",initialWidth:460},
+ {id:"processing",title:"Hộp công cụ xử lý",render:Slot,placement:"right",initialWidth:340},
+ {id:"modeler",title:"Processing Modeler",render:Slot,placement:"below",initialHeight:460},
+ {id:"ai",title:"AI Copilot",render:Slot,placement:"right",initialWidth:440}
 ];
 const validPart=/^[a-z][a-z0-9_-]{0,39}$/;
 const size=(n:number|undefined)=>typeof n==="number"&&Number.isFinite(n)&&n>=120&&n<=2000?n:undefined;
