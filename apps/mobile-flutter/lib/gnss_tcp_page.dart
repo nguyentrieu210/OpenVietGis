@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'workspaces.dart';
+import 'gnss_serial.dart';
 import 'survey_form.dart';
 import 'src/rust/api/simple.dart';
 
@@ -16,6 +17,15 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   final _host=TextEditingController(text:'192.168.1.1');
   final _port=TextEditingController(text:'10110');
   Socket? _socket;
+  bool _serial=false,_serialConnected=false;
+  List<Map<String,String>> _devices=[];
+  Map<String,String>? _device;
+  int _baud=9600;
+  bool get _connected=>_socket!=null||_serialConnected;
+  Future<void> _listDevices() async {
+    try{await GnssSerial.permission();final rows=await GnssSerial.devices();if(mounted)setState((){_devices=rows;_device=null;});}
+    catch(_){if(mounted)setState(()=>_error='Bluetooth/USB chưa sẵn sàng trên thiết bị này.');}
+  }
   Map<String,dynamic>? _fix;
   Timer? _expiry;
   bool _connecting=false,_foreground=true,_saving=false;
@@ -28,13 +38,13 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   Future<void>? _appendTask;
   Future<void>? _stopTask;
   @override void initState(){super.initState();_scope=widget.controller.selected;WidgetsBinding.instance.addObserver(this);}
-  @override void dispose(){_epoch++;unawaited(_stopTrack(false));_socket?.destroy();_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
+  @override void dispose(){_epoch++;unawaited(_stopTrack(false));_socket?.destroy();if(_serial)unawaited(GnssSerial.close().catchError((Object _){}));_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     if(!_foreground)_disconnect();
   }
   void _disconnect(){
-    _epoch++;_expiry?.cancel();_socket?.destroy();_socket=null;
+    _epoch++;_expiry?.cancel();_socket?.destroy();_socket=null;_serialConnected=false;if(_serial)unawaited(GnssSerial.close().catchError((Object _){}));
     unawaited(_stopTrack(false));
     if(mounted)setState((){_fix=null;_connecting=false;});
   }
@@ -45,22 +55,30 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
     return b[0]==10||(b[0]==172&&b[1]>=16&&b[1]<=31)||(b[0]==192&&b[1]==168)?address:null;
   }
   Future<void> _connect()async{
-    if(_connecting||_socket!=null||!_foreground||_saving||_trackBusy)return;
+    if(_connecting||_connected||!_foreground||_saving||_trackBusy)return;
     final address=_privateAddress(_host.text),port=int.tryParse(_port.text.trim());
-    if(address==null||port==null||port<1||port>65535){
+    if(!_serial&&(address==null||port==null||port<1||port>65535)){
       setState(()=>_error='Nhập IPv4 mạng riêng và cổng hợp lệ.');return;
     }
     final epoch=++_epoch;
     setState((){_connecting=true;_error=null;_accepted=0;_rejected=0;});
     Socket? next;
     try{
-      next=await Socket.connect(address,port,timeout:const Duration(seconds:8));
-      if(!mounted||!_foreground||epoch!=_epoch){next.destroy();return;}
-      _socket=next;
+      Stream<List<int>> source;
+      if(_serial){
+        final device=_device;if(device==null)throw StateError('SELECT_RECEIVER');
+        await GnssSerial.open(device,_baud);
+        if(!mounted||!_foreground||epoch!=_epoch){await GnssSerial.close();return;}
+        _serialConnected=true;source=GnssSerial.read();
+      }else{
+        next=await Socket.connect(address!,port!,timeout:const Duration(seconds:8));
+        if(!mounted||!_foreground||epoch!=_epoch){next.destroy();return;}
+        _socket=next;source=next;
+      }
       setState(()=>_connecting=false);
       final line=<int>[];
       var discard=false;
-      await for(final chunk in next.timeout(const Duration(seconds:20))){
+      await for(final chunk in source.timeout(const Duration(seconds:20))){
         if(!mounted||!_foreground||epoch!=_epoch)break;
         for(final byte in chunk){
           if(byte==10){
@@ -90,12 +108,13 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
     }catch(_){if(mounted&&epoch==_epoch)setState(()=>_error='Mất kết nối GNSS, hết thời gian chờ hoặc thiết bị không phản hồi.');}
     finally{
       next?.destroy();
-      if(mounted&&epoch==_epoch){_expiry?.cancel();setState((){_socket=null;_connecting=false;_fix=null;});await _stopTrack(false);}
+      if(_serial&&epoch==_epoch){try{await GnssSerial.close();}catch(_){}}
+      if(mounted&&epoch==_epoch){_expiry?.cancel();setState((){_socket=null;_serialConnected=false;_connecting=false;_fix=null;});await _stopTrack(false);}
     }
   }
   Future<void> _startTrack()async{
     final c=widget.controller;
-    if(_trackBusy||_recording||_socket==null||!_foreground||c.selected!=_scope||c.busy)return;
+    if(_trackBusy||_recording||!_connected||!_foreground||c.selected!=_scope||c.busy)return;
     final epoch=_epoch,w=c.local;
     setState(()=>_trackBusy=true);
     String? id;
@@ -171,20 +190,27 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
           if(result==null)return;attrs=result;
         }
       }
-      if(!mounted||!_foreground||c.selected!=_scope||_socket==null||epoch!=_epoch||!_fresh(fix))throw StateError('STALE_FIX');
+      if(!mounted||!_foreground||c.selected!=_scope||!_connected||epoch!=_epoch||!_fresh(fix))throw StateError('STALE_FIX');
       await c.draw('point',[(fix['lon'] as num).toDouble(),(fix['lat'] as num).toDouble()],attrs);
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã lưu điểm GNSS')));
     }catch(_){if(mounted)setState(()=>_error='Không lưu được điểm GNSS hoặc dữ liệu đã quá hạn.');}
     finally{if(mounted)setState(()=>_saving=false);}
   }
   @override Widget build(BuildContext context){
-    final fix=_fix,connected=_socket!=null;
-    return PopScope(canPop:!_recording&&!_trackBusy&&!_saving,child:Scaffold(appBar:AppBar(title:const Text('GNSS ngoài · NMEA TCP')),body:ListView(padding:const EdgeInsets.all(16),children:[
-      const Text('Kết nối đọc NMEA trực tiếp qua Wi-Fi/LAN riêng với thiết bị hoặc cầu nối TCP. Không gửi tọa độ, lệnh hoặc thông tin đăng nhập. Không phải NTRIP, Bluetooth hay USB.'),
+    final fix=_fix,connected=_connected;
+    return PopScope(canPop:!_recording&&!_trackBusy&&!_saving,child:Scaffold(appBar:AppBar(title:const Text('GNSS ngoài · NMEA')),body:ListView(padding:const EdgeInsets.all(16),children:[
+      const Text('Đọc NMEA qua mạng LAN, Bluetooth Classic SPP đã ghép đôi hoặc USB CDC ACM (Android). Không gửi lệnh khảo sát.'),
+      if(Platform.isAndroid)SwitchListTile(title:const Text('Bluetooth / USB'),value:_serial,onChanged:connected||_connecting?null:(v)=>setState(()=>_serial=v)),
+      if(_serial)...[
+        OutlinedButton(onPressed:connected||_connecting?null:_listDevices,child:const Text('Cấp quyền / tìm thiết bị đã ghép đôi')),
+        DropdownButton<Map<String,String>>(isExpanded:true,value:_device,items:_devices.map((d)=>DropdownMenuItem(value:d,child:Text(d['name']??d['id']??'',overflow:TextOverflow.ellipsis))).toList(),onChanged:connected||_connecting?null:(d)=>setState(()=>_device=d)),
+        DropdownButton<int>(value:_baud,items:[9600,115200].map((b)=>DropdownMenuItem(value:b,child:Text(b.toString()))).toList(),onChanged:connected||_connecting?null:(b)=>setState(()=>_baud=b!)),
+      ]else...[
       TextField(controller:_host,enabled:!connected&&!_connecting,decoration:const InputDecoration(labelText:'IPv4 thiết bị')),
       TextField(controller:_port,enabled:!connected&&!_connecting,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Cổng TCP')),
+      ],
       FilledButton(onPressed:_saving||_trackBusy?null:connected||_connecting?_disconnect:()=>unawaited(_connect()),child:Text(connected||_connecting?'Ngắt kết nối':'Kết nối')),
-      Text(_connecting?'Đang kết nối':connected?'Đã mở TCP · chờ GGA hợp lệ':'Chưa kết nối'),
+      Text(_connecting?'Đang kết nối':connected?'Đã mở kết nối · chờ GGA hợp lệ':'Chưa kết nối'),
       Text('GGA hợp lệ: $_accepted · từ chối: $_rejected'),
       if(_error!=null)Text(_error!),
       SwitchListTile(title:const Text('Chỉ nhận RTK Fixed khi lưu'),subtitle:const Text('Lọc theo trạng thái máy thu, không bảo đảm độ chính xác centimet.'),value:_fixedOnly,onChanged:_recording||_trackBusy||_saving?null:(v)=>setState(()=>_fixedOnly=v)),
