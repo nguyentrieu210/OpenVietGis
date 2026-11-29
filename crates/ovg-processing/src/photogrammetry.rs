@@ -74,6 +74,8 @@ pub mod gaussian_render;
 pub mod gaussian_lod;
 pub mod gaussian_training;
 pub mod gaussian_session;
+#[cfg(target_os="linux")]
+pub mod gaussian_session_host;
 pub mod cuda_candidate;
 
 use serde::{Deserialize, Serialize};
