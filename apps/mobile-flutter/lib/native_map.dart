@@ -20,7 +20,9 @@ const _style=<String,Object>{
     {'id':'local-line','type':'line','source':'local','filter':['in',['geometry-type'],['literal',['LineString','Polygon']]],'paint':{'line-color':['case',['boolean',['feature-state','selected'],false],'#f57c00','#00695c'],'line-width':2}},
     {'id':'draft-line','type':'line','source':'draft','filter':['==',['geometry-type'],'LineString'],'paint':{'line-color':'#e65100','line-width':3}},
     {'id':'draft-point','type':'circle','source':'draft','filter':['==',['geometry-type'],'Point'],'paint':{'circle-color':'#e65100','circle-radius':5}},
-    {'id':'gps-fix','type':'circle','source':'gps','paint':{'circle-color':'#1976d2','circle-radius':8,'circle-stroke-color':'#ffffff','circle-stroke-width':2}},
+    {'id':'gps-guide','type':'line','source':'gps','filter':['==',['get','kind'],'guide'],'paint':{'line-color':'#1565c0','line-width':2,'line-dasharray':[2,2]}},
+    {'id':'gps-fix','type':'circle','source':'gps','filter':['==',['get','kind'],'fix'],'paint':{'circle-color':'#1976d2','circle-radius':8,'circle-stroke-color':'#ffffff','circle-stroke-width':2}},
+    {'id':'gps-destination','type':'circle','source':'gps','filter':['==',['get','kind'],'destination'],'paint':{'circle-color':'#d84315','circle-radius':8,'circle-stroke-color':'#ffffff','circle-stroke-width':2}},
     {'id':'local-point','type':'circle','source':'local','filter':['==',['geometry-type'],'Point'],'paint':{'circle-color':['case',['boolean',['feature-state','selected'],false],'#f57c00','#00695c'],'circle-radius':6}},
   ]
 };
@@ -40,6 +42,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   int _styleEpoch=0;
   CameraPosition? _restoreCamera;
   Position? _fix;
+  LatLng? _destination;
   bool _locating=false;
   String? _gpsError;
   int _locationEpoch=0;
@@ -161,11 +164,13 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final kind=await showModalBottomSheet<String>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(leading:const Icon(Icons.straighten),title:Text(vi?'Đo khoảng cách':'Measure distance'),onTap:()=>Navigator.pop(sheet,'measure')),
       ListTile(leading:const Icon(Icons.crop_square),title:Text(vi?'Đo diện tích / chu vi':'Measure area / perimeter'),onTap:()=>Navigator.pop(sheet,'measure_area')),
+      ListTile(leading:const Icon(Icons.navigation_outlined),title:Text(vi?'Dẫn hướng điểm mốc':'Waypoint guidance'),onTap:()=>Navigator.pop(sheet,'navigate')),
       if(widget.onSurvey!=null)ListTile(leading:const Icon(Icons.gps_fixed),title:Text(vi?'Điểm mốc / Tracklog':'Waypoints / Tracklog'),onTap:()=>Navigator.pop(sheet,'survey')),
       for(final item in ['point','line','polygon'])ListTile(title:Text(item=='point'?(vi?'Điểm':'Point'):item=='line'?(vi?'Đường':'Line'):(vi?'Vùng':'Polygon')),onTap:()=>Navigator.pop(sheet,item)),
       ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(false));}),
       ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(true));}),
     ])));
+    if(kind=='navigate'&&mounted){await _waypoint();return;}
     if(kind=='survey'&&mounted){widget.onSurvey?.call();return;}
     if(kind!=null&&mounted){setState(()=>_drawing=kind);widget.onDraftChanged?.call(true);}
   }
@@ -211,7 +216,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final map=_map;final fix=_fix;
     if(map==null||!_loaded)return;
     await map.setGeoJsonSource('gps',{'type':'FeatureCollection','features':[
-      if(fix!=null){'type':'Feature','properties':{},'geometry':{'type':'Point','coordinates':[fix.longitude,fix.latitude]}},
+      if(fix!=null){'type':'Feature','properties':{'kind':'fix'},'geometry':{'type':'Point','coordinates':[fix.longitude,fix.latitude]}},
+      if(_destination!=null){'type':'Feature','properties':{'kind':'destination'},'geometry':{'type':'Point','coordinates':[_destination!.longitude,_destination!.latitude]}},
+      if(fix!=null&&_destination!=null&&(fix.longitude-_destination!.longitude).abs()<180){'type':'Feature','properties':{'kind':'guide'},'geometry':{'type':'LineString','coordinates':[[fix.longitude,fix.latitude],[_destination!.longitude,_destination!.latitude]]}},
     ]});
   }
   Future<void> _locate()async{
@@ -351,6 +358,39 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Đóng':'Close'))],
     ));
   }
+  Future<void> _waypoint()async{
+    final vi=widget.controller.vi;
+    final p=_camera?.target;
+    if(p==null)return;
+    final x=TextEditingController(text:p.longitude.toStringAsFixed(7));
+    final y=TextEditingController(text:p.latitude.toStringAsFixed(7));
+    final form=GlobalKey<FormState>();
+    String? validate(String? raw,double limit){
+      final n=double.tryParse(raw??'');
+      return n==null||!n.isFinite||n.abs()>limit?(vi?'Tọa độ không hợp lệ':'Invalid coordinate'):null;
+    }
+    LatLng? chosen;
+    try{
+      chosen=await showDialog<LatLng>(context:context,builder:(d)=>AlertDialog(
+        title:Text(vi?'Dẫn hướng đến điểm mốc':'Navigate to waypoint'),
+        content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Text(vi?'Dẫn hướng đường thẳng, không phải chỉ đường giao thông.':'Straight-line guidance, not road routing.'),
+          TextFormField(controller:x,decoration:const InputDecoration(labelText:'X · WGS84'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,180)),
+          TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y · WGS84'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,90)),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
+          FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,LatLng(double.parse(y.text),double.parse(x.text)));},child:Text(vi?'Đặt đích':'Set destination'))],
+      ));
+    }finally{x.dispose();y.dispose();}
+    if(chosen==null||!mounted)return;
+    setState(()=>_destination=chosen);
+    await _gpsMarker();
+    if(mounted)await _locate();
+  }
+  Future<void> _clearWaypoint()async{
+    setState(()=>_destination=null);
+    await _gpsMarker();
+  }
   Future<void> showLayers()async{
     if(_drawing!=null)return;
     final vi=widget.controller.vi;
@@ -451,6 +491,12 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
           if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính trắc địa':'geodesic estimate')),
           if(_drawing=='measure_area')Text('~ ${_area.toStringAsFixed(1)} m² · ${(_area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${_perimeter.toStringAsFixed(1)} m · '+(vi?'ước tính, không dùng nghiệm thu':'estimate only')),
+          if(_destination!=null)Row(mainAxisSize:MainAxisSize.min,children:[
+            Flexible(child:Text(fix==null?(vi?'Đã đặt đích · cần GPS mới':'Destination set · acquire GPS'):
+              '${Geolocator.distanceBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude).toStringAsFixed(1)} m · ${((Geolocator.bearingBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude)+360)%360).toStringAsFixed(0)}°',
+              style:Theme.of(context).textTheme.bodySmall)),
+            IconButton(tooltip:vi?'Xóa đích':'Clear destination',onPressed:()=>unawaited(_clearWaypoint()),icon:const Icon(Icons.close,size:18),visualDensity:VisualDensity.compact),
+          ]),
           if(_gpsError!=null)Text(_gpsError!,style:Theme.of(context).textTheme.bodySmall),
           Text(_failed?(vi?'Lỗi tải lớp local':'Local layer unavailable'):_truncated?(vi?'Giới hạn hiển thị · phóng to':'Display limit · zoom in'):_drawing!=null?'${_drawing!} · ${_vertices.length}':_selected!=null?'ID: ${_selected!}':(vi?'GeoPackage cục bộ':'Local GeoPackage'),maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
         ]),
