@@ -202,6 +202,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:()=>Navigator.pop(sheet,'undo')),
       ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:()=>Navigator.pop(sheet,'redo')),
     ])));
+    if(!mounted||_rasterBusy||!_foreground)return;
     if((kind=='undo'||kind=='redo')&&mounted){
       try{await widget.controller.history(kind=='redo');}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không thực hiện được lịch sử chỉnh sửa':'Unable to apply edit history')));}
       return;
@@ -336,7 +337,57 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final support=await getApplicationSupportDirectory();
     final dir=Directory('${support.path}/offline-raster');
     if(!await dir.exists())return [];
-    final pattern=RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pmtiles
+    final pattern=RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pmtiles$');
+    final ids=<String>[];
+    await for(final entry in dir.list(followLinks:false)){
+      if(entry is File&&pattern.hasMatch(entry.uri.pathSegments.last))ids.add(entry.uri.pathSegments.last.split('.').first);
+    }
+    ids.sort();return ids;
+  }
+  Future<void> _releaseRaster()async{
+    final server=_rasterServer,archive=_rasterArchive;
+    _rasterServer=null;_rasterArchive=null;_rasterMeta=null;
+    try{await server?.close();}catch(_){}
+    try{await archive?.close();}catch(_){}
+  }
+  Future<bool> _prepareRaster(String id)async{
+    final epoch=++_rasterEpoch;
+    NativeRasterArchive? archive;LocalTileServer? server;
+    try{
+      final root=await getApplicationSupportDirectory();
+      final next=await openRasterArchive(rootPath:'${root.path}/offline-raster',archiveId:id);
+      archive=next;
+      final meta=jsonDecode(await next.metadata()) as Map<String,dynamic>;
+      server=await LocalTileServer.start({id},(_,z,x,y)=>next.rasterTile(z:z,x:x,y:y),format:meta['format'] as String);
+      if(!mounted||!_foreground||epoch!=_rasterEpoch)return false;
+      await _releaseRaster();
+      if(!mounted||!_foreground||epoch!=_rasterEpoch)return false;
+      _rasterArchive=archive;_rasterServer=server;_rasterMeta=meta;
+      archive=null;server=null;return true;
+    }catch(_){return false;}
+    finally{
+      try{await server?.close();}catch(_){}
+      try{await archive?.close();}catch(_){}
+    }
+  }
+  void _rebuildMap(){
+    _restoreCamera=_map?.cameraPosition??_camera;
+    _epoch++;_timer?.cancel();_map=null;
+    _loaded=false;_styleEpoch++;
+  }
+  Future<void> _resumeRaster()async{
+    final id=_rasterId;
+    if(id==null||_rasterBusy||!mounted)return;
+    setState(()=>_rasterBusy=true);
+    final ok=await _prepareRaster(id);
+    if(!mounted)return;
+    setState((){
+      _rasterBusy=false;
+      if(!ok&&_foreground){_basemap='offline';_rasterId=null;_failed=true;}
+      if(_foreground)_rebuildMap();
+    });
+  }
+  String _mapStyle(){
     final style=jsonDecode(jsonEncode(_style)) as Map<String,dynamic>;
     final sources=style['sources'] as Map<String,dynamic>;
     final layers=style['layers'] as List;
@@ -440,11 +491,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     try{await _gpsMarker();}catch(_){if(mounted)setState(()=>_failed=true);}
   }
   Future<void> showLayers()async{
-    if(_drawing!=null||_rasterBusy)return;
+    if(_drawing!=null||_rasterBusy||!_foreground)return;
     final vi=widget.controller.vi;
     List<String> archives=[];
     try{archives=await _rasterIds();}catch(_){}
-    if(!mounted||_drawing!=null)return;
+    if(!mounted||_drawing!=null||!_foreground)return;
     var rasterId=_rasterId;
     var visible=_visible;
     var opacity=_opacity;
@@ -478,6 +529,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       },child:Text(vi?'Áp dụng':'Apply'))),
     ])))));
     if(apply!=true||!mounted||_drawing!=null)return;
+    if(!_foreground||_rasterBusy)return;
     final rasterChanged=basemap=='pmtiles'&&(rasterId!=_rasterId||_rasterServer==null);
     if(rasterChanged){
       if(rasterId==null)return;
@@ -547,267 +599,6 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(_basemap=='osm')const Text('© OpenStreetMap contributors',style:TextStyle(fontSize:10)),
           if(_basemap=='pmtiles')Text(_rasterMeta?['attribution']?.toString()??(vi?'Đang mở lại bản đồ offline':'Reopening offline map'),style:const TextStyle(fontSize:10),maxLines:2,overflow:TextOverflow.ellipsis),
-          if(_basemap=='custom')Text(_customAttribution,style:const TextStyle(fontSize:10),maxLines:2,overflow:TextOverflow.ellipsis),
-          InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
-          if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
-          if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
-          if(_isMeasurement)Text(_measurementLabel(vi),style:Theme.of(context).textTheme.bodySmall),
-          if(_destination!=null)Row(mainAxisSize:MainAxisSize.min,children:[
-            Flexible(child:Text(fix==null?(vi?'Đã đặt đích · cần GPS mới':'Destination set · acquire GPS'):
-              '${Geolocator.distanceBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude).toStringAsFixed(1)} m · ${((Geolocator.bearingBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude)+360)%360).toStringAsFixed(0)}°',
-              style:Theme.of(context).textTheme.bodySmall)),
-            IconButton(tooltip:vi?'Xóa đích':'Clear destination',onPressed:()=>unawaited(_clearWaypoint()),icon:const Icon(Icons.close,size:18),visualDensity:VisualDensity.compact),
-          ]),
-          if(_gpsError!=null)Text(_gpsError!,style:Theme.of(context).textTheme.bodySmall),
-          Text(_failed?(vi?'Lỗi tải lớp local':'Local layer unavailable'):_truncated?(vi?'Giới hạn hiển thị · phóng to':'Display limit · zoom in'):_drawing!=null?'${_drawing!} · ${_vertices.length}':_selected!=null?'ID: ${_selected!}':(vi?'GeoPackage cục bộ':'Local GeoPackage'),maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
-        ]),
-      ))))),
-    ]);
-  }
-}
-);
-    final ids=<String>[];
-    await for(final entry in dir.list(followLinks:false)){
-      if(entry is File&&pattern.hasMatch(entry.uri.pathSegments.last))ids.add(entry.uri.pathSegments.last.split('.').first);
-    }
-    ids.sort();return ids;
-  }
-  Future<void> _releaseRaster()async{
-    final server=_rasterServer,archive=_rasterArchive;
-    _rasterServer=null;_rasterArchive=null;_rasterMeta=null;
-    try{await server?.close();}catch(_){}
-    try{await archive?.close();}catch(_){}
-  }
-  Future<bool> _prepareRaster(String id)async{
-    final epoch=++_rasterEpoch;
-    NativeRasterArchive? archive;LocalTileServer? server;
-    try{
-      final root=await getApplicationSupportDirectory();
-      final next=await openRasterArchive(rootPath:'${root.path}/offline-raster',archiveId:id);
-      archive=next;
-      final meta=jsonDecode(await next.metadata()) as Map<String,dynamic>;
-      server=await LocalTileServer.start({id},(_,z,x,y)=>next.rasterTile(z:z,x:x,y:y),format:meta['format'] as String);
-      if(!mounted||!_foreground||epoch!=_rasterEpoch)return false;
-      await _releaseRaster();
-      if(!mounted||!_foreground||epoch!=_rasterEpoch)return false;
-      _rasterArchive=archive;_rasterServer=server;_rasterMeta=meta;
-      archive=null;server=null;return true;
-    }catch(_){return false;}
-    finally{
-      try{await server?.close();}catch(_){}
-      try{await archive?.close();}catch(_){}
-    }
-  }
-  void _rebuildMap(){
-    _restoreCamera=_map?.cameraPosition??_camera;
-    _epoch++;_timer?.cancel();_map=null;
-    _loaded=false;_styleEpoch++;
-  }
-  Future<void> _resumeRaster()async{
-    final id=_rasterId;
-    if(id==null||_rasterBusy||!mounted)return;
-    setState(()=>_rasterBusy=true);
-    final ok=await _prepareRaster(id);
-    if(!mounted)return;
-    setState((){
-      _rasterBusy=false;
-      if(!ok&&_foreground){_basemap='offline';_rasterId=null;_failed=true;}
-      if(_foreground)_rebuildMap();
-    });
-  }
-  String _mapStyle(){
-    final style=jsonDecode(jsonEncode(_style)) as Map<String,dynamic>;
-    final sources=style['sources'] as Map<String,dynamic>;
-    final layers=style['layers'] as List;
-    if(_basemap=='osm'){
-      sources['street']={'type':'raster','tiles':['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],'tileSize':256,'maxzoom':19,'attribution':'© OpenStreetMap contributors'};
-      layers.insert(1,{'id':'street','type':'raster','source':'street'});
-    }else if(_basemap=='custom'){
-      sources['custom-raster']={'type':'raster','tiles':[_customTiles],'tileSize':256,'maxzoom':22,'attribution':_customAttribution};
-      layers.insert(1,{'id':'custom-raster','type':'raster','source':'custom-raster'});
-    }
-    for(final layer in layers.cast<Map>()){
-      final paint=layer['paint'] as Map?;
-      switch(layer['id']){
-        case 'local-fill':paint!['fill-opacity']=0.5*_opacity;break;
-        case 'local-line':paint!['line-opacity']=_opacity;break;
-        case 'local-point':paint!['circle-opacity']=_opacity;break;
-      }
-    }
-    return jsonEncode(style);
-  }
-  Future<void> _transformCenter()async{
-    final camera=_camera;
-    final c=widget.controller;
-    if(camera==null||!c.ready||c.busy)return;
-    final vi=c.vi;
-    final scope=c.selected;
-    final input=TextEditingController(text:'3857');
-    int? target;
-    try{
-      target=await showDialog<int>(context:context,builder:(d)=>AlertDialog(
-        title:Text(vi?'Chuyển tọa độ tâm bản đồ':'Transform map center'),
-        content:TextField(controller:input,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'EPSG đích / Target EPSG',helperText:'Nguồn / Source: EPSG:4326')),
-        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
-        FilledButton(onPressed:(){final n=int.tryParse(input.text.trim());if(n!=null&&n>0&&n<=2147483647)Navigator.pop(d,n);},child:Text(vi?'Chuyển đổi':'Transform'))],
-      ));
-    }finally{input.dispose();}
-    if(target==null||!mounted||scope!=c.selected||c.busy)return;
-    NativeJob? job;
-    List<double>? result;
-    Map<String,dynamic>? profile;
-    try{
-      final raw=jsonDecode(await surveyCrsProfile(epsg:target));
-      if(raw is Map<String,dynamic>)profile=raw;
-      if(!mounted||scope!=c.selected||c.busy)return;
-      job=await c.local.startTransform(sourceEpsg:4326,targetEpsg:target,xy:Float64List.fromList([camera.target.longitude,camera.target.latitude]));
-      final deadline=DateTime.now().add(const Duration(seconds:15));
-      while(!await job.isFinished()){
-        if(!mounted||scope!=c.selected||DateTime.now().isAfter(deadline)){await job.cancel();return;}
-        await Future<void>.delayed(const Duration(milliseconds:80));
-      }
-      result=await job.takeResult();
-    }catch(_){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'CRS không được Core hỗ trợ hoặc chuyển đổi thất bại.':'CRS unsupported by Core or transformation failed.')));
-    }finally{if(job!=null){try{await job.close();}catch(_){}}}
-    if(!mounted||scope!=c.selected||result==null||result.length!=2)return;
-    final transformed=result;
-    await showDialog<void>(context:context,builder:(d)=>AlertDialog(
-      title:Text('EPSG:$target'),
-      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        SelectableText('X: ${transformed[0]}\nY: ${transformed[1]}'),
-        if(profile!=null)ExpansionTile(title:Text(vi?'Thông tin CRS từ Core':'Core CRS profile'),children:[SelectableText(const JsonEncoder.withIndent('  ').convert(profile))]),
-      ])),
-      actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Đóng':'Close'))],
-    ));
-  }
-  Future<void> _waypoint()async{
-    final vi=widget.controller.vi;
-    final p=_camera?.target;
-    if(p==null)return;
-    final x=TextEditingController(text:p.longitude.toStringAsFixed(7));
-    final y=TextEditingController(text:p.latitude.toStringAsFixed(7));
-    final form=GlobalKey<FormState>();
-    String? validate(String? raw,double limit){
-      final n=double.tryParse(raw??'');
-      return n==null||!n.isFinite||n.abs()>limit?(vi?'Tọa độ không hợp lệ':'Invalid coordinate'):null;
-    }
-    LatLng? chosen;
-    try{
-      chosen=await showDialog<LatLng>(context:context,builder:(d)=>AlertDialog(
-        title:Text(vi?'Dẫn hướng đến điểm mốc':'Navigate to waypoint'),
-        content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
-          Text(vi?'Dẫn hướng đường thẳng, không phải chỉ đường giao thông.':'Straight-line guidance, not road routing.'),
-          TextFormField(controller:x,decoration:const InputDecoration(labelText:'X · WGS84'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,180)),
-          TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y · WGS84'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,90)),
-        ])),
-        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
-          FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,LatLng(double.parse(y.text),double.parse(x.text)));},child:Text(vi?'Đặt đích':'Set destination'))],
-      ));
-    }finally{x.dispose();y.dispose();}
-    if(chosen==null||!mounted)return;
-    setState(()=>_destination=chosen);
-    try{await _gpsMarker();}catch(_){if(mounted)setState(()=>_failed=true);}
-    if(mounted)await _locate();
-  }
-  Future<void> _clearWaypoint()async{
-    setState(()=>_destination=null);
-    try{await _gpsMarker();}catch(_){if(mounted)setState(()=>_failed=true);}
-  }
-  Future<void> showLayers()async{
-    if(_drawing!=null)return;
-    final vi=widget.controller.vi;
-    var visible=_visible;
-    var opacity=_opacity;
-    var basemap=_basemap;
-    var customTiles=_customTiles,customAttribution=_customAttribution;
-    String? invalid;
-    final apply=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:StatefulBuilder(builder:(context,update)=>SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      ListTile(title:Text(vi?'Lớp bản đồ':'Map layers'),subtitle:Text(vi?'GeoPackage cục bộ · WGS84':'Local GeoPackage · WGS84')),
-      SwitchListTile(title:Text(vi?'Lớp dữ liệu cục bộ':'Local data layer'),value:visible,onChanged:(value)=>update(()=>visible=value)),
-      ListTile(title:Text(vi?'Độ trong suốt lớp':'Layer opacity'),subtitle:Slider(value:opacity,onChanged:visible?(v)=>update(()=>opacity=v):null),trailing:Text('${(opacity*100).round()}%')),
-      const Divider(),
-      ListTile(title:Text(vi?'Bản đồ nền':'Basemap')),
-      ListTile(leading:Icon(basemap=='offline'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'Nền trống · ngoại tuyến':'Blank offline'),onTap:()=>update(()=>basemap='offline')),
-      ListTile(leading:Icon(basemap=='osm'?Icons.check_circle:Icons.circle_outlined),title:const Text('OpenStreetMap'),subtitle:Text(vi?'Trực tuyến · vùng bản đồ xem được gửi đến nhà cung cấp. Không tải hàng loạt.':'Online · viewport tiles requested from provider. No bulk downloading.'),onTap:()=>update(()=>basemap='osm')),
-      ListTile(leading:Icon(basemap=='custom'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'XYZ riêng / ảnh vệ tinh':'Custom XYZ / imagery'),subtitle:Text(vi?'Nguồn HTTPS được phép sử dụng, không nhập khóa API hoặc thông tin đăng nhập.':'Use an authorized HTTPS provider without credentials or API keys.'),onTap:()=>update(()=>basemap='custom')),
-      if(basemap=='custom')Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Column(children:[
-        TextFormField(initialValue:customTiles,onChanged:(v)=>customTiles=v.trim(),decoration:const InputDecoration(labelText:'HTTPS XYZ URL',hintText:'https://tiles.example.org/{z}/{x}/{y}.png')),
-        TextFormField(initialValue:customAttribution,onChanged:(v)=>customAttribution=v.trim(),decoration:InputDecoration(labelText:vi?'Nguồn / bản quyền':'Attribution'),maxLength:160),
-        if(invalid!=null)Text(invalid!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-      ])),
-      Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:(){
-        if(basemap=='custom'){
-          final uri=Uri.tryParse(customTiles.replaceAll('{z}','0').replaceAll('{x}','0').replaceAll('{y}','0'));
-          if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||customTiles.length>2048||!customTiles.contains('{z}')||!customTiles.contains('{x}')||!customTiles.contains('{y}')||customAttribution.isEmpty||customAttribution.length>160){
-            update(()=>invalid=vi?'URL hoặc thông tin nguồn không hợp lệ.':'Invalid URL or attribution.');return;
-          }
-        }
-        Navigator.pop(sheet,true);
-      },child:Text(vi?'Áp dụng':'Apply'))),
-    ])))));
-    if(apply!=true||!mounted||_drawing!=null)return;
-    final rebuild=basemap!=_basemap||opacity!=_opacity||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
-    if(rebuild){
-      _restoreCamera=_map?.cameraPosition??_camera;
-      _epoch++;_timer?.cancel();_map=null;
-    }
-    setState((){
-      _visible=visible;_opacity=opacity;_basemap=basemap;_customTiles=customTiles;_customAttribution=customAttribution;
-      if(rebuild){_loaded=false;_styleEpoch++;}
-    });
-    _persistPreferences();
-    if(!rebuild)_schedule();
-  }
-  @override Widget build(BuildContext context){
-    final vi=widget.controller.vi;
-    final c=_camera;
-    final fix=_fix;
-    final zoom=c?.zoom;
-    final ready=_loaded&&widget.controller.ready&&!widget.controller.busy;
-    final styleEpoch=_styleEpoch;
-    Widget control(IconData icon,String label,VoidCallback? run)=>IconButton(
-      tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
-    );
-    return Stack(children:[
-      Positioned.fill(child:MapLibreMap(
-        key:ValueKey(_styleEpoch),
-        styleString:_mapStyle(),
-        initialCameraPosition:_restoreCamera??const CameraPosition(target:LatLng(10.8,106.7),zoom:4),
-        onMapCreated:(map){if(mounted&&styleEpoch==_styleEpoch){_map=map;_applyFocus();}},
-        onStyleLoadedCallback:(){if(!mounted||styleEpoch!=_styleEpoch)return;setState(()=>_loaded=true);_cameraIdle();_applyFocus();unawaited(_gpsMarker().catchError((Object _){}));},
-        onCameraIdle:(){if(styleEpoch==_styleEpoch)_cameraIdle();},
-        trackCameraPosition:true,
-        onMapClick:(p,coord)=>unawaited(_drawing==null?_tap(p):_addVertex(coord)),
-      )),
-      const Positioned.fill(child:IgnorePointer(child:Center(child:Icon(Icons.add,size:28,shadows:[Shadow(color:Color(0xffffffff),blurRadius:3)])))),
-      Positioned(top:58,bottom:84,right:8,child:SafeArea(child:Align(alignment:Alignment.topRight,child:SingleChildScrollView(
-        child:Card(margin:EdgeInsets.zero,child:Column(mainAxisSize:MainAxisSize.min,children:[
-          control(Icons.explore_outlined,vi?'Hướng Bắc':'North',_loaded?()=>unawaited(_moveCamera(north:true)):null),
-          control(Icons.gps_fixed,vi?'Thông tin GPS':'GPS information',_loaded&&!_locating?()=>unawaited(_locate()):null),
-          control(Icons.add,vi?'Phóng to':'Zoom in',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom+1))),
-          control(Icons.remove,vi?'Thu nhỏ':'Zoom out',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom-1))),
-          Padding(padding:const EdgeInsets.all(6),child:Text(zoom==null?'Z —':'Z${zoom.toStringAsFixed(1)}')),
-          if(_drawing!=null)...[
-            const Divider(height:1),
-            control(_snapping?Icons.my_location:Icons.location_searching,'Snap',_editingBusy?null:()=>setState(()=>_snapping=!_snapping)),
-            control(Icons.add_location_alt_outlined,vi?'Thêm đỉnh tại tâm':'Add center vertex',_editingBusy||c==null?null:()=>unawaited(_addVertex(c.target))),
-            control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude)))),
-            control(Icons.edit_location_alt_outlined,vi?'Nhập tọa độ':'Enter coordinates',_editingBusy?null:()=>unawaited(_coordinateVertex())),
-            control(Icons.undo,vi?'Xóa đỉnh cuối':'Remove last vertex',_editingBusy||_vertices.isEmpty?null:(){setState(()=>_vertices.removeLast());unawaited(_preview());}),
-            if(!_isMeasurement)control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
-            control(Icons.close,vi?'Hủy':'Cancel',_editingBusy?null:()=>unawaited(_endDraft(false))),
-          ],
-        ])),
-      )))),
-      Positioned(bottom:12,right:8,child:SafeArea(top:false,child:Card(margin:EdgeInsets.zero,child:Column(mainAxisSize:MainAxisSize.min,children:[
-        control(Icons.add_circle_outline,vi?'Tạo điểm / đường / vùng':'Create point / line / polygon',ready&&_drawing==null?_startDraft:null),
-        control(Icons.my_location,vi?'Về vị trí GPS':'Locate GPS',_loaded&&!_locating?()=>unawaited(_locate()):null),
-      ])))),
-      Positioned(bottom:12,left:8,right:72,child:SafeArea(top:false,child:Align(alignment:Alignment.bottomLeft,child:Card(margin:EdgeInsets.zero,child:Padding(
-        padding:const EdgeInsets.all(8),
-        child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-          if(_basemap=='osm')const Text('© OpenStreetMap contributors',style:TextStyle(fontSize:10)),
           if(_basemap=='custom')Text(_customAttribution,style:const TextStyle(fontSize:10),maxLines:2,overflow:TextOverflow.ellipsis),
           InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
