@@ -6,6 +6,9 @@ test('command conflicts, dynamic permissions, preferences and plugin schema guar
  const r=new CommandRegistry(),c={scope:'p',locale:'en' as const,capabilities:new Set<string>()};let count=0;
  const cmd={id:'map.zoom',labels:{en:'Zoom',vi:'Zoom'},group:'map',shortcut:'Ctrl+Shift+Z',capability:'map.read',run:()=>{count++}};
  r.register(cmd);expect(normalizeShortcut('shift+ctrl+z')).toBe('ctrl+shift+z');expect(()=>r.register({...cmd,id:'map.other'})).toThrow();await expect(r.execute(cmd.id,()=>c)).rejects.toThrow();c.capabilities.add('map.read');await r.execute(cmd.id,()=>c);expect(count).toBe(1);
+ const scoped={id:'layer.edit',labels:{en:'Edit',vi:'Sửa'},group:'layer',platforms:['web','desktop'] as const,documentTypes:['gis'],permission:'feature.write',run:()=>{count++}};
+ r.register(scoped);const denied={...c,platform:'mobile' as const,documentType:'gis',permissions:new Set(['feature.write'])};expect(r.reason(scoped.id,denied)).toBe('unsupported-platform');
+ const allowed={...denied,platform:'desktop' as const};expect(r.reason(scoped.id,allowed)).toBeNull();await r.execute(scoped.id,()=>allowed);expect(count).toBe(2);
  expect(cleanPreferences({theme:'invalid',locale:'en'}).theme).toBe('system');
  const s:UniversalSession={scopeId:'p',sessionId:'s1',nodes:[{id:'a',kind:'button',label:'x',binding:'bad',children:[]}],actions:new Set(),fields:new Set(),invoke:async()=>{},isCurrent:()=>true};expect(validatePresentation(s)).toBe(false);
 });
