@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'src/rust/api/simple.dart';
 import 'geometry_draft.dart';
 
@@ -22,12 +23,13 @@ const _style=<String,Object>{
 class UnifiedMap extends StatefulWidget{
  final NativeUnifiedProject project;
  final String layer;
+ final String? projectId;
  final String revision;
  final List<Map<String,dynamic>> layers;
  final String Function() uuid;
  final String? initialFeature;
  final CameraPosition? initialCamera;
- const UnifiedMap({super.key,required this.project,required this.layer,required this.revision,required this.layers,required this.uuid,this.initialFeature,this.initialCamera});
+ const UnifiedMap({super.key,required this.project,required this.layer,required this.revision,required this.layers,required this.uuid,this.projectId,this.initialFeature,this.initialCamera});
  @override State<UnifiedMap> createState()=>_UnifiedMapState();
 }
 class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
@@ -53,7 +55,32 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  String? _error,_kind,_selected,_featureRevision,_operation,_featureId;
  Map<String,dynamic> _attributes={};
  final _vertices=<LatLng>[];
- @override void initState(){super.initState();_revision=widget.revision;_active=widget.layer;_visible={widget.layer};_order=widget.layers.map((l)=>l['id'].toString()).toList();WidgetsBinding.instance.addObserver(this);}
+ @override void initState(){super.initState();_revision=widget.revision;_active=widget.layer;_visible={widget.layer};_order=widget.layers.map((l)=>l['id'].toString()).toList();WidgetsBinding.instance.addObserver(this);if(widget.initialFeature==null)unawaited(_restoreLayerSettings());}
+ String? get _settingsKey{final id=widget.projectId;return id!=null&&RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)?'unified-map-style-v1:$id':null;}
+ Future<void> _restoreLayerSettings()async{
+  final key=_settingsKey;if(key==null)return;
+  try{
+   final prefs=await SharedPreferences.getInstance();final raw=prefs.getString(key);if(raw==null||raw.length>65536||!mounted||_kind!=null||_busy||_styleEpoch!=0)return;
+   final value=jsonDecode(raw) as Map<String,dynamic>;final valid=_order.toSet();
+   final restored=<String>{};final order=value['order'];if(order is List){for(final id in order){if(id is String&&valid.contains(id))restored.add(id);}}
+   restored.addAll(_order);
+   final visible=<String>{};final saved=value['visible'];if(saved is List){for(final id in saved){if(id is String&&valid.contains(id)&&visible.length<8)visible.add(id);}}
+   final active=value['active'];final next=active is String&&visible.contains(active)?active:widget.layer;
+   if(!visible.contains(next)){if(visible.length>=8)visible.remove(visible.last);visible.add(next);}
+   final colors=<String,String>{},opacity=<String,double>{};
+   final c=value['colors'],o=value['opacity'];
+   for(final id in valid){if(c is Map&&c[id] is String&&_colors.contains(c[id]))colors[id]=c[id] as String;if(o is Map&&o[id] is num){final n=(o[id] as num).toDouble();if(n.isFinite&&n>=0&&n<=1)opacity[id]=n;}}
+   if(!mounted||_kind!=null||_busy||_styleEpoch!=0)return;
+   _restoreCamera=_map?.cameraPosition??widget.initialCamera;_epoch++;_timer?.cancel();_map=null;
+   setState((){_order=restored.toList();_visible=visible;_active=next;_layerColors.addAll(colors);_layerOpacity.addAll(opacity);_loaded=false;_styleEpoch++;});
+  }catch(_){/* Invalid local presentation settings never affect project data. */}
+ }
+ Future<void> _persistLayerSettings()async{
+  final key=_settingsKey;if(key==null)return;
+  final raw=jsonEncode({'order':_order,'visible':_visible.toList(),'active':_active,'colors':_layerColors,'opacity':_layerOpacity});
+  if(raw.length>65536)return;
+  try{final prefs=await SharedPreferences.getInstance();await prefs.setString(key,raw);}catch(_){}
+ }
  @override void dispose(){_epoch++;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){_foreground=state==AppLifecycleState.resumed;_epoch++;_timer?.cancel();if(_foreground)_schedule();}
  void _schedule(){
@@ -222,6 +249,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
    _layerColors..clear()..addAll(colors);_layerOpacity..clear()..addAll(opacity);
    _selected=null;_featureRevision=null;_geometry=null;_loaded=false;_styleEpoch++;
   });
+  unawaited(_persistLayerSettings());
  }
  void _savePart(){
   final d=_structured;if(d!=null)d.paths[_part]=_vertices.map((v)=>[v.longitude,v.latitude]).toList();
