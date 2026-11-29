@@ -191,6 +191,21 @@ class ComparisonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected Union overlay attributes without lineage"):
             self.run_compare()
 
+    def test_union_missing_qgis_lineage_key(self):
+        del self.q["actual"]["mixed_crs_union"]["rows"][0]["source_feature_id"]
+        with self.assertRaisesRegex(ValueError, "Missing Union lineage evidence: QGIS/source_feature_id"):
+            self.run_compare()
+
+    def test_union_missing_rust_lineage_key(self):
+        del self.r["actual"]["mixed_crs_union"]["rows"][0]["overlay_feature_id"]
+        with self.assertRaisesRegex(ValueError, "Missing Union lineage evidence: Rust/overlay_feature_id"):
+            self.run_compare()
+
+    def test_union_source_zone_cannot_be_null(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_2"] = None
+        with self.assertRaisesRegex(ValueError, "Invalid Union source attribute types"):
+            self.run_compare()
+
     def test_union_invalid_source_attribute_type(self):
         self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_4"] = "true"
         with self.assertRaisesRegex(ValueError, "Invalid Union source attribute types"):

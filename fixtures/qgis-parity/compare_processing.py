@@ -56,7 +56,13 @@ def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
                 raise ValueError(f"Missing Union attribute evidence: {engine}/{field}")
         source_values = tuple(attrs[field] for field in source_fields)
         overlay_values = tuple(attrs[field] for field in overlay_fields)
-        source_id, overlay_id = row.get("source_feature_id"), row.get("overlay_feature_id")
+        if "source_feature_id" not in row or "overlay_feature_id" not in row:
+            missing = "source_feature_id" if "source_feature_id" not in row else "overlay_feature_id"
+            raise ValueError(f"Missing Union lineage evidence: {engine}/{missing}")
+        source_id, overlay_id = row["source_feature_id"], row["overlay_feature_id"]
+        if (source_id is not None and not isinstance(source_id, str)
+                or overlay_id is not None and not isinstance(overlay_id, str)):
+            raise ValueError(f"Invalid Union lineage evidence: {engine}")
         source_code, source_attribute_id = source_values[:2]
         overlay_code, overlay_attribute_id = overlay_values[:2]
         if source_id is None:
@@ -66,7 +72,7 @@ def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
         else:
             if source_code != source_id or source_attribute_id != source_id:
                 raise ValueError(f"Union source code/lineage mismatch: {engine}")
-            if (source_values[2] is not None and not isinstance(source_values[2], str)
+            if (not isinstance(source_values[2], str)
                     or source_values[3] is not None and type(source_values[3]) is not int
                     or type(source_values[4]) is not bool
                     or source_values[5] is not None and not isinstance(source_values[5], str)):
