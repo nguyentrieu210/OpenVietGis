@@ -79,11 +79,11 @@ async fn run<T:Send+'static>(window:WebviewWindow,host:Host,f:impl FnOnce(Host)-
     tauri::async_runtime::spawn_blocking(move||{let _permit=permit;f(host)}).await.map_err(|_|"SESSION_FAILED".to_owned())?.map_err(str::to_owned)
 }
 #[derive(Serialize)]
-struct Capabilities { protocol_version:u32, standalone:bool, managed:bool, cloud:bool, local_tiles:bool, transform:bool, local_edit:bool, viewport:bool, raster_archive:bool }
+struct Capabilities { protocol_version:u32, standalone:bool, managed:bool, cloud:bool, local_tiles:bool, transform:bool, local_edit:bool, viewport:bool, raster_archive:bool, photo_sparse:bool, photo_dense:bool }
 #[tauri::command]
 fn desktop_capabilities(window:WebviewWindow)->Reply<Capabilities>{
     trusted(&window)?;
-    Ok(Capabilities{protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:true})
+    Ok(Capabilities{protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:true,photo_sparse:cfg!(target_os="linux")&&std::env::var_os("OVG_PHOTO_COLMAP").is_some()&&std::env::var_os("OVG_PHOTO_COLMAP_SHA256").is_some(),photo_dense:cfg!(target_os="linux")&&std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref()==Some("1")&&std::env::var_os("OVG_PHOTO_CUDA_IMAGE").is_some()&&std::env::var_os("OVG_PHOTO_CUDA_GPU").is_some()})
 }
 #[tauri::command]
 fn desktop_connected_status(window:WebviewWindow)->Reply<Value>{
@@ -440,9 +440,9 @@ fn main(){
             app.manage(Host::new(root).map_err(std::io::Error::other)?);
             app.manage(cad_bridge::CadEditors::default());
             app.manage(unified::Unified::new(app.path().app_local_data_dir()?.join("unified-candidate")).map_err(std::io::Error::other)?);
-            let new=tauri::menu::MenuItemBuilder::with_id("new","New local workspace").accelerator("CmdOrCtrl+N").build(app)?;
-            let close=tauri::menu::MenuItemBuilder::with_id("close-workspace","Close workspace").accelerator("CmdOrCtrl+Shift+W").build(app)?;
-            let file=tauri::menu::SubmenuBuilder::new(app,"File").items(&[&new,&close]).build()?;
+            let new=tauri::menu::MenuItemBuilder::with_id("new","Tạo dự án cục bộ").accelerator("CmdOrCtrl+N").build(app)?;
+            let close=tauri::menu::MenuItemBuilder::with_id("close-workspace","Đóng dự án").accelerator("CmdOrCtrl+Shift+W").build(app)?;
+            let file=tauri::menu::SubmenuBuilder::new(app,"Tệp").items(&[&new,&close]).build()?;
             app.set_menu(tauri::menu::MenuBuilder::new(app).item(&file).build()?)?;
             Ok(())
         })

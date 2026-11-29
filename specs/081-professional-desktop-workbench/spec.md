@@ -1,5 +1,7 @@
 # SPEC 081 — OpenVietGIS Professional Desktop Workbench & UAV Photogrammetry
 
+**Product name:** OpenVietGIS Studio. Use the official OpenVietGIS mark in the window, welcome screen and installer. Retain application identifier and data paths.
+**Parent roadmap:** R004, R014, R015.
 **Status:** Proposed product requirements  
 **Platforms:** Windows, Linux, macOS (existing Tauri + React + Rust Desktop).  
 **Related:** SPEC 072, 074 (Native Desktop), 075 (plugins), 076 (tile-native photogrammetry), 077 (design system), 080 (Dockview).

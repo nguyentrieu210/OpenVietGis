@@ -151,7 +151,8 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
       m.on("error",e=>{if(alive.current)setNotice(String(e.error))});
       void run(()=>page());
     }catch(e){setNotice(String(e))}
-    return()=>{alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();maplibregl.removeProtocol("ovg")};
+    const resizeTarget=canvas.current;const observer=resizeTarget&&typeof ResizeObserver!=="undefined"?new ResizeObserver(()=>{if(map.current===m)m?.resize()}):undefined;if(resizeTarget)observer?.observe(resizeTarget);
+    return()=>{observer?.disconnect();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();maplibregl.removeProtocol("ovg")};
   },[handle,invalidate,page,run,select]);
   useEffect(()=>{
     const m=map.current;

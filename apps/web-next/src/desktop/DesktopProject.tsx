@@ -1,8 +1,15 @@
-import {useCallback,useEffect,useRef,useState} from "react";
+import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import LocalWorkbench from "./LocalWorkbench";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
+import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
+import type {StudioMode} from "./StudioShell";
 import {desktop,type LayerInfo,type ProjectState,type ViewState,type LayerStyle} from "./transport";
-export default function DesktopProject({rootHandle}:{rootHandle:string}){
+const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode}>({layers:null,map:null,photo:null});
+function LayersDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).layers}</div>}
+function MapDock(){return <div className="studio-dock-panel studio-dock-map">{useContext(StudioPanels).map}</div>}
+function PhotoDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).photo}</div>}
+const panels:PanelSpec[]=[{id:"map",title:"Bản đồ",render:MapDock,persistent:true},{id:"layers",title:"Lớp & dữ liệu",render:LayersDock,persistent:true},{id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true}];
+export default function DesktopProject({rootHandle,projectId,mode}:{rootHandle:string;projectId:string;mode:StudioMode}){
  const [layers,setLayers]=useState<LayerInfo[]>([]),[active,setActive]=useState("root"),[handles,setHandles]=useState<Record<string,string>>({root:rootHandle});
  const [visible,setVisible]=useState<string[]>(["root"]),[name,setName]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
@@ -62,8 +69,7 @@ export default function DesktopProject({rootHandle}:{rootHandle:string}){
  const move=(id:string,d:number)=>setPresentation(p=>{if(!p)return p;const i=ordered.indexOf(id),j=i+d;if(j<0||j>=ordered.length)return p;const ids=[...ordered];[ids[i],ids[j]]=[ids[j]!,ids[i]!];return {...p,layers:ids.map(k=>({id:k,visible:visible.includes(k),style:styleFor(k)}))}});
  const save=async()=>{if(!presentation)return;const next:ProjectState={...presentation,view:view.current,active,layers:ordered.map(id=>({id,visible:visible.includes(id),style:styleFor(id)}))};setPresentation(await desktop.saveProjectState(rootHandle,next))};
  const overlays=ordered.filter(id=>visible.includes(id)).filter(id=>id!==active&&!!handles[id]).map(id=>({id,handle:handles[id]!,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id,style:styleFor(id)}));
- return <section className="ovg-project-layer-stack">
-   <div className="ovg-project-layers" aria-label="Quản lý lớp">
+ const layerPanel=<div className="ovg-project-layers" aria-label="Quản lý lớp">
      <strong>Lớp dự án</strong>
      {ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).map(l=><span key={l.id} className="ovg-layer-chip">
        <input aria-label={"Hiển thị "+l.name} type="checkbox" checked={visible.includes(l.id)} disabled={busy||active===l.id} onChange={()=>void run(()=>toggle(l.id))}/>
@@ -75,8 +81,8 @@ export default function DesktopProject({rootHandle}:{rootHandle:string}){
      {catalog&&<><select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</select><button disabled={busy||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</button></>}
      <label>Màu lớp <input type="color" value={styleFor(active).color} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),color:e.target.value})}/></label><label>Độ mờ <input type="range" min="0" max="1" step=".05" value={styleFor(active).opacity} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),opacity:Number(e.target.value)})}/></label><button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</button>
      {error&&<span role="alert">{error}</span>}
-   </div>
-   {presentation&&<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview}/>}
-   {presentation&&handles[active]&&<LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} initialView={view.current} onView={v=>{view.current=v}} layerStyle={styleFor(active)}/>}
- </section>;
+   </div>;
+ const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"}/>:null;
+ const mapPanel=presentation&&handles[active]?<LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} initialView={view.current} onView={v=>{view.current=v}} layerStyle={styleFor(active)}/>:<p role="status">Đang mở bản đồ…</p>;
+ return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel}}><Workbench scope={{account:"local",project:projectId,workspace:"studio"}} panels={panels} preset="qgis"/></StudioPanels.Provider>;
 }
