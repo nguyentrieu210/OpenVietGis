@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
+import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
-export default function PhotoGcpEditor({handle,sparse,onDirty}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void}){
+export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void}){
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
  const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState("32648"),[datum,setDatum]=useState("");
  const [threshold,setThreshold]=useState("0.1");
@@ -21,8 +22,10 @@ export default function PhotoGcpEditor({handle,sparse,onDirty}:{handle:string;sp
   setLoaded(true);setDraftStatus(d?"Đã khôi phục bản nháp":"Chưa có bản nháp");
   }).catch(e=>{if(live){setError(String(e));setDraftStatus("Không đọc được bản nháp; không ghi đè")}});return()=>{live=false};
  },[handle,sparse.job_id,sparse.model_sha256]);
- const saveDraft=async()=>{if(!loaded||saving)return;setSaving(true);setError("");try{await desktop.photoSaveGcpDraft(handle,sparse.job_id,draft);setSaved(serialized);setDraftStatus("Đã lưu bản nháp vào dự án")}catch(e){setError(String(e))}finally{setSaving(false)}};
- const discardDraft=()=>{if(!loaded||saving||!dirty||!window.confirm("Bỏ các thay đổi GCP chưa lưu?"))return;const d=JSON.parse(saved) as PhotoGcpDraft;setEpsg(d.epsg);setDatum(d.datum);setThreshold(d.threshold);setMarks(d.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));setSelected(0);setDraftStatus("Đã trở về bản nháp đã lưu")};
+ const saveDraft=async()=>{if(!loaded||saving)return false;setSaving(true);setError("");try{await desktop.photoSaveGcpDraft(handle,sparse.job_id,draft);setSaved(serialized);setDraftStatus("Đã lưu bản nháp vào dự án");return true}catch(e){setError(String(e));return false}finally{setSaving(false)}};
+ const restoreSaved=()=>{if(!loaded||saving)return;const d=JSON.parse(saved) as PhotoGcpDraft;setEpsg(d.epsg);setDatum(d.datum);setThreshold(d.threshold);setMarks(d.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));setSelected(0);setDraftStatus("Đã trở về bản nháp đã lưu")};
+ const discardDraft=()=>{if(!dirty||!window.confirm("Bỏ các thay đổi GCP chưa lưu?"))return;restoreSaved()};
+ useEffect(()=>{onLifecycle?.({save:async()=>!dirty||await saveDraft(),discard:()=>{if(dirty)restoreSaved()}});return()=>onLifecycle?.(null)},[onLifecycle,dirty,loaded,saving,serialized,saved]);
  const dialog=useRef<HTMLDialogElement>(null);
  const [zoom,setZoom]=useState(1),[query,setQuery]=useState("");
  const index=cameras.findIndex(c=>c.id===view);

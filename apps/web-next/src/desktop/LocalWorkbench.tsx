@@ -4,7 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {desktop,type FeatureRecord,type FeatureRow,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
-import {STUDIO_COMMAND_EVENT} from "./StudioShell";
+import {STUDIO_COMMAND_EVENT,type StudioDocumentActivity,type StudioDocumentLifecycle} from "./StudioShell";
 
 import {vertices,moveVertex} from "./vertices";
 type Kind="point"|"line"|"polygon";
@@ -24,7 +24,7 @@ function acquireLocalProtocol(){
  return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
 }
 
-export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity}:{handle:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(busy:boolean)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle}:{handle:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;
   const [direct,setDirect]=useState<Awaited<ReturnType<typeof desktop.directOpen>>>(null),[directTable,setDirectTable]=useState("");
@@ -390,7 +390,28 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   });
   const [toolsExpanded,setToolsExpanded]=useState(false);
   const dirtyFields=!!selected&&(attrs!==JSON.stringify(selected.attributes,null,2)||geometryText!==JSON.stringify(selected.geometry,null,2));
-  useEffect(()=>{onActivity?.(busy||!!kind||vertexMode||dirtyFields);return()=>onActivity?.(false)},[busy,kind,vertexMode,dirtyFields,onActivity]);
+  const draftDirty=!!kind||vertexMode||dirtyFields;
+  const saveLifecycle=useCallback(async()=>{
+    if(working.current)return false;
+    try{
+      if(mode.current){
+        const k=mode.current,min=k==="polygon"?3:k==="line"?2:1;if(draft.current.length<min)throw Error("Bản nháp hình học chưa đủ đỉnh để ghi");
+        await desktop.edit(handle,{command:crypto.randomUUID(),id:crypto.randomUUID(),revision:"0",kind:k,xy:[...draft.current],attributes:{}});clearDraft();await afterMutation();return true;
+      }
+      if(selected&&dirtyFields){
+        const id=selected.id;let revision=selected.revision;
+        const attrsChanged=attrs!==JSON.stringify(selected.attributes,null,2),geometryChanged=geometryText!==JSON.stringify(selected.geometry,null,2);
+        if(attrsChanged){const value:unknown=JSON.parse(attrs);if(typeof value!=="object"||value===null||Array.isArray(value))throw Error("Thuộc tính phải là JSON object");await desktop.updateAttributes(handle,id,revision,value as Record<string,unknown>);if(geometryChanged)revision=(await desktop.feature(handle,id)).revision;}
+        if(geometryChanged){const geometry:unknown=JSON.parse(geometryText);if(!geometry||typeof geometry!=="object")throw Error("Hình học không hợp lệ");await desktop.reshape(handle,id,revision,geometry);}
+        await afterMutation();return true;
+      }
+      if(vertexMode){setVertexMode(false);return true}
+      return true;
+    }catch(e){if(alive.current)setNotice(String(e));return false}
+  },[handle,selected,dirtyFields,attrs,geometryText,vertexMode]);
+  const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
+  useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
+  useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
   useEffect(()=>{const onCommand=(event:Event)=>{const id=(event as CustomEvent<string>).detail;if(id==="edit.undo")void run(async()=>{await desktop.history(handle,false);await afterMutation()});else if(id==="edit.redo")void run(async()=>{await desktop.history(handle,true);await afterMutation()});else if(id==="layer.import_geojson")void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()});else if(id==="layer.export_geojson")void run(async()=>{await desktop.exportFile(handle,"geojson")})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[handle,run,afterMutation]);
   const attributes=<div className="ovg-local-table studio-attributes">      <div><label>Tìm thuộc tính <input value={filter} maxLength={128} onChange={e=>setFilter(e.target.value)}/></label>
       <button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</button>

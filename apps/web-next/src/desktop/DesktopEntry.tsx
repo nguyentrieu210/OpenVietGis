@@ -5,7 +5,7 @@ import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
 import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay} from "./transport";
 import "./desktop.css";
 import "./studio.css";
-import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,readRecent,saveRecent} from "./StudioShell";
+import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,readRecent,saveRecent} from "./StudioShell";
 import {CommandRegistry,commandSpec,type CatalogCommandId,type CommandContext} from "@openvietgis/ui-react/commands";
 
 const MAX_DOCUMENTS=3; // Host also enforces its shared eight-handle budget.
@@ -30,13 +30,18 @@ export default function DesktopEntry(){
   const opened=documents.find(d=>d.id===activeId);
   const [home,setHome]=useState(true);
   const [busy,setBusy]=useState(false);
-  const [activity,setActivity]=useState<Record<string,boolean>>({});
-  const activityRef=useRef<Record<string,boolean>>({});
-  const reportActivity=useCallback((id:string,value:boolean)=>{
+  const [activity,setActivity]=useState<Record<string,StudioDocumentActivity>>({});
+  const activityRef=useRef<Record<string,StudioDocumentActivity>>({});
+  const lifecycles=useRef(new Map<string,StudioDocumentLifecycle>());
+  const reportActivity=useCallback((id:string,value:StudioDocumentActivity)=>{
     activityRef.current={...activityRef.current,[id]:value};
-    setActivity(old=>old[id]===value?old:{...old,[id]:value});
+    setActivity(old=>old[id]?.busy===value.busy&&old[id]?.dirty===value.dirty?old:{...old,[id]:value});
   },[]);
-  const projectBusy=!!(activeId&&activity[activeId]);
+  const reportLifecycle=useCallback((id:string,api:StudioDocumentLifecycle|null)=>{if(api)lifecycles.current.set(id,api);else lifecycles.current.delete(id)},[]);
+  const projectBusy=!!(activeId&&activity[activeId]?.busy);
+  const [pending,setPending]=useState<{sourceId:string;label:string;proceed:()=>void}|null>(null);
+  const [pendingBusy,setPendingBusy]=useState(false);const pendingDialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const d=pendingDialog.current;if(!d)return;if(pending&&!d.open)d.showModal();else if(!pending&&d.open)d.close()},[pending]);
   const [message,setMessage]=useState("");
   const [result,setResult]=useState("");
   const [jobActive,setJobActive]=useState(false);
@@ -52,26 +57,27 @@ export default function DesktopEntry(){
     try{await f()}catch(e){if(mounted.current)setMessage(String(e))}
     finally{running.current=false;if(mounted.current)setBusy(false)}
   },[]);
-  const selectDocument=useCallback((id:string)=>{
+  const selectDocumentNow=useCallback((id:string)=>{
     const d=documentsRef.current.find(v=>v.id===id);if(!d)return;
     active.current=d;setActiveId(id);setMode(d.mode);setHome(false);setResult("");
   },[]);
-  const closeDocument=useCallback(async(id:string)=>{
-    const w=documentsRef.current.find(d=>d.id===id);if(!w)return;
-    if(activityRef.current[id])throw Error("Hãy hoàn tất hoặc hủy bản nháp/tác vụ của dự án trước khi đóng.");
-    await desktop.close(w.handle);
-    const next=documentsRef.current.filter(d=>d.id!==id);documentsRef.current=next;setDocuments(next);
-    delete activityRef.current[id];setActivity(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));
-    if(active.current?.id===id){const other=next.at(-1);if(other)selectDocument(other.id);else{active.current=undefined;setActiveId(undefined);setHome(true);setResult("")}}
-  },[selectDocument]);
-  const close=useCallback(async()=>{if(active.current)await closeDocument(active.current.id)},[closeDocument]);
+  const requestTransition=useCallback((sourceId:string|undefined,label:string,proceed:()=>void)=>{if(!sourceId){proceed();return}const state=activityRef.current[sourceId];if(state?.busy){setMessage("Tác vụ đang chạy; hãy hoàn tất hoặc hủy tác vụ trước khi rời tài liệu.");return}if(state?.dirty){setPending({sourceId,label,proceed});return}proceed()},[]);
+  const selectDocument=useCallback((id:string)=>{if(id===active.current?.id){selectDocumentNow(id);return}requestTransition(active.current?.id,"chuyển tài liệu",()=>selectDocumentNow(id))},[requestTransition,selectDocumentNow]);
+  const forceCloseDocument=useCallback(async(id:string)=>{
+    const w=documentsRef.current.find(d=>d.id===id);if(!w)return;await desktop.close(w.handle);
+    const next=documentsRef.current.filter(d=>d.id!==id);documentsRef.current=next;setDocuments(next);lifecycles.current.delete(id);delete activityRef.current[id];setActivity(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));
+    if(active.current?.id===id){const other=next.at(-1);if(other)selectDocumentNow(other.id);else{active.current=undefined;setActiveId(undefined);setHome(true);setResult("")}}
+  },[selectDocumentNow]);
+  const requestCloseDocument=useCallback((id:string)=>requestTransition(id,"đóng tài liệu",()=>void execute(()=>forceCloseDocument(id))),[requestTransition,execute,forceCloseDocument]);
+  const close=useCallback(async()=>{const id=active.current?.id;if(id)requestCloseDocument(id)},[requestCloseDocument]);
+  const resolvePending=useCallback(async(save:boolean)=>{const req=pending;if(!req||pendingBusy)return;setPendingBusy(true);try{const api=lifecycles.current.get(req.sourceId);if(save){if(!api||!await api.save()){setMessage("Không thể lưu toàn bộ bản nháp. Tài liệu vẫn được giữ nguyên.");return}}else api?.discard();setPending(null);req.proceed()}finally{setPendingBusy(false)}},[pending,pendingBusy]);
   const open=useCallback(async(id:string,requestedMode:StudioMode="gis")=>{
     if(documentsRef.current.some(d=>d.id===id)){selectDocument(id);return}
     if(documentsRef.current.length>=MAX_DOCUMENTS)throw Error("Tối đa ba dự án mở đồng thời. Hãy đóng một dự án.");
     let w:Opened;try{w=await desktop.open(id)}catch(e){if(String(e).includes("RESOURCE_LIMIT"))throw Error("Đã đạt giới hạn phiên native (8 handle dùng chung cho dự án và lớp). Đóng bớt lớp hoặc dự án.");throw e}
     if(!mounted.current){await desktop.close(w.handle);return}
-    const next=[...documentsRef.current,{...w,mode:requestedMode}];documentsRef.current=next;setDocuments(next);selectDocument(id);
-  },[selectDocument]);
+    const next=[...documentsRef.current,{...w,mode:requestedMode}];documentsRef.current=next;setDocuments(next);selectDocumentNow(id);
+  },[selectDocument,selectDocumentNow]);
   const remember=useCallback((id:string,name?:string)=>setRecent(old=>{const next={...old,[id]:{name:name||old[id]?.name||"Dự án "+id.slice(0,8),lastOpened:Date.now()}};saveRecent(next);return next}),[]);
   const create=useCallback(async(name?:string,requestedMode:StudioMode="gis")=>{
     if(documentsRef.current.length>=MAX_DOCUMENTS)throw Error("Đã đạt giới hạn dự án mở.");
@@ -110,21 +116,25 @@ export default function DesktopEntry(){
   const restore=()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){remember(p.id);await refresh();await open(p.id)}});
   const switchAdvanced=(next:AdvancedMode)=>{
     if(unifiedMode){setAdvancedMode(next);return}
-    if(!documents.length||window.confirm("Mở kho SQLite riêng cho CAD/3D/phân tích? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}
+    const proceed=()=>{if(!documents.length||window.confirm("Mở kho SQLite riêng cho CAD/3D/phân tích? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
+    requestTransition(active.current?.id,"chuyển không gian làm việc",proceed)
   };
   const returnLocal=(next:StudioMode)=>{
     if(unifiedMode&&!window.confirm("Đóng không gian SQLite và trở về GeoPackage? Hãy lưu các chỉnh sửa trước khi rời."))return;
     setUnifiedMode(false);setMode(next);
     const id=active.current?.id;if(id){const docs=documentsRef.current.map(d=>d.id===id?{...d,mode:next}:d);documentsRef.current=docs;setDocuments(docs);setHome(false)}
   };
+  const saveActive=()=>{const id=active.current?.id,api=id?lifecycles.current.get(id):undefined;if(!id||!api)return;void execute(async()=>{if(!await api.save())throw Error("Không thể lưu toàn bộ bản nháp của dự án")})};
+  const requestHome=()=>requestTransition(active.current?.id,"mở trang dự án",()=>setHome(true));
   const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"layout",label:"In & xuất bản"}];
   const dispatchStudio=(id:string)=>window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:id}));
   const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
-    command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())createProject(name.trim().slice(0,128),mode)}),
-    command("project.open",ready&&!unifiedMode,()=>setHome(true)),
-    command("project.restore",projectReady&&!unifiedMode,restore),
-    command("project.restore_gpkg",projectReady&&!unifiedMode,()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}})),
+    command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())requestTransition(active.current?.id,"tạo dự án mới",()=>createProject(name.trim().slice(0,128),mode))}),
+    command("project.open",ready&&!unifiedMode,requestHome),
+    command("project.save",projectReady&&!!opened&&!unifiedMode,saveActive),
+    command("project.restore",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục dự án",restore)),
+    command("project.restore_gpkg",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục GeoPackage",()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}}))),
     command("project.backup",projectReady&&!!opened&&!unifiedMode,()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})),
     command("project.close",projectReady&&!!opened&&!unifiedMode&&!home,()=>void execute(close)),
     command("edit.undo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.undo")),
@@ -151,12 +161,13 @@ export default function DesktopEntry(){
   useEffect(()=>{const registry=new CommandRegistry();for(const c of commands)registry.register(c);const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPalette(false);return}void registry.keyboard(e,commandContext).catch(err=>setMessage(err instanceof Error?err.message:String(err)))};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[commands]);
   useEffect(()=>{document.title=opened&&!home&&!unifiedMode?(recent[opened.id]?.name??"Dự án")+" — OpenVietGIS Studio":"OpenVietGIS Studio"},[opened,home,unifiedMode,recent]);
   return <div className="ovg-desktop ovg-studio">
+    <dialog ref={pendingDialog} className="studio-close-dialog" aria-label="Thay đổi chưa lưu" onCancel={e=>{if(pendingBusy)e.preventDefault();else setPending(null)}} onClose={()=>{if(!pendingBusy)setPending(null)}}><h2>Thay đổi chưa lưu</h2><p>Dự án có bản nháp hoặc cấu hình trình bày chưa ghi trước khi {pending?.label}.</p><div><button disabled={pendingBusy} onClick={()=>void resolvePending(true)}>Lưu</button><button disabled={pendingBusy} onClick={()=>void resolvePending(false)}>Bỏ thay đổi</button><button disabled={pendingBusy} onClick={()=>setPending(null)}>Hủy</button></div></dialog>
     <div className="studio-menubar"><StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)} onError={setMessage} context={commandContext}/><span className="studio-spacer"/><button className="studio-search" title="Tìm lệnh (Ctrl+K)" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details></div>
     <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
     {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ hiện tại; chưa hỗ trợ cửa sổ tài liệu độc lập.</small></section>}
-    {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={()=>setHome(true)}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?" •":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]} onClick={()=>void execute(()=>closeDocument(d.id))}>×</button></div>)}</nav>}
+    {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={requestHome}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?.dirty?" •":activity[d.id]?.busy?" …":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]?.busy} onClick={()=>requestCloseDocument(d.id)}>×</button></div>)}</nav>}
     <main className="studio-main">
-      {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
+      {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
       {unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
     </main>
     {diagnostics&&<section className="studio-diagnostics"><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button></section>}
@@ -164,7 +175,8 @@ export default function DesktopEntry(){
   </div>;
 }
 
-function StudioProjectDocument({document,reportActivity}:{document:StudioDocument;reportActivity:(id:string,value:boolean)=>void}){
- const onActivity=useCallback((value:boolean)=>reportActivity(document.id,value),[document.id,reportActivity]);
- return <DesktopProject rootHandle={document.handle} projectId={document.id} mode={document.mode} onActivity={onActivity}/>;
+function StudioProjectDocument({document,reportActivity,reportLifecycle}:{document:StudioDocument;reportActivity:(id:string,value:StudioDocumentActivity)=>void;reportLifecycle:(id:string,api:StudioDocumentLifecycle|null)=>void}){
+ const onActivity=useCallback((value:StudioDocumentActivity)=>reportActivity(document.id,value),[document.id,reportActivity]);
+ const onLifecycle=useCallback((api:StudioDocumentLifecycle|null)=>reportLifecycle(document.id,api),[document.id,reportLifecycle]);
+ return <DesktopProject rootHandle={document.handle} projectId={document.id} mode={document.mode} onActivity={onActivity} onLifecycle={onLifecycle}/>;
 }

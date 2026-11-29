@@ -37,6 +37,22 @@
       ]
     },
     {
+      "id": "project.save",
+      "group": {
+        "vi": "Tệp",
+        "en": "File"
+      },
+      "labels": {
+        "vi": "Lưu dự án",
+        "en": "Save project"
+      },
+      "icon": "save",
+      "platforms": [
+        "desktop"
+      ],
+      "shortcut": "ctrl+s"
+    },
+    {
       "id": "project.restore",
       "group": {
         "vi": "Tệp",

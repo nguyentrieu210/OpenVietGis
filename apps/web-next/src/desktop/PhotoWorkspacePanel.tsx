@@ -3,8 +3,9 @@ import {useEffect,useRef,useState,useId} from "react";
 import PhotoPipeline from "./PhotoPipeline";
 import {Button} from "../ui/primitives";
 import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "./transport";
+import type {StudioDocumentActivity,StudioDocumentLifecycle} from "./StudioShell";
 
-export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=false,onActivity}:{handle:string;onActivity?:(busy:boolean)=>void;selected?:string;onSelect:(id:string|undefined)=>void;expanded?:boolean}){
+export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=false,onActivity,onLifecycle}:{handle:string;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;selected?:string;onSelect:(id:string|undefined)=>void;expanded?:boolean}){
  const progressId=useId();
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -16,7 +17,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=f
  const [isOpen,setIsOpen]=useState(expanded);
  const [pipelineBusy,setPipelineBusy]=useState(false);
  const [draftDirty,setDraftDirty]=useState(false);
- useEffect(()=>{onActivity?.(busy||pipelineBusy||draftDirty);return()=>onActivity?.(false)},[busy,pipelineBusy,draftDirty,onActivity]);
+ useEffect(()=>{onActivity?.({busy:busy||pipelineBusy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,pipelineBusy,draftDirty,onActivity]);
  useEffect(()=>{if(expanded)setIsOpen(true)},[expanded]);
  useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{
@@ -60,7 +61,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=f
    <dt>EXIF cần kiểm tra</dt><dd>{inventory.metadata_errors}</dd>
    <dt>Hướng ảnh khác mặc định</dt><dd>{inventory.non_default_orientation}</dd>
   </dl>}
-  <PhotoPipeline handle={handle} hasDataset={!!dataset} blocked={busy} onBusy={setPipelineBusy} onDraftDirty={setDraftDirty} onPreview={r=>setRenders(v=>[...v.filter(x=>x.job_id!==r.job_id),r])}/>
+  <PhotoPipeline handle={handle} hasDataset={!!dataset} blocked={busy} onBusy={setPipelineBusy} onDraftDirty={setDraftDirty} onDraftLifecycle={onLifecycle} onPreview={r=>setRenders(v=>[...v.filter(x=>x.job_id!==r.job_id),r])}/>
   <section>
    <h3>Render bộ dữ liệu đã chuẩn bị (CPU)</h3>
    <p>Chọn thư mục bộ dữ liệu đã chuẩn bị (manifest.json, camera pinhole, DEM và ảnh đã khử méo). Không nhận trực tiếp ảnh flycam thô.</p>

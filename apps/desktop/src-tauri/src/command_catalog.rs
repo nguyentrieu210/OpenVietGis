@@ -1,10 +1,11 @@
 // Generated from packages/spatial-workspace/commands.json. Do not edit.
 use tauri::menu::{Menu,MenuItem,Submenu};
 use tauri::{AppHandle,Runtime};
-pub const COMMAND_IDS:&[&str]=&["project.new","project.open","project.restore","project.restore_gpkg","project.backup","project.close","edit.undo","edit.redo","view.layers","view.attributes","command.palette","layer.manage","layer.import_geojson","layer.export_geojson","workspace.gis","workspace.cad","workspace.3d","view.photo","workspace.photo","workspace.processing","workspace.plugins","workspace.layout","window.move_display","help.diagnostics"];
+pub const COMMAND_IDS:&[&str]=&["project.new","project.open","project.save","project.restore","project.restore_gpkg","project.backup","project.close","edit.undo","edit.redo","view.layers","view.attributes","command.palette","layer.manage","layer.import_geojson","layer.export_geojson","workspace.gis","workspace.cad","workspace.3d","view.photo","workspace.photo","workspace.processing","workspace.plugins","workspace.layout","window.move_display","help.diagnostics"];
 pub fn build_menu<R:Runtime>(handle:&AppHandle<R>)->tauri::Result<Menu<R>>{
     let project_new=MenuItem::with_id(handle,"project.new","Dự án mới",true,Some("CmdOrCtrl+N"))?;
     let project_open=MenuItem::with_id(handle,"project.open","Mở dự án",true,None::<&str>)?;
+    let project_save=MenuItem::with_id(handle,"project.save","Lưu dự án",true,Some("CmdOrCtrl+S"))?;
     let project_restore=MenuItem::with_id(handle,"project.restore","Khôi phục dự án",true,None::<&str>)?;
     let project_restore_gpkg=MenuItem::with_id(handle,"project.restore_gpkg","Khôi phục GeoPackage",true,None::<&str>)?;
     let project_backup=MenuItem::with_id(handle,"project.backup","Sao lưu dự án",true,None::<&str>)?;
@@ -27,7 +28,7 @@ pub fn build_menu<R:Runtime>(handle:&AppHandle<R>)->tauri::Result<Menu<R>>{
     let workspace_layout=MenuItem::with_id(handle,"workspace.layout","In & xuất bản",true,None::<&str>)?;
     let window_move_display=MenuItem::with_id(handle,"window.move_display","Di chuyển sang màn hình khác",true,None::<&str>)?;
     let help_diagnostics=MenuItem::with_id(handle,"help.diagnostics","Chẩn đoán hệ thống",true,None::<&str>)?;
-    let group_0=Submenu::with_items(handle,"Tệp",true,&[&project_new,&project_open,&project_restore,&project_restore_gpkg,&project_backup,&project_close])?;
+    let group_0=Submenu::with_items(handle,"Tệp",true,&[&project_new,&project_open,&project_save,&project_restore,&project_restore_gpkg,&project_backup,&project_close])?;
     let group_1=Submenu::with_items(handle,"Biên tập",true,&[&edit_undo,&edit_redo])?;
     let group_2=Submenu::with_items(handle,"Hiển thị",true,&[&view_layers,&view_attributes,&command_palette])?;
     let group_3=Submenu::with_items(handle,"Lớp",true,&[&layer_manage,&layer_import_geojson,&layer_export_geojson])?;

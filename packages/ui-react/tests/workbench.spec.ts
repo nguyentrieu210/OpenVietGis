@@ -46,7 +46,7 @@ test('splitter resize preserves canvas and reset recovers defaults',async({page}
  await page.mouse.move(b!.x+b!.width/2,b!.y+b!.height/2);await page.mouse.down();await page.mouse.move(b!.x+b!.width/2+80,b!.y+b!.height/2,{steps:8});await page.mouse.up();
  await expect.poll(async()=>Math.abs((await map.boundingBox())!.width-before)).toBeGreaterThan(10);
  await expect(map).toHaveAttribute('data-mount',mount!);
- await page.getByRole('button',{name:'Close Inspector'}).click();await page.getByRole('button',{name:'Reset layout'}).click();await expect(page.getByTestId('inspector-panel')).toBeVisible();
+ await page.getByRole('button',{name:'Close Inspector'}).click();await page.getByRole('button',{name:'Reset layout'}).click();await expect(page.getByTestId('inspector-panel')).toBeVisible();await expect(map).toHaveAttribute('data-mount',mount!);
 });
 test('dynamic registry adds and revokes a plugin without remounting the map, even when locked',async({page})=>{
  await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
@@ -157,4 +157,12 @@ test('migrates a valid v1 layout into scoped v2 storage without asking user to c
  await page.evaluate(([newKey,oldKey])=>{const raw=localStorage.getItem(newKey)!;localStorage.setItem(oldKey,raw);localStorage.removeItem(newKey)},[v2,v1]);
  await page.reload();await expect(page.getByTestId('attributes-panel')).toBeVisible();
  await expect.poll(async()=>page.evaluate(([newKey,oldKey])=>localStorage.getItem(newKey)!==null&&localStorage.getItem(oldKey)===null,[v2,v1])).toBe(true);
+});
+
+
+test('Dockview fromJSON with reuseExistingPanels preserves renderer identity',async({page})=>{
+ await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ const mount=await map.getAttribute('data-mount');await map.getByRole('button',{name:'Edit 0'}).click();
+ await page.getByRole('button',{name:'Roundtrip layout'}).click();
+ await expect(map).toBeVisible();await expect(map).toHaveAttribute('data-mount',mount!);await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
 });

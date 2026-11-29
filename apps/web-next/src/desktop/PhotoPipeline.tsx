@@ -4,13 +4,14 @@ import PhotoGcpEditor from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "./transport";
+import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
 export function parseGrid(grid:typeof defaultGrid){
  const g={origin_x:Number(grid.origin_x),origin_y:Number(grid.origin_y),gsd:Number(grid.gsd),width:Number(grid.width),height:Number(grid.height),min_coverage:Number(grid.min_coverage)};
  if(Object.values(grid).some(v=>!v.trim())||!Object.values(g).every(Number.isFinite)||!Number.isInteger(g.width)||!Number.isInteger(g.height)||g.width<=0||g.height<=0||g.width*g.height>16000000||g.gsd<=0||g.min_coverage<=0||g.min_coverage>1)throw Error("Lưới xử lý không hợp lệ");
  return g;
 }
-export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPreview,onDraftDirty}:{handle:string;onDraftDirty?:(value:boolean)=>void;hasDataset:boolean;blocked:boolean;onBusy:(v:boolean)=>void;onPreview:(r:PhotoRenderReceipt)=>void}){
+export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPreview,onDraftDirty,onDraftLifecycle}:{handle:string;onDraftDirty?:(value:boolean)=>void;onDraftLifecycle?:(api:StudioDocumentLifecycle|null)=>void;hasDataset:boolean;blocked:boolean;onBusy:(v:boolean)=>void;onPreview:(r:PhotoRenderReceipt)=>void}){
  const [caps,setCaps]=useState<Capabilities>(),[sparse,setSparse]=useState<PhotoSparseReceipt[]>([]),[alignments,setAlignments]=useState<PhotoAlignmentReceipt[]>([]),[products,setProducts]=useState<PhotoProduct[]>([]);
  const [sparseId,setSparseId]=useState(""),[alignmentId,setAlignmentId]=useState(""),[productId,setProductId]=useState("");
  const [ordered,setOrdered]=useState(true),[stage,setStage]=useState(""),[progress,setProgress]=useState<PhotoSparseProgress|null>(null),[grid,setGrid]=useState(defaultGrid);
@@ -38,7 +39,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {sparse.length>0&&<label>Mô hình thưa <select value={sparseId} disabled={busy||draftDirty} onChange={e=>setSparseId(e.target.value)}>{sparse.map((r,i)=><option key={r.job_id} value={r.job_id}>Mô hình {i+1} · {r.registered}/{r.total} ảnh</option>)}</select></label>}
  </section>
  <section id={stagePrefix+"-gcp"}><h3>03 · GCP và tọa độ</h3><p>GCP và checkpoint độc lập; engine hiện hỗ trợ UTM. VN-2000/RTK/PPK chưa được xác nhận trong luồng này.</p>
- {currentSparse&&<PhotoGcpEditor key={sparseId} handle={handle} sparse={currentSparse} onDirty={setDraftDirty}/>}
+ {currentSparse&&<PhotoGcpEditor key={sparseId} handle={handle} sparse={currentSparse} onDirty={setDraftDirty} onLifecycle={onDraftLifecycle}/>}
  <Button disabled={busy||!currentSparse} onClick={()=>void run("Kiểm tra GCP",async id=>{const r=await desktop.photoAlign(handle,id,sparseId);if(r)setAlignmentId(r.job_id)})}>Nhập GCP JSON và căn chỉnh</Button>
  {alignments.length>0&&<label>Kết quả căn chỉnh <select value={alignmentId} disabled={busy} onChange={e=>setAlignmentId(e.target.value)}>{alignments.map((r,i)=><option key={r.job_id} value={r.job_id}>Căn chỉnh {i+1} · EPSG:{r.epsg}</option>)}</select></label>}
  {currentAlignment&&<p>Checkpoint: {currentAlignment.check_count} · RMSE XY {currentAlignment.xy_rmse.toFixed(3)} m · Z {currentAlignment.z_rmse.toFixed(3)} m · Datum {currentAlignment.vertical_datum}</p>}

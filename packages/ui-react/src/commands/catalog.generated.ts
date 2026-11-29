@@ -44,6 +44,25 @@ export const commandCatalog=[
     "shortcut": null
   },
   {
+    "id": "project.save",
+    "group": {
+      "vi": "Tệp",
+      "en": "File"
+    },
+    "labels": {
+      "vi": "Lưu dự án",
+      "en": "Save project"
+    },
+    "icon": "save",
+    "platforms": [
+      "desktop"
+    ],
+    "shortcut": "ctrl+s",
+    "documentTypes": [],
+    "capability": null,
+    "permission": null
+  },
+  {
     "id": "project.restore",
     "group": {
       "vi": "Tệp",

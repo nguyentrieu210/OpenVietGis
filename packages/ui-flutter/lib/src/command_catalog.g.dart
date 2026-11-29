@@ -8,6 +8,7 @@ const ovgCommandCatalogVersion=1;
 const ovgCommandCatalog=<OvgCommandSpec>[
   OvgCommandSpec(id:'project.new',groupVi:'Tệp',groupEn:'File',labelVi:'Dự án mới',labelEn:'New project',icon:'project-new',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:'ctrl+n'),
   OvgCommandSpec(id:'project.open',groupVi:'Tệp',groupEn:'File',labelVi:'Mở dự án',labelEn:'Open project',icon:'folder-open',platforms:const ['web','desktop','mobile'],documentTypes:const [],shortcut:null),
+  OvgCommandSpec(id:'project.save',groupVi:'Tệp',groupEn:'File',labelVi:'Lưu dự án',labelEn:'Save project',icon:'save',platforms:const ['desktop'],documentTypes:const [],shortcut:'ctrl+s'),
   OvgCommandSpec(id:'project.restore',groupVi:'Tệp',groupEn:'File',labelVi:'Khôi phục dự án',labelEn:'Restore project',icon:'restore',platforms:const ['desktop','mobile'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'project.restore_gpkg',groupVi:'Tệp',groupEn:'File',labelVi:'Khôi phục GeoPackage',labelEn:'Restore GeoPackage',icon:'database-restore',platforms:const ['desktop'],documentTypes:const [],shortcut:null),
   OvgCommandSpec(id:'project.backup',groupVi:'Tệp',groupEn:'File',labelVi:'Sao lưu dự án',labelEn:'Back up project',icon:'backup',platforms:const ['desktop','mobile'],documentTypes:const [],shortcut:null),
