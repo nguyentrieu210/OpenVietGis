@@ -37,6 +37,22 @@ def _lineage_counts(rows: list[dict]) -> Counter:
     return Counter((row.get("source_feature_id"), row.get("overlay_feature_id")) for row in rows)
 
 
+def _coordinate_multiset(row: dict, algorithm: str) -> tuple:
+    wkt = row.get("wkt")
+    if not isinstance(wkt, str):
+        raise ValueError(f"Missing geometry WKT evidence: {algorithm}")
+    number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+    values = [float(item) for item in re.findall(number, wkt)]
+    if not values or len(values) % 2:
+        raise ValueError(f"Invalid 2D geometry WKT: {algorithm}")
+    coordinates = list(zip(values[::2], values[1::2], strict=True))
+    # Ring closure duplicates its start coordinate; remove that closing point
+    # before sorting so a different ring start/order does not cause a mismatch.
+    if len(coordinates) > 1 and coordinates[0] == coordinates[-1]:
+        coordinates.pop()
+    return tuple(sorted(Counter(coordinates).items()))
+
+
 def compare(qgis_root: Path, rust_root: Path) -> dict:
     qsha = (qgis_root / "candidate-sha.txt").read_text().strip()
     rsha = (rust_root / "candidate-sha.txt").read_text().strip()
@@ -71,6 +87,16 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
         raise ValueError(
             f"Union lineage mismatch: QGIS={_lineage_counts(qrows)}, Rust={_lineage_counts(rrows)}"
         )
+    qgeometry = Counter((
+        row.get("source_feature_id"), row.get("overlay_feature_id"),
+        _coordinate_multiset(row, "mixed_crs_union"),
+    ) for row in qrows)
+    rgeometry = Counter((
+        row.get("source_feature_id"), row.get("overlay_feature_id"),
+        _coordinate_multiset(row, "mixed_crs_union"),
+    ) for row in rrows)
+    if qgeometry != rgeometry:
+        raise ValueError(f"Union WKT coordinate mismatch: QGIS={qgeometry}, Rust={rgeometry}")
     for row in qrows + rrows:
         _finite_area(row.get("area_m2"), "mixed_crs_union")
     qarea, rarea = _finite_area(qa.get("area_m2"), "mixed_crs_union"), _finite_area(ra.get("area_m2"), "mixed_crs_union")

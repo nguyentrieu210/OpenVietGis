@@ -9,11 +9,18 @@ from compare_processing import compare
 
 def union_rows():
     return [
-        {"source_feature_id": "p1", "overlay_feature_id": None, "area_m2": 5000},
-        {"source_feature_id": "p2", "overlay_feature_id": None, "area_m2": 5000},
-        {"source_feature_id": "p3", "overlay_feature_id": None, "area_m2": 10000},
-        {"source_feature_id": "p1", "overlay_feature_id": "clip", "area_m2": 5000},
-        {"source_feature_id": "p2", "overlay_feature_id": "clip", "area_m2": 5000},
+        {"source_feature_id": "p1", "overlay_feature_id": "clip", "area_m2": 5000,
+         "wkt": "MULTIPOLYGON (((50.00000000000000711 0, 50.00000000000000711 100, 100 100, 100 0, 50.00000000000000711 0)))"},
+        {"source_feature_id": "p2", "overlay_feature_id": "clip", "area_m2": 5000,
+         "wkt": "MULTIPOLYGON (((100 0, 100 100, 150 100, 150 0, 100 0)))"},
+        {"source_feature_id": "p1", "overlay_feature_id": None, "area_m2": 5000,
+         "wkt": "MULTIPOLYGON (((0 0, 0 100, 50.00000000000000711 100, 50.00000000000000711 0, 0 0)))"},
+        {"source_feature_id": "p2", "overlay_feature_id": None, "area_m2": 5000,
+         "wkt": "MULTIPOLYGON (((200 100, 200 0, 150 0, 150 100, 200 100)))"},
+        {"source_feature_id": "p3", "overlay_feature_id": None, "area_m2": 10000,
+         "wkt": "MULTIPOLYGON (((200 0, 300 0, 300 100, 200 100, 200 0)))"},
+        {"source_feature_id": None, "overlay_feature_id": "clip", "area_m2": 1.9184653865522705e-12,
+         "wkt": "MULTIPOLYGON (((50.00000000000000711 100, 50.00000000000000711 100.00000000000001421, 150 100.00000000000001421, 150 100, 100 100, 50.00000000000000711 100)))"},
     ]
 
 
@@ -33,7 +40,7 @@ class ComparisonTest(unittest.TestCase):
                 "buffer": {"features": 1, "area_m2": 312.1445152258},
                 "clip": {"features": 2, "area_m2": 10000},
                 "dissolve_zone": {"features": 2, "areas_m2": {"A": 20000, "B": 10000}},
-                "mixed_crs_union": {"features": 5, "area_m2": 30000, "rows": union_rows()},
+                "mixed_crs_union": {"features": 6, "area_m2": 30000.000000000004, "rows": union_rows()},
                 "mixed_crs_spatial_join": {"features": 1, "rows": [
                     {"source_feature_id": "pt", "overlay_feature_id": "pt",
                      "source_code": "pt", "overlay_code": "pt"}]},
@@ -54,6 +61,12 @@ class ComparisonTest(unittest.TestCase):
         return compare(self.qgis, self.rust)
 
     def test_matching_measurements_and_lineage(self):
+        # QGIS and Rust may serialize a ring in a different start order and as
+        # Polygon versus MultiPolygon; coordinates and lineage must still match.
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["wkt"] = (
+            "POLYGON ((100 0, 50.00000000000001 0, "
+            "50.00000000000001 100, 100 100, 100 0))"
+        )
         self.assertEqual(len(self.run_compare()["checks"]), 8)
 
     def test_commit_mismatch(self):
@@ -97,6 +110,13 @@ class ComparisonTest(unittest.TestCase):
     def test_union_lineage_mismatch(self):
         self.r["actual"]["mixed_crs_union"]["rows"][0]["source_feature_id"] = "wrong"
         with self.assertRaisesRegex(ValueError, "Union lineage mismatch"):
+            self.run_compare()
+
+    def test_union_wkt_coordinate_mismatch(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["wkt"] = (
+            "POLYGON ((100 0, 50 0, 50 99.9, 100 100, 100 0))"
+        )
+        with self.assertRaisesRegex(ValueError, "Union WKT coordinate mismatch"):
             self.run_compare()
 
     def test_spatial_join_attributes_mismatch(self):

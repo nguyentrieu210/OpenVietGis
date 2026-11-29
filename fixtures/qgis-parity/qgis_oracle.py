@@ -145,20 +145,37 @@ def run(root: Path, out: Path) -> dict:
 
         mixed_actual = {}
 
-        def feature_rows(layer, joined=False):
+        def json_safe(value):
+            if value is None:
+                return None
+            if hasattr(value, "isNull") and value.isNull():
+                return None
+            if hasattr(value, "toPyObject"):
+                value = value.toPyObject()
+            elif hasattr(value, "value"):
+                value = value.value()
+            if value is None or isinstance(value, (str, int, float, bool)):
+                return value
+            return str(value)
+
+        def feature_rows(layer, joined=False, reproject=False):
             names = [field.name() for field in layer.fields()]
             rows = []
             for feature in layer.getFeatures():
                 geometry = feature.geometry()
-                attributes = {name: feature[name] for name in names}
+                attributes = {name: json_safe(feature[name]) for name in names}
                 row = {
-                    "source_feature_id": attributes.get("source_feature_id"),
+                    "source_feature_id": (
+                        attributes.get("source_feature_id")
+                        or (attributes.get("code") if reproject else None)
+                    ),
                     "overlay_feature_id": (
                         attributes.get("join_overlay_feature_id")
                         or attributes.get("join_source_feature_id")
-                        if joined else attributes.get("overlay_feature_id")
+                        if joined else (None if reproject else attributes.get("overlay_feature_id"))
                     ),
                     "geometry_type": int(geometry.type()),
+                    "wkt": geometry.asWkt(),
                     "attributes": attributes,
                 }
                 if "code" in attributes:
@@ -197,7 +214,7 @@ def run(root: Path, out: Path) -> dict:
         mixed_actual["mixed_crs_reproject"] = {
             "crs": projected.crs().authid(),
             "features": projected.featureCount(),
-            "rows": feature_rows(projected),
+            "rows": feature_rows(projected, reproject=True),
         }
 
         expected = json.loads((root / "expected.json").read_text(encoding="utf-8"))
@@ -227,6 +244,8 @@ def run(root: Path, out: Path) -> dict:
             or actual["dissolve_zone"]["areas_m2"].keys() != expected["dissolve_zone"]["areas_m2"].keys()
             or any(not close(v, expected["dissolve_zone"]["areas_m2"][k])
                    for k, v in actual["dissolve_zone"]["areas_m2"].items())
+            or actual["mixed_crs_union"]["features"] != expected["mixed_crs_union"]["features"]
+            or not close(actual["mixed_crs_union"]["area_m2"], expected["mixed_crs_union"]["area_m2"])
             or actual["buffer"]["features"] != 1
             or not close(actual["buffer"]["area_m2"], expected["buffer"]["area_m2"])
             or not actual["invalid_geometry_rejected"]

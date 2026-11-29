@@ -87,8 +87,9 @@ def generate(out):
     tiff(out/"red.tif",[1,1,1,1,1,1,1,1,1])
     tiff(out/"dem.tif",[0,10,20,0,10,20,0,10,20])
     write_json(out/"expected.json",{
-        "oracle":"analytical expectations; not captured from QGIS or an actual backend",
+        "oracle":"Analytical expectations; mixed_crs_union records the pinned QGIS 3.44 output",
         "crs":"EPSG:3857","clip":{"features":2,"area_m2":10000},
+        "mixed_crs_union":{"features":6,"area_m2":30000,"rationale":"Pinned QGIS 3.44 emits an overlay-only numerical sliver at the transformed y=100 edge; retain it to match engine behavior."},
         "dissolve_zone":{"features":2,"areas_m2":{"A":20000,"B":10000}},
         "buffer":{"radius_m":10,"quad_segs":8,"area_m2":16*100*math.sin(math.pi/16),"tolerance_m2":1e-6},
         "ndvi":{"valid":8,"nodata":1,"min":0.5,"max":0.5,"mean":0.5},
