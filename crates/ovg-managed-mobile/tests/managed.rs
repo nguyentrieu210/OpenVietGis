@@ -113,3 +113,25 @@ fn signed_read_only_refresh_preserves_cursor_floor_and_pending_intents(){
  std::fs::remove_dir_all(d).unwrap();
 }
 fn hex_digest(bytes:&[u8])->String{Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect()}
+
+#[test]
+fn editable_signed_refresh_retains_uncertain_and_conflicting_queue(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|id:&str|Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"pending"}})]};
+ db.enqueue(&c,&make("unknown")).unwrap();db.begin_send(&c,"unknown").unwrap();db.enqueue(&c,&make("queued")).unwrap();
+ drop(db);
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=15;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);
+ let bytes=serde_json::to_vec(&pages).unwrap();
+ let mut db=open(&p,&s,&bytes);
+ assert!(db.feature(&c,l,"feature1").unwrap().is_none());
+ db.install_snapshot(&c,&bytes).unwrap();
+ assert!(db.edit_allowed(&c).unwrap());
+ assert_eq!(db.cursor(&c).unwrap(),15);
+ assert_eq!(db.state(&c,"unknown").unwrap(),"unknown");
+ assert_eq!(db.state(&c,"queued").unwrap(),"conflict");
+ assert!(db.begin_send(&c,"unknown").is_err());
+ assert_eq!(db.inspect_intent(&c,"queued").unwrap()["intent"]["operations"][0]["properties"]["name"],"pending");
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}

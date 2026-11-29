@@ -147,7 +147,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     Map<String,dynamic>? properties;
     try{
       properties=await showDialog<Map<String,dynamic>>(context:context,builder:(d)=>AlertDialog(title:Text(t('Sửa thuộc tính Cloud','Edit cloud attributes')),content:SizedBox(width:420,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Text(t('Ghi trực tiếp vào máy chủ theo revision hiện tại. Không tự gửi lại khi mất kết nối.','Write to server against current revision. No automatic retry.')),
+        Text(_offlineView?t('Lưu vào Outbox mã hóa, chưa gửi máy chủ.','Stage in the encrypted outbox, not yet sent to the server.'):t('Ghi trực tiếp vào máy chủ theo revision hiện tại. Không tự gửi lại khi mất kết nối.','Write to server against current revision. No automatic retry.')),
         for(final e in editable)TextField(controller:controllers[e.key],decoration:InputDecoration(labelText:e.key)),
       ]))),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:(){
         final next=Map<String,dynamic>.of(attrs);
@@ -162,7 +162,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   }
   Future<void> _editGeometry(Map<String,dynamic> item)async{
     final layer=_featureLayer,scope=_signin.identityScope;
-    if(layer==null||scope==null||_offlineView||_working||_uncertainOperation!=null||!_signin.catalogReady||!_nativeWgs84(layer))return;
+    if(layer==null||scope==null||(_offlineView&&!_offlineEditable)||_working||_uncertainOperation!=null||!_signin.catalogReady||!_nativeWgs84(layer))return;
     final geometry=item['geometry'] as Map;
     final kind=geometry['type'];
     if(!['Point','LineString','Polygon'].contains(kind))return;
@@ -178,6 +178,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       String? error;
       result=await showDialog<Map<String,dynamic>>(context:context,builder:(d)=>StatefulBuilder(builder:(d,refresh)=>AlertDialog(title:Text(t('Chỉnh tọa độ WGS84','Edit WGS84 coordinates')),content:SizedBox(width:480,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(t('Mỗi dòng: kinh độ, vĩ độ. Giữ nguyên số vòng polygon; vòng phải khép kín. Máy chủ kiểm tra topology trước khi ghi.','One longitude, latitude pair per line. Preserve polygon rings; each ring must close. Server validates topology before commit.')),
+        if(_offlineView)Text(t('Chỉ lưu bản chỉnh trong Outbox, chưa cập nhật hình học chính thức.','Stage intent only; canonical geometry remains unchanged.')),
         for(var i=0;i<controllers.length;i++)TextField(controller:controllers[i],minLines:1,maxLines:8,decoration:InputDecoration(labelText:kind=='Polygon'?'Ring ${i+1}':kind.toString())),
         if(error!=null)Text(error!),
       ]))),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:(){

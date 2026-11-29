@@ -119,7 +119,7 @@ class GnssSerial(private val activity: Activity, private val channel: MethodChan
                 if (generation.get() != epoch || status != BluetoothGatt.GATT_SUCCESS) { fail(gatt); return }
                 try {
                     val tx = gatt.getService(uartService)?.getCharacteristic(uartTx) ?: error("uart")
-                    check(tx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+                    check((tx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0)
                     val descriptor = tx.getDescriptor(cccd) ?: error("cccd")
                     check(gatt.setCharacteristicNotification(tx, true))
                     val ok = if (Build.VERSION.SDK_INT >= 33)
