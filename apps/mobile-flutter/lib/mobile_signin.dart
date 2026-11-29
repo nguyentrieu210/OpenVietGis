@@ -1,0 +1,96 @@
+import 'dart:async';
+import 'dart:math';
+import 'package:http/http.dart' as http;
+import 'package:openvietgis_sdk/openvietgis_sdk.dart';
+import 'mobile_identity_links.dart';
+import 'mobile_credential_vault.dart';
+
+/// Candidate identity only: no managed project authorization is inferred.
+final class MobileSignIn {
+ final MobileIdentityLinks links;
+ final MobileCredentialVault vault;
+ final http.Client Function() clientFactory;
+ NativeIdentityClient? _identity;
+ MobileCredentials? _credentials;
+ String? _device;
+ Uri? _origin;
+ String? _organization,_project;
+ bool _pending=false,_busy=false;
+ int _epoch=0;
+ MobileSignIn({MobileIdentityLinks? links,MobileCredentialVault? vault,http.Client Function()? clientFactory}):
+  links=links??MobileIdentityLinks(),vault=vault??MobileCredentialVault(),clientFactory=clientFactory??http.Client.new;
+ bool get pending=>_pending;
+ bool get busy=>_busy;
+ Scope? get identityScope=>_credentials?.scope;
+ bool get signedIn=>_credentials!=null&&!_credentials!.expiring;
+ static String newDevice(){
+  final rng=Random.secure(),b=List<int>.generate(16,(_)=>rng.nextInt(256));
+  b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+  final h=b.map((x)=>x.toRadixString(16).padLeft(2,'0')).join();
+  return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20)}';
+ }
+ Future<bool> available(Uri origin)=>links.available(origin);
+ Future<void> begin(Uri origin,{required String organization,required String project})async{
+  if(_busy||_pending||_credentials!=null)throw StateError('SIGN_IN_ACTIVE');
+  if(!Scope.isUuid(organization)||!Scope.isUuid(project))throw ArgumentError('INVALID_PROJECT_SCOPE');
+  final epoch=++_epoch;_busy=true;
+  try{
+   final device=newDevice();
+   _origin=origin;_device=device;_organization=organization;_project=project;
+   await links.begin(origin:origin,device:device);
+   if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
+   _pending=true;
+  }catch(_){if(epoch==_epoch){await cancel();}rethrow;}
+  finally{if(epoch==_epoch)_busy=false;}
+ }
+ Future<bool> complete(Uri origin)async{
+  if(!_pending||_busy||_origin!=origin)return false;
+  final epoch=_epoch;_busy=true;
+  NativeIdentityClient? identity;
+  MobileCredentials? credentials;
+  final device=_device!,organization=_organization!,project=_project!;
+  try{
+   final grant=await links.take(origin);
+   if(epoch!=_epoch)return false;
+   if(grant==null)return false;
+   _pending=false;
+   if(grant.device!=device)throw StateError('DEVICE_MISMATCH');
+   identity=NativeIdentityClient(origin,clientFactory());
+   _identity=identity;
+   credentials=await identity.exchangeReviewedGrant(code:grant.code,verifier:grant.verifier,device:device,organization:organization,project:project);
+   await identity.verifySession(credentials,device:device);
+   if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
+   // Prove the device vault works without keeping a replayable refresh token
+   // on disk. Persistent restoration requires a separately qualified flow.
+   await vault.save(credentials,device);
+   final token=await vault.take(credentials.scope,device);
+   if(token!=credentials.refresh)throw StateError('VAULT_MISMATCH');
+   if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
+   _credentials=credentials;
+   return true;
+  }catch(_){
+   if(credentials!=null){
+    try{await vault.delete(credentials.scope,device);}catch(_){}
+    try{await identity?.revoke(credentials);}catch(_){}
+   }
+   identity?.close();
+   if(epoch==_epoch){_identity=null;_credentials=null;_pending=false;}
+   rethrow;
+  }finally{if(epoch==_epoch)_busy=false;}
+ }
+ /// Close local state first. Revocation is best effort and never retried
+ /// with an uncertain token; return false if server revocation is unknown.
+ Future<bool> cancel()async{
+  ++_epoch;_pending=false;_busy=false;
+  final identity=_identity,credentials=_credentials,device=_device;
+  _identity=null;_credentials=null;_device=null;_origin=null;_organization=null;_project=null;
+  await links.cancel();
+  var confirmed=true;
+  if(credentials!=null&&device!=null){
+   try{await vault.delete(credentials.scope,device);}catch(_){confirmed=false;}
+   try{if(identity==null){confirmed=false;}else{await identity.revoke(credentials);}}catch(_){confirmed=false;}
+  }
+  identity?.close();
+  return confirmed;
+ }
+}
