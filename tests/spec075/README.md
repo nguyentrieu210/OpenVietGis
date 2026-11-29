@@ -1,5 +1,5 @@
 # SPEC 075 focused fixtures
-- `python3 tests/spec075/generate_signed_fixture.py --check` regenerates signatures via the Python SDK and checks exact golden fixture. The deterministic test keys are never production trust roots.
+- `cargo run --locked -p plugin-key-rotation --example spec075_signed_fixture -- --check` regenerates the v1 and v2 signatures in Rust and checks them against the original Python-generated golden fixture. The deterministic test keys are never production trust roots.
 - `cargo test --locked -p ovg-module-sdk --lib` exercises SDK, dependency resolution, sandbox ledger.
 - `cargo test --locked -p openvietgis-api-rust --no-default-features --lib` requires an unprivileged Linux runtime for the existing offline format worker.
 - `cargo test --locked -p openvietgis-api-rust --no-default-features --test spec075_runtime_gate` exercises disabled runtime routes.

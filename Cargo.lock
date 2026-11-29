@@ -1229,6 +1229,7 @@ dependencies = [
  "pkcs8",
  "rand_core",
  "serde_json",
+ "sha2",
  "uuid",
 ]
 
