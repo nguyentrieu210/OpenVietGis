@@ -52,17 +52,34 @@ class ComparisonTest(unittest.TestCase):
                      "source_code": "pt", "x": 50.0, "y": 50.0}]},
             },
         }
+        source_values = {
+            "p1": ["p1", "p1", "A", 2, True, "Ô thử A"],
+            "p2": ["p2", "p2", "A", 10, False, None],
+            "p3": ["p3", "p3", "B", None, True, "Ô thử B"],
+        }
         for row in self.q["actual"]["mixed_crs_union"]["rows"]:
+            source = source_values.get(row["source_feature_id"])
+            overlay_id = row["overlay_feature_id"]
+            overlay = [overlay_id, overlay_id, "Clip"] if overlay_id is not None else [None, None, None]
+            values = (source or [None] * 6) + overlay
             row["attributes"] = {
-                "code": row["source_feature_id"],
-                "code_2": row["overlay_feature_id"],
+                "code": values[0], "source_feature_id": values[1], "zone": values[2],
+                "height": values[3], "active": values[4], "note": values[5],
+                "code_2": values[6], "overlay_feature_id": values[7], "name": values[8],
             }
         self.r = json.loads(json.dumps(self.q))
         del self.r["qgis_version"]
         for row in self.r["actual"]["mixed_crs_union"]["rows"]:
+            qgis_attrs = row["attributes"]
             row["attributes"] = {
-                "input_0": row["attributes"]["code"],
-                "overlay_0": row["attributes"]["code_2"],
+                "source_feature_id": row["source_feature_id"],
+                "overlay_feature_id": row["overlay_feature_id"],
+                **{f"input_{i}": qgis_attrs[field] for i, field in enumerate(
+                    ("code", "source_feature_id", "zone", "height", "active", "note")
+                )},
+                **{f"overlay_{i}": qgis_attrs[field] for i, field in enumerate(
+                    ("code_2", "overlay_feature_id", "name")
+                )},
             }
         reproject = self.r["actual"]["mixed_crs_reproject"]["rows"][0]
         reproject["code"] = reproject.pop("source_code")
@@ -124,13 +141,13 @@ class ComparisonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Union lineage mismatch"):
             self.run_compare()
 
-    def test_union_source_attribute_mismatch(self):
-        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_0"] = "wrong"
+    def test_union_source_schema_attribute_mismatch(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_2"] = "wrong-zone"
         with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
             self.run_compare()
 
-    def test_union_overlay_attribute_mismatch(self):
-        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["overlay_0"] = "wrong"
+    def test_union_overlay_schema_attribute_mismatch(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["overlay_2"] = "wrong-name"
         with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
             self.run_compare()
 
@@ -142,6 +159,16 @@ class ComparisonTest(unittest.TestCase):
     def test_union_missing_rust_attribute(self):
         del self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_0"]
         with self.assertRaisesRegex(ValueError, "Missing Union attribute evidence: Rust/input_0"):
+            self.run_compare()
+
+    def test_union_source_code_must_match_lineage(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_0"] = None
+        with self.assertRaisesRegex(ValueError, "Union source code/lineage mismatch"):
+            self.run_compare()
+
+    def test_union_overlay_code_must_match_lineage(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["overlay_0"] = None
+        with self.assertRaisesRegex(ValueError, "Union overlay code/lineage mismatch"):
             self.run_compare()
 
     def test_union_attributes_remain_bound_to_lineage(self):

@@ -38,27 +38,52 @@ def _lineage_counts(rows: list[dict]) -> Counter:
 
 
 def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
-    """Normalize QGIS field names and Rust output-field IDs to source/overlay codes."""
-    source_field, overlay_field = (
-        ("code", "code_2") if engine == "QGIS" else ("input_0", "overlay_0")
+    """Normalize all fixture source/overlay fields by lineage across engine schemas."""
+    source_qgis = ("code", "source_feature_id", "zone", "height", "active", "note")
+    overlay_qgis = ("code_2", "overlay_feature_id", "name")
+    source_rust = tuple(f"input_{i}" for i in range(len(source_qgis)))
+    overlay_rust = tuple(f"overlay_{i}" for i in range(len(overlay_qgis)))
+    source_fields, overlay_fields = (
+        (source_qgis, overlay_qgis) if engine == "QGIS" else (source_rust, overlay_rust)
     )
     values = Counter()
     for row in rows:
         attrs = row.get("attributes")
         if not isinstance(attrs, dict):
             raise ValueError(f"Missing Union attribute evidence: {engine}/attributes")
-        if source_field not in attrs or overlay_field not in attrs:
-            missing = source_field if source_field not in attrs else overlay_field
-            raise ValueError(f"Missing Union attribute evidence: {engine}/{missing}")
-        source_code, overlay_code = attrs[source_field], attrs[overlay_field]
-        if source_code is not None and not isinstance(source_code, str):
-            raise ValueError(f"Invalid Union source attribute evidence: {engine}/{source_field}")
-        if overlay_code is not None and not isinstance(overlay_code, str):
-            raise ValueError(f"Invalid Union overlay attribute evidence: {engine}/{overlay_field}")
-        values[(
-            row.get("source_feature_id"), row.get("overlay_feature_id"),
-            source_code, overlay_code,
-        )] += 1
+        for field in source_fields + overlay_fields:
+            if field not in attrs:
+                raise ValueError(f"Missing Union attribute evidence: {engine}/{field}")
+        source_values = tuple(attrs[field] for field in source_fields)
+        overlay_values = tuple(attrs[field] for field in overlay_fields)
+        source_id, overlay_id = row.get("source_feature_id"), row.get("overlay_feature_id")
+        source_code, source_attribute_id = source_values[:2]
+        overlay_code, overlay_attribute_id = overlay_values[:2]
+        if source_id is None:
+            if any(value is not None for value in source_values):
+                raise ValueError(f"Unexpected Union source attributes without lineage: {engine}")
+            normalized_source = None
+        else:
+            if source_code != source_id or source_attribute_id != source_id:
+                raise ValueError(f"Union source code/lineage mismatch: {engine}")
+            normalized_source = source_values
+        if overlay_id is None:
+            if any(value is not None for value in overlay_values):
+                raise ValueError(f"Unexpected Union overlay attributes without lineage: {engine}")
+            normalized_overlay = None
+        else:
+            if overlay_code != overlay_id or overlay_attribute_id != overlay_id:
+                raise ValueError(f"Union overlay code/lineage mismatch: {engine}")
+            normalized_overlay = overlay_values
+        try:
+            key = (
+                source_id, overlay_id,
+                json.dumps(normalized_source, ensure_ascii=False, allow_nan=False),
+                json.dumps(normalized_overlay, ensure_ascii=False, allow_nan=False),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid Union attribute evidence: {engine}") from exc
+        values[key] += 1
     return values
 
 
