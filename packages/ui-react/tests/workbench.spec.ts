@@ -87,3 +87,21 @@ test('hide and reveal a tool group without disposing map or tool content',async(
  await expect(page.getByTestId('layers-panel')).toBeVisible();
  await expect(map).toHaveAttribute('data-mount',mount!);
 });
+
+test('switch workspace without page navigation and preserve each scoped layout',async({page})=>{
+ await page.goto('/?workbench');await expect(page.getByTestId('map-panel')).toBeVisible();
+ await page.evaluate(()=>{(window as any).__workspaceNavigationSentinel='retained'});
+ await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
+ await expect(page.getByTestId('attributes-panel')).toBeVisible();
+ await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),layoutKey({account:'a',project:'p1',workspace:'gis'}))).toBe(true);
+ await page.getByRole('button',{name:'Switch workspace'}).click();await expect(page.getByTestId('map-panel')).toBeVisible();await expect(page.getByTestId('attributes-panel')).toHaveCount(0);
+ await page.getByRole('button',{name:'Switch workspace'}).click();await expect(page.getByTestId('attributes-panel')).toBeVisible();expect(await page.evaluate(()=>(window as any).__workspaceNavigationSentinel)).toBe('retained');
+});
+test('revoking a hidden plugin group resumes layout persistence',async({page})=>{
+ await page.goto('/?workbench');await expect(page.getByTestId('map-panel')).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click();
+ await page.getByRole('button',{name:'Hide group',exact:true}).click();await expect(page.getByRole('button',{name:'Show all groups'})).toBeVisible();
+ await page.getByRole('button',{name:'Toggle plugin'}).click();await expect(page.getByRole('button',{name:'Show all groups'})).toHaveCount(0);
+ await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
+ await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),layoutKey({account:'a',project:'p1',workspace:'gis'}))).toBe(true);
+});
