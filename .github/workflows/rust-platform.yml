@@ -53,6 +53,16 @@ env:
   RUSTFLAGS: "-C debuginfo=0"
 
 jobs:
+  processing-preflight:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comparator regression before provisioning engines
+        run: python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
   check-and-test:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Format, Clippy, Tests & Architecture Isolation
@@ -123,6 +133,7 @@ jobs:
         run: cargo test --locked -p openvietgis-api-rust --no-default-features
 
   postgis-parity:
+    needs: processing-preflight
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: PostGIS Parity (FastAPI oracle vs Rust)
     runs-on: ubuntu-24.04
@@ -430,6 +441,7 @@ jobs:
           if-no-files-found: warn
 
   qgis-reference:
+    needs: processing-preflight
     # Independent engine reference; not an interactive Desktop acceptance.
     if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
     runs-on: ubuntu-24.04

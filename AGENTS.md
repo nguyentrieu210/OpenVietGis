@@ -8,3 +8,5 @@ Read CLAUDE.md, the Constitution, active SPEC/plan/tasks, contracts and acceptan
 - Use build and dependency caches; reuse checksum-verified same-SHA artifacts within a run. Retry failed jobs only when the exact source SHA has not changed. Source changes require fresh relevant evidence; no old green checks as release proof.
 - Release images are built once per role by release-images.yml and identified by immutable digests. VPS1 is deploy-only: no compiling or rebuilding images. Reuse verified release receipts, preserve rollback, require independent acceptance and security review.
 - No automatic merge/deploy of an unqualified candidate, no weakening tenant isolation, CRS, data integrity, CAD/GIS parity, security or release gates.
+
+- CI repair: run the smallest real regression first (including serialization/CLI output); comparator-only changes use the lightweight parity job. Web focused checks include unit and E17 contract tests, and Rust focused checks include reverse workspace dependencies. The full measured comparison remains mandatory; no reuse of prior-SHA qualification.
