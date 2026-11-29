@@ -87,7 +87,7 @@ fn desktop_capabilities(window:WebviewWindow)->Reply<Capabilities>{
 #[tauri::command]
 fn desktop_connected_status(window:WebviewWindow)->Reply<Value>{
  trusted(&window)?;
- Ok(serde_json::json!({"managed":false,"cloud":false,"reason":"SHARED_IDENTITY_LEASE_STORE_NOT_QUALIFIED","standalone_fallback":false,"plugin_catalog":"built-in-only"}))
+ Ok(serde_json::json!({"managed":false,"cloud":false,"reason":"NATIVE_HUMAN_AUTH_AND_SECURE_HOST_NOT_QUALIFIED","standalone_fallback":false,"plugin_catalog":"built-in-only","managed_candidate":{"isolated_sqlcipher":true,"pkce_candidate":true,"sync_coordinator":true,"network_transport":false,"os_keystore":false,"identity_routes":false,"real_two_client":false}}))
 }
 #[tauri::command]
 async fn desktop_plugin_manifest(window:WebviewWindow,u:State<'_,unified::Unified>,handle:Uuid)->Reply<Value>{

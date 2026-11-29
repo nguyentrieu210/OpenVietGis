@@ -1,0 +1,377 @@
+//! Independent managed-host candidate. No executable, IPC, network adapter or
+//! production trust roots yet. Only trusted native host code may construct it.
+pub mod auth;
+use ovg_managed_mobile::{
+    lease::{Clock, Lease},
+    store::Store,
+    sync::{Commit, Delta, Feature, Receipt},
+    Error as StoreError, Scope,
+};
+use serde_json::Value;
+use std::path::Path;
+use url::Url;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+const LIMIT: usize = 16 * 1024 * 1024;
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Locked,
+    Offline,
+    Conflict,
+    Unknown,
+    Reset,
+    More,
+    Storage,
+}
+impl From<StoreError> for Error {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::Locked | StoreError::Scope => Self::Locked,
+            StoreError::Reset => Self::Reset,
+            StoreError::Conflict => Self::Conflict,
+            StoreError::Unknown => Self::Unknown,
+            StoreError::Invalid | StoreError::Limit => Self::Invalid,
+            _ => Self::Storage,
+        }
+    }
+}
+type R<T> = Result<T, Error>;
+pub enum Route {
+    Session,
+    Delta(i64),
+    Receipt(String),
+    Commit,
+}
+fn valid_operation(s: &str) -> bool {
+    !s.is_empty()
+        && !matches!(s, "." | "..")
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+        && !s.starts_with("field-sync-")
+}
+impl Route {
+    pub fn url(&self, scope: &Scope) -> R<Url> {
+        scope.validate()?;
+        let mut u = Url::parse(&scope.origin).map_err(|_| Error::Invalid)?;
+        {
+            let mut p = u.path_segments_mut().map_err(|_| Error::Invalid)?;
+            p.clear().extend([
+                "api",
+                "v1",
+                "organizations",
+                &scope.organization.to_string(),
+                "projects",
+                &scope.project.to_string(),
+                "integration-hub",
+                "managed",
+            ]);
+            match self {
+                Self::Session => {
+                    p.extend(["sessions", &scope.session.to_string()]);
+                }
+                Self::Delta(c) => {
+                    if *c < 0 {
+                        return Err(Error::Invalid);
+                    }
+                    p.push("delta");
+                }
+                Self::Receipt(id) => {
+                    if !valid_operation(id) {
+                        return Err(Error::Invalid);
+                    }
+                    p.extend(["commits", id]);
+                }
+                Self::Commit => {
+                    p.push("commits");
+                }
+            }
+        }
+        if let Self::Delta(c) = self {
+            u.query_pairs_mut()
+                .append_pair("session_id", &scope.session.to_string())
+                .append_pair("cursor", &c.to_string())
+                .append_pair("limit", "200");
+        }
+        Ok(u)
+    }
+    pub fn method(&self) -> &'static str {
+        if matches!(self, Self::Commit) {
+            "POST"
+        } else {
+            "GET"
+        }
+    }
+}
+pub struct Response {
+    pub status: u16,
+    pub final_url: Url,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+/// Contract: HTTPS, no redirects, no credential exposure, 30s absolute deadline,
+/// bounded streamed response before allocation, no retries. Host provides only
+/// dedicated human credentials with current scope, never cookies/service tokens.
+/// Not a public renderer interface. No production implementation in this crate.
+pub trait HumanTransport {
+    fn scope(&self) -> &Scope;
+    fn request(&mut self, route: &Route, body: Option<&[u8]>) -> R<Response>;
+    fn close(&mut self);
+}
+/// Clock comes from the trusted native host, never from renderer IPC.
+pub trait HostClock {
+    fn now(&self) -> R<Clock>;
+}
+pub struct Coordinator<T: HumanTransport, C: HostClock> {
+    store: Store,
+    transport: T,
+    clock: C,
+    scope: Scope,
+    epoch: i64,
+    locked: bool,
+}
+impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
+    pub fn open(
+        path: &Path,
+        key: Zeroizing<[u8; 32]>,
+        lease: Lease,
+        transport: T,
+        clock: C,
+        scope: Scope,
+    ) -> R<Self> {
+        scope.validate()?;
+        let epoch = lease.claims().permission_epoch;
+        if epoch < 1 || transport.scope() != &scope || lease.claims().scope != scope {
+            return Err(Error::Locked);
+        }
+        let c = clock.now()?;
+        let store = Store::open(path, key, scope.clone(), lease, &c)?;
+        Ok(Self {
+            store,
+            transport,
+            clock,
+            scope,
+            epoch,
+            locked: false,
+        })
+    }
+    pub fn install_signed_snapshot(&mut self, bytes: &[u8]) -> R<()> {
+        let c = self.checked_clock()?;
+        let r = self.store.install_snapshot(&c, bytes);
+        self.store_result(r)
+    }
+    fn store_result<V>(&mut self, r: Result<V, StoreError>) -> R<V> {
+        match r {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                let e: Error = e.into();
+                if matches!(e, Error::Locked | Error::Reset) {
+                    self.lock()
+                }
+                Err(e)
+            }
+        }
+    }
+    pub fn operation_state(&mut self, id: &str) -> R<String> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.state(&c, id);
+        self.store_result(r)
+    }
+    pub fn lock(&mut self) {
+        if self.locked {
+            return;
+        }
+        self.locked = true;
+        self.store.revoke();
+        self.transport.close();
+    }
+    fn checked_clock(&mut self) -> R<Clock> {
+        if self.locked || self.transport.scope() != &self.scope {
+            self.lock();
+            return Err(Error::Locked);
+        }
+        match self.clock.now() {
+            Ok(c) => Ok(c),
+            Err(_) => {
+                self.lock();
+                Err(Error::Locked)
+            }
+        }
+    }
+    fn request(&mut self, route: Route, body: Option<&[u8]>) -> R<Response> {
+        self.checked_clock()?;
+        if body.is_some_and(|b| b.len() > LIMIT) {
+            return Err(Error::Invalid);
+        }
+        let expected = route.url(&self.scope)?;
+        let r = match self.transport.request(&route, body) {
+            Ok(r) => r,
+            Err(Error::Locked | Error::Reset) => {
+                self.lock();
+                return Err(Error::Locked);
+            }
+            Err(e) => return Err(e),
+        };
+        self.checked_clock()?;
+        if r.final_url != expected || matches!(r.status, 300..=399 | 401 | 403 | 410) {
+            self.lock();
+            return Err(Error::Locked);
+        }
+        if r.bytes.len() > LIMIT {
+            return Err(Error::Invalid);
+        }
+        if (200..300).contains(&r.status)
+            && r.content_type.split(';').next().map(str::trim) != Some("application/json")
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(r)
+    }
+    fn preflight(&mut self, edit: bool, delete: bool) -> R<()> {
+        let r = self.request(Route::Session, None)?;
+        if r.status != 200 {
+            if r.status == 404 {
+                self.lock();
+                return Err(Error::Locked);
+            }
+            return Err(Error::Offline);
+        }
+        let v: Value = serde_json::from_slice(&r.bytes).map_err(|_| Error::Invalid)?;
+        let id = |k: &str, x: Uuid| v[k].as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(x);
+        if !id("id", self.scope.session)
+            || !id("organization_id", self.scope.organization)
+            || !id("project_id", self.scope.project)
+            || !id("actor_id", self.scope.subject)
+            || v["actor_type"] != "human"
+            || v["mode"] != "managed"
+            || v["state"] != "active"
+            || v["revoked_at"] != Value::Null
+            || v["permission_epoch"].as_i64() != Some(self.epoch)
+            || v["capabilities"]["can_read"] != true
+            || edit && v["capabilities"]["can_edit"] != true
+            || delete && v["capabilities"]["can_delete"] != true
+        {
+            self.lock();
+            return Err(Error::Locked);
+        }
+        Ok(())
+    }
+    pub fn pull(&mut self) -> R<bool> {
+        let c = self.checked_clock()?;
+        let r = self.store.cursor(&c);
+        let start = self.store_result(r)?;
+        self.preflight(false, false)?;
+        let r = self.request(Route::Delta(start), None)?;
+        if r.status != 200 {
+            return Err(Error::Offline);
+        }
+        let d: Delta = serde_json::from_slice(&r.bytes).map_err(|_| Error::Invalid)?;
+        if d.reset_required || d.permission_epoch != self.epoch {
+            self.lock();
+            return Err(Error::Reset);
+        }
+        let c = self.checked_clock()?;
+        if let Err(e) = self.store.apply_delta(&c, start, &r.bytes) {
+            let e: Error = e.into();
+            if matches!(e, Error::Reset | Error::Locked) {
+                self.lock()
+            }
+            return Err(e);
+        }
+        Ok(d.has_more)
+    }
+    pub fn feature(&mut self, layer: Uuid, id: &str) -> R<Option<Feature>> {
+        let c = self.checked_clock()?;
+        let r = self.store.feature(&c, layer, id);
+        self.store_result(r)
+    }
+    pub fn enqueue(&mut self, commit: &Commit) -> R<()> {
+        // Deletes remain disabled in this first profile, including offline queueing.
+        if commit.allow_deletes || commit.operations.iter().any(|v| v["op_type"] == "delete") {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.enqueue(&c, commit);
+        self.store_result(r)
+    }
+    pub fn send(&mut self, id: &str) -> R<()> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        if self.operation_state(id)? != "queued" {
+            return Err(Error::Unknown);
+        }
+        // Recheck current server rights + pull current epoch before any new upload.
+        self.preflight(true, false)?;
+        if self.pull()? {
+            return Err(Error::More);
+        }
+        if self.operation_state(id)? != "queued" {
+            return Err(Error::Conflict);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.begin_send(&c, id);
+        let body = self.store_result(r)?;
+        let r = self.request(Route::Commit, Some(&body));
+        let c = match self.checked_clock() {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        match r {
+            Ok(r) if r.status == 201 || r.status == 200 => {
+                let receipt = serde_json::from_slice::<Receipt>(&r.bytes);
+                match receipt {
+                    Ok(receipt) if receipt.operation_id == id => {
+                        if self.store.receipt(&c, &receipt).is_ok() {
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                }
+                self.store.unknown(&c, id)?;
+                Err(Error::Unknown)
+            }
+            Ok(r) if r.status == 409 || r.status == 422 => {
+                self.store.conflict(&c, id)?;
+                Err(Error::Conflict)
+            }
+            _ => {
+                self.store.unknown(&c, id)?;
+                Err(Error::Unknown)
+            }
+        }
+    }
+    pub fn recover(&mut self, id: &str) -> R<()> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let state = self.operation_state(id)?;
+        if state != "unknown" && state != "acknowledged" {
+            return Err(Error::Conflict);
+        }
+        if self.pull()? {
+            return Err(Error::More);
+        }
+        let r = self.request(Route::Receipt(id.into()), None)?;
+        // A missing or ambiguous receipt is NOT permission to resend.
+        if r.status != 200 {
+            return Err(Error::Unknown);
+        }
+        let receipt: Receipt = serde_json::from_slice(&r.bytes).map_err(|_| Error::Unknown)?;
+        if receipt.operation_id != id {
+            return Err(Error::Unknown);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.receipt(&c, &receipt);
+        self.store_result(r)
+    }
+}
+impl<T: HumanTransport, C: HostClock> Drop for Coordinator<T, C> {
+    fn drop(&mut self) {
+        self.lock()
+    }
+}

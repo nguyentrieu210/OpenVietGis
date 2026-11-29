@@ -1,0 +1,23 @@
+[package]
+name = "ovg-desktop-managed-host"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85.1"
+publish = false
+license = "AGPL-3.0-or-later"
+
+# Independent SQLCipher linkage domain; never add to Tauri's bundled SQLite graph.
+[workspace]
+
+[dependencies]
+ovg-managed-mobile = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "9559b4c46c339fb7b6675107986d3728cc320231" }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "=2.5.4"
+zeroize = "=1.8.1"
+
+[dev-dependencies]
+ed25519-dalek = "=2.1.1"
+tempfile = "3"

@@ -1,12 +1,13 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench from "./UnifiedWorkbench";
-import {desktop,type Capabilities,type Project,type Opened} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened} from "./transport";
 import "./desktop.css";
 
 export default function DesktopEntry(){
   const [unifiedMode,setUnifiedMode]=useState(false);
   const [caps,setCaps]=useState<Capabilities>();
+  const [connection,setConnection]=useState<ConnectedStatus>();
   const [projects,setProjects]=useState<Project[]>([]);
   const [opened,setOpened]=useState<Opened>();
   const [busy,setBusy]=useState(false);
@@ -38,7 +39,7 @@ export default function DesktopEntry(){
   },[refresh,open]);
   useEffect(()=>{
     mounted.current=true;
-    void execute(async()=>{const c=await desktop.capabilities();if(c.protocol_version!==1||!c.standalone)throw new Error("INCOMPATIBLE_HOST");setCaps(c);await refresh()});
+    void execute(async()=>{const c=await desktop.capabilities();if(c.protocol_version!==1||!c.standalone)throw new Error("INCOMPATIBLE_HOST");setCaps(c);await refresh();setConnection(await localPlugins.status())});
     let unlisten:(()=>void)|undefined;let disposed=false;
     void desktop.menu(id=>{if(id==="new")void execute(create);if(id==="close-workspace")void execute(close)})
       .then(fn=>{if(disposed)fn();else unlisten=fn}).catch(e=>setMessage(String(e)));
@@ -82,6 +83,10 @@ export default function DesktopEntry(){
         <button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Thử chuyển CRS 4326 → 3857</button>
         <button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>
         {result&&<output>{result}</output>}</>}
+      <details><summary>Connected / Hybrid · Wave 4</summary>
+        <p>{connection?.cloud&&connection.managed?"Đã bật kết nối":"Chưa cho phép đăng nhập native hoặc đồng bộ dữ liệu được bảo vệ."}</p>
+        {connection?.managed_candidate&&<><p>Adapter SQLCipher, PKCE và điều phối đồng bộ đã có mã nguồn riêng.</p><p>Còn thiếu transport xác thực, kho khóa OS, API cấp phiên và nghiệm thu hai thiết bị.</p></>}
+        <p>Không tự chuyển dữ liệu được bảo vệ sang kho standalone. Không yêu cầu token hoặc mật khẩu tại đây.</p></details>
       </aside>
       <main>{unifiedMode?<UnifiedWorkbench/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle}/>:<p>Chọn hoặc tạo dự án để mở bản đồ cục bộ.</p>}</main>
     </div>
