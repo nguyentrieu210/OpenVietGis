@@ -8,6 +8,7 @@ import 'native_map.dart';
 import 'offline_raster_page.dart';
 import 'export_cache.dart';
 import 'survey_page.dart';
+import 'vn2000_page.dart';
 import 'attribute_page.dart';
 import 'processing_page.dart';
 import 'search_page.dart';
@@ -38,6 +39,7 @@ final router=GoRouter(routes:[
   GoRoute(path:'/offline-raster',builder:(context,state)=>const OfflineRasterPage()),
   GoRoute(path:'/unified',builder:(context,state)=>const UnifiedPage()),
   GoRoute(path:'/workspaces',builder:(context,state)=>const WorkspacePage()),
+  GoRoute(path:'/vn2000',builder:(context,state)=>const Vn2000Page()),
   GoRoute(path:'/survey',builder:(context,state)=>const SurveyRoute()),
   GoRoute(path:'/attributes',builder:(context,state)=>const AttributesRoute()),
   GoRoute(path:'/processing',builder:(context,state)=>const ProcessingRoute()),
@@ -102,6 +104,7 @@ class _MapPageState extends ConsumerState<MapPage> {
           entry(Icons.share,tr(vi,'Xuất GeoJSON','Export GeoJSON'),ready?()=>unawaited(exportFile(context,c)):null),
           entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
           entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
+          entry(Icons.public,tr(vi,'VN-2000 / chuyển múi chiếu','VN-2000 projection'),ready?()=>context.push('/vn2000'):null),
           entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
           entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
           entry(Icons.extension,tr(vi,'Plugin','Plugins'),null,subtitle:tr(vi,'Runtime chưa sẵn sàng','Runtime not qualified')),
