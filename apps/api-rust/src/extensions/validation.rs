@@ -272,7 +272,10 @@ mod tests {
         let signature = "UHI02kNJlIHgIL/EnbUTKpbzZG+xOB8eQqf6Y3tYOzXrVtrQ9lhkwHggr5oRq1kfH42pOpNa5jVPk+NhjsWyCw==";
         let canonical = r#"{"manifest":{"api_compatibility":"1.x","capabilities":[],"commands":[],"description":"","display_name":"Số nhà Việt Nam","entity_schemas":{},"extension_key":"partner_demo_tool","permissions":[],"ui_contributions":[],"version":"1.0.0"},"publisher_id":"demo"}"#;
         let mut payload: Value = serde_json::from_str(canonical).unwrap();
-        assert_eq!(marketplace_canonical(&payload).unwrap(), canonical.as_bytes());
+        assert_eq!(
+            marketplace_canonical(&payload).unwrap(),
+            canonical.as_bytes()
+        );
         assert!(verify_ed25519(public, &payload, signature).is_ok());
         payload["manifest"]["display_name"] = json!("Changed");
         assert!(verify_ed25519(public, &payload, signature).is_err());

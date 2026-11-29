@@ -584,7 +584,11 @@ struct WkbReader<'a> {
 
 impl<'a> WkbReader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0, strict_xy: false }
+        Self {
+            bytes,
+            offset: 0,
+            strict_xy: false,
+        }
     }
 
     fn read_u8(&mut self) -> Result<u8, SpatialError> {
@@ -680,7 +684,9 @@ impl<'a> WkbReader<'a> {
         };
         let raw_type = self.read_u32(le)?;
         if self.strict_xy && !(1..=7).contains(&raw_type) {
-            return Err(SpatialError::InvalidWkb("strict XY WKB requires plain 2D types and external CRS".into()));
+            return Err(SpatialError::InvalidWkb(
+                "strict XY WKB requires plain 2D types and external CRS".into(),
+            ));
         }
         let has_srid = (raw_type & WKB_SRID_FLAG) != 0;
         let has_z = (raw_type & WKB_Z_FLAG) != 0
@@ -845,13 +851,18 @@ pub fn parse_wkb(bytes: &[u8], limits: &ValidationLimits) -> Result<SpatialGeome
 
 /// Parse plain ISO XY WKB without silently discarding Z/M or nested SRIDs.
 /// CRS is supplied independently by the caller. Existing server WKB behavior is unchanged.
-pub fn parse_xy_wkb(bytes: &[u8], limits: &ValidationLimits) -> Result<SpatialGeometry, SpatialError> {
+pub fn parse_xy_wkb(
+    bytes: &[u8],
+    limits: &ValidationLimits,
+) -> Result<SpatialGeometry, SpatialError> {
     let mut reader = WkbReader::new(bytes);
     reader.strict_xy = true;
     let mut vertex_count = 0usize;
     let parsed = reader.read_geometry(limits, 0, &mut vertex_count)?;
     if reader.offset != bytes.len() {
-        return Err(SpatialError::InvalidWkb("trailing bytes after WKB geometry".into()));
+        return Err(SpatialError::InvalidWkb(
+            "trailing bytes after WKB geometry".into(),
+        ));
     }
     Ok(parsed)
 }

@@ -7,13 +7,15 @@ pub fn unpack_zip(input:&Path,destination:&Path,cancel:&AtomicBool,max_bytes:u64
     if f.metadata().map_err(|_|Error::InvalidBatch)?.len()>max_bytes{return Err(Error::Limit);}
     let mut zip=zip::ZipArchive::new(f).map_err(|_|Error::InvalidBatch)?;
     if zip.len()>512{return Err(Error::Limit);}
+    zip.validate_header_consistency().map_err(|_|Error::InvalidBatch)?;
     fs::create_dir(destination).map_err(|_|Error::InvalidBatch)?;
     let result=(||{
         let mut total=0u64;let mut seen=HashSet::new();
         for i in 0..zip.len(){
             if cancel.load(Ordering::Acquire){return Err(Error::Cancelled);}
             let mut entry=zip.by_index(i).map_err(|_|Error::InvalidBatch)?;
-            if entry.name().contains('\\')||entry.name().contains(':')||entry.name().contains('\0'){return Err(Error::InvalidBatch);}
+            let entry_name=entry.name().map_err(|_|Error::InvalidBatch)?;
+            if entry_name.contains('\\')||entry_name.contains(':')||entry_name.contains('\0'){return Err(Error::InvalidBatch);}
             let path=entry.enclosed_name().ok_or(Error::InvalidBatch)?;
             if path.components().count()>12||path.as_os_str().len()>240||path.components().any(|c|!matches!(c,Component::Normal(_))){return Err(Error::InvalidBatch);}
             if !seen.insert(path.to_string_lossy().to_lowercase()){return Err(Error::InvalidBatch);}
