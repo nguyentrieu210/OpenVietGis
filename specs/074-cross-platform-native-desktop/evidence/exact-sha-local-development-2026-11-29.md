@@ -24,3 +24,10 @@
 - The Windows project-store test previously failed at the pinned SPEC 073 shared crate's directory `sync_all()` with `PermissionDenied`; see [local development checks](local-development-check-2026-11-29.md). Shared storage code was left unchanged.
 - The ignored CAD/GPU tests, real isolated PostGIS, CAD sidecar packaging handshake, Linux/macOS builds, signed installers, security/fuzz, performance and full integrated acceptance remain outstanding.
 - SPEC 074 task checkboxes and A1–A8 acceptance remain open. This evidence does not close those gates.
+
+## Follow-up on exact SHA `314eba1d7b4db8a74019b8dad55424d4100b9f43`
+
+- `corepack pnpm@12.21.0 --filter @openvietgis/web-next exec vitest run src/desktop/transport.test.ts` — exit 0, 1 file and 6 tests passed. Added coverage for rejecting invalid/oversized resource IDs before IPC, response byte limits, and cancellation of an in-flight read.
+- `corepack pnpm@12.21.0 --filter @openvietgis/web-next exec tsc --noEmit` — exit 0.
+- Both commands ran on Windows x64 with Node `24.20.0` and emitted the repository engine warning (`>=26 <27`). These focused checks do not qualify the Node 26 CI gate or close SPEC 074 acceptance.
+- `git diff 1f5ea0c0dfe0130459227ecc344cc9b273fd17b8 HEAD --check` — exit 0; the code change is limited to the two new transport tests.
