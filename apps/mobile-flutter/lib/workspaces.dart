@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'src/rust/api/simple.dart';
 import 'src/rust/frb_generated.dart';
 
-/// Only workspace selection and language are UI preferences. Features are Rust-owned.
+/// Local workspace UI preferences are separate from Rust-owned spatial features.
 class WorkspaceController extends ChangeNotifier{
   bool busy=true,ready=false,vi=true;
   String? selected,error;
@@ -97,6 +97,25 @@ class WorkspaceController extends ChangeNotifier{
   Future<void> publishResult(String result)async{
     if(busy||!ready)throw StateError('WORKSPACE_UNAVAILABLE');busy=true;_notify();
     try{final id=await publishProcessingResult(rootPath:_root!,resultJson:result);ids=await listLocalWorkspaces(rootPath:_root!);await _open(id);}
+    finally{busy=false;_notify();}
+  }
+  Map<String,dynamic> mapPreferences(String? scope){
+    if(scope==null||!ids.contains(scope))return {};
+    try{
+      final raw=_prefs?.getString('survey-map-v1:$scope');
+      if(raw==null)return {};
+      return Map<String,dynamic>.from(jsonDecode(raw) as Map);
+    }catch(_){return {};}
+  }
+  Future<void> saveMapPreferences(String? scope,Map<String,dynamic> values)async{
+    if(scope==null||!ids.contains(scope)||_disposed)return;
+    // Store only local viewport and presentation settings, never GPS fixes, credentials or URLs.
+    try{await _prefs?.setString('survey-map-v1:$scope',jsonEncode(values));}catch(_){}
+  }
+  Future<int> importCsv(Uint8List bytes,{required String x,required String y,required int epsg,required int delimiter})async{
+    final w=_workspace;if(w==null||busy||!ready)throw StateError('WORKSPACE_UNAVAILABLE');
+    busy=true;error=null;_notify();
+    try{final n=await w.importCsv(bytes:bytes,x:x,y:y,epsg:epsg,delimiter:delimiter);dataEpoch++;return n;}
     finally{busy=false;_notify();}
   }
   Future<void> toggleLanguage()async{vi=!vi;_notify();await _prefs?.setBool('vi',vi);}
