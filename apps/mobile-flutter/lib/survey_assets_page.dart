@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/rust/api/simple.dart';
 
@@ -14,6 +16,8 @@ class SurveyAssetsPage extends StatefulWidget{
 }
 class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
  List<Map<String,dynamic>> _strokes=[];
+ Uint8List? _dxf;
+ final _undo=<Uint8List>[],_redo=<Uint8List>[];
  List<List<num>> _points=[];
  List<double>? _min,_max;
  String? _handle,_name,_error;
@@ -39,14 +43,59 @@ class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
     final v=value as Map<String,dynamic>;
     final points=(v['sample'] as List).map((x)=>(x as List).cast<num>()).toList();
     if(points.isEmpty||points.length>20000)throw StateError('POINT_LIMIT');
-    setState((){_points=points;_strokes=[];_min=(v['min'] as List).map((x)=>(x as num).toDouble()).toList();_max=(v['max'] as List).map((x)=>(x as num).toDouble()).toList();_count=v['count'] as int;_cloud=true;_name=result.files.single.name;_zoom=1;});
+    setState((){_points=points;_strokes=[];_dxf=null;_undo.clear();_redo.clear();_min=(v['min'] as List).map((x)=>(x as num).toDouble()).toList();_max=(v['max'] as List).map((x)=>(x as num).toDouble()).toList();_count=v['count'] as int;_cloud=true;_name=result.files.single.name;_zoom=1;});
    }else{
     final rows=(value as List).cast<Map<String,dynamic>>();
     if(rows.isEmpty||rows.length>512)throw StateError('CAD_LIMIT');
-    setState((){_strokes=rows;_points=[];_handle=null;_cloud=false;_name=result.files.single.name;_zoom=1;});
+    setState((){_strokes=rows;_dxf=bytes;_undo.clear();_redo.clear();_points=[];_handle=null;_cloud=false;_name=result.files.single.name;_zoom=1;});
    }
   }catch(_){if(mounted)setState(()=>_error='Tệp vượt giới hạn hoặc không thuộc hồ sơ DXF/PLY được Core hỗ trợ.');}
   finally{if(mounted)setState(()=>_busy=false);}
+ }
+ Future<void> _edit()async{
+  final bytes=_dxf,handle=_handle;
+  if(_busy||bytes==null||handle==null)return;
+  final row=_strokes.firstWhere((r)=>r['handle']==handle);
+  final kind=row['kind'];
+  final operations=<String,List<String>>{'translate':['dx','dy'],if(kind=='CIRCLE'||kind=='ARC')'radius':['radius'],if(kind=='ARC')'arc_angles':['start','end'],if(kind=='POINT')'point_location':['x','y'],if(kind=='LINE')'line_endpoints':['x1','y1','x2','y2'],if(kind=='INSERT')'block_transform':['scale_x','scale_y','rotation'],if(kind=='LWPOLYLINE'||kind=='HATCH')'vertex':['path','vertex','x','y']};
+  String op='translate';
+  final fields=<String,TextEditingController>{for(final name in operations.values.expand((v)=>v).toSet())name:TextEditingController()};
+  Map<String,dynamic>? args;
+  try{args=await showDialog<Map<String,dynamic>>(context:context,builder:(d)=>StatefulBuilder(builder:(d,setLocal)=>AlertDialog(title:Text('Sửa entity $handle · $kind'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+   DropdownButton<String>(value:op,items:[for(final k in operations.keys)DropdownMenuItem(value:k,child:Text(k))],onChanged:(v)=>setLocal(()=>op=v!)),
+   for(final key in operations[op]!)TextField(controller:fields[key],keyboardType:const TextInputType.numberWithOptions(signed:true,decimal:true),decoration:InputDecoration(labelText:key)),
+   const Text('Tọa độ và đơn vị CAD gốc. Không ghi đè tệp nguồn.'),
+  ])),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('Hủy')),FilledButton(onPressed:(){
+   final v=<String,dynamic>{'type':op};for(final key in operations[op]!){final n=double.tryParse(fields[key]!.text);if(n==null||!n.isFinite)return;if(key=='path'||key=='vertex'){if(n<0||n!=n.truncateToDouble()||n>4096)return;v[key]=n.toInt();}else{v[key]=n;}}
+   if(op=='point_location'){v['point']=[v.remove('x'),v.remove('y')];}
+   if(op=='line_endpoints'){v['start']=[v.remove('x1'),v.remove('y1')];v['end']=[v.remove('x2'),v.remove('y2')];}
+   Navigator.pop(d,v);
+  },child:const Text('Áp dụng'))])));
+  }finally{for(final c in fields.values)c.dispose();}
+  if(!mounted||args==null||!identical(bytes,_dxf))return;
+  setState(()=>_busy=true);
+  try{
+   final result=await editSurveyDxf(bytes:bytes,handle:handle,operationJson:jsonEncode(args));
+   final rows=(jsonDecode(await previewSurveyDxf(bytes:result)) as List).cast<Map<String,dynamic>>();
+   if(!mounted)return;
+   setState((){_undo.add(bytes);if(_undo.length>8)_undo.removeAt(0);_redo.clear();_dxf=result;_strokes=rows;_error=null;});
+  }catch(_){if(mounted)setState(()=>_error='Core từ chối chỉnh sửa; bản gốc được giữ nguyên.');}
+  finally{if(mounted)setState(()=>_busy=false);}
+ }
+ Future<void> _history(bool redo)async{
+  final from=redo?_redo:_undo,to=redo?_undo:_redo,current=_dxf;
+  if(_busy||current==null||from.isEmpty)return;
+  final next=from.last;setState(()=>_busy=true);
+  try{final rows=(jsonDecode(await previewSurveyDxf(bytes:next)) as List).cast<Map<String,dynamic>>();
+   if(mounted)setState((){from.removeLast();to.add(current);_dxf=next;_strokes=rows;_error=null;});
+  }catch(_){if(mounted)setState(()=>_error='Không khôi phục được bản CAD.');}
+  finally{if(mounted)setState(()=>_busy=false);}
+ }
+ Future<void> _export()async{
+  final bytes=_dxf;if(_busy||bytes==null)return;
+  final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:const Text('Xuất bản sao DXF?'),content:const Text('Chia sẻ toàn bộ bản CAD hiện tại, không ghi đè bản gốc.'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Xuất'))]));
+  if(yes!=true||!mounted||!identical(bytes,_dxf))return;
+  try{final dir=await (await getTemporaryDirectory()).createTemp('ovg-dxf-');final f=await File('${dir.path}/survey-edited.dxf').writeAsBytes(bytes,flush:true);await Share.shareXFiles([XFile(f.path,mimeType:'application/dxf')]);}catch(_){if(mounted)setState(()=>_error='Không xuất được DXF.');}
  }
  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('CAD / 3D · Khảo sát')),body:Column(children:[
   Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:8,runSpacing:8,children:[
@@ -57,7 +106,8 @@ class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
   ])),
   if(!_cloud&&_strokes.isNotEmpty)...[
    Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:DropdownButton<String>(isExpanded:true,value:_handle,hint:const Text('Chọn entity theo Handle'),items:[for(final s in _strokes)DropdownMenuItem(value:s['handle'] as String,child:Text('${s['handle']} · ${s['kind']} · ${s['layer']}',overflow:TextOverflow.ellipsis))],onChanged:(v)=>setState(()=>_handle=v))),
-   Text('${_strokes.length} entity · tọa độ CAD gốc · chỉ đọc'),
+   Text('${_strokes.length} entity · tọa độ CAD gốc'),
+   Wrap(spacing:6,children:[TextButton.icon(onPressed:_busy||_handle==null?null:_edit,icon:const Icon(Icons.edit),label:const Text('Sửa entity')),IconButton(tooltip:'Undo',onPressed:_busy||_undo.isEmpty?null:()=>_history(false),icon:const Icon(Icons.undo)),IconButton(tooltip:'Redo',onPressed:_busy||_redo.isEmpty?null:()=>_history(true),icon:const Icon(Icons.redo)),TextButton.icon(onPressed:_busy?null:_export,icon:const Icon(Icons.share),label:const Text('DXF'))]),
    Expanded(child:InteractiveViewer(minScale:0.25,maxScale:32,child:CustomPaint(size:Size.infinite,painter:_CadPainter(_strokes,_handle)))),
   ]else if(_cloud&&_points.isNotEmpty)...[
    Text('$_count điểm · hiển thị ${_points.length} điểm · XYZ/RGB gốc'),

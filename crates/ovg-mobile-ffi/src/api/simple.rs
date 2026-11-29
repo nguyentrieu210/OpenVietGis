@@ -747,3 +747,9 @@ pub fn preview_survey_dxf(bytes:Vec<u8>)->Result<String,String>{
 pub fn preview_survey_point_cloud(bytes:Vec<u8>)->Result<String,String>{
  ovg_mobile_engine::survey_assets::point_cloud(&bytes).map(|v|v.to_string()).map_err(str::to_owned)
 }
+
+pub fn edit_survey_dxf(bytes:Vec<u8>,handle:String,operation_json:String)->Result<Vec<u8>,String>{
+ if operation_json.len()>256*1024{return Err("CAD_EDIT_LIMIT".into());}
+ let operation=serde_json::from_str(&operation_json).map_err(|_|"CAD_EDIT_INVALID".to_owned())?;
+ ovg_mobile_engine::cad_preview::edit_bytes(&bytes,&handle,&operation).map_err(str::to_owned)
+}

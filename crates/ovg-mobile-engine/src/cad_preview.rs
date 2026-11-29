@@ -149,9 +149,15 @@ fn finite(v:f64)->R<f64>{if v.is_finite()&&v.abs()<=1e12{Ok(v)}else{Err("INVALID
 #[cfg(test)]
 pub fn translate(src:&Path,out:&Path,handle:&str,dx:f64,dy:f64)->R<()>{edit(src,out,handle,&CadEdit::Translate{dx,dy})}
 pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
- let before=open(src)?;
- let target=before.iter().find(|e|e.handle==handle).ok_or("STALE_ENTITY")?;
  let mut bytes=Vec::new();std::fs::File::open(src).map_err(|_|"FILE_UNAVAILABLE")?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|_|"FILE_UNAVAILABLE")?;
+ let result=edit_bytes(&bytes,handle,operation)?;
+ std::fs::write(out,result).map_err(|_|"FILE_UNAVAILABLE")
+}
+/// Validate the complete replacement before returning any output. No caller
+/// path, implicit CRS conversion or lossy conversion into preview strokes.
+pub fn edit_bytes(bytes:&[u8],handle:&str,operation:&CadEdit)->R<Vec<u8>>{
+ let before=preview_bytes(bytes)?;
+ let target=before.iter().find(|e|e.handle==handle).ok_or("STALE_ENTITY")?;
  if bytes.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}
  let raw=std::str::from_utf8(&bytes).map_err(|_|"UNSUPPORTED_DXF")?;
  let lines:Vec<_>=raw.split_inclusive('\n').collect();
@@ -265,8 +271,7 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
   result.push_str(edits.get(&i).map(String::as_str).unwrap_or(line))
  }
  if result.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}
- std::fs::write(out,result).map_err(|_|"FILE_UNAVAILABLE")?;
- let after=open(out)?;
+ let after=preview_bytes(result.as_bytes())?;
  if after.len()!=before.len(){return Err("CAD_FIDELITY_FAILED")}
  for(a,b)in before.iter().zip(&after){
   if a.handle!=handle{if a!=b{return Err("CAD_FIDELITY_FAILED")}continue}
@@ -278,7 +283,7 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
    }
   }
  }
- Ok(())
+ Ok(result.into_bytes())
 }
 #[cfg(test)]mod tests{
  use super::*;
