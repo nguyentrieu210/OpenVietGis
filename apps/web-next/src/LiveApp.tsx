@@ -123,8 +123,6 @@ export function Tenant({user,expire,preferredOrg,preferredProject,signOut}:{user
  // First load: one loading screen instead of an empty org/project picker.
  const [boot,setBoot]=useState({orgs:false,projectsOf:""});
  const resumeKey="ovg:resume:v1:"+user.id;
- const [responsiveMode,setResponsiveMode]=useState<"desktop"|"tablet"|"mobile">(()=>window.innerWidth<=600?"mobile":window.innerWidth<1200?"tablet":"desktop");
- useEffect(()=>{const resize=()=>setResponsiveMode(window.innerWidth<=600?"mobile":window.innerWidth<1200?"tablet":"desktop");window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize)},[]);
  const workspacePath=(organizationId:string,projectId?:string)=>"/app/organizations/"+encodeURIComponent(organizationId)+"/projects"+(projectId?"/"+encodeURIComponent(projectId)+"/spatial":"");
  const navigateWorkspace=(organizationId:string,projectId?:string)=>history.pushState(null,"",workspacePath(organizationId,projectId));
  const chooseOrganization=(id:string)=>{setOrg(id);setProject("");navigateWorkspace(id)};
@@ -154,6 +152,8 @@ const layerColor=(_name:string,i:number)=>colors[i%colors.length]!;
 const fresh=():Data=>({layers:[],rows:[],warnings:[],permissions:[]});
 import {installed,loadPlugin,compatibleActivation,compatibleRegistration,type Manifest} from "./official-module-registry";
 function ProjectStudio({org,project,expire,accountId,openAccess,openIntegrations}:{org:string;project:Project;expire:()=>void;accountId:string;openAccess?:(scope:ScopeDraft)=>void;openIntegrations:()=>void}){
+ const [responsiveMode,setResponsiveMode]=useState<"desktop"|"tablet"|"mobile">(()=>window.innerWidth<=600?"mobile":window.innerWidth<1200?"tablet":"desktop");
+ useEffect(()=>{const resize=()=>setResponsiveMode(window.innerWidth<=600?"mobile":window.innerWidth<1200?"tablet":"desktop");window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize)},[]);
  const [activations,setActivations]=useState<ExtensionActivation[]>([]),[choice,setChoice]=useState<string|undefined>(undefined),[plugin,setPlugin]=useState<StudioPlugin|null>(null),[loading,setLoading]=useState(true),[pluginReady,setPluginReady]=useState(false),[manager,setManager]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[permissions,setPermissions]=useState<string[]>([]),[scopedProject,setScopedProject]=useState(true);
  const pid=project.id,partnerBridge=useRef<PartnerMapBridge|null>(null),[partnerDocked,setPartnerDocked]=useState(false),[partnerTools,setPartnerTools]=useState<PartnerTool[]>([]),[savedContributions,setSavedContributions]=useState<SavedPartnerContribution[]>([]);
  const moduleGeneration=useRef(0),accessState=useRef<"unknown"|"allowed"|"denied">("unknown");
