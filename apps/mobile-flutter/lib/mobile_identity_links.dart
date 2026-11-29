@@ -1,17 +1,25 @@
-import 'dart:async';
+import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
 
-/// An opt-in Android host adapter. No clipboard, custom URL scheme, pasted
+/// Opt-in native host adapter. Android checks OS verification; iOS is gated
+/// separately because no public domain-verification status API exists. No clipboard, custom URL scheme, pasted
 /// authorization code, or unverified browser callback is accepted.
 final class MobileIdentityLinks {
  final MethodChannel _channel;
+ final bool _iosCandidate;
  MobileGrantAttempt? _attempt;
  int _generation=0;
  bool _opening=false;
- MobileIdentityLinks({MethodChannel? channel}):_channel=channel??const MethodChannel('org.openvietgis/mobile_identity_links');
+ MobileIdentityLinks({MethodChannel? channel,bool iosCandidate=false}):_iosCandidate=iosCandidate,_channel=channel??const MethodChannel('org.openvietgis/mobile_identity_links');
  Future<bool> available(Uri origin)async{
-  try{return await _channel.invokeMethod<String>('verifiedOrigin')==origin.origin;}
+  try{
+   if(Platform.isIOS){
+    if(!_iosCandidate)return false;
+    return await _channel.invokeMethod<String>('configuredOrigin')==origin.origin;
+   }
+   return await _channel.invokeMethod<String>('verifiedOrigin')==origin.origin;
+  }
   on PlatformException{return false;}on MissingPluginException{return false;}
  }
  Future<void> begin({required Uri origin,required String device})async{
