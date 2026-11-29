@@ -138,16 +138,30 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
                 raise ValueError(f"Spatial Join attribute mismatch: {alg}/{key}: QGIS={qvalues}, Rust={rvalues}")
         checks.append({"algorithm": alg, "features": len(qrows), "lineage": dict(qlineage)})
 
+def _compare_reproject_rows(reference: dict, candidate: dict) -> tuple[list[dict], list[dict]]:
+    """Compare Reproject lineage and source attributes across normalized engine schemas."""
+    _count(reference, candidate, "mixed_crs_reproject")
+    qrows = _rows(reference, "mixed_crs_reproject")
+    rrows = _rows(candidate, "mixed_crs_reproject")
+    if _lineage_counts(qrows) != _lineage_counts(rrows):
+        raise ValueError("Reproject feature lineage mismatch")
+
+    def values(rows: list[dict], field: str, engine: str) -> Counter:
+        if any(field not in row or row[field] is None for row in rows):
+            raise ValueError(f"Missing Reproject attribute evidence: {engine}/{field}")
+        return Counter(row[field] for row in rows)
+
+    qvalues = values(qrows, "source_code", "QGIS")
+    rvalues = values(rrows, "code", "Rust")
+    if qvalues != rvalues:
+        raise ValueError(f"Reproject attribute mismatch: code: QGIS={qvalues}, Rust={rvalues}")
+    return qrows, rrows
+
+
     qa, ra = q["actual"]["mixed_crs_reproject"], r["actual"]["mixed_crs_reproject"]
     if qa.get("crs") != ra.get("crs") or qa.get("crs") != "EPSG:3857":
         raise ValueError(f"Reproject CRS mismatch: QGIS={qa.get('crs')}, Rust={ra.get('crs')}")
-    _count(qa, ra, "mixed_crs_reproject")
-    qrows, rrows = _rows(qa, "mixed_crs_reproject"), _rows(ra, "mixed_crs_reproject")
-    if _lineage_counts(qrows) != _lineage_counts(rrows):
-        raise ValueError("Reproject feature lineage mismatch")
-    for field in ("code",):
-        if Counter(row.get(field) for row in qrows) != Counter(row.get(field) for row in rrows):
-            raise ValueError(f"Reproject attribute mismatch: {field}")
+    qrows, rrows = _compare_reproject_rows(qa, ra)
     for key in ("x", "y"):
         qvalues = sorted(row.get(key) for row in qrows)
         rvalues = sorted(row.get(key) for row in rrows)

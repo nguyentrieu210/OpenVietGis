@@ -1,8 +1,4 @@
 name: E17 Web parity
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 
 on:
   push:
@@ -38,6 +34,10 @@ on:
 permissions:
   contents: read
 # Cancel superseded PR revisions, not main/release or manual qualification runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   frontend:
     # Keep browser/font rendering deterministic for parity evidence.

@@ -49,7 +49,7 @@ class ComparisonTest(unittest.TestCase):
                      "source_code": "pt", "overlay_code": "p1"}]},
                 "mixed_crs_reproject": {"crs": "EPSG:3857", "features": 1, "rows": [
                     {"source_feature_id": "pt", "overlay_feature_id": None,
-                     "code": "pt", "x": 50.0, "y": 50.0}]},
+                     "source_code": "pt", "x": 50.0, "y": 50.0}]},
             },
         }
         self.r = json.loads(json.dumps(self.q))
@@ -122,6 +122,30 @@ class ComparisonTest(unittest.TestCase):
     def test_spatial_join_attributes_mismatch(self):
         self.r["actual"]["mixed_crs_spatial_join"]["rows"][0]["overlay_code"] = "wrong"
         with self.assertRaisesRegex(ValueError, "Spatial Join attribute mismatch"):
+            self.run_compare()
+
+    def test_reproject_code_schema_mapping(self):
+        self.r["actual"]["mixed_crs_reproject"]["rows"][0]["code"] = "pt"
+        self.assertEqual(len(self.run_compare()["checks"]), 8)
+
+    def test_reproject_attribute_mismatch(self):
+        self.r["actual"]["mixed_crs_reproject"]["rows"][0]["code"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "Reproject attribute mismatch: code"):
+            self.run_compare()
+
+    def test_reproject_missing_qgis_attribute(self):
+        del self.q["actual"]["mixed_crs_reproject"]["rows"][0]["source_code"]
+        with self.assertRaisesRegex(ValueError, "Missing Reproject attribute evidence: QGIS/source_code"):
+            self.run_compare()
+
+    def test_reproject_count_mismatch(self):
+        self.r["actual"]["mixed_crs_reproject"]["features"] = 2
+        with self.assertRaisesRegex(ValueError, "Feature count mismatch: mixed_crs_reproject"):
+            self.run_compare()
+
+    def test_reproject_lineage_mismatch(self):
+        self.r["actual"]["mixed_crs_reproject"]["rows"][0]["source_feature_id"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "Reproject feature lineage mismatch"):
             self.run_compare()
 
     def test_reproject_coordinate_mismatch(self):
