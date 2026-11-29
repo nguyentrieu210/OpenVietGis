@@ -63,6 +63,33 @@ fn parameters(edit:EngineEdit)->R<Value>{match edit{
  _=>Err("INVALID_CAD_TRANSFORM")
 }}
 fn valid_handle(h:&str)->bool{!h.is_empty()&&h.len()<=16&&h.bytes().all(|c|c.is_ascii_hexdigit()&&!c.is_ascii_lowercase())}
+// Bind every native response to the negotiated protocol/session/document.
+// These checks are against the exact pinned protocol, not caller input.
+fn state_identity(state:&Value,session:&str,document:Option<u64>)->R<(u64,u64)>{
+ if state["ok"]!=true||state["protocol"]!=1||state["mode"]!="headless"||state["session_id"].as_str()!=Some(session){return Err("CAD_ENGINE_DOCUMENT_INVALID")}
+ let id=state["document_id"].as_u64().filter(|v|*v>0).ok_or("CAD_ENGINE_DOCUMENT_INVALID")?;
+ if document.is_some_and(|v|v!=id){return Err("CAD_ENGINE_DOCUMENT_INVALID")}
+ let revision=state["revision"].as_u64().ok_or("CAD_ENGINE_DOCUMENT_INVALID")?;
+ Ok((id,revision))
+}
+fn completed_mutation(r:&Value,session:&str,document:u64,revision:u64,request_id:&str)->R<()>{
+ if r["ok"]!=true||r["status"]!="completed"||r["request_id"].as_str()!=Some(request_id){return Err("CAD_ENGINE_MUTATION_UNVERIFIED")}
+ let (_,after)=state_identity(&r["state"],session,Some(document))?;
+ if after<revision{return Err("CAD_ENGINE_MUTATION_UNVERIFIED")}Ok(())
+}
+fn read_identity(r:&Value,document:u64)->R<()>{
+ if r["ok"]!=true||r["document_id"].as_u64()!=Some(document){return Err("CAD_ENGINE_DOCUMENT_INVALID")}Ok(())
+}
+fn capture_backend(r:&Value,requested:CaptureRenderer)->R<&str>{
+ let actual=r["renderer"].as_str().filter(|v|matches!(*v,"cpu"|"gpu")).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
+ let fallback=r["gpu_fallback"].as_bool().ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
+ match(requested,actual,fallback){
+  (CaptureRenderer::Cpu,"cpu",false)|(CaptureRenderer::Gpu,"gpu",false)|(CaptureRenderer::Auto,"gpu",false)|(CaptureRenderer::Auto,"cpu",true)=>{},
+  _=>return Err("CAD_ENGINE_CAPTURE_INVALID")
+ }
+ if actual=="gpu"&&(!r["gpu_software"].is_boolean()||r["gpu_adapter"].as_str().is_none_or(|v|v.is_empty()||v.len()>1024)){return Err("CAD_ENGINE_CAPTURE_INVALID")}
+ Ok(actual)
+}
 struct Engine{child:Child,input:Option<ChildStdin>,output:Receiver<R<Value>>,deadline:Instant,session:String,_lease:EngineLease}
 impl Drop for Engine{fn drop(&mut self){self.input.take();let _=self.child.kill();let _=self.child.wait();}}
 impl Engine{
@@ -93,7 +120,7 @@ impl Engine{
   });
   let mut e=Self{child,input:Some(input),output:rx,deadline:Instant::now()+ENGINE_TIME,session:String::new(),_lease:lease};
   let greeting=e.receive()?;
-  if greeting["ok"]!=true||greeting["ready"]!=true||greeting["session_id"].as_str().is_none(){return Err("CAD_ENGINE_GREETING_INVALID")}
+  if greeting["ok"]!=true||greeting["ready"]!=true||greeting["session_id"].as_str().is_none_or(|v|v.is_empty()||v.len()>128){return Err("CAD_ENGINE_GREETING_INVALID")}
   e.session=greeting["session_id"].as_str().ok_or("CAD_ENGINE_GREETING_INVALID")?.to_owned();
   Ok(e)
  }
@@ -113,21 +140,24 @@ impl Engine{
  }
  fn mutate(&mut self,document:u64,mut request:Value)->R<Value>{
   let state=self.call(serde_json::json!({"protocol":1,"op":"state"}))?;
-  if state["document_id"].as_u64()!=Some(document)||state["session_id"]!=self.session{return Err("CAD_ENGINE_DOCUMENT_INVALID")}
-  let revision=state["revision"].as_u64().ok_or("CAD_ENGINE_DOCUMENT_INVALID")?;
+  let (_,revision)=state_identity(&state,&self.session,Some(document))?;
   request["session_id"]=serde_json::json!(self.session);request["revision"]=serde_json::json!(revision);
   let id=Uuid::new_v4().to_string();request["protocol"]=serde_json::json!(1);request["request_id"]=serde_json::json!(id);request["document_id"]=serde_json::json!(document);
   let r=self.call(request)?;
-  if r["status"]!="completed"||r["request_id"]!=id{return Err("CAD_ENGINE_MUTATION_UNVERIFIED")}
+  completed_mutation(&r,&self.session,document,revision,&id)?;
   Ok(r["result"].clone())
  }
  fn open(&mut self,path:&Path)->R<u64>{
   let path=path.to_str().ok_or("INVALID_CAD_PATH")?;
   self.call(serde_json::json!({"op":"open","path":path}))?;
-  self.call(serde_json::json!({"protocol":1,"op":"state"}))?["document_id"].as_u64().filter(|v|*v>0).ok_or("CAD_ENGINE_DOCUMENT_INVALID")
+  let state=self.call(serde_json::json!({"protocol":1,"op":"state"}))?;
+  state_identity(&state,&self.session,None).map(|(id,_)|id)
  }
  fn entities(&mut self,detail:&str)->R<std::collections::BTreeMap<String,Value>>{
-  let r=self.call(serde_json::json!({"op":"query","detail":detail,"limit":513}))?;
+  let state=self.call(serde_json::json!({"protocol":1,"op":"state"}))?;
+  let (document,revision)=state_identity(&state,&self.session,None)?;
+  let r=self.call(serde_json::json!({"protocol":1,"op":"query","detail":detail,"limit":513,"document_id":document,"session_id":self.session,"revision":revision}))?;
+  read_identity(&r,document)?;
   let records=r["entities"].as_array().ok_or("CAD_ENGINE_INVALID_RESPONSE")?;
   if records.len()>512||r["count"].as_u64()!=Some(records.len()as u64)||r["returned"].as_u64()!=Some(records.len()as u64)||!r["next_offset"].is_null(){return Err("CAD_ENGINE_ENTITY_LIMIT")}
   let mut out=std::collections::BTreeMap::new();
@@ -259,13 +289,16 @@ fn history_plan(store:&ovg_project_store::Store,asset:Uuid,rev:u64)->R<(Uuid,Vec
 }
 fn checked_document(engine:&mut Engine,doc:u64)->R<Value>{
  let state=engine.call(serde_json::json!({"protocol":1,"op":"state"}))?;
- if state["document_id"].as_u64()!=Some(doc)||state["session_id"]!=engine.session||state["block_editor"]!=Value::Null||state["xrefs"].as_array().is_none_or(|v|!v.is_empty()){return Err("CAD_HISTORY_EXTERNAL_CONTEXT")}
+ state_identity(&state,&engine.session,Some(doc))?;
+ if state["block_editor"]!=Value::Null||state["xrefs"].as_array().is_none_or(|v|!v.is_empty()){return Err("CAD_HISTORY_EXTERNAL_CONTEXT")}
  let audit=engine.call(serde_json::json!({"protocol":1,"op":"audit","document_id":doc}))?;
+ read_identity(&audit,doc)?;
  if audit["summary"]["errors"].as_u64()!=Some(0)||audit["target"]["lossless"]!=true{return Err("CAD_HISTORY_AUDIT_FAILED")}
  // Compare native audit manifest and exact full entity records, not volatile
  // session IDs, camera, source path or timestamps.
  let records=engine.entities("full")?;
  let tables=engine.call(serde_json::json!({"op":"records","collection":"all","limit":2049}))?;
+ read_identity(&tables,doc)?;
  let rows=tables["records"].as_array().filter(|v|v.len()<=2048&&tables["count"].as_u64()==Some(v.len()as u64)&&tables["next_offset"].is_null()).ok_or("CAD_HISTORY_RECORD_LIMIT")?;
  let mut stable=Vec::new();
  for row in rows{
@@ -330,8 +363,8 @@ fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:
  let r=engine.mutate(doc,req)?;
  let width=r["width"].as_u64().filter(|v|(1..=1024).contains(v)).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
  let height=r["height"].as_u64().filter(|v|(1..=1024).contains(v)).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
- let actual=r["renderer"].as_str().filter(|v|matches!(*v,"cpu"|"gpu")).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
- if r["offscreen"]!=true||r["layout"]!="Model"||(!matches!(renderer,CaptureRenderer::Auto)&&actual!=renderer.name()){return Err("CAD_ENGINE_CAPTURE_INVALID")}
+ let actual=capture_backend(&r,renderer)?;
+ if r["offscreen"]!=true||r["layout"]!="Model"||r["document_id"].as_u64()!=Some(doc){return Err("CAD_ENGINE_CAPTURE_INVALID")}
  let mut png=Vec::new();file(&out,2*1024*1024)?.take(2*1024*1024+1).read_to_end(&mut png).map_err(|_|"CAD_ENGINE_CAPTURE_INVALID")?;
  if png.len()<33||png.len()>2*1024*1024||&png[..8]!=b"\x89PNG\r\n\x1a\n"||&png[12..16]!=b"IHDR"||u32::from_be_bytes(png[16..20].try_into().unwrap())as u64!=width||u32::from_be_bytes(png[20..24].try_into().unwrap())as u64!=height{return Err("CAD_ENGINE_CAPTURE_INVALID")}
  fs::remove_file(&out).map_err(|_|"CAD_ENGINE_CAPTURE_INVALID")?;
@@ -345,7 +378,7 @@ fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:
   if bb[0]>bb[2]||bb[1]>bb[3]{return Err("CAD_ENGINE_CAPTURE_INVALID")}
   entities.push(serde_json::json!({"handle":h,"type":v["type"],"layer":v["layer"],"bounds":bb}));
  }
- Ok(serde_json::json!({"png":png,"width":width,"height":height,"pixel_to_world":affine,"entities":entities,"renderer":actual,"gpu_fallback":r["gpu_fallback"]==true,"gpu_software":r["gpu_software"]==true}))
+ Ok(serde_json::json!({"png":png,"width":width,"height":height,"pixel_to_world":affine,"entities":entities,"renderer":actual,"gpu_fallback":r["gpu_fallback"]==true,"gpu_software":r["gpu_software"]==true,"gpu_adapter":r["gpu_adapter"]}))
 }
 
 fn capture_cached(exe:&Path,key:ViewportKey,bounds:Option<[f64;4]>,selected:Option<&str>,renderer:CaptureRenderer,stage_file:impl FnOnce()->R<(tempfile::TempDir,PathBuf)>)->R<Value>{
@@ -499,6 +532,22 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn native_protocol_rejects_wrong_session_document_and_rewind(){
+  let state=serde_json::json!({"ok":true,"protocol":1,"mode":"headless","session_id":"s","document_id":7,"revision":10});
+  assert_eq!(state_identity(&state,"s",Some(7)),Ok((7,10)));
+  assert!(state_identity(&state,"other",Some(7)).is_err());assert!(state_identity(&state,"s",Some(8)).is_err());
+  let mut r=serde_json::json!({"ok":true,"status":"completed","request_id":"r","state":state});
+  assert!(completed_mutation(&r,"s",7,10,"r").is_ok());assert!(completed_mutation(&r,"s",7,11,"r").is_err());
+  r["request_id"]=serde_json::json!("wrong");assert!(completed_mutation(&r,"s",7,10,"r").is_err());
+  assert!(read_identity(&serde_json::json!({"ok":true,"document_id":8}),7).is_err());
+ }
+ #[test]fn renderer_metadata_rejects_unreported_fallback(){
+  let mut r=serde_json::json!({"renderer":"cpu","gpu_fallback":true});
+  assert!(capture_backend(&r,CaptureRenderer::Auto).is_ok());assert!(capture_backend(&r,CaptureRenderer::Gpu).is_err());assert!(capture_backend(&r,CaptureRenderer::Cpu).is_err());
+  r["gpu_fallback"]=serde_json::json!(false);assert!(capture_backend(&r,CaptureRenderer::Auto).is_err());assert!(capture_backend(&r,CaptureRenderer::Cpu).is_ok());
+  let mut gpu=serde_json::json!({"renderer":"gpu","gpu_fallback":false,"gpu_software":false,"gpu_adapter":"Test adapter"});
+  assert!(capture_backend(&gpu,CaptureRenderer::Gpu).is_ok());gpu["gpu_software"]=Value::Null;assert!(capture_backend(&gpu,CaptureRenderer::Gpu).is_err());
+ }
  #[test]fn viewport_expiry_and_key_isolation(){
   let now=Instant::now();assert!(viewport_fresh(now,now+Duration::from_secs(90),now));
   assert!(!viewport_fresh(now-VIEWPORT_IDLE,now+Duration::from_secs(90),now));
@@ -573,6 +622,19 @@ pub async fn native_cad_history_usage(window:WebviewWindow,u:State<'_,Unified>,h
   let hash=verified_save(&mut e,doc,&dst).unwrap();assert_eq!(digest(&dst,MAX).unwrap().1,hash);drop(e);
   let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&dst).unwrap();let entities=e.entities("full").unwrap();
   assert_eq!(entities[&h]["start"],serde_json::json!([5.,2.,0.]));assert_eq!(entities.len(),2);
+ }
+ #[test]
+ #[ignore = "requires exact packaged OpenVietCAD and physical GPU"]
+ fn gpu_hardware_qualification(){
+  let exe=PathBuf::from(std::env::var_os("OVG_CAD_ENGINE_BINARY").expect("packaged engine path")).canonicalize().unwrap();
+  let dir=tempfile::tempdir().unwrap();let mut e=Engine::start(&exe,dir.path()).unwrap();e.call(serde_json::json!({"op":"new"})).unwrap();
+  let doc=e.call(serde_json::json!({"protocol":1,"op":"state"})).unwrap()["document_id"].as_u64().unwrap();
+  let h=create_entity(&mut e,doc,serde_json::json!({"type":"Line","start":[0,0],"end":[10,10]})).unwrap();
+  for bounds in [[-5.,-5.,15.,15.],[0.,0.,5.,5.]]{
+   let frame=capture(&mut e,doc,dir.path(),Some(bounds),Some(&h),CaptureRenderer::Gpu).unwrap();
+   assert_eq!(frame["renderer"],"gpu");assert_eq!(frame["gpu_fallback"],false);assert_eq!(frame["gpu_software"],false);
+   assert!(frame["gpu_adapter"].as_str().is_some_and(|v|!v.is_empty()));assert!(frame["png"].as_array().unwrap().len()>33);
+  }
  }
  #[test]
  #[ignore = "requires exact packaged OpenVietCAD executable"]
