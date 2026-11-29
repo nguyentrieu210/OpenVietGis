@@ -72,7 +72,11 @@ def fixture_layers(f):
                 ref_key=key,name=key,kind="manual",crs=crs,family=family,count=len(data),
                 extent=extent,validation_state="ready",validation_reason=None,rows_iter=data)
             from openvietgis_api.domains.spatial.domain import (
-                FieldType,GeometryDimensions,GeometryFamily,SchemaState,SourceField,
+                FieldType,
+                GeometryDimensions,
+                GeometryFamily,
+                SchemaState,
+                SourceField,
                 schema_revision_digest,
             )
             source_id=UUID(seeded["source_id"])
@@ -136,7 +140,7 @@ def fixture_layers(f):
 
 def check_processing(post,get,foreign,fixtures):
     parcels,clip,point=fixtures[:3]
-    wgs_clip,wgs_point,wgs_parcel=fixtures[3:6]
+    _wgs_clip,wgs_point,wgs_parcel=fixtures[3:6]
     parity_parcels,parity_wgs_clip=fixtures[6:8]
     assert {r["id"] for r in get("/processing/algorithms")["items"]}=={"buffer","clip","dissolve","difference","intersection","union","reproject","spatial_join"}
     def pin(layer):
@@ -416,7 +420,7 @@ def check_processing(post,get,foreign,fixtures):
         result = []
         for feature_id, attributes, geometry_type, area_m2, wkt, x, y in rows:
             if not isinstance(attributes, dict):
-                raise AssertionError("Rust processing row attributes must be a JSON object")
+                raise TypeError("Rust processing row attributes must be a JSON object")
             json.dumps(attributes, ensure_ascii=False, allow_nan=False)
             row = {
                 "source_feature_id": attributes.get("source_feature_id") or (feature_id if overlay_layer is None else None),
