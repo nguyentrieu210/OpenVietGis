@@ -10,6 +10,10 @@ One core. Multiple platforms. Open ecosystem.
 
 > Public development candidate, not production certified. Use authorized test data only; do not upload personal, official cadastral or confidential data to the demo.
 
+![OpenVietGIS workspace — synthetic API fixture](apps/web-next/public/brand/product/workspace-demo.webp)
+
+Actual UI screenshot with synthetic fixture data, not a production project.
+
 ## Capabilities
 
 | Capability | Scope | Evidence |

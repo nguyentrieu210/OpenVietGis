@@ -10,6 +10,10 @@ One core. Multiple platforms. Open ecosystem.
 
 > Bản phát triển công khai, chưa chứng nhận production. Chỉ sử dụng dữ liệu thử nghiệm được phép; không tải dữ liệu cá nhân, địa chính chính thức hoặc bí mật lên demo.
 
+![OpenVietGIS workspace — synthetic API fixture](apps/web-next/public/brand/product/workspace-demo.webp)
+
+Ảnh chụp giao diện thật với dữ liệu tổng hợp, không phải dự án production.
+
 ## Năng lực
 
 | Tính năng | Phạm vi | Tài liệu |

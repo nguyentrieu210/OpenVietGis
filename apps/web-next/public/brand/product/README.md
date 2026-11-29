@@ -1,0 +1,3 @@
+# Product screenshot provenance
+
+`workspace-demo.webp`: actual Chromium capture of OpenVietGIS WebGIS source 3a47dfe2fbf25430cdbff4b56d1b4a98e2235af4 using the SPEC077 baseline browser fixture (`apps/web-next/spec077-baseline-smoke.mjs`), with synthetic project/layer names, synthetic point/line geometries and intercepted API responses. Captured on 29 November 2026 at 1440 × 900, resized to 1200 × 750 WebP. All non-loopback HTTP requests blocked: no third-party satellite imagery, customer records, or production session. Not evidence of backend or native application qualification. Distributed under the repository license.
