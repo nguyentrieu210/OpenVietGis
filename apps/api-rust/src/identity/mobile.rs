@@ -89,6 +89,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/auth/revoke", post(revoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
+        .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
         .layer(DefaultBodyLimit::max(8192))
 }
 #[derive(Deserialize)]
@@ -264,4 +265,76 @@ async fn project_plugins(
     }).collect();
     read.commit().await?;
     Ok(no_store(json!({"items":items,"organization_id":org,"project_id":project,"profile":"mobile_read_only"})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MobileFeaturePage {
+    content_revision: String,
+    schema_revision: String,
+    after_feature_id: Option<String>,
+    limit: Option<usize>,
+}
+
+fn valid_mobile_feature_page(page: &MobileFeaturePage) -> bool {
+    let pin = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    pin(&page.content_revision)
+        && pin(&page.schema_revision)
+        && (1..=100).contains(&page.limit.unwrap_or(50))
+        && page.after_feature_id.as_deref().is_none_or(|s|
+            !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')))
+}
+
+async fn project_features(
+    State(state): State<AppState>,
+    Path((org, project, layer)): Path<(Uuid, Uuid, Uuid)>,
+    Query(page): Query<MobileFeaturePage>,
+    headers: HeaderMap,
+) -> Result<PrivateJson<Value>, IdentityError> {
+    let raw = access(&headers)?;
+    let (client, _, _) = config(&state)?;
+    let mut read = ovg_storage::catalog::ProjectRead::begin_mobile_read(
+        database(&state)?, org, project, &client, raw,
+    ).await?;
+    if !valid_mobile_feature_page(&page) {
+        return Err(IdentityError::InvalidPayload);
+    }
+    // Canonical pinned source + object ACL; use only a verified CRS transform.
+    // These are online read pages, not an offline cache entitlement or delta.
+    let request = ovg_storage::catalog::FeatureRequest {
+        layer_id: layer,
+        content_revision: &page.content_revision,
+        schema_revision: &page.schema_revision,
+        include_geometry: true,
+        response_crs: Some(4326),
+    };
+    let value = read.feature_page(&request, page.after_feature_id.as_deref(), page.limit.unwrap_or(50)).await?;
+    if serde_json::to_vec(&value).map_err(|_| unavailable())?.len() > 8 * 1024 * 1024 {
+        return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE, "feature page too large; reduce page size"));
+    }
+    read.commit().await?;
+    Ok(no_store(value))
+}
+
+#[cfg(test)]
+mod mobile_feature_tests {
+    use super::*;
+    #[test]
+    fn bounds_and_pins_are_required() {
+        let mut page = MobileFeaturePage {
+            content_revision: "a".repeat(64),
+            schema_revision: "b".repeat(64),
+            after_feature_id: Some("feature-1".into()),
+            limit: Some(50),
+        };
+        assert!(valid_mobile_feature_page(&page));
+        page.limit = Some(101);
+        assert!(!valid_mobile_feature_page(&page));
+        page.limit = Some(1);
+        page.after_feature_id = Some("../other".into());
+        assert!(!valid_mobile_feature_page(&page));
+        page.after_feature_id = None;
+        page.content_revision = "A".repeat(64);
+        assert!(!valid_mobile_feature_page(&page));
+    }
 }
