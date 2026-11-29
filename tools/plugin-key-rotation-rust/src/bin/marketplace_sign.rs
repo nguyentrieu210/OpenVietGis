@@ -13,11 +13,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+#[path = "../trust_policy.rs"]
+mod trust_policy;
+
 const MAX_PRIVATE_KEY: u64 = 16 * 1024;
 const MAX_MANIFEST: u64 = 128 * 1024;
 
 fn usage() -> &'static str {
-    "usage:\n  marketplace-sign keygen <private.pem> <public.txt>\n  marketplace-sign publisher-proof <user-uuid> <name> <public.txt> <private.pem> <output.json>\n  marketplace-sign sign-release <publisher-id> <manifest.json> <private.pem> <output.json>\n  marketplace-sign sign-license <authority.pem> <certificate.json> <output.json>"
+    "usage:\n  marketplace-sign keygen <private.pem> <public.txt>\n  marketplace-sign publisher-proof <user-uuid> <name> <public.txt> <private.pem> <output.json>\n  marketplace-sign sign-release <publisher-id> <manifest.json> <private.pem> <output.json>\n  marketplace-sign sign-license <authority.pem> <certificate.json> <output.json>\n  marketplace-sign sign-trust <root.pem> <operator.txt> <catalog.json> <revocations.json> <sequence> <issued> <expires> <output.json> [--previous <policy.json>] [--commercial <commercial.json>]"
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -251,6 +254,7 @@ fn run() -> Result<(), String> {
             Path::new(&args[2]),
             Path::new(&args[3]),
         ),
+        ("sign-trust", 9..) => trust_policy::run(&args[1..]),
         _ => Err(usage().into()),
     }
 }
