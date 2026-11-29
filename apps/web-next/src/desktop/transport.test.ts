@@ -25,8 +25,35 @@ describe("desktop transport",()=>{
     invoke.mockResolvedValue(new ArrayBuffer(2*1024*1024+1));
     await expect(desktop.viewport("workspace",[0,0,1,1])).rejects.toThrow("RESOURCE_LIMIT");
   });
+  it("rejects noncanonical or oversized resource IDs before IPC",async()=>{
+    const invoke=vi.fn();
+    vi.stubGlobal("window",{__TAURI__:{core:{invoke}}});
+    await expect(desktop.resource("https://example.org/tile")).rejects.toThrow("INVALID_RESOURCE");
+    await expect(desktop.resource("ovg://v1/"+"x".repeat(512))).rejects.toThrow("INVALID_RESOURCE");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+  it("bounds resource replies and cancels an in-flight read",async()=>{
+    let finish!: (value:ArrayBuffer)=>void;
+    const invoke=vi.fn();
+    invoke.mockImplementation((command:string)=>command==="desktop_resource"
+      ? new Promise<ArrayBuffer>(resolve=>{finish=resolve})
+      : Promise.resolve());
+    vi.stubGlobal("window",{__TAURI__:{core:{invoke}}});
+    const controller=new AbortController();
+    const pending=desktop.resource("ovg://v1/workspaces/00000000-0000-4000-8000-000000000001/layers/00000000-0000-4000-8000-000000000002/revisions/1/tilejson",controller.signal);
+    await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith("desktop_resource",expect.any(Object)));
+    const request=invoke.mock.calls.find(([command])=>command==="desktop_resource")![1] as {requestId:string};
+    controller.abort();
+    await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith("desktop_cancel_resource",{requestId:request.requestId}));
+    finish(new ArrayBuffer(0));
+    await expect(pending).rejects.toMatchObject({name:"AbortError"});
+
+    invoke.mockReset().mockResolvedValue(new ArrayBuffer(4*1024*1024+1));
+    await expect(desktop.resource("ovg://v1/workspaces/00000000-0000-4000-8000-000000000001/layers/00000000-0000-4000-8000-000000000002/revisions/1/tilejson")).rejects.toThrow("RESOURCE_LIMIT");
+  });
   it("fails closed without the desktop host",()=>{
     vi.stubGlobal("window",{});
     expect(()=>desktop.capabilities()).toThrow("DESKTOP_HOST_REQUIRED");
   });
 });
+
