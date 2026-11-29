@@ -203,6 +203,24 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   c.dispose();if(text==null||!mounted)return;
   await _run(()async{if(jsonDecode(text) is! Map)throw StateError('JSON_OBJECT_REQUIRED');final r=await widget.project.editAttributes(layerId:_active,featureId:id,operationId:widget.uuid(),expected:_revision,featureRevision:fr,attributesJson:text);if(mounted)setState((){_revision=r;_selected=null;_featureRevision=null;});});
  }
+ Future<void> _captureSelected()async{
+  final id=_selected,layer=_active,revision=_revision;
+  if(id==null||_busy||_kind!=null)return;
+  final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+    title:const Text('Chụp ảnh khảo sát'),
+    content:const Text('Ảnh JPEG sẽ gắn với đối tượng đã chọn, lưu mã hóa trong dự án bằng camera native. Không tự tải lên máy chủ.'),
+    actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Chụp'))],
+  ));
+  if(ok!=true||!mounted||_selected!=id||_active!=layer||_revision!=revision)return;
+  await _run(()async{
+    final status=jsonDecode(await widget.project.mediaKeyStatus(layerId:layer,expected:revision)) as Map;
+    if(status['native_camera']!=true||status['provider_available']!=true)throw StateError('Camera hoặc kho khóa native chưa khả dụng');
+    final receipt=jsonDecode(await widget.project.captureMediaPreview(layerId:layer,featureId:id,attachmentId:widget.uuid(),expected:revision)) as Map;
+    if(!mounted)return;
+    setState((){_revision=receipt['revision'].toString();_selected=null;_featureRevision=null;});
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã lưu ảnh mã hóa vào dự án')));
+  });
+ }
  Future<void> _delete()async{
   final id=_selected,fr=_featureRevision;if(id==null||fr==null)return;
   final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:const Text('Xóa đối tượng?'),content:Text(id),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Xóa'))]));
@@ -213,7 +231,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   await _run(()async{final r=jsonDecode(await widget.project.compensate(operationId:widget.uuid(),expected:_revision)) as Map;if(mounted)setState((){_revision=r['revision'].toString();_selected=null;_featureRevision=null;});});
  }
  @override Widget build(BuildContext context)=>PopScope(canPop:!_busy&&_kind==null,child:Scaffold(
-  appBar:AppBar(title:const Text('Unified Map'),actions:[IconButton(tooltip:'Đọc lại revision',onPressed:_busy||_kind!=null?null:()=>unawaited(_run(_refreshRevision)),icon:const Icon(Icons.refresh))]),
+  appBar:AppBar(title:const Text('Unified Map'),actions:[IconButton(tooltip:'Chụp ảnh đối tượng đã chọn',onPressed:_busy||_kind!=null||_selected==null?null:()=>unawaited(_captureSelected()),icon:const Icon(Icons.camera_alt_outlined)),IconButton(tooltip:'Đọc lại revision',onPressed:_busy||_kind!=null?null:()=>unawaited(_run(_refreshRevision)),icon:const Icon(Icons.refresh))]),
   body:Stack(children:[
    Positioned.fill(child:MapLibreMap(styleString:jsonEncode(_style),initialCameraPosition:widget.initialCamera??const CameraPosition(target:LatLng(11,106.7),zoom:8),onMapCreated:(m)=>_map=m,onStyleLoadedCallback:(){_loaded=true;_schedule();unawaited(_loadInitial());},onCameraIdle:_schedule,trackCameraPosition:true,onMapClick:(p,c)=>unawaited(_tap(p,c)))),
    Positioned(top:8,right:8,child:Card(child:Column(mainAxisSize:MainAxisSize.min,children:[
