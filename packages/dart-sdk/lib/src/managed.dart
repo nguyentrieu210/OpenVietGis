@@ -78,6 +78,12 @@ final class ManagedClient {
     return _request('GET',_registry([..._mobileProject,'layers'],{'limit':'$limit',if(afterId!=null)'after_id':afterId}));
   }
   Future<Json> mobileProjectPlugins()=>_request('GET',_registry([..._mobileProject,'plugins']));
+  Future<Json> mobileProjectFeatures(String layer,{required String contentRevision,required String schemaRevision,String? afterFeatureId,int limit=50}){
+    _id(layer);
+    final pin=RegExp(r'^[a-f0-9]{64}$');
+    if(!pin.hasMatch(contentRevision)||!pin.hasMatch(schemaRevision)||limit<1||limit>100||afterFeatureId!=null&&!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(afterFeatureId))throw ArgumentError('Invalid feature read pins');
+    return _request('GET',_registry([..._mobileProject,'layers',layer,'features'],{'content_revision':contentRevision,'schema_revision':schemaRevision,'limit':'$limit',if(afterFeatureId!=null)'after_feature_id':afterFeatureId}));
+  }
   Future<Json> marketplaceCatalog()=>_request('GET',_registry(['marketplace','catalog']));
   Future<Json> installedManifests()=>_request('GET',_registry([..._org,'extensions','manifests']));
   Future<Json> projectActivations()=>_request('GET',_registry([..._extensions,'activations']));
