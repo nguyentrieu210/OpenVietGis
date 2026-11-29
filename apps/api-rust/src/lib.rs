@@ -53,6 +53,7 @@ pub mod tile_cache;
 pub(crate) mod tilesets;
 pub(crate) mod tilesets_codec;
 pub(crate) mod transfers;
+pub(crate) mod workbench_layout;
 
 use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::middleware as axum_mw;
