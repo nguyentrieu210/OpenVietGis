@@ -6,6 +6,7 @@ import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,readRecent,saveRecent} from "./StudioShell";
+import {CommandRegistry,commandSpec,type CatalogCommandId,type CommandContext} from "@openvietgis/ui-react/commands";
 
 const MAX_DOCUMENTS=3; // Host also enforces its shared eight-handle budget.
 type StudioDocument=Opened & {mode:StudioMode};
@@ -117,35 +118,37 @@ export default function DesktopEntry(){
   };
   const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"layout",label:"In & xuất bản"}];
   const dispatchStudio=(id:string)=>window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:id}));
-  const command=(id:string,group:string,vi:string,en:string,enabled:boolean,run:()=>void):Command=>({id,group,labels:{vi,en},platforms:["desktop"],enabled:()=>enabled,run});
+  const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
-    command("project.new","Tệp","Dự án mới","New project",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())createProject(name.trim().slice(0,128),mode)}),
-    command("project.open","Tệp","Mở dự án khác","Open project",ready&&!unifiedMode,()=>setHome(true)),
-    command("project.restore","Tệp","Khôi phục dự án","Restore project",projectReady&&!unifiedMode,restore),
-    command("project.restore_gpkg","Tệp","Khôi phục GeoPackage","Restore GeoPackage",projectReady&&!unifiedMode,()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}})),
-    command("project.backup","Tệp","Sao lưu dự án","Back up project",projectReady&&!!opened&&!unifiedMode,()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})),
-    command("project.close","Tệp","Đóng dự án","Close project",projectReady&&!!opened&&!unifiedMode&&!home,()=>void execute(close)),
-    command("edit.undo","Biên tập","Hoàn tác","Undo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.undo")),
-    command("edit.redo","Biên tập","Làm lại","Redo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.redo")),
-    command("view.layers","Hiển thị","Lớp & dữ liệu","Layers and data",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
-    command("view.attributes","Hiển thị","Bảng thuộc tính","Attribute table",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.attributes")),
-    command("layer.manage","Lớp","Quản lý lớp","Manage layers",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
-    command("layer.import_geojson","Lớp","Nhập GeoJSON","Import GeoJSON",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.import_geojson")),
-    command("workspace.gis","GIS","Không gian GIS","GIS workspace",ready,()=>returnLocal("gis")),
-    command("workspace.cad","CAD","Không gian CAD","CAD workspace",projectReady,()=>switchAdvanced("cad")),
-    command("workspace.3d","3D","Không gian 3D","3D workspace",projectReady,()=>switchAdvanced("scene")),
-    command("workspace.photo","Flycam","Xử lý ảnh Flycam","Photogrammetry workspace",ready,()=>returnLocal("photo")),
-    command("view.photo","Flycam","Bảng xử lý Flycam","Photogrammetry panel",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.photo")),
-    command("workspace.processing","Xử lý","Công cụ xử lý","Processing workspace",projectReady,()=>switchAdvanced("analysis")),
-    command("workspace.plugins","Plugins","Plugin & Processing","Plugins and processing",projectReady,()=>switchAdvanced("analysis")),
-    command("workspace.layout","Cửa sổ","In & xuất bản","Print and layout",projectReady,()=>switchAdvanced("layout")),
-    command("window.move_display","Cửa sổ","Di chuyển sang màn hình khác","Move to another display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
-    command("help.diagnostics","Trợ giúp","Chẩn đoán hệ thống","System diagnostics",true,()=>setDiagnostics(v=>!v)),
+    command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())createProject(name.trim().slice(0,128),mode)}),
+    command("project.open",ready&&!unifiedMode,()=>setHome(true)),
+    command("project.restore",projectReady&&!unifiedMode,restore),
+    command("project.restore_gpkg",projectReady&&!unifiedMode,()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}})),
+    command("project.backup",projectReady&&!!opened&&!unifiedMode,()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})),
+    command("project.close",projectReady&&!!opened&&!unifiedMode&&!home,()=>void execute(close)),
+    command("edit.undo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.undo")),
+    command("edit.redo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.redo")),
+    command("view.layers",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
+    command("view.attributes",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.attributes")),
+    command("layer.manage",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
+    command("layer.import_geojson",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.import_geojson")),
+    command("workspace.gis",ready,()=>returnLocal("gis")),
+    command("workspace.cad",projectReady,()=>switchAdvanced("cad")),
+    command("workspace.3d",projectReady,()=>switchAdvanced("scene")),
+    command("workspace.photo",ready,()=>returnLocal("photo")),
+    command("view.photo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.photo")),
+    command("workspace.processing",projectReady,()=>switchAdvanced("analysis")),
+    command("workspace.plugins",projectReady,()=>switchAdvanced("analysis")),
+    command("workspace.layout",projectReady,()=>switchAdvanced("layout")),
+    command("window.move_display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
+    command("help.diagnostics",true,()=>setDiagnostics(v=>!v)),
+    command("command.palette",true,()=>setPalette(v=>!v)),
   ];
-  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPalette(v=>!v)}if((e.ctrlKey||e.metaKey)&&!e.repeat&&!e.defaultPrevented&&!unifiedMode&&!document.querySelector("dialog[open]")){if(e.key.toLowerCase()==="n"&&!e.shiftKey){e.preventDefault();if(ready)setHome(true)}if(e.key.toLowerCase()==="w"&&e.shiftKey){e.preventDefault();if(projectReady)void execute(close)}}if(e.key==="Escape")setPalette(false)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[unifiedMode,ready,projectReady,execute,close]);
+  const commandContext=():CommandContext=>({scope:opened?.id??"desktop-home",locale:"vi",platform:"desktop",documentType:unifiedMode?advancedMode:mode,capabilities:new Set(Object.entries(caps??{}).filter(([,v])=>v===true).map(([k])=>k))});
+  useEffect(()=>{const registry=new CommandRegistry();for(const c of commands)registry.register(c);const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPalette(false);return}void registry.keyboard(e,commandContext).catch(err=>setMessage(err instanceof Error?err.message:String(err)))};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[commands]);
   useEffect(()=>{document.title=opened&&!home&&!unifiedMode?(recent[opened.id]?.name??"Dự án")+" — OpenVietGIS Studio":"OpenVietGIS Studio"},[opened,home,unifiedMode,recent]);
   return <div className="ovg-desktop ovg-studio">
-    <div className="studio-menubar"><StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)} onError={setMessage} context={()=>({scope:opened?.id??"desktop-home",locale:"vi",platform:"desktop",documentType:unifiedMode?advancedMode:mode,capabilities:new Set(Object.entries(caps??{}).filter(([,v])=>v===true).map(([k])=>k))})}/><span className="studio-spacer"/><button className="studio-search" title="Tìm lệnh (Ctrl+K)" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details></div>
+    <div className="studio-menubar"><StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)} onError={setMessage} context={commandContext}/><span className="studio-spacer"/><button className="studio-search" title="Tìm lệnh (Ctrl+K)" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details></div>
     <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
     {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ hiện tại; chưa hỗ trợ cửa sổ tài liệu độc lập.</small></section>}
     {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={()=>setHome(true)}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?" •":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]} onClick={()=>void execute(()=>closeDocument(d.id))}>×</button></div>)}</nav>}

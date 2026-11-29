@@ -67,10 +67,11 @@ class MapPage extends ConsumerWidget{
   @override
   Widget build(BuildContext context,WidgetRef ref){
     final c=ref.watch(controllerProvider); final vi=c.vi;
+    String commandLabel(String id)=>ovgCommandSpec(id).label(vi);
     return Scaffold(
       appBar:AppBar(title:const Text('OpenVietGIS'),actions:[
-        IconButton(tooltip:tr(vi,'Tìm kiếm','Search'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
-        IconButton(tooltip:tr(vi,'Không gian làm việc','Workspaces'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
+        IconButton(tooltip:commandLabel('search.open'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
+        IconButton(tooltip:commandLabel('project.open'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
         IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
       ]),
       body:OvgAdaptiveWorkspace(
@@ -92,13 +93,13 @@ class MapPage extends ConsumerWidget{
           return ListView(padding:const EdgeInsets.symmetric(vertical:8),children:[
             ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:()=>go('/workspaces')),
             ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:()=>go('/unified')),
-            ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(importFile(context,c));}),
-            ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(exportFile(context,c));}),
-            ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:()=>go('/attributes')),
-            ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:()=>go('/survey')),
-            ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:()=>go('/processing')),
-            ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:()=>go('/cloud')),
-            ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
+            ListTile(leading:const Icon(Icons.file_open),title:Text(commandLabel('layer.import_geojson')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(importFile(context,c));}),
+            ListTile(leading:const Icon(Icons.share),title:Text(commandLabel('layer.export_geojson')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(exportFile(context,c));}),
+            ListTile(leading:const Icon(Icons.table_chart),title:Text(commandLabel('view.attributes')),enabled:c.ready&&!c.busy,onTap:()=>go('/attributes')),
+            ListTile(leading:const Icon(Icons.gps_fixed),title:Text(commandLabel('survey.gps')),enabled:c.ready&&!c.busy,onTap:()=>go('/survey')),
+            ListTile(leading:const Icon(Icons.account_tree),title:Text(commandLabel('workspace.processing')),enabled:c.ready&&!c.busy,onTap:()=>go('/processing')),
+            ListTile(leading:const Icon(Icons.cloud),title:Text(commandLabel('cloud.connect')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:()=>go('/cloud')),
+            ListTile(leading:const Icon(Icons.extension),title:Text(commandLabel('workspace.plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
           ]);
         }),
       ),

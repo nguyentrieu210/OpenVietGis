@@ -9,7 +9,7 @@ export class CommandRegistry{
  reason(id:string,c:CommandContext){const cmd=this.commands.get(id);if(!cmd)return 'unknown';if(cmd.platforms&&c.platform&&!cmd.platforms.includes(c.platform))return 'unsupported-platform';if(cmd.documentTypes&&c.documentType&&!cmd.documentTypes.includes(c.documentType))return 'unsupported-document';if(cmd.capability&&!c.capabilities.has(cmd.capability))return 'forbidden';if(cmd.permission&&(!c.permissions||!c.permissions.has(cmd.permission)))return 'forbidden';if(this.active.has(id)||cmd.enabled?.(c)===false)return 'disabled';return null}
  list(c:CommandContext){return [...this.commands.values()].map(x=>({id:x.id,label:x.labels[c.locale],group:x.group,shortcut:x.shortcut,reason:this.reason(x.id,c)}))}
  async execute(id:string,context:()=>CommandContext){const c=context();if(this.reason(id,c))throw Error('Command denied');const cmd=this.commands.get(id)!;this.active.add(id);try{await cmd.run(c)}finally{this.active.delete(id)}}
- async keyboard(e:KeyboardEvent,context:()=>CommandContext){if(e.isComposing||e.repeat||e.defaultPrevented||(e.target instanceof Element&&e.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-modal="true"]')))return false;let key:string;try{key=normalizeShortcut([e.ctrlKey?'ctrl':'',e.altKey?'alt':'',e.shiftKey?'shift':'',e.metaKey?'meta':'',e.key===' '?'space':e.key].filter(Boolean).join('+'))}catch{return false}const id=this.shortcuts.get(key);if(!id||this.reason(id,context()))return false;e.preventDefault();await this.execute(id,context);return true}
+ async keyboard(e:KeyboardEvent,context:()=>CommandContext){if(e.isComposing||e.repeat||e.defaultPrevented||(typeof Element!=='undefined'&&e.target instanceof Element&&e.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[aria-modal="true"]')))return false;let key:string;try{key=normalizeShortcut([e.ctrlKey?'ctrl':'',e.altKey?'alt':'',e.shiftKey?'shift':'',e.metaKey?'meta':'',e.key===' '?'space':e.key].filter(Boolean).join('+'))}catch{return false}let id=this.shortcuts.get(key);if(!id&&e.metaKey&&!e.ctrlKey)id=this.shortcuts.get(key.replace('meta','ctrl'));if(!id||this.reason(id,context()))return false;e.preventDefault();await this.execute(id,context);return true}
 }
 // Adapter for the existing CoreCommand registry; retain alias/argument behavior in the host.
 export function coreCommandViews(registry:CommandRegistry,context:()=>CommandContext){
@@ -18,3 +18,4 @@ export function coreCommandViews(registry:CommandRegistry,context:()=>CommandCon
 export {CommandPalette} from './palette';
 
 export * from './discovery';
+export * from './catalog.generated';

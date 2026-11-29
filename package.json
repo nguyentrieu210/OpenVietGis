@@ -33,7 +33,9 @@
     "validate:spec065:shell": "node apps/web-next/qgis-parity-shell-smoke.mjs",
     "build:desktop": "node tools/build-platform.mjs desktop",
     "build:mobile": "node tools/build-platform.mjs mobile",
-    "build:all": "node tools/build-platform.mjs all"
+    "build:all": "node tools/build-platform.mjs all",
+    "generate:ui-commands": "node tools/generate-ui-commands.mjs",
+    "validate:ui-commands": "node tools/generate-ui-commands.mjs --check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -9,6 +9,8 @@ test('command conflicts, dynamic permissions, preferences and plugin schema guar
  const scoped={id:'layer.edit',labels:{en:'Edit',vi:'Sửa'},group:'layer',platforms:['web','desktop'] as const,documentTypes:['gis'],permission:'feature.write',run:()=>{count++}};
  r.register(scoped);const denied={...c,platform:'mobile' as const,documentType:'gis',permissions:new Set(['feature.write'])};expect(r.reason(scoped.id,denied)).toBe('unsupported-platform');
  const allowed={...denied,platform:'desktop' as const};expect(r.reason(scoped.id,allowed)).toBeNull();await r.execute(scoped.id,()=>allowed);expect(count).toBe(2);
+ const shortcut={id:'command.palette',labels:{en:'Command palette',vi:'Tìm lệnh'},group:'view',shortcut:'ctrl+k',run:()=>{count++}};r.register(shortcut);
+ let prevented=false;const meta={key:'k',metaKey:true,ctrlKey:false,altKey:false,shiftKey:false,isComposing:false,repeat:false,defaultPrevented:false,target:null,preventDefault:()=>{prevented=true}} as unknown as KeyboardEvent;expect(await r.keyboard(meta,()=>c)).toBe(true);expect(prevented).toBe(true);expect(count).toBe(3);
  expect(cleanPreferences({theme:'invalid',locale:'en'}).theme).toBe('system');
  const s:UniversalSession={scopeId:'p',sessionId:'s1',nodes:[{id:'a',kind:'button',label:'x',binding:'bad',children:[]}],actions:new Set(),fields:new Set(),invoke:async()=>{},isCurrent:()=>true};expect(validatePresentation(s)).toBe(false);
 });

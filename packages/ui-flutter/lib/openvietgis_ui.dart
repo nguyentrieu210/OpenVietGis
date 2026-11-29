@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
 export 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
+export 'src/command_catalog.g.dart';
 class OvgButton extends StatelessWidget {
  final String label; final VoidCallback? onPressed; final bool busy;
  const OvgButton({super.key,required this.label,this.onPressed,this.busy=false});
