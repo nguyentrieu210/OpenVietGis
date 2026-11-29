@@ -7,6 +7,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'src/rust/api/simple.dart';
 import 'geometry_draft.dart';
+import 'layer_tree_state.dart';
 
 const _empty=<String,dynamic>{'type':'FeatureCollection','features':[]};
 const _style=<String,Object>{
@@ -243,23 +244,25 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
        trailing:Wrap(children:[
         IconButton(tooltip:'Bật toàn nhóm',icon:const Icon(Icons.visibility),onPressed:()=>update((){
          final members=order.where((id)=>groups[id]==name).toSet();
-         if({...selected,...members}.length>8){warning='Vượt giới hạn 8 lớp';return;}
-         selected.addAll(members);warning=null;
+         final next=showLayerGroup(selected,members);
+         if(next==null){warning='Vượt giới hạn 8 lớp';return;}
+         selected..clear()..addAll(next);warning=null;
         })),
         IconButton(tooltip:'Ẩn nhóm (giữ lớp đang chỉnh sửa)',icon:const Icon(Icons.visibility_off),onPressed:()=>update((){
-         selected.removeWhere((id)=>id!=active&&groups[id]==name);warning=null;
+         final next=hideLayerGroup(selected,order.where((id)=>groups[id]==name),active);
+         selected..clear()..addAll(next);warning=null;
         })),
        ]),
       ),
      ])),
     ]),
     Expanded(child:ReorderableListView(buildDefaultDragHandles:false,onReorder:(from,to)=>update((){
-     if(to>from)to--;final id=order.removeAt(from);order.insert(to,id);
+     reorderLayer(order,from,to);
     }),children:[
     for(var i=0;i<order.length;i++)ExpansionTile(
      key:ValueKey(order[i]),
      leading:Checkbox(value:selected.contains(order[i]),onChanged:(v)=>update((){
-      final id=order[i];if(v==true&&selected.length<8){selected.add(id);}else if(v==false&&id!=active){selected.remove(id);}
+      final id=order[i];if(v==true){if(selected.length>=8&&!selected.contains(id)){warning='Vượt giới hạn 8 lớp';return;}selected.add(id);}else if(v==false&&id!=active){selected.remove(id);}else if(v==false){warning='Không thể ẩn lớp đang chỉnh sửa';return;}warning=null;
      })),
      title:Row(children:[Expanded(child:Text(_layerName(order[i]),maxLines:1,overflow:TextOverflow.ellipsis)),ReorderableDragStartListener(index:i,child:const Padding(padding:EdgeInsets.all(8),child:Icon(Icons.drag_handle)))]),
      subtitle:Text('${order[i]==active?'Đang chỉnh sửa':'Lớp ${i+1}'}${groups[order[i]]==null?'':' · ${groups[order[i]]}'}'),
