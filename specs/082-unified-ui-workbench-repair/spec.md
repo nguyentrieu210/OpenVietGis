@@ -1,9 +1,9 @@
-# SPEC 082 — One Core, Three Platforms: Unified UI & Workbench Repair
+# SPEC 082 — One Core, Three Platforms: Unified UI & Workbench Repair (Revision 2)
 
 **Product:** OpenVietGIS / OpenVietGIS Studio  
-**Status:** Owner-approved requirements; implementation pending.  
+**Status:** Owner-approved Revision 2 requirements; implementation pending.  
 **Parent roadmap:** R004, R014. Related: SPEC 065, 072, 073, 074, 075, 076, 077, 080, 081.  
-**Baseline:** main 3b5eb4b377d084316788236e0d75ed5bc73b96ad (2026-11-30).
+**Baseline:** main 3b5eb4b377d084316788236e0d75ed5bc73b96ad (2026-11-30). SPEC 081 is a parallel Desktop candidate, not an assumed merged prerequisite.
 
 ## 1. Product intent
 Repair UI architecture across the entire platform, not individual CSS symptoms. The reported GIS layout allocates approximately 65–72% of visible width to Layers and leaves the map unusably narrow. Desktop combines a fixed 270px outer sidebar with inner docks and exposes development diagnostics as product UI. The audited baseline has 60 tracked CSS files in web-next/src and ui-react/src, 704 literal !important occurrences, 524 in qgis-theme.css and qgis-workspace.css. These are evidence of maintenance risk, not arbitrary deletion targets.
@@ -45,3 +45,98 @@ GIS: synchronized layer tree, source browser, map navigation/selection, editing/
 
 ## 9. Functional quality
 All platform UI must retain project data, tenant isolation, CRS, source fidelity, offline behavior, audit history and undo/redo. Avoid remounts and duplicate GPU renderers during layout operations. Visual density, text contrast, focus order, keyboard navigation, screen reader names, loading/error/empty/read-only/offline states and capability messages are consistent. Actual web browser, native desktop windows and Flutter devices must demonstrate applicable interactions and visual behavior, including narrow viewports, DPI, theme/density, overflow, panel resize/restore, pointer cancellation, dialog behavior, plugin lifecycle and ongoing edits. Mock IPC or screenshot alone cannot establish native correctness. One source revision can produce Web deployment assets, native Desktop packages and Android/iOS packages with compatible versions; platform signing and OS packaging requirements remain explicit. No engine, platform or release is claimed complete merely because a common UI package compiles.
+
+## 10. Canonical ownership and shared application contracts (082.01–082.07)
+
+The platform has one authoritative definition for each shared concern, not one physical UI implementation for every runtime. Existing packages are extended before creating new ones. The following ownership rules apply:
+
+| Concern | Authoritative source and expected behavior |
+| --- | --- |
+| Spatial/business operations | Existing Rust crates and authoritative service/local engine contracts; TypeScript and Dart invoke equivalent supported operations without duplicating geometry or authorization logic. |
+| API and IPC | Existing versioned contracts and generated/bound SDKs in client-sdk and dart-sdk; native bridge contracts retain capability and transport boundaries. |
+| Visual tokens | packages/design-tokens/tokens.json; CSS, Tailwind and Dart outputs are generated from it, not edited independently. |
+| Shared components | ui-react for Web/Desktop and ui-flutter for Mobile, with shared semantic component roles, properties, events and states; platform-specific rendering is explicit. |
+| Workspace model | Existing spatial-workspace package and compatible language-neutral schema for supported document, layout, scope and selection concepts; adapters translate physical presentation without introducing a second authority. |
+| Commands and capabilities | One canonical semantic command/capability catalog using existing registries and contracts; clients bind actions and presentation to the same IDs and required capabilities. |
+| Plugins | Existing plugin-sdk and flutter-plugin-sdk, with compatible versioned manifests and declarative contribution contracts; no independent plugin runtime. |
+| Localization and icons | Stable semantic message and icon IDs with canonical resources and platform mappings; Vietnamese and English, accessible names, consistent meaning and fallback. |
+
+Rust is shared at source/contract level; browser-to-service, native in-process/FFI and offline execution may be distinct runtime paths. No requirement to ship the entire server inside every client or introduce a new database, renderer or runtime solely to achieve a sharing metric. Shared code executes at the appropriate trust boundary. Browser/mobile visibility is not authorization.
+
+A common business or contract change has one authoritative definition and propagates to all applicable consumers through their bindings. A visual token change propagates to CSS/Tailwind and Flutter outputs. A React component change affects Web/Desktop consumers of that component. Flutter consumes equivalent semantics through its own renderer, not CSS or JSX. Incompatibilities must be visible; no silently divergent generated output, command ID or duplicate implementation presented as shared functionality.
+
+### 10.1 Command and component behavior
+
+A command definition has a stable ID, localized label, icon role, category, parameter/result contract, applicable platforms and document types, required capability/permission, state and conflict prerequisites, and default shortcut where meaningful. Native menus, web menus, toolbar, context menu, command palette, keyboard and mobile action sheets dispatch through the same semantic command. Dynamic context determines enabled, disabled, hidden, checked and busy behavior; disabled reasons are localized and actionable. Authorization and domain validation are rechecked by the authoritative operation. No second delete/edit/save implementation in a panel or host.
+
+Shared component contracts describe purpose, inputs/outputs, selection and focus behavior, disabled/loading/error/empty/read-only states, validation, keyboard/touch behavior, localization, accessibility and semantic token usage. Core component primitives, trees, data grids, dialogs, dock headers, menus and toolbars are reused by first-party modules and approved plugin contributions. A platform may vary physical layout and input affordance but not business semantics. Plugin and application components cannot redefine core component contracts or bypass capability rules.
+
+### 10.2 Authoritative state and lifecycle
+
+The application model distinguishes durable domain state, transient document/session state, and presentation preferences. Each active project/document has one authoritative scoped state owner per client session; remote business data remains authoritative at the service, native local data at its approved store. Shared types/events describe state across runtimes; no requirement for a single JavaScript store shared with Dart or across tenants/devices.
+
+| State | Ownership and behavior |
+| --- | --- |
+| Project/document/layers | Scoped project/session model references authoritative data and stable document/layer IDs; panels subscribe to the same model. |
+| Selection/editing | Document-scoped selection, active feature/layer, drafts, undo/redo and edit guards; map, table, inspector and layer tree agree on the active document. |
+| Workspace/layout | Presentation-only state keyed by account, organization, project, workspace and device as appropriate; no business writes from layout changes. |
+| Commands/capabilities | Derived from current scoped state, host features and verified permissions; stale or conflicting actions are rejected. |
+| Jobs | Authoritative job ID, input scope, progress and terminal outcome; dock changes never restart or duplicate jobs. |
+| Plugins | Authorized registry/lifecycle and active contributions; revocation removes inaccessible panels and commands safely. |
+| Theme/density | Shared semantic preferences with appropriate local/OS persistence; independent of document data. |
+
+Concurrent remote/local edits use existing revision/conflict contracts. Async responses are scoped to the originating project/document and stale results cannot replace the active state. Opening, hiding, moving or resizing a panel does not reset camera, selection, undo history, drafts or job identity. Closing/switching a dirty document uses Save / Discard / Cancel where applicable, with cancellation leaving the prior session intact. Unmounting is deliberate when a document is truly closed or access is revoked. UI caching never bypasses authorization or revocation.
+
+## 11. CSS ownership, isolation and legacy retirement (082.04, 082.16)
+
+The styling hierarchy is tokens, scoped base, shared components, application shell, workbench layout, workspace styles, plugin styles and explicit vendor adapters. Cascade layers or equivalent scoped ownership prevent accidental cross-surface overrides; vendor adaptations are bounded to their integration, not a global highest-priority override. Base rules are limited to documented global defaults. Application shells control frame layout, not inner component restyling. Workspaces own domain-specific visuals; plugin CSS is isolated to its authorized contribution root and cannot target the host, other plugins or core components. Marketing/auth styles are isolated from spatial workspaces. Desktop styles must not globally override all descendant buttons, headers, maps or Dockview internals. Mobile obtains generated Dart tokens and corresponding ui-flutter behavior.
+
+Existing legacy selectors, duplicate components and conflicting layout owners are retired when each consumer has functional replacement. No broad new !important rule, arbitrary duplicate color/spacing values or blanket vendor reset as a substitute for fixing ownership. Necessary vendor exceptions remain narrowly scoped and documented. Token-derived outputs cannot be manually overridden. The audit counts are diagnostic baselines; success is absence of conflicting ownership and preserved behavior, not simply deleting a fixed number of CSS files or !important declarations. Recovery paths remain available until their replacement is proven and must not run as competing layout engines in a single workspace.
+
+## 12. Workbench geometry and lifecycle refinement (082.08, 082.13)
+
+Distinguish primary document panels (map, drawing, scene, imagery or layout), deliberate comparison documents, ordinary tool panels, bottom auxiliary tools and optional floating windows. Tool sizes are constrained by current content area and density; document panels are not subject to a generic 420px maximum. The usable workspace is measured after application chrome, excluding only explicit overlays. For normal default layouts at >=1280 CSS px workspace width, central document width is at least 65% with one ordinary side group and 50% with two. Preserve at least 360 CSS px and 240 CSS px height for the active document when available; when the available viewport cannot satisfy these dimensions, collapse optional docks into reachable tabs/drawers or use document focus, rather than create horizontal scrolling. Default bottom tool groups take no more than 35% of available workspace height when the central document is active. Explicit comparison, maximize and dedicated analysis layouts may opt into different allocations with a visible recovery command.
+
+| Event | Required visible behavior |
+| --- | --- |
+| Drag past boundary | Splitter stops at valid limits, does not collapse the active document unintentionally or trigger an invalid saved size. |
+| Pointer cancellation, release outside, blur | Drag/select state ends, temporary rectangle/ghost disappears, capture and cursor reset; no unintended edit is committed. |
+| Resize window / browser zoom / DPI / monitor change | Recompute available logical viewport, constrain docks and keep document usable; floating windows stay reachable; no duplicate canvas. |
+| Multiple tool panels | Reuse groups/tabs or collapse secondary tools before exhausting viewport; active document remains accessible. |
+| Restore/import old layout | Validate schema, registry, scope and geometry; migrate or normalize recoverable sizes, otherwise restore a safe preset without altering data. |
+| Hide/reopen or auto-hide | Tool is discoverable through Window/menu/edge affordance; state is preserved where safe; focused document does not lose draft. |
+| Plugin disabled or permission revoked | Remove unauthorized contribution and repair empty groups, focus and layout references; do not keep hidden unauthorized data. |
+| Maximize/restore | Restore valid prior arrangement without changing document identity or camera; revalidate if viewport changed. |
+| Switch workspace/preset | Keep the application frame and active project; preserve independent document state and unsaved work; explicit save/discard/cancel if required. |
+
+Panel header contextual actions and Window menu replace always-visible repetitive docking controls. Keyboard equivalents and discoverable tooltips support users who cannot drag. Splitters expose role, orientation, accessible name and keyboard resize semantics. Native popout/multi-monitor behavior only appears for negotiated host capabilities; unsupported operations explain why. Device-local geometry and portable semantic presets are distinguished; restoring a Desktop preset on Mobile does not import physical window coordinates.
+
+## 13. Web, Desktop and Mobile shell boundaries (082.09–082.11)
+
+The Web and Tauri Desktop share React component implementations and an application-shell contract, with host adapters for native menu, window controls, file pickers, offline storage, transport and platform shortcuts. Native chrome must not be duplicated by a second ornamental title bar. Web retains browser-appropriate navigation, project/account switching and collaboration. Desktop remains independently usable offline, without requiring cloud login or navigation to the website. Standalone/connected/hybrid status is capability-aware and truthful.
+
+SPEC 081 defines the professional Desktop product requirements and UAV workflow; SPEC 082 owns shared shell/component/state/docking corrections and cross-platform convergence. Integrate the existing SPEC 081 candidate without creating another Desktop shell, copying its implementation or treating its unmerged branch as already available. Resolve overlapping components into the existing shared owner, preserve native app identifiers, data paths and IPC security. The production shell includes the same project/document workspace semantics, not permanent duplicate sidebars. A project home may occupy the document area before opening a project but does not consume a fixed second sidebar during editing.
+
+Flutter Mobile implements equivalent applicable commands and project/document workflows with native touch-first navigation, adaptive phone/tablet layout, safe areas, drawers/sheets, keyboard-aware forms, screen reader labels and text scaling. A map remains available while inspecting layers and selection; opening a sheet or rotating preserves the current document and edit state. Field survey, offline maps, feature editing, attributes, forms, sync and plugin tools use shared contracts. Mobile availability is capability-based, not inferred from a menu entry on Desktop. Native CAD/3D/UAV capabilities are not promised merely by sharing a command manifest.
+
+## 14. Cross-platform plugin UI (082.12)
+
+One versioned manifest describes stable plugin identity, required core/SDK version, platform availability, permission and capability requirements, semantic commands, declarative panel/action contributions and optional workspace presets. Existing SDK adapters resolve contributions into dock panels, context menus and toolbar actions on Web/Desktop, and accessible sheets, routes or actions on Mobile. A plugin that has no mobile renderer or compatible native capability is shown as unsupported with a reason; it does not load arbitrary third-party executable UI to simulate parity. Uninstall, disable, version upgrade and permission revocation reconcile registry, saved layouts and active state. Plugins never obtain privileged IPC or cross-tenant access from a UI contribution.
+
+## 15. Performance and resource behavior (082.14)
+
+Ordinary layout interaction must respond interactively without recurring long main-thread stalls; resizing schedules renderer size updates rather than destroying and recreating renderers. Large layer trees, attribute tables and job/photo lists use bounded rendering/virtualization where suitable; expensive work runs through existing jobs or workers. Hidden/inactive document rendering is throttled when safe. Close/uninstall releases resources, listeners, observers, GPU handles and pending work according to lifecycle ownership; repeated open/close/resize cycles cannot produce unbounded memory or listener growth. Multiple map/scene documents retain independent identity while using bounded renderer budgets. Resource shortages show real warnings and safe recovery rather than freezing the interface.
+
+Performance is evaluated on declared representative hardware, viewport, data volume and operation sequences, using repeatable baseline comparison of frame responsiveness, input delay, resize time, renderer mount counts, CPU/GPU and memory. Acceptance requires no material regression in existing qualified workflows and no unrelated renderer remount during ordinary layout moves. Numeric latency/FPS/RAM budgets are established from measured baselines before claiming performance qualification, not invented across all devices.
+
+Accessibility includes readable contrast (normally 4.5:1 text and 3:1 meaningful non-text controls), visible keyboard focus, logical focus order, accessible control names, screen reader state, reduced motion, and appropriate target size. Validate application dialogs, menus, trees, toolbars and command palette in both themes, all supported densities and representative font/display scaling. Vendor canvas accessibility limitations are disclosed; equivalent supported keyboard/data controls remain reachable.
+
+## 16. Unified build and artifact identity (082.15)
+
+One source revision yields compatible Web assets, Desktop packages and Mobile packages. A root build interface exposes build:web, build:desktop, build:mobile and build:all (or equivalent documented root entry points with these semantics), with platform/architecture selection and clear unsupported-host errors. build:all may coordinate multiple compatible build environments rather than pretending all native artifacts can be produced on Linux. Windows, macOS and Linux Desktop and Android/iOS Mobile retain native SDK/toolchain, packaging and signing constraints. Unsigned development packages are distinguishable from signed distribution packages; unavailable signing or host resources do not count as successful release artifacts.
+
+Generated tokens/contracts/bindings are reproducible from their authoritative source and stale outputs are detected. Each artifact identifies source commit, product version, target platform/architecture, compatible core/API/IPC/SDK and design-token versions or hashes, and artifact identity/checksum. Build outputs do not embed credentials or signing secrets. Shared dependency changes propagate to all applicable platform builds; platform-only changes remain scoped. A successfully compiled Web artifact is not evidence that Desktop or Mobile packages built or passed native behavior verification. Partial platform results are reported individually. Existing CI and release authorization policies remain unchanged by this UI specification.
+
+## 17. Scope and convergence
+
+Requirement groups 082.01–082.16 extend SPEC 072/073/074/075/076/077/080 and the pending SPEC 081; they do not create competing engines, frontend repositories, stores, API versions or plugin runtimes. The product outcome is one coherent user experience across three presentation platforms, with native affordances and one authoritative definition of shared behavior. Existing verified functionality remains accessible throughout compatibility transitions. The scope of SPEC 082 is UI architecture, state/command integration, presentation convergence and reproducible platform build entry points; missing spatial algorithms, native capabilities and cloud services retain their owning specifications and cannot be fabricated or silently expanded by UI work. No requirement is satisfied by scaffolding, a disconnected mock, a menu label or an unverified package.
