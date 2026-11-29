@@ -20,3 +20,11 @@
 .ovg-docked-scene-host{flex:1;min-height:0;min-width:0;overflow:auto;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}.ovg-docked-scene-host>.ovg-scene-layers{position:relative;inset:auto;width:100%;max-width:none;max-height:none;box-sizing:border-box;box-shadow:none;border:0;border-radius:0;overflow:visible;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}.ovg-docked-scene-host>p{padding:10px}
 
 .ovg-dock-overview{padding:12px;overflow:auto;color:var(--ovg-ui-ink);background:var(--ovg-ui-surface);height:100%;box-sizing:border-box}.ovg-dock-overview li{margin:4px 0}
+
+.ovg-workspace-presets{font-size:var(--ovg-ui-type-xs)}
+.ovg-workspace-presets>summary{min-height:var(--ovg-ui-control-height);display:flex;align-items:center;padding:0 var(--ovg-ui-gap);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-ui);background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
+.ovg-workspace-presets-body{padding:var(--ovg-ui-gap);gap:var(--ovg-ui-gap);border-radius:var(--ovg-ui-radius-ui);max-height:min(65vh,460px);overflow:auto}
+.ovg-workspace-presets-body label,.ovg-workspace-presets-body>div{gap:var(--ovg-ui-field-gap)}
+.ovg-studio-dock-slot>.qgis-dock,.ovg-studio-dock-slot>.live-inspector,.ovg-studio-dock-slot>.qgis-table{color:var(--ovg-ui-ink);background:var(--ovg-ui-surface)}
+
+@media(max-width:600px){.ovg-workspace-presets[open]{flex-basis:100%}.ovg-workspace-presets-body{position:static;width:100%;box-sizing:border-box;max-height:none}}

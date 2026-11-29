@@ -12,7 +12,7 @@ function recordBox(a:Float64Array,i:number,s:Stride):Box{
 export function projectSnapRecords(g:Geometry,project:(p:Position)=>XY|null,mercator:boolean):SnapRecords{
  const vertices:number[]=[],segments:number[]=[];
  const line=(points:Position[])=>{let prev:XY|undefined;for(const p of points){const a=project(p);if(!a||!a.every(Number.isFinite)){prev=undefined;continue}vertices.push(a[0],a[1]);if(prev&&(!mercator||Math.abs(a[0]-prev[0])<20037508.342789244))segments.push(prev[0],prev[1],a[0],a[1]);prev=a}};
- if(g.type==="Point")line([g.coordinates]);else if(g.type==="MultiPoint")g.coordinates.forEach(p=>line([p]));else if(g.type==="LineString")line(g.coordinates);else if(g.type==="Polygon"||g.type==="MultiLineString")g.coordinates.forEach(line);else if(g.type==="MultiPolygon")g.coordinates.forEach(p=>p.forEach(line));
+ const visit=(g:Geometry)=>{if(g.type==="GeometryCollection"){g.geometries.forEach(visit);return}if(g.type==="Point")line([g.coordinates]);else if(g.type==="MultiPoint")g.coordinates.forEach(p=>line([p]));else if(g.type==="LineString")line(g.coordinates);else if(g.type==="Polygon"||g.type==="MultiLineString")g.coordinates.forEach(line);else if(g.type==="MultiPolygon")g.coordinates.forEach(p=>p.forEach(line))};visit(g);
  return {vertices:new Float64Array(vertices),segments:new Float64Array(segments)};
 }
 // Packed bounding-box hierarchy: one spatial sort, then O(n) bottom-up boxes.

@@ -32,7 +32,7 @@ export const setHotkeysEnabled = (on: boolean,storageKey=KEY) => { try { localSt
 
 export function comboOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): string {
   const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-  // Shifted symbols are reported as the symbol itself: "+" is Shift+=, "_" is Shift+-, "?" is Shift+/.
+  // Keep question mark distinct from slash (chat); normalize only zoom aliases.
   const shifted: Record<string, string> = { "+": "=", "_": "-" };
   const base = shifted[k] ?? k, shift = e.shiftKey && !(k in shifted) ? "Shift" : "";
   return [e.ctrlKey || e.metaKey ? "Ctrl" : "", e.altKey ? "Alt" : "", shift, base].filter(Boolean).join("+");
