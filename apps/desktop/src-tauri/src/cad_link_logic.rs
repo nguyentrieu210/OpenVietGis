@@ -14,7 +14,7 @@ fn linked_rows(store:&Store,link:&CadLink,cad:&crate::resource_files::Cad,meta:&
   if let Some(binding)=link.bindings.iter().find(|b|b.feature==row.id){
    let f=base.get(binding.handle.as_str()).ok_or("CAD_TOMBSTONE_RESTORED")?;
    let p=&row.image.attributes;
-   if p["cad_root"]!=link.root.to_string()||p["cad_asset"]!=link.asset.to_string()||p["cad_sha256"]!=meta.sha256||p["cad_handle"]!=binding.handle||p["cad_entity"]!=f["properties"]["entity"]||p["cad_layer"]!=f["properties"]["layer"]{return Err("CAD_PROVENANCE_MISMATCH")}
+   if p["cad_root"]!=link.root.to_string()||p["cad_asset"]!=link.asset.to_string()||p["cad_sha256"]!=meta.sha256||p["cad_handle"]!=binding.handle||p["cad_entity"]!=f["properties"]["entity"]||p["cad_layer"]!=f["properties"]["layer"]||source_epsg(p)?!=link.source_epsg{return Err("CAD_PROVENANCE_MISMATCH")}
   }else if row.image.attributes.as_object().map_or(true,|o|o.keys().any(|k|k.starts_with("cad_"))){return Err("UNBOUND_CAD_PROVENANCE")}
  }
  for(h,id)in &bindings{
@@ -25,7 +25,11 @@ fn linked_rows(store:&Store,link:&CadLink,cad:&crate::resource_files::Cad,meta:&
  }
  Ok((page.rows,bindings))
 }
-fn attrs(mut a:Value,root:Uuid,asset:Uuid,sha:&str,f:&Value)->Value{
+fn source_epsg(a:&Value)->R<u32>{
+ match a.get("cad_source_epsg"){None=>Ok(4326),Some(v)=>v.as_u64().and_then(|v|u32::try_from(v).ok()).filter(|v|*v>0&&*v<=999999).ok_or("CAD_CRS_PROVENANCE_MISMATCH")}
+}
+fn attrs(mut a:Value,root:Uuid,asset:Uuid,sha:&str,f:&Value,epsg:u32)->Value{
+ a["cad_source_epsg"]=serde_json::json!(epsg);
  a["cad_root"]=serde_json::json!(root);a["cad_asset"]=serde_json::json!(asset);a["cad_sha256"]=serde_json::json!(sha);
  a["cad_handle"]=f["properties"]["handle"].clone();a["cad_layer"]=f["properties"]["layer"].clone();a["cad_entity"]=f["properties"]["entity"].clone();a
 }
@@ -34,23 +38,25 @@ fn geometry(row:&Row)->R<Value>{
  Ok(ovg_spatial::to_geojson(&g.geometry))
 }
 fn get_handle(f:&Value)->R<&str>{f["properties"]["handle"].as_str().ok_or("INVALID_DXF_IDENTITY")}
-fn has_custom(a:&Value)->bool{a.as_object().map_or(true,|o|o.keys().any(|k|!matches!(k.as_str(),"cad_root"|"cad_asset"|"cad_sha256"|"cad_handle"|"cad_layer"|"cad_entity")))}
-pub(super) fn register(store:&Store,layer:Uuid,asset:Uuid,rev:u64,automatic:bool)->R<u64>{
- let(_d,_p,meta,cad)=load_dxf_profile(store,asset,rev,true)?;
+fn has_custom(a:&Value)->bool{a.as_object().map_or(true,|o|o.keys().any(|k|!matches!(k.as_str(),"cad_root"|"cad_asset"|"cad_sha256"|"cad_handle"|"cad_layer"|"cad_entity"|"cad_source_epsg")))}
+pub(super) fn register(store:&Store,layer:Uuid,asset:Uuid,rev:u64,automatic:bool)->R<u64>{register_crs(store,layer,asset,rev,automatic,4326)}
+pub(super) fn register_crs(store:&Store,layer:Uuid,asset:Uuid,rev:u64,automatic:bool,epsg:u32)->R<u64>{
+ let(_d,_p,meta,cad)=load_link_crs(store,asset,rev,epsg)?;
  if cad.features().is_empty(){return Err("LINK_REQUIRES_CONVERGED_BASE")}
  let rows=projection_rows(store,layer,asset,rev,&meta,&cad)?;
  let mut bindings=Vec::new();
  for row in rows{
+  if source_epsg(&row.image.attributes)?!=epsg{return Err("CAD_CRS_PROVENANCE_MISMATCH")}
   let h=row.image.attributes["cad_handle"].as_str().ok_or("CAD_PROVENANCE_REQUIRED")?;
   let f=cad.features().iter().find(|f|f["properties"]["handle"]==h).ok_or("CAD_BINDING_MISSING")?;
   if row.image.wkb!=cad_wkb(&f["geometry"])?{return Err("LINK_REQUIRES_CONVERGED_BASE")}
   bindings.push(Binding{handle:h.into(),feature:row.id});
  }
- store.register_cad_link(layer,asset,rev,&bindings,automatic).map_err(|_|"CAD_LINK_REGISTRATION_FAILED")
+ store.register_cad_link_crs(layer,asset,rev,&bindings,automatic,epsg).map_err(|_|"CAD_LINK_REGISTRATION_FAILED")
 }
 fn forward(store:&Store,link:&CadLink,child:Uuid,rev:u64,operation:Uuid)->R<Value>{
- let(_d,_p,meta,base)=load_dxf_profile(store,link.asset,rev,true)?;
- let(_e,_q,next,updated)=load_dxf_profile(store,child,rev,true)?;
+ let(_d,_p,meta,base)=load_link_crs(store,link.asset,rev,link.source_epsg)?;
+ let(_e,_q,next,updated)=load_link_crs(store,child,rev,link.source_epsg)?;
  let(rows,bindings)=linked_rows(store,link,&base,&meta,rev)?;
  if updated.features().len()>64{return Err("SYNC_BATCH_LIMIT")}
  let old:HashMap<_,_>=base.features().iter().map(|f|Ok((get_handle(f)?,f))).collect::<R<_>>()?;
@@ -65,7 +71,7 @@ fn forward(store:&Store,link:&CadLink,child:Uuid,rev:u64,operation:Uuid)->R<Valu
     if before["properties"]["entity"]!=after["properties"]["entity"]{return Err("SYNC_ENTITY_TYPE_CHANGED")}
     let target=cad_wkb(&after["geometry"])?;
     if row.image.wkb!=cad_wkb(&before["geometry"])?&&row.image.wkb!=target{return Err("GIS_GEOMETRY_CONFLICT")}
-    edits.push(Edit{layer:link.layer,feature:id,expected:row.revision,image:Some(Image{wkb:target,attributes:attrs(row.image.attributes.clone(),link.root,child,&next.sha256,after)})});
+    edits.push(Edit{layer:link.layer,feature:id,expected:row.revision,image:Some(Image{wkb:target,attributes:attrs(row.image.attributes.clone(),link.root,child,&next.sha256,after,link.source_epsg)})});
    },
    (Some(row),None)=>{
     if row.image.wkb!=cad_wkb(&before["geometry"])?||has_custom(&row.image.attributes){return Err("GIS_DELETE_CONFLICT")}
@@ -81,7 +87,7 @@ fn forward(store:&Store,link:&CadLink,child:Uuid,rev:u64,operation:Uuid)->R<Valu
   let id=cad_feature_id(link.root,h);
   if store.feature_state(link.layer,id,rev).map_err(|_|"STORE_QUERY_FAILED")?.0!=0{return Err("CAD_HANDLE_REUSE")}
   additions.push(Binding{handle:h.to_string(),feature:id});
-  edits.push(Edit{layer:link.layer,feature:id,expected:0,image:Some(Image{wkb:cad_wkb(&f["geometry"])?,attributes:attrs(serde_json::json!({}),link.root,child,&next.sha256,f)})});
+  edits.push(Edit{layer:link.layer,feature:id,expected:0,image:Some(Image{wkb:cad_wkb(&f["geometry"])?,attributes:attrs(serde_json::json!({}),link.root,child,&next.sha256,f,link.source_epsg)})});
  }
  if edits.len()>64{return Err("SYNC_BATCH_LIMIT")}
  let n=store.commit_cad_link(link.layer,link.asset,child,None,&Batch{operation,expected_project:rev,edits,links:vec![]},&additions,&AtomicBool::new(false)).map_err(|_|"CAD_LINK_COMMIT_FAILED")?;
@@ -92,6 +98,23 @@ fn forward(store:&Store,link:&CadLink,child:Uuid,rev:u64,operation:Uuid)->R<Valu
 // Creation uses the existing model-space owner when present, and layer 0 only.
 // Refuse ambiguous owners, object references to removed handles and unsupported
 // modern drawings without a model-space owner for newly created entities.
+fn creation_records(g:&Value)->R<(&'static str,Vec<(u16,String)>)>{
+ let paths=xy_paths(g)?;
+ let p=paths.first().ok_or("INVALID_GEOMETRY")?;
+ let coords=|p:[f64;2],x:u16,y:u16|vec![(x,p[0].to_string()),(y,p[1].to_string())];
+ match g["type"].as_str(){
+  Some("Point") if p.len()==1=>Ok(("POINT",coords(p[0],10,20))),
+  Some("LineString") if p.len()==2&&p[0]!=p[1]=>{let mut r=coords(p[0],10,20);r.extend(coords(p[1],11,21));Ok(("LINE",r))},
+  Some("LineString") if (3..=4096).contains(&p.len())=>{
+   let closed=p.first()==p.last();let n=p.len()-usize::from(closed);
+   if n<2||p.windows(2).any(|w|w[0]==w[1]){return Err("DEGENERATE_POLYLINE")}
+   let mut r=vec![(90,n.to_string()),(70,if closed{"1"}else{"0"}.into())];
+   for &v in &p[..n]{r.extend(coords(v,10,20))}
+   Ok(("LWPOLYLINE",r))
+  },
+  _=>Err("CAD_CREATE_GEOMETRY_UNSUPPORTED")
+ }
+}
 fn rewrite_set(src:&Path,out:&Path,delete:&HashSet<String>,create:&[(Uuid,Value)],reserved:&HashSet<String>)->R<Vec<Binding>>{
  let raw=fs::read_to_string(src).map_err(|_|"FILE_UNAVAILABLE")?;
  if raw.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}
@@ -99,9 +122,9 @@ fn rewrite_set(src:&Path,out:&Path,delete:&HashSet<String>,create:&[(Uuid,Value)
  if lines.len()%2!=0{return Err("INVALID_DXF")}
  let codes:Vec<u16>=lines.chunks_exact(2).map(|p|p[0].trim().parse().map_err(|_|"INVALID_DXF")).collect::<R<_>>()?;
  let val=|i:usize|lines[i*2+1].trim();
- let mut used:HashSet<String>=reserved.clone();let mut max=0u64;let mut seed=None;let mut modern=false;
+ let mut used:HashSet<String>=reserved.clone();let mut max=0u64;let mut seed=None;let mut modern=false;let mut version="";
  for i in 0..codes.len(){
-  if codes[i]==9&&val(i)=="$ACADVER"&&codes.get(i+1)==Some(&1){modern=val(i+1)>"AC1009"}
+  if codes[i]==9&&val(i)=="$ACADVER"&&codes.get(i+1)==Some(&1){version=val(i+1);modern=version>"AC1009"}
   if codes[i]==9&&val(i)=="$HANDSEED"&&codes.get(i+1)==Some(&5){if seed.replace(i+1).is_some(){return Err("INVALID_HANDSEED")}}
   if matches!(codes[i],5|105){let h=val(i).to_ascii_uppercase();let n=u64::from_str_radix(&h,16).map_err(|_|"INVALID_DXF_HANDLE")?;max=max.max(n);used.insert(h);}
  }
@@ -130,17 +153,27 @@ fn rewrite_set(src:&Path,out:&Path,delete:&HashSet<String>,create:&[(Uuid,Value)
   if !skip.contains(&i)&&matches!(codes[i],320..=369|390..=399|480|481|1005)&&delete.contains(&val(i).to_ascii_uppercase()){return Err("CAD_DELETE_REFERENCE_CONFLICT")}
  }
  if !create.is_empty()&&(owners.len()>1||(modern&&(owners.is_empty()||missing_owner))){return Err("CAD_OWNER_AMBIGUOUS")}
+ if modern&&!create.is_empty(){
+  let owner=owners.iter().next().ok_or("CAD_OWNER_AMBIGUOUS")?;
+  let mut matches=0;
+  for i in 0..codes.len(){if codes[i]==0&&val(i)=="BLOCK_RECORD"{
+   let end=(i+1..codes.len()).find(|j|codes[*j]==0).unwrap_or(codes.len());
+   if (i+1..end).any(|j|codes[j]==5&&val(j).eq_ignore_ascii_case(owner))&&(i+1..end).any(|j|codes[j]==2&&val(j).eq_ignore_ascii_case("*Model_Space")){matches+=1}
+  }}
+  if matches!=1{return Err("CAD_MODEL_SPACE_OWNER_UNVERIFIED")}
+ }
  let eol=if lines.iter().any(|l|l.ends_with("\r\n")){"\r\n"}else{"\n"};
  let mut inserted=String::new();let mut bindings=Vec::new();
  for(id,g)in create{
   let mut h;loop{max=max.checked_add(1).filter(|n|*n<u64::MAX).ok_or("CAD_HANDLE_EXHAUSTED")?;h=format!("{max:X}");if used.insert(h.clone()){break}}
-  let kind=match g["type"].as_str(){Some("Point")=>"POINT",Some("LineString")=>"LINE",_=>return Err("UNSUPPORTED_DXF_ENTITY")};
+  let(kind,records)=creation_records(g)?;
+  if kind=="LWPOLYLINE"&&version<"AC1015"{return Err("CAD_CREATE_REQUIRES_MODERN_DXF")}
   let mut pair=|c:u16,v:&str|{inserted.push_str(&format!("{c}{eol}{v}{eol}"))};
   pair(0,kind);pair(5,&h);
   if let Some(owner)=owners.iter().next(){pair(330,owner)}
   if modern{pair(100,"AcDbEntity")}
-  pair(8,"0");if modern{pair(100,if kind=="POINT"{"AcDbPoint"}else{"AcDbLine"})}
-  for(c,v)in replacement(g)?{pair(c,&v.to_string())}
+  pair(8,"0");if modern{pair(100,match kind{"POINT"=>"AcDbPoint","LINE"=>"AcDbLine","LWPOLYLINE"=>"AcDbPolyline",_=>return Err("UNSUPPORTED_DXF_ENTITY")})}
+  for(c,v)in records{pair(c,&v)}
   bindings.push(Binding{handle:h,feature:*id});
  }
  let mut result=String::with_capacity(raw.len()+inserted.len());
@@ -156,7 +189,7 @@ fn rewrite_set(src:&Path,out:&Path,delete:&HashSet<String>,create:&[(Uuid,Value)
 fn xy_paths(g:&Value)->R<Vec<Vec<[f64;2]>>>{
  fn point(v:&Value)->R<[f64;2]>{
   let a=v.as_array().filter(|p|p.len()==2).ok_or("XY_REQUIRED")?;
-  Ok([a[0].as_f64().filter(|v|v.is_finite()&&v.abs()<=180.).ok_or("INVALID_X")?,a[1].as_f64().filter(|v|v.is_finite()&&v.abs()<=90.).ok_or("INVALID_Y")?])
+  Ok([a[0].as_f64().filter(|v|v.is_finite()&&v.abs()<=1e12).ok_or("INVALID_X")?,a[1].as_f64().filter(|v|v.is_finite()&&v.abs()<=1e12).ok_or("INVALID_Y")?])
  }
  fn path(v:&Value)->R<Vec<[f64;2]>>{v.as_array().ok_or("INVALID_GEOMETRY")?.iter().map(point).collect()}
  let c=&g["coordinates"];
@@ -174,15 +207,17 @@ fn xy_paths(g:&Value)->R<Vec<Vec<[f64;2]>>>{
   _=>Err("UNSUPPORTED_DXF_ENTITY")
  }
 }
-fn matching_geometry(a:&Value,b:&Value)->R<bool>{
+fn matching_geometry_tol(a:&Value,b:&Value,tol:f64)->R<bool>{
  if a["type"]!=b["type"]{return Ok(false)}
  let a=xy_paths(a)?;let b=xy_paths(b)?;
- Ok(a.len()==b.len()&&a.iter().zip(&b).all(|(p,q)|p.len()==q.len()&&p.iter().zip(q).all(|(x,y)|(x[0]-y[0]).abs()<=1e-11&&(x[1]-y[1]).abs()<=1e-11)))
+ Ok(a.len()==b.len()&&a.iter().zip(&b).all(|(p,q)|p.len()==q.len()&&p.iter().zip(q).all(|(x,y)|(x[0]-y[0]).abs()<=tol&&(x[1]-y[1]).abs()<=tol)))
 }
-fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value)->R<()>{
+fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value,epsg:u32)->R<()>{
  let h=get_handle(before)?;let kind=before["properties"]["entity"].as_str().ok_or("INVALID_DXF_IDENTITY")?;
  if before["geometry"]["type"]!=g["type"]{return Err("CAD_ENTITY_TYPE_MISMATCH")}
- let old=xy_paths(&before["geometry"])?;let new=xy_paths(g)?;
+ let native=if epsg==4326{&before["geometry"]}else{&before["native_geometry"]};
+ let mapped=if epsg==4326{g.clone()}else{crate::resource_files::map_crs(g,4326,epsg)?};
+ let old=xy_paths(native)?;let new=xy_paths(&mapped)?;
  if old.len()!=new.len()||old.iter().zip(&new).any(|(a,b)|a.is_empty()||a.len()!=b.len()){return Err("CAD_GEOMETRY_TOPOLOGY_CHANGED")}
  // The narrow legacy writer can edit absolute POINT/LINE coordinates,
  // but its parser cannot open a mixed drawing. Use the native record editor.
@@ -196,10 +231,11 @@ fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value)->R<()>{
    }
    CadEdit::Vertices{path:0,points}
   },
-  "POINT"=>CadEdit::Translate{dx:new[0][0][0]-old[0][0][0],dy:new[0][0][1]-old[0][0][1]},
+  "POINT"=>CadEdit::PointLocation{point:new[0][0]},
   "LINE"=>CadEdit::LineEndpoints{start:new[0][0],end:new[0][1]},
   "ARC"|"CIRCLE"|"INSERT"=>{
    let dx=new[0][0][0]-old[0][0][0];let dy=new[0][0][1]-old[0][0][1];
+   if epsg!=4326{return Err("PROJECTED_CURVE_REQUIRES_NATIVE_EDIT")}
    if !old.iter().zip(&new).all(|(a,b)|a.iter().zip(b).all(|(x,y)|((x[0]+dx)-y[0]).abs()<=1e-11&&((x[1]+dy)-y[1]).abs()<=1e-11)){return Err("CAD_CURVE_REQUIRES_NATIVE_EDIT")}
    CadEdit::Translate{dx,dy}
   },
@@ -208,7 +244,7 @@ fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value)->R<()>{
  crate::cad_preview::edit(src,out,h,&edit)
 }
 fn reverse(store:&Store,link:&CadLink,rev:u64,operation:Uuid)->R<Value>{
- let(dir,mut path,meta,base)=load_dxf_profile(store,link.asset,rev,true)?;
+ let(dir,mut path,meta,base)=load_link_crs(store,link.asset,rev,link.source_epsg)?;
  let(rows,bindings)=linked_rows(store,link,&base,&meta,rev)?;
  let mut delete=HashSet::new();let mut create=Vec::new();let mut changed=0;
  for f in base.features(){
@@ -217,20 +253,20 @@ fn reverse(store:&Store,link:&CadLink,rev:u64,operation:Uuid)->R<Value>{
    if row.image.wkb==cad_wkb(&f["geometry"])?{continue}
    let g=geometry(row)?;
    let out=dir.path().join(format!("edit-{changed}.dxf"));
-   if base.features().iter().all(|f|matches!(f["properties"]["entity"].as_str(),Some("POINT"|"LINE"))){
+   if link.source_epsg==4326&&base.features().iter().all(|f|matches!(f["properties"]["entity"].as_str(),Some("POINT"|"LINE"))){
     let current=crate::resource_files::Cad::open(&path)?;patch_dxf(&path,&out,&current,h,&g)?;
-   }else{patch_linked(&path,&out,f,&g)?}
+   }else{patch_linked(&path,&out,f,&g,link.source_epsg)?}
    path=out;changed+=1;
   }else{delete.insert(h.to_string());}
  }
- for row in &rows{if !bindings.values().any(|id|*id==row.id){let g=geometry(row)?;replacement(&g)?;create.push((row.id,g));}}
+ for row in &rows{if !bindings.values().any(|id|*id==row.id){let g=geometry(row)?;let native=if link.source_epsg==4326{g}else{crate::resource_files::map_crs(&g,4326,link.source_epsg)?};creation_records(&native)?;create.push((row.id,native));}}
  if changed==0&&delete.is_empty()&&create.is_empty(){return Ok(serde_json::json!({"direction":"unchanged","asset":link.asset,"revision":rev.to_string()}))}
  let mut additions=Vec::new();
  if !delete.is_empty()||!create.is_empty(){
   let out=dir.path().join("entities.dxf");
   additions=rewrite_set(&path,&out,&delete,&create,&bindings.keys().cloned().collect())?;path=out;
  }
- let after=crate::resource_files::Cad::open_linked(&path)?;
+ let after=crate::resource_files::Cad::open_native(&path)?.project(link.source_epsg)?;
  if after.features().len()!=rows.len(){return Err("CAD_FIDELITY_FAILED")}
  let id=Uuid::new_v4();let sha=digest(&path,MAX)?.1;
  let mut edits=Vec::new();
@@ -238,9 +274,9 @@ fn reverse(store:&Store,link:&CadLink,rev:u64,operation:Uuid)->R<Value>{
   let h=link.bindings.iter().chain(&additions).find(|b|b.feature==row.id).ok_or("CAD_BINDING_MISSING")?.handle.as_str();
   let f=after.features().iter().find(|f|f["properties"]["handle"]==h).ok_or("CAD_FIDELITY_FAILED")?;
   let exact=cad_wkb(&f["geometry"])?;
-  if exact!=row.image.wkb&&!matching_geometry(&f["geometry"],&geometry(&row)?)?{return Err("CAD_FIDELITY_FAILED")}
+  if exact!=row.image.wkb&&!matching_geometry_tol(&f["geometry"],&geometry(&row)?,if link.source_epsg==4326{1e-11}else{1e-7})?{return Err("CAD_FIDELITY_FAILED")}
   if let Some(before)=base.features().iter().find(|f|f["properties"]["handle"]==h){if before["properties"]!=f["properties"]{return Err("CAD_FIDELITY_FAILED")}}
-  edits.push(Edit{layer:link.layer,feature:row.id,expected:row.revision,image:Some(Image{wkb:exact,attributes:attrs(row.image.attributes,link.root,id,&sha,f)})});
+  edits.push(Edit{layer:link.layer,feature:row.id,expected:row.revision,image:Some(Image{wkb:exact,attributes:attrs(row.image.attributes,link.root,id,&sha,f,link.source_epsg)})});
  }
  let n=store.commit_cad_link(link.layer,link.asset,id,Some(CadPublication{id,path:&path,sha:&sha,parent_sha:&meta.sha256}),&Batch{operation,expected_project:rev,edits,links:vec![]},&additions,&AtomicBool::new(false)).map_err(|_|"CAD_LINK_COMMIT_FAILED")?;
  Ok(serde_json::json!({"direction":"gis_to_cad","asset":id,"revision":n.to_string()}))
@@ -260,8 +296,8 @@ pub(super) fn restore_version(store:&Store,layer:Uuid,target:Uuid,rev:u64,operat
  let history=store.cad_link_history(layer,rev).map_err(|_|"CAD_HISTORY_UNAVAILABLE")?;
  if target==link.asset||!history.contains(&target){return Err("CAD_HISTORY_TARGET_INVALID")}
  if store.cad_versions().map_err(|_|"STORE_QUERY_FAILED")?.iter().any(|v|v.parent==link.asset){return Err("CAD_PENDING_CHILD")}
- let(_dir,_p,meta,base)=load_dxf_profile(store,link.asset,rev,true)?;
- let(_target_dir,path,target_meta,updated)=load_dxf_profile(store,target,rev,true)?;
+ let(_dir,_p,meta,base)=load_link_crs(store,link.asset,rev,link.source_epsg)?;
+ let(_target_dir,path,target_meta,updated)=load_link_crs(store,target,rev,link.source_epsg)?;
  let(rows,bindings)=linked_rows(store,&link,&base,&meta,rev)?;
  if rows.len()!=base.features().len()||updated.features().len()>64{return Err("CAD_RESTORE_REQUIRES_CONVERGED_BASE")}
  if meta.sha256==target_meta.sha256{return Err("CAD_DRAWING_UNCHANGED")}
@@ -282,11 +318,11 @@ pub(super) fn restore_version(store:&Store,layer:Uuid,target:Uuid,rev:u64,operat
   let h=get_handle(f)?;let feature=*bindings.get(h).ok_or("CAD_BINDING_MISSING")?;
   let (expected,old)=store.feature_state(layer,feature,rev).map_err(|_|"STORE_QUERY_FAILED")?;
   let image=match old{Some(v)=>v,None=>store.cad_deleted_image(layer,feature,rev).map_err(|_|"CAD_RESTORE_ATTRIBUTE_HISTORY_MISSING")?};
-  if image.attributes["cad_handle"]!=h||image.attributes["cad_root"]!=link.root.to_string()||image.attributes["cad_entity"]!=f["properties"]["entity"]{return Err("CAD_PROVENANCE_MISMATCH")}
-  edits.push(Edit{layer,feature,expected,image:Some(Image{wkb:cad_wkb(&f["geometry"])?,attributes:attrs(image.attributes,link.root,id,&target_meta.sha256,f)})});
+  if source_epsg(&image.attributes)?!=link.source_epsg||image.attributes["cad_handle"]!=h||image.attributes["cad_root"]!=link.root.to_string()||image.attributes["cad_entity"]!=f["properties"]["entity"]{return Err("CAD_PROVENANCE_MISMATCH")}
+  edits.push(Edit{layer,feature,expected,image:Some(Image{wkb:cad_wkb(&f["geometry"])?,attributes:attrs(image.attributes,link.root,id,&target_meta.sha256,f,link.source_epsg)})});
  }
  if edits.len()>64{return Err("SYNC_BATCH_LIMIT")}
- let n=store.commit_cad_link(layer,link.asset,id,Some(CadPublication{id,path:&path,sha:&target_meta.sha256,parent_sha:&meta.sha256}),&Batch{operation,expected_project:rev,edits,links:vec![]},&[],&AtomicBool::new(false)).map_err(|_|"CAD_LINK_COMMIT_FAILED")?;
+ let n=store.commit_cad_link_restore(layer,link.asset,id,CadPublication{id,path:&path,sha:&target_meta.sha256,parent_sha:&meta.sha256},&Batch{operation,expected_project:rev,edits,links:vec![]},target,&AtomicBool::new(false)).map_err(|_|"CAD_LINK_COMMIT_FAILED")?;
  Ok(serde_json::json!({"direction":"restore","asset":id,"revision":n.to_string()}))
 }
 
@@ -296,6 +332,8 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
  if paused.len()>32{return Err("SYNC_BATCH_LIMIT")}
  if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=expected{return Err("REVISION_CONFLICT")}
  let catalog=store.catalog().map_err(|_|"STORE_QUERY_FAILED")?;
+ let mut count=0;for l in &catalog.layers{if store.cad_link(l.id,expected).map_err(|_|"STORE_QUERY_FAILED")?.is_some_and(|v|v.automatic&&!paused.contains(&l.id)){count+=1}}
+ if count>32{return Err("SYNC_BATCH_LIMIT")}
  let mut rev=expected;let mut results=Vec::new();
  for l in catalog.layers{
   let Some(link)=store.cad_link(l.id,rev).map_err(|_|"STORE_QUERY_FAILED")? else{continue};
@@ -373,11 +411,13 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   let w=cad_wkb(&serde_json::json!({"type":"Point","coordinates":[108.,11.]})).unwrap();
   s.apply(&Batch{operation:Uuid::new_v4(),expected_project:3,edits:vec![Edit{layer:l,feature:f,expected:1,image:None},Edit{layer:l,feature:added,expected:0,image:Some(Image{wkb:w,attributes:serde_json::json!({"note":"retain"})})}],links:vec![]}).unwrap();
   reconcile(&s,l,4,Uuid::new_v4(),true).unwrap();let child=s.cad_link(l,5).unwrap().unwrap().asset;
+  assert_eq!(s.cad_link_navigation(l,5).unwrap().undo,Some(a));
   restore_version(&s,l,a,5,Uuid::new_v4()).unwrap();
+  assert_eq!(s.cad_link_navigation(l,6).unwrap().redo,Some(child));
   assert!(s.feature(l,added,6).is_err());assert!(s.feature(l,f,6).is_ok());
   restore_version(&s,l,child,6,Uuid::new_v4()).unwrap();
   assert!(s.feature(l,f,7).is_err());assert_eq!(s.feature(l,added,7).unwrap().1.attributes["note"],"retain");
-  assert_eq!(s.cad_link_history(l,7).unwrap().len(),4);assert!(s.integrity().unwrap());
+  assert_eq!(s.cad_link_history(l,7).unwrap().len(),4);assert_eq!(s.cad_link_navigation(l,7).unwrap().undo,Some(a));assert!(s.cad_link_navigation(l,7).unwrap().redo.is_none());assert!(s.integrity().unwrap());
   assert_eq!(reconcile(&s,l,7,Uuid::new_v4(),true).unwrap()["direction"],"unchanged");
  }
  #[test]fn reconcile_all_isolates_conflicting_layers(){
@@ -437,6 +477,45 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   g["coordinates"][1][0]=serde_json::json!(109.5);img.wkb=cad_wkb(&g).unwrap();
   s.apply(&Batch{operation:Uuid::new_v4(),expected_project:7,edits:vec![Edit{layer:l,feature:f,expected:fr,image:Some(img)}],links:vec![]}).unwrap();
   assert_eq!(reconcile(&s,l,8,Uuid::new_v4(),true),Err("CAD_CURVE_REQUIRES_NATIVE_EDIT"));assert_eq!(s.revision().unwrap(),8);assert!(s.integrity().unwrap());
+ }
+
+ #[test]fn projected_crs_roundtrip_keeps_native_drawing_and_persists_epsg(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("mercator.dxf");
+  let wgs=serde_json::json!({"type":"Point","coordinates":[106.7,11.0]});
+  let native=crate::resource_files::map_crs(&wgs,4326,3857).unwrap();
+  let x=native["coordinates"][0].as_f64().unwrap();let y=native["coordinates"][1].as_f64().unwrap();
+  fs::write(&p,format!("0\nSECTION\n2\nENTITIES\n0\nPOINT\n5\nAB\n8\n0\n10\n{x}\n20\n{y}\n0\nENDSEC\n0\nEOF\n")).unwrap();
+  let s=Store::create(&d.path().join("p.sqlite")).unwrap();let a=Uuid::new_v4();let l=Uuid::new_v4();let hash=digest(&p,MAX).unwrap().1;
+  s.attach_cad_version(a,"cad-native-dxf",&p,0,&hash,None,&AtomicBool::new(false)).unwrap();
+  assert!(project_dxf(&s,a,1,Uuid::new_v4(),Uuid::new_v4(),"wrong").is_err());
+  assert!(project_dxf_crs(&s,a,1,Uuid::new_v4(),Uuid::new_v4(),"unknown",999999).is_err());
+  assert_eq!(crate::resource_files::map_crs(&serde_json::json!({"type":"Point","coordinates":[106.9,21.0]}),4756,4326),Err("CAD_CRS_OPERATION_NOT_APPROVED"));
+  project_dxf_crs(&s,a,1,Uuid::new_v4(),l,"mercator",3857).unwrap();
+  assert!(register_crs(&s,l,a,2,true,4326).is_err());register_crs(&s,l,a,2,true,3857).unwrap();
+  let f=cad_feature_id(a,"AB");let(fr,mut img)=s.feature(l,f,3).unwrap();
+  assert_eq!(img.attributes["cad_source_epsg"],3857);
+  let desired=serde_json::json!({"type":"Point","coordinates":[106.71,11.01]});img.wkb=cad_wkb(&desired).unwrap();
+  s.apply(&Batch{operation:Uuid::new_v4(),expected_project:3,edits:vec![Edit{layer:l,feature:f,expected:fr,image:Some(img)}],links:vec![]}).unwrap();
+  reconcile(&s,l,4,Uuid::new_v4(),true).unwrap();let link=s.cad_link(l,5).unwrap().unwrap();assert_eq!(link.source_epsg,3857);
+  let dest=d.path().join("native.dxf");s.materialize_asset(link.asset,&dest,&AtomicBool::new(false)).unwrap();
+  let raw=crate::resource_files::Cad::open_native(&dest).unwrap();assert!(raw.features()[0]["geometry"]["coordinates"][0].as_f64().unwrap()>1e6);
+  let proj=raw.project(3857).unwrap();assert!(matching_geometry_tol(&proj.features()[0]["geometry"],&desired,1e-9).unwrap());
+  assert!(s.integrity().unwrap());s.checkpoint().unwrap();drop(s);
+  let s=Store::reopen(&d.path().join("p.sqlite")).unwrap();assert_eq!(s.cad_link(l,5).unwrap().unwrap().source_epsg,3857);
+ }
+ #[test]fn create_polyline_from_gis_in_modern_drawing(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("modern.dxf");
+  let raw=concat!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$HANDSEED\n5\nAC\n0\nENDSEC\n",
+   "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nBLOCK_RECORD\n0\nBLOCK_RECORD\n5\n10\n2\n*Model_Space\n0\nENDTAB\n0\nENDSEC\n",
+   "0\nSECTION\n2\nENTITIES\n0\nPOINT\n5\nAB\n330\n10\n100\nAcDbEntity\n8\n0\n100\nAcDbPoint\n10\n106\n20\n11\n0\nENDSEC\n0\nEOF\n");
+  fs::write(&p,raw).unwrap();let s=Store::create(&d.path().join("p.sqlite")).unwrap();let a=Uuid::new_v4();let l=Uuid::new_v4();let hash=digest(&p,MAX).unwrap().1;
+  s.attach_cad_version(a,"cad-native-dxf",&p,0,&hash,None,&AtomicBool::new(false)).unwrap();project_dxf(&s,a,1,Uuid::new_v4(),l,"modern").unwrap();register(&s,l,a,2,true).unwrap();
+  let f=Uuid::new_v4();let g=serde_json::json!({"type":"LineString","coordinates":[[106.,10.],[107.,11.],[108.,10.]]});
+  s.apply(&Batch{operation:Uuid::new_v4(),expected_project:3,edits:vec![Edit{layer:l,feature:f,expected:0,image:Some(Image{wkb:cad_wkb(&g).unwrap(),attributes:serde_json::json!({})})}],links:vec![]}).unwrap();
+  reconcile(&s,l,4,Uuid::new_v4(),true).unwrap();let img=s.feature(l,f,5).unwrap().1;
+  assert_eq!(img.attributes["cad_entity"],"LWPOLYLINE");assert_eq!(img.wkb,cad_wkb(&g).unwrap());
+  let link=s.cad_link(l,5).unwrap().unwrap();let q=d.path().join("next.dxf");s.materialize_asset(link.asset,&q,&AtomicBool::new(false)).unwrap();
+  let raw=fs::read_to_string(q).unwrap();assert!(raw.contains("AcDbPolyline"));assert!(raw.contains("330\n10\n"));assert!(s.integrity().unwrap());
  }
 
 }

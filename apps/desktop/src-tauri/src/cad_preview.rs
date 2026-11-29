@@ -133,6 +133,7 @@ fn open_profile(path:&Path,linked:bool)->R<Vec<Stroke>>{
 #[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
 pub enum CadEdit{
  Translate{dx:f64,dy:f64},
+ PointLocation{point:XY},
  LineEndpoints{start:XY,end:XY},
  Vertex{path:usize,vertex:usize,x:f64,y:f64},
  Vertices{path:usize,points:Vec<XY>},
@@ -188,6 +189,7 @@ pub fn edit(src:&Path,out:&Path,handle:&str,operation:&CadEdit)->R<()>{
      values.push((j,finite(num(field(j))?+delta)?));
     }
    },
+   CadEdit::PointLocation{point} if kind=="POINT"=>{single(10,point[0],false)?;single(20,point[1],false)?;},
    CadEdit::LineEndpoints{start:a,end:b} if kind=="LINE"=>{
     if a==b{return Err("DEGENERATE_LINE")}
     single(10,a[0],false)?;single(20,a[1],false)?;single(11,b[0],false)?;single(21,b[1],false)?;

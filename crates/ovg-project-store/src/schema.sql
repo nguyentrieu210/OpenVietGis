@@ -38,3 +38,7 @@ CREATE TABLE media_capture(id TEXT PRIMARY KEY REFERENCES encrypted_media(id) ON
 CREATE TABLE cad_link(layer TEXT PRIMARY KEY REFERENCES layer(id),asset TEXT NOT NULL REFERENCES project_asset(id) ON DELETE RESTRICT,root TEXT NOT NULL UNIQUE REFERENCES project_asset(id) ON DELETE RESTRICT,automatic INTEGER NOT NULL CHECK(automatic IN(0,1)));
 CREATE TABLE cad_binding(layer TEXT NOT NULL REFERENCES cad_link(layer) ON DELETE CASCADE,handle TEXT NOT NULL CHECK(length(handle)>0 AND length(handle)<=16),feature TEXT NOT NULL,PRIMARY KEY(layer,handle),UNIQUE(layer,feature),FOREIGN KEY(layer,feature) REFERENCES feature_revision(layer,id));
 CREATE TABLE cad_link_publication(revision INTEGER PRIMARY KEY CHECK(revision>0),layer TEXT NOT NULL REFERENCES cad_link(layer),previous TEXT NOT NULL REFERENCES project_asset(id),asset TEXT NOT NULL REFERENCES project_asset(id),CHECK(previous<>asset));
+
+-- V9 additive linked CAD source CRS
+CREATE TABLE cad_link_crs(layer TEXT PRIMARY KEY REFERENCES cad_link(layer) ON DELETE CASCADE,epsg INTEGER NOT NULL CHECK(epsg BETWEEN 1 AND 999999),operation TEXT NOT NULL CHECK(operation='ovg-portable-reference-v1'));
+CREATE TABLE cad_link_navigation(revision INTEGER PRIMARY KEY REFERENCES cad_link_publication(revision) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES project_asset(id) ON DELETE RESTRICT);

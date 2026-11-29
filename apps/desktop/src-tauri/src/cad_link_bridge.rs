@@ -1,7 +1,7 @@
 //! Tauri boundary for linked native CAD operations.
 use super::*;
 use ovg_project_store::cad_link::CadLink;
-use super::link_logic::{register,reconcile,reconcile_all,restore_version};
+use super::link_logic::{register,register_crs,reconcile,reconcile_all,restore_version};
 #[tauri::command]
 pub async fn native_cad_link_status(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String)->Reply<Option<CadLink>>{
  work(window,u.inner().clone(),move|s|s.with(handle,|store|store.cad_link(layer,unified::number(&expected)?).map_err(|_|"STORE_QUERY_FAILED"))).await
@@ -32,4 +32,23 @@ pub async fn native_cad_link_history(window:WebviewWindow,u:State<'_,Unified>,ha
 #[tauri::command]
 pub async fn native_cad_link_restore(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,target:Uuid,expected:String,operation:Uuid)->Reply<Value>{
  work(window,u.inner().clone(),move|s|s.with(handle,|store|restore_version(store,layer,target,unified::number(&expected)?,operation))).await
+}
+
+#[tauri::command]
+pub async fn native_cad_link_register_crs(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,asset:Uuid,expected:String,automatic:bool,source_epsg:u32)->Reply<String>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|Ok(register_crs(store,layer,asset,unified::number(&expected)?,automatic,source_epsg)?.to_string()))).await
+}
+
+#[tauri::command]
+pub async fn native_cad_link_navigation(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String)->Reply<ovg_project_store::cad_link::CadNavigation>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|store.cad_link_navigation(layer,unified::number(&expected)?).map_err(|_|"CAD_HISTORY_UNAVAILABLE"))).await
+}
+#[tauri::command]
+pub async fn native_cad_link_step(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,operation:Uuid,redo:bool)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let rev=unified::number(&expected)?;
+  let nav=store.cad_link_navigation(layer,rev).map_err(|_|"CAD_HISTORY_UNAVAILABLE")?;
+  let target=if redo{nav.redo}else{nav.undo}.ok_or("CAD_HISTORY_END")?;
+  restore_version(store,layer,target,rev,operation)
+ })).await
 }

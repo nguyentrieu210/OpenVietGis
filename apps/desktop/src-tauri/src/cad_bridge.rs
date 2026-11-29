@@ -315,7 +315,8 @@ fn cad_feature_id(root:Uuid,handle:&str)->Uuid{
  let digest=hash.finalize();let mut raw=[0;16];raw.copy_from_slice(&digest[..16]);raw[6]=(raw[6]&15)|0x80;raw[8]=(raw[8]&63)|0x80;
  Uuid::from_bytes(raw)
 }
-fn project_dxf(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation:Uuid,layer:Uuid,name:&str)->R<ovg_project_store::bulk_import::BulkReceipt>{
+fn project_dxf(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation:Uuid,layer:Uuid,name:&str)->R<ovg_project_store::bulk_import::BulkReceipt>{project_dxf_crs(store,asset,revision,operation,layer,name,4326)}
+fn project_dxf_crs(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation:Uuid,layer:Uuid,name:&str,epsg:u32)->R<ovg_project_store::bulk_import::BulkReceipt>{
  use ovg_project_store::{Error,Image,bulk_import::BulkRow};
  if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=revision{return Err("REVISION_CONFLICT")}
  let a=store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")?;
@@ -324,7 +325,7 @@ fn project_dxf(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation
  let path=dir.path().join("source.dxf");
  let cancel=AtomicBool::new(false);
  store.materialize_asset(asset,&path,&cancel).map_err(|_|"CAD_ASSET_READ_FAILED")?;
- let cad=crate::resource_files::Cad::open_linked(&path)?;
+ let cad=crate::resource_files::Cad::open_native(&path)?.project(epsg)?;
  if cad.features().is_empty(){return Err("INVALID_DXF")}
  let root=cad_root(store,asset)?;
  let rows=cad.features().iter().map(|v|{
@@ -332,7 +333,7 @@ fn project_dxf(store:&ovg_project_store::Store,asset:Uuid,revision:u64,operation
   let id=cad_feature_id(root,handle);
   let g=ovg_spatial::parse_geojson(&v["geometry"],&ovg_spatial::ValidationLimits::default()).map_err(|_|Error::Invalid)?;
   let wkb=ovg_spatial::encode_wkb(&g,None).map_err(|_|Error::Invalid)?;
-  Ok(BulkRow{id,image:Image{wkb,attributes:serde_json::json!({"cad_root":root,"cad_asset":asset,"cad_sha256":a.sha256,"cad_handle":handle,"cad_layer":v["properties"]["layer"],"cad_entity":v["properties"]["entity"]})}})
+  Ok(BulkRow{id,image:Image{wkb,attributes:serde_json::json!({"cad_root":root,"cad_asset":asset,"cad_sha256":a.sha256,"cad_handle":handle,"cad_layer":v["properties"]["layer"],"cad_entity":v["properties"]["entity"],"cad_source_epsg":epsg})}})
  });
  store.import_layer_stream(operation,layer,name,revision,rows,&cancel).map_err(|e|match e{Error::Conflict=>"REVISION_CONFLICT",Error::Limit=>"RESOURCE_LIMIT",Error::Reused=>"OPERATION_ID_REUSED",_=>"CAD_PROJECTION_FAILED"})
 }
@@ -341,6 +342,13 @@ pub async fn native_cad_project_dxf(window:WebviewWindow,u:State<'_,Unified>,han
  if !assert_wgs84{return Err("EXPLICIT_CRS_REQUIRED".into())}
  work(window,u.inner().clone(),move|s|s.with(handle,|store|{
   let r=project_dxf(store,asset,unified::number(&expected)?,operation,layer,&name)?;
+  Ok(serde_json::json!({"layer":r.layer,"revision":r.revision.to_string(),"count":r.count,"digest":r.digest}))
+ })).await
+}
+#[tauri::command]
+pub async fn native_cad_project_crs(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,operation:Uuid,layer:Uuid,name:String,source_epsg:u32)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let r=project_dxf_crs(store,asset,unified::number(&expected)?,operation,layer,&name,source_epsg)?;
   Ok(serde_json::json!({"layer":r.layer,"revision":r.revision.to_string(),"count":r.count,"digest":r.digest}))
  })).await
 }
@@ -371,6 +379,15 @@ fn load_dxf_profile(store:&ovg_project_store::Store,asset:Uuid,revision:u64,allo
  let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("source.dxf");
  store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
  let cad=if allow_empty{crate::resource_files::Cad::open_linked(&p)?}else{crate::resource_files::Cad::open(&p)?};Ok((dir,p,a,cad))
+}
+fn load_link_crs(store:&ovg_project_store::Store,asset:Uuid,revision:u64,epsg:u32)->R<(tempfile::TempDir,PathBuf,ovg_project_store::asset_store::AssetMeta,crate::resource_files::Cad)>{
+ if epsg==4326{return load_dxf_profile(store,asset,revision,true)}
+ if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=revision{return Err("REVISION_CONFLICT")}
+ let a=store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")?;
+ if a.kind!="cad-native-dxf"||a.bytes>4*1024*1024{return Err("DXF_PROFILE_REQUIRED")}
+ let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("source.dxf");
+ store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
+ let cad=crate::resource_files::Cad::open_native(&p)?.project(epsg)?;Ok((dir,p,a,cad))
 }
 fn replacement(g:&Value)->R<Vec<(u16,f64)>>{
  let xy=|v:&Value|->R<(f64,f64)>{
@@ -456,6 +473,7 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
   let rev=unified::number(&expected)?;
   let(_,image)=store.feature(layer,feature,rev).map_err(|_|"STALE_FEATURE")?;
   let props=&image.attributes;
+  if props.get("cad_source_epsg").is_some_and(|v|v.as_u64()!=Some(4326)){return Err("USE_LINKED_CAD_RECONCILE")}
   let attr=|k:&str|props[k].as_str().ok_or("CAD_PROVENANCE_REQUIRED");
   let asset=Uuid::parse_str(attr("cad_asset")?).map_err(|_|"CAD_PROVENANCE_REQUIRED")?;
   let root=cad_root(store,asset)?;let entity=attr("cad_handle")?;
@@ -531,6 +549,7 @@ fn sync_cad_to_gis(store:&ovg_project_store::Store,layer:Uuid,asset:Uuid,child:U
  let(_a,_p,meta,base)=load_dxf(store,asset,revision)?;
  let(_b,_q,next,updated)=load_dxf(store,child,revision)?;
  let rows=projection_rows(store,layer,asset,revision,&meta,&base)?;
+ if rows.iter().any(|r|r.image.attributes.get("cad_source_epsg").is_some_and(|v|v.as_u64()!=Some(4326))){return Err("USE_LINKED_CAD_RECONCILE")}
  if updated.features().len()>64{return Err("SYNC_BATCH_LIMIT")}
  let root=cad_root(store,asset)?;
  let mut edits=Vec::new();
@@ -539,7 +558,7 @@ fn sync_cad_to_gis(store:&ovg_project_store::Store,layer:Uuid,asset:Uuid,child:U
   let before=base.features().iter().find(|f|f["properties"]["handle"]==h).ok_or("STALE_ENTITY")?;
   let Some(after)=updated.features().iter().find(|f|f["properties"]["handle"]==h)else{
    if row.image.wkb!=cad_wkb(&before["geometry"])?{return Err("GIS_GEOMETRY_CONFLICT")}
-   if row.image.attributes.as_object().map_or(true,|a|a.keys().any(|k|!matches!(k.as_str(),"cad_root"|"cad_asset"|"cad_sha256"|"cad_handle"|"cad_layer"|"cad_entity"))){return Err("GIS_ATTRIBUTE_DELETE_CONFLICT")}
+   if row.image.attributes.as_object().map_or(true,|a|a.keys().any(|k|!matches!(k.as_str(),"cad_root"|"cad_asset"|"cad_sha256"|"cad_handle"|"cad_layer"|"cad_entity"|"cad_source_epsg"))){return Err("GIS_ATTRIBUTE_DELETE_CONFLICT")}
    edits.push(Edit{layer,feature:row.id,expected:row.revision,image:None});continue
   };
   if before["properties"]["entity"]!=after["properties"]["entity"]{return Err("SYNC_ENTITY_TYPE_CHANGED")}
@@ -561,6 +580,7 @@ fn sync_cad_to_gis(store:&ovg_project_store::Store,layer:Uuid,asset:Uuid,child:U
 fn sync_gis_to_cad(store:&ovg_project_store::Store,layer:Uuid,asset:Uuid,revision:u64)->R<ovg_project_store::asset_store::AssetMeta>{
  let(dir,src,meta,cad)=load_dxf(store,asset,revision)?;
  let rows=projection_rows(store,layer,asset,revision,&meta,&cad)?;
+ if rows.iter().any(|r|r.image.attributes.get("cad_source_epsg").is_some_and(|v|v.as_u64()!=Some(4326))){return Err("USE_LINKED_CAD_RECONCILE")}
  let mut path=src;let mut changed=0;
  for row in rows{
   let h=row.image.attributes["cad_handle"].as_str().ok_or("CAD_PROVENANCE_REQUIRED")?;
