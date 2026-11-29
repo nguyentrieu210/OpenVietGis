@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {Tabs} from "../../../apps/web-next/src/ui/primitives";
 import {RegistryPanel} from "./Workspace";
 import {NumberingPanel} from "./NumberingPanel";
 import {ProposalPanel} from "./ProposalPanel";
@@ -24,7 +25,7 @@ export function StudioWorkbench({organizationId,projectId,initialTab="registry",
  const current=tabs.find(t=>t.id===tab)!;
  const shared={organizationId,projectId};
  return <section className="hn-studio-workbench">
-  <nav className="hn-studio-tabs" aria-label="Nghiệp vụ số nhà">{tabs.map(t=><button type="button" key={t.id} aria-pressed={tab===t.id} className={tab===t.id?"active":""} onClick={()=>setTab(t.id)}>{t.label}</button>)}</nav>
+  <Tabs className="hn-studio-tabs" label="Nghiệp vụ số nhà" orientation="vertical" tabs={tabs.map(t=>[t.id,t.label] as const)} tab={tab} set={setTab}/>
   <div className="hn-studio-content"><div className="hn-studio-lead"><h3>{current.label}</h3><p>{current.detail}</p></div>
   {tab==="registry"&&<RegistryPanel {...shared} handoffSource={handoffSource} handoffFeature={handoffFeature} onGoto={onGoto}/>}
   {tab==="numbering"&&<NumberingPanel {...shared}/>}
