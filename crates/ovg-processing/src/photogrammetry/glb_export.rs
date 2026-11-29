@@ -17,9 +17,13 @@ pub fn encode_textured(mesh:&Mesh,epsg:u16,jpeg:&[u8],width:u32,height:u32,max_d
  let decoded=super::jpeg::decode(jpeg,limits,max_decode_bytes).map_err(|_|Error::Invalid)?;
  if decoded.dimensions!=(super::images::Dimensions{width,height}){return Err(Error::Invalid);}
  drop(decoded);
- encode_inner(mesh,epsg,max_bytes,Some(jpeg))
+ encode_inner(mesh,epsg,max_bytes,Some((jpeg,"image/jpeg")))
 }
-fn encode_inner(mesh:&Mesh,epsg:u16,max_bytes:u64,texture:Option<&[u8]>)->Result<Vec<u8>,Error>{
+pub(super) fn encode_png_atlas(mesh:&Mesh,epsg:u16,png:&[u8],max_bytes:u64)->Result<Vec<u8>,Error>{
+ // Internal only: caller constructs PNG from bounded validated RGB.
+ encode_inner(mesh,epsg,max_bytes,Some((png,"image/png")))
+}
+fn encode_inner(mesh:&Mesh,epsg:u16,max_bytes:u64,texture:Option<(&[u8],&str)>)->Result<Vec<u8>,Error>{
  if epsg==0||epsg>=32767||mesh.vertices.is_empty()||mesh.triangles.is_empty()||
  !mesh.origin.iter().all(|v|v.is_finite()){return Err(Error::Invalid);}
  if mesh.vertices.len()>4_000_000||mesh.triangles.len()>8_000_000{return Err(Error::Limit);}
@@ -28,7 +32,7 @@ fn encode_inner(mesh:&Mesh,epsg:u16,max_bytes:u64,texture:Option<&[u8]>)->Result
  let idx=ni.checked_mul(4).ok_or(Error::Limit)?;
  let size=pos.checked_add(uv).and_then(|n|n.checked_add(idx)).ok_or(Error::Limit)?;
  if size as u64>max_bytes||size>256*1024*1024{return Err(Error::Limit);}
- let texture_len=texture.map_or(0,|v|v.len());
+ let texture_len=texture.map_or(0,|v|v.0.len());
  let full_size=size.checked_add(texture_len).and_then(|v|v.checked_add((4-texture_len%4)%4)).ok_or(Error::Limit)?;
  if full_size as u64>max_bytes||full_size>256*1024*1024{return Err(Error::Limit);}
  let mut lo=[f32::INFINITY;3];let mut hi=[f32::NEG_INFINITY;3];let mut bin=Vec::with_capacity(full_size);
@@ -41,7 +45,7 @@ fn encode_inner(mesh:&Mesh,epsg:u16,max_bytes:u64,texture:Option<&[u8]>)->Result
  for t in &mesh.triangles{
  if t[0]==t[1]||t[1]==t[2]||t[2]==t[0]||t.iter().any(|i|*i as usize>=nv){return Err(Error::Invalid);}
  for i in t{bin.extend(i.to_le_bytes());}}
- if let Some(jpeg)=texture{bin.extend(jpeg);while bin.len()%4!=0{bin.push(0);}}
+ if let Some((image,_))=texture{bin.extend(image);while bin.len()%4!=0{bin.push(0);}}
  let mut doc=json!({"asset":{"version":"2.0","generator":"OpenVietGIS Photogrammetry"},
  "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"extras":{"projectedOrigin":mesh.origin,"epsg":epsg,"localAxes":"east,up,-north"}}],
  "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"mode":4}]}],
@@ -52,11 +56,11 @@ fn encode_inner(mesh:&Mesh,epsg:u16,max_bytes:u64,texture:Option<&[u8]>)->Result
  "accessors":[{"bufferView":0,"componentType":5126,"count":nv,"type":"VEC3","min":lo,"max":hi},
  {"bufferView":1,"componentType":5126,"count":nv,"type":"VEC2"},
  {"bufferView":2,"componentType":5125,"count":ni,"type":"SCALAR"}]});
- if texture.is_some(){
+ if let Some((_,mime))=texture{
  doc["extensionsUsed"]=json!(["KHR_materials_unlit"]);
  doc["extensionsRequired"]=json!(["KHR_materials_unlit"]);
  doc["bufferViews"].as_array_mut().ok_or(Error::Serialization)?.push(json!({"buffer":0,"byteOffset":size,"byteLength":texture_len}));
- doc["images"]=json!([{"bufferView":3,"mimeType":"image/jpeg"}]);
+ doc["images"]=json!([{"bufferView":3,"mimeType":mime}]);
  doc["samplers"]=json!([{"magFilter":9729,"minFilter":9729,"wrapS":33071,"wrapT":33071}]);
  doc["textures"]=json!([{"source":0,"sampler":0}]);
  doc["materials"]=json!([{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":0},"metallicFactor":0.,"roughnessFactor":1.},"extensions":{"KHR_materials_unlit":{}}}]);
