@@ -7,6 +7,7 @@ import "./desktop.css";
 
 export default function DesktopEntry(){
   const [unifiedMode,setUnifiedMode]=useState(false);
+  const [dockMode,setDockMode]=useState(()=>{try{return localStorage.getItem("ovg:desktop-dockview")==="1"}catch{return false}});
   const [caps,setCaps]=useState<Capabilities>();
   const [connection,setConnection]=useState<ConnectedStatus>();
   const [projects,setProjects]=useState<Project[]>([]);
@@ -70,7 +71,7 @@ export default function DesktopEntry(){
     <div className="ovg-desktop-body">
       <aside aria-label="Không gian làm việc">
         <button disabled={!caps||busy} aria-pressed={unifiedMode} onClick={()=>void execute(async()=>{await close();setUnifiedMode(v=>!v)})}>{unifiedMode?"Quay về GeoPackage":"Kho ACID thống nhất (thử nghiệm)"}</button>
-        {!unifiedMode&&<><h2>Dự án cục bộ</h2>
+        {!unifiedMode&&<><h2>Dự án cục bộ</h2><label><input type="checkbox" checked={dockMode} disabled={!!opened||busy} onChange={e=>{setDockMode(e.target.checked);try{localStorage.setItem("ovg:desktop-dockview",e.target.checked?"1":"0")}catch{/* optional */}}}/> Workbench Dockview (Beta)</label>
         <button disabled={!caps||busy} onClick={()=>void execute(create)}>Tạo dự án</button>
         <button disabled={!caps||busy} onClick={()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){await refresh();await open(p.id)}})}>Khôi phục bản sao GPKG</button>
         <button disabled={!caps||busy} onClick={()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){await refresh();await open(p.id)}})}>Khôi phục dự án nhiều lớp</button>
@@ -92,7 +93,7 @@ export default function DesktopEntry(){
         {connection?.managed_candidate&&<><p>Adapter SQLCipher, PKCE và điều phối đồng bộ đã có mã nguồn riêng.</p><p>Còn thiếu transport xác thực, kho khóa OS, API cấp phiên và nghiệm thu hai thiết bị.</p></>}
         <p>Không tự chuyển dữ liệu được bảo vệ sang kho standalone. Không yêu cầu token hoặc mật khẩu tại đây.</p></details>
       </aside>
-      <main>{unifiedMode?<UnifiedWorkbench/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle}/>:<p>Chọn hoặc tạo dự án để mở bản đồ cục bộ.</p>}</main>
+      <main>{unifiedMode?<UnifiedWorkbench/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle} projectId={opened.id} docked={dockMode}/>:<p>Chọn hoặc tạo dự án để mở bản đồ cục bộ.</p>}</main>
     </div>
     <footer role="status">{message|| (busy?"Đang xử lý…":opened? "Đang mở "+opened.id:"Chọn hoặc tạo dự án, không cần tài khoản.")}</footer>
   </div>;

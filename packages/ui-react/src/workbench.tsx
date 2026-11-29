@@ -104,7 +104,7 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
- const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
@@ -132,13 +132,18 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
  const find=()=>api?.getPanel(activeSelection);
- const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
- const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id)p.api.moveTo({group:map.group,position:direction})};
- const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map')api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})};
+ const [hiddenGroups,setHiddenGroups]=useState<string[]>([]);
+ const hidden=useRef(new Set<string>());
+ const collapseGroup=()=>{const p=find();if(!api||effectiveLock||!p||p.group.api.location.type!=='grid'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;const id=p.group.id;hidden.current.add(id);p.group.api.setVisible(false);setHiddenGroups([...hidden.current])};
+ const revealGroup=(id:string)=>{if(!api||effectiveLock)return;api.getGroup(id)?.api.setVisible(true);hidden.current.delete(id);setHiddenGroups([...hidden.current])};
+ const revealAll=()=>{if(!api)return;for(const id of hidden.current)api.getGroup(id)?.api.setVisible(true);hidden.current.clear();setHiddenGroups([])};
+ const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){if(hidden.current.has(existing.group.id))revealGroup(existing.group.id);existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
+ const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id){if(hidden.current.has(p.group.id))revealGroup(p.group.id);p.api.moveTo({group:map.group,position:direction})}};
+ const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map'){if(hidden.current.has(p.group.id))revealGroup(p.group.id);api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})}};
  const selectedSpec=specs.get(activeSelection);
  const popout=async()=>{
   const p=find();
-  if(!api||!p||!browserPopoutUrl||effectiveLock||windowFlight.current||!selectedSpec?.readOnlyPopout)return;
+  if(!api||!p||!browserPopoutUrl||effectiveLock||windowFlight.current||hidden.current.size||!selectedSpec?.readOnlyPopout)return;
   if(p.group.panels.length!==1){setWindowNotice(locale==='vi'?'Gắn khung riêng trước khi tách cửa sổ.':'Dock the panel separately before detaching.');return}
   try{
    const url=new URL(browserPopoutUrl,location.href);
@@ -150,10 +155,10 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
   }catch{reportWindow(false);setWindowNotice(locale==='vi'?'Không thể tách cửa sổ.':'Unable to detach window.')}
  };
  const rejoin=()=>{if(api)for(const w of api.getPopouts())w.window.close()};
- return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench"><div className="ovg-workbench-tools">
+ return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench"><div className="ovg-workbench-tools" onKeyDown={e=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}}}>
  <select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
  <Button disabled={effectiveLock} onClick={open}>{t.open}</Button><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button>
  <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
- <Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true)initPreset(api,panels,preset,managed?visiblePanels:undefined)}}>{t.reset}</Button>{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>
+ <Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();initPreset(api,panels,preset,managed?visiblePanels:undefined)}}}>{t.reset}</Button><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Thu gọn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện tất cả nhóm':'Show all groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>
  <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={({panel})=>effectiveLock?[]:[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}]} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }

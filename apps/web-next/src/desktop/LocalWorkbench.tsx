@@ -8,7 +8,7 @@ import {vertices,moveVertex} from "./vertices";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
-export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview}:{handle:string;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,onLayoutLock}:{handle:string;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle;onLayoutLock?:(locked:boolean)=>void}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;
   const [direct,setDirect]=useState<Awaited<ReturnType<typeof desktop.directOpen>>>(null),[directTable,setDirectTable]=useState("");
@@ -33,6 +33,7 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   const [lasEpsg,setLasEpsg]=useState("4326");
   const [copcBounds,setCopcBounds]=useState("0,0,0,1,1,1"),[copcLevel,setCopcLevel]=useState("0"),[pointPage,setPointPage]=useState(0);
   const [kind,setKind]=useState<Kind>(),[count,setCount]=useState(0);
+  useEffect(()=>{onLayoutLock?.(busy||!!kind||vertexMode);return()=>onLayoutLock?.(false)},[busy,kind,vertexMode,onLayoutLock]);
   const draft=useRef<number[]>([]),mode=useRef<Kind|undefined>(undefined),alive=useRef(true);
   const sequence=useRef(0),pending=useRef(false),dirty=useRef(false),working=useRef(false);
   const dataSource=()=>map.current?.getSource("local") as GeoJSONSource|undefined;

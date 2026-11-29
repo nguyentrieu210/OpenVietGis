@@ -76,3 +76,14 @@ test('existing tab close controls follow live lock state',async({page})=>{
  await expect(close).toBeEnabled();await page.getByRole('button',{name:'Toggle lock'}).click();
  await expect(close).toBeDisabled();await page.getByRole('button',{name:'Toggle lock'}).click();await expect(close).toBeEnabled();
 });
+
+test('hide and reveal a tool group without disposing map or tool content',async({page})=>{
+ await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
+ const mount=await map.getAttribute('data-mount');
+ await page.getByLabel('Panel',{exact:true}).selectOption('layers');
+ await page.getByRole('button',{name:'Hide group',exact:true}).click();
+ await expect(page.getByTestId('layers-panel')).not.toBeVisible();
+ await page.getByRole('button',{name:'Show all groups',exact:true}).click();
+ await expect(page.getByTestId('layers-panel')).toBeVisible();
+ await expect(map).toHaveAttribute('data-mount',mount!);
+});
