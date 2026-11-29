@@ -363,7 +363,11 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     if(target==null||!mounted||scope!=c.selected||c.busy)return;
     NativeJob? job;
     List<double>? result;
+    Map<String,dynamic>? profile;
     try{
+      final raw=jsonDecode(await surveyCrsProfile(epsg:target));
+      if(raw is Map<String,dynamic>)profile=raw;
+      if(!mounted||scope!=c.selected||c.busy)return;
       job=await c.local.startTransform(sourceEpsg:4326,targetEpsg:target,xy:Float64List.fromList([camera.target.longitude,camera.target.latitude]));
       final deadline=DateTime.now().add(const Duration(seconds:15));
       while(!await job.isFinished()){
@@ -378,7 +382,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final transformed=result;
     await showDialog<void>(context:context,builder:(d)=>AlertDialog(
       title:Text('EPSG:$target'),
-      content:SelectableText('X: ${transformed[0]}\nY: ${transformed[1]}'),
+      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+        SelectableText('X: ${transformed[0]}\nY: ${transformed[1]}'),
+        if(profile!=null)ExpansionTile(title:Text(vi?'Thông tin CRS từ Core':'Core CRS profile'),children:[SelectableText(const JsonEncoder.withIndent('  ').convert(profile))]),
+      ])),
       actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Đóng':'Close'))],
     ));
   }
