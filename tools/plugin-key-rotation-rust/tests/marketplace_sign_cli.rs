@@ -116,3 +116,69 @@ fn keygen_publisher_proof_and_release_signing_are_api_verifiable() {
         .success());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn license_cli_normalizes_and_signs_certificate_and_rejects_wrong_authority() {
+    use sha2::{Digest, Sha256};
+
+    let dir = temp_dir();
+    let private = dir.join("authority.pem");
+    let public = dir.join("public.txt");
+    let input = dir.join("input.json");
+    let output = dir.join("signed.json");
+    let rejected = dir.join("rejected.json");
+    let binary = env!("CARGO_BIN_EXE_marketplace-sign");
+    assert!(Command::new(binary)
+        .arg("keygen")
+        .arg(&private)
+        .arg(&public)
+        .status()
+        .unwrap()
+        .success());
+    let key =
+        ed25519_dalek::SigningKey::from_pkcs8_pem(&fs::read_to_string(private.as_path()).unwrap())
+            .unwrap();
+    let verifying = key.verifying_key();
+    let offset = "2026-11-29T07:00:00+07:00";
+    let mut grant = json!({
+        "schema": "openvietgis.license.grant.v1",
+        "audience": "fixture",
+        "authority_key_id": format!("{:x}", Sha256::digest(verifying.as_bytes())),
+        "grant_id": "00112233-4455-6677-8899-AABBCCDDEEFF",
+        "organization_id": "10000000-0000-0000-0000-000000000001",
+        "extension_key": "partner_fixture_license",
+        "release_digest": "a".repeat(64),
+        "sequence": 1,
+        "kind": "revoked",
+        "issued_at": offset, "valid_from": offset, "valid_until": offset, "grace_until": offset
+    });
+    fs::write(&input, serde_json::to_vec(&grant).unwrap()).unwrap();
+    assert!(Command::new(binary)
+        .arg("sign-license")
+        .arg(&private)
+        .arg(&input)
+        .arg(&output)
+        .status()
+        .unwrap()
+        .success());
+    let signed: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+    grant["grant_id"] = json!("00112233-4455-6677-8899-aabbccddeeff");
+    for field in ["issued_at", "valid_from", "valid_until", "grace_until"] {
+        grant[field] = json!("2026-11-29T00:00:00Z");
+    }
+    assert_eq!(signed["certificate"], grant);
+    verify(&verifying, &grant, signed["signature"].as_str().unwrap());
+
+    grant["authority_key_id"] = json!("0".repeat(64));
+    fs::write(&input, serde_json::to_vec(&grant).unwrap()).unwrap();
+    assert!(!Command::new(binary)
+        .arg("sign-license")
+        .arg(&private)
+        .arg(&input)
+        .arg(&rejected)
+        .status()
+        .unwrap()
+        .success());
+    assert!(!rejected.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
