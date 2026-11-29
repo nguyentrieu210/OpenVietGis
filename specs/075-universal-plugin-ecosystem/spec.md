@@ -53,4 +53,4 @@ Parent: [R014](../../ROADMAP.md#r014), R002–R013, R015; extend existing AI/MCP
 ## Non-goals
 Second backend/registry, full desktop parity by assertion, unrestricted partner code, remote control of industrial equipment, official legal certification, mandatory accounts for independent local files, guaranteed AI/survey accuracy. Advanced scientific or paid profiles stay unavailable until qualified, but remain tracked open scope.
 ## Artifacts
-[Plan](plan.md), [Tasks](tasks.md), [Catalog](plugin-catalog.md), [Execution](execution-matrix.md), [Acceptance](acceptance-matrix.md), [Data model](data-model.md), [Research](research.md), [Quickstart](quickstart.md), [Contracts](contracts/README.md), [Review](review-resolution.md).
+[Plan](plan.md), [Tasks](tasks.md), [Catalog](plugin-catalog.md), [Reuse map / F001 inventory](reuse-map.md), [Execution](execution-matrix.md), [Acceptance](acceptance-matrix.md), [Data model](data-model.md), [Research](research.md), [Quickstart](quickstart.md), [Contracts](contracts/README.md), [Review](review-resolution.md).
