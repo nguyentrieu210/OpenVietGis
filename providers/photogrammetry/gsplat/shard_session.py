@@ -54,6 +54,21 @@ def load_manifest(root,expected):
     require(math.isfinite(scale) and scale>1e-12,"scene scale")
     return m,origin,scale,ncoeff
 
+def gpu_available(required, speculative=False):
+    """Conservative advisory headroom check, not allocator enforcement.
+    Do not count cached free PyTorch blocks as guaranteed contiguous space.
+    """
+    free,total=torch.cuda.mem_get_info()
+    reserve=max(256*1024**2,total//20)
+    if required+reserve<=free:
+        return True
+    if speculative:
+        return False
+    # Release unused allocator blocks once; in-flight/active tensors stay live.
+    torch.cuda.empty_cache()
+    free,total=torch.cuda.mem_get_info()
+    return required+max(256*1024**2,total//20)<=free
+
 class UploadQueue:
     """Two bounded in-flight pinned staging slots on one CUDA copy stream.
     Staging references stay alive until the corresponding CUDA event completes.
@@ -110,6 +125,10 @@ class Residency:
         if not self.uploads.available(demand):
             return None
         s=self.m["shards"][i];n=s["count"]
+        if not gpu_available(n*self.row_bytes,speculative=not demand):
+            if not demand:
+                return None
+            raise RuntimeError("insufficient GPU headroom for shard")
         raw=exact_file(self.root/"objects"/s["sha256"],s["bytes"])
         require(hashlib.sha256(raw).hexdigest()==s["sha256"],"shard digest")
         dt=np.dtype([("geometry","<f4",(11,)),("sh","<i2",(self.ncoeff,))])
@@ -151,10 +170,12 @@ class Residency:
             self.bytes+=size
             spare-=size
 
-    def prepare(self,ids):
+    def prepare(self,ids,tile_pixels):
         wanted=set(ids)
         need=sum(self.m["shards"][i]["count"]*self.row_bytes for i in ids)
         require(need<=self.budget,"visible parameter budget")
+        # Keep frame and temporary projection/SH work separate from parameter cache.
+        # This is an estimate; gsplat tile-intersection buffers are scene dependent.
         misses=[i for i in ids if i not in self.cache]
         pending=sum(self.m["shards"][i]["count"]*self.row_bytes for i in misses)
         for i in list(self.cache):
@@ -177,6 +198,10 @@ class Residency:
             return None
         # A single merged parameter set preserves global depth ordering.
         # Extra concatenation and raster workspace are outside cache bytes.
+        # Account for merged tensors, SH concatenation, projection and tile
+        # buffers. Cache residency is already reflected in CUDA free memory.
+        temporary=need*3+sum(self.m["shards"][i]["count"] for i in ids)*128+tile_pixels*64
+        require(gpu_available(temporary),"insufficient GPU render headroom")
         render_stream=torch.cuda.current_stream()
         for i in ids:
             tensors,event=self.cache[i]
@@ -223,7 +248,7 @@ def main(a):
             require(points<=a.max_points,"point budget")
             view,K,w,h=camera_object(v["camera"],origin,scale)
             require(w*h<=a.max_pixels and ((w+a.tile_side-1)//a.tile_side)*((h+a.tile_side-1)//a.tile_side)<=a.max_tiles,"frame cap")
-            params=cache.prepare(ids)
+            params=cache.prepare(ids,min(w,a.tile_side)*min(h,a.tile_side))
             payload=bytes(w*h*4) if params is None else tiled(params,view,K,w,h,m["degree"],a.tile_side)
             del params
             frame(out,b"OVSF",seq,w,h,payload)
