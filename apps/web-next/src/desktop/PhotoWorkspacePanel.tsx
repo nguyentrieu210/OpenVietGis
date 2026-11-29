@@ -1,7 +1,10 @@
-import {useEffect,useRef,useState} from "react";
+import "./photo-ui.css";
+import {useEffect,useRef,useState,useId} from "react";
+import {Button} from "../ui/primitives";
 import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
+ const progressId=useId();
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const alive=useRef(true),locked=useRef(false);
@@ -34,13 +37,13 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   catch(e){if(alive.current)setError(String(e));}
   finally{locked.current=false;if(alive.current)setBusy(false);}
  };
- return <details>
+ return <details className="ovg-photo-workspace" aria-busy={busy}>
   <summary>Ghép ảnh flycam · Photogrammetry</summary>
   <p>Kiểm tra ảnh JPEG cục bộ trước khi xử lý. Không tải ảnh lên mạng, không sửa ảnh gốc.</p>
-  <button disabled={busy} onClick={()=>void inspect()}>{busy?"Đang kiểm tra…":"Chọn ảnh flycam"}</button>
-  <button disabled={busy||!!dataset} onClick={()=>void stage()}>Lưu bộ ảnh vào dự án (tối đa 8 GiB)</button>
-  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
-  {progress&&<div role="status"><progress max={Math.max(1,progress.total_bytes)} value={progress.copied}/><span>{progress.completed}/{progress.total_files} ảnh · {(progress.copied/1024**2).toFixed(1)} MiB</span></div>}
+  <Button disabled={busy} onClick={()=>void inspect()}>{busy?"Đang kiểm tra…":"Chọn ảnh flycam"}</Button>
+  <Button disabled={busy||!!dataset} onClick={()=>void stage()}>Lưu bộ ảnh vào dự án (tối đa 8 GiB)</Button>
+  {busy&&request.current&&<Button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{rendering?"Hủy render":"Hủy nhập ảnh"}</Button>}
+  {progress&&<div role="status"><progress aria-label="Tiến độ nhập ảnh" max={Math.max(1,progress.total_bytes)} value={progress.copied}/><span id={progressId}>{progress.completed}/{progress.total_files} ảnh · {(progress.copied/1024**2).toFixed(1)} MiB</span></div>}
   {dataset&&<p>Đã lưu {dataset.count} ảnh · {(dataset.bytes/1024**2).toFixed(1)} MiB · SHA-256 {dataset.manifest_sha256.slice(0,12)}…</p>}
   {inventory&&<dl>
    <dt>Số ảnh</dt><dd>{inventory.count.toLocaleString("vi-VN")}</dd>
@@ -54,9 +57,9 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   <section>
    <h3>Render CPU thử nghiệm</h3>
    <p>Chọn thư mục bộ dữ liệu đã chuẩn bị (manifest.json, camera pinhole, DEM và ảnh đã khử méo). Không nhận trực tiếp ảnh flycam thô.</p>
-   <button disabled={busy||renders.length>=4} onClick={()=>void render()}>Render bộ ảnh đã chuẩn bị</button>
-   {rendering&&<p role="status">{renderProgress?.total_tiles?<><progress max={renderProgress.total_tiles} value={renderProgress.completed_tiles}/> {renderProgress.completed_tiles}/{renderProgress.total_tiles} tile đã ghi</>:"Đang chọn hoặc kiểm tra bộ dữ liệu…"}</p>}
-   {renders.map(r=><p key={r.job_id}><button aria-pressed={selected===r.job_id} onClick={()=>onSelect(selected===r.job_id?undefined:r.job_id)}>{selected===r.job_id?"Ẩn trên bản đồ":"Xem trên bản đồ"}</button> Preview {r.job_id.slice(0,8)} · EPSG:{r.result.epsg} · {r.result.tiles} tile · Độ phủ {(100*r.result.covered/r.result.pixels).toFixed(1)}% · {(r.result.written_bytes/1024**2).toFixed(1)} MiB</p>)}
+   <Button disabled={busy||renders.length>=4} onClick={()=>void render()}>Render bộ ảnh đã chuẩn bị</Button>
+   {rendering&&<p role="status">{renderProgress?.total_tiles?<><progress aria-label="Tiến độ render tile" max={renderProgress.total_tiles} value={renderProgress.completed_tiles}/> {renderProgress.completed_tiles}/{renderProgress.total_tiles} tile đã ghi</>:"Đang chọn hoặc kiểm tra bộ dữ liệu…"}</p>}
+   {renders.map(r=><p key={r.job_id}><Button aria-pressed={selected===r.job_id} onClick={()=>onSelect(selected===r.job_id?undefined:r.job_id)}>{selected===r.job_id?"Ẩn trên bản đồ":"Xem trên bản đồ"}</Button> Preview {r.job_id.slice(0,8)} · EPSG:{r.result.epsg} · {r.result.tiles} tile · Độ phủ {(100*r.result.covered/r.result.pixels).toFixed(1)}% · {(r.result.written_bytes/1024**2).toFixed(1)} MiB</p>)}
    <p>Bản xem trước kỹ thuật cục bộ, raster XYZ lấy mẫu theo mức zoom. Chưa nghiệm thu độ chính xác tọa độ, chưa dùng đo đạc. GPU chưa bật.</p>
   </section>
   {error&&<p role="alert">{error}</p>}
