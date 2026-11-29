@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signInOwner } from "./frontend-auth-helpers";
+import { createOrganization, createProject, signInOwner } from "./frontend-auth-helpers";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
@@ -35,7 +35,11 @@ test("primary account and command controls meet minimum touch target", async ({
   page
 }) => {
   await signInOwner(page);
+  const suffix = String(Date.now());
+  await createOrganization(page, "Touch target " + suffix, "touch-" + suffix);
+  await createProject(page, "Touch project " + suffix, "touch-project-" + suffix);
   await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.getByTestId("map-engine-ready")).toHaveAttribute("data-ready", "true");
 
   for (const locator of [
     page.getByRole("button", { name: "Menu tài khoản" }),

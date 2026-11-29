@@ -21,7 +21,7 @@ async function setup(page: Page, suffix: string) {
 
   const apiRoot = "/organizations/" + organization + "/projects/" + project;
   const webRoot = "/app" + apiRoot;
-  await page.goto(webRoot + "/spatial");
+  await page.goto(webRoot + "/catalog");
   await expect(
     page.getByRole("heading", { name: "Danh mục nguồn dữ liệu không gian" })
   ).toBeVisible();
@@ -208,7 +208,7 @@ test("blocks stale feature payloads until explicit retry and rejects a mismatche
   for (const path of ["/spatial/sources", "/layers", "/spatial/changes", "/spatial/crs-profiles"]) {
     expect((await page.request.get("/api/v1" + badApiRoot + path)).status()).toBe(404);
   }
-  await page.goto(badWebRoot + "/spatial");
+  await page.goto(badWebRoot + "/catalog");
   await expect(page.getByRole("alert")).toContainText("Không thể tải quyền truy cập dự án hiện tại");
   await expect(page.getByRole("table", { name: "Trang đối tượng theo phiên bản" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Chi tiết đối tượng đã chọn" })).toHaveCount(0);

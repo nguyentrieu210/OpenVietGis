@@ -190,7 +190,7 @@ function LiveStudio({org,project,expire,extension,openManager,openIntegrations,m
  const [headerSlot,setHeaderSlot]=useState<HTMLElement|null>(null);
  useEffect(()=>{setHeaderSlot(document.getElementById("ovg-workspace-topbar"))},[]);
  const [initialMode]=useState(()=>resolveResumeMode({accountId,organizationId:org,projectId:pid},
-   !!(initialWorkspaceRoute.tool&&initialWorkspaceRoute.org===org&&initialWorkspaceRoute.project===pid)||!!readHouseQrFocus(),key=>localStorage.getItem(key)));
+   !!((initialWorkspaceRoute.tool||initialWorkspaceRoute.map)&&initialWorkspaceRoute.org===org&&initialWorkspaceRoute.project===pid)||!!readHouseQrFocus(),key=>localStorage.getItem(key)));
  const [workspaceMode,setWorkspaceMode]=useState(initialMode);
  // Cold CAD starts with authorization only. Once GIS is explicitly entered,
  // retain the existing map lifecycle for linked navigation and draft safety.

@@ -14,7 +14,7 @@ test("T072 authenticated project previews a bounded real LAZ cloud; anonymous pr
   const fixture = await createMapProject(page, "t072-" + Date.now());
   await openFixtureMap(page, fixture);
 
-  await page.getByRole("button", { name: "Thiết lập 3D" }).click();
+  await page.locator('summary[aria-label="Thiết lập 3D"]').click();
   await page.getByRole("button", { name: "3D nâng cao" }).click();
   await page.getByLabel(/Xác nhận CRS ngang/).check();
 
@@ -40,7 +40,7 @@ test("T072 authenticated project previews a bounded real LAZ cloud; anonymous pr
   try {
     const anonymous = await anonymousContext.newPage();
     await anonymous.goto(fixture.root + "/spatial");
-    await expect(anonymous.getByRole("link", { name: /Đăng nhập với/ })).toBeVisible();
+    await expect(anonymous.getByRole("button", { name: "Đăng nhập", exact: true })).toBeVisible();
     await expect(anonymous.getByLabel("Mở LAS")).toHaveCount(0);
     await expect(anonymous.getByRole("button", { name: "3D nâng cao" })).toHaveCount(0);
   } finally {
