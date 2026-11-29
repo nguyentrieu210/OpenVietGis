@@ -47,6 +47,7 @@ def main():
     spike_icons = ROOT / "infra/desktop/wave0/tauri-spike/icons"
     spike_icons.mkdir(parents=True, exist_ok=True)
     (spike_icons / "icon.png").write_bytes(data)
+    (spike_icons / "icon.ico").write_bytes((OUT / "icon.ico").read_bytes())
     print("Generated deterministic Tauri development PNG and ICO")
 
 if __name__ == "__main__":
