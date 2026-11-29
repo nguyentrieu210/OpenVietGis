@@ -23,6 +23,7 @@ final class MobileSignIn {
  bool get busy=>_busy;
  Scope? get identityScope=>_credentials?.scope;
  bool get signedIn=>_credentials!=null&&!_credentials!.expiring;
+ Duration get identityLifetime=>_credentials?.lifetime??Duration.zero;
  static String newDevice(){
   final rng=Random.secure(),b=List<int>.generate(16,(_)=>rng.nextInt(256));
   b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
