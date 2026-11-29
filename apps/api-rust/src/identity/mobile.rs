@@ -3,7 +3,7 @@
 use super::{database, require_csrf, HumanSession, IdentityError, PrivateJson};
 use crate::AppState;
 use axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     routing::{get, post},
     Json, Router,
@@ -87,6 +87,8 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/auth/refresh", post(refresh))
         .route("/mobile/auth/session", get(session))
         .route("/mobile/auth/revoke", post(revoke))
+        .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
+        .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .layer(DefaultBodyLimit::max(8192))
 }
 #[derive(Deserialize)]
@@ -216,4 +218,50 @@ async fn revoke(
         .map_err(map_error)?;
     mobile::revoke(pool, &actor).await.map_err(map_error)?;
     Ok(no_store(json!({"revoked":true})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerPage {
+    after_id: Option<Uuid>,
+    limit: Option<usize>,
+}
+
+async fn project_layers(
+    State(state): State<AppState>,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+    Query(page): Query<LayerPage>,
+    headers: HeaderMap,
+) -> Result<PrivateJson<Value>, IdentityError> {
+    let raw = access(&headers)?;
+    let (client, _, _) = config(&state)?;
+    let mut read = ovg_storage::catalog::ProjectRead::begin_mobile_read(
+        database(&state)?, org, project, &client, raw,
+    ).await?;
+    let value = read.list_layers(page.after_id, page.limit.unwrap_or(50)).await?;
+    read.commit().await?;
+    Ok(no_store(value))
+}
+
+async fn project_plugins(
+    State(state): State<AppState>,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<PrivateJson<Value>, IdentityError> {
+    let raw = access(&headers)?;
+    let (client, _, _) = config(&state)?;
+    let mut read = ovg_storage::catalog::ProjectRead::begin_mobile_read(
+        database(&state)?, org, project, &client, raw,
+    ).await?;
+    // Match the existing project activation read policy. Do not expose
+    // organization-wide manifests, runtime documents or execution grants.
+    let rows = ovg_storage::extensions::list_activations(&mut read).await?;
+    let items: Vec<Value> = rows.into_iter().map(|row| {
+        let mut item = row.wire;
+        item["manifest_version"] = json!(row.manifest_version);
+        item["mobile_runtime_available"] = json!(false);
+        item
+    }).collect();
+    read.commit().await?;
+    Ok(no_store(json!({"items":items,"organization_id":org,"project_id":project,"profile":"mobile_read_only"})))
 }
