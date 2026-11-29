@@ -705,6 +705,16 @@ impl<'a> EditScope<'a> {
         changeset_wire(&row, operations)
     }
 
+    /// Mobile geometry edits require native WGS84, not a transformed copy.
+    pub async fn require_mobile_wgs84(&mut self,source:Uuid)->Result<(),EditError>{
+        self.authorize(Permission::Edit).await?;
+        let crs:Option<i32>=sqlx::query_scalar("SELECT stored_crs FROM spatial.data_sources WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active' FOR UPDATE")
+            .bind(self.tx.organization_id()).bind(self.project_id).bind(source)
+            .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?.flatten();
+        if crs!=Some(4326){return Err(EditError::validation("MOBILE_NATIVE_CRS_REQUIRED","Native WGS84 geometry required"));}
+        Ok(())
+    }
+
     pub async fn commit_changeset(
         &mut self,
         source_id: Uuid,

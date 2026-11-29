@@ -119,6 +119,21 @@ final class MobileSignIn {
   if(epoch!=_epoch||!catalogReady||!scope.same(identityScope!))throw StateError('SCOPE_CLOSED');
   return SyncQueuePage.parse(raw,after:after);
  }
+ /// One explicit online commit, no automatic retry.
+ Future<Map<String,dynamic>> commitOnline(Map<String,dynamic> body)async{
+  final client=_catalog,epoch=_epoch;
+  if(!catalogReady||client==null)throw StateError('PROJECT_READ_UNAVAILABLE');
+  final value=await client.mobileCommit(body).timeout(const Duration(seconds:30));
+  if(epoch!=_epoch||!catalogReady)throw StateError('SCOPE_CLOSED');
+  return value;
+ }
+ Future<Map<String,dynamic>> readOnlineReceipt(String id)async{
+  final client=_catalog,epoch=_epoch;
+  if(!catalogReady||client==null)throw StateError('PROJECT_READ_UNAVAILABLE');
+  final value=await client.mobileReceipt(id).timeout(const Duration(seconds:30));
+  if(epoch!=_epoch||!catalogReady)throw StateError('SCOPE_CLOSED');
+  return value;
+ }
  Future<void> lockSync()=>managedSyncLock();
  Future<List<Map<String,dynamic>>> offlineFeatures(String layer,{String? after})async{
   final scope=identityScope,device=_device,epoch=_epoch;

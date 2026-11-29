@@ -459,8 +459,7 @@ async fn mobile_commit(State(state):State<AppState>,Path((org,project)):Path<(Uu
     edit.authorize(Permission::Edit).await.map_err(edit_error)?;
     // Geometry writes restricted to native WGS84 (never reinterpret a transformed read).
     if body.operations.iter().any(|op|op.geometry.is_some()){
-      let crs:Option<i32>=sqlx::query_scalar("SELECT stored_crs FROM spatial.data_sources WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active'").bind(org).bind(project).bind(body.source_id).fetch_optional(&mut **edit.tx_mut()).await.map_err(|_|unavailable())?.flatten();
-      if crs!=Some(4326){return Err(IdentityError::Http(StatusCode::UNPROCESSABLE_ENTITY,"native WGS84 geometry required"));}
+      edit.require_mobile_wgs84(body.source_id).await.map_err(edit_error)?;
     }
     let operation=body.operation_id.clone();
     edit.commit_changeset(body.source_id,CommitRequest{operation_id:body.operation_id,base_content_revision:body.base_content_revision,base_schema_revision:Some(body.base_schema_revision),acknowledge_native_crs:None,summary:"Mobile online edit".into(),operations:body.operations}).await.map_err(edit_error)?;
@@ -471,8 +470,9 @@ async fn mobile_commit(State(state):State<AppState>,Path((org,project)):Path<(Uu
 async fn mobile_receipt(State(state):State<AppState>,Path((org,project,operation)):Path<(Uuid,Uuid,String)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
     use ovg_storage::editing::{EditScope,Guard};
     let raw=access(&headers)?;let (client,_,_)=config(&state)?;let pool=database(&state)?;
-    let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
-    if !mobile_operation(&operation,actor.session_id){return Err(IdentityError::Http(StatusCode::NOT_FOUND,"receipt not found"));}
+    // The receipt repository verifies actor and project, including after reauthentication.
+    let parts=operation.split('-').collect::<Vec<_>>();
+    if parts.len()!=11||parts.first()!=Some(&"mobile")||!parts[1..6].join("-").parse::<Uuid>().is_ok_and(|id|mobile_operation(&operation,id)){return Err(IdentityError::Http(StatusCode::NOT_FOUND,"receipt not found"));}
     let mut edit=EditScope::begin_mobile(pool,org,project,&client,raw,Guard::ReadScopedAllowed).await.map_err(edit_error)?;
     let value=edit.managed_receipt(&operation).await.map_err(edit_error)?;
     edit.commit().await.map_err(edit_error)?;
