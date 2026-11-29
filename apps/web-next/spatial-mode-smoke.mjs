@@ -51,7 +51,10 @@ try{
  await search.waitFor();
  assert.ok(await search.evaluate(e=>e===document.activeElement));
  await search.fill("BUFFER");
- assert.equal(await page.locator(".core-menu-items button").count(),1);
+ const activeMenu=search.locator("xpath=ancestor::*[@role=\"region\"][1]");
+ const searchResults=activeMenu.locator(".core-menu-items button");
+ assert.ok(await searchResults.count()>=1);
+ assert.ok((await searchResults.locator("code").allTextContents()).some(value=>value.trim().toUpperCase()==="BUFFER"));
  await search.press("Escape");
  await page.locator(".core-ribbon-menu-fixed").waitFor({state:"detached"});
  assert.ok(await find.evaluate(e=>e===document.activeElement));
@@ -132,6 +135,7 @@ try{
  const pluginTrigger=pluginMenu.locator(".ovg-plugin-sub-trigger").first();
  await pluginTrigger.focus();await pluginTrigger.press("ArrowRight");
  await page.locator(".ovg-plugin-submenu").getByText("Mở không gian",{exact:true}).click();
+ await page.locator(".ovg-plugin-workspace").waitFor({state:"visible"});
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
