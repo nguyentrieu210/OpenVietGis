@@ -7,7 +7,7 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{pkcs8::DecodePrivateKey, Signer, SigningKey};
-use pkcs8::EncodePrivateKey;
+use pkcs8::{EncodePrivateKey, PrivateKeyInfo, SecretDocument};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -79,9 +79,18 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 fn keygen(private_path: &Path, public_path: &Path) -> Result<(), String> {
     let mut rng = rand_core::OsRng;
     let key = SigningKey::generate(&mut rng);
-    let pem = key
-        .to_pkcs8_pem(pkcs8::LineEnding::LF)
+    let der = key
+        .to_pkcs8_der()
         .map_err(|_| "cannot encode Ed25519 PKCS#8 key")?;
+    // Omit the optional public key to emit PKCS#8 v1, which older consumers accept.
+    let mut info = PrivateKeyInfo::try_from(der.as_bytes())
+        .map_err(|_| "cannot parse encoded Ed25519 PKCS#8 key")?;
+    info.public_key = None;
+    let document = SecretDocument::try_from(info)
+        .map_err(|_| "cannot encode compatible Ed25519 PKCS#8 key")?;
+    let pem = document
+        .to_pem("PRIVATE KEY", pkcs8::LineEnding::LF)
+        .map_err(|_| "cannot encode Ed25519 PEM")?;
     create_new(private_path, pem.as_bytes(), true)?;
     let mut public = public_key(&key).into_bytes();
     public.push(b'\n');

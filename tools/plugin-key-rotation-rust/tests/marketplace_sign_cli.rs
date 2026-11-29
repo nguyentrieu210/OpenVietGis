@@ -36,8 +36,15 @@ fn keygen_publisher_proof_and_release_signing_are_api_verifiable() {
         .status()
         .unwrap()
         .success());
-    let private_key =
-        ed25519_dalek::SigningKey::from_pkcs8_pem(&fs::read_to_string(&private).unwrap()).unwrap();
+    let pem = fs::read_to_string(&private).unwrap();
+    let (label, document) = pkcs8::SecretDocument::from_pem(&pem).unwrap();
+    assert_eq!(label, "PRIVATE KEY");
+    let info = pkcs8::PrivateKeyInfo::try_from(document.as_bytes()).unwrap();
+    assert!(
+        info.public_key.is_none(),
+        "legacy consumers require PKCS#8 v1"
+    );
+    let private_key = ed25519_dalek::SigningKey::from_pkcs8_pem(&pem).unwrap();
     let public_key = private_key.verifying_key();
     assert_eq!(
         fs::read_to_string(&public_path).unwrap().trim(),
