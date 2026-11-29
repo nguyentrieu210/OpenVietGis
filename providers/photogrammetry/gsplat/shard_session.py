@@ -54,14 +54,61 @@ def load_manifest(root,expected):
     require(math.isfinite(scale) and scale>1e-12,"scene scale")
     return m,origin,scale,ncoeff
 
+class UploadQueue:
+    """Two bounded in-flight pinned staging slots on one CUDA copy stream.
+    Staging references stay alive until the corresponding CUDA event completes.
+    """
+    def __init__(self, torch_api=torch):
+        self.torch=torch_api
+        self.stream=torch_api.cuda.Stream()
+        self.slots=[]
+
+    def reap(self):
+        self.slots=[(event, buffers) for event,buffers in self.slots if not event.query()]
+
+    def available(self, demand):
+        self.reap()
+        if len(self.slots)>=2 and demand:
+            self.slots[0][0].synchronize()
+            self.reap()
+        return len(self.slots)<2
+
+    def submit(self, arrays):
+        require(len(self.slots)<2,"upload slots exhausted")
+        # Each shard is <=65,536 rows, at most 59 float32 values per row.
+        pinned={k:self.torch.from_numpy(np.ascontiguousarray(v,dtype=np.float32)).pin_memory()
+                for k,v in arrays.items()}
+        gpu={}
+        event=self.torch.cuda.Event()
+        try:
+            with self.torch.cuda.stream(self.stream):
+                for k,src in pinned.items():
+                    dst=self.torch.empty_like(src,device="cuda")
+                    dst.copy_(src,non_blocking=True)
+                    gpu[k]=dst
+                event.record(self.stream)
+        except BaseException:
+            # Do not release pinned source memory with unfinished copies.
+            self.stream.synchronize()
+            raise
+        self.slots.append((event,pinned))
+        return gpu,event
+
+    def close(self):
+        self.stream.synchronize()
+        self.slots.clear()
+
 class Residency:
     def __init__(self,root,m,origin,scale,ncoeff,budget):
         self.root=root;self.m=m;self.origin=origin;self.scale=scale
         self.ncoeff=ncoeff;self.budget=budget;self.cache=OrderedDict();self.bytes=0
         # 3 position + 3 log scales + 4 quaternion + 1 opacity + all SH.
         self.row_bytes=4*(11+ncoeff)
+        self.uploads=UploadQueue()
 
-    def load(self,i):
+    def load(self,i,demand=True):
+        if not self.uploads.available(demand):
+            return None
         s=self.m["shards"][i];n=s["count"]
         raw=exact_file(self.root/"objects"/s["sha256"],s["bytes"])
         require(hashlib.sha256(raw).hexdigest()==s["sha256"],"shard digest")
@@ -81,16 +128,15 @@ class Residency:
         lo=np.asarray(s["min"]);hi=np.asarray(s["max"])
         tol=1e-8*(1+np.maximum(np.abs(lo),np.abs(hi)))
         require(np.all(xyz-radius[:,None]>=lo-tol) and np.all(xyz+radius[:,None]<=hi+tol),"support bounds")
-        def tensor(v):
-            return torch.tensor(v,dtype=torch.float32,device="cuda")
-        return {"means":tensor((xyz-self.origin)/self.scale),
-                "opacities":tensor(g[:,3]),"scales":tensor(logscale),
-                "quats":tensor(q),"sh0":tensor(sh[:,:3])[:,None,:],
-                "shN":tensor(sh[:,3:].reshape(n,3,-1).transpose(0,2,1))}
+        return self.uploads.submit({"means":(xyz-self.origin)/self.scale,
+                "opacities":g[:,3],"scales":logscale,
+                "quats":q,"sh0":sh[:,:3][:,None,:],
+                "shN":sh[:,3:].reshape(n,3,-1).transpose(0,2,1)})
 
     def prefetch(self,ids):
         # Never evict useful resident shards for speculation. Frame already
-        # sent; this is idle prefetch, not overlapped asynchronous rasterization.
+        # sent; enqueue nonblocking transfers into the dedicated copy stream.
+        # At most two pinned staging slots are in flight.
         spare=min(self.budget-self.bytes,self.budget//10,16*1024**2)
         for i in ids:
             if i in self.cache:
@@ -98,7 +144,10 @@ class Residency:
             size=self.m["shards"][i]["count"]*self.row_bytes
             if size>spare:
                 continue
-            self.cache[i]=self.load(i)
+            entry=self.load(i,demand=False)
+            if entry is None:
+                break
+            self.cache[i]=entry
             self.bytes+=size
             spare-=size
 
@@ -113,10 +162,14 @@ class Residency:
                 break
             if i not in wanted:
                 self.bytes-=self.m["shards"][i]["count"]*self.row_bytes
+                # Complete any outstanding transfer before freeing its entry.
+                self.cache[i][1].synchronize()
                 del self.cache[i]
         require(self.bytes+pending<=self.budget,"cache budget")
         for i in misses:
-            self.cache[i]=self.load(i)
+            entry=self.load(i)
+            require(entry is not None,"demand upload unavailable")
+            self.cache[i]=entry
             self.bytes+=self.m["shards"][i]["count"]*self.row_bytes
         for i in ids:
             self.cache.move_to_end(i)
@@ -124,8 +177,22 @@ class Residency:
             return None
         # A single merged parameter set preserves global depth ordering.
         # Extra concatenation and raster workspace are outside cache bytes.
-        return {k:torch.cat([self.cache[i][k] for i in ids],dim=0)
-                for k in self.cache[ids[0]]}
+        render_stream=torch.cuda.current_stream()
+        for i in ids:
+            tensors,event=self.cache[i]
+            render_stream.wait_event(event)
+            for tensor in tensors.values():
+                tensor.record_stream(render_stream)
+        # Keep cross-shard global compositing. Avoid concatenation for one shard.
+        if len(ids)==1:
+            return self.cache[ids[0]][0]
+        return {k:torch.cat([self.cache[i][0][k] for i in ids],dim=0)
+                for k in self.cache[ids[0]][0]}
+
+    def close(self):
+        self.uploads.close()
+        self.cache.clear()
+        self.bytes=0
 
 @torch.no_grad()
 def main(a):
@@ -136,30 +203,33 @@ def main(a):
     require(1<=a.max_shards<=4096 and 1<=a.cache_bytes<=8*1024**3,"cache caps")
     m,origin,scale,ncoeff=load_manifest(a.package,a.manifest_sha)
     cache=Residency(a.package,m,origin,scale,ncoeff,a.cache_bytes)
-    inp,out=sys.stdin.buffer,sys.stdout.buffer
-    frame(out,b"OVSR",0,0,0,b"")
-    for seq in range(1,a.max_frames+1):
-        line=inp.readline(65537)
-        if not line:
-            return
-        require(len(line)<=65536 and line.endswith(b"\n"),"request cap")
-        v=json.loads(line)
-        require(set(v) in ({"version","id","camera","shards"},{"version","id","camera","shards","prefetch"}) and v["version"]==2 and type(v["id"])is int and v["id"]==seq,"request")
-        ids=v["shards"]
-        require(isinstance(ids,list) and len(ids)<=a.max_shards and all(type(i)is int and 0<=i<len(m["shards"]) for i in ids),"shard ids")
-        require(ids==sorted(set(ids)),"duplicate or unsorted ids")
-        prefetch=v.get("prefetch",[])
-        require(isinstance(prefetch,list) and len(prefetch)<=16 and all(type(i)is int and 0<=i<len(m["shards"]) for i in prefetch),"prefetch ids")
-        require(len(set(prefetch))==len(prefetch) and not set(ids).intersection(prefetch),"prefetch overlap")
-        points=sum(m["shards"][i]["count"] for i in ids)
-        require(points<=a.max_points,"point budget")
-        view,K,w,h=camera_object(v["camera"],origin,scale)
-        require(w*h<=a.max_pixels and ((w+a.tile_side-1)//a.tile_side)*((h+a.tile_side-1)//a.tile_side)<=a.max_tiles,"frame cap")
-        params=cache.prepare(ids)
-        payload=bytes(w*h*4) if params is None else tiled(params,view,K,w,h,m["degree"],a.tile_side)
-        del params
-        frame(out,b"OVSF",seq,w,h,payload)
-        cache.prefetch(prefetch)
+    try:
+        inp,out=sys.stdin.buffer,sys.stdout.buffer
+        frame(out,b"OVSR",0,0,0,b"")
+        for seq in range(1,a.max_frames+1):
+            line=inp.readline(65537)
+            if not line:
+                return
+            require(len(line)<=65536 and line.endswith(b"\n"),"request cap")
+            v=json.loads(line)
+            require(set(v) in ({"version","id","camera","shards"},{"version","id","camera","shards","prefetch"}) and v["version"]==2 and type(v["id"])is int and v["id"]==seq,"request")
+            ids=v["shards"]
+            require(isinstance(ids,list) and len(ids)<=a.max_shards and all(type(i)is int and 0<=i<len(m["shards"]) for i in ids),"shard ids")
+            require(ids==sorted(set(ids)),"duplicate or unsorted ids")
+            prefetch=v.get("prefetch",[])
+            require(isinstance(prefetch,list) and len(prefetch)<=16 and all(type(i)is int and 0<=i<len(m["shards"]) for i in prefetch),"prefetch ids")
+            require(len(set(prefetch))==len(prefetch) and not set(ids).intersection(prefetch),"prefetch overlap")
+            points=sum(m["shards"][i]["count"] for i in ids)
+            require(points<=a.max_points,"point budget")
+            view,K,w,h=camera_object(v["camera"],origin,scale)
+            require(w*h<=a.max_pixels and ((w+a.tile_side-1)//a.tile_side)*((h+a.tile_side-1)//a.tile_side)<=a.max_tiles,"frame cap")
+            params=cache.prepare(ids)
+            payload=bytes(w*h*4) if params is None else tiled(params,view,K,w,h,m["degree"],a.tile_side)
+            del params
+            frame(out,b"OVSF",seq,w,h,payload)
+            cache.prefetch(prefetch)
+    finally:
+        cache.close()
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
