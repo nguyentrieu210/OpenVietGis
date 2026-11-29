@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.ci_focus import SCOPES, classify, rust_packages, affected_rust_packages
+from tools.ci_focus import SCOPES, affected_rust_packages, classify, rust_packages
 
 
 class FocusTests(unittest.TestCase):

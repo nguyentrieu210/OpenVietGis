@@ -108,10 +108,15 @@ jobs:
       - name: Candidate E17 contract before dependency installation
         run: node --test tests/e17/contract.mjs
       - run: pnpm install --frozen-lockfile
-      - name: Typecheck and unit-test changed web surface
+      - name: Typecheck changed web surface
+        run: pnpm -r typecheck
+      - name: Fast consumer unit tests (browser E2E is a separate gate)
         run: |
-          pnpm -r typecheck
-          pnpm -r test
+          pnpm --filter @openvietgis/client-sdk --filter @openvietgis/spatial-workspace --filter @openvietgis/web-next test
+      - name: Component browser tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm --filter @openvietgis/ui-react test
   python:
     needs: scope
     if: needs.scope.outputs.python == 'true'
@@ -141,11 +146,16 @@ jobs:
       WEB: ${{ needs.web.result }}
       PYTHON: ${{ needs.python.result }}
       PARITY: ${{ needs.parity.result }}
+      RUST_REQUIRED: ${{ needs.scope.outputs.rust }}
+      MCP_REQUIRED: ${{ needs.scope.outputs.mcp }}
+      WEB_REQUIRED: ${{ needs.scope.outputs.web }}
+      PYTHON_REQUIRED: ${{ needs.scope.outputs.python }}
+      PARITY_REQUIRED: ${{ needs.scope.outputs.parity }}
     steps:
       - name: Report diagnostic result only
         run: |
           test "$SCOPE" = success
-          for result in "$RUST" "$MCP" "$WEB" "$PYTHON" "$PARITY"; do
-            case "$result" in success|skipped) ;; *) exit 1 ;; esac
+          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB" "$PYTHON_REQUIRED:$PYTHON" "$PARITY_REQUIRED:$PARITY"; do
+            case "$result" in true:success|false:skipped) ;; *) exit 1 ;; esac
           done
           echo 'Focused checks only. Not full CI, not release approval.' >> "$GITHUB_STEP_SUMMARY"
