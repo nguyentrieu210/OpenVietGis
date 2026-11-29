@@ -1,4 +1,4 @@
-# SPEC 078 Revision 2 — Map-first Geospatial Website
+# SPEC 078 Revision 3 — Actual Product Photography
 
 **Scope:** public website, product communication, developer entry points and README. Supersedes the visual direction of Revision 1; retains its release truth, routing, accessibility, security and documentation contracts.
 **Parent:** R015-WEB. **Baseline:** main 3dbbc1cbdfa9bc89ef7c02e0028656723859af9a.
@@ -12,13 +12,11 @@ Primary action: Open WebGIS. Secondary: Download. Source, preview status and doc
 
 ## Visual language
 
-Deep ink/navy hero, high-contrast cyan/teal accent, generous but purposeful spacing, strong responsive typography using the existing design system, full-bleed original cartographic composition, neutral editorial sections and selected dark technical sections. Maps dominate the first viewport, not empty UI screenshots or people. Use meaningful map symbols, scale-independent labels, legends and a restrained grid. No stock city photography, fake client logos, invented usage counts, unnecessary gradients or decorative animation. Header, footer, buttons, spacing and text hierarchy must be coherent on all public pages.
+Deep ink/navy hero, high-contrast cyan/teal accent, generous but purposeful spacing, strong responsive typography using the existing design system, actual product screenshots, neutral editorial sections and selected dark technical sections. Actual product captures dominate the first viewport. No stock city photography, fake client logos, invented usage counts, unnecessary gradients or decorative animation. Header, footer, buttons, spacing and text hierarchy must be coherent on all public pages.
 
 ## Product showcase
 
-A public, non-sensitive synthetic city dataset provides a cartographic sample with roads, river, buildings, green spaces and parcel boundaries. The initial visual is lightweight SVG; users can choose street, parcel or elevation styling and inspect sample objects. An explicit interactive action may load MapLibre using the same local dataset, including 3D extrusions where supported. No external map API, token, private project, or fabricated real-world accuracy. Synthetic data and visualization scope must be visible. WebGL failure preserves a useful static map. Demo visuals are not evidence of CAD, photogrammetry, AI or native release acceptance.
-
-Features use varied editorial compositions and meaningful diagrams or verified product captures, not a uniform grid of numbered text cards. Group GIS and cartography, CAD and geometry, 3D and terrain, photogrammetry, AI/MCP, field and offline, SDK and plugins. Clearly distinguish illustrative scenarios, source-integrated functionality and verified releases. Existing capability registry remains authoritative. Include the official house-numbering module, with a link to Marketplace and the actual project activation flow. Other official plugins are discovered from existing manifests, not invented.
+The public site uses only real software captures of authorized public geographic data or explicitly approved projects. No synthetic cartographic illustration, simulated software, or interactive synthetic city showcase. The gallery retains the workflow anchor and offers full-size screenshots, source attribution and truthful environment labels. Where verified public screenshots are unavailable, omit images and retain accurate capability text. Do not imply screenshots certify backend or native release acceptance. Retain the official module and release registries, including house numbering. Conceptual architecture diagrams may remain clearly labeled.
 
 ## Navigation and interaction
 

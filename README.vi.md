@@ -8,7 +8,7 @@ One platform. Every spatial dimension.
 
 ![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
 
-Ảnh chụp giao diện OpenVietGIS thật với dữ liệu địa lý công khai Natural Earth qua API kiểm thử. [Khám phá demo tương tác riêng](https://openvietgis.cloud/#workflow).
+Ảnh chụp giao diện OpenVietGIS thật với dữ liệu địa lý công khai Natural Earth qua API kiểm thử. [Xem ảnh chụp sản phẩm](https://openvietgis.cloud/#workflow).
 
 [WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [English](README.md) · [License](LICENSE)
 

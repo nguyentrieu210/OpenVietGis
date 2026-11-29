@@ -1,4 +1,4 @@
-// Test the built static site and genuine MapLibre rendering on local synthetic data.
+// Test actual product screenshots and absence of synthetic marketing assets.
 // Does not connect to production or submit credentials.
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
@@ -17,9 +17,8 @@ try{
   p.on("pageerror",e=>errors.push(e.message));p.on("request",r=>{if(r.url().endsWith(".js"))js.push(r.url())});
   await p.goto("http://127.0.0.1:"+server.address().port);await p.locator(".mf-hero").waitFor();await p.locator(".mf-hero-capture img").evaluate(i=>i.decode());
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);assert.ok(!js.some(n=>/InteractiveCity|maplibre/i.test(n)));
-  await p.getByRole("button",{name:"Thửa đất",exact:true}).click();assert.match(await p.locator(".mf-static-map img").getAttribute("src"),/parcel/);
-  await p.getByRole("button",{name:"Địa hình",exact:true}).click();assert.match(await p.locator(".mf-static-map img").getAttribute("src"),/terrain/);
-  if(width===1440){await p.getByRole("button",{name:/Khám phá 2D/}).click();await p.locator(".mf-live-map").waitFor();await p.waitForFunction(()=>!document.querySelector(".mf-live-tools button")?.disabled||document.querySelector(".mf-live-fallback"),{},{timeout:18000});assert.equal(await p.locator(".mf-live-fallback").count(),0);await p.getByRole("button",{name:"3D",exact:true}).click();assert.equal(await p.getByRole("button",{name:"3D",exact:true}).getAttribute("aria-pressed"),"true");await p.getByRole("button",{name:"2D",exact:true}).click();}
-  assert.deepEqual(errors,[]);console.log("PASS",width,"responsive, static styles, deferred renderer",width===1440?"2D/3D":"");await p.close();
+  const gallery=p.locator(".mf-real-gallery");assert.equal(await gallery.locator("figure").count(),2);for(const img of await gallery.locator("img").all()){await img.scrollIntoViewIfNeeded();await img.evaluate(i=>i.decode());assert.equal(await img.evaluate(i=>i.naturalWidth),1440)}
+  assert.equal(await p.locator(".mf-showcase-frame,.mf-static-map,.mf-live-map,.map-showcase").count(),0);assert.equal(await p.locator("img[src*=city-],img[src*=workspace-demo]").count(),0);assert.equal(await p.getByRole("button",{name:/Khám phá 2D/}).count(),0);
+  assert.deepEqual(errors,[]);console.log("PASS",width,"responsive, actual gallery, no synthetic demo");await p.close();
  }
 }finally{await browser?.close();server.close()}
