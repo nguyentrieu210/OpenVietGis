@@ -1,6 +1,6 @@
-import {chromium} from "@playwright/test";
+import {chromium,expect} from "@playwright/test";
 import assert from "node:assert/strict";
-const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+const browser=await chromium.launch({headless:true,executablePath:process.env.OVG_CHROMIUM_PATH||undefined,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
  const context=await browser.newContext({viewport:{width:1280,height:850}});
  const page=await context.newPage(),errors=[];
@@ -51,7 +51,8 @@ try{
  await search.waitFor();
  assert.ok(await search.evaluate(e=>e===document.activeElement));
  await search.fill("BUFFER");
- assert.equal(await page.locator(".core-menu-items button").count(),1);
+ await expect(page.locator(".core-menu-items button")).toHaveCount(1);
+ await expect(page.locator(".core-menu-items button")).toContainText("BUFFER");
  await search.press("Escape");
  await page.locator(".core-ribbon-menu-fixed").waitFor({state:"detached"});
  assert.ok(await find.evaluate(e=>e===document.activeElement));
@@ -126,6 +127,10 @@ try{
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
  assert.equal(await page.locator(".maplibregl-canvas").count(),0);
  await modes.getByRole("button",{name:"GIS",exact:true}).click();
+ // SPEC072 plugin workspace is explicitly opened, not auto-displayed on activation.
+ await find.click();await search.fill("PLUGIN_HOUSE_NUMBERING_WORKSPACE");
+ const openPlugin=page.locator(".core-menu-items button").filter({hasText:"Quản lý số nhà · Mở không gian"});
+ await expect(openPlugin).toBeEnabled({timeout:20000});await openPlugin.click();
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
@@ -138,6 +143,7 @@ try{
  pluginCompatible=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor({state:"detached"});
  await page.getByRole("button",{name:/Chợ ứng dụng/}).click();
+ await page.getByRole("button",{name:"Thẻ",exact:true}).click();
  const mismatch=page.locator(".ovg-app").filter({hasText:"Quản lý và đánh số nhà"});
  await mismatch.getByText("Phiên bản không khớp",{exact:true}).waitFor();
  assert.equal(await mismatch.getByRole("button",{name:"Mở",exact:true}).count(),0);

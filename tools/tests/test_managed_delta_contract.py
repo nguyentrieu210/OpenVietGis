@@ -1,7 +1,6 @@
 """Strict cursor validation for QGIS before provider writes."""
 
 import pytest
-
 from integrations.qgis_plugin.openvietgis_connector.managed_client import (
     ApiError,
     validate_managed_delta,
