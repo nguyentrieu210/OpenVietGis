@@ -1,6 +1,7 @@
 name: SPEC 077 UI qualification
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/web-next/**", "specs/077-universal-frontend-platform/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
   workflow_dispatch:
 concurrency:
@@ -10,6 +11,7 @@ permissions:
   contents: read
 jobs:
   web:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -22,6 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26.13.1"
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node packages/design-tokens/generate.mjs --check && node --test packages/design-tokens/test/tokens.test.mjs tools/tests/audit_frontend_077.test.mjs
       - run: pnpm exec playwright install --with-deps chromium
