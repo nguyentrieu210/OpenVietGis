@@ -8,6 +8,7 @@ import 'package:openvietgis_ui/openvietgis_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'workspaces.dart';
 import 'survey_form.dart';
+import 'gnss_tcp_page.dart';
 import 'src/rust/api/simple.dart';
 
 class SurveyPage extends StatefulWidget{
@@ -174,6 +175,7 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      if(_error!=null)Text(_error!),
      OvgButton(label:vi?'Lấy vị trí':'Get fix',onPressed:_busy?null:_read,busy:_busy),
      OutlinedButton.icon(onPressed:_busy||_recording?null:_inspectNmea,icon:const Icon(Icons.satellite_alt),label:Text(vi?'Kiểm tra câu GNSS NMEA':'Inspect GNSS NMEA')),
+     OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GnssTcpPage(controller:widget.controller))),icon:const Icon(Icons.wifi),label:Text(vi?'GNSS ngoài qua Wi-Fi/LAN':'External GNSS over Wi-Fi/LAN')),
      const Divider(),
      FilledButton(onPressed:_busy||_recording?null:()=>_start(null),child:Text(vi?'Bắt đầu track (màn hình mở)':'Start foreground track')),
      if(_recording)Row(children:[TextButton(onPressed:()=>_stop(false),child:Text(vi?'Tạm dừng':'Pause')),TextButton(onPressed:()=>_stop(true),child:Text(vi?'Kết thúc':'Finish'))]),
