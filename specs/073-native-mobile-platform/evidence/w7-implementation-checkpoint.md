@@ -30,3 +30,6 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 
 ## Portable snapshot dependency alignment
 - Pin shared Desktop store commit 5cb6813b6532943fbf549828c37b78f9a7ded22c (same schema v10). Apply matching local-store writable file sync + Unix-only directory fsync to the Mobile source used by generated-host dependency patches, retaining atomic no-clobber publication. Desktop Linux actual LAZ/storage regression tests passed; Windows and Android/iOS require candidate CI.
+
+## Android CameraX permission compile gate
+- CI 46227378037 passed unified Rust graph/tests/build, Flutter analyzer/tests and reached Android Kotlin compilation. APK build failed at CameraCaptureActivity.kt:64:48: Array<out String> cannot be passed to AndroidX ComponentActivity's Array<String> callback. Replace legacy requestPermissions override with lifecycle-aware AndroidX ActivityResultContracts.RequestPermission launcher, retaining pending-capture ownership, finished/destroyed checks, denial cleanup and FLAG_SECURE. Actual APK rerun required; no local Kotlin/Android toolchain qualification.

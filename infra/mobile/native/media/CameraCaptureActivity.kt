@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -34,6 +35,12 @@ class CameraCaptureActivity : ComponentActivity() {
     private lateinit var button: Button
     private lateinit var message: TextView
     private val requestCodeId by lazy { intent.getIntExtra("request_id", -1) }
+
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!finished.get() && !isDestroyed && MediaKeys.capturePending(requestCodeId)) {
+            if (granted) startCamera() else complete(null)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,14 +65,7 @@ class CameraCaptureActivity : ComponentActivity() {
         timer.postDelayed(deadline, 85000)
         button.setOnClickListener { takePhoto() }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
-        else requestPermissions(arrayOf(Manifest.permission.CAMERA), 100)
-    }
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (code == 100) {
-            if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
-            else complete(null)
-        }
+        else cameraPermission.launch(Manifest.permission.CAMERA)
     }
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
