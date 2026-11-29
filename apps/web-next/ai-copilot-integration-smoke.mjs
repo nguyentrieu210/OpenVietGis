@@ -56,7 +56,7 @@ try{
    return route.fulfill({json:body});
  });
  await page.route("https://tile.openstreetmap.org/**",r=>r.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
- await page.route("https://mt0.google.com/**",r=>r.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
+ await page.route("https://mt0.google.com/**",r=>r.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":origin},body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
  const open=async()=>{await page.goto(url,{waitUntil:"domcontentloaded"});await page.getByRole("group",{name:"Không gian làm việc"}).waitFor({timeout:25000})};
  const button=page.getByRole("button",{name:"AI Copilot",exact:true});
  await open();await page.waitForFunction(()=>document.querySelector(".ai-copilot-host")!==null,{}, {timeout:25000});
