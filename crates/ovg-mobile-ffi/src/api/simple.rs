@@ -173,6 +173,31 @@ impl NativeWorkspace {
             Ok(feature_id.to_string())
         })
     }
+    /// Replace a simple XY geometry with an optimistic revision, preserving attributes.
+    pub fn replace_drawing(&self,feature_id:String,expected_revision:String,kind:String,xy:Vec<f64>)->Result<(),String>{
+        self.with_state(|s|{
+            let feature_id=id(&feature_id)?;
+            let rev:u64=expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?;
+            let detail:serde_json::Value=serde_json::from_str(&s.store.feature_json(feature_id).map_err(|e|e.to_string())?).map_err(|_|"INVALID_FEATURE".to_owned())?;
+            let original_type=detail["geometry"]["type"].as_str().ok_or_else(||"INVALID_FEATURE".to_owned())?;
+            let expected_type=match kind.as_str(){"point"=>"Point","line"=>"LineString","polygon"=>"Polygon",_=>return Err("INVALID_KIND".into())};
+            if original_type!=expected_type{return Err("GEOMETRY_TYPE_MISMATCH".into())}
+            if kind=="polygon"&&detail["geometry"]["coordinates"].as_array().is_none_or(|rings|rings.len()!=1){return Err("MULTIRING_REQUIRES_UNIFIED_EDITOR".into())}
+            let wkb=ovg_mobile_engine::edit::draft(&kind,&xy).map_err(|e|e.to_string())?;
+            let e=ovg_local_storage::editing::Edit{feature_id,expected_revision:rev,wkb:Some(wkb),attributes:detail["attributes"].clone()};
+            s.store.commit_edit(Uuid::new_v4(),&[e]).map_err(|e|e.to_string())
+        })
+    }
+    pub fn delete_local_feature(&self,feature_id:String,expected_revision:String)->Result<(),String>{
+        self.with_state(|s|{
+            let feature_id=id(&feature_id)?;
+            let rev:u64=expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?;
+            if rev==0{return Err("INVALID_REVISION".into())}
+            let detail:serde_json::Value=serde_json::from_str(&s.store.feature_json(feature_id).map_err(|e|e.to_string())?).map_err(|_|"INVALID_FEATURE".to_owned())?;
+            let e=ovg_local_storage::editing::Edit{feature_id,expected_revision:rev,wkb:None,attributes:detail["attributes"].clone()};
+            s.store.commit_edit(Uuid::new_v4(),&[e]).map_err(|e|e.to_string())
+        })
+    }
     pub fn undo_redo(&self,redo:bool)->Result<bool,String>{
         self.with_state(|s|s.store.history_step(redo).map_err(|e|e.to_string()))
     }
