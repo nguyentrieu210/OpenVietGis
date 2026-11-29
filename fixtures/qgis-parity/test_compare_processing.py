@@ -290,9 +290,10 @@ class ComparisonTest(unittest.TestCase):
 
     def test_union_attributes_remain_bound_to_lineage(self):
         rows = self.r["actual"]["mixed_crs_union"]["rows"]
-        rows[0]["attributes"]["input_2"], rows[1]["attributes"]["input_2"] = (
-            rows[1]["attributes"]["input_2"], rows[0]["attributes"]["input_2"]
-        )
+        # p1 and p2 share zone A; their heights are distinct.
+        first, second = rows[0]["attributes"], rows[1]["attributes"]
+        self.assertNotEqual(first["input_3"], second["input_3"])
+        first["input_3"], second["input_3"] = second["input_3"], first["input_3"]
         with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
             self.run_compare()
 

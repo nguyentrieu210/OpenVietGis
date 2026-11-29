@@ -279,6 +279,11 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
     qa, ra = q["actual"]["mixed_crs_union"], r["actual"]["mixed_crs_union"]
     _count(qa, ra, "mixed_crs_union")
     qrows, rrows = _rows(qa, "mixed_crs_union"), _rows(ra, "mixed_crs_union")
+    for engine, rows in (("QGIS", qrows), ("Rust", rrows)):
+        for row in rows:
+            for field in ("source_feature_id", "overlay_feature_id"):
+                if field not in row:
+                    raise ValueError(f"Missing Union lineage evidence: {engine}/{field}")
     if _lineage_counts(qrows) != _lineage_counts(rrows):
         raise ValueError(
             f"Union lineage mismatch: QGIS={_lineage_counts(qrows)}, Rust={_lineage_counts(rrows)}"
