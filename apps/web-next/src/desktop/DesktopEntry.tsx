@@ -67,9 +67,9 @@ export default function DesktopEntry(){
     try{await desktop.cancel(j.handle,j.id)}catch(e){setMessage(String(e))}
   };
   return <div className="ovg-desktop">
-    <header><strong>OpenVietGIS Desktop</strong><span>Standalone · Wave 2</span><DesktopAppearance/></header>
-    <div className="ovg-desktop-body">
-      <aside aria-label="Không gian làm việc">
+    <header><strong>OpenVietGIS Studio</strong><span>Độc lập</span><DesktopAppearance/></header>
+    <div className={"ovg-desktop-body"+(opened||unifiedMode?" ovg-desktop-active":"")}>
+      <aside aria-label="Dự án"><details open={!opened&&!unifiedMode}><summary>Dự án và công cụ</summary>
         <button disabled={!caps||busy} aria-pressed={unifiedMode} onClick={()=>void execute(async()=>{await close();setUnifiedMode(v=>!v)})}>{unifiedMode?"Quay về GeoPackage":"Kho ACID thống nhất (thử nghiệm)"}</button>
         {!unifiedMode&&<><h2>Dự án cục bộ</h2><label><input type="checkbox" checked={dockMode} disabled={!!opened||busy} onChange={e=>{setDockMode(e.target.checked);try{localStorage.setItem("ovg:desktop-dockview",e.target.checked?"1":"0")}catch{/* optional */}}}/> Workbench Dockview</label>
         <button disabled={!caps||busy} onClick={()=>void execute(create)}>Tạo dự án</button>
@@ -88,11 +88,11 @@ export default function DesktopEntry(){
         <button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Thử chuyển CRS 4326 → 3857</button>
         <button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>
         {result&&<output>{result}</output>}</>}
-      <details><summary>Connected / Hybrid · Wave 4</summary>
+      <details><summary>Kết nối / Hybrid</summary>
         <p>{connection?.cloud&&connection.managed?"Đã bật kết nối":"Chưa cho phép đăng nhập native hoặc đồng bộ dữ liệu được bảo vệ."}</p>
         {connection?.managed_candidate&&<><p>Adapter SQLCipher, PKCE và điều phối đồng bộ đã có mã nguồn riêng.</p><p>Còn thiếu transport xác thực, kho khóa OS, API cấp phiên và nghiệm thu hai thiết bị.</p></>}
         <p>Không tự chuyển dữ liệu được bảo vệ sang kho standalone. Không yêu cầu token hoặc mật khẩu tại đây.</p></details>
-      </aside>
+      </details></aside>
       <main>{unifiedMode?<UnifiedWorkbench docked={dockMode}/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle} projectId={opened.id} docked={dockMode}/>:<p>Chọn hoặc tạo dự án để mở bản đồ cục bộ.</p>}</main>
     </div>
     <footer role="status">{message|| (busy?"Đang xử lý…":opened? "Đang mở "+opened.id:"Chọn hoặc tạo dự án, không cần tài khoản.")}</footer>
