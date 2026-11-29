@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'native_map.dart';
 import 'offline_raster_page.dart';
 import 'offline_region_page.dart';
+import 'survey_assets_page.dart';
 import 'export_cache.dart';
 import 'survey_page.dart';
 import 'vn2000_page.dart';
@@ -39,6 +40,7 @@ final router=GoRouter(routes:[
   GoRoute(path:'/marketplace',builder:(context,state)=>const MarketplaceRoute()),
   GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
+  GoRoute(path:'/survey-assets',builder:(context,state)=>const SurveyAssetsPage()),
   GoRoute(path:'/offline-region',builder:(context,state)=>const OfflineRegionPage()),
   GoRoute(path:'/offline-raster',builder:(context,state)=>const OfflineRasterPage()),
   GoRoute(path:'/unified',builder:(context,state)=>const UnifiedPage()),
@@ -110,6 +112,7 @@ class _MapPageState extends ConsumerState<MapPage> {
           entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
           entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
           entry(Icons.public,tr(vi,'VN-2000 / chuyển múi chiếu','VN-2000 projection'),ready?()=>context.push('/vn2000'):null),
+          entry(Icons.view_in_ar,tr(vi,'CAD / Point Cloud 3D','CAD / Point Cloud 3D'),_draft?null:()=>context.push('/survey-assets')),
           entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
           entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
           entry(Icons.extension,tr(vi,'Plugin Marketplace','Plugin Marketplace'),_draft?null:()=>context.push('/marketplace'),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),

@@ -739,3 +739,11 @@ pub fn managed_offline_features(scope_json:String,layer_id:String,after:Option<S
  #[cfg(not(feature="managed-sync-candidate"))]
  {let _=(scope_json,layer_id,after);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }
+
+pub fn preview_survey_dxf(bytes:Vec<u8>)->Result<String,String>{
+ let strokes=ovg_mobile_engine::cad_preview::preview_bytes(&bytes).map_err(str::to_owned)?;
+ serde_json::to_string(&strokes).map_err(|_|"CAD_SERIALIZE".to_owned())
+}
+pub fn preview_survey_point_cloud(bytes:Vec<u8>)->Result<String,String>{
+ ovg_mobile_engine::survey_assets::point_cloud(&bytes).map(|v|v.to_string()).map_err(str::to_owned)
+}
