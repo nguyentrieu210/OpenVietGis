@@ -1,9 +1,7 @@
-# Build offline against a separately qualified digest-pinned CUDA/PyTorch base.
-# The supplied base must already include Python, gsplat==1.5.3 (compiled CUDA
-# extension), numpy and Pillow. This does not fetch anything at runtime/build.
+# Offline qualified digest-pinned base, compiled gsplat 1.5.3 + dependencies.
 ARG QUALIFIED_BASE
 FROM ${QUALIFIED_BASE}
-COPY train.py /opt/ovg/train-gaussian.py
-RUN printf '#!/bin/sh\nexec python /opt/ovg/train-gaussian.py "$@"\n' > /opt/ovg/train-gaussian && chmod 0555 /opt/ovg/train-gaussian
+COPY train.py render.py /opt/ovg/
+RUN printf '#!/bin/sh\nexec python /opt/ovg/train.py "$@"\n' > /opt/ovg/train-gaussian && printf '#!/bin/sh\nexec python /opt/ovg/render.py "$@"\n' > /opt/ovg/render-gaussian && chmod 0555 /opt/ovg/train-gaussian /opt/ovg/render-gaussian
 ENV PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["/opt/ovg/train-gaussian"]

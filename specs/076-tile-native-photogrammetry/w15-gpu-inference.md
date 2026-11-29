@@ -1,0 +1,2 @@
+# W15 CUDA single-view inference candidate
+Optional gsplat provider now exposes /opt/ovg/render-gaussian. Strict canonical Gaussian PLY parser preserves SH 0–3, bounded file/count/dimensions, calibrated camera JSON, local normalization, no-grad CUDA rasterization and straight-alpha RGBA export. Output is raw width*height*4 bytes. Requires qualified offline GPU base and host containment. Single process per view, no Rust inference IPC runner, persistent GPU session, frustum culling, LOD integration, or interactive viewer yet. Not built or executed.
