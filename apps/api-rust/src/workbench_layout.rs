@@ -186,6 +186,8 @@ fn valid_layout(value: &Value) -> bool {
         ("inspector", "Thông tin"),
         ("attributes", "Thuộc tính"),
         ("comparison", "Bản đồ so sánh"),
+        ("comparison2", "Bản đồ so sánh 2"),
+        ("comparison3", "Bản đồ so sánh 3"),
         ("temporal", "Bản đồ thời gian"),
         ("processing", "Hộp công cụ xử lý"),
         ("modeler", "Processing Modeler"),
