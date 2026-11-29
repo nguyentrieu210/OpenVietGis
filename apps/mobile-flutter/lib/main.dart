@@ -196,7 +196,7 @@ Future<void> importCsvFile(BuildContext context,WorkspaceController c)async{
         TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y / latitude'),validator:(v)=>v==null||v.trim().isEmpty||v.trim()==x.text.trim()?tr(vi,'Cột Y phải khác X','Y must differ from X'):null),
         TextFormField(controller:epsg,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'EPSG nguồn / Source EPSG'),validator:(v){final n=int.tryParse(v??'');return n==null||n<1||n>2147483647?tr(vi,'EPSG không hợp lệ','Invalid EPSG'):null;}),
         DropdownButton<int>(value:delimiter,isExpanded:true,items:const [DropdownMenuItem(value:44,child:Text('Comma (,)')),DropdownMenuItem(value:59,child:Text('Semicolon (;)')),DropdownMenuItem(value:9,child:Text('Tab'))],onChanged:(v){if(v!=null)refresh(()=>delimiter=v);}),
-      ])))),
+      ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(tr(vi,'Hủy','Cancel'))),FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,true);},child:Text(tr(vi,'Nhập','Import')))],
     )));
     if(confirmed!=true||!context.mounted)return;
