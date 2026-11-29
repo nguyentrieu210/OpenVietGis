@@ -45,6 +45,10 @@ final class ScopedMobileTransport implements HumanTransport {
     final p = uri.pathSegments;
     if (p.length < 3 || p[0] != 'api' || p[1] != 'v1' ||
         p.any((s) => s.isEmpty || s == '.' || s == '..' || s.contains('/') || s.contains('\\'))) return false;
+    if (p[2] == 'mobile') {
+      return p.length == 8 && p[3] == 'organizations' && p[4] == scope.organization &&
+        p[5] == 'projects' && p[6] == scope.project && ['layers','plugins'].contains(p[7]);
+    }
     if (p[2] == 'organizations') {
       if (p.length < 5 || p[3] != scope.organization) return false;
       if (p[4] == 'projects') return p.length >= 7 && p[5] == scope.project;
@@ -84,6 +88,7 @@ final class ScopedMobileTransport implements HumanTransport {
   @override Future<http.StreamedResponse> send(http.Request request) async {
     _active();
     if (!_allowed(request.url) ||
+        (request.url.pathSegments[2]=='mobile' && request.method!='GET') ||
         !['GET','POST','PATCH','PUT','DELETE'].contains(request.method) ||
         request.headers.keys.any((k) => !['accept','content-type'].contains(k.toLowerCase()))) {
       throw StateError('REQUEST_SCOPE_DENIED');
