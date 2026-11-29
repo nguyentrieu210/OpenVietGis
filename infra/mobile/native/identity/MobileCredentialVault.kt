@@ -3,6 +3,7 @@ package org.openvietgis.secure
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -36,7 +37,7 @@ class MobileCredentialVault(private val activity: Activity, messenger: BinaryMes
                         save(scope, token); result.success(null)
                     }
                     "take" -> result.success(take(scope))
-                    "delete" -> { file(scope).delete(); result.success(null) }
+                    "delete" -> { delete(scope); result.success(null) }
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) {
@@ -46,8 +47,15 @@ class MobileCredentialVault(private val activity: Activity, messenger: BinaryMes
     }
     private fun file(scope: String) = AtomicFile(File(directory, scope))
     private fun unlocked() {
+        if (Build.VERSION.SDK_INT < 31) throw IllegalStateException()
         val guard = activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!guard.isDeviceSecure || guard.isDeviceLocked) throw IllegalStateException()
+    }
+    private fun delete(scope: String) {
+        val f = file(scope)
+        f.delete()
+        val base = f.baseFile
+        if (base.exists() || File(base.path + ".bak").exists() || File(base.path + ".new").exists()) throw IllegalStateException()
     }
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -85,7 +93,7 @@ class MobileCredentialVault(private val activity: Activity, messenger: BinaryMes
     private fun take(scope: String): String? {
         unlocked()
         val f = file(scope)
-        if (!f.baseFile.exists()) return null
+        if (!f.baseFile.exists() && !File(f.baseFile.path + ".bak").exists()) return null
         val raw = f.openRead().use { input ->
             val buffer = ByteArray(128)
             var n = 0
@@ -104,8 +112,7 @@ class MobileCredentialVault(private val activity: Activity, messenger: BinaryMes
         try {
             val token = clear.toString(Charsets.US_ASCII)
             if (!refreshPattern.matches(token)) throw IllegalStateException()
-            f.delete()
-            if (f.baseFile.exists()) throw IllegalStateException()
+            delete(scope)
             return token
         } finally { clear.fill(0); raw.fill(0) }
     }
