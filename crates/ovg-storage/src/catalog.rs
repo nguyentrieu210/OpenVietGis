@@ -110,8 +110,27 @@ impl<'a> ProjectRead<'a> {
             actor_id,
             session_id,
             policy,
+            None,
         )
         .await
+    }
+
+    /// Dedicated mobile read scope; never grants edit or manage authority.
+    pub async fn begin_mobile_read(
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
+    ) -> Result<Self, AppError> {
+        let actor = crate::mobile_identity::authenticate(pool, client, raw)
+            .await
+            .map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+                _ => AppError::unauthorized("authentication required"),
+            })?;
+        Self::open(pool, organization_id, project_id, actor.user_id, actor.session_id,
+            ProjectReadPolicy::LayerAcl, Some((client, raw))).await
     }
 
     /// Proof of project.edit on a writable (active) project. Organization and
@@ -344,7 +363,11 @@ impl<'a> ProjectRead<'a> {
         actor_id: Uuid,
         session_id: Uuid,
         policy: ProjectReadPolicy,
+        mobile: Option<(&crate::mobile_identity::Client, &str)>,
     ) -> Result<Self, AppError> {
+        if mobile.is_some() && !matches!(policy, ProjectReadPolicy::LayerAcl) {
+            return Err(AppError::forbidden("mobile read policy required"));
+        }
         let edit = matches!(
             policy,
             ProjectReadPolicy::UnrestrictedEdit | ProjectReadPolicy::UnrestrictedManage
@@ -390,7 +413,15 @@ impl<'a> ProjectRead<'a> {
         }
         tx.clear_project_context().await?;
 
-        let current_session: bool = sqlx::query_scalar(
+        let current_session: bool = if let Some((client, raw)) = mobile {
+            crate::mobile_identity::current_in_transaction(
+                tx.tx_mut(), client, raw, actor_id, session_id,
+            ).await.map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+                _ => AppError::unauthorized("authentication required"),
+            })?
+        } else {
+            sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1
                  FROM identity.web_sessions AS s
@@ -404,7 +435,8 @@ impl<'a> ProjectRead<'a> {
         .bind(actor_id)
         .fetch_one(&mut **tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        };
         if !current_session {
             return Err(AppError::unauthorized("authentication required"));
         }
