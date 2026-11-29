@@ -1,19 +1,22 @@
 import {ScrollArea} from "./ui/primitives";
-import React,{useEffect,useRef,useState,type ReactNode} from "react";
+import React,{createContext,useContext,useEffect,useRef,useState,type ReactNode} from "react";
 import {Splitter} from "./Splitter";
 import type {PluginAction} from "./plugin-ui-registry";
 import "./plugin-workspace.css";
 type Side="right"|"left"|"float";
+const DockHostContext=createContext(false);
+export function PluginDockHost({children}:{children:ReactNode}){return <DockHostContext.Provider value={true}>{children}</DockHostContext.Provider>}
 const read=(key:string)=>{try{return localStorage.getItem(key)}catch{return null}};
 const save=(key:string,value:string)=>{try{localStorage.setItem(key,value)}catch{}};
 export function PluginWorkspace({scope,title,close,children}:{scope:string;title:string;close:()=>void;children:ReactNode}){
+ const hosted=useContext(DockHostContext);
  const [side,setSide]=useState<Side>(()=>{const v=read(scope+":side");return v==="left"||v==="float"?v:"right"});
  const [collapsed,setCollapsed]=useState(false);
  const change=(v:Side)=>{setSide(v);save(scope+":side",v)};
- return <aside className={"ovg-plugin-workspace side-"+side+(collapsed?" collapsed":"")} aria-label={title}>
- {!collapsed&&<Splitter storageKey={scope+":width"} cssVar="--ovg-plugin-width" axis="x" edge={side==="left"?"end":"start"} min={270} max={760} defaultSize={380} label="Chiều rộng không gian plugin"/>}
- <header><b>{title}</b><select aria-label="Vị trí khung plugin" value={side} onChange={e=>change(e.target.value as Side)}><option value="right">Phải</option><option value="left">Trái</option><option value="float">Nổi</option></select><button aria-label={collapsed?"Mở rộng plugin":"Thu gọn plugin"} onClick={()=>setCollapsed(x=>!x)}>{collapsed?"+":"−"}</button><button aria-label="Đóng plugin" onClick={close}>×</button></header>
- {!collapsed&&<ScrollArea className="ovg-plugin-scroll">{children}</ScrollArea>}
+ return <aside className={"ovg-plugin-workspace "+(hosted?"dock-hosted":"side-"+side)+(collapsed&&!hosted?" collapsed":"")} aria-label={title}>
+ {!hosted&&!collapsed&&<Splitter storageKey={scope+":width"} cssVar="--ovg-plugin-width" axis="x" edge={side==="left"?"end":"start"} min={270} max={760} defaultSize={380} label="Chiều rộng không gian plugin"/>}
+ <header><b>{title}</b>{!hosted&&<><select aria-label="Vị trí khung plugin" value={side} onChange={e=>change(e.target.value as Side)}><option value="right">Phải</option><option value="left">Trái</option><option value="float">Nổi</option></select><button aria-label={collapsed?"Mở rộng plugin":"Thu gọn plugin"} onClick={()=>setCollapsed(x=>!x)}>{collapsed?"+":"−"}</button></>}<button aria-label="Đóng plugin" onClick={close}>×</button></header>
+ {(hosted||!collapsed)&&<ScrollArea className="ovg-plugin-scroll">{children}</ScrollArea>}
  </aside>
 }
 export function PluginToolPalette({scope,actions,close}:{scope:string;actions:readonly PluginAction[];close:()=>void}){

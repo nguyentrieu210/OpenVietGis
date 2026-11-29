@@ -4,7 +4,7 @@ import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button} from './primitives';
 
-export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean};
+export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';initialWidth?:number;initialHeight?:number};
 export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,browserPopout:false,nativeWindow:false});
 export type Preset='qgis'|'map'|'analysis';
 export type Scope={account:string;project:string;workspace:string};
@@ -43,12 +43,13 @@ export function decodeLayout(raw:string|null,specs:readonly PanelSpec[]):Seriali
 }
 export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSpec[]){try{return decodeLayout(storage.getItem(key),specs)}catch{return null}}
 export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockview,specs:readonly PanelSpec[]){try{const raw=JSON.stringify({version:1,layout});if(!decodeLayout(raw,specs))return false;storage.setItem(key,raw);return true}catch{return false}}
-export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset){
+export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
  const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,initialWidth,initialHeight,minimumWidth:120,minimumHeight:80})};
  add('map');
- if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
- if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);
+ if(visiblePanels){for(const s of specs)if(s.id!=='map'&&visiblePanels.includes(s.id))add(s.id,{referencePanel:'map',direction:s.placement??'within'},s.initialWidth,s.initialHeight)}
+ else {if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
+ if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);}
  for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,{referencePanel:'map',direction:'within'});
  api.getPanel('map')?.api.setActive();
 }
@@ -66,7 +67,7 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const persist=(a:DockviewApi)=>{try{live.current.onPersistence?.(saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels))}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
-  if(!restored)initPreset(a,panels,preset);
+  if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
   disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
@@ -82,6 +83,6 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  <select aria-label="Panel" value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
  <Button disabled={locked} onClick={open}>Open panel</Button><Button disabled={locked} onClick={()=>move('left')}>Dock left</Button><Button disabled={locked} onClick={()=>move('right')}>Dock right</Button><Button disabled={locked} onClick={()=>move('bottom')}>Dock bottom</Button><Button disabled={locked} onClick={()=>move('center')}>Dock tab</Button><Button disabled={locked} onClick={float}>Float panel</Button>
  <Button disabled={locked} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>Maximize / restore</Button>
- <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset)}}>Reset layout</Button>{children}</div>
+ <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset,managed?visiblePanels:undefined)}}>Reset layout</Button>{children}</div>
  <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={tab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={()=>[]} disableDnd={locked} /></div></section>
 }
