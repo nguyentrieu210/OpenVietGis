@@ -83,3 +83,22 @@ impl ManagedHost {
   Ok(())
  }
 }
+
+/// Single active native authority. A reviewed host may publish an already
+/// opened store; Dart cannot construct one or switch its scope.
+static ACTIVE:Mutex<Option<ManagedHost>>=Mutex::new(None);
+pub(crate) fn attach(host:ManagedHost)->Result<(),Error>{
+ let mut active=ACTIVE.lock().map_err(|_|Error::Locked)?;
+ if active.is_some(){return Err(Error::Conflict);}
+ *active=Some(host);Ok(())
+}
+pub(crate) fn with_active<T>(action:impl FnOnce(&ManagedHost)->Result<T,Error>)->Result<T,Error>{
+ let mut active=ACTIVE.lock().map_err(|_|Error::Locked)?;
+ let result=action(active.as_ref().ok_or(Error::Locked)?);
+ if matches!(&result,Err(Error::Locked|Error::Scope|Error::Reset)){active.take();}
+ result
+}
+pub(crate) fn detach()->Result<(),Error>{
+ let mut active=ACTIVE.lock().map_err(|_|Error::Locked)?;
+ if let Some(host)=active.take(){host.lock()?;}Ok(())
+}
