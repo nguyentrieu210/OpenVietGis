@@ -16,7 +16,7 @@ fn parameters(edit:EngineEdit)->R<Value>{match edit{
  _=>Err("INVALID_CAD_TRANSFORM")
 }}
 fn valid_handle(h:&str)->bool{!h.is_empty()&&h.len()<=16&&h.bytes().all(|c|c.is_ascii_hexdigit()&&!c.is_ascii_lowercase())}
-struct Engine{child:Child,input:Option<ChildStdin>,output:Receiver<R<Value>>,deadline:Instant}
+struct Engine{child:Child,input:Option<ChildStdin>,output:Receiver<R<Value>>,deadline:Instant,session:String}
 impl Drop for Engine{fn drop(&mut self){self.input.take();let _=self.child.kill();let _=self.child.wait();}}
 impl Engine{
  fn start(exe:&Path,dir:&Path)->R<Self>{
@@ -38,9 +38,10 @@ impl Engine{
     let failed=v.is_err();if tx.send(v).is_err()||failed{break}
    }
   });
-  let mut e=Self{child,input:Some(input),output:rx,deadline:Instant::now()+ENGINE_TIME};
+  let mut e=Self{child,input:Some(input),output:rx,deadline:Instant::now()+ENGINE_TIME,session:String::new()};
   let greeting=e.receive()?;
   if greeting["ok"]!=true||greeting["ready"]!=true||greeting["session_id"].as_str().is_none(){return Err("CAD_ENGINE_GREETING_INVALID")}
+  e.session=greeting["session_id"].as_str().ok_or("CAD_ENGINE_GREETING_INVALID")?.to_owned();
   Ok(e)
  }
  fn receive(&mut self)->R<Value>{
@@ -58,6 +59,10 @@ impl Engine{
   Ok(r)
  }
  fn mutate(&mut self,document:u64,mut request:Value)->R<Value>{
+  let state=self.call(serde_json::json!({"protocol":1,"op":"state"}))?;
+  if state["document_id"].as_u64()!=Some(document)||state["session_id"]!=self.session{return Err("CAD_ENGINE_DOCUMENT_INVALID")}
+  let revision=state["revision"].as_u64().ok_or("CAD_ENGINE_DOCUMENT_INVALID")?;
+  request["session_id"]=serde_json::json!(self.session);request["revision"]=serde_json::json!(revision);
   let id=Uuid::new_v4().to_string();request["protocol"]=serde_json::json!(1);request["request_id"]=serde_json::json!(id);request["document_id"]=serde_json::json!(document);
   let r=self.call(request)?;
   if r["status"]!="completed"||r["request_id"]!=id{return Err("CAD_ENGINE_MUTATION_UNVERIFIED")}
@@ -106,12 +111,115 @@ fn transform(exe:&Path,dir:&Path,src:&Path,dst:&Path,handle:&str,edit:EngineEdit
   if h==handle&&(a==b||a["type"]!=b["type"]||a["layer"]!=b["layer"]||a["owner"]!=b["owner"]){return Err("CAD_ENGINE_FIDELITY_FAILED")}
  }
  if selected["handle"]!=handle{return Err("CAD_ENGINE_FIDELITY_FAILED")}
+ verified_save(&mut engine,doc,dst)
+}
+fn verified_save(engine:&mut Engine,doc:u64,dst:&Path)->R<String>{
  let dst_text=dst.to_str().ok_or("INVALID_CAD_PATH")?;
  let result=engine.mutate(doc,serde_json::json!({"op":"save_verified","path":dst_text,"overwrite":false,"allow_lossy":false}))?;
  let sha=result["sha256"].as_str().filter(|s|s.len()==64).ok_or("CAD_ENGINE_SAVE_UNVERIFIED")?;
  if result["verified"]!=true||digest(dst,MAX)?.1!=sha{return Err("CAD_ENGINE_SAVE_UNVERIFIED")}
  drawing(dst,format(dst)?)?;Ok(sha.into())
 }
+type Records=std::collections::BTreeMap<String,Value>;
+fn unchanged_others(before:&Records,after:&Records,handle:&str)->R<()>{
+ if before.len()!=after.len(){return Err("CAD_ENGINE_FIDELITY_FAILED")}
+ for(h,a)in before{let b=after.get(h).ok_or("CAD_ENGINE_FIDELITY_FAILED")?;
+  if h!=handle&&a!=b{return Err("CAD_ENGINE_DEPENDENT_EDIT_REFUSED")}
+  if h==handle&&(a==b||a["type"]!=b["type"]||a["layer"]!=b["layer"]||a["owner"]!=b["owner"]){return Err("CAD_ENGINE_FIDELITY_FAILED")}
+ }Ok(())
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
+pub enum EngineStep{Transform{entity:String,edit:EngineEdit},Undo,Redo}
+fn execute_steps(engine:&mut Engine,doc:u64,steps:&[EngineStep])->R<()>{
+ if steps.is_empty()||steps.len()>16{return Err("CAD_ENGINE_BATCH_LIMIT")}
+ let original=engine.entities("full")?;let mut stack=vec![original.clone()];let mut cursor=0usize;
+ for step in steps{
+  match step{
+   EngineStep::Transform{entity,edit}=>{
+    let current=&stack[cursor];if !valid_handle(entity)||!current.get(entity).is_some_and(supported){return Err("CAD_ENGINE_ENTITY_UNSUPPORTED")}
+    let mut req=parameters(*edit)?;req["op"]=serde_json::json!("entities_transform");req["handles"]=serde_json::json!([entity]);
+    let r=engine.mutate(doc,req)?;
+    if r["affected"].as_u64()!=Some(1)||r["created"].as_array().is_some_and(|a|!a.is_empty()){return Err("CAD_ENGINE_TRANSFORM_UNVERIFIED")}
+    let after=engine.entities("full")?;unchanged_others(current,&after,entity)?;
+    stack.truncate(cursor+1);stack.push(after);cursor+=1;
+   },
+   EngineStep::Undo=>{
+    let next=cursor.checked_sub(1).ok_or("CAD_ENGINE_HISTORY_END")?;
+    engine.mutate(doc,serde_json::json!({"op":"undo"}))?;
+    if engine.entities("full")?!=stack[next]{return Err("CAD_ENGINE_UNDO_UNVERIFIED")}cursor=next;
+   },
+   EngineStep::Redo=>{
+    let next=cursor+1;if next>=stack.len(){return Err("CAD_ENGINE_HISTORY_END")}
+    engine.mutate(doc,serde_json::json!({"op":"redo"}))?;
+    if engine.entities("full")?!=stack[next]{return Err("CAD_ENGINE_REDO_UNVERIFIED")}cursor=next;
+   }
+  }
+ }
+ if stack[cursor]==original{return Err("CAD_DRAWING_UNCHANGED")}Ok(())
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
+pub enum GisCreate{Point,Line,Polyline,Hatch,Circle{radius:f64},Arc{radius:f64,start:f64,end:f64},Block{name:String,scale:f64,rotation:f64}}
+fn xy(v:&Value)->R<[f64;2]>{
+ let a=v.as_array().filter(|v|v.len()==2).ok_or("CAD_GIS_XY_REQUIRED")?;
+ Ok([a[0].as_f64().filter(|v|bounded(*v)).ok_or("INVALID_X")?,a[1].as_f64().filter(|v|bounded(*v)).ok_or("INVALID_Y")?])
+}
+fn gis_definition(g:&Value,kind:&GisCreate)->R<Value>{
+ let coords=&g["coordinates"];
+ let points=|v:&Value|->R<Vec<[f64;2]>>{let a=v.as_array().filter(|a|a.len()<=32).ok_or("CAD_CREATE_VERTEX_LIMIT")?;a.iter().map(xy).collect()};
+ match kind{
+  GisCreate::Point if g["type"]=="Point"=>Ok(serde_json::json!({"type":"Point","location":xy(coords)?})),
+  GisCreate::Line if g["type"]=="LineString"=>{let p=points(coords)?;if p.len()!=2||p[0]==p[1]{return Err("CAD_LINE_REQUIRES_TWO_POINTS")}Ok(serde_json::json!({"type":"Line","start":p[0],"end":p[1]}))},
+  GisCreate::Polyline if g["type"]=="LineString"=>{let mut p=points(coords)?;let closed=p.first()==p.last();if closed{p.pop();}if p.len()<2||p.windows(2).any(|w|w[0]==w[1]){return Err("CAD_INVALID_POLYLINE")}Ok(serde_json::json!({"type":"LwPolyline","vertices":p,"closed":closed}))},
+  GisCreate::Hatch if g["type"]=="Polygon"=>{let rings=coords.as_array().filter(|a|a.len()==1).ok_or("CAD_HATCH_SINGLE_RING_REQUIRED")?;let p=points(&rings[0])?;if p.len()<4||p.first()!=p.last(){return Err("CAD_HATCH_CLOSED_REQUIRED")}Ok(serde_json::json!({"type":"Hatch","boundary":p,"solid":true}))},
+  GisCreate::Circle{radius} if g["type"]=="Point"&&bounded(*radius)&&*radius>0.=>Ok(serde_json::json!({"type":"Circle","center":xy(coords)?,"radius":radius})),
+  GisCreate::Arc{radius,start,end} if g["type"]=="Point"&&bounded(*radius)&&*radius>0.&&(0. ..=360.).contains(start)&&(0. ..=360.).contains(end)&&(end-start).rem_euclid(360.)>1e-10=>Ok(serde_json::json!({"type":"Arc","center":xy(coords)?,"radius":radius,"start_angle_deg":start,"end_angle_deg":end})),
+  GisCreate::Block{name,scale,rotation} if g["type"]=="Point"&&!name.is_empty()&&name.len()<=128&&!name.starts_with('*')&&!name.chars().any(char::is_control)&&bounded(*scale)&&*scale>=1e-6&&*scale<=1e6&&(-360. ..=360.).contains(rotation)=>Ok(serde_json::json!({"type":"Insert","block":name,"position":xy(coords)?,"scale":scale,"rotation_deg":rotation})),
+  _=>Err("CAD_CREATE_GEOMETRY_OR_PARAMETERS_INVALID")
+ }
+}
+fn create_entity(engine:&mut Engine,doc:u64,definition:Value)->R<String>{
+ let before=engine.entities("full")?;
+ let expected=definition["type"].as_str().ok_or("CAD_CREATE_GEOMETRY_OR_PARAMETERS_INVALID")?.to_ascii_lowercase();
+ let r=engine.mutate(doc,serde_json::json!({"op":"entities_create","entities":[definition]}))?;
+ let handles=r["handles"].as_array().filter(|a|a.len()==1).ok_or("CAD_ENGINE_CREATE_UNVERIFIED")?;
+ let h=handles[0].as_str().filter(|h|valid_handle(h)&&!before.contains_key(*h)).ok_or("CAD_ENGINE_CREATE_UNVERIFIED")?;
+ if r["created"].as_u64()!=Some(1){return Err("CAD_ENGINE_CREATE_UNVERIFIED")}
+ let after=engine.entities("full")?;
+ if after.len()!=before.len()+1||before.iter().any(|(k,v)|after.get(k)!=Some(v)){return Err("CAD_ENGINE_DEPENDENT_EDIT_REFUSED")}
+ let entity=after.get(h).filter(|e|supported(e)).ok_or("CAD_ENGINE_CREATE_UNVERIFIED")?;
+ if entity["type"].as_str().map(str::to_ascii_lowercase)!=Some(expected){return Err("CAD_ENGINE_CREATE_UNVERIFIED")}Ok(h.into())
+}
+fn matrix(v:&Value)->R<[f64;6]>{
+ let a=v.as_array().filter(|a|a.len()==6).ok_or("CAD_ENGINE_CAPTURE_MATRIX_INVALID")?;
+ let mut out=[0.;6];for(i,v)in a.iter().enumerate(){out[i]=v.as_f64().filter(|v|v.is_finite()).ok_or("CAD_ENGINE_CAPTURE_MATRIX_INVALID")?}
+ let det=out[0]*out[3]-out[1]*out[2];if !det.is_finite()||det==0.{return Err("CAD_ENGINE_CAPTURE_MATRIX_INVALID")}Ok(out)
+}
+fn capture(engine:&mut Engine,doc:u64,dir:&Path,bounds:Option<[f64;4]>,selected:Option<&str>)->R<Value>{
+ let out=dir.join("native-viewport.png");
+ let mut req=serde_json::json!({"op":"capture","path":out.to_str().ok_or("INVALID_CAD_PATH")?,"layout":"Model","renderer":"cpu","aspect_fit":true,"max_dimension":1024,"view":"extents"});
+ if let Some(b)=bounds{if b.iter().any(|v|!bounded(*v))||b[0]>=b[2]||b[1]>=b[3]{return Err("INVALID_CAD_VIEWPORT")}req["bounds"]=serde_json::json!(b);req["view"]=serde_json::json!("region");}
+ if let Some(h)=selected{if !valid_handle(h){return Err("CAD_ENGINE_INVALID_HANDLE")}req["highlight_handles"]=serde_json::json!([h]);}
+ let r=engine.mutate(doc,req)?;
+ let width=r["width"].as_u64().filter(|v|(1..=1024).contains(v)).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
+ let height=r["height"].as_u64().filter(|v|(1..=1024).contains(v)).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
+ if r["offscreen"]!=true||r["layout"]!="Model"||r["renderer"]!="cpu"{return Err("CAD_ENGINE_CAPTURE_INVALID")}
+ let mut png=Vec::new();file(&out,2*1024*1024)?.take(2*1024*1024+1).read_to_end(&mut png).map_err(|_|"CAD_ENGINE_CAPTURE_INVALID")?;
+ if png.len()<33||png.len()>2*1024*1024||&png[..8]!=b"\x89PNG\r\n\x1a\n"||&png[12..16]!=b"IHDR"||u32::from_be_bytes(png[16..20].try_into().unwrap())as u64!=width||u32::from_be_bytes(png[20..24].try_into().unwrap())as u64!=height{return Err("CAD_ENGINE_CAPTURE_INVALID")}
+ let affine=matrix(&r["pixel_to_world_matrix"])?;
+ let visible=r["visible_entities"].as_array().filter(|a|a.len()<=512).ok_or("CAD_ENGINE_ENTITY_LIMIT")?;
+ let mut entities=Vec::new();
+ for v in visible.iter().filter(|v|supported(v)){
+  let h=v["handle"].as_str().filter(|h|valid_handle(h)).ok_or("CAD_ENGINE_INVALID_HANDLE")?;
+  let b=v["screen_bounds"].as_array().filter(|a|a.len()==4).ok_or("CAD_ENGINE_CAPTURE_INVALID")?;
+  let mut bb=[0.;4];for(i,x)in b.iter().enumerate(){bb[i]=x.as_f64().filter(|v|v.is_finite()&&v.abs()<=1e7).ok_or("CAD_ENGINE_CAPTURE_INVALID")?}
+  if bb[0]>bb[2]||bb[1]>bb[3]{return Err("CAD_ENGINE_CAPTURE_INVALID")}
+  entities.push(serde_json::json!({"handle":h,"type":v["type"],"layer":v["layer"],"bounds":bb}));
+ }
+ Ok(serde_json::json!({"png":png,"width":width,"height":height,"pixel_to_world":affine,"entities":entities}))
+}
+
 #[tauri::command]
 pub async fn native_cad_engine_entities(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<Value>{
  trusted(&window)?;if !cfg!(feature="native-cad"){return Err("CAD_RUNTIME_NOT_PACKAGED".into())}
@@ -138,12 +246,98 @@ pub async fn native_cad_engine_transform(window:WebviewWindow,u:State<'_,Unified
   s.with(handle,|store|store.attach_cad_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,Some((asset,&a.sha256)),&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))
  }).await
 }
+#[tauri::command]
+pub async fn native_cad_engine_capture(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,bounds:Option<[f64;4]>,selected:Option<String>)->Reply<Value>{
+ trusted(&window)?;if !cfg!(feature="native-cad"){return Err("CAD_RUNTIME_NOT_PACKAGED".into())}
+ let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
+ work(window,u.inner().clone(),move|s|{
+  let rev=unified::number(&expected)?;let exe=executable(&root)?;
+  let(dir,path,a)=s.with(handle,|store|stage(store,asset,rev))?;
+  let mut e=Engine::start(&exe,dir.path())?;let doc=e.open(&path)?;
+  let mut result=capture(&mut e,doc,dir.path(),bounds,selected.as_deref())?;
+  s.with(handle,|store|if store.revision().map_err(|_|"STORE_QUERY_FAILED")?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
+  result["sha256"]=serde_json::json!(a.sha256);Ok(result)
+ }).await
+}
+#[tauri::command]
+pub async fn native_cad_engine_batch(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,sha256:String,steps:Vec<EngineStep>)->Reply<ovg_project_store::asset_store::AssetMeta>{
+ trusted(&window)?;if !cfg!(feature="native-cad"){return Err("CAD_RUNTIME_NOT_PACKAGED".into())}
+ if steps.is_empty()||steps.len()>16{return Err("CAD_ENGINE_BATCH_LIMIT".into())}
+ let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
+ work(window,u.inner().clone(),move|s|{
+  let rev=unified::number(&expected)?;let exe=executable(&root)?;
+  let(dir,src,a)=s.with(handle,|store|stage(store,asset,rev))?;
+  if a.sha256!=sha256{return Err("CAD_PARENT_DIGEST_CHANGED")}
+  let dst=dir.path().join(format!("edited.{}",format(&src)?));
+  let mut e=Engine::start(&exe,dir.path())?;let doc=e.open(&src)?;
+  execute_steps(&mut e,doc,&steps)?;let hash=verified_save(&mut e,doc,&dst)?;
+  s.with(handle,|store|store.attach_cad_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,Some((asset,&a.sha256)),&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))
+ }).await
+}
+#[tauri::command]
+pub async fn native_cad_engine_create_from_gis(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,layer:Uuid,feature:Uuid,source_epsg:u32,kind:GisCreate)->Reply<Value>{
+ trusted(&window)?;if !cfg!(feature="native-cad"){return Err("CAD_RUNTIME_NOT_PACKAGED".into())}
+ let root=window.app_handle().path().resource_dir().map_err(|_|"CAD_RUNTIME_NOT_PACKAGED")?;
+ work(window,u.inner().clone(),move|s|{
+  let rev=unified::number(&expected)?;let exe=executable(&root)?;
+  let(dir,src,a,definition)=s.with(handle,|store|{
+   let(dir,src,a)=stage(store,asset,rev)?;
+   // Linked drawings are not copy targets: adding an independent CAD entity
+   // would make a duplicate GIS feature instead of preserving source identity.
+   let catalog=store.catalog().map_err(|_|"STORE_QUERY_FAILED")?;
+   let root=cad_root(store,asset)?;
+   for l in catalog.layers{if store.cad_link(l.id,rev).map_err(|_|"STORE_QUERY_FAILED")?.is_some_and(|v|v.root==root){return Err("CAD_CREATE_REQUIRES_UNLINKED_DRAWING")}}
+   let (_,img)=store.feature(layer,feature,rev).map_err(|_|"STALE_FEATURE")?;
+   let g=ovg_spatial::parse_xy_wkb(&img.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+   let g=crate::resource_files::map_crs(&ovg_spatial::to_geojson(&g.geometry),4326,source_epsg)?;
+   let definition=gis_definition(&g,&kind)?;Ok((dir,src,a,definition))
+  })?;
+  let dst=dir.path().join(format!("edited.{}",format(&src)?));let mut e=Engine::start(&exe,dir.path())?;let doc=e.open(&src)?;
+  let entity=create_entity(&mut e,doc,definition)?;let hash=verified_save(&mut e,doc,&dst)?;
+  let result=s.with(handle,|store|store.attach_cad_version(Uuid::new_v4(),&a.kind,&dst,rev,&hash,Some((asset,&a.sha256)),&AtomicBool::new(false)).map_err(|_|"CAD_ADOPTION_FAILED"))?;
+  Ok(serde_json::json!({"asset":result.id,"entity":entity,"sha256":hash}))
+ }).await
+}
 #[cfg(test)]mod tests{
  use super::*;
  #[test]fn typed_transform_limits(){
   assert!(parameters(EngineEdit::Move{dx:2.,dy:3.}).is_ok());assert!(parameters(EngineEdit::Move{dx:f64::NAN,dy:0.}).is_err());
   assert!(parameters(EngineEdit::Scale{x:0.,y:0.,factor:0.}).is_err());assert!(parameters(EngineEdit::Rotate{x:0.,y:0.,angle:360.}).is_err());
   assert!(valid_handle("AB12"));assert!(!valid_handle("../file"));assert!(!valid_handle("ab"));
+ }
+ #[test]fn typed_gis_creation_and_capture_limits(){
+  let point=serde_json::json!({"type":"Point","coordinates":[106.7,11.0]});
+  assert_eq!(gis_definition(&point,&GisCreate::Circle{radius:2.}).unwrap()["type"],"Circle");
+  assert!(gis_definition(&point,&GisCreate::Circle{radius:f64::NAN}).is_err());
+  assert!(gis_definition(&point,&GisCreate::Arc{radius:1.,start:0.,end:360.}).is_err());
+  assert!(gis_definition(&point,&GisCreate::Block{name:"*Model_Space".into(),scale:1.,rotation:0.}).is_err());
+  assert!(gis_definition(&point,&GisCreate::Block{name:"Tree".into(),scale:1.,rotation:45.}).is_ok());
+  let poly=serde_json::json!({"type":"Polygon","coordinates":[[[0.,0.],[1.,0.],[0.,1.],[0.,0.]]]});
+  assert_eq!(gis_definition(&poly,&GisCreate::Hatch).unwrap()["solid"],true);
+  let mut holes=poly.clone();holes["coordinates"].as_array_mut().unwrap().push(serde_json::json!([[0.1,0.1],[0.2,0.1],[0.1,0.2],[0.1,0.1]]));
+  assert!(gis_definition(&holes,&GisCreate::Hatch).is_err());
+  assert!(gis_definition(&poly,&GisCreate::Line).is_err());
+  assert!(matrix(&serde_json::json!([1.,0.,0.,-1.,0.,0.])).is_ok());
+  assert!(matrix(&serde_json::json!([1.,1.,1.,1.,0.,0.])).is_err());
+ }
+ #[test]
+ #[ignore = "requires exact packaged OpenVietCAD executable"]
+ fn packaged_engine_render_create_and_history(){
+  let exe=PathBuf::from(std::env::var_os("OVG_CAD_ENGINE_BINARY").expect("packaged engine path")).canonicalize().unwrap();
+  let dir=tempfile::tempdir().unwrap();let dst=dir.path().join("native.dxf");
+  let mut e=Engine::start(&exe,dir.path()).unwrap();e.call(serde_json::json!({"op":"new"})).unwrap();
+  let doc=e.call(serde_json::json!({"protocol":1,"op":"state"})).unwrap()["document_id"].as_u64().unwrap();
+  let h=create_entity(&mut e,doc,serde_json::json!({"type":"Line","start":[0,0],"end":[10,0]})).unwrap();
+  let point=serde_json::json!({"type":"Point","coordinates":[30,30]});
+  create_entity(&mut e,doc,gis_definition(&point,&GisCreate::Circle{radius:3.}).unwrap()).unwrap();
+  let frame=capture(&mut e,doc,dir.path(),Some([-5.,-5.,45.,45.]),Some(&h)).unwrap();
+  assert!(frame["png"].as_array().unwrap().len()>33);
+  assert!(frame["entities"].as_array().unwrap().iter().any(|v|v["handle"]==h));
+  let steps=[EngineStep::Transform{entity:h.clone(),edit:EngineEdit::Move{dx:5.,dy:2.}},EngineStep::Undo,EngineStep::Redo];
+  execute_steps(&mut e,doc,&steps).unwrap();
+  let hash=verified_save(&mut e,doc,&dst).unwrap();assert_eq!(digest(&dst,MAX).unwrap().1,hash);drop(e);
+  let mut e=Engine::start(&exe,dir.path()).unwrap();e.open(&dst).unwrap();let entities=e.entities("full").unwrap();
+  assert_eq!(entities[&h]["start"],serde_json::json!([5.,2.,0.]));assert_eq!(entities.len(),2);
  }
  #[test]
  #[ignore = "requires exact packaged OpenVietCAD executable"]

@@ -38,6 +38,10 @@ jobs:
       - run: pnpm --filter @openvietgis/web-next build
         env:
           VITE_OVG_DESKTOP: '1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python infra/desktop/generate_candidate_icons.py
       - run: cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: cargo metadata --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --format-version 1 > desktop-metadata.json
       - run: python infra/desktop/wave0/test_check_native_graph.py
@@ -109,4 +113,8 @@ jobs:
       - run: pnpm --filter @openvietgis/web-next build
         env:
           VITE_OVG_DESKTOP: '1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python infra/desktop/generate_candidate_icons.py
       - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-ogr,remote-copc,native-cad

@@ -77,7 +77,7 @@ jobs:
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-cad cad_bridge::engine::tests
           python infra/desktop/verify_cad_package.py --resource-root apps/desktop/src-tauri
           export OVG_CAD_ENGINE_BINARY="$(python -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' apps/desktop/src-tauri/native-cad/OpenCADStudio${{ matrix.suffix }})"
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-cad cad_bridge::engine::tests::packaged_engine_roundtrip -- --ignored
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-cad cad_bridge::engine::tests::packaged_engine -- --ignored
       - name: Build unsigned candidate installer
         shell: bash
         run: |
