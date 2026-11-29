@@ -50,7 +50,7 @@ class _OfflineRasterPageState extends State<OfflineRasterPage>{
  Future<void> _import()async{
   if(_busy||_root==null)return;
   setState((){_busy=true;_error=null;});
-  File? target;bool keep=false;
+  File? target;bool keep=false,created=false;
   try{
    final pick=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pmtiles'],withData:false);
    if(pick==null||!mounted)return;
@@ -60,7 +60,7 @@ class _OfflineRasterPageState extends State<OfflineRasterPage>{
    if(size<=0||size>_quota-_bytes||_files.length>=8)throw StateError('ARCHIVE_QUOTA');
    final id=_newId();
    target=File('${_root!.path}/$id.pmtiles');
-   await target.create(exclusive:true);
+   await target.create(exclusive:true);created=true;
    var written=0;
    final sink=target.openWrite();
    try{
@@ -76,7 +76,7 @@ class _OfflineRasterPageState extends State<OfflineRasterPage>{
    keep=true;await _reload();
   }catch(_){if(mounted)setState(()=>_error='Không nhập được PMTiles raster PNG/JPEG, hoặc vượt hạn mức 512 MiB.');}
   finally{
-   if(!keep&&target!=null){try{await target.delete();}catch(_){}}
+   if(created&&!keep&&target!=null){try{await target.delete();}catch(_){}}
    if(mounted)setState(()=>_busy=false);
   }
  }
@@ -118,16 +118,18 @@ class _OfflineRasterMapState extends State<_OfflineRasterMap> with WidgetsBindin
  LocalTileServer? _server;
  String? _style,_attribution,_error;
  bool _busy=true,_closing=false,_allowPop=false,_foreground=true;
+ int _epoch=0;
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);unawaited(_open());}
  Future<void> _open()async{
   if(!_foreground||_closing)return;
+  final epoch=++_epoch;
   NativeRasterArchive? archive;LocalTileServer? server;
   try{
    archive=await openRasterArchive(rootPath:widget.root,archiveId:widget.id);
    final a=archive;
    final meta=jsonDecode(await a.metadata()) as Map;
    server=await LocalTileServer.start({widget.id},(_,z,x,y)=>a.rasterTile(z:z,x:x,y:y),format:meta['format'] as String);
-   if(!mounted||!_foreground||_closing)return;
+   if(!mounted||!_foreground||_closing||epoch!=_epoch)return;
    final style=jsonEncode({'version':8,'sources':{'raster':{'type':'raster','tiles':[server.template(widget.id)],'tileSize':256,'minzoom':meta['min_zoom'],'maxzoom':meta['max_zoom'],'attribution':meta['attribution']}},'layers':[{'id':'raster','type':'raster','source':'raster'}]});
    _archive=archive;_server=server;archive=null;server=null;
    setState((){_style=style;_attribution=meta['attribution'].toString();_error=null;});
@@ -138,7 +140,7 @@ class _OfflineRasterMapState extends State<_OfflineRasterMap> with WidgetsBindin
   }
  }
  Future<void> _stop()async{
-  final s=_server,a=_archive;_server=null;_archive=null;
+  _epoch++;final s=_server,a=_archive;_server=null;_archive=null;
   if(mounted)setState(()=>_style=null);
   try{await s?.close();}finally{await a?.close();}
  }
@@ -152,7 +154,7 @@ class _OfflineRasterMapState extends State<_OfflineRasterMap> with WidgetsBindin
   if(mounted){setState(()=>_allowPop=true);WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)Navigator.of(context).pop();});}
  }
  @override void dispose(){
-  WidgetsBinding.instance.removeObserver(this);_closing=true;
+  WidgetsBinding.instance.removeObserver(this);_closing=true;_epoch++;
   final s=_server,a=_archive;
   unawaited((()async{try{await s?.close();}finally{await a?.close();}})());
   super.dispose();
