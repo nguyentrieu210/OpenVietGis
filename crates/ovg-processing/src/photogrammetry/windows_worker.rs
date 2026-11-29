@@ -6,7 +6,10 @@ use super::{
     local_worker::{self, ApprovedPack, Limits},
     Device,
 };
-use std::path::Path;
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Component, Path},
+};
 #[derive(Debug)]
 pub enum Error {
     Unsupported,
@@ -43,6 +46,35 @@ fn quote(arg: &[u16]) -> Result<Vec<u16>, Error> {
     out.extend(std::iter::repeat(92).take(slash * 2));
     out.push(34);
     Ok(out)
+}
+/// The shared planner uses a stable `/work` root so Linux containers and Windows
+/// workers consume the same plan. Translate only that reserved root to the
+/// canonical staging directory before creating a Windows process.
+fn localize_work_path(root: &Path, arg: &OsStr) -> Result<OsString, Error> {
+    let Some(value) = arg.to_str() else {
+        return Ok(arg.to_owned());
+    };
+    let relative = if value == "/work" {
+        Some("")
+    } else {
+        value.strip_prefix("/work/")
+    };
+    let Some(relative) = relative else {
+        return Ok(arg.to_owned());
+    };
+    let path = Path::new(relative);
+    if path.components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return Err(Error::Invalid);
+    }
+    if relative.is_empty() {
+        return Ok(root.as_os_str().to_owned());
+    }
+    Ok(root.join(path).into_os_string())
 }
 /// CPU-only, fixed internal commands. No untrusted command strings or executable paths.
 /// Caller must ensure a dedicated trusted test account, immutable pack and input,
@@ -205,6 +237,7 @@ fn run_step(
     let mut command = quote(&binary.as_os_str().encode_wide().collect::<Vec<_>>())?;
     for a in &step.args {
         command.push(32);
+        let a = localize_work_path(root, a)?;
         command.extend(quote(&a.encode_wide().collect::<Vec<_>>())?);
     }
     if command.len() > 32766 {
@@ -331,6 +364,7 @@ fn run_step(
         }
     } // Closing job terminates remaining descendants.
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +378,27 @@ mod tests {
         assert_eq!(q("a\"b"), "\"a\\\"b\"");
         assert_eq!(q("a\\"), "\"a\\\\\"");
         assert!(matches!(quote(&[0]), Err(Error::Invalid)));
+    }
+
+    #[test]
+    fn windows_plan_paths_are_bound_to_staging_root() {
+        let root = Path::new(r"C:\ovg\job");
+        assert_eq!(
+            localize_work_path(root, OsStr::new("/work/images")).unwrap(),
+            root.join("images").into_os_string()
+        );
+        assert_eq!(
+            localize_work_path(root, OsStr::new("/work")).unwrap(),
+            root.as_os_str().to_owned()
+        );
+        assert_eq!(
+            localize_work_path(root, OsStr::new("--output_path")).unwrap(),
+            OsStr::new("--output_path")
+        );
+        assert!(localize_work_path(root, OsStr::new("/work/../outside")).is_err());
+        assert_eq!(
+            localize_work_path(root, OsStr::new("/workspace/input")).unwrap(),
+            OsStr::new("/workspace/input")
+        );
     }
 }

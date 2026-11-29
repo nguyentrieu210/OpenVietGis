@@ -5,8 +5,8 @@ Not a completed or released SPEC. The original revision 2 task baseline contains
 ## Integration evidence
 - Merged current SPEC 074 desktop branch c8b8cb6ca2e56fa5da447992cc289ac793c7f83c at 9120255d. Resolved both main.rs invoke registration and transport.ts conflicts retaining both feature sets.
 - Saved GCP receipt and source JSON, requalification, resumed sparse model, operator-qualified Linux CUDA dense -> cloud -> DSM -> tile orthomosaic and local map preview are connected in candidate Desktop code.
-- Windows GNU Rust 1.85.1: cargo check --locked -p ovg-processing --tests passed after explicit f64 preview type and 11 incorrect grid/EPSG test call orders fixed. Ten warnings remain. This typechecks tests, it does not execute them.
-- Windows MSVC missing link.exe; GNU execution blocked by incomplete binutils/assembler (dlltool CreateProcess). Linux-only code, full Desktop frontend/Tauri, provider GPU hardware and real data remain unverified. Dedicated core test workflow added.
+- Windows MSVC Rust 1.85.1: focused Windows worker tests passed (2/2) and a Windows CPU sparse worker smoke with COLMAP 4.2.1 no-CUDA plus 20 CC BY 4.0 TartanAir V2 panoramas completed in 103.787 s (20/20 registered, 7,296 sparse points). The run exposed and fixed `/work/...` path translation in the Windows adapter. This is synthetic panorama execution only; see `evidence/tartanair-v2-windows-cpu-smoke.txt`.
+- Windows GNU execution had been blocked by incomplete binutils/assembler (`dlltool CreateProcess`); current host MSVC can execute the focused tests and sparse smoke. Linux containment, full Desktop frontend/Tauri, provider GPU hardware and flight data remain unverified. Dedicated core test workflow added.
 - VPS observed 8.6 GiB disk free, 93% utilization and nearly full swap: no heavy builds there.
 
 ## Remaining release blockers
