@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { MapHistoryPage, MapSaveReceipt, SaveMapInput } from "../../packages/client-sdk/src";
 import {
   createMapProject, currentMap, grantMapCollaborator, mapMutation, mapRead, mapSignIn,
-  openFixtureMap, registerMapReferences, saveFixtureMap
+  openFixtureMap, registerMapReferences, saveFixtureMap, zoomToVisibleLayers
 } from "./map-fixtures";
 
 // Real local OIDC/API/PostGIS/renderer boundaries. No secret-bearing tracing surfaces.
@@ -23,7 +23,7 @@ test("opens a real empty grid and arranges, renders, selects and saves catalog L
   await page.goto(fixture.root + "/spatial");
   await expect(page.getByTestId("map-workspace")).toBeVisible();
   await expect(page.getByTestId("map-status")).toHaveAttribute("data-state", "empty");
-  await expect(page.getByTestId("map-status")).toHaveText("Không có dữ liệu");
+  await expect(page.locator(".live-map-empty").getByRole("heading", { name: "Chưa có đối tượng bản đồ" })).toBeVisible();
   await expect(page.getByTestId("map-workspace-layout")).toHaveAttribute("data-responsive-mode", "desktop");
   expect((await currentMap(page, fixture)).configuration_revision).toBe(0);
 
@@ -78,7 +78,7 @@ test("opens a real empty grid and arranges, renders, selects and saves catalog L
   };
   page.on("response", fittedViewport);
   try {
-    await page.getByRole("button", { name: "Thu phóng toàn bộ lớp hiển thị", exact: true }).click();
+    await zoomToVisibleLayers(page);
     await expect.poll(() => fittedLayers.size, { timeout: 30_000 }).toBe(fixture.layers.length);
   } finally {
     page.off("response", fittedViewport);

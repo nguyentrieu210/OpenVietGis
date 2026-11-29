@@ -123,9 +123,7 @@ export async function expectUsableMap(page: Page): Promise<void> {
   await expect(mapRegion).toBeVisible();
   await expect(canvas).toBeVisible();
   await expect(canvas).toHaveAttribute("tabindex", "0");
-  await expect(
-    page.getByRole("button", { name: "Thu phóng toàn bộ lớp hiển thị", exact: true })
-  ).toBeVisible();
+  await expect(page.getByTestId("map-engine-ready")).toHaveAttribute("data-ready", "true");
   await page.waitForFunction(() => {
     const canvas = document.querySelector<HTMLCanvasElement>(".qgis-map-region .maplibregl-canvas");
     return !!canvas && canvas.width > 0 && canvas.height > 0;
@@ -135,6 +133,13 @@ export async function expectUsableMap(page: Page): Promise<void> {
 export async function openFixtureMap(page: Page, fixture: MapFixture): Promise<void> {
   await page.goto(fixture.root + "/spatial");
   await expectUsableMap(page);
+}
+
+export async function zoomToVisibleLayers(page: Page): Promise<void> {
+  const command = page.getByRole("textbox", { name: "Dòng lệnh GIS", exact: true });
+  await command.fill("ZE");
+  await command.press("Enter");
+  await expect(command).toHaveValue("");
 }
 
 export async function currentMap(page: Page, fixture: MapFixture): Promise<ProjectMap> {

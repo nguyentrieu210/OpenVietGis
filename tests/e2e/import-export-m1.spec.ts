@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createMapProject, currentMap, mapSignIn } from "./map-fixtures";
+import { createMapProject, currentMap, mapSignIn, zoomToVisibleLayers } from "./map-fixtures";
 
 test.use({ viewport: { width: 1280, height: 900 }, trace: "off", screenshot: "off", video: "off" });
 
@@ -56,7 +56,7 @@ test("M1 end-to-end: import GeoJSON, view/select/save in Map Workspace, export f
     .getByRole("button", { name: "Thêm vào bản đồ", exact: true })
     .click();
   await expect(addDialog).not.toBeVisible();
-  await page.getByRole("button", { name: "Thu phóng toàn bộ lớp hiển thị", exact: true }).click();
+  await zoomToVisibleLayers(page);
   await expect(page.getByTestId("map-engine-ready")).toHaveAttribute("data-ready", "true");
   await expect(page.getByTestId("map-status")).toHaveAttribute("data-state", "usable");
 

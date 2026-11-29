@@ -20,7 +20,8 @@ export async function signInIdentity(
   await auth.locator("#password").fill(password);
   await auth.locator("#kc-login").click();
 
-  await expect(page.getByText(username === "owner-a" ? "Owner Alpha" : username === "member-a" ? "Member Alpha" : "Member Beta", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const displayName = username === "owner-a" ? "Owner Alpha" : username === "member-a" ? "Member Alpha" : "Member Beta";
+  await expect(page.locator(".ovg-account-name")).toHaveText(displayName, { timeout: 30_000 });
   await expect(page.locator(".live-studio")).toBeVisible({ timeout: 20_000 });
 }
 
