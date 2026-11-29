@@ -33,3 +33,6 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 
 ## Android CameraX permission compile gate
 - CI 46227378037 passed unified Rust graph/tests/build, Flutter analyzer/tests and reached Android Kotlin compilation. APK build failed at CameraCaptureActivity.kt:64:48: Array<out String> cannot be passed to AndroidX ComponentActivity's Array<String> callback. Replace legacy requestPermissions override with lifecycle-aware AndroidX ActivityResultContracts.RequestPermission launcher, retaining pending-capture ownership, finished/destroyed checks, denial cleanup and FLAG_SECURE. Actual APK rerun required; no local Kotlin/Android toolchain qualification.
+
+## Cross-SPEC schema v11 alignment
+- Pin all three Mobile build entry points to shared Desktop store d0e639e1aa00c65250f256490a05fb315631bdd0. Schema v11 adds bounded opaque tiles3d asset payload compatibility, preserving existing physical tables and migration history. Mobile preserves assets in backup/reopen; it does not implement a 3D Tiles renderer. Previous Android ARM64 debug APK run 46228979285 passed; the new shared-store pin requires a fresh Android/iOS qualification. Root CI on the preceding candidate still has unrelated Rust format, E07 parity, Python validation and strict UI typecheck failures; not waived.
