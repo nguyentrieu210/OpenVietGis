@@ -7,6 +7,21 @@
 > [!IMPORTANT]
 > **Trạng thái: public development candidate — chưa được nghiệm thu để tuyên bố sẵn sàng production.** Demo phục vụ trải nghiệm và phản hồi, không phải chứng nhận mọi tính năng đã hoàn thiện. Không tải dữ liệu địa chính thật, dữ liệu cá nhân, thông tin nhạy cảm hoặc bí mật lên demo. Không thử ghi/xóa, quét bảo mật hoặc pentest production khi chưa được ủy quyền.
 
+## Nền tảng và tải xuống
+
+| Thành phần | Phạm vi mã nguồn đang tích hợp | Tài liệu |
+| --- | --- | --- |
+| WebGIS / Rust Core | Bản đồ, biên tập, CRS, processing, PostGIS | [SPEC 064](specs/064-rust-platform/) |
+| Desktop | Tauri/Rust, GeoPackage, CAD, raster, point cloud, 3D | [Desktop](apps/desktop/README.md) |
+| Mobile | Flutter/Rust, khảo sát, offline, đồng bộ, plugin SDK | [Mobile](docs/mobile/README.vi.md) |
+| Photogrammetry | GCP, ảnh UAV, DSM/DTM, orthomosaic, mesh, point cloud | [SPEC 076](specs/076-tile-native-photogrammetry/) |
+| AI & MCP | Copilot, công cụ có phân quyền, tích hợp AI | [SPEC 021](specs/021-ai-copilot/), [SPEC 041](specs/041-ai-mcp/) |
+| Plugin & SDK | Hệ sinh thái mở, API và plugin nghiệp vụ | [SPEC 075](specs/075-universal-plugin-ecosystem/) |
+
+[Hướng dẫn tải Windows / Linux / macOS / Android / iOS](docs/DOWNLOADS.md) · [GitHub Releases](https://github.com/nguyentrieu210/OpenVietGis/releases)
+
+Các PR #103, #104, #113, #117, #128 và #129 đã hợp nhất mã nguồn. Đây là ứng viên tích hợp; các bộ cài và nghiệm thu đa nền tảng, bảo mật, hiệu năng, signing và rollback chưa mặc nhiên hoàn tất. Xem trang tải xuống để phân biệt bản build thử nghiệm và bản phát hành. Phiên bản live cần được xác minh riêng.
+
 ## OpenVietGIS là gì?
 
 OpenVietGIS là **dự án phần mềm GIS độc lập**, hướng đến không gian làm việc chung trên trình duyệt: tổ chức dự án, nhập và xem dữ liệu không gian, quản lý layer, biên tập và phân tích, trình bày bản đồ, chia sẻ kết quả và kết nối những công cụ khác trong phạm vi quyền được cấp.
@@ -140,6 +155,7 @@ Danh sách này là thông tin giới thiệu, **không xác nhận tư cách ph
 
 | Thành phần | Baseline CI |
 | --- | --- |
+| Rust | 1.85.1 (server baseline); native dependency mới cần Rust >=1.89, xem contract từng host |
 | Node.js | 26 LTS (`>=26 <27`) |
 | pnpm | 12.21.0 |
 | Python | 3.13 qua `uv` |

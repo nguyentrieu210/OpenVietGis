@@ -9,6 +9,6 @@ Build from repository root with the project Node/pnpm versions:
 - cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 - cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 
-Tauri runtime/toolchain resolution and lockfile still exploratory until W0 qualification. The shared engine and LocalStore use one exact 073 git revision (2acf58d897bb093966f18639d087ef904a72a720) while PR 103 remains unmerged. Replace the temporary git dependency with the integrated path dependency after ownership review, not a copied engine.
+Tauri runtime/toolchain resolution and lockfile still exploratory until W0 qualification. The shared engine and LocalStore use one exact 073 git revision (2acf58d897bb093966f18639d087ef904a72a720) from the earlier SPEC 073 candidate. PR 103 has since merged; the native dependency graph still needs convergence and qualification. Check the actual Cargo.toml pins rather than treating the historical revision above as current. See [Downloads](../../docs/DOWNLOADS.md) for platform build status.
 
 The host creates its own app-local standalone projects, using UUID-based directories and real GeoPackage store; no arbitrary path, Cloud credentials, managed data, shell or network API. Create/open/close and native CRS jobs are typed IPC. W1 data plane is fail-closed pending W2 real tile provider. No remote access, installer, arbitrary local file import, protected sync, full rendering or performance claims. Do not use with real protected data. No release until platform and security qualification.
