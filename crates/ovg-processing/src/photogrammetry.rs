@@ -34,6 +34,8 @@ pub mod ground_filter;
 pub mod pmf;
 pub mod terrain_analysis;
 pub mod terrain_derivatives;
+pub mod contours;
+pub mod drainage;
 pub mod seam;
 pub mod seam_graph;
 pub mod multiband;
