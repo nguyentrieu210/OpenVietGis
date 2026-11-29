@@ -71,7 +71,7 @@ pub struct Dataset{pub count:u32,pub bytes:u64,pub manifest_sha256:String}
 struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64,phase:AtomicU64}
 static ACTIVE:OnceLock<Mutex<Option<Arc<Active>>>>=OnceLock::new();
 fn active()->&'static Mutex<Option<Arc<Active>>>{ACTIVE.get_or_init(||Mutex::new(None))}
-#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment,Dense}
+#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment,Dense,Product}
 struct Guard(Arc<Active>);
 impl Drop for Guard{fn drop(&mut self){if let Ok(mut s)=active().lock(){if s.as_ref().is_some_and(|v|Arc::ptr_eq(v,&self.0)){*s=None;}}}}
 fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
@@ -435,7 +435,7 @@ pub async fn desktop_photo_alignments(window:WebviewWindow,host:State<'_,Host>,h
  }out.sort_by_key(|q|q.job_id);Ok(out)
  }).await
 }
-#[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]
+#[derive(Clone,Serialize,serde::Deserialize)]#[serde(deny_unknown_fields)]
 pub struct DenseGrid{pub origin_x:f64,pub origin_y:f64,pub gsd:f64,pub width:u32,pub height:u32,pub min_coverage:f64}
 #[tauri::command]
 pub fn desktop_photo_dense_status(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid)->Reply<Option<SparseProgress>>{
@@ -489,11 +489,144 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);})
  .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");"PHOTO_DENSE_FAILED"})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let cloud_path=work.join("worker/dense/fused.ply");
+ let cloud_sha256=flight::cloud_fingerprint(&cloud_path,cloud.max_bytes,&job.cancel).map_err(|_|"INVALID_CLOUD")?;
+ let product=DenseReceipt{job_id:id,alignment_id,model_sha256:sparse.model_sha256.clone(),epsg:a.epsg,vertical_datum:a.vertical_datum.clone(),grid:grid.clone(),
+ cloud_sha256,cloud_bytes:fs::metadata(&cloud_path).map_err(|_|"INVALID_CLOUD")?.len(),points:q.cloud.count,dsm_sha256:q.dsm.receipt.sha256.clone()};
+ write_new(&work.join("product.json"),&serde_json::to_vec(&product).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
  let receipt=RenderReceipt{job_id:id,result:prepared_render::Receipt{revision:q.mosaic.revision,tiles:q.mosaic.tiles,pixels:q.mosaic.pixels,covered:q.mosaic.covered,written_bytes:q.mosaic.written_bytes,epsg:a.epsg}};
  write_new(&output.join("preview.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
  let dest=previews.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
  fs::rename(output,dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
  Ok(receipt)
  }
+ }).await
+}
+#[derive(Clone,Serialize,serde::Deserialize)]#[serde(deny_unknown_fields)]
+pub struct DenseReceipt{pub job_id:Uuid,pub alignment_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub grid:DenseGrid,pub cloud_sha256:String,pub cloud_bytes:u64,pub points:u64,pub dsm_sha256:String}
+fn dense_root(project:&std::path::Path,id:Uuid)->Result<PathBuf,&'static str>{
+ let base=project.join("photogrammetry-dense");let root=base.join(id.to_string());
+ for p in [&base,&root]{if !fs::symlink_metadata(p).map_err(|_|"INVALID_PHOTO_ROOT")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}}Ok(root)
+}
+fn product(project:&std::path::Path,id:Uuid)->Result<(PathBuf,DenseReceipt),&'static str>{
+ let root=dense_root(project,id)?;
+ let p:DenseReceipt=read_json(&root.join("product.json"),65536)?;
+ if p.job_id!=id||p.cloud_bytes==0||p.cloud_bytes>8<<30||p.points==0||p.points>100_000_000||
+ u64::from(p.grid.width)*u64::from(p.grid.height)>16_000_000||p.grid.width==0||p.grid.height==0{return Err("INVALID_PHOTO_RECEIPT");}
+ // A dense receipt is usable only after its map preview was published.
+ let preview=project.join("photogrammetry-preview").join(id.to_string()).join("preview.json");
+ if !fs::symlink_metadata(&preview).map_err(|_|"INVALID_PREVIEW")?.file_type().is_file(){return Err("INVALID_PREVIEW");}
+ Ok((root,p))
+}
+#[tauri::command]
+pub async fn desktop_photo_products(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Vec<DenseReceipt>>{
+ crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let base=project.join("photogrammetry-dense");
+ match fs::symlink_metadata(&base){Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),Ok(m)if m.file_type().is_dir()=>{},_=>return Err("INVALID_PHOTO_ROOT")}
+ let mut out=Vec::new();
+ for(i,e)in fs::read_dir(base).map_err(|_|"STORAGE_UNAVAILABLE")?.enumerate(){
+ if i>=32{return Err("PHOTO_RECONSTRUCTION_LIMIT");}
+ let e=e.map_err(|_|"STORAGE_UNAVAILABLE")?;let Some(id)=e.file_name().to_str().and_then(|n|Uuid::parse_str(n).ok())else{continue;};
+ if e.path().join("product.json").is_file(){if let Ok((_,p))=product(&project,id){out.push(p);}}
+ }Ok(out)
+ }).await
+}
+/// Native folder picker, fresh directory, no overwrite. PLY remains in
+/// reconstruction coordinates; raster uses declared horizontal EPSG and Z datum.
+#[tauri::command]
+pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,product_id:Uuid,dtm:bool,tiles:bool)->Reply<Option<String>>{
+ let app=window.app_handle().clone();
+ crate::run(window,host.inner().clone(),move|h|{
+ use ovg_processing::photogrammetry::{flight,cloud_dsm,fused_ply,pmf,ortho,geotiff};
+ let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Product)?;let job=&guard.0;
+ let(root,p)=product(&project,product_id)?;
+ let Some(folder)=app.dialog().file().blocking_pick_folder()else{return Ok(None);};
+ let parent=folder.into_path().map_err(|_|"INVALID_EXPORT")?.canonicalize().map_err(|_|"INVALID_EXPORT")?;
+ let dest=parent.join(format!("OpenVietGIS-{}",product_id));
+ if dest.exists()||parent.starts_with(&project){return Err("INVALID_EXPORT");}
+ let stage=tempfile::Builder::new().prefix(".photo-export-").tempdir_in(&parent).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let stop=||job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err();
+ let g=ortho::Grid{origin_x:p.grid.origin_x,origin_y:p.grid.origin_y,gsd:p.grid.gsd,width:p.grid.width,height:p.grid.height};
+ let n=u64::from(g.width)*u64::from(g.height);
+ let read_z=|path:&std::path::Path,sha:&str|->Result<Vec<f32>,&'static str>{
+ if flight::cloud_fingerprint(path,n*4,&job.cancel).map_err(|_|"INVALID_SURFACE")?!=sha{return Err("INVALID_SURFACE");}
+ let b=fs::read(path).map_err(|_|"INVALID_SURFACE")?;
+ if b.len()as u64!=n*4||stop(){return Err("INVALID_SURFACE");}
+ Ok(b.chunks_exact(4).map(|q|f32::from_le_bytes(q.try_into().unwrap())).collect())
+ };
+ let z=read_z(&root.join("dem.raw"),&p.dsm_sha256)?;
+ let tif=geotiff::elevation(g,p.epsg,&z,128<<20).map_err(|_|"INVALID_SURFACE")?;
+ write_new(&stage.path().join("DSM.tif"),&tif)?;drop(tif);
+ if tiles{
+ if p.vertical_datum!="WGS84 ellipsoidal"||n>1_000_000{return Err("TILESET_REQUIRES_ELLIPSOIDAL_HEIGHT_AND_MAX_1M_PIXELS");}
+ let m=ovg_processing::photogrammetry::mesh::terrain(g,&z,0.,1_000_000,2_000_000,10.).map_err(|_|"INVALID_MESH")?;
+ let (leaf,glb)=ovg_processing::photogrammetry::tileset::terrain_leaf(&m,p.epsg,128<<20).map_err(|_|"INVALID_MESH")?;
+ let content=stage.path().join("content");fs::create_dir(&content).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ write_new(&content.join(format!("{}.glb",leaf.sha256)),&glb)?;
+ let manifest=ovg_processing::photogrammetry::tileset::build(&[leaf],8192).map_err(|_|"INVALID_MESH")?;
+ write_new(&stage.path().join("tileset.json"),&manifest)?;
+ }drop(z);
+ if dtm{
+ let aroot=alignment_path(&project,p.alignment_id)?;
+ let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),65536)?;
+ let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
+ if a.job_id!=p.alignment_id||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
+ let sparse=sparse_receipt(&project,a.sparse_id)?;
+ let aligned=qualify_gcp(&project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string()),&sparse,&q,&job.cancel)?;
+ let raw=stage.path().join("dtm.raw");
+ let cloud=fused_ply::Policy{max_points:100_000_000,max_bytes:p.cloud_bytes,max_abs_coordinate:1e7};
+ let r=flight::verified_cloud_dtm(&aligned,&root.join("worker/dense/fused.ply"),&p.cloud_sha256,g,
+ cloud_dsm::Policy{cloud,min_points:1,min_coverage:0.01,max_work_bytes:768<<20,min_z:-10000.,max_z:10000.},
+ pmf::Policy{max_radius:8,initial_threshold_m:0.2,slope:0.2,max_threshold_m:2.,max_work_bytes:768<<20,max_cell_passes:n*16},&raw,&job.cancel).map_err(|_|"DTM_INSUFFICIENT_SUPPORT")?;
+ let z=read_z(&raw,&r.sha256)?;write_new(&stage.path().join("DTM.tif"),&geotiff::elevation(g,p.epsg,&z,128<<20).map_err(|_|"INVALID_SURFACE")?)?;
+ fs::remove_file(raw).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ }
+ let meta=serde_json::json!({"product":p,"dtm_candidate":dtm,"terrain_tiles_candidate":tiles,"horizontal_crs_only":true,"vertical_datum_user_declared":true,"point_cloud_frame":"local reconstruction","nodata":"NaN"});
+ write_new(&stage.path().join("metadata.json"),&serde_json::to_vec_pretty(&meta).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
+ if stop()||dest.exists(){return Err("CANCELLED");}
+ fs::rename(stage.path(),&dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ Ok(Some(dest.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+ }).await
+}
+#[derive(Serialize)]pub struct CameraInfo{pub id:u32,pub name:String,pub width:u32,pub height:u32}
+#[tauri::command]
+pub async fn desktop_photo_cameras(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,sparse_id:Uuid)->Reply<Vec<CameraInfo>>{
+ crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let q=sparse_receipt(&project,sparse_id)?;
+ let model=ovg_processing::photogrammetry::flight::reopen_model(&project.join("photogrammetry-reconstruction").join(sparse_id.to_string()),&q.model_sha256,q.registered,&AtomicBool::new(false)).map_err(|_|"PHOTO_MODEL_REOPEN_FAILED")?;
+ h.generation(handle)?;
+ Ok(model.views.into_iter().map(|v|CameraInfo{id:v.id,name:v.name,width:v.width,height:v.height}).collect())
+ }).await
+}
+#[tauri::command]
+pub async fn desktop_photo_camera_image(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,sparse_id:Uuid,view_id:u32)->Reply<tauri::ipc::Response>{
+ let bytes=crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let q=sparse_receipt(&project,sparse_id)?;
+ let model=ovg_processing::photogrammetry::flight::reopen_model(&project.join("photogrammetry-reconstruction").join(sparse_id.to_string()),&q.model_sha256,q.registered,&AtomicBool::new(false)).map_err(|_|"PHOTO_MODEL_REOPEN_FAILED")?;
+ let v=model.views.iter().find(|v|v.id==view_id).ok_or("INVALID_CAMERA")?;
+ let path=model.images.join(&v.name);let m=fs::symlink_metadata(&path).map_err(|_|"INVALID_CAMERA")?;
+ if !m.file_type().is_file()||m.len()==0||m.len()>32<<20||u64::from(v.width)*u64::from(v.height)>32_000_000{return Err("RESOURCE_LIMIT");}
+ let mut b=Vec::new();File::open(path).map_err(|_|"INVALID_CAMERA")?.take((32<<20)+1).read_to_end(&mut b).map_err(|_|"INVALID_CAMERA")?;
+ if b.len()as u64!=m.len(){return Err("INVALID_CAMERA");}
+ let dimensions=images::jpeg_dimensions(&b,images::Limits{max_header_bytes:1<<20,max_side:8192,max_pixels:32_000_000}).map_err(|_|"INVALID_CAMERA")?;
+ if dimensions.width!=v.width||dimensions.height!=v.height{return Err("INVALID_CAMERA");}
+ h.generation(handle)?;Ok(b)
+ }).await?;
+ Ok(tauri::ipc::Response::new(bytes))
+}
+#[derive(Serialize)]pub struct CloudPreview{pub frame:String,pub points:Vec<[f64;6]>,pub total:u64}
+#[tauri::command]
+pub async fn desktop_photo_cloud_preview(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,product_id:Uuid)->Reply<CloudPreview>{
+ crate::run(window,host.inner().clone(),move|h|{
+ use ovg_processing::photogrammetry::{flight,fused_ply};
+ let project=h.photo_project_dir(handle)?;let(root,p)=product(&project,product_id)?;
+ let path=root.join("worker/dense/fused.ply");let cancel=AtomicBool::new(false);
+ if flight::cloud_fingerprint(&path,p.cloud_bytes,&cancel).map_err(|_|"INVALID_CLOUD")?!=p.cloud_sha256{return Err("INVALID_CLOUD");}
+ let stride=p.points.div_ceil(20000).max(1);let mut total=0u64;let mut points=Vec::new();
+ fused_ply::visit_rgb(File::open(&path).map_err(|_|"INVALID_CLOUD")?,fused_ply::Policy{max_points:p.points,max_bytes:p.cloud_bytes,max_abs_coordinate:1e7},||h.generation(handle).is_err(),|xyz,rgb|{
+ if total%stride==0&&points.len()<20000{points.push([xyz[0],xyz[1],xyz[2],f64::from(rgb[0]),f64::from(rgb[1]),f64::from(rgb[2])]);}total+=1;Ok(())
+ }).map_err(|_|"INVALID_CLOUD")?;
+ if total!=p.points||flight::cloud_fingerprint(&path,p.cloud_bytes,&cancel).map_err(|_|"INVALID_CLOUD")?!=p.cloud_sha256{return Err("INVALID_CLOUD");}
+ h.generation(handle)?;Ok(CloudPreview{frame:"local reconstruction".into(),points,total})
  }).await
 }

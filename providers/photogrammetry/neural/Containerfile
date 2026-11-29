@@ -1,0 +1,5 @@
+# Qualified digest-pinned offline base with torch/numpy/scikit-image.
+ARG QUALIFIED_BASE
+FROM ${QUALIFIED_BASE}
+COPY sdf.py /opt/ovg/neural-sdf.py
+ENTRYPOINT ["python3","/opt/ovg/neural-sdf.py"]

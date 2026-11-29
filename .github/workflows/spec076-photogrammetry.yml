@@ -6,6 +6,7 @@ on:
       - 'crates/ovg-processing/**'
       - 'crates/ovg-spatial/**'
       - 'providers/photogrammetry/**'
+      - 'infra/photogrammetry/**'
       - '.github/workflows/spec076-photogrammetry.yml'
 permissions:
   contents: read
@@ -22,4 +23,5 @@ jobs:
         with:
           toolchain: 1.85.1
       - run: cargo test --locked -p ovg-processing --lib photogrammetry -- --test-threads=2
-      - run: python3 -m compileall -q providers/photogrammetry
+      - run: python3 -m compileall -q providers/photogrammetry infra/photogrammetry
+      - run: python3 -m unittest discover -s providers/photogrammetry/distributed -p 'test_*.py'

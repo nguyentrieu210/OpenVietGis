@@ -66,6 +66,32 @@ pub fn build(leaves:&[Leaf],max_json_bytes:usize)->Result<Vec<u8>,Error>{
  let result=serde_json::to_vec(&doc).map_err(|_|Error::Invalid)?;
  if result.len()>max_json_bytes{return Err(Error::Limit);}Ok(result)
 }
+/// WGS84 UTM DSM mesh to ECEF 3D Tiles. Requires independently qualified
+/// WGS84 ellipsoidal heights; orthometric height cannot be passed as h.
+pub fn terrain_leaf(mesh:&super::mesh::Mesh,epsg:u16,max_bytes:u64)->Result<(Leaf,Vec<u8>),Error>{
+ if mesh.vertices.is_empty()||mesh.vertices.len()>1_000_000{return Err(Error::Limit);}
+ fn ecef(lon:f64,lat:f64,h:f64)->[f64;3]{
+ let (sl,cl)=lon.to_radians().sin_cos();let (sp,cp)=lat.to_radians().sin_cos();
+ let a=6378137f64;let e2=0.0066943799901413165f64;let n=a/(1.-e2*sp*sp).sqrt();
+ [(n+h)*cp*cl,(n+h)*cp*sl,(n*(1.-e2)+h)*sp]
+ }
+ let [lon,lat]=super::preview::lonlat(epsg,mesh.origin[0],mesh.origin[1]).map_err(|_|Error::Invalid)?;
+ let origin=ecef(lon,lat,mesh.origin[2]);
+ let (sl,cl)=lon.to_radians().sin_cos();let(sp,cp)=lat.to_radians().sin_cos();
+ let axes=[[-sl,cl,0.],[-sp*cl,-sp*sl,cp],[cp*cl,cp*sl,sp]];
+ let mut converted=mesh.clone();converted.origin=[0.;3];
+ let mut bounds=Bounds{min:[f64::INFINITY;3],max:[f64::NEG_INFINITY;3]};
+ for v in &mut converted.vertices{
+ let [lo,la]=super::preview::lonlat(epsg,mesh.origin[0]+f64::from(v.xyz[0]),mesh.origin[1]+f64::from(v.xyz[1])).map_err(|_|Error::Invalid)?;
+ let h=mesh.origin[2]+f64::from(v.xyz[2]);if !h.is_finite()||h.abs()>10000.{return Err(Error::Invalid);}
+ let x=ecef(lo,la,h);let delta=std::array::from_fn(|i|x[i]-origin[i]);
+ for i in 0..3{let q=dot(axes[i],delta);if !q.is_finite()||q.abs()>100000.{return Err(Error::Limit);}
+ v.xyz[i]=q as f32;let q=f64::from(v.xyz[i]);bounds.min[i]=bounds.min[i].min(q);bounds.max[i]=bounds.max[i].max(q);}
+ }
+ let glb=super::glb_export::encode(&converted,4978,max_bytes).map_err(|_|Error::Limit)?;
+ let leaf=Leaf{sha256:super::disk_store::hash(&glb),bounds,origin_ecef:origin,axes};
+ if !leaf.valid(){return Err(Error::Invalid);}Ok((leaf,glb))
+}
 #[cfg(test)]mod tests{
  use super::*;
  fn leaf()->Leaf{Leaf{sha256:"a".repeat(64),bounds:Bounds{min:[0.,0.,0.],max:[2.,2.,1.]},
@@ -75,6 +101,11 @@ pub fn build(leaves:&[Leaf],max_json_bytes:usize)->Result<Vec<u8>,Error>{
  assert_eq!(j["asset"]["version"],"1.1");assert_eq!(j["root"]["children"][0]["transform"][12],6378137.);
  assert_eq!(j["root"]["boundingVolume"]["box"][0],6378137.5);
  assert_eq!(j["root"]["children"][0]["content"]["uri"],format!("content/{}.glb","a".repeat(64)));
+ }
+ #[test]fn utm_terrain_to_ecef(){
+ let g=super::super::ortho::Grid{origin_x:500000.,origin_y:1200000.,gsd:1.,width:2,height:2};
+ let m=super::super::mesh::terrain(g,&[12.;4],12.,4,2,1.).unwrap();
+ let (l,b)=terrain_leaf(&m,32648,16384).unwrap();assert_eq!(&b[..4],b"glTF");assert!(l.valid());assert!(build(&[l],8192).is_ok());
  }
  #[test]fn rejects_reflection_and_duplicate(){
  let mut l=leaf();l.axes[2]=[-1.,0.,0.];assert_eq!(build(&[l],4096),Err(Error::Invalid));

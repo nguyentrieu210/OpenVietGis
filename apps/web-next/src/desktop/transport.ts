@@ -21,6 +21,9 @@ function host():Host {
   return h;
 }
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
+export type PhotoCamera={id:number;name:string;width:number;height:number};
+export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
+export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
 export type PhotoDenseGrid={origin_x:number;origin_y:number;gsd:number;width:number;height:number;min_coverage:number};
 export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:string;epsg:number;vertical_datum:string;control_count:number;check_count:number;xy_rmse:number;z_rmse:number;max_3d:number;rejected_controls:string[]};
 export type PhotoSparseProgress={phase:number;completed:number;total:number};
@@ -71,6 +74,11 @@ export const desktop={
   photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
   photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
   photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
+  photoCameraImage:async(handle:string,sparseId:string,viewId:number)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_camera_image",{handle,sparseId,viewId});return b instanceof ArrayBuffer?new Uint8Array(b):Uint8Array.from(b);},
+  photoProducts:(handle:string)=>host().core.invoke<PhotoProduct[]>("desktop_photo_products",{handle}),
+  photoExportProducts:(handle:string,id:string,productId:string,dtm:boolean,tiles=false)=>host().core.invoke<string|null>("desktop_photo_export_products",{handle,id,productId,dtm,tiles}),
+  photoCloudPreview:(handle:string,productId:string)=>host().core.invoke<PhotoCloudPreview>("desktop_photo_cloud_preview",{handle,productId}),
   photoAlignments:(handle:string)=>host().core.invoke<PhotoAlignmentReceipt[]>("desktop_photo_alignments",{handle}),
   photoDense:(handle:string,id:string,alignmentId:string,grid:PhotoDenseGrid)=>host().core.invoke<PhotoRenderReceipt>("desktop_photo_dense",{handle,id,alignmentId,grid}),
   photoDenseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_dense_status",{handle,id}),

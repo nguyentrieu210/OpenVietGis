@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from "react";
-import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoDenseGrid} from "./transport";
+import PhotoGcpEditor from "./PhotoGcpEditor";
+import PhotoCloudPanel from "./PhotoCloudPanel";
+import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoDenseGrid,type PhotoProduct} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
@@ -11,6 +13,13 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const [rendering,setRendering]=useState(false);
  const [ordered,setOrdered]=useState(false),[sparse,setSparse]=useState<PhotoSparseReceipt|null>(null),[sparseProgress,setSparseProgress]=useState<PhotoSparseProgress|null>(null),[reconstructing,setReconstructing]=useState(false);
  const [saved,setSaved]=useState<PhotoSparseReceipt[]>([]),[alignment,setAlignment]=useState<PhotoAlignmentReceipt|null>(null),[aligning,setAligning]=useState(false);
+ const [products,setProducts]=useState<PhotoProduct[]>([]),[cloudId,setCloudId]=useState(""),[exportStatus,setExportStatus]=useState("");
+ const exportProduct=async(p:PhotoProduct,dtm:boolean,tiles=false)=>{
+  if(locked.current)return;locked.current=true;setBusy(true);setError("");setExportStatus("");
+  const id=crypto.randomUUID();request.current=id;
+  try{const name=await desktop.photoExportProducts(handle,id,p.job_id,dtm,tiles);if(alive.current&&name)setExportStatus("Đã xuất "+name);}
+  catch(e){if(alive.current)setError(String(e));}finally{request.current=null;locked.current=false;if(alive.current)setBusy(false);}
+ };
  const [alignments,setAlignments]=useState<PhotoAlignmentReceipt[]>([]);
  const [denseRunning,setDenseRunning]=useState(false),[denseProgress,setDenseProgress]=useState<PhotoSparseProgress|null>(null);
  const [grid,setGrid]=useState<Record<keyof PhotoDenseGrid,string>>({origin_x:"",origin_y:"",gsd:"0.05",width:"",height:"",min_coverage:"0.5"});
@@ -21,7 +30,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   locked.current=true;setBusy(true);setDenseRunning(true);setDenseProgress(null);setError("");
   const id=crypto.randomUUID();request.current=id;
   const timer=setInterval(()=>{void desktop.photoDenseStatus(handle,id).then(p=>{if(alive.current&&request.current===id&&p)setDenseProgress(p)}).catch(()=>{})},400);
-  try{const q=await desktop.photoDense(handle,id,alignment.job_id,g);if(alive.current&&request.current===id){setRenders(v=>[...v,q]);onSelect(q.job_id);}}
+  try{const q=await desktop.photoDense(handle,id,alignment.job_id,g);if(alive.current&&request.current===id){setRenders(v=>[...v,q]);onSelect(q.job_id);void desktop.photoProducts(handle).then(v=>{if(alive.current)setProducts(v)}).catch(e=>{if(alive.current)setError(String(e))});}}
   catch(e){if(alive.current)setError(String(e));}
   finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setDenseRunning(false);setDenseProgress(null);}}
  };
@@ -42,7 +51,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   catch(e){if(alive.current)setError(String(e));}
   finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setReconstructing(false);setSparseProgress(null);}}
  };
- useEffect(()=>{alive.current=true;setAlignments([]);void desktop.photoAlignments(handle).then(v=>{if(alive.current)setAlignments(v)}).catch(e=>{if(alive.current)setError(String(e))});setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
+ useEffect(()=>{alive.current=true;setProducts([]);setCloudId("");void desktop.photoProducts(handle).then(v=>{if(alive.current)setProducts(v)}).catch(e=>{if(alive.current)setError(String(e))});setAlignments([]);void desktop.photoAlignments(handle).then(v=>{if(alive.current)setAlignments(v)}).catch(e=>{if(alive.current)setError(String(e))});setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{
   if(locked.current||dataset)return;
   locked.current=true;setBusy(true);setError("");setProgress(null);
@@ -95,6 +104,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   </section>
   <section>
    <h3>Căn chỉnh GCP và kiểm tra độc lập</h3>
+   {sparse&&!busy&&<PhotoGcpEditor key={sparse.job_id} handle={handle} sparse={sparse}/>}
    <p>Chọn JSON GCP đã chuẩn bị cho đúng model SHA-256, tọa độ WGS84 UTM (E, N, Z) và điểm ảnh trên ảnh đã khử méo. Cần ít nhất 3 điểm khống chế, 3 điểm kiểm tra độc lập và 3 ảnh/điểm.</p>
    <button disabled={busy||!sparse} onClick={()=>void align()}>Nhập GCP và kiểm tra</button>
    {aligning&&<p role="status">Đang xác minh model và tính sai số…</p>}
@@ -117,6 +127,10 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
    {renders.map(r=><p key={r.job_id}><button aria-pressed={selected===r.job_id} onClick={()=>onSelect(selected===r.job_id?undefined:r.job_id)}>{selected===r.job_id?"Ẩn trên bản đồ":"Xem trên bản đồ"}</button> Preview {r.job_id.slice(0,8)} · EPSG:{r.result.epsg} · {r.result.tiles} tile · Độ phủ {(100*r.result.covered/r.result.pixels).toFixed(1)}% · {(r.result.written_bytes/1024**2).toFixed(1)} MiB</p>)}
    <p>Bản xem trước kỹ thuật cục bộ, raster XYZ lấy mẫu theo mức zoom. Chưa nghiệm thu độ chính xác tọa độ, chưa dùng đo đạc. GPU chưa bật.</p>
   </section>
+  <section><h3>Sản phẩm đã tái dựng</h3>
+  {products.map(p=><div key={p.job_id}><p>{p.job_id.slice(0,8)} · EPSG:{p.epsg} · {p.points.toLocaleString("vi-VN")} điểm</p><button disabled={busy} onClick={()=>void exportProduct(p,false)}>Xuất DSM GeoTIFF</button><button disabled={busy} onClick={()=>void exportProduct(p,true)}>Xuất DSM + DTM</button><button disabled={busy||p.vertical_datum!=="WGS84 ellipsoidal"||p.grid.width*p.grid.height>1_000_000} onClick={()=>void exportProduct(p,false,true)}>Xuất DSM + 3D Tiles địa hình</button><button disabled={busy} onClick={()=>setCloudId(cloudId===p.job_id?"":p.job_id)}>Xem cloud 3D</button></div>)}
+  {cloudId&&!busy&&<PhotoCloudPanel key={cloudId} handle={handle} productId={cloudId}/>}
+  {exportStatus&&<p role="status">{exportStatus}</p>}</section>
   {error&&<p role="alert">{error}</p>}
  </details>;
 }

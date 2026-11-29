@@ -203,6 +203,16 @@ fn qualify_model(root:&Path,model:&local_worker::Prepared,model_sha:&str,expecte
 }
 /// Host-issued provenance must bind the fused cloud to the same local frame,
 /// model hash and vertical datum; a matching digest alone cannot prove geometry.
+/// Export a verified cloud in the qualified local camera frame. The
+/// fingerprint binds the registered model, not a claim about vertical accuracy.
+pub fn verified_cloud_dtm(aligned:&QualifiedAlignment,cloud:&Path,expected_sha:&str,grid:ortho::Grid,
+ policy:super::cloud_dsm::Policy,ground:super::pmf::Policy,out:&Path,cancel:&AtomicBool)->Result<super::cloud_dsm::Receipt,Error>{
+ if !super::digest(expected_sha)||digest(cloud,policy.cloud.max_bytes,cancel)?!=expected_sha{return Err(Error::Invalid);}
+ let r=super::cloud_dsm::build_pmf_dtm(File::open(cloud)?,out,grid,aligned.alignment,policy,ground,||cancel.load(Ordering::Acquire)).map_err(Error::Surface)?;
+ if digest(cloud,policy.cloud.max_bytes,cancel)?!=expected_sha||cancel.load(Ordering::Acquire){let _=fs::remove_file(out);return Err(Error::Invalid);}
+ Ok(r)
+}
+pub fn cloud_fingerprint(path:&Path,cap:u64,cancel:&AtomicBool)->Result<String,Error>{digest(path,cap,cancel)}
 pub struct CloudInput<'a>{pub path:&'a Path,pub sha256:&'a str,pub model_sha256:&'a str}
 pub struct DsmProduct{pub surface:AlignedSurface,pub receipt:super::cloud_dsm::Receipt,pub vertical_datum:String}
 pub fn derive_dsm(flight:&PreparedFlight,aligned:&QualifiedAlignment,cloud:CloudInput<'_>,

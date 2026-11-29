@@ -57,6 +57,7 @@ pub mod cloud_normals;
 pub mod streaming;
 pub mod incremental;
 pub mod multispectral;
+pub mod thermal;
 pub mod distributed;
 pub mod distributed_leases;
 pub mod distributed_wire;

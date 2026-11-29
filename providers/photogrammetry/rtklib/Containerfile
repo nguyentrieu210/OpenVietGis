@@ -1,0 +1,5 @@
+# Qualified base contains a reviewed RTKLIB rnx2rtkp and Python 3.
+ARG QUALIFIED_BASE
+FROM ${QUALIFIED_BASE}
+COPY solve.py /opt/ovg/solve-ppk.py
+ENTRYPOINT ["python3","/opt/ovg/solve-ppk.py"]
