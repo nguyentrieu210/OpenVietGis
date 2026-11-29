@@ -1,6 +1,6 @@
 import content from "./content.json";
 export const repository = "https://github.com/nguyentrieu210/OpenVietGis";
-export const publicPaths = ["/features", "/download", "/download/archive", "/docs", "/community", "/changelog"] as const;
+export const publicPaths = ["/features", "/download", "/download/archive", "/docs", "/plugins", "/community", "/changelog"] as const;
 export type Lang = "vi" | "en";
 export type Release = Omit<typeof content.releases[number], "sha256"|"size_bytes"> & {sha256:string|null;size_bytes:number|null};
 export const platforms = [{id:"windows",label:"Windows",arch:["x64","ARM64"]},{id:"linux",label:"Linux",arch:["x64","ARM64"]},{id:"macos",label:"macOS",arch:["Intel","Apple Silicon"]},{id:"android",label:"Android",arch:["ARM64"]},{id:"ios",label:"iOS",arch:["ARM64"]}] as const;

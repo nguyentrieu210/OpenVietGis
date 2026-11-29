@@ -7,12 +7,12 @@ import "./design-system.css";
 const Workspace = lazy(() => import("./SessionEntry").then(m => ({default:m.LiveApp})));
 const Offline = lazy(() => import("./offline-entry"));
 const Auth = lazy(() => import("./Landing").then(m => ({default: m.AuthComplete})));
-const Marketplace = lazy(() => import("./MarketplacePage").then(m => ({default: m.MarketplacePage})));
 const Qgis = lazy(() => import("./QgisConnectPage").then(m => ({default: m.QgisConnectPage})));
 const Publisher = lazy(() => import("./PublisherPortal").then(m => ({default: m.PublisherPortal})));
-const routes = {public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Marketplace, qgis: Qgis, developer: Publisher};
+const routes = {public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
 const Desktop = import.meta.env.VITE_OVG_DESKTOP === "1" ? lazy(() => import("./desktop/DesktopEntry")) : null;
+if (!Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
 const Page = Desktop ?? routes[route];
 if (!Desktop && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
   const register = () => void navigator.serviceWorker.register("/offline-shell-sw.js").catch(error => console.warn("Offline shell unavailable", error));
