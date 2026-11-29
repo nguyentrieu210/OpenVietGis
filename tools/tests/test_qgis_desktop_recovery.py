@@ -6,6 +6,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+
 from integrations.qgis_plugin.openvietgis_connector.browser_login import BrowserLogin
 from integrations.qgis_plugin.openvietgis_connector.drafts import (
     draft_path,
@@ -101,6 +102,7 @@ def test_callback_does_not_report_success_when_profile_fails():
 
 def test_pending_rebind_only_when_server_revision_and_exact_base_match():
     import pytest
+
     from integrations.qgis_plugin.openvietgis_connector.drafts import rebind_pending
     base = {"a": {"properties": {"name": "before"}}}
     pending = {"operation_id": "op", "snapshot": {"a": {"properties": {"name": "after"}}},

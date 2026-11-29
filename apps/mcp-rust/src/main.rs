@@ -346,7 +346,16 @@ async fn browser_acp(State(app):State<App>,Path(id):Path<Uuid>,h:HeaderMap,body:
             loop{
                 tokio::select!{
                     biased;
-                    _=cancel.wait_for(|v|*v)=>{remote.cancel(run_id).await;break acp::Report::failed("cancelled")},
+                    changed = cancel.changed() => {
+                        let cancelled = {
+                            let value = cancel.borrow_and_update();
+                            *value
+                        };
+                        if changed.is_err() || cancelled {
+                            remote.cancel(run_id).await;
+                            break acp::Report::failed("cancelled");
+                        }
+                    },
                     r=&mut work=>break r,
                     _=tokio::time::sleep(Duration::from_secs(5))=>{
                         if !provider_allowed(&owner.subject)||!matches!(browser_identity(&app,&h,id).await,Ok((fresh,_)) if fresh==owner){

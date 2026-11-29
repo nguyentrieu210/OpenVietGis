@@ -519,48 +519,6 @@ pub(crate) async fn run_sync_diff(
     invoke(&work.0, req).await
 }
 
-pub(crate) async fn run_import(upload: &[u8], mut req: Value) -> Result<Value, WorkerError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e07-import-{}", Uuid::new_v4())));
-    let error = |message: &str| WorkerError {
-        code: None,
-        status: StatusCode::INTERNAL_SERVER_ERROR,
-        message: message.to_owned(),
-    };
-    tokio::fs::create_dir_all(&work.0)
-        .await
-        .map_err(|_| error("create import directory"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&work.0, std::fs::Permissions::from_mode(0o700))
-            .await
-            .map_err(|_| error("secure import directory"))?;
-    }
-    let input = work.0.join("upload.bin");
-    let output = work.0.join("inspection.json");
-    tokio::fs::write(&input, upload)
-        .await
-        .map_err(|_| error("write import file"))?;
-    req["upload_path"] = Value::String(input.to_string_lossy().into_owned());
-    req["output_path"] = Value::String(output.to_string_lossy().into_owned());
-    invoke(&work.0, req).await?;
-    let size = tokio::fs::metadata(&output)
-        .await
-        .map_err(|_| error("missing import result"))?
-        .len();
-    if size > 32 * 1024 * 1024 {
-        return Err(WorkerError {
-            code: None,
-            status: StatusCode::PAYLOAD_TOO_LARGE,
-            message: "Import decoded result exceeds budget".into(),
-        });
-    }
-    let raw = tokio::fs::read(output)
-        .await
-        .map_err(|_| error("read import result"))?;
-    serde_json::from_slice(&raw).map_err(|_| error("invalid import worker result"))
-}
-
 async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
     let _permit = SEM.acquire().await.map_err(|_| WorkerError {
         code: None,

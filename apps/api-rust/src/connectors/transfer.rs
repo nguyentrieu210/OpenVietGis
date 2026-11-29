@@ -104,7 +104,10 @@ fn format_distance_g(val: f64) -> String {
 
 fn worker_err(err: WorkerError) -> Failure {
     if err.status == StatusCode::UNPROCESSABLE_ENTITY {
-        EditError::detail(422, err.message).into()
+        match err.code {
+            Some(code) => EditError::validation(code, err.message).into(),
+            None => EditError::detail(422, err.message).into(),
+        }
     } else if err.status == StatusCode::SERVICE_UNAVAILABLE {
         EditError::detail(503, err.message).into()
     } else {
