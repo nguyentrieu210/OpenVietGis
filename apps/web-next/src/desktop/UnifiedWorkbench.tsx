@@ -3,7 +3,8 @@ import RemoteCopcPanel from "./RemoteCopcPanel";
 import RemoteTiffPanel from "./RemoteTiffPanel";
 import {useEffect,useRef,useState} from "react";
 import {unified,nativeProviders,unifiedAssets,type UnifiedAsset,type UnifiedAssetKind,type AssetRead,type PersistentAsset,type NativeProviderStatus,type Opened,type Project,type UnifiedCatalog,type UnifiedPlan,type UnifiedCursor,type UnifiedBatch,type AttributeField} from "./transport";
-import maplibregl,{type GeoJSONSource} from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
+import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 export default function UnifiedWorkbench(){
  const [projects,setProjects]=useState<Project[]>([]),[opened,setOpened]=useState<Opened>(),[catalog,setCatalog]=useState<UnifiedCatalog>();
@@ -181,7 +182,7 @@ export default function UnifiedWorkbench(){
   const i=Number(ogrIndex);if(!Number.isInteger(i)||i<0||i>=64)throw Error("INVALID_LAYER");
   const id=crypto.randomUUID();setOgrRequest(id);
   try{const r=await nativeProviders.importOGRStream(opened.handle,i,ogrBulkName,catalog.revision,id);if(r){await refresh(opened.handle);setLayer(r.layer);setMessage("Đã nhập OGR "+r.count+" đối tượng")}}finally{setOgrRequest(undefined)}
- })}>Nhập OGR theo luồng (lớp mới)</button>{ogrRequest&&<button onClick={()=>void nativeProviders.cancel(ogrRequest).catch(e=>setMessage(String(e)))}>Hủy nhập OGR</button><button disabled={busy||!native?.ogr_linked||!layer} onClick={()=>void run(async()=>{const n=await unifiedAssets.exportParquet(opened.handle,layer,catalog.revision);if(n!==null)setMessage("Đã xuất "+n+" đối tượng GeoParquet")})}>Xuất GeoParquet</button>
+ })}>Nhập OGR theo luồng (lớp mới)</button>{ogrRequest&&<button onClick={()=>void nativeProviders.cancel(ogrRequest).catch(e=>setMessage(String(e)))}>Hủy nhập OGR</button>}<button disabled={busy||!native?.ogr_linked||!layer} onClick={()=>void run(async()=>{const n=await unifiedAssets.exportParquet(opened.handle,layer,catalog.revision);if(n!==null)setMessage("Đã xuất "+n+" đối tượng GeoParquet")})}>Xuất GeoParquet</button>
  <label>EPSG nguồn <input value={fromCrs} onChange={e=>setFromCrs(e.target.value)} maxLength={10}/></label><label>EPSG đích <input value={toCrs} onChange={e=>setToCrs(e.target.value)} maxLength={10}/></label><textarea aria-label="Tọa độ XY JSON" value={xyText} onChange={e=>setXyText(e.target.value)} rows={2}/><button disabled={busy||!native?.ogr_linked} onClick={()=>void run(async()=>{const a=Number(fromCrs),b=Number(toCrs),xy=JSON.parse(xyText);if(![a,b].every(n=>Number.isInteger(n)&&n>0&&n<=4294967295)||!Array.isArray(xy)||xy.length>4096)throw Error("INVALID_COORDINATES");setNativeOutput(JSON.stringify(await nativeProviders.transform(opened.handle,a,b,xy),null,2))})}>Chuyển CRS PROJ</button>
  <label>Band TIFF <input value={band} onChange={e=>setBand(e.target.value)} maxLength={3}/></label><button disabled={busy||!native?.ogr_linked} onClick={()=>void run(async()=>{const n=Number(band);if(!Number.isInteger(n)||n<1||n>256)throw Error("INVALID_BAND");const r=await nativeProviders.rasterPreview(opened.handle,n);if(r){const {values,...metadata}=r;setNativeOutput(JSON.stringify({...metadata,valid_samples:values.filter(x=>x!==null).length,sample_first_16:values.slice(0,16)},null,2))}})}>Đọc mẫu GeoTIFF</button>
  <button disabled={busy||!layer||!native?.analytics_linked} onClick={()=>void run(async()=>setNativeOutput(JSON.stringify(await nativeProviders.pointSummary(opened.handle,layer,catalog.revision,false),null,2)))}>DuckDB thống kê điểm</button>
