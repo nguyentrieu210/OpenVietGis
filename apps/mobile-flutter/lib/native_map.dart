@@ -32,6 +32,10 @@ class NativeLocalMap extends StatefulWidget{
 class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObserver{
   MapLibreMapController? _map;
   CameraPosition? _camera;
+  String _basemap='offline';
+  double _opacity=1;
+  int _styleEpoch=0;
+  CameraPosition? _restoreCamera;
   Position? _fix;
   bool _locating=false;
   String? _gpsError;
@@ -235,16 +239,51 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }finally{lon.dispose();lat.dispose();}
     if(p!=null&&mounted)await _addVertex(p);
   }
+  String _mapStyle(){
+    final style=jsonDecode(jsonEncode(_style)) as Map<String,dynamic>;
+    final sources=style['sources'] as Map<String,dynamic>;
+    final layers=style['layers'] as List;
+    if(_basemap=='osm'){
+      sources['street']={'type':'raster','tiles':['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],'tileSize':256,'maxzoom':19,'attribution':'© OpenStreetMap contributors'};
+      layers.insert(1,{'id':'street','type':'raster','source':'street'});
+    }
+    for(final layer in layers.cast<Map>()){
+      final paint=layer['paint'] as Map?;
+      switch(layer['id']){
+        case 'local-fill':paint!['fill-opacity']=0.5*_opacity;break;
+        case 'local-line':paint!['line-opacity']=_opacity;break;
+        case 'local-point':paint!['circle-opacity']=_opacity;break;
+      }
+    }
+    return jsonEncode(style);
+  }
   Future<void> showLayers()async{
+    if(_drawing!=null)return;
     final vi=widget.controller.vi;
-    await showModalBottomSheet<void>(context:context,builder:(sheet)=>SafeArea(child:StatefulBuilder(builder:(context,update)=>Column(mainAxisSize:MainAxisSize.min,children:[
+    var visible=_visible;
+    var opacity=_opacity;
+    var basemap=_basemap;
+    final apply=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:StatefulBuilder(builder:(context,update)=>SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(title:Text(vi?'Lớp bản đồ':'Map layers'),subtitle:Text(vi?'GeoPackage cục bộ · WGS84':'Local GeoPackage · WGS84')),
-      SwitchListTile(title:Text(vi?'Lớp dữ liệu cục bộ':'Local data layer'),value:_visible,onChanged:(value){
-        if(!mounted)return;
-        setState(()=>_visible=value);update((){});_schedule();
-      }),
-      ListTile(title:Text(vi?'Bản đồ nền ngoại tuyến trống':'Empty offline basemap'),subtitle:Text(vi?'Chưa tích hợp nguồn nền tại màn hình này':'Basemap sources not connected in this view')),
-    ]))));
+      SwitchListTile(title:Text(vi?'Lớp dữ liệu cục bộ':'Local data layer'),value:visible,onChanged:(value)=>update(()=>visible=value)),
+      ListTile(title:Text(vi?'Độ trong suốt lớp':'Layer opacity'),subtitle:Slider(value:opacity,onChanged:visible?(v)=>update(()=>opacity=v):null),trailing:Text('${(opacity*100).round()}%')),
+      const Divider(),
+      ListTile(title:Text(vi?'Bản đồ nền':'Basemap')),
+      ListTile(leading:Icon(basemap=='offline'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'Nền trống · ngoại tuyến':'Blank offline'),onTap:()=>update(()=>basemap='offline')),
+      ListTile(leading:Icon(basemap=='osm'?Icons.check_circle:Icons.circle_outlined),title:const Text('OpenStreetMap'),subtitle:Text(vi?'Trực tuyến · vùng bản đồ xem được gửi đến nhà cung cấp. Không tải hàng loạt.':'Online · viewport tiles requested from provider. No bulk downloading.'),onTap:()=>update(()=>basemap='osm')),
+      Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:()=>Navigator.pop(sheet,true),child:Text(vi?'Áp dụng':'Apply'))),
+    ])))));
+    if(apply!=true||!mounted||_drawing!=null)return;
+    final rebuild=basemap!=_basemap||opacity!=_opacity;
+    if(rebuild){
+      _restoreCamera=_map?.cameraPosition??_camera;
+      _epoch++;_timer?.cancel();_map=null;
+    }
+    setState((){
+      _visible=visible;_opacity=opacity;_basemap=basemap;
+      if(rebuild){_loaded=false;_styleEpoch++;}
+    });
+    if(!rebuild)_schedule();
   }
   @override Widget build(BuildContext context){
     final vi=widget.controller.vi;
@@ -257,8 +296,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     );
     return Stack(children:[
       Positioned.fill(child:MapLibreMap(
-        styleString:jsonEncode(_style),
-        initialCameraPosition:const CameraPosition(target:LatLng(10.8,106.7),zoom:4),
+        key:ValueKey(_styleEpoch),
+        styleString:_mapStyle(),
+        initialCameraPosition:_restoreCamera??const CameraPosition(target:LatLng(10.8,106.7),zoom:4),
         onMapCreated:(map)=>_map=map,
         onStyleLoadedCallback:(){if(mounted)setState(()=>_loaded=true);_cameraIdle();unawaited(_gpsMarker().catchError((Object _){}));},
         onCameraIdle:_cameraIdle,
@@ -292,6 +332,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       Positioned(bottom:12,left:8,right:72,child:SafeArea(top:false,child:Align(alignment:Alignment.bottomLeft,child:Card(margin:EdgeInsets.zero,child:Padding(
         padding:const EdgeInsets.all(8),
         child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+          if(_basemap=='osm')const Text('© OpenStreetMap contributors',style:TextStyle(fontSize:10)),
           Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
