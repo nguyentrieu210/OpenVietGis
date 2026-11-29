@@ -134,7 +134,7 @@ class _UnifiedPageState extends State<UnifiedPage>{
       title:const Text('MVT theo yêu cầu · tối đa 8 lớp'),
       content:SizedBox(width:320,child:ListView(shrinkWrap:true,children:[
         const Text('Bản đồ đọc tile qua bridge loopback riêng của phiên. Không dùng cho dữ liệu managed.'),
-        for(final item in _layers)CheckboxListTile(title:Text(item['name'].toString()),value:selected.contains(item['id'].toString()),onChanged:(v)=>update((){final id=item['id'].toString();if(v==true&&selected.length<8)selected.add(id);else if(v==false&&selected.length>1)selected.remove(id);}))
+        for(final item in _layers)CheckboxListTile(title:Text(item['name'].toString()),value:selected.contains(item['id'].toString()),onChanged:(v)=>update((){final id=item['id'].toString();if(v==true&&selected.length<8){selected.add(id);}else if(v==false&&selected.length>1){selected.remove(id);}}))
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Mở'))])));
     if(ok!=true||!mounted)return;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UnifiedOnDemandMap(project:p,revision:r,layers:selected.toList(),catalogLayers:List.unmodifiable(_layers),uuid:_uuid)));

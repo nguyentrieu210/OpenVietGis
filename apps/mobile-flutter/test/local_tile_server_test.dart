@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/local_tile_server.dart';
+import 'package:openvietgis_mobile/local_tile_server.dart';
 
 void main(){
  const layer='11111111-1111-4111-8111-111111111111';

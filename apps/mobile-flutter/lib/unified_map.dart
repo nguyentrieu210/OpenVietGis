@@ -231,7 +231,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
    ]))),
    Positioned(left:8,right:68,bottom:8,child:Card(child:Padding(padding:const EdgeInsets.all(8),child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text('Revision $_revision · ${_kind??"Bản đồ"}'),
-    Text('Lớp: '+widget.layers.firstWhere((l)=>l['id']==_active,orElse:()=>{'name':_active})['name'].toString()+' · '+_visible.length.toString()+' hiển thị'),
+    Text("Lớp: ${widget.layers.firstWhere((l)=>l['id']==_active,orElse:()=>{'name':_active})['name']} · ${_visible.length} hiển thị"),
     if(_structured!=null&&_structured!.paths.length>1)Row(children:[IconButton(onPressed:_busy||_part==0?null:()=>_changePart(_part-1),icon:const Icon(Icons.navigate_before)),Expanded(child:Text('Phần/vòng ${_part+1}/${_structured!.paths.length}')),IconButton(onPressed:_busy||_part==_structured!.paths.length-1?null:()=>_changePart(_part+1),icon:const Icon(Icons.navigate_next))]),
     if(_vertexMode&&_vertices.isNotEmpty)Row(children:[IconButton(onPressed:_busy||_vertex==0?null:(){setState(()=>_vertex--);unawaited(_preview());},icon:const Icon(Icons.chevron_left)),Expanded(child:Text('Đỉnh ${_vertex+1}/${_vertices.length} · ${_insert?"chèn":"chạm bản đồ để di chuyển"}')),IconButton(onPressed:_busy||_vertex==_vertices.length-1?null:(){setState(()=>_vertex++);unawaited(_preview());},icon:const Icon(Icons.chevron_right))]),
     if(_busy)const LinearProgressIndicator(),

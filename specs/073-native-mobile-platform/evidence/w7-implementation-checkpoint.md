@@ -23,3 +23,7 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 ## Cross-SPEC v9 CRS and navigation follow-up
 - Pin the exact shared SPEC074 store commit 368b3153502602d8b009438b3da6e7ef0a9031a9, additive schema v9. Older v8-only builds must upgrade before opening v9 projects. Mobile preserves CRS/link/navigation metadata but is not a native CAD editor.
 - Fix Android host setup failure in workflow 46222603566 ("activity template changed"): recognize the bodyless generated Kotlin FlutterActivity declaration and the empty-brace variant; refuse custom nonempty bodies. Regex fixtures and all Python helpers passed syntax checks. Actual Flutter host build and iOS remain pending.
+
+## Shared schema v10 and Flutter analysis
+- Pin shared Desktop store commit 88de4278730bbdf8d5d12c8505c5268378735d45 for additive v10 deduplicated CAD restoration payloads and native command receipts. Mobile shares the store reader/integrity and migration, not a CAD editor. Desktop store regression and mobile-host shared-kernel unit test passed; Android/iOS app builds remain pending.
+- Workflow 46224678003 passed generated Kotlin host setup and typed bindings; failed at ten informational Flutter analyzer lints. Fixed braces, interpolation and package imports at the reported locations without disabling lint checks. No local Flutter installation, so re-run actual analyze/tests on candidate CI.

@@ -97,7 +97,7 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
   final selected=Set<String>.from(_visible);
   final ok=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(d,update)=>AlertDialog(
    title:const Text('Lớp MVT (tối đa 8)'),content:SizedBox(width:320,child:ListView(shrinkWrap:true,children:[
-    for(final l in widget.layers)CheckboxListTile(title:Text(l['name'].toString()),value:selected.contains(l['id'].toString()),onChanged:(v)=>update((){final id=l['id'].toString();if(v==true&&selected.length<8)selected.add(id);else if(v==false&&selected.length>1)selected.remove(id);}))
+    for(final l in widget.layers)CheckboxListTile(title:Text(l['name'].toString()),value:selected.contains(l['id'].toString()),onChanged:(v)=>update((){final id=l['id'].toString();if(v==true&&selected.length<8){selected.add(id);}else if(v==false&&selected.length>1){selected.remove(id);}}))
    ])),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Áp dụng'))])));
   if(ok==true&&mounted){setState(()=>_visible=selected);_schedule();}
  }
