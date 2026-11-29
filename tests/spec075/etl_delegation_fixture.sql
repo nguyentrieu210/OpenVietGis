@@ -1,0 +1,25 @@
+-- Synthetic minimum schema for the exact migration; run only in disposable DB.
+CREATE ROLE openvietgis_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE SCHEMA org;
+CREATE SCHEMA transfers;
+CREATE SCHEMA gis_access;
+CREATE TABLE org.service_principals(organization_id uuid,id uuid,PRIMARY KEY(organization_id,id));
+CREATE TABLE org.service_credentials(organization_id uuid,id uuid,PRIMARY KEY(organization_id,id));
+CREATE TABLE transfers.jobs(organization_id uuid,project_id uuid,id uuid,PRIMARY KEY(organization_id,project_id,id));
+CREATE TABLE transfers.source_assets(organization_id uuid,project_id uuid,id uuid,PRIMARY KEY(organization_id,project_id,id));
+CREATE FUNCTION gis_access.scoped(o uuid,p uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+ SELECT NULLIF(current_setting('openvietgis.actor_user_id',true),'')::uuid='90000000-0000-0000-0000-000000000009'::uuid
+$$;
+GRANT USAGE ON SCHEMA org,transfers,gis_access TO openvietgis_runtime;
+INSERT INTO org.service_principals VALUES
+ ('10000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000002');
+INSERT INTO org.service_credentials VALUES
+ ('10000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000002','50000000-0000-0000-0000-000000000002');
+INSERT INTO transfers.jobs VALUES
+ ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000002');
+INSERT INTO transfers.source_assets VALUES
+ ('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002','60000000-0000-0000-0000-000000000002');

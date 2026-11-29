@@ -1,0 +1,1 @@
+WITH source AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) g), repaired AS (SELECT g,ST_MakeValid(g) fixed FROM source) SELECT jsonb_build_object('was_valid',ST_IsValid(g),'reason',ST_IsValidReason(g),'repaired',ST_AsGeoJSON(fixed,15,0)::jsonb,'valid',ST_IsValid(fixed),'empty',ST_IsEmpty(fixed),'type',GeometryType(fixed)) FROM repaired

@@ -1,13 +1,14 @@
 """Conservative changed-path classification for non-release development checks."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
-SCOPES = ("rust", "web", "python", "mcp")
+SCOPES = ("rust", "web", "python", "mcp", "parity")
 
 
 def classify(paths: list[str]) -> set[str]:
@@ -19,7 +20,11 @@ def classify(paths: list[str]) -> set[str]:
             "README.md", "ROADMAP.md", "CLAUDE.md", "AGENTS.md", "LICENSE",
         ):
             continue
-        if path.startswith("apps/mcp-rust/"):
+        if path in ("fixtures/qgis-parity/compare_processing.py", "fixtures/qgis-parity/test_compare_processing.py"):
+            scopes.add("parity")
+        elif path.startswith("tests/e17/"):
+            scopes.add("web")
+        elif path.startswith("apps/mcp-rust/"):
             scopes.add("mcp")
         elif path.startswith(("crates/", "apps/api-rust/")):
             scopes.add("rust")
@@ -58,7 +63,9 @@ def rust_packages(paths: list[str], root: Path) -> list[str]:
         return []
     names: set[str] = set()
     for path in paths:
-        if path.startswith(("docs/", "specs/", "apps/web-next/", "apps/mcp-rust/")):
+        if path.startswith(("docs/", "specs/", "apps/web-next/", "apps/mcp-rust/", "tests/e17/")) or path in (
+            "fixtures/qgis-parity/compare_processing.py", "fixtures/qgis-parity/test_compare_processing.py",
+        ):
             continue
         if path in ("README.md", "ROADMAP.md", "CLAUDE.md", "AGENTS.md", "LICENSE"):
             continue
@@ -81,15 +88,36 @@ def rust_packages(paths: list[str], root: Path) -> list[str]:
     return sorted(names)
 
 
+def affected_rust_packages(packages: list[str], metadata: dict) -> list[str]:
+    """Reverse transitive workspace dependencies, including build/dev dependencies."""
+    workspace = set(metadata["workspace_members"])
+    members = [p for p in metadata["packages"] if p["id"] in workspace]
+    names = {p["name"] for p in members}
+    if not packages or not set(packages) <= names:
+        return []
+    affected = set(packages)
+    while True:
+        previous = set(affected)
+        for pkg in members:
+            if any(dep.get("path") and dep["name"] in affected for dep in pkg["dependencies"]):
+                affected.add(pkg["name"])
+        if previous == affected:
+            return sorted(affected)
+
+
 def main() -> None:
     paths = changed_paths()
     if sys.argv[1:] == ["--rust-check"]:
         packages = rust_packages(paths, Path.cwd())
+        if packages:
+            metadata = json.loads(subprocess.check_output(
+                ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"]
+            ))
+            packages = affected_rust_packages(packages, metadata)
         if not packages:
             subprocess.run(["cargo", "check", "--locked", "--workspace"], check=True)
         else:
-            # Direct packages only: full reverse dependency/parity gates are
-            # still required on the integrated ready-for-review candidate.
+            # Reverse dependencies included; real parity remains a full gate.
             cmd = ["cargo", "test", "--locked"]
             for package in packages:
                 cmd.extend(["-p", package])

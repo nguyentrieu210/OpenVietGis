@@ -53,6 +53,16 @@ env:
   RUSTFLAGS: "-C debuginfo=0"
 
 jobs:
+  processing-preflight:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comparator regression before provisioning engines
+        run: python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
   check-and-test:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Format, Clippy, Tests & Architecture Isolation
@@ -123,6 +133,7 @@ jobs:
         run: cargo test --locked -p openvietgis-api-rust --no-default-features
 
   postgis-parity:
+    needs: processing-preflight
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: PostGIS Parity (FastAPI oracle vs Rust)
     runs-on: ubuntu-24.04
@@ -162,6 +173,11 @@ jobs:
 
       - name: Build Rust API candidate
         run: cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
+
+      - name: Test approved processing overlay CRS expressions
+        run: |
+          cargo test --locked -p ovg-storage --lib overlay_transform_expression_preserves_the_overlay_geometry_alias
+          cargo test --locked -p ovg-storage --lib fixed_native_pipeline_and_no_cross_datum
 
       - name: Test parity harness
         run: uv run --project apps/api python -m unittest discover -s tests/rust-parity -p "test_*.py"
@@ -323,7 +339,7 @@ jobs:
             2>&1 | tee dist/parity/e10-cad-dxf.log
 
       - name: Spec 065 measured Rust processing reference
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')) }}
+        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
         run: |
           set -euo pipefail
           mkdir -p dist/parity/spec065
@@ -425,8 +441,9 @@ jobs:
           if-no-files-found: warn
 
   qgis-reference:
+    needs: processing-preflight
     # Independent engine reference; not an interactive Desktop acceptance.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')) }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -468,7 +485,7 @@ jobs:
 
   spec065-processing-comparison:
     needs: [qgis-reference, postgis-parity]
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-')) }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

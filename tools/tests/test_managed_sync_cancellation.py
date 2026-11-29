@@ -5,6 +5,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+
 from integrations.qgis_plugin.openvietgis_connector import managed_client as client
 
 

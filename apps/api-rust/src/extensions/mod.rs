@@ -1,13 +1,21 @@
 //! E14 Rust-native extension platform, marketplace, developer portal, and partner routes.
 
 pub mod activations;
+pub mod commerce;
+mod developer_v2;
+mod entitlement;
+pub mod installation;
 pub mod manifests;
 pub mod marketplace;
 pub mod marketplace_developers;
+pub mod marketplace_v2;
 pub mod mobile_entitlement;
 pub mod mobile_v2;
 pub mod partner_platform;
+mod processing_plan;
+mod professional_preview;
 pub mod records;
+pub mod runtime_v2;
 pub mod validation;
 
 use axum::body::to_bytes;
@@ -35,7 +43,13 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(manifests::router())
         .merge(records::router())
         .merge(marketplace::router())
+        .merge(commerce::router())
+        .merge(entitlement::router())
+        .merge(installation::router())
+        .merge(marketplace_v2::router())
+        .merge(runtime_v2::router())
         .merge(marketplace_developers::router())
+        .merge(developer_v2::router())
         .merge(partner_platform::router())
 }
 
