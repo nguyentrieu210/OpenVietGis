@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-ovg-project-store = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "aa715a86ab2599048fe6dec4fea5052349f7dbed" }
+ovg-project-store = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "8f5cae68d8fdea234668ed22dba5b677d60473b9" }
 flutter_rust_bridge = "=2.11.1"
 ovg-mobile-engine = { path = "../ovg-mobile-engine" }
 ovg-local-storage = { path = "../ovg-local-storage" }

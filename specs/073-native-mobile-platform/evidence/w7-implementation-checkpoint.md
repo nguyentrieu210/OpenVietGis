@@ -15,3 +15,7 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 ## Cross-SPEC shared project-store v8 pin
 - Updated FFI crate and generated Android/iOS Rust host dependency to the same exact SPEC074 project-store source aa715a86ab2599048fe6dec4fea5052349f7dbed. Its additive v8 schema preserves CAD-link bindings and publication records on reopen/backup. Mobile does not yet expose CAD reconciliation; Desktop foreground reconciliation handles subsequent compatible GIS edits. A mobile downgrade to older v7-only kernel cannot reopen a v8 project.
 - Actual cargo metadata resolution on dev Linux x86_64 passed with exactly one resolved identity each for ovg-core, ovg-local-storage, ovg-mobile-engine, ovg-mobile-ffi, ovg-processing, ovg-project-store, ovg-spatial and ovg-sync. Local path patches retained; no second project database. Full FRB compilation, generated Android/iOS apps and device backup interoperability still require qualification. No main merge or deployment.
+
+## Cross-SPEC rich CAD link follow-up
+- Align the exact project-store dependency with SPEC074 commit 8f5cae68d8fdea234668ed22dba5b677d60473b9 (schema remains v8). Mobile host remains a GIS consumer, not a native CAD editor.
+- Fixed Python syntax failure in install-media-provider.py from Android candidate run 46187554596; all infra/mobile Python helper sources passed AST parsing. Full Android generation/build and iOS candidate remain unverified.

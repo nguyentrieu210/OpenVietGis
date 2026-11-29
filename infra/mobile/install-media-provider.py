@@ -86,7 +86,7 @@ class MainActivity : FlutterActivity() {{
     if not gradle.is_file(): raise SystemExit("expected Kotlin Gradle template")
     deps=["androidx.activity:activity:1.9.3"]+["androidx.camera:camera-"+part+":1.4.2" for part in ("core","camera2","lifecycle","view")]
     with gradle.open("a") as f:
-        f.write("\n dependencies {\n"+"\n".join(f\'    implementation("{d}")\' for d in deps)+"\n}\n")
+        f.write("\n dependencies {\n"+"\n".join(f'    implementation("{d}")' for d in deps)+"\n}\n")
 # JNI method is name-bound; keep in minified Android release.
 rules = host / "android/app/proguard-rules.pro"
 if rules.parent.exists():
