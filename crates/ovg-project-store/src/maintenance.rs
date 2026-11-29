@@ -63,7 +63,7 @@ impl Store{
   {let verified=Store::reopen(&candidate)?;verified.rebuild_index(expected,cancel)?;
    if !verified.integrity()?{return Err(Error::Invalid)}verified.checkpoint()?;}
   if cancel.load(Ordering::Acquire){return Err(Error::Conflict)}
-  std::fs::File::open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+  std::fs::OpenOptions::new().write(true).open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
   std::fs::hard_link(&candidate,dest).map_err(|_|Error::Storage)?;Ok(())
  }
  /// Compact into a verified new file. The source remains untouched.
@@ -77,7 +77,7 @@ impl Store{
    db.execute("VACUUM INTO ?1",[candidate.to_str().ok_or(Error::Invalid)?])?;
   }
   {let verified=Store::reopen(&candidate)?;if verified.revision()?!=expected||!verified.integrity()?{return Err(Error::Invalid)}verified.checkpoint()?;}
-  std::fs::File::open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+  std::fs::OpenOptions::new().write(true).open(&candidate).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
   std::fs::hard_link(&candidate,dest).map_err(|_|Error::Storage)?;Ok(())
  }
 }
@@ -99,7 +99,7 @@ impl Store{
   }
   {let s=Store::reopen(&p)?;if s.revision()?!=expected||!s.integrity()?{return Err(Error::Invalid)}s.checkpoint()?;}
   if cancel.load(Ordering::Acquire){return Err(Error::Conflict)}
-  std::fs::File::open(&p).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+  std::fs::OpenOptions::new().write(true).open(&p).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
   std::fs::hard_link(&p,dest).map_err(|_|Error::Storage)?;Ok(())
  }
  /// Import only a checkpointed, exact-schema backup into a new file.
@@ -126,7 +126,7 @@ impl Store{
   to.sync_all().map_err(|_|Error::Storage)?;drop(to);
   let revision={let s=Store::reopen(&p)?;if !s.integrity()?{return Err(Error::Invalid)}s.checkpoint()?;s.revision()?};
   if cancel.load(Ordering::Acquire){return Err(Error::Conflict)}
-  std::fs::File::open(&p).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
+  std::fs::OpenOptions::new().write(true).open(&p).and_then(|f|f.sync_all()).map_err(|_|Error::Storage)?;
   std::fs::hard_link(&p,dest).map_err(|_|Error::Storage)?;Ok(revision)
  }
 }

@@ -65,7 +65,7 @@ fn convert(root:&Path,src:&Path,dest:&Path,cancel:&AtomicBool)->R<Export>{
  };
  if !status.success(){return Err(if status.code()==Some(3){"CAD_LOSSY_EXPORT_REFUSED"}else{"CAD_CONVERSION_FAILED"})}
  drawing(&output,output_format)?;let (bytes,sha256)=digest(&output,MAX)?;
- fs::File::open(&output).and_then(|f|f.sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ fs::OpenOptions::new().write(true).open(&output).and_then(|f|f.sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if cancel.load(Ordering::Acquire){return Err("CANCELLED")}
  fs::hard_link(&output,dest).map_err(|_|"DESTINATION_UNAVAILABLE")?;
  Ok(Export{bytes,sha256,format:output_format.into()})
