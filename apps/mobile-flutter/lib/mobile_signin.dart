@@ -19,6 +19,7 @@ final class MobileSignIn {
  MobileCredentials? _credentials;
  ManagedClient? _catalog;
  bool get catalogReady=>signedIn&&_catalog!=null;
+ String? get deviceId=>_device;
  String? _device;
  Uri? _origin;
  String? _organization,_project;
@@ -153,6 +154,9 @@ final class MobileSignIn {
   if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
   final scopeJson=jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session});
   try{
+   // A replacement grant must start from a closed native view. The store
+   // refuses replacement if unresolved edits remain or the cursor regresses.
+   await lockSync();
    final root=await getApplicationSupportDirectory();
    final challenge=await managedOfflineBegin(scopeJson:scopeJson);
    final response=await _read((c)=>c.mobileOfflinePackage(layers,challenge:challenge,consent:true));

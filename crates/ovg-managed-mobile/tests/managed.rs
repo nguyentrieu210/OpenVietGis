@@ -86,3 +86,30 @@ fn conflicts_require_explicit_new_intent_and_unknown_is_never_replayed(){
  assert!(db.begin_send(&c,"replacement").is_err());
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn signed_read_only_refresh_preserves_cursor_floor_and_pending_intents(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let sign=|bytes:&[u8]|{
+  let key=SigningKey::from_bytes(&[7;32]);
+  let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(bytes),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false};
+  let payload=serde_json::to_vec(&claims).unwrap();
+  Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap()
+ };
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"pending".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"pending"}})]};
+ db.enqueue(&c,&op).unwrap();drop(db);
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=12;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);pages[0].features[0].properties=json!({"name":"remote"});
+ let newer=serde_json::to_vec(&pages).unwrap();
+ assert!(matches!(Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&newer),&c),Err(Error::Conflict)));
+ let mut db=open(&p,&s,&b);db.discard(&c,"pending").unwrap();drop(db);
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&newer),&c).unwrap();
+ assert!(db.feature(&c,l,"feature1").unwrap().is_none());
+ db.install_snapshot(&c,&newer).unwrap();assert_eq!(db.cursor(&c).unwrap(),12);
+ assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().properties["name"],"remote");drop(db);
+ let mut stale=Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&b),&c).unwrap();
+ assert!(stale.install_snapshot(&c,&b).is_err());drop(stale);
+ std::fs::remove_dir_all(d).unwrap();
+}
+fn hex_digest(bytes:&[u8])->String{Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect()}

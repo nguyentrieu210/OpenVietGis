@@ -27,7 +27,17 @@ impl Store{
    tx.execute("INSERT INTO meta VALUES(1,?1,?2,0,?3,0)",params![scope.digest()?.as_slice(),lease.claims().permission_epoch,lease.claims().package_digest])?;tx.commit()?;
   }
   let (stored,epoch,digest):(Vec<u8>,i64,String)=db.query_row("SELECT scope,epoch,package_digest FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-  if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch||digest!=lease.claims().package_digest{return Err(Error::Scope);}
+  if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch{return Err(Error::Scope);}
+  if digest!=lease.claims().package_digest{
+   // A fresh signed read-only package may replace the same scoped cache.
+   // Invalidate the old view before staging; never erase an unsent intent.
+   if lease.claims().can_edit{return Err(Error::Conflict);}
+   let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+   let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
+   if pending!=0{return Err(Error::Conflict);}
+   tx.execute("UPDATE meta SET package_digest=?1,ready=0 WHERE id=1",[&lease.claims().package_digest])?;
+   tx.commit()?;
+  }
   db.pragma_update(None,"journal_mode","WAL")?;db.pragma_update(None,"synchronous","FULL")?;
   db.pragma_update(None,"max_page_count",131072)?;
   db.execute("UPDATE outbox SET state='unknown' WHERE state='sending'",[])?;
@@ -49,7 +59,7 @@ impl Store{
   let cursor=pages[0].cursor;let epoch=self.lease.claims().permission_epoch;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let (ready,old_cursor):(bool,i64)=tx.query_row("SELECT ready,cursor FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-  if ready&&old_cursor!=cursor{return Err(Error::Conflict);}
+  if cursor<old_cursor||ready&&old_cursor!=cursor{return Err(Error::Conflict);}
   let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
   if pending!=0{return Err(Error::Conflict);}
   tx.execute_batch("DELETE FROM features; DELETE FROM layers; DELETE FROM delta_pages;")?;

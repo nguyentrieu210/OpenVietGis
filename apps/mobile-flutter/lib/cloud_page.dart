@@ -108,6 +108,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     if(yes!=true||!mounted)return;
     await _run(()async{
       final epoch=_catalogEpoch;
+      _offlineLayer=null;_clearFeatures();_offlineExpiry?.cancel();
       try{await _signin.enrollOffline([layer['id'] as String]);if(!mounted||epoch!=_catalogEpoch){await _signin.lockSync();return;}_offlineLayer=layer['id'] as String;_watchOffline();_message=t('Đã cài gói offline mã hóa; chỉ đọc.','Encrypted read-only package installed.');}
       catch(_){_offlineLayer=null;_message=t('Không được cấp gói offline hoặc bản build chưa có khóa tin cậy.','Offline package denied or build trust is not configured.');}
     });
@@ -308,6 +309,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
             MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:()async{await _signin.lockSync();if(mounted)setState((){_offlineLayer=null;_clearFeatures();});}),
+            if(_signin.deviceId!=null)SelectableText('Device ID: ${_signin.deviceId}'),
             if(_conflict!=null)Wrap(children:[FilledButton(onPressed:_working?null:()=>unawaited(_reviewConflict()),child:Text(t('Đối soát xung đột','Review conflict'))),TextButton(onPressed:_working?null:()=>setState(()=>_conflict=null),child:Text(t('Bỏ bản chỉnh','Discard draft')))]),
             if(_uncertainOperation!=null)SelectableText('Operation ID: $_uncertainOperation'),
             OutlinedButton(onPressed:_working?null:()=>unawaited(_recoverReceipt()),child:Text(t('Tra cứu biên nhận','Recover receipt'))),
@@ -315,7 +317,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
             if(_loadedLayers)Text('${_layers.length} '+t('lớp đã tải','layers loaded')),
-            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
+            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:_offlineLayer==row['id']?t('Làm mới bản sao offline','Refresh offline copy'):t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
             if(_featureLayer!=null)...[
               const Divider(),
               Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
