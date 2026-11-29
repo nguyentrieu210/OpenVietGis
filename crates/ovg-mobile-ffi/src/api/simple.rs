@@ -678,14 +678,15 @@ pub fn managed_sync_status(after:Option<String>,limit:u32)->Result<String,String
     if !(1..=100).contains(&limit)||after.as_ref().is_some_and(|s|s.is_empty()||s.len()>128){return Err("INVALID_QUEUE_PAGE".into());}
     #[cfg(feature="managed-sync-candidate")]
     {
-        return crate::managed_host::with_active(|host|{
+        return match crate::managed_host::with_active(|host|{
             let cursor=host.cursor()?;
             let rows=host.status(after.as_deref(),limit as usize)?;
             Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows}).to_string())
-        }).or_else(|e|match e{
-            ovg_managed_mobile::Error::Locked|ovg_managed_mobile::Error::Reset|ovg_managed_mobile::Error::Scope=>Ok(serde_json::json!({"state":"locked","items":[]}).to_string()),
-            _=>Err(e.to_string()),
-        });
+        }) {
+            Ok(value)=>Ok(value),
+            Err(ovg_managed_mobile::Error::Locked|ovg_managed_mobile::Error::Reset|ovg_managed_mobile::Error::Scope)=>Ok(serde_json::json!({"state":"locked","items":[]}).to_string()),
+            Err(e)=>Err(e.to_string()),
+        };
     }
     #[cfg(not(feature="managed-sync-candidate"))]
     Ok(serde_json::json!({"state":"unavailable","items":[]}).to_string())
