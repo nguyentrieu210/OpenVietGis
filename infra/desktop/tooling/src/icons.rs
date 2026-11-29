@@ -115,12 +115,27 @@ pub fn generate(repository_root: &Path) -> Result<(), String> {
     write_new(&tauri_icons.join("icon.png"), &png)?;
     write_new(&tauri_icons.join("icon.ico"), &ico)?;
     write_new(&spike_icons.join("icon.png"), &png)?;
+    write_new(&spike_icons.join("icon.ico"), &ico)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ico_bytes, png_bytes, SIZE};
+    use super::{generate, ico_bytes, png_bytes, SIZE};
+
+    #[test]
+    fn generates_windows_icons_for_both_hosts() {
+        let root = tempfile::tempdir().unwrap();
+        generate(root.path()).unwrap();
+        let desktop =
+            std::fs::read(root.path().join("apps/desktop/src-tauri/icons/icon.ico")).unwrap();
+        let spike = std::fs::read(
+            root.path()
+                .join("infra/desktop/wave0/tauri-spike/icons/icon.ico"),
+        )
+        .unwrap();
+        assert_eq!(desktop, spike);
+    }
 
     #[test]
     fn emits_a_valid_sized_rgba_png() {
