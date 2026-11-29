@@ -90,6 +90,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
+        .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features/{feature}", get(project_feature_current))
         .route("/mobile/organizations/{org}/projects/{project}/offline-package", post(offline_package))
         .route("/mobile/organizations/{org}/projects/{project}/commits", post(mobile_commit))
         .route("/mobile/organizations/{org}/projects/{project}/commits/{operation}", get(mobile_receipt))
@@ -476,5 +477,28 @@ async fn mobile_receipt(State(state):State<AppState>,Path((org,project,operation
     let mut edit=EditScope::begin_mobile(pool,org,project,&client,raw,Guard::ReadScopedAllowed).await.map_err(edit_error)?;
     let value=edit.managed_receipt(&operation).await.map_err(edit_error)?;
     edit.commit().await.map_err(edit_error)?;
+    Ok(no_store(value))
+}
+
+/// Read the current revision and a single object in the same scoped read
+/// transaction. Used for explicit conflict review, never for a blind retry.
+async fn project_feature_current(
+    State(state): State<AppState>,
+    Path((org,project,layer,feature)): Path<(Uuid,Uuid,Uuid,String)>,
+    headers: HeaderMap,
+)->Result<PrivateJson<Value>,IdentityError>{
+    if feature.is_empty()||feature.len()>128||!feature.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-')){return Err(IdentityError::InvalidPayload);}
+    let raw=access(&headers)?;
+    let (client,_,_)=config(&state)?;
+    let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_read(database(&state)?,org,project,&client,raw).await?;
+    let metadata=read.get_layer(layer).await?;
+    let source=&metadata["source"];
+    let content=source["content_revision"].as_str().ok_or_else(unavailable)?;
+    let schema=source["schema_revision"].as_str().ok_or_else(unavailable)?;
+    let request=ovg_storage::catalog::FeatureRequest{layer_id:layer,content_revision:content,schema_revision:schema,include_geometry:true,response_crs:Some(4326)};
+    let detail=read.feature_detail(&request,&feature).await?;
+    let value=json!({"layer":metadata,"detail":detail});
+    if serde_json::to_vec(&value).map_err(|_|unavailable())?.len()>4*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"conflict review limit"));}
+    read.commit().await?;
     Ok(no_store(value))
 }

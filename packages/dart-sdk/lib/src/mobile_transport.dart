@@ -51,7 +51,8 @@ final class ScopedMobileTransport implements HumanTransport {
         p[5]=='projects' && p[6]==scope.project &&
         (p.length==8 && ['layers','plugins','offline-package','commits'].contains(p[7]) ||
          p.length==9 && p[7]=='commits' && RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(p[8]) ||
-         p.length==10 && p[7]=='layers' && Scope.isUuid(p[8]) && p[9]=='features');
+         (p.length==10||p.length==11) && p[7]=='layers' && Scope.isUuid(p[8]) && p[9]=='features' &&
+         (p.length==10||RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(p[10])));
     }
     if (dedicatedReadOnly) return false;
     if (p[2] == 'organizations') {

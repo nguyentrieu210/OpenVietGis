@@ -109,6 +109,7 @@ final class MobileSignIn {
   }
  }
  Future<Map<String,dynamic>> readLayers({String? afterId})=>_read((c)=>c.mobileProjectLayers(afterId:afterId,limit:50));
+ Future<Map<String,dynamic>> readCurrentFeature(String layer,String feature)=>_read((c)=>c.mobileCurrentFeature(layer,feature));
  Future<Map<String,dynamic>> readPlugins()=>_read((c)=>c.mobileProjectPlugins());
  Future<Map<String,dynamic>> readFeatures(String layer,{required String contentRevision,required String schemaRevision,String? after})=>_read((c)=>c.mobileProjectFeatures(layer,contentRevision:contentRevision,schemaRevision:schemaRevision,afterFeatureId:after));
  /// Status is tied to the exact live human identity and native enrolled scope.

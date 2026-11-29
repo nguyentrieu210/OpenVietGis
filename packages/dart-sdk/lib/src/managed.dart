@@ -90,6 +90,11 @@ final class ManagedClient {
     return _request('GET',_registry([..._mobileProject,'commits',operationId]));
   }
   Future<Json> mobileProjectPlugins()=>_request('GET',_registry([..._mobileProject,'plugins']));
+  Future<Json> mobileCurrentFeature(String layer,String feature){
+    _id(layer);
+    if(!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(feature))throw ArgumentError('Invalid feature ID');
+    return _request('GET',_registry([..._mobileProject,'layers',layer,'features',feature]));
+  }
   Future<Json> mobileProjectFeatures(String layer,{required String contentRevision,required String schemaRevision,String? afterFeatureId,int limit=50}){
     _id(layer);
     final pin=RegExp(r'^[a-f0-9]{64}$');

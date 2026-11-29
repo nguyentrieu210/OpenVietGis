@@ -7,6 +7,7 @@ import 'mobile_signin.dart';
 import 'mobile_project_catalog.dart';
 import 'cloud_feature_map.dart';
 import 'mobile_sync_panel.dart';
+import 'conflict_review.dart';
 
 class CloudPage extends StatefulWidget{
   final CloudSession session;
@@ -23,6 +24,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   String? _message;
   Timer? _expiry,_offlineExpiry;
   String? _uncertainOperation;
+  ({Scope scope,Map<String,dynamic> layer,Map<String,dynamic> base,Map<String,dynamic> operation})? _conflict;
   bool _checkingOffline=false;
   final List<Map<String,dynamic>> _layers=[],_plugins=[];
   String? _nextLayer,_nextFeature,_selectedFeature;
@@ -34,7 +36,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
   void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
-  void _clearCatalog(){_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
+  void _clearCatalog(){_conflict=null;_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
   @override void dispose(){
@@ -197,6 +199,8 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     final id='mobile-${scope.session}-${MobileSignIn.newDevice()}';
     final body=<String,dynamic>{'source_id':layer['source_id'],'operation_id':id,'base_content_revision':layer['content_revision'],'base_schema_revision':layer['schema_revision'],'consent':true,'operations':[operation]};
     if(utf8.encode(jsonEncode(body)).length>8192){setState(()=>_message=t('Yêu cầu vượt giới hạn 8 KiB.','Request exceeds 8 KiB.'));return;}
+    final original=_features.where((row)=>row['feature_id']==operation['feature_id']).firstOrNull;
+    if(original==null)return;
     await _run(()async{
       _uncertainOperation=id;
       try{
@@ -204,10 +208,49 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
         if(result['status']!='accepted'||result['operation_id']!=id||result['source_id']!=layer['source_id'])throw StateError('RECEIPT_MISMATCH');
         _uncertainOperation=null;_clearCatalog();_message=t('Đã ghi thành công. Tải lại lớp để lấy revision mới.','Committed. Reload layer to get new revision.');
       }on ProtocolError catch(e){
-        if([409,422,413].contains(e.status)){_uncertainOperation=null;_clearCatalog();_message=t('Máy chủ từ chối chỉnh sửa hoặc revision đã đổi.','Server rejected edit or revision changed.');}
+        if(e.status==409){_uncertainOperation=null;_clearCatalog();_conflict=(scope:scope,layer:layer,base:original,operation:operation);_message=t('Revision đã đổi. So sánh ba phiên bản trước khi ghi lại.','Revision changed. Review all three versions before committing again.');}
+        else if([422,413].contains(e.status)){_uncertainOperation=null;_clearCatalog();_message=t('Máy chủ từ chối chỉnh sửa hoặc revision đã đổi.','Server rejected edit or revision changed.');}
         else{_clearCatalog();_message=t('Chưa xác nhận kết quả. Kiểm tra biên nhận, không gửi lại.','Outcome unconfirmed. Check receipt, do not replay.');}
       }catch(_){_clearCatalog();_message=t('Chưa xác nhận kết quả. Kiểm tra biên nhận, không gửi lại.','Outcome unconfirmed. Check receipt, do not replay.');}
     });
+  }
+  Future<void> _reviewConflict()async{
+    final c=_conflict,scope=_signin.identityScope;
+    if(c==null||scope==null||_working||!scope.same(c.scope)||!_signin.catalogReady)return;
+    final epoch=_catalogEpoch;
+    Map<String,dynamic>? currentLayer,current;
+    await _run(()async{
+      final response=await _signin.readCurrentFeature(c.layer['id'] as String,c.operation['feature_id'] as String);
+      if(!mounted||epoch!=_catalogEpoch||!_signin.catalogReady)return;
+      final layers=MobileCatalogPage.parse({'organization_id':scope.organization,'project_id':scope.project,'items':[response['layer']],'next_after_id':null},scope,plugins:false);
+      final layer=layers.rows.single;
+      if(layer['source_id']!=c.layer['source_id']||layer['schema_revision']!=c.layer['schema_revision'])throw StateError('SOURCE_OR_SCHEMA_CHANGED');
+      final detail=response['detail'] as Map;
+      final page=MobileFeaturePage.parse({'context':detail['context'],'items':[detail['feature']],'next_after_feature_id':null},scope,layer);
+      currentLayer=layer;current=page.rows.single;
+    });
+    if(!mounted||current==null||currentLayer==null||epoch!=_catalogEpoch||!_signin.catalogReady)return;
+    final remote=current!,layer=currentLayer!;
+    final geometry=c.operation.containsKey('geometry');
+    final fields=geometry?[ConflictField('geometry',c.base['geometry'],c.operation['geometry'],remote['geometry'],!sameJson(c.base['geometry'],remote['geometry']))]:changedFields(Map<String,dynamic>.from(c.base['attributes'] as Map),Map<String,dynamic>.from(c.operation['properties'] as Map),Map<String,dynamic>.from(remote['attributes'] as Map));
+    final choices=<String,bool>{};
+    final yes=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(d,refresh)=>AlertDialog(title:Text(t('So sánh và xử lý xung đột','Review conflict')),content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(t('Mỗi thay đổi cần lựa chọn rõ ràng. Không tự ghi đè dữ liệu máy chủ.','Choose each change explicitly. No automatic overwrite.')),
+      for(final f in fields)Card(child:Padding(padding:const EdgeInsets.all(8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(f.key+(f.concurrent?' · '+t('Xung đột','Conflict'):'')),
+        Text(t('Bản gốc: ','Base: ')+displayValue(f.base)),
+        Text(t('Máy chủ: ','Server: ')+displayValue(f.remote)),
+        Text(t('Bản chỉnh: ','Local: ')+displayValue(f.local)),
+        Wrap(children:[ChoiceChip(label:Text(t('Giữ máy chủ','Keep server')),selected:choices[f.key]==false,onSelected:(_)=>refresh(()=>choices[f.key]=false)),ChoiceChip(label:Text(t('Dùng bản chỉnh','Use local')),selected:choices[f.key]==true,onSelected:(_)=>refresh(()=>choices[f.key]=true))]),
+      ]))),
+    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(t('Đóng','Close'))),FilledButton(onPressed:choices.length==fields.length?()=>Navigator.pop(d,true):null,child:Text(t('Xác nhận bản hợp nhất','Confirm reviewed version')))])));
+    if(yes!=true||!mounted||epoch!=_catalogEpoch||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
+    setState((){_conflict=null;_features..clear()..add(remote);_featureLayer=layer;_offlineView=false;_mapRevision++;});
+    if(!choices.values.contains(true))return;
+    final op=<String,dynamic>{'op_type':'update','feature_id':remote['feature_id']};
+    if(geometry){if(!_nativeWgs84(layer))return;op['geometry']=c.operation['geometry'];}
+    else{op['properties']=reviewedProperties(Map<String,dynamic>.from(remote['attributes'] as Map),fields,choices);}
+    await _commitOperation(layer,scope,op);
   }
   Future<void> _recoverReceipt()async{
     final input=TextEditingController(text:_uncertainOperation??'');
@@ -265,6 +308,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
             MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:()async{await _signin.lockSync();if(mounted)setState((){_offlineLayer=null;_clearFeatures();});}),
+            if(_conflict!=null)Wrap(children:[FilledButton(onPressed:_working?null:()=>unawaited(_reviewConflict()),child:Text(t('Đối soát xung đột','Review conflict'))),TextButton(onPressed:_working?null:()=>setState(()=>_conflict=null),child:Text(t('Bỏ bản chỉnh','Discard draft')))]),
             if(_uncertainOperation!=null)SelectableText('Operation ID: $_uncertainOperation'),
             OutlinedButton(onPressed:_working?null:()=>unawaited(_recoverReceipt()),child:Text(t('Tra cứu biên nhận','Recover receipt'))),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
