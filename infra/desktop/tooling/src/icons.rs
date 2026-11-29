@@ -2,64 +2,46 @@ use png::{BitDepth, ColorType, Compression, Encoder};
 use std::{fs, io::Write, path::Path};
 
 const SIZE: usize = 128;
-const CANVAS: f64 = 512.0;
-const MARK: [(f64, f64); 9] = [
-    (88.0, 142.0),
-    (200.0, 102.0),
-    (312.0, 142.0),
-    (424.0, 102.0),
-    (424.0, 370.0),
-    (312.0, 410.0),
-    (200.0, 370.0),
-    (88.0, 410.0),
-    (88.0, 142.0),
-];
+// The Desktop and Web use one canonical product mark. Keep the source
+// pinned to the repository and generate deterministic development icons.
+const BRAND: &[u8] = include_bytes!("../../../../apps/web-next/public/brand/ovg-icon-512.png");
 
-fn distance_to_segment(point: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let length_squared = dx * dx + dy * dy;
-    let t = (((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length_squared).clamp(0.0, 1.0);
-    (point.0 - a.0 - t * dx).hypot(point.1 - a.1 - t * dy)
-}
-
-fn rgba_icon() -> Vec<u8> {
+fn rgba_icon() -> Result<Vec<u8>, String> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(BRAND));
+    let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
+    let capacity = reader.output_buffer_size().ok_or("brand image too large")?;
+    if capacity > 4 * 512 * 512 {
+        return Err("brand image too large".into());
+    }
+    let mut source = vec![0; capacity];
+    let frame = reader.next_frame(&mut source).map_err(|error| error.to_string())?;
+    if frame.width != 512 || frame.height != 512 || frame.bit_depth != BitDepth::Eight {
+        return Err("expected a 512 × 512, 8-bit brand PNG".into());
+    }
+    let channels = match frame.color_type {
+        ColorType::Rgb => 3,
+        ColorType::Rgba => 4,
+        _ => return Err("expected RGB or RGBA brand PNG".into()),
+    };
     let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
+    let factor = 512 / SIZE;
     for row in 0..SIZE {
         for column in 0..SIZE {
-            let point = (
-                (column as f64 + 0.5) * CANVAS / SIZE as f64,
-                (row as f64 + 0.5) * CANVAS / SIZE as f64,
-            );
-            let edge = ((point.0 - 256.0).abs() - 160.0)
-                .max(0.0)
-                .hypot(((point.1 - 256.0).abs() - 160.0).max(0.0));
-            let in_background = edge <= 96.0;
-            let mut color = if in_background {
-                [22, 78, 99, 255]
-            } else {
-                [0, 0, 0, 0]
-            };
-            if in_background {
-                let outline = MARK
-                    .windows(2)
-                    .any(|segment| distance_to_segment(point, segment[0], segment[1]) <= 9.0)
-                    || distance_to_segment(point, (200.0, 102.0), (200.0, 370.0)) <= 7.0
-                    || distance_to_segment(point, (312.0, 142.0), (312.0, 410.0)) <= 7.0;
-                if outline {
-                    color = [255, 255, 255, 255];
-                }
-                let radius = (point.0 - 256.0).hypot(point.1 - 256.0);
-                if radius <= 48.0 {
-                    color = [255, 255, 255, 255];
-                }
-                if radius <= 36.0 {
-                    color = [34, 197, 94, 255];
+            let mut sums = [0_u32; 4];
+            for dy in 0..factor {
+                for dx in 0..factor {
+                    let i = ((row * factor + dy) * 512 + column * factor + dx) * channels;
+                    for c in 0..3 {
+                        sums[c] += u32::from(source[i + c]);
+                    }
+                    sums[3] += if channels == 4 { u32::from(source[i + 3]) } else { 255 };
                 }
             }
-            pixels.extend_from_slice(&color);
+            let n = (factor * factor) as u32;
+            pixels.extend(sums.map(|sum| ((sum + n / 2) / n) as u8));
         }
     }
-    pixels
+    Ok(pixels)
 }
 
 fn png_bytes() -> Result<Vec<u8>, String> {
@@ -71,7 +53,7 @@ fn png_bytes() -> Result<Vec<u8>, String> {
         encoder.set_compression(Compression::High);
         let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
         writer
-            .write_image_data(&rgba_icon())
+            .write_image_data(&rgba_icon()?)
             .map_err(|error| error.to_string())?;
     }
     Ok(bytes)
@@ -154,17 +136,13 @@ mod tests {
     }
 
     #[test]
-    fn retains_transparency_and_the_candidate_center_mark() {
+    fn uses_the_canonical_product_mark() {
         let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes().unwrap()));
         let mut reader = decoder.read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut pixels).unwrap();
-        let pixel = |x: usize, y: usize| {
-            let index = (y * SIZE + x) * 4;
-            &pixels[index..index + 4]
-        };
-        assert_eq!(pixel(0, 0), [0, 0, 0, 0]);
-        assert_eq!(pixel(SIZE / 2, SIZE / 2), [34, 197, 94, 255]);
+        assert_eq!(&pixels[..frame.buffer_size()], super::rgba_icon().unwrap().as_slice());
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
         assert_eq!(frame.width, SIZE as u32);
     }
 
