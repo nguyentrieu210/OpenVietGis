@@ -49,20 +49,23 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   final List<LatLng> _vertices=[];
   bool _snapping=true,_editingBusy=false;
   int _draftEpoch=0;
-  Timer? _timer,_fixExpiry;
-  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);widget.controller.addListener(_changed);}
-  @override void dispose(){_epoch++;_locationEpoch++;_timer?.cancel();_fixExpiry?.cancel();widget.controller.removeListener(_changed);WidgetsBinding.instance.removeObserver(this);super.dispose();}
+  Timer? _timer,_fixExpiry,_saveTimer;
+  String? _preferenceScope;
+  @override void initState(){super.initState();_preferenceScope=widget.controller.selected;_restorePreferences();WidgetsBinding.instance.addObserver(this);widget.controller.addListener(_changed);}
+  @override void dispose(){_epoch++;_locationEpoch++;_timer?.cancel();_fixExpiry?.cancel();_saveTimer?.cancel();_persistPreferences();widget.controller.removeListener(_changed);WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;_epoch++;
     if(_foreground){_schedule();}else{_timer?.cancel();_locationEpoch++;if(mounted)setState((){_fix=null;_locating=false;});if(_loaded)unawaited(_gpsMarker().catchError((Object _){}));}
   }
+  void _applyFocus(){
+    final c=widget.controller,p=widget.controller.focusPoint,map=_map;
+    if(_focusSeen==c.focusEpoch||map==null||!_loaded||p==null)return;
+    _focusSeen=c.focusEpoch;
+    unawaited(map.animateCamera(CameraUpdate.newLatLngZoom(LatLng(p[1],p[0]),16)).then<void>((_){}).catchError((Object _){}));
+  }
   void _changed(){
     final c=widget.controller;
-    if(_focusSeen!=c.focusEpoch){
-      _focusSeen=c.focusEpoch;
-      final p=c.focusPoint;final map=_map;
-      if(p!=null&&map!=null){unawaited(map.animateCamera(CameraUpdate.newLatLngZoom(LatLng(p[1],p[0]),16)).then<void>((_){}).catchError((Object _){}));}
-    }
+    _applyFocus();
     if(_scope==c.selected&&_seen==c.dataEpoch)return;
     _scope=c.selected;_seen=c.dataEpoch;_selected=null;_epoch++;
     _schedule();
@@ -166,8 +169,34 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     if(kind=='survey'&&mounted){widget.onSurvey?.call();return;}
     if(kind!=null&&mounted){setState(()=>_drawing=kind);widget.onDraftChanged?.call(true);}
   }
+  void _restorePreferences(){
+    final p=widget.controller.mapPreferences(_preferenceScope);
+    double? number(String key,double min,double max){
+      final v=p[key];return v is num&&v.isFinite&&v>=min&&v<=max?v.toDouble():null;
+    }
+    final x=number('lon',-180,180),y=number('lat',-85.05112878,85.05112878),z=number('zoom',0,22);
+    if(x!=null&&y!=null&&z!=null){
+      _restoreCamera=CameraPosition(target:LatLng(y,x),zoom:z,bearing:number('bearing',0,360)??0,tilt:number('tilt',0,60)??0);
+      _camera=_restoreCamera;
+    }
+    _opacity=number('opacity',0,1)??1;
+    _visible=p['visible'] is bool?p['visible'] as bool:true;
+    _snapping=p['snapping'] is bool?p['snapping'] as bool:true;
+    // Network sources always require a new explicit choice after reopening.
+  }
+  void _persistPreferences(){
+    final c=_camera;
+    if(c==null)return;
+    unawaited(widget.controller.saveMapPreferences(_preferenceScope,{
+      'lon':c.target.longitude,'lat':c.target.latitude,'zoom':c.zoom,
+      'bearing':((c.bearing%360)+360)%360,'tilt':c.tilt,
+      'opacity':_opacity,'visible':_visible,'snapping':_snapping,
+    }));
+  }
   void _cameraIdle(){
-    if(mounted)setState(()=>_camera=_map?.cameraPosition);
+    if(!mounted)return;
+    setState(()=>_camera=_map?.cameraPosition??_camera);
+    _saveTimer?.cancel();_saveTimer=Timer(const Duration(milliseconds:500),_persistPreferences);
     _schedule();
   }
   Future<void> _moveCamera({double? zoom,bool north=false})async{
@@ -364,6 +393,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       _visible=visible;_opacity=opacity;_basemap=basemap;_customTiles=customTiles;_customAttribution=customAttribution;
       if(rebuild){_loaded=false;_styleEpoch++;}
     });
+    _persistPreferences();
     if(!rebuild)_schedule();
   }
   @override Widget build(BuildContext context){
@@ -372,6 +402,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final fix=_fix;
     final zoom=c?.zoom;
     final ready=_loaded&&widget.controller.ready&&!widget.controller.busy;
+    final styleEpoch=_styleEpoch;
     Widget control(IconData icon,String label,VoidCallback? run)=>IconButton(
       tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
     );
@@ -380,9 +411,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         key:ValueKey(_styleEpoch),
         styleString:_mapStyle(),
         initialCameraPosition:_restoreCamera??const CameraPosition(target:LatLng(10.8,106.7),zoom:4),
-        onMapCreated:(map)=>_map=map,
-        onStyleLoadedCallback:(){if(mounted)setState(()=>_loaded=true);_cameraIdle();unawaited(_gpsMarker().catchError((Object _){}));},
-        onCameraIdle:_cameraIdle,
+        onMapCreated:(map){if(mounted&&styleEpoch==_styleEpoch){_map=map;_applyFocus();}},
+        onStyleLoadedCallback:(){if(!mounted||styleEpoch!=_styleEpoch)return;setState(()=>_loaded=true);_cameraIdle();_applyFocus();unawaited(_gpsMarker().catchError((Object _){}));},
+        onCameraIdle:(){if(styleEpoch==_styleEpoch)_cameraIdle();},
         trackCameraPosition:true,
         onMapClick:(p,coord)=>unawaited(_drawing==null?_tap(p):_addVertex(coord)),
       )),
