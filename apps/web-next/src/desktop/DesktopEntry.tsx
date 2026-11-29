@@ -1,3 +1,4 @@
+import {DesktopAppearance} from "./DesktopAppearance";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench from "./UnifiedWorkbench";
@@ -65,7 +66,7 @@ export default function DesktopEntry(){
     try{await desktop.cancel(j.handle,j.id)}catch(e){setMessage(String(e))}
   };
   return <div className="ovg-desktop">
-    <header><strong>OpenVietGIS Desktop</strong><span>Standalone · Wave 2</span></header>
+    <header><strong>OpenVietGIS Desktop</strong><span>Standalone · Wave 2</span><DesktopAppearance/></header>
     <div className="ovg-desktop-body">
       <aside aria-label="Không gian làm việc">
         <button disabled={!caps||busy} aria-pressed={unifiedMode} onClick={()=>void execute(async()=>{await close();setUnifiedMode(v=>!v)})}>{unifiedMode?"Quay về GeoPackage":"Kho ACID thống nhất (thử nghiệm)"}</button>
