@@ -416,6 +416,7 @@ components:
           items: { type: string }
           default: []
         inspection_fingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        scheduled_at: { type: ['string', 'null'], format: date-time, description: 'One-shot not-before time within 30 days; authenticated manual dispatch via retry after due.' }
     ExportPreviewInput:
       type: object
       required: [layer_id, content_revision, schema_revision, output_format, output_crs]
@@ -528,6 +529,7 @@ components:
         source_schema_revision: { type: ['string', 'null'] }
         artifact_id: { type: ['string', 'null'], format: uuid }
         attempt_count: { type: integer, minimum: 0 }
+        scheduled_at: { type: ['string', 'null'], format: date-time }
         inspection_report: { type: ['object', 'null'], additionalProperties: true }
         result_report: { type: ['object', 'null'], additionalProperties: true }
         error_code: { type: ['string', 'null'] }

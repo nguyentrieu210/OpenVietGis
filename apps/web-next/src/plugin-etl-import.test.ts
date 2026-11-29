@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import type {ImportInspectionResponse,TransferJob} from "@openvietgis/client-sdk";
-import {parseEtlReview,etlImportIntent,validEtlJob} from "./plugin-etl-import";
+import {parseEtlReview,etlImportIntent,validEtlJob,canDispatchImport} from "./plugin-etl-import";
 const org="10000000-0000-0000-0000-000000000001",project="20000000-0000-0000-0000-000000000001",asset="30000000-0000-0000-0000-000000000001",op="40000000-0000-0000-0000-000000000001";
 const sha="a".repeat(64);
 const result={schema:"openvietgis.etl.review.v1",effect:"preview_only",schema_roundtrip_verified:true,target_crs:4326,row_count:1,field_schema:[{field_id:"cost",type:"decimal",nullable:false}],export_geojson:{type:"FeatureCollection",features:[{type:"Feature",id:"point_a",geometry:{type:"Point",coordinates:[1,0]},properties:{cost:"1.25"}}]}};
@@ -21,4 +21,18 @@ it("rejects altered inspection, schema drift, other tenant and unapproved conver
  }
  expect(etlImportIntent(review,inspection,project,org,"ETL",op,sha)).toBeNull();
  expect(parseEtlReview({...result,row_count:2})).toBeNull();
+});
+
+it("dispatches only due or stale/recoverable imports, never terminal or capped jobs",()=>{
+ const now=Date.parse("2026-01-01T10:00:00Z");
+ const j={kind:"import",status:"queued",attempt_count:0,scheduled_at:"2026-01-01T10:01:00Z",updated_at:"2026-01-01T10:00:00Z"} as TransferJob;
+ expect(canDispatchImport(j,now)).toBe(false);
+ expect(canDispatchImport(j,now+60000)).toBe(true);
+ const active={...j,status:"active",attempt_count:1} as TransferJob;
+ expect(canDispatchImport(active,now+899999)).toBe(false);
+ expect(canDispatchImport(active,now+900000)).toBe(true);
+ expect(canDispatchImport({...active,status:"recoverable_failed"},now)).toBe(true);
+ expect(canDispatchImport({...active,status:"recoverable_failed",attempt_count:5},now)).toBe(false);
+ expect(canDispatchImport({...active,status:"succeeded"},now+900000)).toBe(false);
+ expect(canDispatchImport({...active,kind:"export"},now+900000)).toBe(false);
 });

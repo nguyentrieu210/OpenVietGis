@@ -40,3 +40,11 @@ export function etlImportIntent(review:EtlReview,r:ImportInspectionResponse,org:
 export function validEtlJob(j:TransferJob,org:string,project:string,body:ImportConfirmInput){
  return j.organization_id===org&&j.project_id===project&&j.kind==="import"&&j.operation_id===body.operation_id&&j.source_asset_id===body.source_asset_id&&uuid(j.id);
 }
+
+/** Server is authoritative for time, attempts and authorization. */
+export function canDispatchImport(job:TransferJob,now=Date.now()):boolean{
+ if(job.kind!=="import"||!Number.isInteger(job.attempt_count)||job.attempt_count<0||job.attempt_count>=5)return false;
+ if(job.status==="queued")return job.attempt_count===0&&typeof job.scheduled_at==="string"&&Date.parse(job.scheduled_at)<=now;
+ if(job.status==="recoverable_failed")return job.attempt_count>=1;
+ return job.status==="active"&&job.attempt_count>=1&&Date.parse(job.updated_at)<=now-900000;
+}

@@ -291,6 +291,8 @@ export interface components {
             /** @default [] */
             approved_conversions: string[];
             inspection_fingerprint: string;
+            /** Format: date-time */
+            scheduled_at?: string | null;
         };
         ExportPreviewInput: {
             /** Format: uuid */
@@ -409,6 +411,8 @@ export interface components {
             /** Format: uuid */
             artifact_id?: string | null;
             attempt_count: number;
+            /** Format: date-time */
+            scheduled_at?: string | null;
             inspection_report?: {
                 [key: string]: unknown;
             } | null;
