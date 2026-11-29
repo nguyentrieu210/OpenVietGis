@@ -51,6 +51,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   int _epoch=0,_seen=-1,_focusSeen=-1;
   String? _scope,_selected,_drawing;
   final List<LatLng> _vertices=[];
+  Map<String,dynamic>? _measurement;
+  String? _measureError;
+  int _measureEpoch=0;
   bool _snapping=true,_editingBusy=false;
   int _draftEpoch=0;
   Timer? _timer,_fixExpiry,_saveTimer;
@@ -116,6 +119,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }catch(_){if(mounted)setState(()=>_failed=true);}
   }
   Future<void> _preview()async{
+    await _refreshMeasure();
+    if(!mounted)return;
     final map=_map;if(map==null||!_loaded)return;
     final coords=_vertices.map((v)=>[v.longitude,v.latitude]).toList();
     final features=<Map<String,dynamic>>[
@@ -271,32 +276,29 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }finally{if(mounted&&epoch==_locationEpoch)setState(()=>_locating=false);}
   }
   bool get _isMeasurement=>_drawing=='measure'||_drawing=='measure_area';
-  double get _area {
-    if(_vertices.length<3)return 0;
-    // Spherical approximate area, normalized longitude increments at the dateline.
-    const radius=6371008.8;
-    var sum=0.0;
-    for(var i=0;i<_vertices.length;i++){
-      final a=_vertices[i],b=_vertices[(i+1)%_vertices.length];
-      final delta=((b.longitude-a.longitude+540)%360-180)*math.pi/180;
-      sum+=delta*(math.sin(a.latitude*math.pi/180)+math.sin(b.latitude*math.pi/180));
+  Future<void> _refreshMeasure()async{
+    final epoch=++_measureEpoch;
+    final polygon=_drawing=='measure_area';
+    if(!mounted)return;
+    setState((){_measurement=null;_measureError=null;});
+    if(!_isMeasurement||_vertices.length<(polygon?3:2))return;
+    final xy=Float64List.fromList([for(final p in _vertices)...[p.longitude,p.latitude]]);
+    try{
+      final result=jsonDecode(await measureSurveyWgs84(kind:polygon?'polygon':'line',xy:xy)) as Map<String,dynamic>;
+      if(mounted&&epoch==_measureEpoch)setState(()=>_measurement=result);
+    }catch(_){
+      if(mounted&&epoch==_measureEpoch)setState(()=>_measureError=widget.controller.vi?'Hình học không hợp lệ hoặc ngoài phạm vi đo hỗ trợ':'Invalid geometry or unsupported measurement extent');
     }
-    final area=(sum*radius*radius/2).abs();
-    final sphere=4*math.pi*radius*radius;
-    return math.min(area,sphere-area).clamp(0.0,sphere).toDouble();
   }
-  double get _perimeter {
-    if(_vertices.length<3)return _distance;
-    final a=_vertices.first,b=_vertices.last;
-    return _distance+Geolocator.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude);
-  }
-  double get _distance {
-    var total=0.0;
-    for(var i=1;i<_vertices.length;i++){
-      final a=_vertices[i-1],b=_vertices[i];
-      total+=Geolocator.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude);
+  String _measurementLabel(bool vi){
+    final result=_measurement;
+    if(_measureError!=null)return _measureError!;
+    if(result==null)return vi?'Thêm đỉnh để tính kết quả':'Add vertices to measure';
+    if(_drawing=='measure'){
+      return '${(result['distance_m'] as num).toStringAsFixed(2)} m · WGS84';
     }
-    return total;
+    final area=result['area_m2'] as num,perimeter=result['perimeter_m'] as num;
+    return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${perimeter.toStringAsFixed(2)} m · WGS84';
   }
   Future<void> _coordinateVertex()async{
     final vi=widget.controller.vi;
@@ -511,8 +513,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
-          if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính trắc địa':'geodesic estimate')),
-          if(_drawing=='measure_area')Text('~ ${_area.toStringAsFixed(1)} m² · ${(_area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${_perimeter.toStringAsFixed(1)} m · '+(vi?'ước tính, không dùng nghiệm thu':'estimate only')),
+          if(_isMeasurement)Text(_measurementLabel(vi),style:Theme.of(context).textTheme.bodySmall),
           if(_destination!=null)Row(mainAxisSize:MainAxisSize.min,children:[
             Flexible(child:Text(fix==null?(vi?'Đã đặt đích · cần GPS mới':'Destination set · acquire GPS'):
               '${Geolocator.distanceBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude).toStringAsFixed(1)} m · ${((Geolocator.bearingBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude)+360)%360).toStringAsFixed(0)}°',
