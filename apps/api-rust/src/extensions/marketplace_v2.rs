@@ -801,6 +801,7 @@ mod tests {
         let cache = SnapshotCache::default();
         let config = Arc::new(cfg.clone());
         let cached = cache.get(config.clone()).await.unwrap();
+        assert_eq!(cached.items.len(), 3);
         let warm = cache.get(config.clone()).await.unwrap();
         #[cfg(unix)]
         assert!(Arc::ptr_eq(&cached, &warm));
