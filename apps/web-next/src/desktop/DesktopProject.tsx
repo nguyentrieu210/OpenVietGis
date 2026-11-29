@@ -4,14 +4,18 @@ import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
 import type {StudioMode} from "./StudioShell";
 import {desktop,type LayerInfo,type ProjectState,type ViewState,type LayerStyle} from "./transport";
-const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode}>({layers:null,map:null,photo:null});
+const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode;attributeRef:(el:HTMLDivElement|null)=>void}>({layers:null,map:null,photo:null,attributeRef:()=>{}});
 function LayersDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).layers}</div>}
 function MapDock(){return <div className="studio-dock-panel studio-dock-map">{useContext(StudioPanels).map}</div>}
 function PhotoDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).photo}</div>}
-const panels:PanelSpec[]=[{id:"map",title:"Bản đồ",render:MapDock,persistent:true},{id:"layers",title:"Lớp & dữ liệu",render:LayersDock,persistent:true},{id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true}];
-export default function DesktopProject({rootHandle,projectId,mode}:{rootHandle:string;projectId:string;mode:StudioMode}){
+function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
+const panels:PanelSpec[]=[{id:"map",title:"Bản đồ",render:MapDock,persistent:true},{id:"layers",title:"Lớp & dữ liệu",render:LayersDock,persistent:true},{id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true},{id:"attributes",title:"Bảng thuộc tính",render:AttributesDock,persistent:true}];
+export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{rootHandle:string;projectId:string;mode:StudioMode;onActivity?:(busy:boolean)=>void}){
+ const [attributeHost,setAttributeHost]=useState<HTMLDivElement|null>(null);
+ const [mapBusy,setMapBusy]=useState(false),[photoBusy,setPhotoBusy]=useState(false);
  const [layers,setLayers]=useState<LayerInfo[]>([]),[active,setActive]=useState("root"),[handles,setHandles]=useState<Record<string,string>>({root:rootHandle});
  const [visible,setVisible]=useState<string[]>(["root"]),[name,setName]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ useEffect(()=>{onActivity?.(mapBusy||photoBusy||busy);return()=>onActivity?.(false)},[mapBusy,photoBusy,busy,onActivity]);
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
  const [presentation,setPresentation]=useState<ProjectState>();
  const [photoPreview,setPhotoPreview]=useState<string>();
@@ -43,7 +47,7 @@ export default function DesktopProject({rootHandle,projectId,mode}:{rootHandle:s
    if(!alive.current){await desktop.close(w.handle).catch(()=>{});throw Error("WORKSPACE_CLOSED")}
    const next={...current.current,[id]:w.handle};current.current=next;setHandles(next);return w.handle;
  };
- const select=async(id:string)=>{await ensure(id);setActive(id);setVisible(v=>v.includes(id)?v:[...v,id])};
+ const select=async(id:string)=>{if(mapBusy&&id!==active)throw Error("Hãy hoàn tất biên tập hoặc tác vụ trước khi đổi lớp.");await ensure(id);setActive(id);setVisible(v=>v.includes(id)?v:[...v,id])};
  const toggle=async(id:string)=>{
    if(id===active)return;
    if(visible.includes(id)){
@@ -54,11 +58,11 @@ export default function DesktopProject({rootHandle,projectId,mode}:{rootHandle:s
    }else{await ensure(id);setVisible(v=>[...v,id])}
  };
  const create=async()=>{
-   const n=name.trim();if(!n)return;
+   if(mapBusy)throw Error("Hãy hoàn tất hoặc hủy bản nháp trước khi tạo lớp.");const n=name.trim();if(!n)return;
    const x=await desktop.createLayer(rootHandle,n);setName("");await reload();await select(x.id);
  };
  const importSelected=async()=>{
-   if(!catalog||!table)return;
+   if(mapBusy)throw Error("Hãy hoàn tất hoặc hủy bản nháp trước khi nhập lớp.");if(!catalog||!table)return;
    const x=await desktop.createLayer(rootHandle,table,catalog.id,table);
    await reload();await select(x.id);
  };
@@ -76,13 +80,13 @@ export default function DesktopProject({rootHandle,projectId,mode}:{rootHandle:s
        <button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</button>
        <button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}>↑</button><button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}>↓</button>
      </span>)}
-     <input aria-label="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><button disabled={busy||!name.trim()} onClick={()=>void run(create)}>Tạo lớp</button>
+     <input aria-label="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><button disabled={busy||mapBusy||!name.trim()} onClick={()=>void run(create)}>Tạo lớp</button>
      <button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</button>
-     {catalog&&<><select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</select><button disabled={busy||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</button></>}
+     {catalog&&<><select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</select><button disabled={busy||mapBusy||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</button></>}
      <label>Màu lớp <input type="color" value={styleFor(active).color} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),color:e.target.value})}/></label><label>Độ mờ <input type="range" min="0" max="1" step=".05" value={styleFor(active).opacity} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),opacity:Number(e.target.value)})}/></label><button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</button>
      {error&&<span role="alert">{error}</span>}
    </div>;
- const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"}/>:null;
- const mapPanel=presentation&&handles[active]?<LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} initialView={view.current} onView={v=>{view.current=v}} layerStyle={styleFor(active)}/>:<p role="status">Đang mở bản đồ…</p>;
- return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel}}><Workbench scope={{account:"local",project:projectId,workspace:"studio"}} panels={panels} preset="qgis"/></StudioPanels.Provider>;
+ const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoBusy}/>:null;
+ const mapPanel=presentation&&handles[active]?<LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} onActivity={setMapBusy} initialView={view.current} onView={v=>{view.current=v}} layerStyle={styleFor(active)}/>:<p role="status">Đang mở bản đồ…</p>;
+ return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,attributeRef:setAttributeHost}}><Workbench scope={{account:"local",project:projectId,workspace:"studio"}} panels={panels} preset="analysis" locale="vi"/></StudioPanels.Provider>;
 }

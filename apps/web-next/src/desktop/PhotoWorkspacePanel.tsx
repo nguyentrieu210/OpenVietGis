@@ -4,7 +4,7 @@ import PhotoPipeline from "./PhotoPipeline";
 import {Button} from "../ui/primitives";
 import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "./transport";
 
-export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=false}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void;expanded?:boolean}){
+export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=false,onActivity}:{handle:string;onActivity?:(busy:boolean)=>void;selected?:string;onSelect:(id:string|undefined)=>void;expanded?:boolean}){
  const progressId=useId();
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -15,6 +15,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=f
  const [rendering,setRendering]=useState(false);
  const [isOpen,setIsOpen]=useState(expanded);
  const [pipelineBusy,setPipelineBusy]=useState(false);
+ useEffect(()=>{onActivity?.(busy||pipelineBusy);return()=>onActivity?.(false)},[busy,pipelineBusy,onActivity]);
  useEffect(()=>{if(expanded)setIsOpen(true)},[expanded]);
  useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{

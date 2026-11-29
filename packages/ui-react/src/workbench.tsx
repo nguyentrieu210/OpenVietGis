@@ -52,12 +52,12 @@ export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Pre
  for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,{referencePanel:'map',direction:'within'});
  api.getPanel('map')?.api.setActive();
 }
-export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
+export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en'}:{scope:Scope;locale?:'en'|'vi';panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
  const key=layoutKey(scope);
  // Changing the account/project/workspace remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels}>{children}</ScopedWorkbench>
+ return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale}>{children}</ScopedWorkbench>
 }
-function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
+function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en'}:{storageKey:string;locale?:'en'|'vi';panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
  validateRegistry(panels);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const live=useRef({panels,onReady,onPersistence});live.current={panels,onReady,onPersistence};
@@ -71,7 +71,8 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
   setApi(a);live.current.onReady?.(a);persist(a);
  };
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
- const tab=({api:panelApi}:IDockviewPanelHeaderProps)=><span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||panels.some(s=>s.id===panelApi.id&&s.persistent)} disabled={locked} aria-label={'Close '+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed)panelApi.close()}}>×</button></span>;
+ const vi=locale==='vi';
+ const tab=({api:panelApi}:IDockviewPanelHeaderProps)=><span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||panels.some(s=>s.id===panelApi.id&&s.persistent)} disabled={locked} aria-label={(vi?'Đóng ':'Close ')+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed)panelApi.close()}}>×</button></span>;
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
  const find=()=>api?.getPanel(activeSelection);
@@ -79,9 +80,9 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!locked&&p&&map&&p.id!==map.id)p.api.moveTo({group:map.group,position:direction})};
  const float=()=>{const p=find();if(!locked&&p&&api&&p.id!=='map')api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})};
  return <section className="ovg-workbench"><div className="ovg-workbench-tools">
- <select aria-label="Panel" value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
- <Button disabled={locked} onClick={open}>Open panel</Button><Button disabled={locked} onClick={()=>move('left')}>Dock left</Button><Button disabled={locked} onClick={()=>move('right')}>Dock right</Button><Button disabled={locked} onClick={()=>move('bottom')}>Dock bottom</Button><Button disabled={locked} onClick={()=>move('center')}>Dock tab</Button><Button disabled={locked} onClick={float}>Float panel</Button>
- <Button disabled={locked} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>Maximize / restore</Button>
- <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset)}}>Reset layout</Button>{children}</div>
+ <select aria-label={vi?'Bảng điều khiển':'Panel'} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
+ <Button disabled={locked} onClick={open}>{vi?'Mở bảng':'Open panel'}</Button><Button disabled={locked} onClick={()=>move('left')}>{vi?'Ghép trái':'Dock left'}</Button><Button disabled={locked} onClick={()=>move('right')}>{vi?'Ghép phải':'Dock right'}</Button><Button disabled={locked} onClick={()=>move('bottom')}>{vi?'Ghép dưới':'Dock bottom'}</Button><Button disabled={locked} onClick={()=>move('center')}>{vi?'Ghép tab':'Dock tab'}</Button><Button disabled={locked} onClick={float}>{vi?'Thả nổi':'Float panel'}</Button>
+ <Button disabled={locked} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{vi?'Phóng to / khôi phục':'Maximize / restore'}</Button>
+ <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset)}}>{vi?'Đặt lại bố cục':'Reset layout'}</Button>{children}</div>
  <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={tab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={()=>[]} disableDnd={locked} /></div></section>
 }

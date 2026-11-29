@@ -19,6 +19,9 @@ export default function DesktopEntry(){
   const [projects,setProjects]=useState<Project[]>([]);
   const [opened,setOpened]=useState<Opened>();
   const [busy,setBusy]=useState(false);
+  const [projectBusy,setProjectBusy]=useState(false);
+  const projectBusyRef=useRef(false);
+  const reportActivity=useCallback((v:boolean)=>{projectBusyRef.current=v;setProjectBusy(v)},[]);
   const [message,setMessage]=useState("");
   const [result,setResult]=useState("");
   const [jobActive,setJobActive]=useState(false);
@@ -35,6 +38,7 @@ export default function DesktopEntry(){
   },[]);
   const close=useCallback(async()=>{
     const w=active.current;if(!w)return;
+    if(projectBusyRef.current)throw Error("Hãy hoàn tất hoặc hủy tác vụ đang chạy trước khi đóng dự án.");
     await desktop.close(w.handle);active.current=undefined;setOpened(undefined);setResult("");
   },[]);
   const open=useCallback(async(id:string)=>{
@@ -44,6 +48,7 @@ export default function DesktopEntry(){
   },[close]);
   const remember=useCallback((id:string,name?:string)=>setRecent(old=>{const next={...old,[id]:{name:name||old[id]?.name||"Dự án "+id.slice(0,8),lastOpened:Date.now()}};saveRecent(next);return next}),[]);
   const create=useCallback(async(name?:string)=>{
+    if(projectBusyRef.current)throw Error("Dự án đang có tác vụ hoặc bản nháp chưa hoàn tất.");
     const p=await desktop.create();remember(p.id,name);await refresh();await open(p.id);
   },[refresh,open,remember]);
   useEffect(()=>{
@@ -74,6 +79,7 @@ export default function DesktopEntry(){
     try{await desktop.cancel(j.handle,j.id)}catch(e){setMessage(String(e))}
   };
   const ready=!!caps&&!busy;
+  const projectReady=ready&&!projectBusy;
   const createProject=(name:string,workspace:StudioMode)=>{setMode(workspace);void execute(()=>create(name))};
   const restore=()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){remember(p.id);await refresh();await open(p.id)}});
   const switchAdvanced=(next:AdvancedMode)=>{
@@ -83,23 +89,23 @@ export default function DesktopEntry(){
   const returnLocal=(next:StudioMode)=>{if(!unifiedMode){setMode(next);return}if(window.confirm("Đóng không gian SQLite và trở về GeoPackage? Hãy lưu các chỉnh sửa trước khi rời.")){setUnifiedMode(false);setMode(next)}};
   const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"layout",label:"In & xuất bản"}];
   const commands:Command[]=[
-    {group:"Tệp",name:"Dự án mới",disabled:!ready||unifiedMode,run:()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())createProject(name.trim().slice(0,128),mode)}},
-    {group:"Tệp",name:"Khôi phục dự án",disabled:!ready||unifiedMode,run:restore},
-    {group:"Tệp",name:"Khôi phục GeoPackage",disabled:!ready||unifiedMode,run:()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}})},
-    {group:"Tệp",name:"Sao lưu dự án",disabled:!ready||!opened||unifiedMode,run:()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})},
-    {group:"Tệp",name:"Đóng dự án",disabled:!ready||!opened||unifiedMode,run:()=>void execute(close)},
+    {group:"Tệp",name:"Dự án mới",disabled:!projectReady||unifiedMode,run:()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())createProject(name.trim().slice(0,128),mode)}},
+    {group:"Tệp",name:"Khôi phục dự án",disabled:!projectReady||unifiedMode,run:restore},
+    {group:"Tệp",name:"Khôi phục GeoPackage",disabled:!projectReady||unifiedMode,run:()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}})},
+    {group:"Tệp",name:"Sao lưu dự án",disabled:!projectReady||!opened||unifiedMode,run:()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})},
+    {group:"Tệp",name:"Đóng dự án",disabled:!projectReady||!opened||unifiedMode,run:()=>void execute(close)},
     {group:"Không gian làm việc",name:"GIS",disabled:!ready,run:()=>returnLocal("gis")},
     {group:"Không gian làm việc",name:"Xử lý ảnh Flycam",disabled:!ready,run:()=>returnLocal("photo")},
-    ...advancedTabs.map(t=>({group:"Không gian làm việc",name:t.label,disabled:!ready,run:()=>switchAdvanced(t.id)})),
+    ...advancedTabs.map(t=>({group:"Không gian làm việc",name:t.label,disabled:!projectReady,run:()=>switchAdvanced(t.id)})),
     {group:"Trợ giúp",name:"Chẩn đoán hệ thống",run:()=>setDiagnostics(v=>!v)},
   ];
   useEffect(()=>{document.title="OpenVietGIS Studio";const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPalette(v=>!v)}if(e.key==="Escape")setPalette(false)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
   return <div className="ovg-desktop ovg-studio">
     <header className="studio-title"><img src={import.meta.env.BASE_URL+"brand/ovg-icon-192.png"} alt="OpenVietGIS" width={32} height={32}/><strong>OpenVietGIS Studio</strong><span>{opened?recent[opened.id]?.name||"Dự án "+opened.id.slice(0,8):"Không gian làm việc"}</span><button className="studio-search" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><DesktopAppearance/></header>
     <StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)}/>
-    <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!ready} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
-    <main className="studio-main">{unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle} projectId={opened.id} mode={mode}/>:opened?<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>:<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>}</main>
+    <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
+    <main className="studio-main">{unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle} projectId={opened.id} mode={mode} onActivity={reportActivity}/>:opened?<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>:<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>}</main>
     {diagnostics&&<section className="studio-diagnostics"><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button></section>}
-    <footer className="studio-status" role="status"><span>{message||(busy?"Đang xử lý…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span><span>OpenVietGIS Studio</span></footer>
+    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span><span>OpenVietGIS Studio</span></footer>
   </div>;
 }
