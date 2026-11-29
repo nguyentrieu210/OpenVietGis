@@ -84,7 +84,7 @@ pub fn open(root:&Path,expected:&str)->Result<Manifest,Error>{
  if disk_store::hash(&b)!=expected{return Err(Error::Corrupt);}
  let m:Manifest=serde_json::from_slice(&b).map_err(|_|Error::Invalid)?;validate(&m)?;Ok(m)
 }
-fn validate(m:&Manifest)->Result<(),Error>{
+pub(super) fn validate(m:&Manifest)->Result<(),Error>{
  if m.version!=1||!super::digest(&m.model_sha256)||!m.step.is_finite()||m.step<=0.||!m.support_sigma.is_finite()||
  !(3. ..=8.).contains(&m.support_sigma)||m.count==0||m.count>100_000_000||m.shards.is_empty()||m.shards.len()>100_000{return Err(Error::Invalid);}
  let stride=codec::stride(m.degree).map_err(Error::Codec)? as u64;let mut count=0u64;

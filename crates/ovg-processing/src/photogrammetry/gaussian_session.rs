@@ -7,11 +7,11 @@ use std::io::{self,Read,Write};
 #[derive(Debug)]pub enum Error{Invalid,Limit,Protocol,Io(io::Error)}
 impl From<io::Error> for Error{fn from(e:io::Error)->Self{Self::Io(e)}}
 #[derive(Debug,Clone,Copy)]pub struct Policy{pub max_frames:u32,pub max_pixels:u32,pub tile_side:u32,pub max_tiles:u32}
-impl Policy{fn valid(self)->bool{(1..=10000).contains(&self.max_frames)&&(1..=4194304).contains(&self.max_pixels)&&[256,512,1024].contains(&self.tile_side)&&(1..=64).contains(&self.max_tiles)}}
+impl Policy{pub(super) fn valid(self)->bool{(1..=10000).contains(&self.max_frames)&&(1..=4194304).contains(&self.max_pixels)&&[256,512,1024].contains(&self.tile_side)&&(1..=64).contains(&self.max_tiles)}}
 #[derive(Debug)]pub struct Frame{pub id:u32,pub width:u32,pub height:u32,pub rgba:Vec<u8>}
 #[derive(Serialize)]struct View{version:u32,width:u32,height:u32,rotation:[[f64;3];3],center:[f64;3],#[serde(rename="K")]k:[[f64;3];3]}
 #[derive(Serialize)]struct Request{version:u32,id:u32,camera:View}
-fn header(r:&mut impl Read)->Result<([u8;4],[u32;4]),Error>{
+pub(super) fn header(r:&mut impl Read)->Result<([u8;4],[u32;4]),Error>{
  let mut b=[0u8;20];r.read_exact(&mut b)?;
  Ok((b[..4].try_into().unwrap(),std::array::from_fn(|i|u32::from_le_bytes(b[4+i*4..8+i*4].try_into().unwrap()))))
 }

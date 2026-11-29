@@ -77,6 +77,9 @@ pub mod gaussian_frustum;
 pub mod gaussian_shards;
 pub mod gaussian_training;
 pub mod gaussian_session;
+pub mod gaussian_residency;
+#[cfg(target_os="linux")]
+pub mod gaussian_residency_host;
 #[cfg(target_os="linux")]
 pub mod gaussian_session_host;
 pub mod cuda_candidate;

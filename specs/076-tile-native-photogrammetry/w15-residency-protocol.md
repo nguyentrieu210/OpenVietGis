@@ -1,0 +1,2 @@
+# W15 resident shard protocol
+Host Rust protocol v2 opens exact OVSR handshake, selects full-SH shard IDs via existing frustum and estimated memory admission, sends bounded JSON, reads exact OVSF frame dimensions/sequence, poisons session after ambiguous I/O. Empty visible set permitted. Separate estimated budget for cache and active render workspace, not enforced VRAM. Synthetic tests authored; no execution.
