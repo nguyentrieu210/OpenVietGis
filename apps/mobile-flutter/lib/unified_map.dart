@@ -39,6 +39,8 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  late List<String> _order;
  final Map<String,String> _layerColors={};
  final Map<String,double> _layerOpacity={};
+ final Map<String,String> _layerGroups={};
+ static const _maxGroups=32;
  int _styleEpoch=0;
  CameraPosition? _restoreCamera;
  String _layerName(String id)=>widget.layers.firstWhere((l)=>l['id'].toString()==id,orElse:()=>{'name':id})['name'].toString();
@@ -68,16 +70,18 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
    final active=value['active'];final next=active is String&&visible.contains(active)?active:widget.layer;
    if(!visible.contains(next)){if(visible.length>=8)visible.remove(visible.last);visible.add(next);}
    final colors=<String,String>{},opacity=<String,double>{};
-   final c=value['colors'],o=value['opacity'];
+   final c=value['colors'],o=value['opacity'],g=value['groups'];
+   final groups=<String,String>{};
+   if(g is Map){for(final id in valid){final name=g[id];if(name is String&&name.trim().isNotEmpty&&name.length<=64&&!name.contains(RegExp(r'[\x00-\x1f\x7f]'))&&(groups.values.contains(name)||groups.values.toSet().length<_maxGroups))groups[id]=name;}}
    for(final id in valid){if(c is Map&&c[id] is String&&_colors.contains(c[id]))colors[id]=c[id] as String;if(o is Map&&o[id] is num){final n=(o[id] as num).toDouble();if(n.isFinite&&n>=0&&n<=1)opacity[id]=n;}}
-   if(!mounted||_kind!=null||_busy||_styleEpoch!=0)return;
+   if(!mounted||_kind!=null||_busy||_styleEpoch!=0||_selected!=null)return;
    _restoreCamera=_map?.cameraPosition??widget.initialCamera;_epoch++;_timer?.cancel();_map=null;
-   setState((){_order=restored.toList();_visible=visible;_active=next;_layerColors.addAll(colors);_layerOpacity.addAll(opacity);_loaded=false;_styleEpoch++;});
+   setState((){_order=restored.toList();_visible=visible;_active=next;_layerColors.addAll(colors);_layerOpacity.addAll(opacity);_layerGroups.addAll(groups);_loaded=false;_styleEpoch++;});
   }catch(_){/* Invalid local presentation settings never affect project data. */}
  }
  Future<void> _persistLayerSettings()async{
   final key=_settingsKey;if(key==null)return;
-  final raw=jsonEncode({'order':_order,'visible':_visible.toList(),'active':_active,'colors':_layerColors,'opacity':_layerOpacity});
+  final raw=jsonEncode({'order':_order,'visible':_visible.toList(),'active':_active,'colors':_layerColors,'opacity':_layerOpacity,'groups':_layerGroups});
   if(raw.length>65536)return;
   try{final prefs=await SharedPreferences.getInstance();await prefs.setString(key,raw);}catch(_){}
  }
@@ -216,21 +220,53 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   if(_busy||_kind!=null)return;
   final selected=Set<String>.from(_visible),order=List<String>.from(_order);
   final colors=Map<String,String>.from(_layerColors),opacity=Map<String,double>.from(_layerOpacity);
+  final groups=Map<String,String>.from(_layerGroups);
+  String? warning;
+  Future<void> assignGroup(String id,StateSetter update)async{
+   final input=TextEditingController(text:groups[id]??'');
+   String? result;
+   try{result=await showDialog<String>(context:context,builder:(d)=>AlertDialog(title:const Text('Nhóm lớp'),content:TextField(controller:input,maxLength:64,decoration:const InputDecoration(labelText:'Tên nhóm (trống = bỏ nhóm)')),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,input.text.trim()),child:const Text('Lưu'))]));}finally{input.dispose();}
+   if(result==null||!mounted)return;
+   final name=result;
+   update((){if(name.contains(RegExp(r'[\x00-\x1f\x7f]'))||name.length>64){warning='Tên nhóm không hợp lệ';return;}if(name.isEmpty){groups.remove(id);}else if(groups.values.contains(name)||groups.values.toSet().length<_maxGroups){groups[id]=name;}else{warning='Tối đa 32 nhóm';return;}warning=null;});
+  }
   var active=_active;
   final ok=await showDialog<bool>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
    title:const Text('Quản lý lớp bản đồ'),
-   content:SizedBox(width:360,height:460,child:ListView(children:[
-    const Text('Từ dưới lên trên. Tối đa 8 lớp hiển thị; lớp chỉnh sửa luôn được bật.'),
+   content:SizedBox(width:360,height:460,child:Column(children:[
+    const Text('Từ dưới lên trên · kéo tay nắm để đổi thứ tự. Tối đa 8 lớp hiển thị.'),
+    if(warning!=null)Text(warning!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    if(groups.isNotEmpty)ExpansionTile(title:const Text('Nhóm lớp'),children:[
+     SizedBox(height:140,child:ListView(children:[
+      for(final name in groups.values.toSet())ListTile(
+       title:Text(name),subtitle:Text('${order.where((id)=>groups[id]==name&&selected.contains(id)).length}/${order.where((id)=>groups[id]==name).length} lớp hiển thị'),
+       trailing:Wrap(children:[
+        IconButton(tooltip:'Bật toàn nhóm',icon:const Icon(Icons.visibility),onPressed:()=>update((){
+         final members=order.where((id)=>groups[id]==name).toSet();
+         if({...selected,...members}.length>8){warning='Vượt giới hạn 8 lớp';return;}
+         selected.addAll(members);warning=null;
+        })),
+        IconButton(tooltip:'Ẩn nhóm (giữ lớp đang chỉnh sửa)',icon:const Icon(Icons.visibility_off),onPressed:()=>update((){
+         selected.removeWhere((id)=>id!=active&&groups[id]==name);warning=null;
+        })),
+       ]),
+      ),
+     ])),
+    ]),
+    Expanded(child:ReorderableListView(buildDefaultDragHandles:false,onReorder:(from,to)=>update((){
+     if(to>from)to--;final id=order.removeAt(from);order.insert(to,id);
+    }),children:[
     for(var i=0;i<order.length;i++)ExpansionTile(
      key:ValueKey(order[i]),
      leading:Checkbox(value:selected.contains(order[i]),onChanged:(v)=>update((){
       final id=order[i];if(v==true&&selected.length<8){selected.add(id);}else if(v==false&&id!=active){selected.remove(id);}
      })),
-     title:Text(_layerName(order[i]),maxLines:1,overflow:TextOverflow.ellipsis),
-     subtitle:Text(order[i]==active?'Đang chỉnh sửa':'Lớp ${i+1}'),
+     title:Row(children:[Expanded(child:Text(_layerName(order[i]),maxLines:1,overflow:TextOverflow.ellipsis)),ReorderableDragStartListener(index:i,child:const Padding(padding:EdgeInsets.all(8),child:Icon(Icons.drag_handle)))]),
+     subtitle:Text('${order[i]==active?'Đang chỉnh sửa':'Lớp ${i+1}'}${groups[order[i]]==null?'':' · ${groups[order[i]]}'}'),
      children:[
       Wrap(spacing:6,children:[
        TextButton(onPressed:selected.contains(order[i])?()=>update(()=>active=order[i]):null,child:const Text('Đặt lớp chỉnh sửa')),
+       TextButton(onPressed:()=>unawaited(assignGroup(order[i],update)),child:const Text('Gán nhóm')),
        IconButton(tooltip:'Đưa xuống dưới',onPressed:i==0?null:()=>update((){final id=order.removeAt(i);order.insert(i-1,id);}),icon:const Icon(Icons.arrow_downward)),
        IconButton(tooltip:'Đưa lên trên',onPressed:i==order.length-1?null:()=>update((){final id=order.removeAt(i);order.insert(i+1,id);}),icon:const Icon(Icons.arrow_upward)),
       ]),
@@ -239,6 +275,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
      ],
     ),
    ])),
+   ])),
    actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Áp dụng'))],
   )));
   if(ok!=true||!mounted||_kind!=null||_busy)return;
@@ -246,7 +283,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   _epoch++;_timer?.cancel();_map=null;
   setState((){
    _active=active;_visible=selected;_order=order;
-   _layerColors..clear()..addAll(colors);_layerOpacity..clear()..addAll(opacity);
+   _layerColors..clear()..addAll(colors);_layerOpacity..clear()..addAll(opacity);_layerGroups..clear()..addAll(groups);
    _selected=null;_featureRevision=null;_geometry=null;_loaded=false;_styleEpoch++;
   });
   unawaited(_persistLayerSettings());
