@@ -121,9 +121,9 @@ fn number(value: &Value) -> bool {
 fn group(value: &Value) -> bool {
     keys(value, &["id", "views", "activeView"])
         && identifier(&value["id"])
-        && value["views"].as_array().is_some_and(|a| {
-            a.len() <= 64 && a.iter().all(identifier)
-        })
+        && value["views"]
+            .as_array()
+            .is_some_and(|a| a.len() <= 64 && a.iter().all(identifier))
         && (value.get("activeView").is_none() || identifier(&value["activeView"]))
 }
 
@@ -153,13 +153,14 @@ fn valid_layout(value: &Value) -> bool {
     }
     let l = &value["layout"];
     let g = &l["grid"];
+    let mut budget = 128;
     if !keys(l, &["grid", "panels", "activeGroup", "floatingGroups"])
         || !keys(g, &["root", "width", "height", "orientation"])
         || !number(&g["width"])
         || !number(&g["height"])
         || !matches!(g["orientation"].as_str(), Some("HORIZONTAL" | "VERTICAL"))
             && !matches!(g["orientation"].as_i64(), Some(0 | 1))
-        || !node(&g["root"], 0, &mut 128)
+        || !node(&g["root"], 0, &mut budget)
     {
         return false;
     }
@@ -185,9 +186,9 @@ fn valid_layout(value: &Value) -> bool {
     }
     if !panels.iter().all(|(id, p)| {
         keys(p, &["id", "contentComponent", "title", "renderer", "tabComponent"])
-            && p["id"].as_str() == Some(id)
-            && p["contentComponent"].as_str() == Some(id)
-            && allowed.iter().any(|(k, t)| *k == id && p["title"].as_str() == Some(*t))
+            && p["id"].as_str() == Some(id.as_str())
+            && p["contentComponent"].as_str() == Some(id.as_str())
+            && allowed.iter().any(|(k, t)| *k == id.as_str() && p["title"].as_str() == Some(*t))
             && p["renderer"] == "always"
             && (p.get("tabComponent").is_none()
                 || p["tabComponent"] == "props.defaultTabComponent")
@@ -199,12 +200,18 @@ fn valid_layout(value: &Value) -> bool {
     }
     if let Some(f) = l.get("floatingGroups") {
         return f.as_array().is_some_and(|a| {
-            a.len() <= 32 && a.iter().all(|v| {
-                keys(v, &["data", "position"])
-                    && group(&v["data"])
-                    && keys(&v["position"], &["width", "height", "left", "right", "top", "bottom"])
-                    && v["position"].as_object().is_some_and(|m| m.values().all(number))
-            })
+            a.len() <= 32
+                && a.iter().all(|v| {
+                    keys(v, &["data", "position"])
+                        && group(&v["data"])
+                        && keys(
+                            &v["position"],
+                            &["width", "height", "left", "right", "top", "bottom"],
+                        )
+                        && v["position"]
+                            .as_object()
+                            .is_some_and(|m| m.values().all(number))
+                })
         });
     }
     true
@@ -228,7 +235,10 @@ mod tests {
         assert!(valid_layout(&value));
         value["layout"]["panels"]["map"]["params"] = json!({"token":"x"});
         assert!(!valid_layout(&value));
-        value["layout"]["panels"]["map"].as_object_mut().unwrap().remove("params");
+        value["layout"]["panels"]["map"]
+            .as_object_mut()
+            .unwrap()
+            .remove("params");
         value["layout"]["popoutGroups"] = json!([]);
         assert!(!valid_layout(&value));
     }
