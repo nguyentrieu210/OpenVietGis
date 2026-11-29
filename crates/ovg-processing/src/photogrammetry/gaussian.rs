@@ -16,7 +16,11 @@ fn line(r:&mut impl BufRead,left:&mut usize)->Result<String,Error>{
  if done{return String::from_utf8(b).map_err(|_|Error::Invalid);}
  }
 }
-pub fn visit(reader:impl Read,p:Policy,mut stop:impl FnMut()->bool,mut emit:impl FnMut(Splat)->Result<(),Error>)->Result<Summary,Error>{
+pub fn visit(reader:impl Read,p:Policy,stop:impl FnMut()->bool,mut emit:impl FnMut(Splat)->Result<(),Error>)->Result<Summary,Error>{
+ visit_raw(reader,p,stop,|s,_,_|emit(s))
+}
+/// Validated canonical rows including every SH coefficient.
+pub fn visit_raw(reader:impl Read,p:Policy,mut stop:impl FnMut()->bool,mut emit:impl FnMut(Splat,u8,&[u8])->Result<(),Error>)->Result<Summary,Error>{
  if p.max_points==0||p.max_points>100_000_000||p.max_bytes<128||
  ![p.max_abs_coordinate,p.max_scale,p.max_abs_sh].iter().all(|v|v.is_finite()&&*v>0.){return Err(Error::Invalid);}
  let mut r=BufReader::with_capacity(65536,reader);let mut left=65536usize;
@@ -55,7 +59,7 @@ pub fn visit(reader:impl Read,p:Policy,mut stop:impl FnMut()->bool,mut emit:impl
  let norm=rotation.iter().fold(0f64,|a,&b|a.hypot(b));if norm<=1e-12||!norm.is_finite(){return Err(Error::Invalid);}
  rotation=rotation.map(|x|x/norm);
  for j in 0..3{min[j]=min[j].min(center[j]);max[j]=max[j].max(center[j]);}
- emit(Splat{center,scale,rotation_wxyz:rotation,opacity,dc:[v[6],v[7],v[8]]})?;
+ emit(Splat{center,scale,rotation_wxyz:rotation,opacity,dc:[v[6],v[7],v[8]]},degree,&row[..stride])?;
  }
  let mut tail=[0];if r.read(&mut tail)?!=0{return Err(Error::Invalid);}
  if stop(){return Err(Error::Cancelled);}Ok(Summary{count,degree,min,max})

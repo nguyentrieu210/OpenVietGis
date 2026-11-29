@@ -72,6 +72,8 @@ pub mod dense_job;
 pub mod gaussian;
 pub mod gaussian_render;
 pub mod gaussian_lod;
+pub mod gaussian_codec;
+pub mod gaussian_frustum;
 pub mod gaussian_training;
 pub mod gaussian_session;
 #[cfg(target_os="linux")]
