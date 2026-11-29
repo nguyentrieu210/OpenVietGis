@@ -1,8 +1,7 @@
 import UIKit
 import Flutter
-import Security
 
-/// Candidate host. Entitlement presence is not evidence of successful AASA
+/// Candidate host. Reviewed build configuration is not evidence of successful AASA
 /// association: only the OS-delivered browsing-web activity is accepted.
 final class OVGMobileUniversalLinks {
     private let host: String
@@ -16,13 +15,12 @@ final class OVGMobileUniversalLinks {
             guard let self = self else { result(FlutterMethodNotImplemented); return }
             switch call.method {
             case "configuredOrigin":
-                result(self.associatedDomainEntitlement() ? "https://\(self.host)" : nil)
+                result("https://\(self.host)")
             case "verifiedOrigin":
                 // iOS provides no public equivalent of Android's domain verification status.
                 result(nil)
             case "openAuthorization":
-                guard self.associatedDomainEntitlement(),
-                      self.deadline == nil,
+                guard self.deadline == nil,
                       let args = call.arguments as? [String: Any],
                       let raw = args["url"] as? String, raw.utf8.count <= 8192,
                       let u = URL(string: raw), self.valid(u, path: "/mobile/authorize"),
@@ -37,7 +35,7 @@ final class OVGMobileUniversalLinks {
                     result(ok)
                 }
             case "takeCallback":
-                let value = self.live && self.associatedDomainEntitlement() ? self.pending : nil
+                let value = self.live ? self.pending : nil
                 if value != nil || !self.live { self.cancel() }
                 result(value)
             case "cancel": self.cancel(); result(nil)
@@ -49,11 +47,6 @@ final class OVGMobileUniversalLinks {
         guard let d = deadline else { return false }
         return ProcessInfo.processInfo.systemUptime <= d
     }
-    private func associatedDomainEntitlement() -> Bool {
-        guard let task = SecTaskCreateFromSelf(nil),
-              let domains = SecTaskCopyValueForEntitlement(task, "com.apple.developer.associated-domains" as CFString, nil) as? [String] else { return false }
-        return domains.contains("applinks:\(host)")
-    }
     private func valid(_ url: URL, path: String) -> Bool {
         guard let p = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         return p.scheme == "https" && p.host == host && p.port == nil && p.user == nil &&
@@ -63,7 +56,7 @@ final class OVGMobileUniversalLinks {
         guard activity.activityType == NSUserActivityTypeBrowsingWeb, let u = activity.webpageURL,
               valid(u, path: "/mobile/callback") else { return false }
         defer { activity.webpageURL = nil }
-        guard live, associatedDomainEntitlement(), pending == nil,
+        guard live, pending == nil,
               let p = URLComponents(url: u, resolvingAgainstBaseURL: false), p.query == nil,
               let fragment = p.fragment, !fragment.isEmpty, u.absoluteString.utf8.count <= 8192 else { return true }
         pending = u.absoluteString
