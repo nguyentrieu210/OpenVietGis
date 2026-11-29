@@ -88,3 +88,7 @@ Source checks alone are not runtime acceptance. Missing external branch objects 
 | Desktop PR123 / Photo PR124 | PASS frontend build, each 8/8 focused tests and appearance smoke with mocked IPC; native/renderer qualification pending |
 | AI PR125 | PASS Web build and 3/3 session guard tests; actual relay/visual qualification pending |
 | Dedicated 08603ff UI, Rust MCP, E15, QGIS connector, E06/E08 | PASS remote; final root/E17 pending |
+
+| E17 shell-only modal keyboard focus and resize | PASS local with actual maximize/separator endpoints |
+| Desktop/Photo native dependency compatibility | fixes committed; native build/test not yet verified |
+| Dedicated UI CI at f26bb27 | PASS remote |
