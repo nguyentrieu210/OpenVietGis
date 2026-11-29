@@ -25,6 +25,12 @@ impl LocalStore{
  pub(super) fn validate_attributes_in(tx:&Transaction<'_>,attrs:&Value)->Result<(),Error>{
     if let Some(fields)=schema(tx)?{attributes::validate(&fields,attrs).map_err(|_|Error::Invalid)?;}Ok(())
  }
+ pub fn attribute_schema_json(&self)->Result<String,Error>{
+    let mut db=self.lock()?;
+    let tx=db.transaction()?;
+    let fields=schema(&tx)?;
+    serde_json::to_string(&fields).map_err(|_|Error::Invalid)
+ }
  pub fn set_attribute_schema(&self,fields:&[attributes::Field])->Result<(),Error>{
     attributes::validate_schema(fields).map_err(|_|Error::Invalid)?;
     let mut db=self.lock()?;let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
