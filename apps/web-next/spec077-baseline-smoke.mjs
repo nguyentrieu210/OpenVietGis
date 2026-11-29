@@ -76,7 +76,7 @@ try{
  await gridScroll.evaluate(el=>el.scrollTop=0);await firstRow.waitFor();assert.ok(await firstRow.isChecked());
  await table.getByRole("button",{name:"Đóng bảng thuộc tính",exact:true}).click();
  console.log("PASS shared TanStack row window and GIS selection across scrolling");
- if(new URL(process.env.OVG_TEST_URL||page.url()).searchParams.get("dockview")==="1"){
+ if(new URL(process.env.OVG_TEST_URL||page.url()).searchParams.get("dockview")!=="0"){
   const workbench=page.getByTestId("studio-dockview");
   await workbench.waitFor();
   const canvas=workbench.locator(".maplibregl-canvas").first();await canvas.waitFor();
@@ -183,7 +183,7 @@ try{
  console.log("PASS modal keyboard focus, Escape, reopen, create layer submit");
  if(await page.getByTestId("studio-dockview").count()){
   await page.getByRole("button",{name:"Bố cục cổ điển",exact:true}).click();
-  await page.getByRole("button",{name:"Bố cục mới (Beta)",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Mở Workbench",exact:true}).waitFor();
   assert.equal(await page.getByTestId("studio-dockview").count(),0);
   console.log("PASS rollback to classic layout");
  }

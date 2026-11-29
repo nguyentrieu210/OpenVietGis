@@ -7,7 +7,7 @@ import "./desktop.css";
 
 export default function DesktopEntry(){
   const [unifiedMode,setUnifiedMode]=useState(false);
-  const [dockMode,setDockMode]=useState(()=>{try{return localStorage.getItem("ovg:desktop-dockview")==="1"}catch{return false}});
+  const [dockMode,setDockMode]=useState(()=>{try{return localStorage.getItem("ovg:desktop-dockview")!=="0"}catch{return true}});
   const [caps,setCaps]=useState<Capabilities>();
   const [connection,setConnection]=useState<ConnectedStatus>();
   const [projects,setProjects]=useState<Project[]>([]);
@@ -71,7 +71,7 @@ export default function DesktopEntry(){
     <div className="ovg-desktop-body">
       <aside aria-label="Không gian làm việc">
         <button disabled={!caps||busy} aria-pressed={unifiedMode} onClick={()=>void execute(async()=>{await close();setUnifiedMode(v=>!v)})}>{unifiedMode?"Quay về GeoPackage":"Kho ACID thống nhất (thử nghiệm)"}</button>
-        {!unifiedMode&&<><h2>Dự án cục bộ</h2><label><input type="checkbox" checked={dockMode} disabled={!!opened||busy} onChange={e=>{setDockMode(e.target.checked);try{localStorage.setItem("ovg:desktop-dockview",e.target.checked?"1":"0")}catch{/* optional */}}}/> Workbench Dockview (Beta)</label>
+        {!unifiedMode&&<><h2>Dự án cục bộ</h2><label><input type="checkbox" checked={dockMode} disabled={!!opened||busy} onChange={e=>{setDockMode(e.target.checked);try{localStorage.setItem("ovg:desktop-dockview",e.target.checked?"1":"0")}catch{/* optional */}}}/> Workbench Dockview</label>
         <button disabled={!caps||busy} onClick={()=>void execute(create)}>Tạo dự án</button>
         <button disabled={!caps||busy} onClick={()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){await refresh();await open(p.id)}})}>Khôi phục bản sao GPKG</button>
         <button disabled={!caps||busy} onClick={()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){await refresh();await open(p.id)}})}>Khôi phục dự án nhiều lớp</button>
