@@ -57,3 +57,32 @@ fn deterministic_100_unknown_ack_restarts(){
  }
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn conflicts_require_explicit_new_intent_and_unknown_is_never_replayed(){
+ let (s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|id:&str,rev:&str|Commit{session_id:s.session,source_id:src,base_content_revision:rev.repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"reviewed"}})]};
+ let first=make("first","a");let second=make("second","a");
+ db.enqueue(&c,&first).unwrap();db.enqueue(&c,&second).unwrap();
+ db.begin_send(&c,"first").unwrap();db.unknown(&c,"first").unwrap();
+ assert!(matches!(db.begin_send(&c,"second"),Err(Error::Unknown)));
+ assert!(db.discard(&c,"first").is_err());
+ assert!(db.replace_conflict(&c,"first",&make("replacement","a")).is_err());
+ let delta=Delta{reset_required:false,next_cursor:11,permission_epoch:1,has_more:false,changes:vec![Change{cursor:11,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec![]}]};
+ db.apply_delta(&c,10,&serde_json::to_vec(&delta).unwrap()).unwrap();
+ assert_eq!(db.state(&c,"second").unwrap(),"conflict");
+ assert!(matches!(db.replace_conflict(&c,"second",&make("replacement","c")),Err(Error::Unknown)));
+ let receipt=Receipt{status:"accepted".into(),operation_id:"first".into(),source_id:src,resulting_content_revision:"c".repeat(64),event_cursor:11,changeset_id:Uuid::new_v4(),operation_count:1};
+ db.receipt(&c,&receipt).unwrap();
+ assert!(db.replace_conflict(&c,"second",&make("replacement","a")).is_err());
+ db.replace_conflict(&c,"second",&make("replacement","c")).unwrap();
+ assert_eq!(db.state(&c,"second").unwrap(),"superseded");
+ assert_eq!(db.state(&c,"replacement").unwrap(),"queued");
+ assert!(db.begin_send(&c,"second").is_err());
+ let rows=db.outbox_status(&c,None,2).unwrap();assert_eq!(rows.len(),2);
+ assert!(rows.iter().all(|r|r.as_object().unwrap().len()==3));
+ db.discard(&c,"replacement").unwrap();
+ assert_eq!(db.state(&c,"replacement").unwrap(),"discarded");
+ assert!(db.begin_send(&c,"replacement").is_err());
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}
