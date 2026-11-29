@@ -66,6 +66,11 @@ def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
         else:
             if source_code != source_id or source_attribute_id != source_id:
                 raise ValueError(f"Union source code/lineage mismatch: {engine}")
+            if (source_values[2] is not None and not isinstance(source_values[2], str)
+                    or source_values[3] is not None and type(source_values[3]) is not int
+                    or type(source_values[4]) is not bool
+                    or source_values[5] is not None and not isinstance(source_values[5], str)):
+                raise ValueError(f"Invalid Union source attribute types: {engine}")
             normalized_source = source_values
         if overlay_id is None:
             if any(value is not None for value in overlay_values):
@@ -74,6 +79,8 @@ def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
         else:
             if overlay_code != overlay_id or overlay_attribute_id != overlay_id:
                 raise ValueError(f"Union overlay code/lineage mismatch: {engine}")
+            if not isinstance(overlay_values[2], str):
+                raise ValueError(f"Invalid Union overlay attribute types: {engine}")
             normalized_overlay = overlay_values
         try:
             key = (

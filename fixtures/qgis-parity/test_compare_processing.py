@@ -171,10 +171,35 @@ class ComparisonTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Union overlay code/lineage mismatch"):
             self.run_compare()
 
+    def test_union_missing_qgis_source_detail(self):
+        del self.q["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["height"]
+        with self.assertRaisesRegex(ValueError, "Missing Union attribute evidence: QGIS/height"):
+            self.run_compare()
+
+    def test_union_missing_rust_overlay_detail(self):
+        del self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["overlay_2"]
+        with self.assertRaisesRegex(ValueError, "Missing Union attribute evidence: Rust/overlay_2"):
+            self.run_compare()
+
+    def test_union_unmatched_source_has_null_attributes(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][5]["attributes"]["input_2"] = "A"
+        with self.assertRaisesRegex(ValueError, "Unexpected Union source attributes without lineage"):
+            self.run_compare()
+
+    def test_union_unmatched_overlay_has_null_attributes(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][2]["attributes"]["overlay_2"] = "Clip"
+        with self.assertRaisesRegex(ValueError, "Unexpected Union overlay attributes without lineage"):
+            self.run_compare()
+
+    def test_union_invalid_source_attribute_type(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_4"] = "true"
+        with self.assertRaisesRegex(ValueError, "Invalid Union source attribute types"):
+            self.run_compare()
+
     def test_union_attributes_remain_bound_to_lineage(self):
         rows = self.r["actual"]["mixed_crs_union"]["rows"]
-        rows[0]["attributes"]["input_0"], rows[1]["attributes"]["input_0"] = (
-            rows[1]["attributes"]["input_0"], rows[0]["attributes"]["input_0"]
+        rows[0]["attributes"]["input_2"], rows[1]["attributes"]["input_2"] = (
+            rows[1]["attributes"]["input_2"], rows[0]["attributes"]["input_2"]
         )
         with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
             self.run_compare()

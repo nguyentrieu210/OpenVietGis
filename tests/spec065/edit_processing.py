@@ -60,12 +60,84 @@ def fixture_layers(f):
         )
         wgs_parcel=layer("spec065_parcel_wgs84","Polygon",[
             ("p1","A",f"POLYGON(({wgs_parcel_ring}))")],crs=4326)
-    return parcels,clip,point,wgs_clip,wgs_point,wgs_parcel
+
+        def parity_layer(key, family, crs, rows, field_specs):
+            data=[(fid,json.dumps(attrs,ensure_ascii=False),
+                   f"SRID={crs};{geom}") for fid,attrs,geom in rows]
+            extent=({"min_x":0,"min_y":0,"max_x":300,"max_y":100,"crs_code":3857}
+                    if crs==3857 else {"min_x":-1,"min_y":-1,"max_x":1,"max_y":1,"crs_code":4326})
+            cursor=conn.cursor()
+            seeded=baseline._seed_layer(
+                cursor,seed=65003,org_id=UUID(f["org_a_id"]),proj_id=UUID(f["project_a_id"]),
+                ref_key=key,name=key,kind="manual",crs=crs,family=family,count=len(data),
+                extent=extent,validation_state="ready",validation_reason=None,rows_iter=data)
+            from openvietgis_api.domains.spatial.domain import (
+                FieldType,GeometryDimensions,GeometryFamily,SchemaState,SourceField,
+                schema_revision_digest,
+            )
+            source_id=UUID(seeded["source_id"])
+            specs=[(field_id,label,ordinal,field_type,nullable)
+                   for ordinal,(field_id,label,field_type,nullable) in enumerate(field_specs)]
+            domain_fields=[
+                SourceField(organization_id=UUID(f["org_a_id"]),project_id=UUID(f["project_a_id"]),
+                    source_id=source_id,field_id=field_id,name=label,ordinal=ordinal,
+                    type=FieldType(field_type),nullable=nullable,schema_revision="0"*64)
+                for field_id,label,ordinal,field_type,nullable in specs
+            ]
+            schema_rev=schema_revision_digest(
+                domain_fields,GeometryFamily(family),GeometryDimensions.XY,
+                schema_state=SchemaState.KNOWN)
+            cursor.execute("DELETE FROM spatial.source_fields WHERE source_id=%s",(source_id,))
+            for field_id,label,ordinal,field_type,nullable in specs:
+                cursor.execute(
+                    "INSERT INTO spatial.source_fields "
+                    "(organization_id,project_id,source_id,field_id,name,ordinal,type,nullable,schema_revision) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (UUID(f["org_a_id"]),UUID(f["project_a_id"]),source_id,field_id,label,
+                     ordinal,field_type,nullable,schema_rev))
+            cursor.execute("UPDATE spatial.data_sources SET schema_revision=%s WHERE id=%s",
+                           (schema_rev,source_id))
+            for fid,attrs,_geom in rows:
+                cursor.execute(
+                    "UPDATE spatial.reference_features SET attributes=%s::jsonb,schema_revision=%s "
+                    "WHERE source_id=%s AND feature_id=%s",
+                    (json.dumps(attrs,ensure_ascii=False),schema_rev,source_id,fid))
+            assert cursor.rowcount==1
+            seeded["schema_revision"]=schema_rev
+            return seeded
+
+        source_fields=[
+            ("code","Code","text",False),
+            ("source_feature_id","Source Feature ID","text",False),
+            ("zone","Zone","text",False),
+            ("height","Height","integer",True),
+            ("active","Active","boolean",False),
+            ("note","Note","text",True),
+        ]
+        parity_parcels=parity_layer("spec065_parity_parcels","Polygon",3857,[
+            ("p1",{"code":"p1","source_feature_id":"p1","zone":"A","height":2,
+                   "active":True,"note":"Ô thử A"},"POLYGON((0 0,100 0,100 100,0 100,0 0))"),
+            ("p2",{"code":"p2","source_feature_id":"p2","zone":"A","height":10,
+                   "active":False,"note":None},"POLYGON((100 0,200 0,200 100,100 100,100 0))"),
+            ("p3",{"code":"p3","source_feature_id":"p3","zone":"B","height":None,
+                   "active":True,"note":"Ô thử B"},"POLYGON((200 0,300 0,300 100,200 100,200 0))"),
+        ],source_fields)
+        overlay_fields=[
+            ("code","Code","text",False),
+            ("overlay_feature_id","Overlay Feature ID","text",False),
+            ("name","Name","text",False),
+        ]
+        parity_wgs_clip=parity_layer("spec065_parity_clip_wgs84","Polygon",4326,[
+            ("clip",{"code":"clip","overlay_feature_id":"clip","name":"Clip"},
+             f"POLYGON(({wgs_clip_ring}))"),
+        ],overlay_fields)
+    return parcels,clip,point,wgs_clip,wgs_point,wgs_parcel,parity_parcels,parity_wgs_clip
 
 
 def check_processing(post,get,foreign,fixtures):
     parcels,clip,point=fixtures[:3]
-    wgs_clip,wgs_point,wgs_parcel=fixtures[3:]
+    wgs_clip,wgs_point,wgs_parcel=fixtures[3:6]
+    parity_parcels,parity_wgs_clip=fixtures[6:8]
     assert {r["id"] for r in get("/processing/algorithms")["items"]}=={"buffer","clip","dissolve","difference","intersection","union","reproject","spatial_join"}
     def pin(layer):
         return {k: layer[k] for k in ("source_id", "content_revision", "schema_revision")}
@@ -118,7 +190,17 @@ def check_processing(post,get,foreign,fixtures):
     # pipeline; the inverse-Mercator fixtures represent the same 100 m shapes.
     # Pinned QGIS 3.44 returns six pieces, including a ~1.9e-12 m²
     # overlay-only edge sliver; retain the piece for engine parity.
-    cross_union, cross_union_metrics = result(job("union",parcels,{},wgs_clip),6,30000)
+    def field_order(layer):
+        with psycopg.connect(OWNER) as conn:
+            return tuple(conn.execute(
+                "SELECT ordinal,field_id FROM spatial.source_fields "
+                "WHERE source_id=%s ORDER BY ordinal,field_id",
+                (layer["source_id"],)).fetchall())
+    source_field_order=("code","source_feature_id","zone","height","active","note")
+    overlay_field_order=("code","overlay_feature_id","name")
+    assert field_order(parity_parcels)==tuple(enumerate(source_field_order))
+    assert field_order(parity_wgs_clip)==tuple(enumerate(overlay_field_order))
+    cross_union, cross_union_metrics = result(job("union",parity_parcels,{},parity_wgs_clip),6,30000)
     # Use an interior point/polygon pair in both CRS directions. The polygon
     # margin avoids relying on exact equality after two independent transforms.
     cross_join, _ = result(job("spatial_join",point,{"predicate":"intersects","join_type":"inner","match_mode":"all"},wgs_parcel),1,0)
@@ -333,12 +415,16 @@ def check_processing(post,get,foreign,fixtures):
             ).fetchall()
         result = []
         for feature_id, attributes, geometry_type, area_m2, wkt, x, y in rows:
+            if not isinstance(attributes, dict):
+                raise AssertionError("Rust processing row attributes must be a JSON object")
+            json.dumps(attributes, ensure_ascii=False, allow_nan=False)
             row = {
                 "source_feature_id": attributes.get("source_feature_id") or (feature_id if overlay_layer is None else None),
                 "overlay_feature_id": attributes.get("overlay_feature_id"),
                 "geometry_type": geometry_type,
                 "area_m2": area_m2,
                 "wkt": wkt,
+                "attributes": attributes,
             }
             if source_code_ordinal is not None:
                 row["source_code"] = attributes.get(f"input_{source_code_ordinal}")
@@ -349,12 +435,23 @@ def check_processing(post,get,foreign,fixtures):
             result.append(row)
         return result
 
+    union_rows=processing_rows(cross_union["output_source_id"],parity_parcels,parity_wgs_clip)
+    union_attributes={"source_feature_id","overlay_feature_id"}
+    union_attributes.update(f"input_{i}" for i in range(6))
+    union_attributes.update(f"overlay_{i}" for i in range(3))
+    assert len(union_rows)==cross_union_metrics["features"]
+    assert all(isinstance(row.get("attributes"),dict)
+               and union_attributes<=set(row["attributes"]) for row in union_rows),union_rows
+    assert all(row["attributes"]["input_0"]==row["attributes"]["input_1"]
+               and row["attributes"]["overlay_0"]==row["attributes"]["overlay_1"]
+               for row in union_rows),union_rows
+
     return {
         "buffer":buffer_metrics,
         "clip":clip_metrics,
         "dissolve_zone":{"features":dissolve_metrics["features"],"areas_m2":areas},
         "mixed_crs_union":{"features":cross_union_metrics["features"],"area_m2":cross_union_metrics["area_m2"],
-                           "rows":processing_rows(cross_union["output_source_id"],parcels,wgs_clip)},
+                           "rows":union_rows},
         "mixed_crs_spatial_join":{"features":1,"rows":processing_rows(cross_join["output_source_id"],point,wgs_parcel)},
         "reverse_mixed_crs_spatial_join":{"features":1,"rows":processing_rows(reverse_cross_join["output_source_id"],wgs_point,parcels)},
         "mixed_crs_reproject":{"crs":"EPSG:3857","features":1,"rows":processing_rows(reverse_reproject["output_source_id"],wgs_point)},
@@ -385,7 +482,7 @@ def verify_processing_fixture(fixtures,directory):
                 if name=="parcels":
                     assert matched[1]==feature["properties"]["zone"],(name,fid,"group mismatch")
         for name, layer in zip(
-            ("clip-wgs84","point-wgs84","parcel-wgs84"), fixtures[3:], strict=True
+            ("clip-wgs84","point-wgs84","parcel-wgs84"), fixtures[3:6], strict=True
         ):
             expected=json.loads((root/(name+".geojson")).read_text())["features"]
             n=conn.execute(
@@ -402,6 +499,27 @@ def verify_processing_fixture(fixtures,directory):
                 ).fetchone()
                 assert matched and matched[0] and matched[1]==4326,(name,feature["id"],"geometry mismatch")
                 assert matched[2]==feature["properties"]["code"],(name,feature["id"],"attribute mismatch")
+    for name, layer, crs in (
+        ("parcels",fixtures[6],3857), ("clip-wgs84",fixtures[7],4326),
+    ):
+        expected=json.loads((root/(name+".geojson")).read_text())["features"]
+        with psycopg.connect(OWNER) as conn:
+            for feature in expected:
+                matched=conn.execute(
+                    "SELECT ST_Equals(geometry,ST_SetSRID(ST_GeomFromGeoJSON(%s),%s)),"
+                    "ST_SRID(geometry),attributes FROM spatial.reference_features "
+                    "WHERE source_id=%s AND feature_id=%s",
+                    (json.dumps(feature["geometry"]),crs,layer["source_id"],feature["id"]),
+                ).fetchone()
+                assert matched and matched[0] and matched[1]==crs,(name,feature["id"],"geometry mismatch")
+                assert matched[2]==feature["properties"],(name,feature["id"],"attribute/schema mismatch")
+        with psycopg.connect(OWNER) as conn:
+            actual_fields=tuple(conn.execute(
+                "SELECT ordinal,field_id FROM spatial.source_fields "
+                "WHERE source_id=%s ORDER BY ordinal,field_id",
+                (layer["source_id"],)).fetchall())
+        expected_fields=tuple(enumerate(expected[0]["properties"]))
+        assert actual_fields==expected_fields,(name,actual_fields,"field order/ordinal mismatch")
     return hashlib.sha256((root/"SHA256SUMS.txt").read_bytes()).hexdigest()
 
 
