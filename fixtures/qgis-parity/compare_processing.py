@@ -355,7 +355,15 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
                 raise ValueError(
                     f"Spatial Join attribute mismatch: {alg}/{key}: QGIS={qvalues}, Rust={rvalues}"
                 )
-        checks.append({"algorithm": alg, "features": len(qrows), "lineage": dict(qlineage)})
+        # JSON object keys cannot be tuples; keep the two IDs and multiplicity
+        # as separate fields instead of stringifying or dropping lineage.
+        lineage = [
+            {"source_feature_id": source, "overlay_feature_id": overlay, "count": count}
+            for (source, overlay), count in sorted(
+                qlineage.items(), key=lambda item: json.dumps(item[0], ensure_ascii=False)
+            )
+        ]
+        checks.append({"algorithm": alg, "features": len(qrows), "lineage": lineage})
 
     qa, ra = q["actual"]["mixed_crs_reproject"], r["actual"]["mixed_crs_reproject"]
     if qa.get("crs") != ra.get("crs") or qa.get("crs") != "EPSG:3857":

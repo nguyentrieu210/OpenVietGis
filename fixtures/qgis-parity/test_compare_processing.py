@@ -87,7 +87,9 @@ class ComparisonTest(unittest.TestCase):
     def run_compare(self):
         (self.qgis / "reference/qgis-oracle.json").write_text(json.dumps(self.q))
         (self.rust / "processing.json").write_text(json.dumps(self.r))
-        return compare(self.qgis, self.rust)
+        result = compare(self.qgis, self.rust)
+        # Exercise the same serialization used by the command-line CI report.
+        return json.loads(json.dumps(result, allow_nan=False))
 
     def test_matching_measurements_and_lineage(self):
         # QGIS and Rust may serialize a ring in a different start order and as
@@ -116,6 +118,14 @@ class ComparisonTest(unittest.TestCase):
             _polygon_signature(first, "test"),
             _polygon_signature(equivalent, "test"),
         )
+
+    def test_report_preserves_spatial_join_lineage_in_json(self):
+        report = self.run_compare()
+        checks = {check["algorithm"]: check for check in report["checks"]}
+        for algorithm in ("mixed_crs_spatial_join", "reverse_mixed_crs_spatial_join"):
+            self.assertEqual(checks[algorithm]["lineage"], [
+                {"source_feature_id": "pt", "overlay_feature_id": "p1", "count": 1}
+            ])
 
     def test_union_wkt_binary64_roundtrip_spellings_match(self):
         # Reproduce the independently measured QGIS/Rust artifact spellings.
