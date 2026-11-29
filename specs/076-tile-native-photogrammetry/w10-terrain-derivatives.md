@@ -1,0 +1,2 @@
+# W10 terrain derivatives and profile
+Horn 3x3 gradient on metric north-up grid, slope degrees, downslope aspect clockwise from north (flat undefined), local illumination hillshade (no cast shadows), strict nodata and border policy. Bounded polyline chainage with bilinear samples and explicit missing elevations. In-memory reference, 16M raster cell cap, caller supplies qualified grid/CRS/datum. No Desktop tools, output raster packaging, or real terrain benchmark. Three tests authored, not run.
