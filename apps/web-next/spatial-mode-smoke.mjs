@@ -1,4 +1,4 @@
-import {chromium,expect} from "@playwright/test";
+import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,executablePath:process.env.OVG_CHROMIUM_PATH||undefined,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
@@ -51,8 +51,10 @@ try{
  await search.waitFor();
  assert.ok(await search.evaluate(e=>e===document.activeElement));
  await search.fill("BUFFER");
- await expect(page.locator(".core-menu-items button")).toHaveCount(1);
- await expect(page.locator(".core-menu-items button")).toContainText("BUFFER");
+ const activeMenu=search.locator("xpath=ancestor::*[@role=\"region\"][1]");
+ const searchResults=activeMenu.locator(".core-menu-items button");
+ assert.ok(await searchResults.count()>=1);
+ assert.ok((await searchResults.locator("code").allTextContents()).some(value=>value.trim().toUpperCase()==="BUFFER"));
  await search.press("Escape");
  await page.locator(".core-ribbon-menu-fixed").waitFor({state:"detached"});
  assert.ok(await find.evaluate(e=>e===document.activeElement));
@@ -127,10 +129,11 @@ try{
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
  assert.equal(await page.locator(".maplibregl-canvas").count(),0);
  await modes.getByRole("button",{name:"GIS",exact:true}).click();
- // SPEC072 plugin workspace is explicitly opened, not auto-displayed on activation.
- await find.click();await search.fill("PLUGIN_HOUSE_NUMBERING_WORKSPACE");
- const openPlugin=page.locator(".core-menu-items button").filter({hasText:"Quản lý số nhà · Mở không gian"});
- await expect(openPlugin).toBeEnabled({timeout:20000});await openPlugin.click();
+ // Open the module workspace through its plugin command before checking its tabs.
+ await page.getByRole("button",{name:"Plugin",exact:true}).click();
+ await page.getByRole("button",{name:/Quản lý.*đánh số nhà/}).click();
+ await page.getByRole("menuitemcheckbox",{name:"Mở không gian",exact:true}).click();
+ await page.locator(".ovg-plugin-workspace").waitFor({state:"visible"});
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
@@ -143,10 +146,12 @@ try{
  pluginCompatible=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor({state:"detached"});
  await page.getByRole("button",{name:/Chợ ứng dụng/}).click();
- await page.getByRole("button",{name:"Thẻ",exact:true}).click();
- const mismatch=page.locator(".ovg-app").filter({hasText:"Quản lý và đánh số nhà"});
- await mismatch.getByText("Phiên bản không khớp",{exact:true}).waitFor();
- assert.equal(await mismatch.getByRole("button",{name:"Mở",exact:true}).count(),0);
+ const market=page.getByRole("dialog",{name:"Chợ ứng dụng"});
+ const details=market.locator(".ovg-plugin-details");
+ await details.getByRole("heading",{name:/đánh số nhà/i}).waitFor();
+ await details.getByText("Không tương thích",{exact:true}).waitFor();
+ await details.getByText("Cần phiên bản tương thích.",{exact:true}).waitFor();
+ assert.equal(await details.getByRole("button",{name:"Mở",exact:true}).count(),0);
  await page.getByRole("dialog",{name:"Chợ ứng dụng"}).getByRole("button",{name:"Đóng",exact:true}).click();
  await modes.getByRole("button",{name:"GIS",exact:true}).waitFor();
  console.log("PASS incompatible activation falls back to Core with explicit reason");

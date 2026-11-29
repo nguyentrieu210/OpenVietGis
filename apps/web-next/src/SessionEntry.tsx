@@ -4,7 +4,7 @@ import {Brand} from "./Brand";
 import {Landing,appPath} from "./Landing";
 import {readInvitation,InviteAccept,clearInvitation} from "./InviteFlow";
 import {captureHouseQrFocus} from "./HouseQrLink";
-import {initialWorkspaceRoute} from "./route-compat";
+import {initialWorkspaceRoute,workspaceEntryPath} from "./route-compat";
 import {observeOnlineActor} from "./workbenches/features/offline/offline-store";
 import {clearSpatialCache} from "./SpatialCache";
 import {clearCadDrafts} from "./CadDraftStorage";
@@ -12,7 +12,7 @@ import {apiClient as client} from "./workbenches/app/api";
 import {msg} from "./api-error-message";
 import {invalidateProjectAccess} from "./project-access-flight";
 
-const studioEntryPath=()=>appPath+(new URLSearchParams(location.search).get("dockview")==="1"?"?dockview=1":"");
+const studioEntryPath=()=>workspaceEntryPath(location.pathname)+(new URLSearchParams(location.search).get("dockview")==="1"?"?dockview=1":"");
 
 // Fetch the heavy spatial workspace only after identity and entry checks pass.
 const Tenant = React.lazy(async()=>{
@@ -35,7 +35,7 @@ export function LiveApp(){
  const signOut=async()=>{if(signingOut.current)return;signingOut.current=true;sessionGeneration.current++;invalidateProjectAccess(client);try{await loadCsrfToken(client);await logout(client);await observeActor(null);client.setCsrfToken(undefined);setUser(null);window.location.replace("/")}catch(e){signingOut.current=false;throw e}};
  useEffect(()=>{void refresh();listIdentityProviders(client).then(setProviders).catch(e=>setError(msg(e)));const check=()=>void refresh();window.addEventListener("focus",check);return()=>window.removeEventListener("focus",check)},[refresh]);
  useEffect(()=>{const handleInviteLink=()=>{const params=new URLSearchParams(location.hash.slice(1));if(params.has("secret")||params.has("invitation_id"))setInvitation(readInvitation())};window.addEventListener("hashchange",handleInviteLink);return()=>window.removeEventListener("hashchange",handleInviteLink)},[]);
- useEffect(()=>{if(user&&workspace&&!invitation&&location.pathname!==appPath)history.replaceState(null,"",studioEntryPath())},[user,workspace,invitation]);
+ useEffect(()=>{if(user&&workspace&&!invitation&&location.pathname!==workspaceEntryPath(location.pathname))history.replaceState(null,"",studioEntryPath())},[user,workspace,invitation]);
  if(loading)return <div className="auth-complete"><Brand/><p>Đang kiểm tra phiên…</p></div>;
  if(!user||!workspace&&!invitation)return <Landing provider={providers[0]?.id} error={error} invitation={!!invitation} authenticated={!!user} onAuth={onAuth} onWorkspace={enter} onDismissInvitation={()=>{clearInvitation();setInvitation(null)}}/>;
  if(invitation)return <InviteAccept client={client} user={user} invite={invitation} onDone={(id,pid)=>{setPreferredOrg(id);setPreferredProject(pid??"");setInvitation(null);enter()}} onCancel={()=>setInvitation(null)} onSignOut={signOut}/>;
