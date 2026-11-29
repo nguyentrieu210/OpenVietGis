@@ -17,7 +17,8 @@ import {desktop,unified,nativeProviders,unifiedAssets,nativeCad,type UnifiedAsse
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-export default function UnifiedWorkbench({docked=false}:{docked?:boolean}){
+export type AdvancedMode="cad"|"scene"|"analysis"|"layout";
+export default function UnifiedWorkbench({docked=true,mode="cad"}:{docked?:boolean;mode?:AdvancedMode}){
  const [mapHost,setMapHost]=useState<HTMLDivElement|null>(null);
  const [projects,setProjects]=useState<Project[]>([]),[opened,setOpened]=useState<Opened>(),[catalog,setCatalog]=useState<UnifiedCatalog>();
  const [layer,setLayer]=useState(""),[name,setName]=useState(""),[source,setSource]=useState(""),[target,setTarget]=useState(""),[kind,setKind]=useState("one_many");
@@ -32,6 +33,7 @@ export default function UnifiedWorkbench({docked=false}:{docked?:boolean}){
  const [asset,setAsset]=useState<UnifiedAsset>(),[assetKind,setAssetKind]=useState<UnifiedAssetKind>("cad"),[assetEpsg,setAssetEpsg]=useState("4326"),[assetChunk,setAssetChunk]=useState("0"),[assetWindow,setAssetWindow]=useState("0,0,256,256"),[assetBounds,setAssetBounds]=useState(""),[assetLod,setAssetLod]=useState("0"),[assetPreview,setAssetPreview]=useState(""),[rasterImage,setRasterImage]=useState("");
  const [displays,setDisplays]=useState<WorkspaceDisplay[]>([]);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
+ useEffect(()=>{if(mode==="cad")setAssetKind("cad");else if(mode==="scene")setAssetKind("glb")},[mode]);
  const active=useRef<Opened|undefined>(undefined),locked=useRef(false),alive=useRef(true),map=useRef<maplibregl.Map|undefined>(undefined);
  const refreshEpoch=useRef(0);
  const scheduler=useRef(new RenderScheduler()).current;

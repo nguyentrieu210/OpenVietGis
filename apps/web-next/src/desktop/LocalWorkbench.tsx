@@ -1,14 +1,30 @@
 import {useCallback,useEffect,useRef,useState} from "react";
+import {createPortal} from "react-dom";
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {desktop,type FeatureRecord,type FeatureRow,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
+import {STUDIO_COMMAND_EVENT} from "./StudioShell";
 
 import {vertices,moveVertex} from "./vertices";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
 type Overlay={id:string;handle:string;name:string;style:LayerStyle};
-export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,onLayoutLock}:{handle:string;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle;onLayoutLock?:(locked:boolean)=>void}){
+// All local maps use the same typed native resource router. Only the last
+// mounted map may unregister it; photo handlers are isolated per handle.
+let localProtocolUsers=0;
+function acquireLocalProtocol(){
+ if(localProtocolUsers===0)maplibregl.addProtocol("ovg",async(params,abort)=>{
+  if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
+  const data=await desktop.resource(params.url,abort.signal);
+  if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
+  return {data};
+ });
+ localProtocolUsers++;
+ return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
+}
+
+export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity}:{handle:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(busy:boolean)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;
   const [direct,setDirect]=useState<Awaited<ReturnType<typeof desktop.directOpen>>>(null),[directTable,setDirectTable]=useState("");
@@ -33,7 +49,6 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   const [lasEpsg,setLasEpsg]=useState("4326");
   const [copcBounds,setCopcBounds]=useState("0,0,0,1,1,1"),[copcLevel,setCopcLevel]=useState("0"),[pointPage,setPointPage]=useState(0);
   const [kind,setKind]=useState<Kind>(),[count,setCount]=useState(0);
-  useEffect(()=>{onLayoutLock?.(busy||!!kind||vertexMode);return()=>onLayoutLock?.(false)},[busy,kind,vertexMode,onLayoutLock]);
   const draft=useRef<number[]>([]),mode=useRef<Kind|undefined>(undefined),alive=useRef(true);
   const sequence=useRef(0),pending=useRef(false),dirty=useRef(false),working=useRef(false);
   const dataSource=()=>map.current?.getSource("local") as GeoJSONSource|undefined;
@@ -110,13 +125,8 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   const afterMutation=async()=>{setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");await page("0",filter);if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
-    maplibregl.addProtocol("ovg",async(params,abort)=>{
-      if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
-      const data=await desktop.resource(params.url,abort.signal);
-      if(abort.signal.aborted)throw new DOMException("Aborted","AbortError");
-      return {data};
-    });
     if(!canvas.current)return;
+    const releaseProtocol=acquireLocalProtocol();
     let m:maplibregl.Map|undefined;
     try{
       m=new maplibregl.Map({container:canvas.current,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#e8edf0"}}]},center:[viewAtStart.current?.lon??106.7,viewAtStart.current?.lat??11],zoom:viewAtStart.current?.zoom??5,bearing:viewAtStart.current?.bearing??0,pitch:viewAtStart.current?.pitch??0,renderWorldCopies:false,attributionControl:false});
@@ -152,7 +162,8 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
       m.on("error",e=>{if(alive.current)setNotice(String(e.error))});
       void run(()=>page());
     }catch(e){setNotice(String(e))}
-    return()=>{alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();maplibregl.removeProtocol("ovg")};
+    const resizeTarget=canvas.current;const observer=resizeTarget&&typeof ResizeObserver!=="undefined"?new ResizeObserver(()=>{if(map.current===m)m?.resize()}):undefined;if(resizeTarget)observer?.observe(resizeTarget);
+    return()=>{observer?.disconnect();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
   },[handle,invalidate,page,run,select]);
   useEffect(()=>{
     const m=map.current;
@@ -214,7 +225,7 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   useEffect(()=>{
     const m=map.current;if(!ready||!m||!styleReady.current||!photoPreview)return;
     const selected=photoPreview;const abort=new AbortController();const id="photo-overview";
-    const protocol="ovgphoto";let registered=false;
+    const protocol="ovgphoto-"+handle.replace(/[^a-z0-9-]/gi,"").toLowerCase();let registered=false;
     let timer:ReturnType<typeof setTimeout>|undefined;
     let warm:AbortController|undefined;
     let warmHandler:(()=>void)|undefined;
@@ -377,8 +388,26 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
     await desktop.edit(handle,{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}});
     await afterMutation();
   });
-  return <section className="ovg-local-workbench">
-    <div className="ovg-local-tools" role="toolbar" aria-label="Công cụ GIS cục bộ">
+  const [toolsExpanded,setToolsExpanded]=useState(false);
+  const dirtyFields=!!selected&&(attrs!==JSON.stringify(selected.attributes,null,2)||geometryText!==JSON.stringify(selected.geometry,null,2));
+  useEffect(()=>{onActivity?.(busy||!!kind||vertexMode||dirtyFields);return()=>onActivity?.(false)},[busy,kind,vertexMode,dirtyFields,onActivity]);
+  useEffect(()=>{const onCommand=(event:Event)=>{const id=(event as CustomEvent<string>).detail;if(id==="edit.undo")void run(async()=>{await desktop.history(handle,false);await afterMutation()});else if(id==="edit.redo")void run(async()=>{await desktop.history(handle,true);await afterMutation()});else if(id==="layer.import_geojson")void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[handle,run,afterMutation]);
+  const attributes=<div className="ovg-local-table studio-attributes">      <div><label>Tìm thuộc tính <input value={filter} maxLength={128} onChange={e=>setFilter(e.target.value)}/></label>
+      <button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</button>
+      <button disabled={busy||!cursor} onClick={()=>void run(()=>page(cursor??"0",filter))}>Trang tiếp</button></div>
+      <div className="ovg-local-rows"><table><thead><tr><th>ID</th><th>Revision</th><th>Thuộc tính</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><button disabled={busy} onClick={()=>{if(!dirtyFields||window.confirm("Bỏ chỉnh sửa thuộc tính/hình học chưa ghi?"))void run(()=>select(r.id))}}>{r.id.slice(0,8)}</button></td><td>{r.revision}</td><td>{JSON.stringify(r.attributes).slice(0,200)}</td></tr>)}</tbody></table></div>
+      {selected&&<div><label>Thuộc tính {selected.id}<textarea rows={3} value={attrs} onChange={e=>setAttrs(e.target.value)}/></label><button disabled={busy} onClick={()=>void update()}>Ghi thuộc tính</button><label>Tọa độ hình học GeoJSON<textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</button><button disabled={busy} onClick={()=>void reshape()}>Ghi sửa hình học</button><button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</button><button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</button></div>}
+    </div>;
+  const ribbon=    <div className="studio-ribbon" role="toolbar" aria-label="Công cụ bản đồ">
+      <div className="studio-ribbon-group"><span>Tệp</span><button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã lưu dữ liệu")})} title="Lưu dữ liệu" aria-label="Lưu dữ liệu"><StudioToolIcon name="save"/></button><button disabled={busy} onClick={()=>void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})} title="Nhập GeoJSON" aria-label="Nhập GeoJSON"><StudioToolIcon name="import"/></button></div>
+      <div className="studio-ribbon-group"><span>Điều hướng</span><button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></button><button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></button><button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></button></div>
+      <div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></button>)}<button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void commit()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></button><button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></button></div>
+      <div className="studio-ribbon-group"><span>Lịch sử</span><button disabled={busy} onClick={()=>void run(async()=>{await desktop.history(handle,false);await afterMutation()})} title="Hoàn tác" aria-label="Hoàn tác"><StudioToolIcon name="undo"/></button><button disabled={busy} onClick={()=>void run(async()=>{await desktop.history(handle,true);await afterMutation()})} title="Làm lại" aria-label="Làm lại"><StudioToolIcon name="redo"/></button></div>
+      <button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</button>
+    </div>;
+  return <section className="ovg-local-workbench studio-gis-workbench">
+    {toolbarHost?createPortal(ribbon,toolbarHost):ribbon}
+    <div hidden={!toolsExpanded} className="ovg-local-tools studio-more-tools" role="toolbar" aria-label="Công cụ GIS nâng cao">
       <button disabled={busy||!ready||!!direct} onClick={()=>void openDirect()}>Mở GPKG chỉ đọc</button>
       {direct&&<><select aria-label="Lớp chỉ đọc" value={directTable} onChange={e=>{const table=e.target.value;setDirectTable(table);directRef.current=table?{id:direct.id,table}:null;(map.current?.getSource("direct") as GeoJSONSource|undefined)?.setData(empty());invalidate()}}><option value="">Chọn lớp</option>{direct.layers.filter(l=>l.epsg===4326&&l.z===0&&l.m===0).map(l=><option key={l.table} value={l.table}>{l.table}</option>)}</select><button disabled={busy} onClick={()=>void closeDirect()}>Đóng lớp chỉ đọc</button></>}
       <button disabled={busy} onClick={()=>void run(async()=>setReport(JSON.stringify(await desktop.integrity(handle),null,2)))}>Kiểm tra CSDL</button><button disabled={busy} onClick={()=>void run(async()=>{if(await desktop.compactLayer(handle))setNotice("Đã xuất bản sao GPKG compact; nguồn giữ nguyên.")})}>Compact bản sao GPKG</button><button disabled={busy} aria-expanded={csvOpen} onClick={()=>setCsvOpen(!csvOpen)}>Nhập CSV tọa độ</button><button disabled={busy} onClick={()=>void run(async()=>setReport(JSON.stringify(await desktop.providers(),null,2)))}>Data Provider</button>
@@ -388,15 +417,9 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
       <button disabled={busy||!ready||!!asset} onClick={()=>void openAsset("cad")}>Mở DXF XY</button><label>EPSG LAS <input aria-label="EPSG LAS" value={lasEpsg} maxLength={10} onChange={e=>setLasEpsg(e.target.value)}/></label><button disabled={busy||!!asset} onClick={()=>void openAsset("las")}>Đọc LAS</button><button disabled={busy||!!asset} onClick={()=>void openAsset("laz")}>Đọc LAZ</button><button disabled={busy||!!asset} onClick={()=>void openAsset("copc")}>Đọc COPC</button><button disabled={busy||!!asset} onClick={()=>void openAsset("glb")}>Đọc GLB</button><button disabled={busy||!asset} onClick={()=>void closeAsset()}>Đóng tài nguyên</button>
       <button disabled={busy||!ready} onClick={()=>void openRaster()}>Mở MBTiles PNG</button>
       <button disabled={busy||!raster} onClick={()=>void closeRaster()}>Đóng raster</button>
-      <button disabled={busy} onClick={()=>void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})}>Nhập GeoJSON</button>
       <button disabled={busy} onClick={()=>void run(async()=>{await desktop.exportFile(handle,"gpkg")})}>Lưu bản sao GPKG</button>
       <button disabled={busy} onClick={()=>void run(async()=>{await desktop.exportFile(handle,"geojson")})}>Xuất GeoJSON</button>
-      <button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã checkpoint")})}>Lưu</button><button disabled={busy} aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)}>Schema thuộc tính</button>
-      {(["point","line","polygon"] as const).map(k=><button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)}>{{point:"Điểm",line:"Đường",polygon:"Vùng"}[k]}</button>)}
-      <button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void commit()}>Ghi hình học</button>
-      <button disabled={busy||!kind} onClick={clearDraft}>Hủy vẽ</button>
-      <button disabled={busy} onClick={()=>void run(async()=>{await desktop.history(handle,false);await afterMutation()})}>Undo</button>
-      <button disabled={busy} onClick={()=>void run(async()=>{await desktop.history(handle,true);await afterMutation()})}>Redo</button>
+      <button disabled={busy} aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)}>Trường thuộc tính</button>
     </div>
     {schemaOpen&&<div className="ovg-local-tools"><label>Định nghĩa trường (JSON)<textarea rows={4} value={schemaText} onChange={e=>setSchemaText(e.target.value)}/></label><button disabled={busy} onClick={()=>void saveSchema()}>Áp dụng schema</button></div>}
     {csvOpen&&<div className="ovg-local-tools"><label>Cột X <input value={csvX} onChange={e=>setCsvX(e.target.value)} maxLength={128}/></label><label>Cột Y <input value={csvY} onChange={e=>setCsvY(e.target.value)} maxLength={128}/></label><label>EPSG <input value={csvCrs} onChange={e=>setCsvCrs(e.target.value)} maxLength={10}/></label><select aria-label="Dấu phân cách CSV" value={csvDelimiter} onChange={e=>setCsvDelimiter(e.target.value as ","|";"|"tab")}><option value=",">Phẩy</option><option value=";">Chấm phẩy</option><option value="tab">Tab</option></select><button disabled={busy} onClick={()=>void run(async()=>{const epsg=Number(csvCrs);if(!Number.isSafeInteger(epsg)||epsg<=0||epsg>4294967295)throw Error("EPSG không hợp lệ");const n=await desktop.importCSV(handle,{x:csvX,y:csvY,epsg,delimiter:csvDelimiter});if(n!==null){setCsvOpen(false);await afterMutation()}})}>Chọn file CSV</button></div>}
@@ -404,12 +427,10 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
     <div ref={canvas} className="ovg-local-map" aria-label="Bản đồ dữ liệu cục bộ"/>
     {asset&&["las","laz","copc"].includes(asset.kind)&&<div className="ovg-local-tools"><button disabled={busy||pointPage===0} onClick={()=>void readPointPage(pointPage-1)}>Khối điểm trước</button><button disabled={busy||(pointPage+1)*2048>=asset.count} onClick={()=>void readPointPage(pointPage+1)}>Khối điểm tiếp</button>{asset.kind==="copc"&&<><input aria-label="COPC bbox XYZ min max" value={copcBounds} onChange={e=>setCopcBounds(e.target.value)}/><input aria-label="LOD" value={copcLevel} onChange={e=>setCopcLevel(e.target.value)}/><button disabled={busy} onClick={()=>void queryCopc()}>Truy vấn COPC LOD</button></>}</div>}
     <div role="status" className="ovg-local-status">{notice}{assetPreview&&" · "+assetPreview}{raster&&" · Nguồn: "+raster.attribution}{kind&&" · Nhấp bản đồ để vẽ: "+count+" đỉnh"}</div>
-    <div className="ovg-local-table">
-      <div><label>Tìm thuộc tính <input value={filter} maxLength={128} onChange={e=>setFilter(e.target.value)}/></label>
-      <button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</button>
-      <button disabled={busy||!cursor} onClick={()=>void run(()=>page(cursor??"0",filter))}>Trang tiếp</button></div>
-      <div className="ovg-local-rows"><table><thead><tr><th>ID</th><th>Revision</th><th>Thuộc tính</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><button disabled={busy} onClick={()=>void run(()=>select(r.id))}>{r.id.slice(0,8)}</button></td><td>{r.revision}</td><td>{JSON.stringify(r.attributes).slice(0,200)}</td></tr>)}</tbody></table></div>
-      {selected&&<div><label>Thuộc tính {selected.id}<textarea rows={3} value={attrs} onChange={e=>setAttrs(e.target.value)}/></label><button disabled={busy} onClick={()=>void update()}>Ghi thuộc tính</button><label>Tọa độ hình học GeoJSON<textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</button><button disabled={busy} onClick={()=>void reshape()}>Ghi sửa hình học</button><button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</button></div>}
-    </div>
+    {attributeHost?createPortal(attributes,attributeHost):attributes}
   </section>;
+}
+function StudioToolIcon({name}:{name:string}){
+ const paths:Record<string,string>={save:"M4 3h13l3 3v15H4z M8 3v7h8V3 M8 21v-7h8v7",import:"M3 8h7l2 2h9v11H3z M12 2v11 M8 6l4 4 4-4",zoomIn:"M15 15l5 5 M10 10m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0 M7 10h6 M10 7v6",zoomOut:"M15 15l5 5 M10 10m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0 M7 10h6",north:"M12 3l6 17-6-4-6 4z",point:"M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3",line:"M4 19l7-14 9 10 M3 18h3v3H3z M10 4h3v3h-3z M19 14h3v3h-3z",polygon:"M4 5l14-2 3 13-9 5-9-5z M3 4h3v3H3z M17 2h3v3h-3z M19 15h3v3h-3z",check:"M4 12l5 5L20 6",cancel:"M5 5l14 14 M19 5L5 19",undo:"M4 9l5-5 M4 9l5 5 M4 9h10a6 6 0 0 1 0 12",redo:"M20 9l-5-5 M20 9l-5 5 M20 9H10a6 6 0 0 0 0 12"};
+ return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]??""}/></svg>
 }

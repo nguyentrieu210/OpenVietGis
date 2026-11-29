@@ -1,4 +1,4 @@
-export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean};
+export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;photo_sparse?:boolean;photo_dense?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number};
 export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:{id:string;visible:boolean;style:LayerStyle}[]};
@@ -21,6 +21,7 @@ function host():Host {
   return h;
 }
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
+export type PhotoGcpDraft={version:1;model_sha256:string;epsg:string;datum:string;threshold:string;marks:{id:string;role:"control"|"checkpoint";target:[number|null,number|null,number|null];sigma_m:number|null;images:{view_id:number;pixel:[number,number];sigma_px:number}[]}[]};
 export type PhotoCamera={id:number;name:string;width:number;height:number};
 export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
 export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
@@ -81,6 +82,8 @@ export const desktop={
   photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
   photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
   photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoGcpDraft:(handle:string,sparseId:string)=>host().core.invoke<PhotoGcpDraft|null>("desktop_photo_gcp_draft",{handle,sparseId}),
+  photoSaveGcpDraft:(handle:string,sparseId:string,draft:PhotoGcpDraft)=>host().core.invoke<void>("desktop_photo_save_gcp_draft",{handle,sparseId,draft}),
   photoCameras:(handle:string,sparseId:string)=>host().core.invoke<PhotoCamera[]>("desktop_photo_cameras",{handle,sparseId}),
   photoCameraImage:async(handle:string,sparseId:string,viewId:number)=>{const b=await host().core.invoke<ArrayBuffer|number[]>("desktop_photo_camera_image",{handle,sparseId,viewId});return b instanceof ArrayBuffer?new Uint8Array(b):Uint8Array.from(b);},
   photoProducts:(handle:string)=>host().core.invoke<PhotoProduct[]>("desktop_photo_products",{handle}),

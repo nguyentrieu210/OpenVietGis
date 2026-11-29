@@ -1,10 +1,35 @@
-import {useEffect,useState} from "react";
-import {desktop,type PhotoCamera,type PhotoSparseReceipt} from "./transport";
+import {useEffect,useRef,useState} from "react";
+import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
-export default function PhotoGcpEditor({handle,sparse}:{handle:string;sparse:PhotoSparseReceipt}){
+export default function PhotoGcpEditor({handle,sparse,onDirty}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void}){
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
  const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState("32648"),[datum,setDatum]=useState("");
  const [threshold,setThreshold]=useState("0.1");
+ const [loaded,setLoaded]=useState(false),[saving,setSaving]=useState(false),[saved,setSaved]=useState(""),[draftStatus,setDraftStatus]=useState("");
+ const draft:PhotoGcpDraft={version:1,model_sha256:sparse.model_sha256,epsg,datum,threshold,marks:marks.map(m=>({...m,target:m.target.map(n=>Number.isFinite(n)?n:null) as [number|null,number|null,number|null],sigma_m:Number.isFinite(m.sigma_m)?m.sigma_m:null}))};
+ const serialize=(d:PhotoGcpDraft)=>JSON.stringify({version:d.version,model_sha256:d.model_sha256,epsg:d.epsg,datum:d.datum,threshold:d.threshold,marks:d.marks.map(m=>({id:m.id,role:m.role,target:m.target,sigma_m:m.sigma_m,images:m.images.map(i=>({view_id:i.view_id,pixel:i.pixel,sigma_px:i.sigma_px}))}))});
+ const serialized=serialize(draft);
+ const dirty=loaded&&serialized!==saved;
+ useEffect(()=>{onDirty?.(dirty||saving);return()=>onDirty?.(false)},[dirty,saving,onDirty]);
+ useEffect(()=>{let live=true;setLoaded(false);setDraftStatus("Đang đọc bản nháp…");
+  desktop.photoGcpDraft(handle,sparse.job_id).then(d=>{if(!live)return;if(d){
+   if(d.model_sha256!==sparse.model_sha256)throw Error("Bản nháp không khớp mô hình");
+   setEpsg(d.epsg);setDatum(d.datum);setThreshold(d.threshold);
+   setMarks(d.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));
+   setSaved(serialize(d));
+  }else setSaved(JSON.stringify({version:1,model_sha256:sparse.model_sha256,epsg:"32648",datum:"",threshold:"0.1",marks:[]}));
+  setLoaded(true);setDraftStatus(d?"Đã khôi phục bản nháp":"Chưa có bản nháp");
+  }).catch(e=>{if(live){setError(String(e));setDraftStatus("Không đọc được bản nháp; không ghi đè")}});return()=>{live=false};
+ },[handle,sparse.job_id,sparse.model_sha256]);
+ const saveDraft=async()=>{if(!loaded||saving)return;setSaving(true);setError("");try{await desktop.photoSaveGcpDraft(handle,sparse.job_id,draft);setSaved(serialized);setDraftStatus("Đã lưu bản nháp vào dự án")}catch(e){setError(String(e))}finally{setSaving(false)}};
+ const discardDraft=()=>{if(!loaded||saving||!dirty||!window.confirm("Bỏ các thay đổi GCP chưa lưu?"))return;const d=JSON.parse(saved) as PhotoGcpDraft;setEpsg(d.epsg);setDatum(d.datum);setThreshold(d.threshold);setMarks(d.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));setSelected(0);setDraftStatus("Đã trở về bản nháp đã lưu")};
+ const dialog=useRef<HTMLDialogElement>(null);
+ const [zoom,setZoom]=useState(1),[query,setQuery]=useState("");
+ const index=cameras.findIndex(c=>c.id===view);
+ const choose=(id:number)=>{if(id!==view){setUrl("");setView(id)}setZoom(1)};
+ const step=(delta:number)=>{const next=cameras[index+delta];if(next)choose(next.id)};
+ const visible=cameras.filter(c=>c.name.toLowerCase().includes(query.toLowerCase()));
+
  useEffect(()=>{let live=true;desktop.photoCameras(handle,sparse.job_id).then(v=>{if(live){setCameras(v);setView(v[0]?.id??0)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[handle,sparse.job_id]);
  useEffect(()=>{let live=true;let object="";setUrl("");if(view)desktop.photoCameraImage(handle,sparse.job_id,view).then(b=>{if(live){object=URL.createObjectURL(new Blob([new Uint8Array(b)],{type:"image/jpeg"}));setUrl(object)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false;if(object)URL.revokeObjectURL(object)}},[handle,sparse.job_id,view]);
  const camera=cameras.find(v=>v.id===view),mark=marks[selected],obs=mark?.images.find(v=>v.view_id===view);
@@ -15,8 +40,15 @@ export default function PhotoGcpEditor({handle,sparse}:{handle:string;sparse:Pho
   const json={version:1,model_sha256:sparse.model_sha256,epsg:code,vertical_datum:datum,max_control_residual_m:t,max_xy_rmse_m:t,max_z_rmse_m:t,max_check_3d_m:t,marks};
   const object=URL.createObjectURL(new Blob([JSON.stringify(json,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=object;a.download="gcp-"+sparse.job_id.slice(0,8)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);
  };
- return <details><summary>Đánh dấu GCP trên ảnh đã khử méo</summary>
- <p>Nhập tọa độ khảo sát thật (E,N,Z) và datum. Click cùng một điểm trên ít nhất ba ảnh, sau đó xuất JSON để nhập ở bước kiểm tra GCP. Không dùng tọa độ ước đoán.</p>
+ return <><button type="button" onClick={()=>dialog.current?.showModal()}>Mở trình xem ảnh và GCP</button>
+ <dialog ref={dialog} className="studio-survey-dialog" aria-label="Trình xem ảnh khảo sát">
+ <header className="studio-survey-header"><strong>Ảnh khảo sát · GCP</strong><span>{cameras.length} ảnh đã tái dựng · {dirty?"Chưa lưu":draftStatus}</span><button disabled={!loaded||saving||!dirty} onClick={()=>void saveDraft()}>{saving?"Đang lưu…":"Lưu bản nháp"}</button><button disabled={!loaded||saving||!dirty} onClick={discardDraft}>Bỏ thay đổi</button><button onClick={()=>dialog.current?.close()}>Đóng</button></header>
+ <div className="studio-survey-body"><aside className="studio-survey-list"><h3>Camera / ảnh</h3><input aria-label="Tìm tên ảnh" placeholder="Tìm ảnh…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="studio-survey-camera-list">{visible.map(c=><button key={c.id} aria-pressed={c.id===view} onClick={()=>choose(c.id)}><strong>{c.name}</strong><small>{c.width} × {c.height} px</small></button>)}</div></aside>
+ <div className="studio-survey-image"><div className="studio-survey-tools" role="toolbar" aria-label="Điều hướng ảnh"><button disabled={index<=0} onClick={()=>step(-1)}>Ảnh trước</button><button disabled={index<0||index>=cameras.length-1} onClick={()=>step(1)}>Ảnh sau</button><button disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v/1.5))}>Thu nhỏ</button><button disabled={zoom>=8} onClick={()=>setZoom(v=>Math.min(8,v*1.5))}>Phóng to</button><button onClick={()=>setZoom(1)}>Vừa chiều rộng</button><span>{Math.round(zoom*100)}% · {camera?.name??"Chưa chọn ảnh"}</span></div>
+ <div className="studio-survey-canvas">
+ {url&&camera&&<div className="studio-survey-frame" style={{width:zoom*100+"%"}}><img src={url} alt="Ảnh đã khử méo" style={{display:"block",width:"100%",height:"auto",cursor:mark?"crosshair":"default"}} onClick={e=>{if(!loaded||saving||!mark||!e.currentTarget.complete||e.currentTarget.naturalWidth<1)return;const r=e.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;const x=Math.max(0,Math.min(camera.width-1,(e.clientX-r.left)*camera.width/r.width));const y=Math.max(0,Math.min(camera.height-1,(e.clientY-r.top)*camera.height/r.height));update({images:[...mark.images.filter(v=>v.view_id!==view),{view_id:view,pixel:[x,y],sigma_px:1}]})}}/>{obs&&<span style={{position:"absolute",left:(obs.pixel[0]/camera.width*100)+"%",top:(obs.pixel[1]/camera.height*100)+"%",transform:"translate(-50%,-50%)",color:"#f43f5e",fontSize:24,pointerEvents:"none"}}>+</span>}</div>}
+{!url&&<p role="status">Chọn ảnh đã tái dựng để xem.</p>}</div></div>
+ <aside className="studio-survey-control"><h3>Điểm khống chế</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Nhập tọa độ khảo sát thật (E,N,Z) và datum. Click cùng một điểm trên ít nhất ba ảnh, sau đó xuất JSON để nhập ở bước kiểm tra GCP. Không dùng tọa độ ước đoán.</p>
  <label>EPSG <input value={epsg} onChange={e=>setEpsg(e.target.value)}/></label> <label>Datum cao độ <input value={datum} onChange={e=>setDatum(e.target.value)}/></label>
  <label>Ngưỡng kiểm tra (m) <input type="number" min="0.001" step="0.01" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label>
  <button disabled={marks.length>=512} onClick={()=>{setSelected(marks.length);setMarks(v=>[...v,{id:"P"+(v.length+1),role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
@@ -26,7 +58,5 @@ export default function PhotoGcpEditor({handle,sparse}:{handle:string;sparse:Pho
  <label>Sigma (m) <input type="number" step="0.01" value={mark.sigma_m} onChange={e=>update({sigma_m:Number(e.target.value)})}/></label>
  <button onClick={()=>{setMarks(v=>v.filter((_,i)=>i!==selected));setSelected(0)}}>Xóa điểm</button>
  </div>}
- <label>Ảnh <select value={view} onChange={e=>setView(Number(e.target.value))}>{cameras.map(c=><option key={c.id} value={c.id}>{c.id} · {c.name}</option>)}</select></label>
- {url&&camera&&<div style={{position:"relative",display:"inline-block",maxWidth:"100%"}}><img src={url} alt="Ảnh đã khử méo" style={{display:"block",maxWidth:"100%",cursor:mark?"crosshair":"default"}} onClick={e=>{if(!mark)return;const r=e.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;const x=Math.max(0,Math.min(camera.width-1,(e.clientX-r.left)*camera.width/r.width));const y=Math.max(0,Math.min(camera.height-1,(e.clientY-r.top)*camera.height/r.height));update({images:[...mark.images.filter(v=>v.view_id!==view),{view_id:view,pixel:[x,y],sigma_px:1}]})}}/>{obs&&<span style={{position:"absolute",left:(obs.pixel[0]/camera.width*100)+"%",top:(obs.pixel[1]/camera.height*100)+"%",transform:"translate(-50%,-50%)",color:"#f43f5e",fontSize:24,pointerEvents:"none"}}>+</span>}</div>}
- <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button>{error&&<p role="alert">{error}</p>}</details>;
+ <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button></fieldset><p role="status">{draftStatus}</p>{error&&<p role="alert">{error}</p>}</aside></div></dialog></>;
 }

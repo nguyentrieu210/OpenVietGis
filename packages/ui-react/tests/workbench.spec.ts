@@ -105,3 +105,17 @@ test('revoking a hidden plugin group resumes layout persistence',async({page})=>
  await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
  await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),layoutKey({account:'a',project:'p1',workspace:'gis'}))).toBe(true);
 });
+
+
+test('studio preset preserves at least 65 percent central document width at 1280px and clamps an oversized tool dock',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');
+ const map=page.getByTestId('map-panel');await expect(map).toBeVisible();const mount=await map.getAttribute('data-mount');
+ const body=page.locator('.ovg-workbench-body');
+ const ratio=async()=>{const m=await map.boundingBox(),b=await body.boundingBox();return m!.width/b!.width};
+ expect(await ratio()).toBeGreaterThanOrEqual(.65);
+ const sashes=page.locator('.dv-sash');const n=await sashes.count();let target:{x:number;y:number;width:number;height:number}|null=null;
+ for(let i=0;i<n;i++){const b=await sashes.nth(i).boundingBox();if(b&&b.height>200&&b.width<20){target=b;break}}
+ expect(target).not.toBeNull();
+ await page.mouse.move(target!.x+target!.width/2,target!.y+target!.height/2);await page.mouse.down();await page.mouse.move(900,target!.y+target!.height/2,{steps:12});await page.mouse.up();
+ await expect.poll(ratio).toBeGreaterThanOrEqual(.65);await expect(map).toHaveAttribute('data-mount',mount!);
+});

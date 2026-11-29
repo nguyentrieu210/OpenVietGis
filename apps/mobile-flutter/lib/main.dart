@@ -73,30 +73,34 @@ class MapPage extends ConsumerWidget{
         IconButton(tooltip:tr(vi,'Không gian làm việc','Workspaces'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
         IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
       ]),
-      body:Stack(children:[
-        Positioned.fill(child:NativeLocalMap(key:ValueKey(c.selected),controller:c)),
-        SafeArea(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.all(12),child:Card(child:Padding(
-          padding:const EdgeInsets.all(12), child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(tr(vi,'Chế độ độc lập','Standalone'),style:Theme.of(context).textTheme.titleSmall),
-            Text(c.selected==null?tr(vi,'Chưa mở kho local','No local workspace open'):'Local • ${c.selected!.substring(0,8)}'),
-            if(c.busy)const LinearProgressIndicator(),
-            if(c.error!=null) Text(tr(vi,'Không mở được kho local','Local storage unavailable')),
-          ]),
-        ))))),
-      ]),
-      floatingActionButton:FloatingActionButton.extended(
-        onPressed:()=>showModalBottomSheet<void>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:(){Navigator.pop(sheet);context.push('/workspaces');}),
-          ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/unified');}),
-          ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(importFile(context,c));}),
-          ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(exportFile(context,c));}),
-          ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/attributes');}),
-          ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/survey');}),
-          ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/processing');}),
-          ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:(){Navigator.pop(sheet);context.push('/cloud');}),
-          ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
-        ]))),
-        icon:const Icon(Icons.menu),label:Text(tr(vi,'Công cụ','Tools')),
+      body:OvgAdaptiveWorkspace(
+        toolsLabel:tr(vi,'Công cụ','Tools'),
+        map:Stack(children:[
+          Positioned.fill(child:NativeLocalMap(key:ValueKey(c.selected),controller:c)),
+          SafeArea(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.all(12),child:Card(child:Padding(
+            padding:const EdgeInsets.all(12), child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(tr(vi,'Chế độ độc lập','Standalone'),style:Theme.of(context).textTheme.titleSmall),
+              Text(c.selected==null?tr(vi,'Chưa mở kho local','No local workspace open'):'Local • ${c.selected!.substring(0,8)}'),
+              if(c.busy)const LinearProgressIndicator(),
+              if(c.error!=null) Text(tr(vi,'Không mở được kho local','Local storage unavailable')),
+            ]),
+          ))))),
+        ]),
+        tools:Builder(builder:(toolContext){
+          void closeSheet(){final nav=Navigator.of(toolContext);if(nav.canPop())nav.pop();}
+          void go(String route){closeSheet();context.push(route);}
+          return ListView(padding:const EdgeInsets.symmetric(vertical:8),children:[
+            ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:()=>go('/workspaces')),
+            ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:()=>go('/unified')),
+            ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(importFile(context,c));}),
+            ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(exportFile(context,c));}),
+            ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:()=>go('/attributes')),
+            ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:()=>go('/survey')),
+            ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:()=>go('/processing')),
+            ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:()=>go('/cloud')),
+            ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
+          ]);
+        }),
       ),
     );
   }
