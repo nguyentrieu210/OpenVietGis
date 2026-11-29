@@ -16,6 +16,12 @@ Cập nhật 29/11/2026. Mã nguồn đã hợp nhất các nhánh Desktop, Mobi
 
 GitHub Actions có thể yêu cầu đăng nhập; artifact thử nghiệm có hạn lưu trữ. Không tải artifact từ workflow lỗi hoặc SHA không xác định. Không coi link workflow là file cài đặt. Không tắt SmartScreen, Gatekeeper hay bảo vệ thiết bị để sử dụng bản chưa nghiệm thu. Chỉ phân phối bộ cài sau kiểm tra bảo mật, giấy phép, SHA-256, nguồn chính xác, signing và rollback phù hợp.
 
+## Artifact kiểm thử đã tạo
+- [Windows x64 (NSIS)](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730/artifacts/15318291056).
+- [Linux x64 (DEB)](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730/artifacts/15318350639).
+
+Cả hai từ SHA a52ff34c7f429855bd835d22bbf47da1ce738306, job đóng gói thành công; cần đăng nhập GitHub, chưa ký/kiểm định đầy đủ và không phải bản phát hành production. Artifact hết hạn theo chính sách GitHub Actions.
+
 ## Hướng dẫn phát triển
 - [Desktop](../apps/desktop/README.md) / [SPEC 074](../specs/074-cross-platform-native-desktop/).
 - [Mobile](mobile/README.vi.md) / [SPEC 073](../specs/073-native-mobile-platform/).

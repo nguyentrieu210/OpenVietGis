@@ -108,6 +108,17 @@ fn worker_err(err: WorkerError) -> Failure {
             Some(code) => EditError::validation(code, err.message).into(),
             None => EditError::detail(422, err.message).into(),
         }
+    } else if err.status == StatusCode::PAYLOAD_TOO_LARGE {
+        match err.code {
+            Some(code) => EditError::Platform {
+                status: 413,
+                code,
+                message: err.message,
+                details: None,
+            }
+            .into(),
+            None => EditError::detail(413, err.message).into(),
+        }
     } else if err.status == StatusCode::SERVICE_UNAVAILABLE {
         EditError::detail(503, err.message).into()
     } else {
