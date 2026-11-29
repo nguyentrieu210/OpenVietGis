@@ -579,6 +579,26 @@ impl<'a> ProjectRead<'a> {
         Ok(self.page(items, next))
     }
 
+    /// Cache grants are only issued for explicitly enrolled unrestricted
+    /// projects. Scoped GIS accounts may read live pages but never cache them.
+    pub async fn mobile_offline_epoch(&mut self) -> Result<(i64, i64), AppError> {
+        self.require_unrestricted()?;
+        let value = sqlx::query_as::<_, (i64, i64)>(
+            "SELECT last_cursor, permission_epoch FROM integration_hub.project_event_counters
+             WHERE organization_id=$1 AND project_id=$2 FOR SHARE",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| AppError::conflict("OFFLINE_NOT_READY", "Project sync counter is unavailable."))?;
+        if value.0 < 0 || value.1 < 1 {
+            return Err(AppError::conflict("OFFLINE_NOT_READY", "Project sync counter is invalid."));
+        }
+        Ok(value)
+    }
+
     pub async fn get_layer(&mut self, layer_id: Uuid) -> Result<Value, AppError> {
         let row = self
             .layer_rows(Some(layer_id), None, 1)

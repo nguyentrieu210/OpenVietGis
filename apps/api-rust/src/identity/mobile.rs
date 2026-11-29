@@ -90,6 +90,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
+        .route("/mobile/organizations/{org}/projects/{project}/offline-package", post(offline_package))
         .layer(DefaultBodyLimit::max(8192))
 }
 #[derive(Deserialize)]
@@ -337,4 +338,93 @@ mod mobile_feature_tests {
         page.content_revision = "A".repeat(64);
         assert!(!valid_mobile_feature_page(&page));
     }
+}
+
+/* Explicit per-user/project/device enrollment, no generic download grant.
+ * Disabled unless an operator sets both allowlist and signing key. The native
+ * host must pin the public key out of band; the response never grants trust. */
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfflinePackageRequest { layers: Vec<Uuid>, consent: bool }
+
+fn offline_enrolled(org:Uuid, project:Uuid, user:Uuid, device:Uuid)->bool {
+    let wanted=format!("{org}/{project}/{user}/{device}");
+    std::env::var("OVG_MOBILE_OFFLINE_READ_ALLOWLIST").ok()
+        .filter(|s|s.len()<=65536)
+        .is_some_and(|s|s.split(',').any(|entry|entry.trim()==wanted))
+}
+
+async fn offline_package(
+    State(state): State<AppState>,
+    Path((org,project)): Path<(Uuid,Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<OfflinePackageRequest>,
+) -> Result<PrivateJson<Value>, IdentityError> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+    let raw=access(&headers)?;
+    let (client, issuer, _)=config(&state)?;
+    let pool=database(&state)?;
+    let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
+    let denied=||IdentityError::Http(StatusCode::FORBIDDEN,"offline cache enrollment required");
+    if !input.consent || input.layers.is_empty() || input.layers.len()>8
+       || input.layers.iter().any(Uuid::is_nil)
+       || input.layers.iter().collect::<std::collections::HashSet<_>>().len()!=input.layers.len()
+       || !offline_enrolled(org,project,actor.user_id,actor.device_id) {
+        return Err(denied());
+    }
+    let key_id=std::env::var("OVG_MOBILE_OFFLINE_KEY_ID").map_err(|_|unavailable())?;
+    if key_id.is_empty()||key_id.len()>128||!key_id.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-.".contains(&b)){return Err(unavailable());}
+    let key=std::env::var("OVG_MOBILE_OFFLINE_SIGNING_KEY_HEX").map_err(|_|unavailable())?;
+    let seed:[u8;32]=hex::decode(key).map_err(|_|unavailable())?.try_into().map_err(|_|unavailable())?;
+    if seed.iter().all(|b|*b==0){return Err(unavailable());}
+    let signer=SigningKey::from_bytes(&seed);
+    let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_read(pool,org,project,&client,raw).await?;
+    if read.is_gis_scoped(){return Err(denied());}
+    let (cursor,epoch)=read.mobile_offline_epoch().await?;
+    let mut pages=Vec::new();
+    let mut total=0usize;
+    for layer in input.layers{
+        let meta=read.get_layer(layer).await?;
+        let source=&meta["source"];
+        // Bootstrap v1 lacks an explicit CRS field. Only native WGS84 can
+        // be installed without losing coordinate reference information.
+        if source["stored_crs"]["code"]!=4326||source["validation_state"]!="ready" {return Err(denied());}
+        let content=source["content_revision"].as_str().ok_or_else(unavailable)?;
+        let schema=source["schema_revision"].as_str().ok_or_else(unavailable)?;
+        let source_id=meta["source_id"].as_str().ok_or_else(unavailable)?;
+        let request=ovg_storage::catalog::FeatureRequest{layer_id:layer,content_revision:content,schema_revision:schema,include_geometry:true,response_crs:Some(4326)};
+        let mut rows=Vec::new();
+        let mut after:Option<String>=None;
+        loop{
+            let page=read.feature_page(&request,after.as_deref(),100).await?;
+            let items=page["items"].as_array().ok_or_else(unavailable)?;
+            total+=items.len();
+            if total>5000{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package feature limit"));}
+            for item in items{
+                let mut geometry=item["geometry"].clone();
+                if let Some(g)=geometry.as_object_mut(){g.remove("coordinate_reference");}
+                rows.push(json!({"feature_id":item["feature_id"],"geometry":geometry,"properties":item["attributes"],"content_revision":content}));
+            }
+            // Bound serialized payload before acquiring another page.
+            if serde_json::to_vec(&rows).map_err(|_|unavailable())?.len()>12*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
+            match page["next_after_feature_id"].as_str(){
+                None=>break,
+                Some(next) if after.as_deref()!=Some(next)=>after=Some(next.to_owned()),
+                _=>return Err(unavailable()),
+            }
+        }
+        pages.push(json!({"layer_id":layer,"source_id":source_id,"content_revision":content,"schema_revision":schema,"cursor":cursor,"permission_epoch":epoch,"cacheable":true,"features":rows,"has_more":false,"next_offset":null}));
+        if serde_json::to_vec(&pages).map_err(|_|unavailable())?.len()>12*1024*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"offline package byte limit"));}
+    }
+    if read.mobile_offline_epoch().await?!=(cursor,epoch){return Err(IdentityError::Http(StatusCode::CONFLICT,"offline package changed"));}
+    let package=serde_json::to_vec(&pages).map_err(|_|unavailable())?;
+    let now=chrono::Utc::now().timestamp_millis();
+    // Read-only short lease; no edit authority and no cross-session reuse.
+    let claims=json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":false});
+    let payload=serde_json::to_vec(&claims).map_err(|_|unavailable())?;
+    let signature=signer.sign(&payload).to_bytes();
+    read.commit().await?;
+    Ok(no_store(json!({"lease":STANDARD.encode(payload),"signature":STANDARD.encode(signature),"package":STANDARD.encode(package),"server_ms":now,"profile":"mobile_offline_read_only"})))
 }
