@@ -7,6 +7,8 @@ COPY apps/api/openvietgis_api/adapters/formats/raster_worker.py apps/api/openvie
 COPY apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
 COPY apps/api/openvietgis_api/adapters/formats/terrain_worker.py apps/api/openvietgis_api/adapters/formats/terrain_worker.py
 COPY crates crates
+COPY tools/qgis-packager-rust tools/qgis-packager-rust
+COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
 COPY apps/api/openvietgis_api/domains/platform_errors.py apps/api/openvietgis_api/domains/platform_errors.py

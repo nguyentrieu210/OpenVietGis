@@ -439,7 +439,7 @@ except TransferFormatError as exc:
     print(json.dumps({"ok": False, "status": 422, "code": exc.code, "message": exc.message}))
     sys.exit(2)
 except PlatformValidationError as exc:
-    print(json.dumps({"ok": False, "status": 422, "message": exc.message}))
+    print(json.dumps({"ok": False, "status": 422, "code": exc.code, "message": exc.message}))
     sys.exit(2)
 except ValueError as exc:
     print(json.dumps({"ok": False, "status": 422, "message": str(exc)}))
@@ -455,6 +455,7 @@ static SEM: Semaphore = Semaphore::const_new(WORKERS);
 
 #[derive(Debug)]
 pub(crate) struct WorkerError {
+    pub(crate) code: Option<&'static str>,
     pub(crate) status: StatusCode,
     pub(crate) message: String,
 }
@@ -481,6 +482,7 @@ pub(crate) async fn run_export(mut req: Value) -> Result<ExportArtifact, WorkerE
     let bytes = tokio::fs::read(&out_path)
         .await
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("read export artifact failed: {err}"),
         })?;
@@ -501,6 +503,7 @@ pub(crate) async fn run_sync_diff(
 ) -> Result<Value, WorkerError> {
     let work = WorkDir(std::env::temp_dir().join(format!("ovg-e12-diff-{}", Uuid::new_v4())));
     std::fs::create_dir_all(&work.0).map_err(|err| WorkerError {
+        code: None,
         status: StatusCode::INTERNAL_SERVER_ERROR,
         message: format!("create worker dir failed: {err}"),
     })?;
@@ -508,6 +511,7 @@ pub(crate) async fn run_sync_diff(
     tokio::fs::write(&upload_path, upload_bytes)
         .await
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("write upload artifact failed: {err}"),
         })?;
@@ -517,6 +521,7 @@ pub(crate) async fn run_sync_diff(
 
 async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
     let _permit = SEM.acquire().await.map_err(|_| WorkerError {
+        code: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         message: "worker semaphore closed".to_owned(),
     })?;
@@ -524,6 +529,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
     tokio::fs::create_dir_all(work_dir)
         .await
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("create worker root: {err}"),
         })?;
@@ -533,6 +539,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
         tokio::fs::set_permissions(work_dir, std::fs::Permissions::from_mode(0o700))
             .await
             .map_err(|_| WorkerError {
+                code: None,
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 message: "secure worker directory failed".into(),
             })?;
@@ -543,11 +550,13 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|err| WorkerError {
+                    code: None,
                     status: StatusCode::INTERNAL_SERVER_ERROR,
                     message: format!("create pkg dir: {err}"),
                 })?;
         }
         tokio::fs::write(&p, b"").await.map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("write pkg init: {err}"),
         })?;
@@ -558,6 +567,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|err| WorkerError {
+                    code: None,
                     status: StatusCode::INTERNAL_SERVER_ERROR,
                     message: format!("create mod dir: {err}"),
                 })?;
@@ -565,6 +575,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
         tokio::fs::write(&p, body)
             .await
             .map_err(|err| WorkerError {
+                code: None,
                 status: StatusCode::INTERNAL_SERVER_ERROR,
                 message: format!("write module: {err}"),
             })?;
@@ -573,18 +584,21 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
     let req_path = work_dir.join("req.json");
     let drv_path = work_dir.join("driver.py");
     let req_bytes = serde_json::to_vec(&request).map_err(|err| WorkerError {
+        code: None,
         status: StatusCode::INTERNAL_SERVER_ERROR,
         message: format!("serialize worker request: {err}"),
     })?;
     tokio::fs::write(&req_path, req_bytes)
         .await
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("write req.json: {err}"),
         })?;
     tokio::fs::write(&drv_path, DRIVER)
         .await
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("write driver.py: {err}"),
         })?;
@@ -610,10 +624,12 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
     let out = tokio::time::timeout(TIMEOUT, cmd.output())
         .await
         .map_err(|_| WorkerError {
+            code: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             message: "transfer worker timed out".to_owned(),
         })?
         .map_err(|err| WorkerError {
+            code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: format!("spawn transfer worker: {err}"),
         })?;
@@ -635,6 +651,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
                 .unwrap_or("transfer worker failed")
                 .to_owned();
             return Err(WorkerError {
+                code: worker_code(status, val.get("code").and_then(Value::as_str)),
                 status,
                 message: msg,
             });
@@ -643,7 +660,67 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, WorkerError> {
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     Err(WorkerError {
+        code: None,
         status: StatusCode::INTERNAL_SERVER_ERROR,
         message: format!("transfer worker error: {stderr}"),
     })
+}
+
+// Only explicit public domain codes may cross the worker boundary.
+fn worker_code(status: StatusCode, code: Option<&str>) -> Option<&'static str> {
+    if !matches!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY | StatusCode::PAYLOAD_TOO_LARGE
+    ) {
+        return None;
+    }
+    match code {
+        Some("ARCHIVE_PATH_TRAVERSAL") => Some("ARCHIVE_PATH_TRAVERSAL"),
+        Some("ARCHIVE_SYMLINK_REJECTED") => Some("ARCHIVE_SYMLINK_REJECTED"),
+        Some("ARCHIVE_ENTRY_LIMIT_EXCEEDED") => Some("ARCHIVE_ENTRY_LIMIT_EXCEEDED"),
+        Some("ARCHIVE_ENCRYPTED") => Some("ARCHIVE_ENCRYPTED"),
+        Some("ARCHIVE_DUPLICATE_ENTRY") => Some("ARCHIVE_DUPLICATE_ENTRY"),
+        Some("ARCHIVE_SIZE_EXCEEDED") => Some("ARCHIVE_SIZE_EXCEEDED"),
+        Some("ARCHIVE_BOMB_REJECTED") => Some("ARCHIVE_BOMB_REJECTED"),
+        Some("INVALID_ZIP") => Some("INVALID_ZIP"),
+        Some("INVALID_GEOPACKAGE") => Some("INVALID_GEOPACKAGE"),
+        Some("CAD_FEATURE_LIMIT") => Some("CAD_FEATURE_LIMIT"),
+        Some("CAD_COORDINATE_LIMIT") => Some("CAD_COORDINATE_LIMIT"),
+        Some("CAD_CURVE_LIMIT") => Some("CAD_CURVE_LIMIT"),
+        Some("CAD_GEOMETRY_UNSUPPORTED") => Some("CAD_GEOMETRY_UNSUPPORTED"),
+        Some("INVALID_UTF8") => Some("INVALID_UTF8"),
+        Some("INVALID_JSON") => Some("INVALID_JSON"),
+        Some("INVALID_GEOJSON") => Some("INVALID_GEOJSON"),
+        Some("UNKNOWN_MEMBER") => Some("UNKNOWN_MEMBER"),
+        Some("DBF_NUMERIC_OVERFLOW") => Some("DBF_NUMERIC_OVERFLOW"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_codes_are_allowlisted_and_only_exposed_on_client_errors() {
+        assert_eq!(
+            worker_code(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some("CAD_GEOMETRY_UNSUPPORTED")
+            ),
+            Some("CAD_GEOMETRY_UNSUPPORTED")
+        );
+        assert_eq!(
+            worker_code(StatusCode::PAYLOAD_TOO_LARGE, Some("ARCHIVE_SIZE_EXCEEDED")),
+            Some("ARCHIVE_SIZE_EXCEEDED")
+        );
+        assert_eq!(
+            worker_code(StatusCode::INTERNAL_SERVER_ERROR, Some("INVALID_ZIP")),
+            None
+        );
+        assert_eq!(
+            worker_code(StatusCode::UNPROCESSABLE_ENTITY, Some("untrusted")),
+            None
+        );
+    }
 }
