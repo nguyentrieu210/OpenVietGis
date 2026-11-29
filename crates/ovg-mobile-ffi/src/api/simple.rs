@@ -10,6 +10,34 @@ const MAX_LOCAL_WORKSPACES: usize = 128;
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() { flutter_rust_bridge::setup_default_user_utils(); }
 
+/// Read-only field measurement. Use the shared ellipsoidal kernel, not a UI approximation.
+pub fn measure_survey_wgs84(kind:String,mut xy:Vec<f64>)->Result<String,String>{
+    use ovg_mobile_engine::{edit,measure};
+    let value=match kind.as_str(){
+        "line"=>{
+            let segments=measure::segments(4326,&xy).map_err(|e|e.to_string())?;
+            let distance:f64=segments.iter().map(|s|s.metres).sum();
+            serde_json::json!({"distance_m":distance,"segments":segments})
+        },
+        "polygon"=>{
+            edit::draft("polygon",&xy).map_err(|e|e.to_string())?;
+            if xy[..2]!=xy[xy.len()-2..]{let first=[xy[0],xy[1]];xy.extend(first);}
+            serde_json::to_value(measure::ring(4326,&xy).map_err(|e|e.to_string())?).map_err(|_|"MEASURE_SERIALIZE".to_owned())?
+        },
+        _=>return Err("INVALID_MEASURE_KIND".into())
+    };
+    Ok(value.to_string())
+}
+/// Decode a manually supplied GGA sentence; caller-provided time is not a receiver date.
+pub fn inspect_survey_gga(line:String,utc_ms:String)->Result<String,String>{
+    let utc=utc_ms.parse::<i64>().map_err(|_|"INVALID_UTC".to_owned())?;
+    let fix=ovg_mobile_engine::survey::parse_gga(&line,utc).map_err(|e|e.to_string())?;
+    serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
+}
+pub fn survey_crs_profile(epsg:u32)->Result<String,String>{
+    ovg_mobile_engine::crs::profile(epsg).map(|v|v.to_string()).map_err(|e|e.to_string())
+}
+
 fn root(path: &str)->Result<PathBuf,String>{
     let p=Path::new(path);
     if !p.is_absolute() {return Err("INVALID_PRIVATE_ROOT".into());}
