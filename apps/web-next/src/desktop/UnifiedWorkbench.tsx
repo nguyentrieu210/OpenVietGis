@@ -1,5 +1,7 @@
 import {RenderScheduler,parseTile} from "./resourceScheduler";
 import {exportMapLayout} from "./mapLayout";
+import LocalPluginPanel from "./LocalPluginPanel";
+import LocalTilesPanel from "./LocalTilesPanel";
 import OfflineScenePanel from "./OfflineScenePanel";
 import {vertices,moveVertex} from "./vertices";
 import ProcessingPanel from "./ProcessingPanel";
@@ -146,7 +148,7 @@ export default function UnifiedWorkbench(){
   if(asset?.id===id)return;
   if(asset){await unifiedAssets.close(opened.handle,asset.id);setAsset(undefined)}
   const a=await unifiedAssets.reopen(opened.handle,id);setAsset(a);setTiffMap(false);setAssetChunk("0");setAssetPreview(JSON.stringify(a,null,2));setRasterImage("");
-  if(a.metadata)setAssetWindow("0,0,"+Math.min(256,a.metadata.width)+","+Math.min(256,a.metadata.height));
+  if(a.kind==="tiff"&&a.metadata)setAssetWindow("0,0,"+Math.min(256,a.metadata.width)+","+Math.min(256,a.metadata.height));
  };
  const loadAsset=async()=>{
   if(!opened)return;
@@ -154,7 +156,7 @@ export default function UnifiedWorkbench(){
   if(epsg!==null&&(!Number.isInteger(epsg)||epsg<=0||epsg>4294967295))throw Error("INVALID_CRS");
   if(assetKind==="cad"&&!window.confirm("Xác nhận DXF POINT/LINE XY dùng WGS84?"))return;
   if(asset){await unifiedAssets.close(opened.handle,asset.id);setAsset(undefined)}
-  const a=await unifiedAssets.open(opened.handle,assetKind,epsg);if(a){setAsset(a);setAssetChunk("0");setAssetPreview(JSON.stringify(a,null,2));setRasterImage("");if(a.metadata)setAssetWindow("0,0,"+Math.min(256,a.metadata.width)+","+Math.min(256,a.metadata.height))}
+  const a=await unifiedAssets.open(opened.handle,assetKind,epsg);if(a){setAsset(a);setAssetChunk("0");setAssetPreview(JSON.stringify(a,null,2));setRasterImage("");if(a.kind==="tiff"&&a.metadata)setAssetWindow("0,0,"+Math.min(256,a.metadata.width)+","+Math.min(256,a.metadata.height))}
  };
  const readAsset=async()=>{
   if(!opened||!asset||!map.current)return;
@@ -212,12 +214,13 @@ export default function UnifiedWorkbench(){
  {globe&&<DesktopCesiumPanel key={opened.handle+":"+catalog.revision+":"+asset?.id+":"+tiffMap+":"+JSON.stringify(tiffStyle)} handle={opened.handle} revision={catalog.revision} asset={asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined} style={tiffStyle} center={map.current?[map.current.getCenter().lng,map.current.getCenter().lat]:[106.7,11]}/>}</>}
  {opened&&catalog&&<div className="ovg-local-table">
  <ProcessingPanel key={opened.handle+":"+catalog.revision} handle={opened.handle} revision={catalog.revision} picked={picked?{layer:pickedLayer,feature:String(picked.id)}:undefined} onPreview={data=>{(map.current?.getSource("processing-preview") as GeoJSONSource|undefined)?.setData(data)}} onCommit={async id=>{await refresh(opened.handle);setLayer(id);setVisibleLayers([id])}}/>
+ <LocalPluginPanel key={opened.handle+":"+catalog.revision} handle={opened.handle} revision={catalog.revision}/>
  <details><summary>Nhập dữ liệu lớn NDJSON</summary><p>Mỗi dòng một GeoJSON Feature WGS84 XY; tối đa 100.000 đối tượng, tạo lớp mới nguyên tử. Không dùng Undo cho thao tác nhập lớp.</p><input aria-label="Tên lớp nhập lớn" value={bulkName} onChange={e=>setBulkName(e.target.value)} maxLength={256}/><button disabled={busy||!bulkName.trim()} onClick={()=>void run(async()=>{const r=await unifiedAssets.importNDJSON(opened.handle,bulkName,catalog.revision);if(r){await refresh(opened.handle);setLayer(r.layer);setMessage("Đã nhập "+r.count+" đối tượng, revision "+r.revision)}})}>Chọn NDJSON</button></details>
  <details><summary>Giao dịch nhiều lớp</summary><p>Layer ID: {catalog.layers.map(l=>l.name+": "+l.id).join(" · ")}</p><textarea aria-label="Batch edits links" rows={5} value={batch} onChange={e=>setBatch(e.target.value)}/><button disabled={busy} onClick={()=>void run(apply)}>Commit nguyên tử</button><button disabled={!layer||busy} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:[106.7,11]},attributes:{}}],links:[]},null,2))}>Mẫu thêm điểm</button></details>
  <details><summary>Quan hệ và Virtual Layer</summary><select aria-label="Lớp nguồn" value={source} onChange={e=>setSource(e.target.value)}><option value="">Nguồn</option>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select><select aria-label="Lớp đích" value={target} onChange={e=>setTarget(e.target.value)}><option value="">Đích</option>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select><select aria-label="Cardinality" value={kind} onChange={e=>setKind(e.target.value)}><option value="one_one">1–1</option><option value="one_many">1–N</option><option value="many_many">N–N</option></select><button disabled={busy||!source||!target} onClick={()=>void run(async()=>{await unified.addRelation(opened.handle,source,target,kind,catalog.revision);await refresh(opened.handle)})}>Tạo quan hệ</button>
  <select aria-label="Lọc theo quan hệ" value={relation} onChange={e=>{setRelation(e.target.value);setCursor(null)}}><option value="">Không lọc quan hệ</option>{catalog.relations.map(r=><option key={r.id} value={r.id}>{option(r.source)} → {option(r.target)} · {r.id}</option>)}</select><input aria-label="Feature ID nguồn" value={sourceId} onChange={e=>{setSourceId(e.target.value);setCursor(null)}}/><textarea aria-label="Bộ lọc JSON" rows={3} value={filter} onChange={e=>{setFilter(e.target.value);setCursor(null)}}/></details>
  <details><summary>Tài nguyên CAD / Point Cloud / Raster</summary>
- <select aria-label="Loại tài nguyên" value={assetKind} onChange={e=>setAssetKind(e.target.value as UnifiedAssetKind)}>{["cad","las","laz","copc","glb","mbtiles","tiff"].map(k=><option key={k} value={k} disabled={k==="tiff"&&!native?.ogr_linked}>{k.toUpperCase()}</option>)}</select>
+ <select aria-label="Loại tài nguyên" value={assetKind} onChange={e=>setAssetKind(e.target.value as UnifiedAssetKind)}>{["cad","las","laz","copc","glb","tiles3d","mbtiles","tiff"].map(k=><option key={k} value={k} disabled={k==="tiff"&&!native?.ogr_linked}>{k.toUpperCase()}</option>)}</select>
  <label>EPSG điểm <input value={assetEpsg} onChange={e=>setAssetEpsg(e.target.value)} maxLength={10}/></label><button disabled={busy||!ready} onClick={()=>void run(loadAsset)}>Mở tài nguyên</button><button disabled={busy||!ready} onClick={()=>void run(attachAsset)}>Lưu bản sao vào dự án</button>
  <p>Tài nguyên lưu trong SQLite (đi kèm backup)</p>
  {persisted.filter(a=>!a.kind.startsWith("cad-native-")).map(a=><div key={a.id}><span>{a.kind.toUpperCase()} · {(a.bytes/1048576).toFixed(1)} MiB · {a.id.slice(0,8)}</span><button disabled={busy||!ready} onClick={()=>void run(()=>restoreAsset(a.id))}>Mở lại</button><button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Xóa bản sao tài nguyên trong dự án? File gốc không bị thay đổi."))return;await unifiedAssets.detach(opened.handle,a.id,catalog.revision);if(asset?.id===a.id){setAsset(undefined);setAssetPreview("");setRasterImage("")}await refresh(opened.handle)})}>Gỡ khỏi dự án</button></div>)}
@@ -231,7 +234,8 @@ export default function UnifiedWorkbench(){
  if(!Number.isInteger(n)||n<1||n>(asset.metadata?.bands??0)||!Number.isFinite(min)||!Number.isFinite(max)||min>=max)throw Error("INVALID_RASTER_STYLE");
  fitTiff();setTiffStyle({band:n,min,max});setTiffMap(true)})}>Hiển thị GeoTIFF trên bản đồ</button>
  {tiffMap&&<button onClick={()=>setTiffMap(false)}>Ẩn GeoTIFF</button>}</>}
- {asset.kind!=="mbtiles"&&<button disabled={busy||!ready} onClick={()=>void run(readAsset)}>Đọc khung / khối</button>}
+ {asset.kind!=="mbtiles"&&asset.kind!=="tiles3d"&&<button disabled={busy||!ready} onClick={()=>void run(readAsset)}>Đọc khung / khối</button>}
+ {asset.kind==="tiles3d"&&<LocalTilesPanel key={opened.handle+":"+catalog.revision+":"+asset.id} handle={opened.handle} revision={catalog.revision} asset={asset}/>}
  {["glb","las","laz","copc"].includes(asset.kind)&&<OfflineScenePanel key={opened.handle+":"+catalog.revision+":"+asset.id} handle={opened.handle} revision={catalog.revision} asset={asset} center={map.current?[map.current.getCenter().lng,map.current.getCenter().lat]:[106.7,11]}/>}
  <pre>{assetPreview}</pre>{rasterImage&&<img src={rasterImage} alt="Mẫu cửa sổ pixel GeoTIFF" width={256} height={256}/>}</>}
  </details>

@@ -12,8 +12,9 @@ fn native_cad(kind:&str)->bool{matches!(kind,"cad-native-dwg"|"cad-native-dxf")}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub struct CadVersion{pub asset:Uuid,pub parent:Uuid,pub parent_sha:String}
 fn profile(kind:&str,epsg:Option<u32>)->bool{match kind{
- "cad"=>epsg==Some(4326),"cad-native-dwg"|"cad-native-dxf"=>epsg.is_none(),"las"|"laz"|"copc"=>epsg.is_some_and(|e|e>0),"glb"|"mbtiles"|"tiff"=>epsg.is_none(),_=>false
+ "cad"=>epsg==Some(4326),"cad-native-dwg"|"cad-native-dxf"=>epsg.is_none(),"las"|"laz"|"copc"=>epsg.is_some_and(|e|e>0),"glb"|"mbtiles"|"tiff"|"tiles3d"=>epsg.is_none(),_=>false
 }}
+fn size_limit(kind:&str)->u64{if kind=="tiles3d"{128*1024*1024}else{MAX}}
 fn cancelled(c:&AtomicBool)->Result<()>{if c.load(Ordering::Acquire){Err(Error::Conflict)}else{Ok(())}}
 fn valid_payload_owner(db:&Connection,owner:&str,kind:&str,bytes:u64,sha:&str)->Result<bool>{
  Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM project_asset a WHERE a.id=?1 AND a.kind=?2 AND a.bytes=?3 AND a.sha256=?4 AND NOT EXISTS(SELECT 1 FROM cad_payload_alias c WHERE c.asset=a.id))",params![owner,kind,bytes,sha],|r|r.get(0))?)
@@ -56,7 +57,7 @@ impl Store{
  pub(super) fn attach_tx(tx:&rusqlite::Transaction<'_>,id:Uuid,kind:&str,epsg:Option<u32>,path:&Path,cancel:&AtomicBool,expected_sha:Option<&str>,parent:Option<(Uuid,&str)>)->Result<AssetMeta>{
   if id.is_nil()||!profile(kind,epsg){return Err(Error::Invalid)}
   let meta=std::fs::symlink_metadata(path).map_err(|_|Error::Storage)?;
-  if !meta.file_type().is_file()||meta.len()==0||meta.len()>MAX{return Err(Error::Limit)}
+  if !meta.file_type().is_file()||meta.len()==0||meta.len()>size_limit(kind){return Err(Error::Limit)}
   let mut input=std::fs::File::open(path).map_err(|_|Error::Storage)?;
   let (count,used):(u64,u64)=tx.query_row("SELECT count(*),coalesce(sum(bytes),0) FROM project_asset",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
   if count>=32||used.saturating_add(meta.len())>TOTAL{return Err(Error::Limit)}
@@ -129,7 +130,7 @@ impl Store{
   let db=self.db.lock().map_err(lock_err)?;
   let key=id.to_string();
   let (kind,epsg,bytes,sha256):(String,Option<u32>,u64,String)=db.query_row("SELECT kind,epsg,bytes,sha256 FROM project_asset WHERE id=?1",[&key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-  if bytes==0||bytes>MAX||!profile(&kind,epsg){return Err(Error::Invalid)}
+  if bytes==0||bytes>size_limit(&kind)||!profile(&kind,epsg){return Err(Error::Invalid)}
   let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or(Error::Invalid)?).map_err(|_|Error::Storage)?;
   let mut hash=Sha256::new();let mut total=0u64;let mut seq=0u32;
   let owner:Option<String>=db.query_row("SELECT owner FROM cad_payload_alias WHERE asset=?1",[&key],|r|r.get(0)).optional()?;
@@ -171,7 +172,7 @@ pub(crate) fn verify_assets(db:&Connection)->Result<bool>{
  while let Some(r)=rows.next()?{
   count+=1;let id:String=r.get(0)?;let kind:String=r.get(1)?;let epsg:Option<u32>=r.get(2)?;let size:u64=r.get(3)?;let digest:String=r.get(4)?;
   all=all.saturating_add(size);
-  if count>32||all>TOTAL||size==0||size>MAX||!profile(&kind,epsg)||Uuid::parse_str(&id).ok().is_none_or(|u|u.is_nil()||u.to_string()!=id){return Ok(false)}
+  if count>32||all>TOTAL||size==0||size>size_limit(&kind)||!profile(&kind,epsg)||Uuid::parse_str(&id).ok().is_none_or(|u|u.is_nil()||u.to_string()!=id){return Ok(false)}
   let owner:Option<String>=db.query_row("SELECT owner FROM cad_payload_alias WHERE asset=?1",[&id],|r|r.get(0)).optional()?;
   if let Some(owner)=owner{
    if kind!="cad-native-dxf"||!valid_payload_owner(db,&owner,&kind,size,&digest)?||db.query_row("SELECT EXISTS(SELECT 1 FROM project_asset_chunk WHERE asset=?1)",[&id],|r|r.get::<_,bool>(0))?{return Ok(false)}

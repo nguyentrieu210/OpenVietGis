@@ -27,7 +27,8 @@ type Result<T>=std::result::Result<T,Error>;
 fn json<T:Serialize>(v:&T)->Result<String>{serde_json::to_string(v).map_err(|_|Error::Invalid)}
 fn decode<T:serde::de::DeserializeOwned>(v:&str)->Result<T>{serde_json::from_str(v).map_err(|_|Error::Invalid)}
 const APP:i64=0x4f564750;
-const VERSION:i64=10;
+const VERSION:i64=11;
+const V11_MARKER:&str="-- V11 local 3D Tiles asset profile";
 const V10_MARKER:&str="-- V10 additive CAD history storage";
 const V9_MARKER:&str="-- V9 additive linked CAD source CRS";
 const V8_MARKER:&str="-- V8 additive CAD GIS links";
@@ -122,9 +123,10 @@ impl Store{
   db.pragma_update(None,"trusted_schema","OFF")?;
   let app:i64=db.pragma_query_value(None,"application_id",|r|r.get(0))?;
   let version:i64=db.pragma_query_value(None,"user_version",|r|r.get(0))?;
-  if app!=APP||!matches!(version,2|3|4|5|6|7|8|9|VERSION){return Err(Error::Unsupported)}
+  if app!=APP||!matches!(version,2|3|4|5|6|7|8|9|10|VERSION){return Err(Error::Unsupported)}
   let schema=include_str!("schema.sql");
-  let (v9,v10_addition)=schema.split_once(V10_MARKER).ok_or(Error::Unsupported)?;
+  let (v10,v11_addition)=schema.split_once(V11_MARKER).ok_or(Error::Unsupported)?;
+  let (v9,v10_addition)=v10.split_once(V10_MARKER).ok_or(Error::Unsupported)?;
   let (v8,v9_addition)=v9.split_once(V9_MARKER).ok_or(Error::Unsupported)?;
   let (v7,v8_addition)=v8.split_once(V8_MARKER).ok_or(Error::Unsupported)?;
   let (v6,v7_addition)=v7.split_once(V7_MARKER).ok_or(Error::Unsupported)?;
@@ -132,7 +134,7 @@ impl Store{
   let (v4,v5_addition)=v5.split_once(V5_MARKER).ok_or(Error::Unsupported)?;
   let (v3,v4_addition)=v4.split_once(V4_MARKER).ok_or(Error::Unsupported)?;
   let (v2,v3_addition)=v3.split_once(V3_MARKER).ok_or(Error::Unsupported)?;
-  let oracle=Connection::open_in_memory()?;oracle.execute_batch(match version{2=>v2,3=>v3,4=>v4,5=>v5,6=>v6,7=>v7,8=>v8,9=>v9,_=>schema})?;
+  let oracle=Connection::open_in_memory()?;oracle.execute_batch(match version{2=>v2,3=>v3,4=>v4,5=>v5,6=>v6,7=>v7,8=>v8,9=>v9,10=>v10,_=>schema})?;
   if schema_signature(&db)?!=schema_signature(&oracle)?{return Err(Error::Unsupported)}
   db.pragma_update(None,"trusted_schema","ON")?;
   let check:String=db.pragma_query_value(None,"quick_check",|r|r.get(0))?;
@@ -147,7 +149,8 @@ impl Store{
    if version<=6{tx.execute_batch(v7_addition)?;}
    if version<=7{tx.execute_batch(v8_addition)?;}
    if version<=8{tx.execute_batch(v9_addition)?;}
-   tx.execute_batch(v10_addition)?;tx.pragma_update(None,"user_version",VERSION)?;tx.commit()?;
+   if version<=9{tx.execute_batch(v10_addition)?;}
+   tx.execute_batch(v11_addition)?;tx.pragma_update(None,"user_version",VERSION)?;tx.commit()?;
   }
   Ok(Self{db:Mutex::new(db)})
  }

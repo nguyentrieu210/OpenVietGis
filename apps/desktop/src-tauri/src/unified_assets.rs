@@ -6,7 +6,7 @@ use std::path::Path;
 type R<T>=Result<T,&'static str>;
 pub enum Asset{
  Cad(crate::resource_files::Cad),Las(crate::resource_files::Las),Cloud(crate::compressed_points::Cloud),
- Glb(crate::resource_files::Glb),Raster(ovg_local_storage::mbtiles::Archive,tempfile::NamedTempFile),
+ Glb(crate::resource_files::Glb),Tiles(crate::local_tiles::LocalTiles),Raster(ovg_local_storage::mbtiles::Archive,tempfile::NamedTempFile),
  #[cfg(feature="native-ogr")] Tiff(ovg_native_providers::ogr::RasterSource)
 }
 #[derive(Serialize,Clone)]
@@ -19,6 +19,7 @@ impl Entry{
    "las" if epsg.is_some_and(|n|n>0)=>Asset::Las(crate::resource_files::Las::open(path)?),
    "laz"|"copc" if epsg.is_some_and(|n|n>0)=>Asset::Cloud(crate::compressed_points::Cloud::open(path,kind=="copc")?),
    "glb" if epsg.is_none()=>Asset::Glb(crate::resource_files::Glb::open(path)?),
+   "tiles3d" if epsg.is_none()=>Asset::Tiles(crate::local_tiles::LocalTiles::open(path)?),
    "mbtiles" if epsg.is_none()=>{
     let staged=crate::gpkg_import::sqlite_snapshot(path,512*1024*1024)?;
     let archive=ovg_local_storage::mbtiles::Archive::open(staged.path()).map_err(|_|"INVALID_MBTILES")?;
@@ -31,6 +32,7 @@ impl Entry{
   let (count,metadata,epsg)=match &asset{
    Asset::Cad(a)=>(a.count(),Value::Null,epsg),Asset::Las(a)=>(a.count(),Value::Null,epsg),
    Asset::Cloud(a)=>(a.count(),Value::Null,epsg),Asset::Glb(a)=>(a.len(),Value::Null,None),
+   Asset::Tiles(a)=>(a.count(),serde_json::json!({"tileset":a.manifest()}),None),
    Asset::Raster(..)=>(0,Value::Null,Some(3857)),
    #[cfg(feature="native-ogr")]
    Asset::Tiff(a)=>(0,serde_json::to_value(&a.info).map_err(|_|"INVALID_RASTER")?,a.info.epsg)
@@ -45,6 +47,7 @@ pub async fn unified_asset_open(window:WebviewWindow,u:State<'_,Unified>,handle:
   s.with(handle,|_|Ok(()))?;
   let (name,ext):(&str,&[&str])=match kind.as_str(){
    "cad"=>("DXF WGS84 XY",&["dxf"]),"las"=>("LAS",&["las"]),"laz"|"copc"=>("LAZ / COPC",&["laz"]),
+   "tiles3d"=>("Local 3D Tiles 1.1 ZIP",&["zip"]),
    "glb"=>("Self-contained GLB",&["glb"]),"mbtiles"=>("Raster MBTiles",&["mbtiles"]),
    #[cfg(feature="native-ogr")] "tiff"=>("GeoTIFF",&["tif","tiff"]),
    _=>return Err("UNSUPPORTED_FORMAT")
@@ -66,6 +69,7 @@ pub async fn unified_asset_read(window:WebviewWindow,u:State<'_,Unified>,handle:
    Asset::Las(a)=>a.chunk(chunk)?,
    Asset::Cloud(a)=>if let Some(b)=bounds{a.query(b,level.ok_or("LOD_REQUIRED")?)?}else{a.chunk(chunk)?},
    Asset::Glb(a)=>a.bytes(),
+   Asset::Tiles(_)=>return Err("TILESET_USE_REVISION_SCENE_READ"),
    Asset::Raster(a,_)=>{
     let [z,x,y]=tile.ok_or("TILE_REQUIRED")?;
     if z>22||x>=(1u32<<z)||y>=(1u32<<z){return Err("INVALID_TILE")}
@@ -98,7 +102,7 @@ mod tests{
 }
 
 pub fn filename(kind:&str)->R<&'static str>{Ok(match kind{
- "cad"=>"source.dxf","las"=>"source.las","laz"|"copc"=>"source.laz","glb"=>"source.glb","mbtiles"=>"source.mbtiles","tiff"=>"source.tif",_=>return Err("UNSUPPORTED_FORMAT")
+ "cad"=>"source.dxf","las"=>"source.las","laz"|"copc"=>"source.laz","glb"=>"source.glb","tiles3d"=>"source.zip","mbtiles"=>"source.mbtiles","tiff"=>"source.tif",_=>return Err("UNSUPPORTED_FORMAT")
 })}
 #[tauri::command]
 pub async fn unified_asset_attach(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,kind:String,epsg:Option<u32>,expected:String)->Reply<Option<ovg_project_store::asset_store::AssetMeta>>{
@@ -179,6 +183,7 @@ pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle
    }
    match &mut e.asset{
    Asset::Glb(a) if chunk==0=>Ok(a.bytes()),
+   Asset::Tiles(a)=>a.read(chunk,&read.token.flag),
    Asset::Las(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
    Asset::Cloud(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
    _=>Err("SCENE_ASSET_UNSUPPORTED")

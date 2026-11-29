@@ -46,3 +46,7 @@ CREATE TABLE cad_link_navigation(revision INTEGER PRIMARY KEY REFERENCES cad_lin
 -- V10 additive CAD history storage
 CREATE TABLE cad_payload_alias(asset TEXT PRIMARY KEY REFERENCES project_asset(id) ON DELETE CASCADE,owner TEXT NOT NULL REFERENCES project_asset(id) ON DELETE RESTRICT,CHECK(asset<>owner));
 CREATE TABLE cad_command_receipt(asset TEXT PRIMARY KEY REFERENCES cad_version(asset) ON DELETE CASCADE,commands_json TEXT NOT NULL CHECK(length(commands_json) BETWEEN 2 AND 32768));
+
+-- V11 local 3D Tiles asset profile
+-- Semantic upgrade: project_asset accepts tiles3d with NULL EPSG and <=128 MiB.
+-- The existing physical table remains unchanged; older readers reject version 11.

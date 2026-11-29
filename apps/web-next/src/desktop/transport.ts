@@ -36,6 +36,12 @@ export type PhotoRenderReceipt={job_id:string;result:{revision:number;tiles:numb
 export type PhotoOverview={width:number;height:number;corners:[[number,number],[number,number],[number,number],[number,number]];rgba:Uint8ClampedArray};
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
+export type LocalPluginManifest={extension_key:string;version:string;api_compatibility:string;display_name:string;description:string;permissions:string[];commands:{id:string;label:string;required_permission:string}[];capabilities:string[]};
+export const localPlugins={
+ status:()=>host().core.invoke<{managed:boolean;cloud:boolean;reason:string;standalone_fallback:boolean;plugin_catalog:string}>("desktop_connected_status"),
+ manifest:(handle:string)=>host().core.invoke<LocalPluginManifest>("desktop_plugin_manifest",{handle}),
+ run:(handle:string,expected:string,key:string,version:string,command:string,consent:boolean)=>host().core.invoke<{revision:string;data:unknown}>("desktop_plugin_run",{handle,expected,key,version,command,consent}),
+};
 export const desktop={
   photoXYZ:async(handle:string,id:string,z:number,x:number,y:number,signal:AbortSignal):Promise<Uint8ClampedArray>=>{
     if(![z,x,y].every(Number.isSafeInteger)||z<0||z>24||x<0||y<0||x>=2**z||y>=2**z)throw Error("INVALID_TILE");
@@ -236,8 +242,8 @@ export const unified={
  schema:(handle:string,layer:string,fields:AttributeField[],expected:string)=>host().core.invoke<string>("unified_schema",{handle,layer,fields,expected}),
 };
 
-export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff";
-export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[]}|null};
+export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff"|"tiles3d";
+export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];tileset?:unknown}|null};
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
 export const unifiedAssets={

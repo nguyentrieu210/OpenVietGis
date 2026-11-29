@@ -42,7 +42,7 @@ fn row(i:u64)->BulkRow{
   let (schema,_)=include_str!("../src/schema.sql").split_once("-- V3 additive assets and bulk import").unwrap();
   db.execute_batch(schema).unwrap();db.pragma_update(None,"application_id",0x4f564750i64).unwrap();db.pragma_update(None,"user_version",2).unwrap();}
  let s=Store::reopen(&p).unwrap();assert_eq!(s.revision().unwrap(),0);assert!(s.assets().unwrap().is_empty());assert!(s.integrity().unwrap());drop(s);
- let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,10);
+ let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,11);
 }
 #[test]fn detects_tampered_resource_chunk(){
  let d=tempfile::tempdir().unwrap();let p=d.path().join("p.sqlite");let src=d.path().join("src");std::fs::write(&src,b"original").unwrap();
@@ -58,7 +58,7 @@ fn row(i:u64)->BulkRow{
   db.execute("INSERT INTO layer(id,name) VALUES(?1,'old')",[id.to_string()]).unwrap();
  }
  let s=Store::reopen(&p).unwrap();assert_eq!(s.catalog().unwrap().layers[0].id,id);assert!(s.cad_link(id,0).unwrap().is_none());assert!(s.integrity().unwrap());drop(s);
- let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,10);
+ let db=rusqlite::Connection::open(&p).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,11);
 }
 #[test]fn linked_asset_and_feature_commit_rolls_back_together(){
  use ovg_project_store::{Batch,Edit,cad_link::{Binding,CadPublication}};
@@ -104,4 +104,20 @@ fn row(i:u64)->BulkRow{
  let steps=serde_json::json!([{"type":"transform","entity":"AB","edit":{"type":"move","dx":1.,"dy":2.}},{"type":"undo"},{"type":"redo"}]);
  s.attach_cad_command_version(child,"cad-native-dxf",&b,1,&bh,base,&ah,&steps,&cancel).unwrap();assert_eq!(s.cad_commands(child,2).unwrap(),Some(steps.clone()));
  s.checkpoint().unwrap();drop(s);let s=Store::reopen(&p).unwrap();assert_eq!(s.cad_commands(child,2).unwrap(),Some(steps));assert!(s.integrity().unwrap());
+}
+
+#[test]fn v10_upgrade_and_tiles_payload_backup_roundtrip(){
+ let d=tempfile::tempdir().unwrap();let p=d.path().join("v10.sqlite");
+ {let db=rusqlite::Connection::open(&p).unwrap();
+  let (schema,_)=include_str!("../src/schema.sql").split_once("-- V11 local 3D Tiles asset profile").unwrap();
+  db.execute_batch(schema).unwrap();db.pragma_update(None,"application_id",0x4f564750i64).unwrap();db.pragma_update(None,"user_version",10).unwrap();}
+ let s=Store::reopen(&p).unwrap();let cancel=AtomicBool::new(false);
+ let src=d.path().join("tiles.zip");let data=b"opaque verified-by-host tile archive";std::fs::write(&src,data).unwrap();
+ let id=Uuid::new_v4();assert!(s.attach_asset(id,"tiles3d",Some(4326),&src,0,&cancel).is_err());assert_eq!(s.revision().unwrap(),0);
+ let a=s.attach_asset(id,"tiles3d",None,&src,0,&cancel).unwrap();assert!(s.integrity().unwrap());
+ let backup=d.path().join("backup.sqlite");s.backup_copy(&backup,1,&cancel).unwrap();drop(s);std::fs::remove_file(&src).unwrap();
+ let restore=d.path().join("restore.sqlite");assert_eq!(Store::restore_copy(&backup,&restore,&cancel).unwrap(),1);
+ let s=Store::reopen(&restore).unwrap();let out=d.path().join("materialized.zip");assert_eq!(s.materialize_asset(id,&out,&cancel).unwrap(),a);assert_eq!(std::fs::read(&out).unwrap(),data);
+ assert_eq!(s.detach_asset(id,1).unwrap(),2);assert!(s.integrity().unwrap());
+ let db=rusqlite::Connection::open(&restore).unwrap();let v:i64=db.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(v,11);
 }
