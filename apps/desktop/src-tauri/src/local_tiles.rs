@@ -1,6 +1,6 @@
 //! Explicit 3D Tiles 1.1 region / static GLB / REPLACE / ENU subset.
 //! Private immutable ZIP, numeric content grants only; no extraction or URI I/O.
-use std::{fs,io::{Read,Write,Seek},path::Path,collections::{BTreeMap,BTreeSet},sync::atomic::{AtomicBool,Ordering}};
+use std::{fs,io::{Read,Write,Seek,SeekFrom},path::Path,collections::{BTreeMap,BTreeSet},sync::atomic::{AtomicBool,Ordering}};
 use serde::Serialize;
 use serde_json::Value;
 type R<T>=Result<T,&'static str>;
@@ -20,6 +20,20 @@ fn numbers<const N:usize>(v:&Value)->R<[f64;N]>{
 }
 fn name(s:&str)->bool{
  !s.is_empty()&&s.len()<=240&&s.split('/').all(|p|!p.is_empty()&&p!="."&&p!=".."&&p.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.')))&&s.ends_with(".glb")
+}
+// Refuse oversized central-directory entry counts before ZipArchive allocates.
+// This local profile does not support ZIP64, split archives or archive comments.
+fn checked_zip(mut f:fs::File)->R<zip::ZipArchive<fs::File>>{
+ let size=f.metadata().map_err(|_|"INVALID_TILE_ZIP")?.len();if size<22||size>ZIP_MAX{return Err("TILE_ZIP_LIMIT")}
+ f.seek(SeekFrom::End(-22)).map_err(|_|"INVALID_TILE_ZIP")?;
+ let mut e=[0u8;22];f.read_exact(&mut e).map_err(|_|"INVALID_TILE_ZIP")?;
+ let a=|i:usize|u16::from_le_bytes(e[i..i+2].try_into().unwrap());
+ let b=|i:usize|u32::from_le_bytes(e[i..i+4].try_into().unwrap())as u64;
+ let n=a(10)as usize;
+ if e[..4]!=[0x50,0x4b,0x05,0x06]||a(4)!=0||a(6)!=0||a(8)!=a(10)||a(20)!=0||n<2||n>MAX_TILES+1||b(12)>2*1024*1024||b(16).checked_add(b(12))!=Some(size-22){return Err("INVALID_TILE_ZIP_DIRECTORY")}
+ f.seek(SeekFrom::Start(0)).map_err(|_|"INVALID_TILE_ZIP")?;
+ let zip=zip::ZipArchive::new(f).map_err(|_|"INVALID_TILE_ZIP")?;
+ if zip.len()!=n{return Err("INVALID_TILE_ZIP_DIRECTORY")}Ok(zip)
 }
 fn read_zip<Rd:Read+Seek>(zip:&mut zip::ZipArchive<Rd>,path:&str,limit:u64)->R<Vec<u8>>{
  let mut f=zip.by_name(path).map_err(|_|"TILE_CONTENT_MISSING")?;
@@ -74,12 +88,12 @@ impl LocalTiles{
   let mut file=tempfile::NamedTempFile::new().map_err(|_|"STORAGE_UNAVAILABLE")?;
   let n=std::io::copy(&mut fs::File::open(path).map_err(|_|"INVALID_TILE_ZIP")?.take(ZIP_MAX+1),file.as_file_mut()).map_err(|_|"STORAGE_UNAVAILABLE")?;
   if n!=meta.len(){return Err("SOURCE_CHANGED")}file.as_file_mut().flush().map_err(|_|"STORAGE_UNAVAILABLE")?;
-  let mut zip=zip::ZipArchive::new(file.reopen().map_err(|_|"INVALID_TILE_ZIP")?).map_err(|_|"INVALID_TILE_ZIP")?;
+  let mut zip=checked_zip(file.reopen().map_err(|_|"INVALID_TILE_ZIP")?)?;
   if zip.len()<2||zip.len()>MAX_TILES+1{return Err("TILESET_HIERARCHY_LIMIT")}
   let mut sizes=BTreeMap::new();let mut total=0;
   for i in 0..zip.len(){let f=zip.by_index(i).map_err(|_|"INVALID_TILE_ZIP")?;
    let p=f.name();let size=f.size();
-   if f.is_dir()||f.is_symlink()||!matches!(f.compression(),zip::CompressionMethod::Stored|zip::CompressionMethod::Deflated)||!(p=="tileset.json"||name(p))||size==0||size>if p=="tileset.json"{256*1024}else{CONTENT_MAX}||size>f.compressed_size().max(1)*200||sizes.insert(p.to_owned(),size).is_some(){return Err("INVALID_TILE_ZIP_ENTRY")}
+   if f.is_dir()||f.is_symlink()||!matches!(f.compression(),zip::CompressionMethod::Stored|zip::CompressionMethod::Deflated)||!(p=="tileset.json"||name(p))||size==0||size>if p=="tileset.json"{256*1024}else{CONTENT_MAX}||size>f.compressed_size().max(1).saturating_mul(200)||sizes.insert(p.to_owned(),size).is_some(){return Err("INVALID_TILE_ZIP_ENTRY")}
    total+=size;if total>TOTAL_MAX{return Err("TILE_ZIP_LIMIT")}
   }
   let raw=read_zip(&mut zip,"tileset.json",256*1024)?;
@@ -101,7 +115,7 @@ impl LocalTiles{
  pub fn read(&self,id:u32,cancel:&AtomicBool)->R<Vec<u8>>{
   if cancel.load(Ordering::Acquire){return Err("CANCELLED")}
   let p=self.paths.get(id as usize).ok_or("INVALID_TILE_ID")?;
-  let mut zip=zip::ZipArchive::new(self.file.reopen().map_err(|_|"INVALID_TILE_ZIP")?).map_err(|_|"INVALID_TILE_ZIP")?;
+  let mut zip=checked_zip(self.file.reopen().map_err(|_|"INVALID_TILE_ZIP")?)?;
   let b=read_zip(&mut zip,p,CONTENT_MAX)?;
   if cancel.load(Ordering::Acquire){return Err("CANCELLED")}Ok(b)
  }
@@ -139,6 +153,20 @@ impl LocalTiles{
   let t=LocalTiles::open(&p).unwrap();fs::remove_file(&p).unwrap();assert_eq!(t.count(),2);
   assert_eq!(t.manifest.anchor,[0.,0.,0.]);assert_eq!(t.manifest.tiles[0].children,vec![1]);assert_eq!(t.manifest.tiles[1].offset,[2.,3.,4.]);
   assert_eq!(t.read(1,&AtomicBool::new(false)).unwrap(),triangle());assert!(t.read(2,&AtomicBool::new(false)).is_err());assert!(t.read(0,&AtomicBool::new(true)).is_err());
+ }
+ #[test]fn real_tiles_backup_and_reopen(){
+  use ovg_project_store::Store;use uuid::Uuid;
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("tiles.zip");archive(&p,&fixture_doc(),None);
+  let t=LocalTiles::open(&p).unwrap();let expected=t.read(1,&AtomicBool::new(false)).unwrap();drop(t);
+  let s=Store::create(&d.path().join("project.sqlite")).unwrap();let id=Uuid::new_v4();let c=AtomicBool::new(false);
+  s.attach_asset(id,"tiles3d",None,&p,0,&c).unwrap();let backup=d.path().join("backup.sqlite");s.backup_copy(&backup,1,&c).unwrap();drop(s);fs::remove_file(&p).unwrap();
+  let restored=d.path().join("restored.sqlite");Store::restore_copy(&backup,&restored,&c).unwrap();let s=Store::reopen(&restored).unwrap();
+  let q=d.path().join("copy.zip");s.materialize_asset(id,&q,&c).unwrap();let t=LocalTiles::open(&q).unwrap();assert_eq!(t.read(1,&c).unwrap(),expected);assert_eq!(t.count(),2);
+ }
+ #[test]fn central_directory_count_preflight(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("tiles.zip");archive(&p,&fixture_doc(),None);
+  let mut b=fs::read(&p).unwrap();let n=b.len();b[n-14..n-12].copy_from_slice(&u16::MAX.to_le_bytes());b[n-12..n-10].copy_from_slice(&u16::MAX.to_le_bytes());fs::write(&p,b).unwrap();
+  assert!(matches!(LocalTiles::open(&p),Err("INVALID_TILE_ZIP_DIRECTORY")));
  }
  #[test]fn reject_external_and_unsupported_hierarchy(){
   let d=tempfile::tempdir().unwrap();let p=d.path().join("tiles.zip");let mut doc=fixture_doc();doc["root"]["children"][0]["content"]["uri"]=json!("https://example.org/a.glb");archive(&p,&doc,None);assert!(LocalTiles::open(&p).is_err());

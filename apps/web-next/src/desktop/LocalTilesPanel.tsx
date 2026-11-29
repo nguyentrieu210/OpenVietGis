@@ -44,5 +44,5 @@ export default function LocalTilesPanel({handle,revision,asset}:{handle:string;r
    off.current=next.onCameraSettled(v=>void update(v));await update(next.getCamera());
   }catch(e){if(!c.signal.aborted){close();setStatus(String(e))}}finally{if(life.current===c||!life.current)setBusy(false)}
  };
- return <details><summary>Local 3D Tiles 1.1</summary><p>ZIP offline · region, REPLACE, ENU, GLB tĩnh. Tối đa 8 tile và 250.000 tam giác đang hiển thị. Chưa hỗ trợ texture, implicit tiling hoặc lưu dự án.</p><button disabled={busy} onClick={()=>void open()}>Mở cảnh tile</button><button onClick={()=>{close();setBusy(false);setStatus("Đã đóng cảnh")}}>Đóng cảnh</button><p role="status">{status}</p><div ref={div} style={{height:440,position:"relative"}}/></details>
+ return <details><summary>Local 3D Tiles 1.1</summary><p>ZIP offline · region, REPLACE, ENU, GLB tĩnh. Tối đa 8 tile và 250.000 tam giác đang hiển thị. Chưa hỗ trợ texture, implicit tiling.</p><button disabled={busy} onClick={()=>void open()}>Mở cảnh tile</button><button onClick={()=>{close();setBusy(false);setStatus("Đã đóng cảnh")}}>Đóng cảnh</button><p role="status">{status}</p><div ref={div} style={{height:440,position:"relative"}}/></details>
 }

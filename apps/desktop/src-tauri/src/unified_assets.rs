@@ -102,7 +102,7 @@ mod tests{
 }
 
 pub fn filename(kind:&str)->R<&'static str>{Ok(match kind{
- "cad"=>"source.dxf","las"=>"source.las","laz"|"copc"=>"source.laz","glb"=>"source.glb","mbtiles"=>"source.mbtiles","tiff"=>"source.tif",_=>return Err("UNSUPPORTED_FORMAT")
+ "cad"=>"source.dxf","las"=>"source.las","laz"|"copc"=>"source.laz","glb"=>"source.glb","tiles3d"=>"source.zip","mbtiles"=>"source.mbtiles","tiff"=>"source.tif",_=>return Err("UNSUPPORTED_FORMAT")
 })}
 #[tauri::command]
 pub async fn unified_asset_attach(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,kind:String,epsg:Option<u32>,expected:String)->Reply<Option<ovg_project_store::asset_store::AssetMeta>>{

@@ -23,6 +23,12 @@ function host():Host {
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
 export type DisplayKey={x:number;y:number;width:number;height:number};
 export type WorkspaceDisplay={key:DisplayKey;name:string;scale:number;current:boolean};
+export type LocalPluginManifest={extension_key:string;version:string;api_compatibility:string;display_name:string;description:string;permissions:string[];commands:{id:string;label:string;required_permission:string}[];capabilities:string[]};
+export const localPlugins={
+ status:()=>host().core.invoke<{managed:boolean;cloud:boolean;reason:string;standalone_fallback:boolean;plugin_catalog:string}>("desktop_connected_status"),
+ manifest:(handle:string)=>host().core.invoke<LocalPluginManifest>("desktop_plugin_manifest",{handle}),
+ run:(handle:string,expected:string,key:string,version:string,command:string,consent:boolean)=>host().core.invoke<{revision:string;data:unknown}>("desktop_plugin_run",{handle,expected,key,version,command,consent}),
+};
 export const desktop={
   displays:()=>host().core.invoke<WorkspaceDisplay[]>("desktop_displays"),
   moveDisplay:(target:DisplayKey)=>host().core.invoke<void>("desktop_move_display",{target}),
