@@ -63,6 +63,12 @@ These classifications are design guidance from the observed code and the catalog
 
 At 522cebe0, a PowerShell source check expanded the numeric ranges in the treatment column and compared them with PLG-001 through PLG-150. The reuse map, catalog, task headings and acceptance matrix each contained 150 IDs, with zero missing or duplicate IDs. This checks coverage only. Independent review still needs to verify the selected treatment and cited source owner for each capability, especially entries marked Reuse (091 and 131).
 
+
+### Source ownership for Reuse entries
+
+- **PLG-091:** `apps/api-rust/src/state.rs` registers `HouseNumberingModule`. `modules/house_numbering/manifest.json` already declares `submit_proposal` and `approve_proposal` under the existing module. Integrate through that registered module and retain its ID. Acceptance still requires an authenticated proposal and approval run.
+- **PLG-131:** The existing desktop package is `integrations/qgis_plugin/openvietgis_connector/`. Its `workspace.py` plans pulls, pushes and revision conflicts, and `client.py` submits confirmed pushes to the existing `sync-push` route. Reuse this connector and its server routes. Desktop revision conflict and round-trip geometry acceptance are still NOT RUN.
+
 ## Inventory gaps to close before implementation
 
 - F001 still needs independent review of the 150-entry map and complete exact inventory reconciliation against the active integration baseline.
