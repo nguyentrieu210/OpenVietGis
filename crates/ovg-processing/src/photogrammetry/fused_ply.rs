@@ -24,7 +24,10 @@ pub fn visit(reader:impl Read,p:Policy,cancelled:impl FnMut()->bool,mut point:im
  visit_rgb(reader,p,cancelled,|xyz,_|point(xyz))
 }
 /// Streaming validated XYZ and RGB. Normal fields are validated but not emitted.
-pub fn visit_rgb(reader:impl Read,p:Policy,mut cancelled:impl FnMut()->bool,mut point:impl FnMut([f64;3],[u8;3])->Result<(),Error>)->Result<Summary,Error>{
+pub fn visit_rgb(reader:impl Read,p:Policy,cancelled:impl FnMut()->bool,mut point:impl FnMut([f64;3],[u8;3])->Result<(),Error>)->Result<Summary,Error>{
+ visit_oriented(reader,p,cancelled,|xyz,_,rgb|point(xyz,rgb))
+}
+pub fn visit_oriented(reader:impl Read,p:Policy,mut cancelled:impl FnMut()->bool,mut point:impl FnMut([f64;3],Option<[f64;3]>,[u8;3])->Result<(),Error>)->Result<Summary,Error>{
  if p.max_points==0||p.max_points>1_000_000_000||p.max_bytes<64||!p.max_abs_coordinate.is_finite()||p.max_abs_coordinate<=0.{return Err(Error::Invalid);}
  let mut r=BufReader::with_capacity(64*1024,reader);let mut b=Vec::new();let mut left=64*1024usize;
  line(&mut r,&mut b,&mut left)?;if b.strip_suffix(b"\n").map(|v|v.strip_suffix(b"\r").unwrap_or(v))!=Some(b"ply".as_slice()){return Err(Error::Invalid);}
@@ -58,13 +61,13 @@ pub fn visit_rgb(reader:impl Read,p:Policy,mut cancelled:impl FnMut()->bool,mut 
  for i in 0..count{
  if i%4096==0&&cancelled(){return Err(Error::Cancelled);}
  r.read_exact(&mut row[..stride])?;
- let mut xyz=[0.;3];
+ let mut xyz=[0.;3];let mut normal=[0.;3];
  for k in 0..if normals{6}else{3}{
  let j=k*4;let v=f64::from(f32::from_le_bytes([row[j],row[j+1],row[j+2],row[j+3]]));
  if !v.is_finite(){return Err(Error::Invalid);}
- if k<3{if v.abs()>p.max_abs_coordinate{return Err(Error::Invalid);}lo[k]=lo[k].min(v);hi[k]=hi[k].max(v);xyz[k]=v;}
+ if k<3{if v.abs()>p.max_abs_coordinate{return Err(Error::Invalid);}lo[k]=lo[k].min(v);hi[k]=hi[k].max(v);xyz[k]=v;}else{normal[k-3]=v;}
  }
- point(xyz,row[stride-3..stride].try_into().unwrap())?;
+ point(xyz,normals.then_some(normal),row[stride-3..stride].try_into().unwrap())?;
  }
  let mut tail=[0];if r.read(&mut tail)?!=0{return Err(Error::Invalid);}
  if cancelled(){return Err(Error::Cancelled);}

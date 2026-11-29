@@ -19,7 +19,7 @@ fn receipt(p:&Path,max:u64)->Result<Receipt,Error>{
 }
 /// Output directory is new and distinct from read-only input staging.
 #[cfg(target_os="linux")]
-fn execute(input:&Path,output:&Path,pack:&ApprovedPack,args:&[OsString],limits:Limits,
+pub(super) fn execute(input:&Path,output:&Path,pack:&ApprovedPack,args:&[OsString],limits:Limits,
  log:&str,mut cancelled:impl FnMut()->bool)->Result<(),Error>{
  use std::{process::{Command,Stdio},time::Instant};
  if !local_worker::valid_limits(limits)||!Path::new("/usr/bin/bwrap").is_file()||!Path::new("/usr/bin/prlimit").is_file(){return Err(Error::Unsupported);}
