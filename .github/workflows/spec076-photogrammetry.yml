@@ -23,5 +23,10 @@ jobs:
         with:
           toolchain: 1.85.1
       - run: cargo test --locked -p ovg-processing --lib photogrammetry -- --test-threads=2
-      - run: python3 -m compileall -q providers/photogrammetry infra/photogrammetry
-      - run: python3 -m unittest discover -s providers/photogrammetry/distributed -p 'test_*.py'
+      - name: Enforce Rust-native photogrammetry sources
+        shell: bash
+        run: |
+          if find providers/photogrammetry infra/photogrammetry -type f -name '*.py' -print -quit | grep -q .; then
+            echo 'custom Python source is not allowed in SPEC 076' >&2
+            exit 1
+          fi

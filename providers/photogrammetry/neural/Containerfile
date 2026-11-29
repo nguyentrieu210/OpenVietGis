@@ -1,5 +1,4 @@
-# Qualified digest-pinned offline base with torch/numpy/scikit-image.
-ARG QUALIFIED_BASE
-FROM ${QUALIFIED_BASE}
-COPY sdf.py /opt/ovg/neural-sdf.py
-ENTRYPOINT ["python3","/opt/ovg/neural-sdf.py"]
+# Disabled placeholder until a Rust-native, qualified neural provider exists.
+FROM alpine:3.21
+RUN printf '#!/bin/sh\necho "Rust-native neural provider is not available; capability disabled" >&2\nexit 78\n' > /usr/local/bin/ovg-provider-unavailable && chmod 0555 /usr/local/bin/ovg-provider-unavailable
+ENTRYPOINT ["/usr/local/bin/ovg-provider-unavailable"]

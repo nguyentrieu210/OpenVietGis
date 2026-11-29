@@ -1,5 +1,4 @@
-# Qualified base contains a reviewed RTKLIB rnx2rtkp and Python 3.
-ARG QUALIFIED_BASE
-FROM ${QUALIFIED_BASE}
-COPY solve.py /opt/ovg/solve-ppk.py
-ENTRYPOINT ["python3","/opt/ovg/solve-ppk.py"]
+# No RINEX solver is provided by SPEC 076 yet.
+FROM alpine:3.21
+RUN printf '#!/bin/sh\necho "Rust-native RINEX solver is not available; capability disabled" >&2\nexit 78\n' > /usr/local/bin/ovg-provider-unavailable && chmod 0555 /usr/local/bin/ovg-provider-unavailable
+ENTRYPOINT ["/usr/local/bin/ovg-provider-unavailable"]

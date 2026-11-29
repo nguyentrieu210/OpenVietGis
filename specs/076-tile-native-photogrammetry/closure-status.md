@@ -1,5 +1,10 @@
 # SPEC 076 closure status — 2026-11-29
 
+## Rust-native source gate
+- All 13 custom Python files formerly introduced by this PR were removed; no Python replacement is claimed for operations without verified Rust parity. The photogrammetry workflow now fails if custom `.py` sources reappear under `providers/photogrammetry` or `infra/photogrammetry`.
+- Rust distributed framing/artifact intake, DC-only reference Gaussian rendering, provider control ABI, and RTKLIB solution parsing remain. These do not provide mTLS transport, full-SH CUDA gsplat inference/training, neural SDF/ONNX inference, or RINEX solving. Such capabilities are unavailable and must remain disabled pending native equivalents and qualification.
+- Previous CI Python syntax/unit results apply only to older SHAs and do not verify the Rust-native source state. Current targeted Rust CI must run on the resulting source SHA.
+
 Not a completed or released SPEC. The original revision 2 task baseline contains 150 parent tasks and 450 subtasks. This branch contains implementations/candidates but the full baseline task file is not committed here. Do not infer completion from file or commit count.
 
 ## Integration evidence
