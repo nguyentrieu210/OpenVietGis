@@ -6,17 +6,17 @@
 
 One platform. Every spatial dimension.
 
-![OpenVietGIS synthetic cartographic showcase](apps/web-next/public/brand/product/city-street.svg)
+![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
 
-Original synthetic map sample; not real cadastral data. [Explore the interactive showcase](https://openvietgis.cloud/#workflow).
+Actual OpenVietGIS workspace capture using public Natural Earth geographic data via a test API. [Explore the separate synthetic interactive demo](https://openvietgis.cloud/#workflow).
 
 [WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [Tiếng Việt](README.vi.md) · [License](LICENSE)
 
 > Public development candidate, not production certified. Use authorized test data only; do not upload personal, official cadastral or confidential data to the demo.
 
-![OpenVietGIS workspace — synthetic API fixture](apps/web-next/public/brand/product/workspace-demo.webp)
+![OpenVietGIS attribute table — public data](apps/web-next/public/brand/product/attributes-clean.webp)
 
-Actual UI screenshot with synthetic fixture data, not a production project.
+Actual attribute table using Natural Earth public data; test API, not a production client project.
 
 ## Capabilities
 
