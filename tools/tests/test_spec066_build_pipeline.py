@@ -104,7 +104,11 @@ def test_every_workflow_has_one_pr_only_concurrency_policy() -> None:
 def test_full_ci_is_not_path_filtered_for_prs_or_main() -> None:
     ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
     triggers = ci["on"]
-    assert triggers["pull_request"] in (None, "")
+    pull_request = triggers["pull_request"]
+    assert pull_request["types"] == [
+        "opened", "synchronize", "reopened", "ready_for_review",
+    ]
+    assert "paths" not in pull_request
     assert "main" in triggers["push"]["branches"]
 
 
