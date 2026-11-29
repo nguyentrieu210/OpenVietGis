@@ -71,6 +71,7 @@ pub mod fused_ply;
 pub mod dense_job;
 pub mod gaussian;
 pub mod gaussian_render;
+pub mod gaussian_lod;
 pub mod cuda_candidate;
 
 use serde::{Deserialize, Serialize};
