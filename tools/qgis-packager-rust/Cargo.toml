@@ -1,0 +1,19 @@
+[package]
+name = "qgis-plugin-packager"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "qgis-plugin-packager"
+path = "src/main.rs"
+
+[dependencies]
+crc32fast = "1.5"
+miniz_oxide = "0.8"
+sha2.workspace = true

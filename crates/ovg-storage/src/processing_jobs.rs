@@ -12,7 +12,7 @@ use ovg_core::crs::{
     WEB_MERCATOR_MAX_LATITUDE,
 };
 use ovg_core::AppError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{Acquire, Row};
@@ -447,7 +447,7 @@ pub struct SubmitJobResult {
     pub already_existed: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExpectedSource {
     pub source_id: Uuid,
@@ -481,6 +481,43 @@ impl ExpectedSource {
                 .and_then(Value::as_str)
                 == Some(self.schema_revision.as_str())
     }
+}
+
+/// Read current ready-source pins for the human review, without reading geometry or attributes.
+pub async fn plugin_source_pin(
+    read: &mut ProjectRead<'_>,
+    layer_id: Uuid,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human project required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let source = resolve_layer(read.transaction(), org, project, layer_id).await?;
+    if source.feature_count > 5000 {
+        return Err(EditError::validation(
+            "PLUGIN_PROCESSING_LIMIT",
+            "plugin preview limited to 5000 features per source",
+        ));
+    }
+    Ok(
+        json!({"source_id":source.id,"content_revision":source.content_revision,"schema_revision":source.schema_revision,
+      "feature_count":source.feature_count,"stored_crs":source.stored_crs,"geometry_family":source.geometry_family}),
+    )
+}
+pub async fn plugin_queue_capacity(read: &mut ProjectRead<'_>) -> Result<(), EditError> {
+    let n:i64=sqlx::query_scalar("SELECT count(*) FROM processing.jobs WHERE organization_id=$1 AND project_id=$2 AND status IN ('queued','running')")
+        .bind(read.organization_id()).bind(read.project_id()).fetch_one(&mut **read.transaction()).await.map_err(edit_db_error)?;
+    if n >= 10 {
+        return Err(EditError::conflict(
+            "PLUGIN_QUEUE_FULL",
+            "project processing queue at capacity",
+        ));
+    }
+    Ok(())
 }
 
 /// Persist a new queued processing job (or return idempotent replay) inside scope.
@@ -520,6 +557,82 @@ pub async fn submit_job_pinned(
     expected_input: Option<&ExpectedSource>,
     expected_overlay: Option<&ExpectedSource>,
 ) -> Result<SubmitJobResult, EditError> {
+    let org_id = scope.organization_id();
+    let project_id = scope.project_id();
+    let actor_id = scope.actor_id();
+    let actor_type = scope.actor_kind();
+    submit_job_tx(
+        scope.tx_mut(),
+        org_id,
+        project_id,
+        actor_id,
+        actor_type,
+        algorithm_id,
+        input_layer_id,
+        overlay_layer_id,
+        clean_params,
+        output_name,
+        operation_id,
+        expected_input,
+        expected_overlay,
+    )
+    .await
+}
+
+/// Reuse the exact Core job submission transaction after a verified human manager approval.
+pub async fn submit_plugin_job(
+    read: &mut ProjectRead<'_>,
+    algorithm_id: &str,
+    input_layer_id: Uuid,
+    overlay_layer_id: Option<Uuid>,
+    clean_params: Value,
+    output_name: &str,
+    operation_id: &str,
+    expected_input: &ExpectedSource,
+    expected_overlay: Option<&ExpectedSource>,
+) -> Result<SubmitJobResult, EditError> {
+    if !read.is_project_manager() || read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "human project manager required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let actor = read.actor_id();
+    submit_job_tx(
+        read.transaction(),
+        org,
+        project,
+        actor,
+        "human",
+        algorithm_id,
+        input_layer_id,
+        overlay_layer_id,
+        clean_params,
+        output_name,
+        operation_id,
+        Some(expected_input),
+        expected_overlay,
+    )
+    .await
+}
+#[allow(clippy::too_many_arguments)]
+async fn submit_job_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
+    actor_id: Uuid,
+    actor_type: &str,
+    algorithm_id: &str,
+    input_layer_id: Uuid,
+    overlay_layer_id: Option<Uuid>,
+    clean_params: Value,
+    output_name: &str,
+    operation_id: &str,
+    expected_input: Option<&ExpectedSource>,
+    expected_overlay: Option<&ExpectedSource>,
+) -> Result<SubmitJobResult, EditError> {
     if expected_input.is_some_and(|p| !p.valid())
         || expected_overlay.is_some_and(|p| !p.valid())
         || expected_overlay.is_some()
@@ -531,8 +644,6 @@ pub async fn submit_job_pinned(
             "invalid or incomplete expected source pins",
         ));
     }
-    let org_id = scope.organization_id();
-    let project_id = scope.project_id();
     let clean_op_id = validate_operation_id(operation_id)?;
     let stripped_name = py_strip(output_name);
     let clean_out_name: String = if stripped_name.is_empty() {
@@ -555,7 +666,7 @@ pub async fn submit_job_pinned(
     .bind(org_id)
     .bind(project_id)
     .bind(&clean_op_id)
-    .fetch_optional(&mut **scope.tx_mut())
+    .fetch_optional(&mut **tx)
     .await
     .map_err(edit_db_error)?;
 
@@ -589,7 +700,7 @@ pub async fn submit_job_pinned(
         });
     }
 
-    let input_source = resolve_layer(scope.tx_mut(), org_id, project_id, input_layer_id).await?;
+    let input_source = resolve_layer(tx, org_id, project_id, input_layer_id).await?;
     if input_source.feature_count > MAX_PROCESSING_FEATURES {
         return Err(EditError::validation(
             "PROCESSING_LIMIT",
@@ -629,7 +740,7 @@ pub async fn submit_job_pinned(
                 "polygon overlay algorithm requires overlay_layer_id",
             ));
         };
-        let overlay_source = resolve_layer(scope.tx_mut(), org_id, project_id, ov_layer_id).await?;
+        let overlay_source = resolve_layer(tx, org_id, project_id, ov_layer_id).await?;
         if u32::try_from(overlay_source.stored_crs)
             .ok()
             .is_some_and(ovg_core::crs::is_extended_native_vn2000)
@@ -674,7 +785,7 @@ pub async fn submit_job_pinned(
     }
 
     let pg_ver: String = sqlx::query_scalar("SELECT PostGIS_Lib_Version()")
-        .fetch_one(&mut **scope.tx_mut())
+        .fetch_one(&mut **tx)
         .await
         .map_err(edit_db_error)?;
     let engine_version = format!("PostGIS/{pg_ver}");
@@ -690,12 +801,13 @@ pub async fn submit_job_pinned(
             })
             .ok_or_else(|| EditError::validation("INVALID_PARAMETERS", "unsupported target CRS"))?;
         approved_reproject(
-            scope.tx_mut(),
+            tx,
             org_id,
             project_id,
             input_source.id,
             input_source.stored_crs,
             target,
+            "rf.geometry",
         )
         .await?;
         target
@@ -704,8 +816,6 @@ pub async fn submit_job_pinned(
     };
     let now = now_micros();
     let job_id = Uuid::new_v4();
-    let actor_type = scope.actor_kind();
-    let actor_id = scope.actor_id();
 
     let row = sqlx::query(
         "INSERT INTO processing.jobs (
@@ -731,7 +841,7 @@ pub async fn submit_job_pinned(
     .bind(output_crs)
     .bind(&engine_version)
     .bind(now)
-    .fetch_one(&mut **scope.tx_mut())
+    .fetch_one(&mut **tx)
     .await
     .map_err(edit_db_error)?;
 
@@ -864,6 +974,7 @@ async fn approved_reproject(
     source: Uuid,
     native: i32,
     target: i32,
+    geometry_expression: &str,
 ) -> Result<String, EditError> {
     if let (Ok(a), Ok(b)) = (u32::try_from(native), u32::try_from(target)) {
         if ovg_core::crs::is_extended_native_vn2000(a) && b == 4326 {
@@ -873,7 +984,7 @@ async fn approved_reproject(
                 project,
                 source,
                 a,
-                "rf.geometry",
+                geometry_expression,
             )
             .await
             .map_err(|error| EditError::Platform {
@@ -896,11 +1007,11 @@ async fn approved_reproject(
                 .verify_source(tx, org, project, source)
                 .await
                 .map_err(map_error)?;
-            return Ok(projection.expression("rf.geometry"));
+            return Ok(projection.expression(geometry_expression));
         }
     }
     if native == target && matches!(native, 4326 | 3857) {
-        return Ok("rf.geometry".to_owned());
+        return Ok(geometry_expression.to_owned());
     }
     let profile = u32::try_from(native)
         .ok()
@@ -913,7 +1024,7 @@ async fn approved_reproject(
             )
         })?;
     if profile.fixture_requirement == FixtureRequirement::None {
-        let (expr, _, _) = web_transform_expr("rf.geometry", native, target)?;
+        let (expr, _, _) = web_transform_expr(geometry_expression, native, target)?;
         require_web_domain(
             tx,
             org,
@@ -941,7 +1052,7 @@ async fn approved_reproject(
                 })?;
         Ok(crate::catalog::regional_crs::profile_expression(
             profile,
-            "rf.geometry",
+            geometry_expression,
         ))
     }
 }
@@ -1067,14 +1178,16 @@ pub async fn lock_and_prepare_execution(
     let mut sp = scope.tx_mut().begin().await.map_err(edit_db_error)?;
     let outcome = prepare_inside_savepoint(
         &mut sp,
-        job_id,
-        org_id,
-        project_id,
-        algorithm_id,
-        input_refs,
-        parameters,
-        output_name,
-        engine_version,
+        ProcessingJobArgs {
+            job_id,
+            org_id,
+            project_id,
+            algorithm_id,
+            input_refs,
+            parameters,
+            output_name,
+            engine_version,
+        },
     )
     .await;
 
@@ -1093,8 +1206,18 @@ pub async fn lock_and_prepare_execution(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 type ProcessingField = (String, String, String, bool);
+
+struct ProcessingJobArgs {
+    job_id: Uuid,
+    org_id: Uuid,
+    project_id: Uuid,
+    algorithm_id: String,
+    input_refs: Value,
+    parameters: Value,
+    output_name: String,
+    engine_version: String,
+}
 
 async fn processing_source_fields(
     sp: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1137,15 +1260,18 @@ fn processing_raw_row(
 
 async fn prepare_inside_savepoint(
     sp: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    job_id: Uuid,
-    org_id: Uuid,
-    project_id: Uuid,
-    algorithm_id: String,
-    input_refs: Value,
-    parameters: Value,
-    output_name: String,
-    engine_version: String,
+    args: ProcessingJobArgs,
 ) -> Result<ExecutionInputs, EditError> {
+    let ProcessingJobArgs {
+        job_id,
+        org_id,
+        project_id,
+        algorithm_id,
+        input_refs,
+        parameters,
+        output_name,
+        engine_version,
+    } = args;
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
         .bind(PROCESSING_STATEMENT_TIMEOUT)
         .execute(&mut **sp)
@@ -1333,22 +1459,16 @@ async fn prepare_inside_savepoint(
             let transformed = if overlay_srid == input_srid {
                 "ov.geometry".to_owned()
             } else {
-                let (transformed, _, _) =
-                    web_transform_expr("ov.geometry", overlay_srid, input_srid)?;
-                require_web_domain(
+                approved_reproject(
                     sp,
                     org_id,
                     project_id,
-                    WebDomainCheck {
-                        source_id: overlay_src_id,
-                        native_srid: overlay_srid,
-                        expression: "geometry",
-                        expression_srid: overlay_srid,
-                        margin: 0.0,
-                    },
+                    overlay_src_id,
+                    overlay_srid,
+                    input_srid,
+                    "ov.geometry",
                 )
-                .await?;
-                transformed
+                .await?
             };
             let sql = if algorithm_id == "intersection" {
                 format!(
@@ -1475,6 +1595,7 @@ async fn prepare_inside_savepoint(
                 input_src_id,
                 input_srid,
                 output_srid,
+                "rf.geometry",
             )
             .await?;
             output_fields = processing_source_fields(sp, org_id, project_id, input_src_id).await?;
@@ -1518,21 +1639,16 @@ async fn prepare_inside_savepoint(
             let transformed = if overlay_srid == input_srid {
                 "ov.geometry".to_owned()
             } else {
-                let (expr, _, _) = web_transform_expr("ov.geometry", overlay_srid, input_srid)?;
-                require_web_domain(
+                approved_reproject(
                     sp,
                     org_id,
                     project_id,
-                    WebDomainCheck {
-                        source_id: overlay_src_id,
-                        native_srid: overlay_srid,
-                        expression: "geometry",
-                        expression_srid: overlay_srid,
-                        margin: 0.0,
-                    },
+                    overlay_src_id,
+                    overlay_srid,
+                    input_srid,
+                    "ov.geometry",
                 )
-                .await?;
-                expr
+                .await?
             };
             let input_fields =
                 processing_source_fields(sp, org_id, project_id, input_src_id).await?;
@@ -2350,6 +2466,13 @@ pub fn failure_code_message(err: &EditError) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_transform_expression_preserves_the_overlay_geometry_alias() {
+        let (expr, _, _) = web_transform_expr("ov.geometry", 4326, 3857).unwrap();
+        assert!(expr.contains("ov.geometry"));
+        assert!(!expr.contains("rf.geometry"));
+    }
 
     #[test]
     fn cancel_semantics_match_python_repository() {

@@ -1,14 +1,20 @@
 name: QGIS Connector 1.0 - package and desktop smoke
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 
 on:
   pull_request:
     paths:
       - "integrations/qgis_plugin/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tools/qgis-packager-rust/**"
+      - "tools/plugin-key-rotation-rust/**"
       - "apps/api/tests/unit/integration_hub/test_qgis_workspace.py"
       - "apps/api/tests/unit/integration_hub/test_r029_managed_sync.py"
-      - "tools/package_qgis_plugin.py"
       - "tools/smoke_qgis_native.py"
-      - "tools/tests/test_package_qgis_plugin.py"
       - "tools/tests/test_qgis_connector_simple_ui.py"
       - "tools/tests/test_qgis_managed_snapshots.py"
       - "tools/tests/test_managed_snapshot_contract.py"
@@ -28,10 +34,6 @@ on:
         default: true
         type: boolean
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -41,6 +43,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
@@ -52,14 +58,12 @@ jobs:
           uv run --project apps/api ruff check \
             integrations/qgis_plugin/openvietgis_connector \
             apps/api/tests/unit/integration_hub/test_qgis_workspace.py \
-            apps/api/tests/unit/integration_hub/test_r029_managed_sync.py \
-            tools/package_qgis_plugin.py tools/tests/test_package_qgis_plugin.py
+            apps/api/tests/unit/integration_hub/test_r029_managed_sync.py
       - name: Test manual bilateral sync and deterministic ZIP
         run: |
           uv run --project apps/api python -m pytest -q \
             apps/api/tests/unit/integration_hub/test_qgis_workspace.py \
             apps/api/tests/unit/integration_hub/test_r029_managed_sync.py \
-            tools/tests/test_package_qgis_plugin.py \
             tools/tests/test_qgis_connector_simple_ui.py \
             tools/tests/test_qgis_managed_snapshots.py \
             tools/tests/test_managed_snapshot_contract.py \
@@ -67,9 +71,13 @@ jobs:
             tools/tests/test_managed_sync_cancellation.py \
             tools/tests/test_qgis_desktop_recovery.py \
             apps/api/tests/unit/integration_hub/test_qgis_plugin_client.py
+      - name: Verify Rust QGIS package guardrails
+        run: cargo test --locked -p qgis-plugin-packager
+      - name: Verify Rust publisher key rotation tool
+        run: cargo test --locked -p plugin-key-rotation
       - name: Package installable experimental QGIS plugin
         run: |
-          uv run --project apps/api python tools/package_qgis_plugin.py \
+          cargo run --locked -p qgis-plugin-packager -- \
             --output dist/openvietgis_connector-1.0.0.zip
           (cd dist && sha256sum -c openvietgis_connector-1.0.0.zip.sha256)
       - uses: actions/upload-artifact@v4

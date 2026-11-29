@@ -1,3 +1,4 @@
+import {TransferQueue} from "./TransferQueue";
 import React,{Suspense,useEffect,useState} from "react";
 import {ApiError,getIntegrationHubAdapterProfile,listAllowlistedHosts,registerAllowlistedHost,listExternalConnections,createExternalConnection,loadCsrfToken,type IntegrationAdapterProfileResponse,type ExternalConnection} from "@openvietgis/client-sdk";
 import {BatchExport} from "./IntegrationCatalog";
@@ -11,13 +12,14 @@ import {Tabs as SharedTabs} from "./ui/primitives";
 function Tabs<T extends string>(props:{tabs:[T,string][];tab:T;set:(t:T)=>void}){return <SharedTabs {...props} className="tool-tabs"/>}
 
 export function TransferTool({org,pid}:{org:string;pid:string}){
- const [tab,setTab]=useState<"import"|"export">(()=>{try{const t=sessionStorage.getItem("ovg:transfer-tab");sessionStorage.removeItem("ovg:transfer-tab");return t==="export"?"export":"import"}catch{return "import"}}),[busy,setBusy]=useState(false),[err,setErr]=useState(""),[profile,setProfile]=useState<IntegrationAdapterProfileResponse|null>(null);
+ const [tab,setTab]=useState<"import"|"export"|"jobs">(()=>{try{const t=sessionStorage.getItem("ovg:transfer-tab");sessionStorage.removeItem("ovg:transfer-tab");return t==="export"?"export":"import"}catch{return "import"}}),[busy,setBusy]=useState(false),[err,setErr]=useState(""),[profile,setProfile]=useState<IntegrationAdapterProfileResponse|null>(null);
  const [loadFailed,setLoadFailed]=useState(false);
  useEffect(()=>{if(tab!=="export"||profile||loadFailed)return;let live=true;getIntegrationHubAdapterProfile(client,org,pid,"qgis").then(p=>{if(live)setProfile(p)}).catch(()=>{if(live){setErr("Không tải được danh sách lớp để xuất.");setLoadFailed(true)}});return()=>{live=false}},[tab,org,pid,profile,loadFailed]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setErr("");try{await loadCsrfToken(client);await fn()}catch(e){setErr(e instanceof ApiError?"Không thực hiện được ("+e.status+").":e instanceof Error?e.message:"Không thực hiện được.")}finally{setBusy(false)}};
- return <div><Tabs tabs={[["import","Nhập tệp vào dự án"],["export","Xuất dữ liệu"]]} tab={tab} set={setTab}/>
+ return <div><Tabs tabs={[["import","Nhập tệp vào dự án"],["export","Xuất dữ liệu"],["jobs","Hàng đợi"]]} tab={tab} set={setTab}/>
   {err&&<p className="error" role="alert">{err}</p>}
   {tab==="import"?<ImportPanel org={org} pid={pid} busy={busy} action={action} refresh={reloadMap}/>
+  :tab==="jobs"?<TransferQueue key={org+":"+pid} client={client} org={org} project={pid} onPublished={reloadMap}/>
   :profile?<BatchExport client={client} org={org} projectId={pid} adapterKey="qgis" layers={profile.layers}/>:loadFailed?<button type="button" onClick={()=>{setErr("");setLoadFailed(false)}}>Thử tải lại</button>:<p>Đang tải danh sách lớp…</p>}
  </div>;
 }
