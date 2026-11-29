@@ -154,14 +154,15 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     ];
     await map.setGeoJsonSource('draft',{'type':'FeatureCollection','features':features});
   }
-  Future<void> _addVertex(LatLng p)async{
+  Future<void> _addVertex(LatLng p,{bool exact=false})async{
     if(_editingBusy||_drawing==null||(_totalVertices>=4095&&(_replaceId==null||_insertVertex))||!p.latitude.isFinite||!p.longitude.isFinite||p.latitude.abs()>90||p.longitude.abs()>180)return;
     final epoch=++_draftEpoch;final dataEpoch=widget.controller.dataEpoch;setState(()=>_editingBusy=true);
     try{
-      if(_snapping&&!_isMeasurement&&_replaceId==null){
+      if(_snapping&&!_isMeasurement&&!exact){
         final zoom=_map?.cameraPosition?.zoom??18;
         final metres=(8*156543.03392804097*math.cos(p.latitude*math.pi/180)/math.pow(2,zoom)).clamp(0.1,100.0).toDouble();
-        final raw=await widget.controller.local.snapLocal(x:p.longitude,y:p.latitude,toleranceM:metres);
+        final w=widget.controller.local,exclude=_replaceId;
+        final raw=exclude==null?await w.snapLocal(x:p.longitude,y:p.latitude,toleranceM:metres):await w.snapExcluding(x:p.longitude,y:p.latitude,toleranceM:metres,excludeId:exclude);
         if(!mounted||epoch!=_draftEpoch||dataEpoch!=widget.controller.dataEpoch)return;
         final hit=jsonDecode(raw);
         if(hit is Map)p=LatLng((hit['y'] as num).toDouble(),(hit['x'] as num).toDouble());
@@ -400,27 +401,54 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${perimeter.toStringAsFixed(2)} m · WGS84';
   }
   Future<void> _coordinateVertex()async{
-    final vi=widget.controller.vi;
+    final c=widget.controller,vi=c.vi,scope=c.selected;
     final form=GlobalKey<FormState>();
-    final lon=TextEditingController(text:_camera?.target.longitude.toStringAsFixed(7)??'');
-    final lat=TextEditingController(text:_camera?.target.latitude.toStringAsFixed(7)??'');
-    String? validate(String? text,double max){
+    final x=TextEditingController(text:_camera?.target.longitude.toStringAsFixed(7)??'');
+    final y=TextEditingController(text:_camera?.target.latitude.toStringAsFixed(7)??'');
+    final epsg=TextEditingController(text:'4326');
+    String? validate(String? text){
       final n=double.tryParse((text??'').trim());
-      return n==null||!n.isFinite||n.abs()>max?(vi?'Tọa độ không hợp lệ':'Invalid coordinate'):null;
+      return n==null||!n.isFinite?(vi?'Tọa độ không hợp lệ':'Invalid coordinate'):null;
     }
-    LatLng? p;
+    List<double>? values;int? source;
     try{
-      p=await showDialog<LatLng>(context:context,builder:(d)=>AlertDialog(
-        title:Text(vi?'Thêm đỉnh WGS84':'Add WGS84 vertex'),
-        content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
-          TextFormField(controller:lon,decoration:InputDecoration(labelText:vi?'Kinh độ (X)':'Longitude (X)'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,180)),
-          TextFormField(controller:lat,decoration:InputDecoration(labelText:vi?'Vĩ độ (Y)':'Latitude (Y)'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,90)),
-        ])),
-        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
-        FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,LatLng(double.parse(lat.text.trim()),double.parse(lon.text.trim())));},child:Text(vi?'Thêm':'Add'))],
+      final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+        title:Text(vi?'Nhập tọa độ đỉnh':'Enter vertex coordinates'),
+        content:Form(key:form,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Text(vi?'X = kinh độ/easting; Y = vĩ độ/northing. Chỉ CRS và phép chuyển đổi được Core hỗ trợ.':'X = longitude/easting; Y = latitude/northing. Only Core-supported operations.'),
+          TextFormField(controller:epsg,decoration:const InputDecoration(labelText:'EPSG nguồn / Source'),keyboardType:TextInputType.number,validator:(v){final n=int.tryParse(v??'');return n==null||n<=0||n>2147483647?'EPSG không hợp lệ':null;}),
+          TextFormField(controller:x,decoration:const InputDecoration(labelText:'X'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:validate),
+          TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:validate),
+        ]))),
+        actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(vi?'Hủy':'Cancel')),
+        FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,true);},child:Text(vi?'Áp dụng':'Apply'))],
       ));
-    }finally{lon.dispose();lat.dispose();}
-    if(p!=null&&mounted)await _addVertex(p);
+      if(ok==true){source=int.parse(epsg.text);values=[double.parse(x.text),double.parse(y.text)];}
+    }finally{x.dispose();y.dispose();epsg.dispose();}
+    if(values==null||source==null||!mounted||scope!=c.selected||_drawing==null)return;
+    NativeJob? job;
+    LatLng? vertex;
+    setState(()=>_editingBusy=true);
+    try{
+      if(source!=4326){
+        await surveyCrsProfile(epsg:source);
+        job=await c.local.startTransform(sourceEpsg:source,targetEpsg:4326,xy:Float64List.fromList(values));
+        final deadline=DateTime.now().add(const Duration(seconds:15));
+        while(!await job.isFinished()){
+          if(!mounted||scope!=c.selected||DateTime.now().isAfter(deadline)){await job.cancel();return;}
+          await Future<void>.delayed(const Duration(milliseconds:80));
+        }
+        values=await job.takeResult();
+      }
+      if(values.length!=2||values.any((v)=>!v.isFinite)||values[0].abs()>180||values[1].abs()>90)throw StateError('INVALID_XY');
+      vertex=LatLng(values[1],values[0]);
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'CRS, tọa độ hoặc phép chuyển đổi chưa được Core hỗ trợ':'Unsupported CRS, coordinate or transformation')));
+    }finally{
+      if(job!=null){try{await job.close();}catch(_){}}
+      if(mounted)setState(()=>_editingBusy=false);
+    }
+    if(vertex!=null&&mounted&&scope==c.selected)await _addVertex(vertex,exact:true);
   }
   Future<List<String>> _rasterIds()async{
     final support=await getApplicationSupportDirectory();
@@ -669,9 +697,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           Padding(padding:const EdgeInsets.all(6),child:Text(zoom==null?'Z —':'Z${zoom.toStringAsFixed(1)}')),
           if(_drawing!=null)...[
             const Divider(height:1),
-            control(_snapping?Icons.my_location:Icons.location_searching,_replaceId!=null?(vi?'Snap tạm tắt khi chỉnh đỉnh':'Snap disabled during vertex editing'):'Snap',_editingBusy||_replaceId!=null?null:()=>setState(()=>_snapping=!_snapping)),
+            control(_snapping?Icons.my_location:Icons.location_searching,vi?'Bắt điểm (loại đối tượng đang sửa)':'Snap (exclude edited feature)',_editingBusy?null:()=>setState(()=>_snapping=!_snapping)),
             control(Icons.add_location_alt_outlined,vi?'Thêm đỉnh tại tâm':'Add center vertex',_editingBusy||c==null?null:()=>unawaited(_addVertex(c.target))),
-            control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude)))),
+            control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude),exact:true))),
             control(Icons.edit_location_alt_outlined,vi?'Nhập tọa độ':'Enter coordinates',_editingBusy?null:()=>unawaited(_coordinateVertex())),
             if(_replaceId!=null)...[
               control(Icons.chevron_left,vi?'Đỉnh trước':'Previous vertex',_editingBusy||_vertexIndex==0?null:(){setState(()=>_vertexIndex--);unawaited(_preview());}),
