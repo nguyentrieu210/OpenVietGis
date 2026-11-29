@@ -7,6 +7,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "tools/qgis-packager-rust/**"
+      - "tools/plugin-key-rotation-rust/**"
       - "apps/api/tests/unit/integration_hub/test_qgis_workspace.py"
       - "apps/api/tests/unit/integration_hub/test_r029_managed_sync.py"
       - "tools/smoke_qgis_native.py"
@@ -72,6 +73,8 @@ jobs:
             apps/api/tests/unit/integration_hub/test_qgis_plugin_client.py
       - name: Verify Rust QGIS package guardrails
         run: cargo test --locked -p qgis-plugin-packager
+      - name: Verify Rust publisher key rotation tool
+        run: cargo test --locked -p plugin-key-rotation
       - name: Package installable experimental QGIS plugin
         run: |
           cargo run --locked -p qgis-plugin-packager -- \

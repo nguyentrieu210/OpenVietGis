@@ -1,0 +1,21 @@
+[package]
+name = "plugin-key-rotation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "plugin-key-rotation"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+ed25519-dalek = { version = "2", features = ["pem"] }
+pkcs8 = { version = "0.10", features = ["pem"] }
+serde_json.workspace = true
+uuid.workspace = true
