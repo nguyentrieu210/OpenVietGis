@@ -117,6 +117,23 @@ try{
   assert.equal(await workspace.getByLabel("Vị trí khung plugin").inputValue(),"left");
   await workspace.getByRole("button",{name:"Nghiệp vụ số nhà",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Nghiệp vụ số nhà",exact:true});await dialog.waitFor();
+  const hnTabs=dialog.getByRole("tablist",{name:"Nghiệp vụ số nhà",exact:true});
+  const registry=hnTabs.getByRole("tab",{name:"Địa bàn & công trình",exact:true});
+  const numbering=hnTabs.getByRole("tab",{name:"Đánh số hàng loạt",exact:true});
+  await registry.focus();await page.keyboard.press("ArrowDown");assert.equal(await numbering.getAttribute("aria-selected"),"true");
+  await page.keyboard.press("Home");assert.equal(await registry.getAttribute("aria-selected"),"true");
+  const hnViewport=page.viewportSize();
+  for(const theme of ["light","dark"]){
+   await page.evaluate(value=>document.documentElement.dataset.ovgTheme=value,theme);
+   for(const width of [390,1280]){
+    await page.setViewportSize({width,height:850});
+    const metrics=await dialog.evaluate(el=>{const r=el.getBoundingClientRect(),body=el.querySelector(".live-modal-body"),card=el.querySelector(".hn-card");return {left:r.left,right:r.right,scroll:body.scrollWidth,client:body.clientWidth,bg:getComputedStyle(card).backgroundColor}});
+    assert.ok(metrics.left>=-1&&metrics.right<=width+1&&metrics.scroll<=metrics.client+1,JSON.stringify(metrics));assert.equal(metrics.bg,theme==="dark"?"rgb(32, 43, 52)":"rgb(255, 255, 255)");
+   }
+  }
+  await page.evaluate(()=>document.documentElement.dataset.ovgTheme="light");await page.setViewportSize(hnViewport);
+  console.log("PASS SPEC072 house numbering tab keyboard and four theme/viewport combinations");
+
   await dialog.getByRole("button",{name:"Đóng",exact:true}).click();await dialog.waitFor({state:"detached"});
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
