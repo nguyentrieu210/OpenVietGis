@@ -19,6 +19,7 @@ try{for(const width of [390,1440]){
  assert.equal(await frame.locator('#social-google').getAttribute('target'),'_top');
  assert.equal(popups,0);assert.equal(new URL(p.url()).pathname,'/download');assert.equal(await p.evaluate(()=>window.__ovgSpaMarker),'keep-document');
  await dialog.getByRole('button',{name:'Đóng',exact:true}).click();await dialog.waitFor({state:'hidden'});
+ if(width<=1180 && !await p.locator(".pub-register").isVisible()) await p.locator(".pub-menu").click();
  await p.getByRole('button',{name:'Đăng ký',exact:true}).click();
  await frame.locator('#kc-register-form').waitFor({timeout:20000});
  assert.equal(popups,0);assert.equal(new URL(p.url()).pathname,'/download');assert.equal(await p.evaluate(()=>window.__ovgSpaMarker),'keep-document');
