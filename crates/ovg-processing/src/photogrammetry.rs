@@ -45,6 +45,7 @@ pub mod incremental;
 pub mod multispectral;
 pub mod distributed;
 pub mod distributed_leases;
+pub mod distributed_wire;
 pub mod multi_gpu;
 pub mod geotiff;
 pub mod disk_store;
