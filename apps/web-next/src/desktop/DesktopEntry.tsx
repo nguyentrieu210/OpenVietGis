@@ -2,12 +2,13 @@ import {DesktopAppearance} from "./DesktopAppearance";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench from "./UnifiedWorkbench";
-import {desktop,type Capabilities,type Project,type Opened} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened} from "./transport";
 import "./desktop.css";
 
 export default function DesktopEntry(){
   const [unifiedMode,setUnifiedMode]=useState(false);
   const [caps,setCaps]=useState<Capabilities>();
+  const [connection,setConnection]=useState<ConnectedStatus>();
   const [projects,setProjects]=useState<Project[]>([]);
   const [opened,setOpened]=useState<Opened>();
   const [busy,setBusy]=useState(false);
@@ -39,7 +40,7 @@ export default function DesktopEntry(){
   },[refresh,open]);
   useEffect(()=>{
     mounted.current=true;
-    void execute(async()=>{const c=await desktop.capabilities();if(c.protocol_version!==1||!c.standalone)throw new Error("INCOMPATIBLE_HOST");setCaps(c);await refresh()});
+    void execute(async()=>{const c=await desktop.capabilities();if(c.protocol_version!==1||!c.standalone)throw new Error("INCOMPATIBLE_HOST");setCaps(c);await refresh();setConnection(await localPlugins.status())});
     let unlisten:(()=>void)|undefined;let disposed=false;
     void desktop.menu(id=>{if(id==="new")void execute(create);if(id==="close-workspace")void execute(close)})
       .then(fn=>{if(disposed)fn();else unlisten=fn}).catch(e=>setMessage(String(e)));
@@ -78,11 +79,18 @@ export default function DesktopEntry(){
         <button disabled={!caps||busy} onClick={()=>void execute(refresh)}>Làm mới</button>
         <ul>{projects.map(p=><li key={p.id}><button title={p.id} disabled={busy} aria-current={opened?.id===p.id} onClick={()=>void execute(()=>open(p.id))}>{p.id.slice(0,8)}</button></li>)}</ul>
         <button disabled={!opened||busy} onClick={()=>void execute(close)}>Đóng dự án</button>
+        <h2>AI Copilot · Cloud</h2>
+        <p>AI Platform v1. Đăng nhập trong trình duyệt tại <code>https://openvietgis.cloud/</code>. Dự án local không được gửi lên cloud. AI native chưa khả dụng.</p>
+        <button disabled title="Cần nghiệm thu cloud identity và native tool bridge">AI Copilot native</button>
         <h2>Khả năng</h2>
         <p>Cloud và đồng bộ chưa kích hoạt. Local MVT/raster ở chế độ thử nghiệm.</p>
         <button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Thử chuyển CRS 4326 → 3857</button>
         <button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>
         {result&&<output>{result}</output>}</>}
+      <details><summary>Connected / Hybrid · Wave 4</summary>
+        <p>{connection?.cloud&&connection.managed?"Đã bật kết nối":"Chưa cho phép đăng nhập native hoặc đồng bộ dữ liệu được bảo vệ."}</p>
+        {connection?.managed_candidate&&<><p>Adapter SQLCipher, PKCE và điều phối đồng bộ đã có mã nguồn riêng.</p><p>Còn thiếu transport xác thực, kho khóa OS, API cấp phiên và nghiệm thu hai thiết bị.</p></>}
+        <p>Không tự chuyển dữ liệu được bảo vệ sang kho standalone. Không yêu cầu token hoặc mật khẩu tại đây.</p></details>
       </aside>
       <main>{unifiedMode?<UnifiedWorkbench/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle}/>:<p>Chọn hoặc tạo dự án để mở bản đồ cục bộ.</p>}</main>
     </div>
