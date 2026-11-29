@@ -1,0 +1,133 @@
+name: Focused development checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ovg-focused-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_INCREMENTAL: '0'
+  RUSTFLAGS: '-C debuginfo=0'
+jobs:
+  scope:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      web: ${{ steps.scope.outputs.web }}
+      python: ${{ steps.scope.outputs.python }}
+      mcp: ${{ steps.scope.outputs.mcp }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed modules
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 tools/ci_focus.py
+  rust:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ovg-focused-rust
+      - name: Check Rust formatting and changed packages
+        env:
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          cargo fmt --all -- --check
+          python3 tools/ci_focus.py --rust-check
+  mcp:
+    needs: scope
+    if: needs.scope.outputs.mcp == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mcp-rust
+      - name: Native MCP targeted tests
+        run: cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml
+  web:
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.21.0'
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck changed web surface
+        run: pnpm -r typecheck
+  python:
+    needs: scope
+    if: needs.scope.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.13'
+          enable-cache: true
+      - run: uv sync --project apps/api --frozen
+      - name: Targeted Python static checks and CI policy regression
+        run: |
+          uv run --project apps/api ruff check apps/api tools tests
+          python3 -m unittest discover -s tools/tests -p 'test_ci_focus.py'
+  development-summary:
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
+    needs: [scope, rust, mcp, web, python]
+    runs-on: ubuntu-24.04
+    env:
+      SCOPE: ${{ needs.scope.result }}
+      RUST: ${{ needs.rust.result }}
+      MCP: ${{ needs.mcp.result }}
+      WEB: ${{ needs.web.result }}
+      PYTHON: ${{ needs.python.result }}
+    steps:
+      - name: Report diagnostic result only
+        run: |
+          test "$SCOPE" = success
+          for result in "$RUST" "$MCP" "$WEB" "$PYTHON"; do
+            case "$result" in success|skipped) ;; *) exit 1 ;; esac
+          done
+          echo 'Focused checks only. Not full CI, not release approval.' >> "$GITHUB_STEP_SUMMARY"
