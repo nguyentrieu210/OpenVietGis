@@ -80,6 +80,11 @@ def generate(out):
     write_json(out/"point-wgs84.geojson",collection([
         feature("pt",{"type":"Point","coordinates":wgs_point(50,50)},
             {"code":"pt","source_feature_id":"pt","overlay_feature_id":"pt","name":"WGS point"})],"EPSG:4326"))
+    write_json(out/"parcel-wgs84.geojson",collection([
+        feature("p1",{"type":"Polygon","coordinates":[[
+            wgs_point(0,0),wgs_point(100,0),wgs_point(100,100),
+            wgs_point(0,100),wgs_point(0,0)]]},
+            {"code":"p1","overlay_feature_id":"p1","name":"Parcel A"})],"EPSG:4326"))
     write_json(out/"invalid.geojson",collection([feature("bowtie",{"type":"Polygon","coordinates":[[[0,0],[100,100],[0,100],[100,0],[0,0]]]},{})]))
     (out/"attributes.csv").write_text("fid,zone,height,active,note\np1,A,2,true,Ô thử A\np2,A,10,false,\np3,B,,true,Ô thử B\n",encoding="utf-8")
     (out/"line.dxf").write_text("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nQA\n10\n0\n20\n0\n30\n0\n11\n100\n21\n0\n31\n0\n0\nENDSEC\n0\nEOF\n",encoding="ascii")
@@ -97,7 +102,7 @@ def generate(out):
         "sort_height_asc":["p1","p2","p3"],
         "two_user_scenario":{"actor_a":"project editor A","actor_b":"project editor B","same_base_revision":True,"expected":"A commit succeeds; B stale changeset rejected; no production identities"}
     })
-    names=["parcels.geojson","clip.geojson","point.geojson","invalid.geojson","attributes.csv","line.dxf","nir.tif","red.tif","dem.tif","expected.json","clip-wgs84.geojson","point-wgs84.geojson"]
+    names=["parcels.geojson","clip.geojson","point.geojson","invalid.geojson","attributes.csv","line.dxf","nir.tif","red.tif","dem.tif","expected.json","clip-wgs84.geojson","point-wgs84.geojson","parcel-wgs84.geojson"]
     (out/"SHA256SUMS.txt").write_text("".join(hashlib.sha256((out/n).read_bytes()).hexdigest()+"  "+n+"\n" for n in sorted(names)),encoding="ascii")
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
