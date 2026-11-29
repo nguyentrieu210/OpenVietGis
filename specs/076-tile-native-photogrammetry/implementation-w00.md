@@ -17,7 +17,7 @@ Reuse React/Tauri and existing data plane, project store and local runtime. Plac
 | T01 | partial | pinned inputs and proposed ADR; reconcile dependencies and review adapter |
 | T02 | partial | typed negotiation and 229 photogrammetry unit tests pass at `fc1c554`; full operation contracts and real provider integration remain open |
 | T03 | blocked | exact official CLI qualification and a 20-image rights-cleared UAV CPU sparse pilot now pass; full flight fixture, signed/approved provider pack, GPU dense run/VRAM and scratch peaks, and independent accuracy baseline remain open; VPS remains deploy-only |
-| T04 | partial | exact COLMAP 4.2.1 no-CUDA Windows archive and all 292 extracted files hashed; upstream source pins vcpkg baseline `127402f1c75bb3d5ff6bce04b285faa4930a5aca`. Exact export package/version-to-file license mapping, SPDX, signed SBOM and redistribution approval remain open |
+| T04 | partial | exact COLMAP 4.2.1 no-CUDA Windows archive and all 292 extracted files hashed; 273 PE version-resource records cross-check against that inventory; upstream source pins vcpkg baseline `127402f1c75bb3d5ff6bce04b285faa4930a5aca`. Exact export package/version-to-file license mapping, SPDX, signed SBOM and redistribution approval remain open |
 | T05 | partial | Windows CPU sparse worker ran on both the synthetic panorama subset and a rights-cleared 20-image UAV subset; offline IPC/data-plane preview, sandbox qualification and failure tests remain open |
 | T06 | partial | benchmark contract below; rights-cleared dataset and real baseline needed |
 | T07 | partial | opaque handle and lease checks; host grant enforcement and malicious inputs still required |
