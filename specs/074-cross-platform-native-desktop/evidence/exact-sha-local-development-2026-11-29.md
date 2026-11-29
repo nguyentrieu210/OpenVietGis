@@ -56,3 +56,10 @@
 - These findings keep T004/T025/T029 and integrated release acceptance open. Changing SPEC 073-owned shared storage/engine pins or legal allowlists requires the appropriate integration/security review; no shared source or policy file was modified by this audit.
 
 - Repeated the full desktop deny check with explicit target overrides `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, and `aarch64-apple-darwin`; each exited 13. All three report advisory IDs RUSTSEC-2026-0367/-0368/-0369/-0429/-0459/-0545/-0548, rejected licenses and unapproved Git sources. Linux had 7 rejected license packages; Windows/macOS had additional target-specific rejections. The per-target checks are dependency-graph audits only, not platform builds.
+
+## GeoPackage sidecar isolation and desktop Rust tests — code SHA `8077521b357cf29ddc8ced69f4a3d4b31c261871`
+
+- `cargo +stable test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml gpkg_import::tests::checkpointed_copy_rejects_sqlite_sidecars -- --exact` — exit 0; 1 passed, 0 failed, 84 filtered. It verifies bounded private copying and refusal when `-wal`, `-shm`, or `-journal` siblings exist.
+- `cargo +stable test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml` — exit 0 on Windows x64; 80 passed, 5 ignored, 0 failed. The 5 ignored tests still require packaged CAD/GPU qualification. Compilation emitted 11 warnings in existing desktop code.
+- Mitigation: user-selected GeoPackage catalog, import and direct-read routes now copy only a bounded main database into an app-private temporary file before SQLite opens it; source sidecars are rejected before/after copy, and direct reads stop if the source changes or gains a sidecar. Snapshot restore already used a private copy and sidecar rejection.
+- This closes the external GeoPackage/WAL opening path on this desktop candidate. It does not patch `libsqlite3-sys 0.30.1` in the shared SPEC 073 storage graph; cargo-deny advisory results for shared dependencies, license review, Git source approvals, and cross-platform package/release gates remain open.
