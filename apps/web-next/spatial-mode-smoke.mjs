@@ -128,8 +128,9 @@ try{
  assert.equal(await page.locator(".maplibregl-canvas").count(),0);
  await modes.getByRole("button",{name:"GIS",exact:true}).click();
  // SPEC072 plugin workspace is explicitly opened, not auto-displayed on activation.
- const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
- await command.fill("PLUGIN_HOUSE_NUMBERING_WORKSPACE");await command.press("Enter");
+ await find.click();await search.fill("PLUGIN_HOUSE_NUMBERING_WORKSPACE");
+ const openPlugin=page.locator(".core-menu-items button").filter({hasText:"Quản lý số nhà · Mở không gian"});
+ await expect(openPlugin).toBeEnabled({timeout:20000});await openPlugin.click();
  await page.getByRole("button",{name:"Địa bàn",exact:true}).waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();

@@ -79,3 +79,7 @@ Source checks alone are not runtime acceptance. Missing external branch objects 
 | Remote 71ecfce UI and Rust MCP; PR120 Flutter/Android integration | PASS dedicated runs |
 | Strict house-numbering and Web typechecks after fixes | PASS local |
 | Dockview beta Cesium/CAD, in-flight save guard, cross-tab revocation and plugin transitions | PASS individual mocked-server scenarios; full E17 remains pending |
+
+| Spatial-mode full production fixture classic and Dockview beta | PASS both, including plugin and access revocation |
+| Ruff 0.17.5 full Python lint scope | PASS local; migration DB/runtime qualification not executed |
+| Dedicated UI, Rust MCP, E15 at 9b9bf98 | PASS remote; new commit CI pending |
