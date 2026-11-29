@@ -1,3 +1,5 @@
+#[cfg(feature = "managed-sync-candidate")]
+mod managed_host;
 mod media_keys;
 mod media_transfer;
 pub mod api;
