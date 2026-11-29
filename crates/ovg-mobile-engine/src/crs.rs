@@ -23,3 +23,21 @@ pub fn native_vn2000_catalog()->serde_json::Value{
  }).collect();
  serde_json::json!({"registry_version":registry_version(),"geographic":geographic,"zones":zones})
 }
+
+#[cfg(test)]
+mod native_catalog_tests{
+ use super::*;
+ #[test]
+ fn catalog_preserves_registry_and_separates_datums(){
+  let catalog=native_vn2000_catalog();
+  let zones=catalog["zones"].as_array().unwrap();
+  assert_eq!(zones.len(),ovg_core::crs::NATIVE_VN2000_ZONES.len());
+  assert_eq!(catalog["geographic"]["code"],4756);
+  assert!(zones.iter().all(|z|z["profile"]["datum"]=="Vietnam 2000"));
+  let xy=vn2000_native(4756,9212,106.92,14.26).unwrap();
+  let back=vn2000_native(9212,4756,xy[0],xy[1]).unwrap();
+  assert!((back[0]-106.92).abs()<1e-8&&(back[1]-14.26).abs()<1e-8);
+  assert!(vn2000_native(4326,9212,106.92,14.26).is_err());
+  assert!(vn2000_native(4756,9212,105.,11.5).is_err());
+ }
+}
