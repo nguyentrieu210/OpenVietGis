@@ -303,36 +303,55 @@
       "title": "Georeferencer / Định vị ảnh và bản đồ",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Fit affine model from source XY to explicit projected CRS using 3–32 GCPs; inspect residuals/RMSE. Raster warp/export requires existing Core workbench.",
+      "instructions": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp.",
       "sample": {
-        "operation": "affine_fit",
-        "target_crs": 3405,
+        "operation": "raster_warp",
+        "target_crs": 3857,
         "control_points": [
           [
             0,
             0,
             100,
-            200
+            240
           ],
           [
-            10,
+            2,
             0,
             120,
-            190
+            240
           ],
           [
             0,
-            10,
-            130,
-            240
+            2,
+            100,
+            220
+          ],
+          [
+            2,
+            2,
+            120,
+            220
           ]
         ],
-        "targets": [
-          [
-            5,
-            5
+        "source": {
+          "width": 2,
+          "height": 2,
+          "values": [
+            1,
+            2,
+            null,
+            4
           ]
-        ]
+        },
+        "bounds": [
+          90,
+          220,
+          120,
+          240
+        ],
+        "width": 3,
+        "height": 2,
+        "resampling": "nearest"
       }
     },
     {

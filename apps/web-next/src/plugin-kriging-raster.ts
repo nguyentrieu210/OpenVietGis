@@ -19,11 +19,15 @@ export function parseKrigingGrid(value:unknown):KrigingGrid|null{
  if(!Array.isArray(g.values)||g.values.length!==n||!g.values.every(finite)||!Array.isArray(g.model_variance)||g.model_variance.length!==n||!g.model_variance.every(x=>finite(x)&&x>=0))return null;
  return {crs:r.crs,width:g.width,height:g.height,bounds:[xmin,ymin,xmax,ymax],values:[...g.values],variance:[...g.model_variance]};
 }
-export function encodeKrigingTiff(g:KrigingGrid,band:"prediction"|"variance"):ArrayBuffer{
+export type ProjectedRaster={crs:number;width:number;height:number;bounds:[number,number,number,number]};
+export function encodeProjectedTiff(g:ProjectedRaster,values:Float64Array,nodata?:string):ArrayBuffer{
  const [xmin,ymin,xmax,ymax]=g.bounds;
- return writeArrayBuffer(new Float64Array(band==="prediction"?g.values:g.variance),{
+ return writeArrayBuffer(values,{
  width:g.width,height:g.height,BitsPerSample:[64],SampleFormat:[3],SamplesPerPixel:[1],PhotometricInterpretation:1,
  ModelPixelScale:[(xmax-xmin)/g.width,(ymax-ymin)/g.height,0],ModelTiepoint:[0,0,0,xmin,ymax,0],
- GTModelTypeGeoKey:1,GTRasterTypeGeoKey:1,ProjectedCSTypeGeoKey:g.crs
+ GTModelTypeGeoKey:1,GTRasterTypeGeoKey:1,ProjectedCSTypeGeoKey:g.crs,...(nodata===undefined?{}:{GDAL_NODATA:nodata})
  });
+}
+export function encodeKrigingTiff(g:KrigingGrid,band:"prediction"|"variance"):ArrayBuffer{
+ return encodeProjectedTiff(g,new Float64Array(band==="prediction"?g.values:g.variance));
 }

@@ -67,6 +67,15 @@ enum Request {
         width: usize,
         height: usize,
     },
+    RasterWarp {
+        target_crs: u32,
+        control_points: Vec<[f64; 4]>,
+        source: RasterSource,
+        bounds: [f64; 4],
+        width: usize,
+        height: usize,
+        resampling: Resampling,
+    },
     AffineFit {
         target_crs: u32,
         control_points: Vec<[f64; 4]>,
@@ -78,6 +87,19 @@ enum Request {
         targets: Vec<Point>,
         power: f64,
     },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RasterSource {
+    width: usize,
+    height: usize,
+    values: Vec<Option<f64>>,
+}
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Resampling {
+    Nearest,
+    Bilinear,
 }
 fn bounded(v: f64, max: f64) -> bool {
     v.is_finite() && v.abs() <= max
@@ -576,14 +598,51 @@ fn transform(source: u32, target: u32, points: Vec<Point>) -> Result<Value, AppE
 }
 /// Center/scale source axes before fitting. Unlike the existing WGS84
 /// vector workbench this reports a projected GCP model, not a warped raster.
-fn affine_fit(crs: u32, g: Vec<[f64; 4]>, targets: Vec<[f64; 2]>) -> Result<Value, AppError> {
+struct AffineModel {
+    source_center: [f64; 2],
+    source_scale: [f64; 2],
+    target_center: [f64; 2],
+    matrix: [[f64; 2]; 2],
+}
+impl AffineModel {
+    fn forward(&self, x: f64, y: f64) -> [f64; 2] {
+        let [[a, b], [c, d]] = self.matrix;
+        let u = (x - self.source_center[0]) / self.source_scale[0];
+        let v = (y - self.source_center[1]) / self.source_scale[1];
+        [
+            self.target_center[0] + a * u + b * v,
+            self.target_center[1] + c * u + d * v,
+        ]
+    }
+    fn inverse(&self, x: f64, y: f64) -> [f64; 2] {
+        let [[a, b], [c, d]] = self.matrix;
+        let det = a * d - b * c;
+        let u = x - self.target_center[0];
+        let v = y - self.target_center[1];
+        [
+            self.source_center[0] + self.source_scale[0] * (d * u - b * v) / det,
+            self.source_center[1] + self.source_scale[1] * (a * v - c * u) / det,
+        ]
+    }
+    fn residuals(&self, g: &[[f64; 4]]) -> Result<(Vec<f64>, f64), AppError> {
+        let r = g
+            .iter()
+            .map(|p| {
+                let q = self.forward(p[0], p[1]);
+                distance(q[0], q[1], p[2], p[3])
+            })
+            .collect::<Vec<_>>();
+        let rms = (r.iter().map(|r| r * r).sum::<f64>() / g.len() as f64).sqrt();
+        if !rms.is_finite() {
+            return Err(bad());
+        }
+        Ok((r, rms))
+    }
+}
+fn fit_affine(crs: u32, g: &[[f64; 4]]) -> Result<AffineModel, AppError> {
     if !planar(crs)
         || !(3..=32).contains(&g.len())
-        || targets.len() > 128
-        || g.iter()
-            .flatten()
-            .chain(targets.iter().flatten())
-            .any(|x| !bounded(*x, 30_000_000.))
+        || g.iter().flatten().any(|x| !bounded(*x, 30_000_000.))
     {
         return Err(bad());
     }
@@ -603,7 +662,7 @@ fn affine_fit(crs: u32, g: Vec<[f64; 4]>, targets: Vec<[f64; 2]>) -> Result<Valu
         return Err(bad());
     }
     let (mut xx, mut xy, mut yy, mut xu, mut yu, mut xv, mut yv) = (0., 0., 0., 0., 0., 0., 0.);
-    for [x, y, u, v] in &g {
+    for [x, y, u, v] in g {
         let a = (x - mx) / sx;
         let b = (y - my) / sy;
         xx += a * a;
@@ -628,29 +687,123 @@ fn affine_fit(crs: u32, g: Vec<[f64; 4]>, targets: Vec<[f64; 2]>) -> Result<Valu
     if scale == 0. || !scale.is_finite() || (a * d - b * c).abs() <= 1e-10 * scale * scale {
         return Err(bad());
     }
-    let transform = |x: f64, y: f64| {
-        [
-            mu + a * (x - mx) / sx + b * (y - my) / sy,
-            mv + c * (x - mx) / sx + d * (y - my) / sy,
-        ]
+    let model = AffineModel {
+        source_center: [mx, my],
+        source_scale: [sx, sy],
+        target_center: [mu, mv],
+        matrix: [[a, b], [c, d]],
     };
-    let residuals = g
-        .iter()
-        .map(|p| {
-            let q = transform(p[0], p[1]);
-            distance(q[0], q[1], p[2], p[3])
-        })
-        .collect::<Vec<_>>();
-    let rms = (residuals.iter().map(|r| r * r).sum::<f64>() / n).sqrt();
+    Ok(model)
+}
+fn affine_fit(crs: u32, g: Vec<[f64; 4]>, targets: Vec<[f64; 2]>) -> Result<Value, AppError> {
+    if targets.len() > 128 || targets.iter().flatten().any(|x| !bounded(*x, 30_000_000.)) {
+        return Err(bad());
+    }
+    let model = fit_affine(crs, &g)?;
+    let (residuals, rms) = model.residuals(&g)?;
     let points = targets
         .iter()
-        .map(|p| transform(p[0], p[1]))
+        .map(|p| model.forward(p[0], p[1]))
         .collect::<Vec<_>>();
-    if !rms.is_finite() || points.iter().flatten().any(|p| !bounded(*p, 30_000_000.)) {
+    if points.iter().flatten().any(|p| !bounded(*p, 30_000_000.)) {
         return Err(bad());
     }
     Ok(
-        json!({"target_crs":crs,"method":"affine_least_squares","source_center":[mx,my],"source_scale":[sx,sy],"target_center":[mu,mv],"normalized_matrix":[[a,b],[c,d]],"residuals_map_units":residuals,"rmse_map_units":rms,"points":points,"warp_available":false}),
+        json!({"target_crs":crs,"method":"affine_least_squares","source_center":model.source_center,"source_scale":model.source_scale,
+ "target_center":model.target_center,"normalized_matrix":model.matrix,"residuals_map_units":residuals,"rmse_map_units":rms,"points":points,"warp_available":false}),
+    )
+}
+/// Source pixel coordinates use corners, with (0,0) at the upper left;
+/// source cell centers are (column+0.5,row+0.5). Null is NoData. Bilinear
+/// clamps at source edges and propagates NoData for nonzero-weight neighbors.
+fn raster_sample(src: &RasterSource, x: f64, y: f64, method: Resampling) -> Option<f64> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || x < 0.
+        || y < 0.
+        || x >= src.width as f64
+        || y >= src.height as f64
+    {
+        return None;
+    }
+    let at = |x: usize, y: usize| src.values[y * src.width + x];
+    match method {
+        Resampling::Nearest => at(x.floor() as usize, y.floor() as usize),
+        Resampling::Bilinear => {
+            let x = (x - 0.5).clamp(0., (src.width - 1) as f64);
+            let y = (y - 0.5).clamp(0., (src.height - 1) as f64);
+            let (i, j) = (x.floor() as usize, y.floor() as usize);
+            let (u, v) = (x - i as f64, y - j as f64);
+            let (i1, j1) = ((i + 1).min(src.width - 1), (j + 1).min(src.height - 1));
+            let mut out = 0.;
+            for (col, row, w) in [
+                (i, j, (1. - u) * (1. - v)),
+                (i1, j, u * (1. - v)),
+                (i, j1, (1. - u) * v),
+                (i1, j1, u * v),
+            ] {
+                if w > 0. {
+                    out += w * at(col, row)?;
+                }
+            }
+            Some(out)
+        }
+    }
+}
+fn raster_warp(
+    crs: u32,
+    g: Vec<[f64; 4]>,
+    src: RasterSource,
+    bounds: [f64; 4],
+    width: usize,
+    height: usize,
+    method: Resampling,
+) -> Result<Value, AppError> {
+    let [xmin, ymin, xmax, ymax] = bounds;
+    if !(1..=32).contains(&src.width)
+        || !(1..=32).contains(&src.height)
+        || src.values.len() != src.width * src.height
+        || src.values.iter().flatten().any(|v| !bounded(*v, 1e12))
+        || !src.values.iter().any(Option::is_some)
+        || !(1..=32).contains(&width)
+        || !(1..=32).contains(&height)
+        || bounds.iter().any(|v| !bounded(*v, 30_000_000.))
+        || xmax <= xmin
+        || ymax <= ymin
+        || (crs == 3857 && bounds.iter().any(|v| v.abs() > 20_037_508.342789244))
+        || g.iter()
+            .any(|p| p[0] < 0. || p[1] < 0. || p[0] > src.width as f64 || p[1] > src.height as f64)
+    {
+        return Err(bad());
+    }
+    let dx = (xmax - xmin) / width as f64;
+    let dy = (ymax - ymin) / height as f64;
+    if dx < 0.001 || dy < 0.001 {
+        return Err(bad());
+    }
+    let model = fit_affine(crs, &g)?;
+    let (residuals, rms) = model.residuals(&g)?;
+    let mut values = Vec::with_capacity(width * height);
+    for row in 0..height {
+        for col in 0..width {
+            let [x, y] = model.inverse(
+                xmin + (col as f64 + 0.5) * dx,
+                ymax - (row as f64 + 0.5) * dy,
+            );
+            values.push(raster_sample(&src, x, y, method));
+        }
+    }
+    let valid = values.iter().filter(|v| v.is_some()).count();
+    if valid == 0 {
+        return Err(bad());
+    }
+    Ok(
+        json!({"schema":"openvietgis.affine.raster.v1","crs":crs,"method":"affine_inverse_warp",
+ "resampling":match method{Resampling::Nearest=>"nearest",Resampling::Bilinear=>"bilinear"},
+ "source_pixel_coordinates":"upper_left_corner_xy","residuals_map_units":residuals,"rmse_map_units":rms,
+ "model":{"source_center":model.source_center,"source_scale":model.source_scale,"target_center":model.target_center,"normalized_matrix":model.matrix},
+ "grid":{"width":width,"height":height,"bounds":bounds,"pixel_size":[dx,dy],"row_order":"north_to_south","pixel_registration":"area","values":values,"nodata":null},
+ "valid_cells":valid,"effect":"preview_only"}),
     )
 }
 /// Ordinary kriging with exponential covariance and explicit parameters.
@@ -972,6 +1125,23 @@ pub fn preview(raw: &str) -> Result<Value, AppError> {
             width,
             height,
         } => kriging_surface(crs, samples, bounds, width, height),
+        Request::RasterWarp {
+            target_crs,
+            control_points,
+            source,
+            bounds,
+            width,
+            height,
+            resampling,
+        } => raster_warp(
+            target_crs,
+            control_points,
+            source,
+            bounds,
+            width,
+            height,
+            resampling,
+        ),
         Request::AffineFit {
             target_crs,
             control_points,
@@ -1114,6 +1284,71 @@ mod tests {
         let mut bad = v;
         bad["samples"][1]["x"] = json!(0);
         assert!(run(bad).is_err());
+    }
+    #[test]
+    fn raster_warp_export_fixture() {
+        let all: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/spec075/wave1-contributions.json"
+        ))
+        .unwrap();
+        let sample = &all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == "PLG-008")
+            .unwrap()["sample"];
+        let output = run(sample.clone()).unwrap();
+        assert_eq!(
+            output["grid"]["values"],
+            json!([null, 1., 2., null, null, 4.])
+        );
+        if let Ok(path) = std::env::var("OVG075_WARP_FIXTURE_PATH") {
+            std::fs::write(path, serde_json::to_vec(&output).unwrap()).unwrap();
+        }
+    }
+    #[test]
+    fn raster_warp_identity_and_nodata() {
+        let v = json!({"operation":"raster_warp","target_crs":3857,"control_points":[[0,0,100,240],[2,0,120,240],[0,2,100,220],[2,2,120,220]],"source":{"width":2,"height":2,"values":[1,2,null,4]},"bounds":[100,220,120,240],"width":2,"height":2,"resampling":"nearest"});
+        let r = run(v.clone()).unwrap();
+        assert_eq!(r["grid"]["values"], json!([1., 2., null, 4.]));
+        assert_eq!(r["valid_cells"], 3);
+        let mut outside = v.clone();
+        outside["bounds"] = json!([90, 220, 120, 240]);
+        outside["width"] = json!(3);
+        assert_eq!(
+            run(outside).unwrap()["grid"]["values"],
+            json!([null, 1., 2., null, null, 4.])
+        );
+        let mut invalid = v;
+        invalid["source"]["width"] = json!(33);
+        assert!(run(invalid).is_err());
+    }
+    #[test]
+    fn raster_warp_bilinear_and_rotation() {
+        let mut v = json!({"operation":"raster_warp","target_crs":3857,"control_points":[[0,0,100,240],[2,0,120,240],[0,2,100,220]],"source":{"width":2,"height":2,"values":[0,10,20,30]},"bounds":[100,220,120,240],"width":1,"height":1,"resampling":"bilinear"});
+        assert!(
+            (run(v.clone()).unwrap()["grid"]["values"][0]
+                .as_f64()
+                .unwrap()
+                - 15.)
+                .abs()
+                < 1e-9
+        );
+        v["control_points"] = json!([
+            [0, 0, 100, 220],
+            [2, 0, 100, 240],
+            [0, 2, 120, 220],
+            [2, 2, 120, 240]
+        ]);
+        v["width"] = json!(2);
+        v["height"] = json!(2);
+        v["resampling"] = json!("nearest");
+        assert_eq!(
+            run(v.clone()).unwrap()["grid"]["values"],
+            json!([10., 30., 0., 20.])
+        );
+        v["control_points"] = json!([[0, 0, 100, 220], [1, 1, 110, 230], [2, 2, 120, 240]]);
+        assert!(run(v).is_err());
     }
     #[test]
     fn affine_known_controls_and_degenerate_guard() {
