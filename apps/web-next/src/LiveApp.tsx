@@ -472,7 +472,17 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
    const bridge:PartnerMapBridge={
      snapshot:async()=>{
        const m=getPartnerMap();
-       if(!m.isStyleLoaded()||m.isMoving())throw Error("Chờ bản đồ tải và dừng di chuyển.");
+       await new Promise<void>((resolve,reject)=>{
+         const cleanup=()=>{clearTimeout(timer);m.off("render",check);m.off("moveend",check)};
+         const check=()=>{
+           try{
+             if(getPartnerMap()!==m)throw Error("Bản đồ đã thay đổi.");
+             if(m.isStyleLoaded()&&!m.isMoving()){cleanup();resolve()}
+           }catch(error){cleanup();reject(error)}
+         };
+         const timer=setTimeout(()=>{cleanup();reject(Error("Chờ bản đồ tải và dừng di chuyển."))},5000);
+         m.on("render",check);m.on("moveend",check);m.triggerRepaint();check();
+       });
        // Read in the render callback, before WebGL discards its drawing buffer.
        // No preserveDrawingBuffer overhead and no capture of surrounding DOM.
        return new Promise<{data:string;width:number;height:number}>((resolve,reject)=>{
