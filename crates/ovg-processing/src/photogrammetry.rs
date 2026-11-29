@@ -40,6 +40,7 @@ pub mod seam;
 pub mod seam_graph;
 pub mod multiband;
 pub mod mesh;
+pub mod mesh_simplify;
 pub mod depth_mesh;
 pub mod tsdf;
 pub mod poisson;
