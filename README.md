@@ -6,7 +6,7 @@
 
 One core. Multiple platforms. Open ecosystem.
 
-[WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Tiếng Việt](README.vi.md) · [License](LICENSE)
+[WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [Tiếng Việt](README.vi.md) · [License](LICENSE)
 
 > Public development candidate, not production certified. Use authorized test data only; do not upload personal, official cadastral or confidential data to the demo.
 
