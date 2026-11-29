@@ -15,3 +15,10 @@ export function workspaceEntryPath(path:string):string {
  if(path==="/app"||path.startsWith("/app/")||readWorkspaceRoute(path).org)return path;
  return "/app";
 }
+
+// Explicit URL scope must fail closed; resume preferences are only fallbacks
+// for an unscoped entry, never for a missing or unauthorized explicit ID.
+export function selectWorkspaceId(explicit:string,eligible:readonly string[],preferences:readonly (string|undefined)[]):string {
+ if(explicit)return eligible.includes(explicit)?explicit:"";
+ return preferences.find((id):id is string=>!!id&&eligible.includes(id))??eligible[0]??"";
+}
