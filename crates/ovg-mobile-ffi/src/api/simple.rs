@@ -722,3 +722,20 @@ pub fn managed_offline_install(root_path:String,scope_json:String,lease:Vec<u8>,
  #[cfg(not(feature="managed-sync-candidate"))]
  {let _=(root_path,scope_json,lease,signature,challenge_signature,package);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }
+
+pub fn managed_offline_features(scope_json:String,layer_id:String,after:Option<String>)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  scope.validate().map_err(|e|e.to_string())?;
+  let layer=id(&layer_id)?;
+  return crate::managed_host::with_active(|host|{
+   if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
+   let rows=host.feature_page(layer,after.as_deref(),50)?;
+   Ok(serde_json::json!({"layer_id":layer,"items":rows,"cursor":host.cursor()?.to_string(),"crs":4326}).to_string())
+  }).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,layer_id,after);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}

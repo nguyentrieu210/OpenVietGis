@@ -65,6 +65,19 @@ impl Store{
   let b:Option<Vec<u8>>=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT body FROM features WHERE layer=?1 AND id=?2 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![layer.to_string(),id],|r|r.get(0)).optional()?;
   b.map(|b|serde_json::from_slice(&b).map_err(|_|Error::Invalid)).transpose()
  }
+ pub fn feature_page(&mut self,clock:&Clock,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<super::sync::Feature>,Error>{
+  self.guard(clock,false)?;
+  if layer.is_nil()||!(1..=50).contains(&limit)||after.is_some_and(|s|!feature_id(s)){return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE ready=1))",[layer.to_string()],|r|r.get(0))?;
+  if !exists{return Err(Error::Scope);}
+  let mut stmt=db.prepare("SELECT body FROM features WHERE layer=?1 AND (?2 IS NULL OR id>?2) ORDER BY id LIMIT ?3")?;
+  let rows=stmt.query_map(params![layer.to_string(),after,limit as i64],|r|r.get::<_,Vec<u8>>(0))?;
+  let mut output=Vec::new();let mut bytes=0usize;
+  for row in rows{let raw=row?;bytes+=raw.len();if bytes>4*1024*1024{return Err(Error::Limit);}
+   let value:super::sync::Feature=serde_json::from_slice(&raw).map_err(|_|Error::Invalid)?;if !value.valid(){return Err(Error::Invalid);}output.push(value);}
+  Ok(output)
+ }
  pub fn cursor(&mut self,clock:&Clock)->Result<i64,Error>{self.guard(clock,false)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT cursor FROM meta WHERE id=1 AND ready=1",[],|r|r.get(0)).map_err(|_|Error::Reset)?)}
  pub fn apply_delta(&mut self,clock:&Clock,start:i64,bytes:&[u8])->Result<(),Error>{
   self.guard(clock,false)?;if bytes.len()>MAX{return Err(Error::Limit);}

@@ -62,6 +62,7 @@ impl ManagedHost {
  pub(crate) fn install(&self,bytes:&[u8])->Result<(),Error>{self.access(|s,c|s.install_snapshot(c,bytes))}
  pub(crate) fn cursor(&self)->Result<i64,Error>{self.access(|s,c|s.cursor(c))}
  pub(crate) fn feature(&self,layer:Uuid,id:&str)->Result<Option<ovg_managed_mobile::sync::Feature>,Error>{self.access(|s,c|s.feature(c,layer,id))}
+ pub(crate) fn feature_page(&self,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<ovg_managed_mobile::sync::Feature>,Error>{self.access(|s,c|s.feature_page(c,layer,after,limit))}
  pub(crate) fn delta(&self,start:i64,bytes:&[u8])->Result<(),Error>{self.access(|s,c|s.apply_delta(c,start,bytes))}
  pub(crate) fn enqueue(&self,bytes:&[u8])->Result<(),Error>{
   if bytes.len()>MAX_BYTES{return Err(Error::Limit);}
