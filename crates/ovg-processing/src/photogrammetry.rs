@@ -41,6 +41,7 @@ pub mod seam_graph;
 pub mod multiband;
 pub mod mesh;
 pub mod mesh_simplify;
+pub mod mesh_lod;
 pub mod depth_mesh;
 pub mod tsdf;
 pub mod tsdf_blocks;
