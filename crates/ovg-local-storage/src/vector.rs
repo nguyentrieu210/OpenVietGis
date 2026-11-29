@@ -86,6 +86,26 @@ impl LocalStore{
 
 impl LocalStore{
     /// Small, viewport-scoped source only. Explicit truncation signal; not a large-layer LOD implementation.
+    /// Filter bounded viewport candidates without exporting unrelated attributes.
+    /// A truncated scan remains explicitly truncated even when few matches survive.
+    pub fn viewport_filtered(&self,bbox:[f64;4],field:&str,value:&Value)->Result<String,Error>{
+        if field.is_empty()||field.len()>128||field.chars().any(char::is_control)||!matches!(value,Value::String(_)|Value::Number(_)|Value::Bool(_)|Value::Null)||value.to_string().len()>4096{return Err(Error::Invalid);}
+        let mut db=self.lock()?;let tx=db.transaction()?;
+        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
+        for (index,(fid,f)) in rows.into_iter().enumerate(){
+            if index>=512{break;}
+            if f.attributes.get(field)!=Some(value){last=fid;continue;}
+            let g=parse_xy_wkb(&f.wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
+            let v=json!({"type":"Feature","id":f.feature_id.to_string(),"properties":{},"geometry":to_geojson(&g.geometry)});
+            let n=v.to_string().len();
+            if size+n>1024*1024{break;}
+            size+=n;last=fid;features.push(v);
+        }
+        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        tx.commit()?;
+        Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
+    }
     pub fn viewport_geojson(&self,bbox:[f64;4])->Result<String,Error>{
         let mut db=self.lock()?;let tx=db.transaction()?;
         let rows=Self::query_in(&tx,bbox,0,513)?;
