@@ -1,4 +1,4 @@
-import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode} from "react";
+import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import LocalWorkbench from "./LocalWorkbench";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
@@ -11,6 +11,10 @@ function PhotoDock(){return <div className="studio-dock-panel">{useContext(Studi
 function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
 const panels:PanelSpec[]=[{id:"map",title:"Bản đồ",render:MapDock,persistent:true},{id:"layers",title:"Lớp & dữ liệu",render:LayersDock,persistent:true},{id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true},{id:"attributes",title:"Bảng thuộc tính",render:AttributesDock,persistent:true}];
 export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{rootHandle:string;projectId:string;mode:StudioMode;onActivity?:(busy:boolean)=>void}){
+ const [toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);
+ const [controlsHost,setControlsHost]=useState<HTMLDivElement|null>(null);
+ const workbenchApi=useRef<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]|null>(null);
+ useEffect(()=>{workbenchApi.current?.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()},[mode]);
  const [attributeHost,setAttributeHost]=useState<HTMLDivElement|null>(null);
  const [mapBusy,setMapBusy]=useState(false),[photoBusy,setPhotoBusy]=useState(false);
  const [layers,setLayers]=useState<LayerInfo[]>([]),[active,setActive]=useState("root"),[handles,setHandles]=useState<Record<string,string>>({root:rootHandle});
@@ -88,6 +92,6 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{r
      {error&&<span role="alert">{error}</span>}
    </div>;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoBusy}/>:null;
- const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||mapBusy&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} onActivity={setMapBusy} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} layerStyle={styleFor(active)}/></>:<p role="status">Đang mở bản đồ…</p>;
- return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,attributeRef:setAttributeHost}}><Workbench scope={{account:"local",project:projectId,workspace:"studio"}} panels={panels} preset="analysis" locale="vi"/></StudioPanels.Provider>;
+ const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||mapBusy&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapBusy} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} layerStyle={styleFor(active)}/></>:<p role="status">Đang mở bản đồ…</p>;
+ return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={()=>{const a=workbenchApi.current,p=a?.getPanel("attributes"),map=a?.getPanel("map");if(p&&map){if(p.group===map.group||p.group===a?.getPanel("layers")?.group)p.api.moveTo({group:map.group,position:"bottom"});p.api.setActive()}}}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} preset="studio" locale="vi" compact controlsHost={controlsHost} canReset={()=>!mapBusy&&!photoBusy&&!busy} onReady={api=>{workbenchApi.current=api;api.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()}}/></div></StudioPanels.Provider>;
 }

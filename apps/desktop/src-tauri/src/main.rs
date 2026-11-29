@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 mod host;
 mod w3_processing;
 mod layout_pdf;
@@ -440,17 +440,7 @@ fn main(){
             app.manage(Host::new(root).map_err(std::io::Error::other)?);
             app.manage(cad_bridge::CadEditors::default());
             app.manage(unified::Unified::new(app.path().app_local_data_dir()?.join("unified-candidate")).map_err(std::io::Error::other)?);
-            let new=tauri::menu::MenuItemBuilder::with_id("new","Tạo dự án cục bộ").accelerator("CmdOrCtrl+N").build(app)?;
-            let close=tauri::menu::MenuItemBuilder::with_id("close-workspace","Đóng dự án").accelerator("CmdOrCtrl+Shift+W").build(app)?;
-            let file=tauri::menu::SubmenuBuilder::new(app,"Tệp").items(&[&new,&close]).build()?;
-            app.set_menu(tauri::menu::MenuBuilder::new(app).item(&file).build()?)?;
             Ok(())
-        })
-        .on_menu_event(|app,event|{
-            let id: &str=event.id().as_ref();
-            if matches!(id,"new"|"close-workspace"){
-                if let Some(w)=app.get_webview_window("main"){let _=w.emit("desktop-menu",id);}
-            }
         })
         .on_window_event(|window,event|{
             if window.label()=="main" && matches!(event,tauri::WindowEvent::Destroyed){
