@@ -61,41 +61,63 @@ class OpenVietGis extends StatelessWidget {
     routerConfig:router,
   );
 }
-class MapPage extends ConsumerWidget{
+class MapPage extends ConsumerStatefulWidget {
   const MapPage({super.key});
   @override
-  Widget build(BuildContext context,WidgetRef ref){
-    final c=ref.watch(controllerProvider); final vi=c.vi;
-    return Scaffold(
-      appBar:AppBar(title:const Text('OpenVietGIS'),actions:[
-        IconButton(tooltip:tr(vi,'Tìm kiếm','Search'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
-        IconButton(tooltip:tr(vi,'Không gian làm việc','Workspaces'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
-        IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
-      ]),
-      body:Stack(children:[
-        Positioned.fill(child:NativeLocalMap(key:ValueKey(c.selected),controller:c)),
-        SafeArea(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.all(12),child:Card(child:Padding(
-          padding:const EdgeInsets.all(12), child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(tr(vi,'Chế độ độc lập','Standalone'),style:Theme.of(context).textTheme.titleSmall),
-            Text(c.selected==null?tr(vi,'Chưa mở kho local','No local workspace open'):'Local • ${c.selected!.substring(0,8)}'),
-            if(c.busy)const LinearProgressIndicator(),
-            if(c.error!=null) Text(tr(vi,'Không mở được kho local','Local storage unavailable')),
-          ]),
-        ))))),
-      ]),
-      floatingActionButton:FloatingActionButton.extended(
-        onPressed:()=>showModalBottomSheet<void>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:(){Navigator.pop(sheet);context.push('/workspaces');}),
-          ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/unified');}),
-          ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(importFile(context,c));}),
-          ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(exportFile(context,c));}),
-          ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/attributes');}),
-          ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/survey');}),
-          ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/processing');}),
-          ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:(){Navigator.pop(sheet);context.push('/cloud');}),
-          ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
+  ConsumerState<MapPage> createState()=>_MapPageState();
+}
+class _MapPageState extends ConsumerState<MapPage> {
+  bool _draft=false;
+  final _mapKey=GlobalKey<NativeLocalMapState>();
+
+  @override
+  Widget build(BuildContext context) {
+    final c=ref.watch(controllerProvider);
+    final vi=c.vi;
+    final ready=c.ready&&!c.busy&&!_draft;
+    Widget action(IconData icon,String label,VoidCallback? run)=>IconButton(
+      tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
+    );
+    Widget entry(IconData icon,String title,VoidCallback? run,{String? subtitle})=>ListTile(
+      leading:Icon(icon),title:Text(title),subtitle:subtitle==null?null:Text(subtitle),
+      enabled:run!=null,onTap:run==null?null:(){Navigator.of(context).pop();run();},
+    );
+    return PopScope(
+      canPop:!_draft,
+      child:Scaffold(
+        drawerEnableOpenDragGesture:false,
+        drawer:Drawer(child:SafeArea(child:ListView(padding:EdgeInsets.zero,children:[
+          ListTile(title:const Text('OpenVietGIS'),subtitle:Text(tr(vi,'Khảo sát hiện trường','Field survey'))),
+          const Divider(),
+          entry(Icons.folder_open,tr(vi,'Dự án cục bộ','Local projects'),_draft?null:()=>context.push('/workspaces')),
+          entry(Icons.storage,tr(vi,'Kho dữ liệu Unified','Unified Store'),ready?()=>context.push('/unified'):null,subtitle:tr(vi,'Thử nghiệm','Experimental')),
+          entry(Icons.file_open,tr(vi,'Nhập GeoJSON','Import GeoJSON'),ready?()=>unawaited(importFile(context,c)):null),
+          entry(Icons.share,tr(vi,'Xuất GeoJSON','Export GeoJSON'),ready?()=>unawaited(exportFile(context,c)):null),
+          entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
+          entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
+          entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
+          entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
+          entry(Icons.extension,tr(vi,'Plugin','Plugins'),null,subtitle:tr(vi,'Runtime chưa sẵn sàng','Runtime not qualified')),
+          const Divider(),
+          entry(Icons.language,tr(vi,'Đổi ngôn ngữ','Change language'),_draft?null:()=>unawaited(c.toggleLanguage())),
         ]))),
-        icon:const Icon(Icons.menu),label:Text(tr(vi,'Công cụ','Tools')),
+        body:Stack(children:[
+          Positioned.fill(child:NativeLocalMap(
+            key:_mapKey,controller:c,
+            onDraftChanged:(value){if(mounted)setState(()=>_draft=value);},
+          )),
+          Positioned(top:8,left:8,right:8,child:SafeArea(bottom:false,child:Builder(builder:(shell)=>Align(
+            alignment:Alignment.topCenter,
+            child:Card(margin:EdgeInsets.zero,child:Row(mainAxisSize:MainAxisSize.min,children:[
+              action(Icons.menu,tr(vi,'Menu chính','Main menu'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
+              action(Icons.camera_alt_outlined,tr(vi,'Camera khảo sát chưa sẵn sàng','Survey camera unavailable'),null),
+              action(Icons.search,tr(vi,'Tìm kiếm','Search'),ready?()=>context.push('/search'):null),
+              action(Icons.layers_outlined,tr(vi,'Lớp bản đồ','Map layers'),_draft?null:()=>_mapKey.currentState?.showLayers()),
+              action(Icons.more_vert,tr(vi,'Tùy chọn','Options'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
+            ])),
+          )))),
+          if(c.busy)const Positioned(top:0,left:0,right:0,child:SafeArea(bottom:false,child:LinearProgressIndicator())),
+        ]),
       ),
     );
   }
