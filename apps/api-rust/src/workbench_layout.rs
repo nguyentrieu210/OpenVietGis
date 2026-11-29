@@ -57,9 +57,12 @@ async fn read(
 ) -> Result<Response, Response> {
     let actor = Actor::Human(session);
     let mut scope = scope(&state, &actor, &org, &project).await?;
-    let result = store::read(&mut scope)
-        .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "Layout storage unavailable"))?;
+    let result = store::read(&mut scope).await.map_err(|_| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Layout storage unavailable",
+        )
+    })?;
     scope
         .commit()
         .await
@@ -83,13 +86,21 @@ async fn write(
 ) -> Result<Response, Response> {
     require_csrf(&state, &session, &headers).map_err(IntoResponse::into_response)?;
     if !(0..i32::MAX).contains(&input.revision) || !valid_layout(&input.layout) {
-        return Err(error(StatusCode::UNPROCESSABLE_ENTITY, "Invalid portable layout"));
+        return Err(error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid portable layout",
+        ));
     }
     let actor = Actor::Human(session);
     let mut scope = scope(&state, &actor, &org, &project).await?;
     let revision = store::write(&mut scope, input.revision, input.layout)
         .await
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "Layout storage unavailable"))?
+        .map_err(|_| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Layout storage unavailable",
+            )
+        })?
         .ok_or_else(|| error(StatusCode::CONFLICT, "Layout changed on another device"))?;
     scope
         .commit()
@@ -108,7 +119,8 @@ fn identifier(value: &Value) -> bool {
     value.as_str().is_some_and(|s| {
         !s.is_empty()
             && s.len() <= 96
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
     })
 }
 
@@ -185,13 +197,22 @@ fn valid_layout(value: &Value) -> bool {
         return false;
     }
     if !panels.iter().all(|(id, p)| {
-        keys(p, &["id", "contentComponent", "title", "renderer", "tabComponent"])
-            && p["id"].as_str() == Some(id.as_str())
+        keys(
+            p,
+            &[
+                "id",
+                "contentComponent",
+                "title",
+                "renderer",
+                "tabComponent",
+            ],
+        ) && p["id"].as_str() == Some(id.as_str())
             && p["contentComponent"].as_str() == Some(id.as_str())
-            && allowed.iter().any(|(k, t)| *k == id.as_str() && p["title"].as_str() == Some(*t))
+            && allowed
+                .iter()
+                .any(|(k, t)| *k == id.as_str() && p["title"].as_str() == Some(*t))
             && p["renderer"] == "always"
-            && (p.get("tabComponent").is_none()
-                || p["tabComponent"] == "props.defaultTabComponent")
+            && (p.get("tabComponent").is_none() || p["tabComponent"] == "props.defaultTabComponent")
     }) {
         return false;
     }
