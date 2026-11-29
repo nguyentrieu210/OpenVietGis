@@ -40,6 +40,7 @@ pub mod seam;
 pub mod seam_graph;
 pub mod multiband;
 pub mod mesh;
+pub mod depth_mesh;
 pub mod streaming;
 pub mod incremental;
 pub mod multispectral;
