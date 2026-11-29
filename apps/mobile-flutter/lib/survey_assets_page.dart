@@ -19,6 +19,7 @@ class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
  String? _handle,_name,_error;
  bool _busy=false,_cloud=false;
  int _count=0;
+ double _startZoom=1;
  double _yaw=0.7,_pitch=0.6,_zoom=1;
  Future<void> _pick(bool cloud)async{
   if(_busy)return;setState((){_busy=true;_error=null;});
@@ -60,7 +61,7 @@ class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
    Expanded(child:InteractiveViewer(minScale:0.25,maxScale:32,child:CustomPaint(size:Size.infinite,painter:_CadPainter(_strokes,_handle)))),
   ]else if(_cloud&&_points.isNotEmpty)...[
    Text('$_count điểm · hiển thị ${_points.length} điểm · XYZ/RGB gốc'),
-   Expanded(child:GestureDetector(onScaleUpdate:(d){setState(()=>_zoom=(_zoom*d.scale).clamp(0.25,12).toDouble());},child:CustomPaint(size:Size.infinite,painter:_CloudPainter(_points,_min!,_max!,_yaw,_pitch,_zoom)))),
+   Expanded(child:GestureDetector(onScaleStart:(_){_startZoom=_zoom;},onScaleUpdate:(d){setState(()=>_zoom=(_startZoom*d.scale).clamp(0.25,12).toDouble());},child:CustomPaint(size:Size.infinite,painter:_CloudPainter(_points,_min!,_max!,_yaw,_pitch,_zoom)))),
    Row(children:[const SizedBox(width:70,child:Text('Xoay')),Expanded(child:Slider(min:-math.pi,max:math.pi,value:_yaw,onChanged:(v)=>setState(()=>_yaw=v)))]),
    Row(children:[const SizedBox(width:70,child:Text('Nghiêng')),Expanded(child:Slider(min:-math.pi/2,max:math.pi/2,value:_pitch,onChanged:(v)=>setState(()=>_pitch=v)))]),
    Row(children:[const SizedBox(width:70,child:Text('Zoom')),Expanded(child:Slider(min:0.25,max:12,value:_zoom,onChanged:(v)=>setState(()=>_zoom=v)))]),
@@ -75,8 +76,8 @@ class _CadPainter extends CustomPainter{
   double? minX,minY,maxX,maxY;
   for(final r in rows)for(final path in r['paths'] as List)for(final p in path as List){final x=(p[0] as num).toDouble(),y=(p[1] as num).toDouble();minX=minX==null?x:math.min(minX,x);maxX=maxX==null?x:math.max(maxX,x);minY=minY==null?y:math.min(minY,y);maxY=maxY==null?y:math.max(maxY,y);}
   if(minX==null)return;
-  final cx=(minX+maxX!)/2,cy=(minY!+maxY!)/2,scale=math.min(size.width*0.9/math.max(maxX-minX,1e-9),size.height*0.9/math.max(maxY-minY,1e-9));
-  Offset pt(dynamic p)=>Offset(size.width/2+((p[0] as num)-cx)*scale,size.height/2-((p[1] as num)-cy)*scale);
+  final cx=(minX+maxX!)/2,cy=(minY!+maxY!)/2,scale=math.min(size.width*0.9/math.max(maxX!-minX,1e-9),size.height*0.9/math.max(maxY!-minY!,1e-9));
+  Offset pt(dynamic p)=>Offset(size.width/2+((p[0] as num).toDouble()-cx)*scale,size.height/2-((p[1] as num).toDouble()-cy)*scale);
   for(final r in rows){
    final color=r['handle']==selected?const Color(0xffe65100):const Color(0xff00695c);
    final paint=Paint()..color=color..strokeWidth=1.6..style=PaintingStyle.stroke..isAntiAlias=true;
@@ -102,7 +103,7 @@ class _CloudPainter extends CustomPainter{
   final c=math.cos(yaw),s=math.sin(yaw),cp=math.cos(pitch),sp=math.sin(pitch);
   final projected=<({double x,double y,double z,Color color})>[];
   for(final p in points){
-   final x=p[0]-center[0],y=p[1]-center[1],z=p[2]-center[2],rx=x*c-y*s,ry=x*s+y*c;
+   final x=p[0].toDouble()-center[0],y=p[1].toDouble()-center[1],z=p[2].toDouble()-center[2],rx=x*c-y*s,ry=x*s+y*c;
    projected.add((x:rx,y:ry*cp-z*sp,z:ry*sp+z*cp,color:Color.fromARGB(255,p[3].toInt(),p[4].toInt(),p[5].toInt())));
   }
   projected.sort((a,b)=>a.z.compareTo(b.z));final paint=Paint()..strokeWidth=2..strokeCap=StrokeCap.round;

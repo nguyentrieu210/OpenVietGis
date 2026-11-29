@@ -22,6 +22,8 @@ import 'unified_page.dart';
 import 'cloud_session.dart';
 import 'cloud_page.dart';
 import 'marketplace_page.dart';
+import 'local_plugin_page.dart';
+import 'ai_page.dart';
 
 const offlineStyle = <String,Object>{
   'version':8, 'sources': <String,Object>{},
@@ -37,6 +39,8 @@ final controllerProvider=ChangeNotifierProvider<WorkspaceController>((ref){
 });
 final cloudProvider=ChangeNotifierProvider<CloudSession>((ref)=>CloudSession());
 final router=GoRouter(routes:[
+  GoRoute(path:'/ai',builder:(context,state)=>const AiPage()),
+  GoRoute(path:'/local-plugin',builder:(context,state)=>Consumer(builder:(context,ref,_)=>LocalPluginPage(controller:ref.watch(controllerProvider)))),
   GoRoute(path:'/marketplace',builder:(context,state)=>const MarketplaceRoute()),
   GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
@@ -116,6 +120,8 @@ class _MapPageState extends ConsumerState<MapPage> {
           entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
           entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
           entry(Icons.extension,tr(vi,'Plugin Marketplace','Plugin Marketplace'),_draft?null:()=>context.push('/marketplace'),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),
+          entry(Icons.extension_outlined,tr(vi,'Plugin local ký số','Signed local plugins'),ready?()=>context.push('/local-plugin'):null),
+          entry(Icons.auto_awesome,tr(vi,'AI Cloud','AI Cloud'),_draft?null:()=>context.push('/ai')),
           const Divider(),
           entry(Icons.language,tr(vi,'Đổi ngôn ngữ','Change language'),_draft?null:()=>unawaited(c.toggleLanguage())),
         ]))),

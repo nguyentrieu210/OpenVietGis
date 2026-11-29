@@ -21,6 +21,11 @@ dependencies:
   http: 1.4.0
   openvietgis_sdk:
     path: ../../packages/dart-sdk
+  openvietgis_plugin_sdk:
+    path: ../../packages/flutter-plugin-sdk
+  openvietgis_plugin_renderer:
+    path: ../../packages/flutter-plugin-sdk/renderer
+  url_launcher: 6.3.2
   flutter_rust_bridge: 2.11.1
   rust_lib_openvietgis_mobile:
     path: rust_builder
