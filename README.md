@@ -16,6 +16,7 @@ Actual UI screenshot with synthetic fixture data, not a production project.
 
 ## Capabilities
 
+<!-- spec078:capabilities:start -->
 | Capability | Scope | Evidence |
 | --- | --- | --- |
 | GIS Core | Edit geometry, inspect attributes, use explicit CRS and analyze spatial data. | [SPEC](specs/064-rust-platform/) |
@@ -25,6 +26,7 @@ Actual UI screenshot with synthetic fixture data, not a production project.
 | Field & offline | Field collection, local data and authorized synchronization. | [SPEC](specs/073-native-mobile-platform/) |
 | AI & MCP | Copilot and tools bounded by user permissions. | [SPEC](specs/021-ai-copilot/) |
 | Plugins & SDK | Extend workflows through platform contracts and SDKs. | [SPEC](specs/075-universal-plugin-ecosystem/) |
+<!-- spec078:capabilities:end -->
 
 Source integrated; support depends on build, permissions and qualification.
 

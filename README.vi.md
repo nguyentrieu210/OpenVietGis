@@ -16,6 +16,7 @@ One core. Multiple platforms. Open ecosystem.
 
 ## Năng lực
 
+<!-- spec078:capabilities:start -->
 | Tính năng | Phạm vi | Tài liệu |
 | --- | --- | --- |
 | GIS Core | Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu. | [SPEC](specs/064-rust-platform/) |
@@ -25,6 +26,7 @@ One core. Multiple platforms. Open ecosystem.
 | Khảo sát & offline | Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền. | [SPEC](specs/073-native-mobile-platform/) |
 | AI & MCP | Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng. | [SPEC](specs/021-ai-copilot/) |
 | Plugin & SDK | Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng. | [SPEC](specs/075-universal-plugin-ecosystem/) |
+<!-- spec078:capabilities:end -->
 
 Mã nguồn đã tích hợp; mức hỗ trợ tùy phiên bản, quyền và nghiệm thu.
 
