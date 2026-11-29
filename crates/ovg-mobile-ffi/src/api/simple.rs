@@ -674,11 +674,14 @@ mod unified_tile_bridge_tests{
 
 /// Native managed cache status. The default build has no enrolled authority.
 /// This read-only bridge cannot accept credentials, keys, clocks or leases.
-pub fn managed_sync_status(after:Option<String>,limit:u32)->Result<String,String>{
-    if !(1..=100).contains(&limit)||after.as_ref().is_some_and(|s|s.is_empty()||s.len()>128){return Err("INVALID_QUEUE_PAGE".into());}
+pub fn managed_sync_status(scope_json:String,after:Option<String>,limit:u32)->Result<String,String>{
+    if scope_json.len()>4096||!(1..=100).contains(&limit)||after.as_ref().is_some_and(|s|s.is_empty()||s.len()>128){return Err("INVALID_QUEUE_PAGE".into());}
     #[cfg(feature="managed-sync-candidate")]
     {
+        let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+        scope.validate().map_err(|e|e.to_string())?;
         return match crate::managed_host::with_active(|host|{
+            if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
             let cursor=host.cursor()?;
             let rows=host.status(after.as_deref(),limit as usize)?;
             Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows}).to_string())
