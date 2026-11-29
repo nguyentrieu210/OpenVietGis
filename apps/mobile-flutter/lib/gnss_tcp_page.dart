@@ -38,7 +38,8 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   Future<void>? _appendTask;
   Future<void>? _stopTask;
   @override void initState(){super.initState();_scope=widget.controller.selected;WidgetsBinding.instance.addObserver(this);}
-  @override void dispose(){_epoch++;unawaited(_stopTrack(false));_socket?.destroy();if(_serial)unawaited(GnssSerial.close().catchError((Object _){}));_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
+  bool _disposing=false;
+  @override void dispose(){_disposing=true;_epoch++;unawaited(_stopTrack(false));_socket?.destroy();if(_serial)unawaited(GnssSerial.close().catchError((Object _){}));_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     if(!_foreground)_disconnect();
@@ -125,7 +126,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
       if(!mounted||epoch!=_epoch||!_foreground){await w.trackState(trackId:id,action:'pause');return;}
       setState((){if(_track==null){_saved=0;_filtered=0;_lastUtc=0;}_track=id;_trackWorkspace=w;_recording=true;});
     }catch(_){if(mounted)setState(()=>_error='Không bắt đầu được track GNSS.');}
-    finally{if(mounted)setState(()=>_trackBusy=false);}
+    finally{if(mounted&&!_disposing)setState(()=>_trackBusy=false);}
   }
   Future<void> _recordFix(Map<String,dynamic> fix)async{
     final id=_track,w=_trackWorkspace;
@@ -151,7 +152,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
     final id=_track,w=_trackWorkspace;
     if(id==null||w==null||(!_recording&&!finish))return Future.value();
     _recording=false;
-    if(mounted)setState(()=>_trackBusy=true);
+    if(mounted&&!_disposing)setState(()=>_trackBusy=true);
     final task=(()async{
       try{
         try{await _appendTask;}catch(_){}
@@ -199,8 +200,8 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   @override Widget build(BuildContext context){
     final fix=_fix,connected=_connected;
     return PopScope(canPop:!_recording&&!_trackBusy&&!_saving,child:Scaffold(appBar:AppBar(title:const Text('GNSS ngoài · NMEA')),body:ListView(padding:const EdgeInsets.all(16),children:[
-      const Text('Đọc NMEA qua mạng LAN, Bluetooth Classic SPP đã ghép đôi hoặc USB CDC ACM (Android). Không gửi lệnh khảo sát.'),
-      if(Platform.isAndroid)SwitchListTile(title:const Text('Bluetooth / USB'),value:_serial,onChanged:connected||_connecting?null:(v)=>setState(()=>_serial=v)),
+      const Text('Đọc NMEA qua mạng LAN, Bluetooth Classic SPP, BLE UART đã ghép đôi hoặc USB CDC ACM (Android). Không gửi lệnh khảo sát.'),
+      if(Platform.isAndroid)SwitchListTile(title:const Text('Bluetooth SPP / BLE / USB'),value:_serial,onChanged:connected||_connecting?null:(v)=>setState(()=>_serial=v)),
       if(_serial)...[
         OutlinedButton(onPressed:connected||_connecting?null:_listDevices,child:const Text('Cấp quyền / tìm thiết bị đã ghép đôi')),
         DropdownButton<Map<String,String>>(isExpanded:true,value:_device,items:_devices.map((d)=>DropdownMenuItem(value:d,child:Text(d['name']??d['id']??'',overflow:TextOverflow.ellipsis))).toList(),onChanged:connected||_connecting?null:(d)=>setState(()=>_device=d)),
