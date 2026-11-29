@@ -48,6 +48,7 @@ pub mod texture_bake;
 pub mod depth_mesh;
 pub mod tsdf;
 pub mod tsdf_blocks;
+pub mod tsdf_source;
 pub mod poisson;
 pub mod cloud_normals;
 pub mod streaming;
