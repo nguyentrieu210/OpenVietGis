@@ -114,7 +114,14 @@ class _MapPageState extends ConsumerState<MapPage> {
             alignment:Alignment.topCenter,
             child:Card(margin:EdgeInsets.zero,child:Row(mainAxisSize:MainAxisSize.min,children:[
               action(Icons.menu,tr(vi,'Menu chính','Main menu'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
-              action(Icons.camera_alt_outlined,tr(vi,'Camera khảo sát chưa sẵn sàng','Survey camera unavailable'),null),
+              action(Icons.camera_alt_outlined,tr(vi,'Ảnh khảo sát trong Unified','Survey photos in Unified'),ready?()async{
+                final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+                  title:Text(tr(vi,'Ảnh khảo sát','Survey photos')),
+                  content:Text(tr(vi,'Camera mã hóa hiện hỗ trợ dự án Unified. Mở dự án, chọn lớp và đối tượng trên bản đồ để chụp ảnh. Dữ liệu GeoPackage hiện tại không tự chuyển đổi.','Encrypted camera currently supports Unified projects. Open a project, layer and feature on the map to capture a photo. Current GeoPackage data is not automatically converted.')),
+                  actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(tr(vi,'Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(tr(vi,'Mở Unified','Open Unified')))],
+                ));
+                if(ok==true&&context.mounted)context.push('/unified');
+              }:null),
               action(Icons.search,tr(vi,'Tìm kiếm','Search'),ready?()=>context.push('/search'):null),
               action(Icons.layers_outlined,tr(vi,'Lớp bản đồ','Map layers'),_draft?null:()=>_mapKey.currentState?.showLayers()),
               action(Icons.more_vert,tr(vi,'Tùy chọn','Options'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
