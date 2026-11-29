@@ -44,6 +44,7 @@ pub mod streaming;
 pub mod incremental;
 pub mod multispectral;
 pub mod distributed;
+pub mod multi_gpu;
 pub mod geotiff;
 pub mod disk_store;
 pub mod pipeline;
