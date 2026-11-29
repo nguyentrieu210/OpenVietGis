@@ -75,3 +75,7 @@ Source checks alone are not runtime acceptance. Missing external branch objects 
 | Actual Studio Dockview beta, retained MapLibre canvas, focus mode, CRUD and classic fallback | PASS production fixture with mocked server; default remains classic |
 | Web regression after Studio beta | 315 Vitest + 53 Node + 21 UI tests PASS local |
 | Dedicated CI at cdb6def | PASS Web + Flutter; E17 parity failed; later commits require qualification |
+
+| Remote 71ecfce UI and Rust MCP; PR120 Flutter/Android integration | PASS dedicated runs |
+| Strict house-numbering and Web typechecks after fixes | PASS local |
+| Dockview beta Cesium/CAD, in-flight save guard, cross-tab revocation and plugin transitions | PASS individual mocked-server scenarios; full E17 remains pending |
