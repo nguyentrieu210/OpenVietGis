@@ -472,7 +472,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
    const bridge:PartnerMapBridge={
      snapshot:async()=>{
        const m=getPartnerMap();
-       if(!m.loaded()||m.isMoving())throw Error("Chờ bản đồ tải và dừng di chuyển.");
+       if(!m.isStyleLoaded()||m.isMoving())throw Error("Chờ bản đồ tải và dừng di chuyển.");
        // Read in the render callback, before WebGL discards its drawing buffer.
        // No preserveDrawingBuffer overhead and no capture of surrounding DOM.
        return new Promise<{data:string;width:number;height:number}>((resolve,reject)=>{
@@ -480,7 +480,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
          const capture=()=>{
            cleanup();
            try{
-             if(getPartnerMap()!==m||!m.loaded()||m.isMoving())throw Error("Bản đồ đã thay đổi.");
+             if(getPartnerMap()!==m||!m.isStyleLoaded()||m.isMoving())throw Error("Bản đồ đã thay đổi.");
              const src=m.getCanvas();if(!src.width||!src.height)throw Error("Canvas không khả dụng.");
              const cv=document.createElement("canvas");
              for(const limit of [1024,768,512,384]){
