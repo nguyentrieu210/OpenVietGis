@@ -31,6 +31,22 @@ void main(){
   }finally{client.close(force:true);await server.close();}
   expect(()=>server.template(layer),throwsStateError);
  });
+ test('raster bridge preserves MIME, scope and missing-tile semantics',()async{
+  final bytes=Uint8List.fromList([137,80,78,71,13,10,26,10]);
+  final server=await LocalTileServer.start({layer},(l,z,x,y)async=>x==0?bytes:Uint8List(0),format:'png');
+  final client=HttpClient();
+  final uri=Uri.parse(server.template(layer).replaceAll('{z}','1').replaceAll('{x}','0').replaceAll('{y}','0'));
+  try{
+   final response=await(await client.getUrl(uri)).close();
+   expect(response.statusCode,200);
+   expect(response.headers.contentType?.mimeType,'image/png');
+   expect(await response.expand((chunk)=>chunk).toList(),bytes);
+   final missing=await(await client.getUrl(uri.replace(path:uri.path.replaceFirst('/1/0/0.png','/1/1/0.png')))).close();
+   expect(missing.statusCode,404);await missing.drain<void>();
+   final wrong=await(await client.getUrl(uri.replace(path:uri.path.replaceFirst('.png','.pbf')))).close();
+   expect(wrong.statusCode,404);await wrong.drain<void>();
+  }finally{client.close(force:true);await server.close();}
+ });
  test('close waits for admitted read rather than pretending cancellation',()async{
   final entered=Completer<void>(),release=Completer<Uint8List>();
   final server=await LocalTileServer.start({layer},(l,z,x,y){entered.complete();return release.future;});
