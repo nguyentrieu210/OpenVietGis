@@ -1,19 +1,19 @@
 //! E14 Rust-native extension platform, marketplace, developer portal, and partner routes.
 
 pub mod activations;
-pub mod manifests;
-pub mod marketplace;
 pub mod commerce;
+mod developer_v2;
 mod entitlement;
 pub mod installation;
+pub mod manifests;
+pub mod marketplace;
+pub mod marketplace_developers;
+pub mod marketplace_v2;
+pub mod partner_platform;
 mod processing_plan;
 mod professional_preview;
-pub mod marketplace_v2;
-pub mod runtime_v2;
-pub mod marketplace_developers;
-mod developer_v2;
-pub mod partner_platform;
 pub mod records;
+pub mod runtime_v2;
 pub mod validation;
 
 use axum::body::to_bytes;
