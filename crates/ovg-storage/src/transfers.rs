@@ -5,6 +5,9 @@
 //! runs inside one tenant transaction whose project authority was verified by
 //! [`TransferScope::guard`] and [`TransferScope::authorize`].
 
+pub mod delegation;
+mod delegation_records;
+
 use chrono::{DateTime, Utc};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
 use serde_json::{json, Value};
@@ -203,6 +206,7 @@ pub struct NewJob {
     pub options: Value,
     pub inspection_report: Value,
     pub created_at: DateTime<Utc>,
+    pub deferred: bool,
 }
 
 #[derive(Default)]
@@ -613,7 +617,7 @@ impl<'a> TransferScope<'a> {
             value.filter(|v| !(v.is_null() || v.as_object().is_some_and(|o| o.is_empty())))
         };
         let options: Value = col(&row, "options_json")?;
-        let wire = json!({
+        let mut wire = json!({
             "id": id,
             "organization_id": col::<Uuid>(&row, "organization_id")?,
             "project_id": col::<Uuid>(&row, "project_id")?,
@@ -641,6 +645,9 @@ impl<'a> TransferScope<'a> {
             "attempts": attempts,
             "artifact": artifact,
         });
+        if let Some(due) = options.get("scheduled_at").filter(|v| !v.is_null()) {
+            wire["scheduled_at"] = due.clone();
+        }
         Ok(Job {
             id,
             kind: col(&row, "kind")?,
@@ -698,40 +705,68 @@ impl<'a> TransferScope<'a> {
         Ok(items)
     }
 
+    /// Discover durable pending imports independently of the recent history
+    /// window. The caller's scoped read authority remains mandatory.
+    pub async fn list_pending_imports(&mut self, limit: i64) -> Result<Vec<Value>> {
+        self.checked()?;
+        let rows = sqlx::query(include_str!("sql/transfer_pending_imports.sql"))
+            .bind(self.organization_id)
+            .bind(self.project_id)
+            .bind(limit.clamp(1, 100))
+            .fetch_all(&mut **self.tx.tx_mut())
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in rows {
+            items.push(self.hydrate(row).await?.wire);
+        }
+        Ok(items)
+    }
+
+    /// Read-only candidate discovery. Retry still rechecks authorization,
+    /// asset identity, due time and attempt fence in a write transaction.
+    pub async fn list_dispatchable_imports(
+        &mut self,
+        limit: i64,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Value>> {
+        self.checked()?;
+        let rows = sqlx::query(include_str!("sql/transfer_dispatchable_imports.sql"))
+            .bind(self.organization_id)
+            .bind(self.project_id)
+            .bind(limit.clamp(1, 100))
+            .bind(now)
+            .fetch_all(&mut **self.tx.tx_mut())
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in rows {
+            items.push(self.hydrate(row).await?.wire);
+        }
+        Ok(items)
+    }
+
     pub async fn create_job(&mut self, job: &NewJob) -> Result<()> {
         self.checked()?;
         let inspection = (!job.inspection_report.is_null()).then_some(&job.inspection_report);
-        sqlx::query(
-            "INSERT INTO transfers.jobs (
-                 id, organization_id, project_id, operation_id, kind, request_fingerprint, status,
-                 actor_type, actor_id, actor_display_snapshot, credential_id, source_asset_id,
-                 target_source_id, target_layer_id, source_content_revision,
-                 source_schema_revision, artifact_id, attempt_count, options_json,
-                 inspection_report, result_report, error_code, error_message, created_at,
-                 updated_at, completed_at
-             ) VALUES (
-                 $1, $2, $3, $4, $5, $6, 'active', 'human', $7, $8, NULL, $9, $10, $11, $12, $13,
-                 NULL, 1, $14, $15, NULL, NULL, NULL, $16, $16, NULL
-             )",
-        )
-        .bind(job.id)
-        .bind(self.organization_id)
-        .bind(self.project_id)
-        .bind(job.operation_id)
-        .bind(job.kind)
-        .bind(&job.request_fingerprint)
-        .bind(self.actor_id)
-        .bind(&self.display)
-        .bind(job.source_asset_id)
-        .bind(job.target_source_id)
-        .bind(job.target_layer_id)
-        .bind(&job.source_content_revision)
-        .bind(&job.source_schema_revision)
-        .bind(&job.options)
-        .bind(inspection)
-        .bind(job.created_at)
-        .execute(&mut **self.tx.tx_mut())
-        .await?;
+        sqlx::query(include_str!("sql/transfer_create_job.sql"))
+            .bind(job.id)
+            .bind(self.organization_id)
+            .bind(self.project_id)
+            .bind(job.operation_id)
+            .bind(job.kind)
+            .bind(&job.request_fingerprint)
+            .bind(self.actor_id)
+            .bind(&self.display)
+            .bind(job.source_asset_id)
+            .bind(job.target_source_id)
+            .bind(job.target_layer_id)
+            .bind(&job.source_content_revision)
+            .bind(&job.source_schema_revision)
+            .bind(&job.options)
+            .bind(inspection)
+            .bind(job.created_at)
+            .bind(job.deferred)
+            .execute(&mut **self.tx.tx_mut())
+            .await?;
         Ok(())
     }
 
@@ -816,6 +851,20 @@ impl<'a> TransferScope<'a> {
         .fetch_optional(&mut **self.tx.tx_mut())
         .await
         .map_err(Into::into)
+    }
+
+    /// Fence an execution by its durable attempt number. A cancelled or
+    /// superseded worker cannot publish or overwrite a later job result.
+    pub async fn is_current_attempt(&mut self, job_id: Uuid, attempt: i32) -> Result<bool> {
+        self.checked()?;
+        let row =
+            sqlx::query_as::<_, (String, i32)>(include_str!("sql/transfer_attempt_fence.sql"))
+                .bind(self.organization_id)
+                .bind(self.project_id)
+                .bind(job_id)
+                .fetch_optional(&mut **self.tx.tx_mut())
+                .await?;
+        Ok(row.is_some_and(|(status, n)| status == "active" && n == attempt))
     }
 
     // ----- artifacts -----
@@ -1080,7 +1129,7 @@ impl<'a> TransferScope<'a> {
             .lock_job_status(artifact.job_id)
             .await?
             .ok_or_else(|| TransferError::not_found("Transfer job not found."))?;
-        if matches!(status.as_str(), "cancelled" | "cancel_requested") {
+        if status != "active" {
             return Err(TransferError::conflict(
                 "JOB_CANCELLED",
                 "Export cancelled before publication.",
@@ -1155,6 +1204,7 @@ impl<'a> TransferScope<'a> {
     pub async fn publish_imported_source(
         &mut self,
         job_id: Uuid,
+        attempt: i32,
         asset_id: Uuid,
         source: &NewImportedSource,
         fields: &Value,
@@ -1164,24 +1214,11 @@ impl<'a> TransferScope<'a> {
         result_report: Value,
     ) -> Result<Job> {
         self.authorize(true).await?;
-        let status = self
-            .lock_job_status(job_id)
-            .await?
-            .ok_or_else(|| TransferError::not_found("Transfer job not found."))?;
-        match status.as_str() {
-            "cancelled" | "cancel_requested" => {
-                return Err(TransferError::conflict(
-                    "JOB_CANCELLED",
-                    "Import cancelled before publication.",
-                ))
-            }
-            "denied" => {
-                return Err(TransferError::conflict(
-                    "JOB_DENIED",
-                    "Import authority was denied.",
-                ))
-            }
-            _ => {}
+        if !self.is_current_attempt(job_id, attempt).await? {
+            return Err(TransferError::conflict(
+                "IMPORT_ATTEMPT_SUPERSEDED",
+                "Import attempt is no longer active.",
+            ));
         }
         let (org, project) = (self.organization_id, self.project_id);
         sqlx::query(

@@ -40,4 +40,5 @@ export * from "./marketplace-developers";
 export * from "./integration-hub";
 export * from "./managed-sync";
 
+export * from "./plugin-v2-contract";
 export * from "./ai-platform";

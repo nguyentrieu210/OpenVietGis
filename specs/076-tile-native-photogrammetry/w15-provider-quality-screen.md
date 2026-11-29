@@ -1,0 +1,2 @@
+# W15 training report screening
+Adds host-side strict JSON metrics schema, expected heldout filenames and train count, primitive count and iteration consistency, finite PSNR/alpha, independent recomputation of reported mean, configurable per-view/mean PSNR and alpha thresholds. run_screened verifies bounded report digest and final PLY digest; below threshold returns no screened receipt. This is provider-reported screening, not independent rendering/quality evidence. Failed staging retained for host cleanup. Test authored, not executed.

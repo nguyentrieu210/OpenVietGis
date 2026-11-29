@@ -1,0 +1,19 @@
+CREATE SCHEMA spatial;
+CREATE TABLE spatial.reference_features (
+ organization_id uuid NOT NULL,project_id uuid NOT NULL,source_id uuid NOT NULL,
+ feature_id text NOT NULL,geometry geometry
+);
+INSERT INTO spatial.reference_features
+SELECT '11000000-0000-0000-0000-000000000001','31000000-0000-0000-0000-000000000001','41000000-0000-0000-0000-000000000001',id,ST_GeomFromText(wkt,4326)
+FROM (VALUES
+ ('a','POLYGON((0 0,1 0,1 1,0 1,0 0))'),
+ ('b','POLYGON((1 0,2 0,2 1,1 1,1 0))'),
+ ('c','POLYGON((2 1,3 1,3 2,2 2,2 1))'),
+ ('d','POLYGON((0.5 0.2,0.8 0.2,0.8 0.8,0.5 0.8,0.5 0.2))')) AS v(id,wkt);
+INSERT INTO spatial.reference_features
+SELECT '11000000-0000-0000-0000-000000000001','31000000-0000-0000-0000-000000000001','41000000-0000-0000-0000-000000000002',id,ST_GeomFromText(wkt,4326)
+FROM (VALUES
+ ('a','LINESTRING(0 0,1 0)'),('b','LINESTRING(1 0,2 0)'),
+ ('c','LINESTRING(0.5 -1,0.5 1)'),('d','LINESTRING(2 0,2 2)')) AS v(id,wkt);
+INSERT INTO spatial.reference_features VALUES
+ ('11000000-0000-0000-0000-000000000002','31000000-0000-0000-0000-000000000001','41000000-0000-0000-0000-000000000001','foreign',ST_GeomFromText('POLYGON((1 0,2 0,2 1,1 1,1 0))',4326));

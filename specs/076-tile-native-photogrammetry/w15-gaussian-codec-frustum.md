@@ -1,0 +1,2 @@
+# W15 full-SH codec and frustum
+Validated raw PLY visitor keeps all coefficients. Internal codec stores XYZ/logit/log-scale/quaternion float32 and all SH coefficients int16 with explicit step, rejects overflow instead of clipping; normal fields omitted. Degree 3 record 140 vs 248 bytes; quantization error nominally <=step/2 plus float roundoff. AABB frustum rejection via camera planes and conservative boundary tolerance, finite support bounds must be supplied by host. Two synthetic tests authored, not run. No GPU parity or perceptual quality validation.

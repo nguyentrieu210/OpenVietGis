@@ -1,0 +1,2 @@
+# W15 gsplat trainer candidate
+The former Python/CUDA trainer was removed to satisfy the Rust-native source gate. The OCI entrypoint now exits 78 with the capability disabled. Rust retains only the bounded host ABI and receipt screening; there is no native differentiable Gaussian trainer or equivalent trained output. Training remains unavailable pending native implementation, parity tests, provider qualification, and GPU evidence.

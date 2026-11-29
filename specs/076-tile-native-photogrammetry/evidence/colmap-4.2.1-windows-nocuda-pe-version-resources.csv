@@ -1,0 +1,274 @@
+"path","product_name","product_version","file_version","company_name"
+"bin/absolute_pose_test.exe",,,,
+"bin/advancing_front_meshing_test.exe",,,,
+"bin/affine_transform_test.exe",,,,
+"bin/alignment_test.exe",,,,
+"bin/aliked_test.exe",,,,
+"bin/amd.dll",,,,
+"bin/automatic_reconstruction_test.exe",,,,
+"bin/base_controller_test.exe",,,,
+"bin/base_option_manager_test.exe",,,,
+"bin/bbox_test.exe",,,,
+"bin/bitmap_test.exe",,,,
+"bin/boost_atomic-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_chrono-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_container-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_date_time-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_filesystem-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_graph-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_iostreams-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_program_options-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_random-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_serialization-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_thread-vc145-mt-x64-1_92.dll",,,,
+"bin/boost_wserialization-vc145-mt-x64-1_92.dll",,,,
+"bin/brotlicommon.dll",,,,
+"bin/brotlidec.dll",,,,
+"bin/brotlienc.dll",,,,
+"bin/bundle_adjustment_ceres_test.exe",,,,
+"bin/bundle_adjustment_test.exe",,,,
+"bin/bz2.dll",,,,
+"bin/cache_test.exe",,,,
+"bin/calibration_test.exe",,,,
+"bin/camd.dll",,,,
+"bin/camera_test.exe",,,,
+"bin/cancellation_test.exe",,,,
+"bin/ccolamd.dll",,,,
+"bin/ceres.dll",,,,
+"bin/cholmod.dll",,,,
+"bin/colamd.dll",,,,
+"bin/colmap.exe",,,,
+"bin/combination_sampler_test.exe",,,,
+"bin/connected_components_test.exe",,,,
+"bin/consistency_graph_test.exe",,,,
+"bin/controller_thread_test.exe",,,,
+"bin/coordinate_frame_test.exe",,,,
+"bin/correspondence_graph_test.exe",,,,
+"bin/covariance_test.exe",,,,
+"bin/database_cache_test.exe",,,,
+"bin/database_test.exe",,,,
+"bin/dbus-1-3.dll","dbus","1.16.2","1.16.2","freedesktop.org"
+"bin/deflate.dll",,,,
+"bin/delaunay_meshing_test.exe",,,,
+"bin/depth_map_test.exe",,,,
+"bin/double-conversion.dll",,,,
+"bin/eigen_matchers_test.exe",,,,
+"bin/endian_test.exe",,,,
+"bin/enum_utils_test.exe",,,,
+"bin/essential_matrix_test.exe",,,,
+"bin/extractor_test.exe",,,,
+"bin/feature_extraction_test.exe",,,,
+"bin/feature_matching_test.exe",,,,
+"bin/feature_matching_utils_test.exe",,,,
+"bin/file_test.exe",,,,
+"bin/fmt.dll",,,,
+"bin/frame_test.exe",,,,
+"bin/freetype.dll","FreeType","2.14.3","2.14.3","The FreeType Project"
+"bin/fundamental_matrix_degensac_test.exe",,,,
+"bin/fundamental_matrix_test.exe",,,,
+"bin/fusion_test.exe",,,,
+"bin/generalized_absolute_pose_test.exe",,,,
+"bin/generalized_pose_test.exe",,,,
+"bin/generalized_relative_pose_test.exe",,,,
+"bin/geometry_test.exe",,,,
+"bin/gflags.dll",,,,
+"bin/glew32.dll","The OpenGL Extension Wrangler Library","2,3,1,0","2,3,1,0",""
+"bin/global_mapper_test.exe",,,,
+"bin/global_pipeline_test.exe",,,,
+"bin/global_positioning_test.exe",,,,
+"bin/glog.dll",,,,
+"bin/gmock_main.dll",,,,
+"bin/gmock.dll",,,,
+"bin/gmp-10.dll",,,,
+"bin/gmpxx-4.dll",,,,
+"bin/gps_test.exe",,,,
+"bin/graph_cut_test.exe",,,,
+"bin/gravity_refinement_test.exe",,,,
+"bin/gtest_main.dll",,,,
+"bin/gtest.dll",,,,
+"bin/harfbuzz-gpu.dll",,,,
+"bin/harfbuzz-raster.dll",,,,
+"bin/harfbuzz-subset.dll",,,,
+"bin/harfbuzz-vector.dll",,,,
+"bin/harfbuzz.dll",,,,
+"bin/hierarchical_pipeline_test.exe",,,,
+"bin/homography_matrix_test.exe",,,,
+"bin/icudt78.dll","International Components for Unicode","78, 3, 0, 0","78, 3, 0, 0","The ICU Project"
+"bin/icuin78.dll","International Components for Unicode","78, 3, 0, 0","78, 3, 0, 0","The ICU Project"
+"bin/icuio78.dll","International Components for Unicode","78, 3, 0, 0","78, 3, 0, 0","The ICU Project"
+"bin/icutu78.dll",,,,
+"bin/icuuc78.dll","International Components for Unicode","78, 3, 0, 0","78, 3, 0, 0","The ICU Project"
+"bin/Iex-3_4.dll",,,,
+"bin/IlmThread-3_4.dll",,,,
+"bin/image_reader_test.exe",,,,
+"bin/image_test.exe",,,,
+"bin/Imath-3_2.dll",,,,
+"bin/incremental_mapper_test.exe",,,,
+"bin/incremental_pipeline_test.exe",,,,
+"bin/incremental_triangulator_test.exe",,,,
+"bin/index_test.exe",,,,
+"bin/inverted_file_entry_test.exe",,,,
+"bin/jasper.dll",,,,
+"bin/jpeg62.dll","libjpeg-turbo","3.2.0","62,4,0,0","The libjpeg-turbo Project"
+"bin/least_absolute_deviations_test.exe",,,,
+"bin/legacy.dll","The OpenSSL Toolkit","3.6.3","3.6.3","The OpenSSL Project, https://www.openssl.org/"
+"bin/libcrypto-3-x64.dll","The OpenSSL Toolkit","3.6.3","3.6.3","The OpenSSL Project, https://www.openssl.org/"
+"bin/libcurl.dll","The curl library","8.21.0","8.21.0","The curl library, https://curl.se/"
+"bin/libecpg_compat.dll","PostgreSQL","18.4","18.4","PostgreSQL Global Development Group"
+"bin/libecpg.dll","PostgreSQL","18.4","18.4","PostgreSQL Global Development Group"
+"bin/libexpat.dll","","2.8.3.0","2.8.3.0",""
+"bin/libgcc_s_seh-1.dll",,,,
+"bin/libgfortran-5.dll",,,,
+"bin/liblapack.dll",,,,
+"bin/liblzma.dll","XZ Utils <https://tukaani.org/xz/>","5.8.3","5.8.3","The Tukaani Project <https://tukaani.org/>"
+"bin/libpgtypes.dll","PostgreSQL","18.4","18.4","PostgreSQL Global Development Group"
+"bin/libpng16.dll",,,,
+"bin/libpq.dll","PostgreSQL","18.4","18.4","PostgreSQL Global Development Group"
+"bin/libquadmath-0.dll",,,,
+"bin/libssl-3-x64.dll","The OpenSSL Toolkit","3.6.3","3.6.3","The OpenSSL Project, https://www.openssl.org/"
+"bin/libwinpthread-1.dll","","1, 0, 0, 0","1, 0, 0, 0","MinGW-W64 Project. All rights reserved."
+"bin/line_test.exe",,,,
+"bin/logging_test.exe",,,,
+"bin/loma_test.exe",,,,
+"bin/loransac_test.exe",,,,
+"bin/lz4.dll",,,,
+"bin/mat_test.exe",,,,
+"bin/matcher_cache_test.exe",,,,
+"bin/matcher_test.exe",,,,
+"bin/math_test.exe",,,,
+"bin/matrix_test.exe",,,,
+"bin/md4c-html.dll",,,,
+"bin/md4c.dll",,,,
+"bin/mesh_simplification_test.exe",,,,
+"bin/misc_test.exe",,,,
+"bin/model_test.exe",,,,
+"bin/models_jacobian_test.exe",,,,
+"bin/models_test.exe",,,,
+"bin/motion_averaging_test.exe",,,,
+"bin/mpfr-6.dll",,,,
+"bin/normal_map_test.exe",,,,
+"bin/normalization_test.exe",,,,
+"bin/observation_manager_test.exe",,,,
+"bin/onnx_matchers_test.exe",,,,
+"bin/onnx_utils_test.exe",,,,
+"bin/onnxruntime_providers_shared.dll","Microsoft® Windows® Operating System","1.30.0.20260909.8.f2c39fe","1.30.0.20260909.8.f2c39fe","Microsoft Corporation"
+"bin/onnxruntime.dll","Microsoft® Windows® Operating System","1.30.0.20260909.8.f2c39fe","1.30.0.20260909.8.f2c39fe","Microsoft Corporation"
+"bin/openblas.dll",,,,
+"bin/OpenColorIO_2_5.dll",,,,
+"bin/OpenEXR-3_4.dll",,,,
+"bin/OpenEXRCore-3_4.dll",,,,
+"bin/OpenEXRUtil-3_4.dll",,,,
+"bin/opengl_utils_test.exe",,,,
+"bin/OpenImageIO_Util.dll","OpenImageIO","3.1","3.1.14.0",""
+"bin/OpenImageIO.dll","OpenImageIO","3.1","3.1.14.0",""
+"bin/openjph.0.31.dll",,,,
+"bin/option_manager_test.exe",,,,
+"bin/pairing_test.exe",,,,
+"bin/pcre2-16.dll",,,,
+"bin/pcre2-32.dll",,,,
+"bin/pcre2-8.dll",,,,
+"bin/pcre2-posix.dll",,,,
+"bin/ply_test.exe",,,,
+"bin/point2d_test.exe",,,,
+"bin/point3d_test.exe",,,,
+"bin/poisson_meshing_test.exe",,,,
+"bin/polynomial_test.exe",,,,
+"bin/pose_graph_test.exe",,,,
+"bin/pose_prior_test.exe",,,,
+"bin/pose_test.exe",,,,
+"bin/poselib_utils_test.exe",,,,
+"bin/progressive_sampler_test.exe",,,,
+"bin/projection_test.exe",,,,
+"bin/Qt6Concurrent.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Core.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6DBus.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Gui.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Network.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6OpenGL.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6OpenGLWidgets.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6PrintSupport.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Sql.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Svg.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6SvgWidgets.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Test.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Widgets.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/Qt6Xml.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"bin/quaternion_utils_test.exe",,,,
+"bin/random_eigen_test.exe",,,,
+"bin/random_sampler_test.exe",,,,
+"bin/random_test.exe",,,,
+"bin/ransac_test.exe",,,,
+"bin/reconstruction_clustering_test.exe",,,,
+"bin/reconstruction_io_test.exe",,,,
+"bin/reconstruction_manager_test.exe",,,,
+"bin/reconstruction_matchers_test.exe",,,,
+"bin/reconstruction_pruning_test.exe",,,,
+"bin/reconstruction_test.exe",,,,
+"bin/relpose_one_sided_focal_test.exe",,,,
+"bin/relpose_shared_focal_test.exe",,,,
+"bin/reprojection_error_test.exe",,,,
+"bin/rig_test.exe",,,,
+"bin/rigid3_matchers_test.exe",,,,
+"bin/rigid3_test.exe",,,,
+"bin/rotation_averaging_test.exe",,,,
+"bin/sampson_error_test.exe",,,,
+"bin/scene_clustering_test.exe",,,,
+"bin/sfm_test.exe",,,,
+"bin/sift_test.exe",,,,
+"bin/sim3_matchers_test.exe",,,,
+"bin/sim3_test.exe",,,,
+"bin/similarity_transform_test.exe",,,,
+"bin/spanning_tree_test.exe",,,,
+"bin/sparse_cholesky_test.exe",,,,
+"bin/spqr.dll",,,,
+"bin/sprt_test.exe",,,,
+"bin/sqlite3.dll","SQLite","3.53.4","3.53.4","SQLite Development Team"
+"bin/string_test.exe",,,,
+"bin/suitesparseconfig.dll",,,,
+"bin/support_measurement_test.exe",,,,
+"bin/synthetic_test.exe",,,,
+"bin/texture_mapping_test.exe",,,,
+"bin/threading_test.exe",,,,
+"bin/tiff.dll","LibTIFF","4.7.2","4.7.2","libtiff project"
+"bin/timer_test.exe",,,,
+"bin/timestamp_test.exe",,,,
+"bin/tiny_manifold_test.exe",,,,
+"bin/tiny_sampson_error_test.exe",,,,
+"bin/tiny_solver_test.exe",,,,
+"bin/track_test.exe",,,,
+"bin/translation_transform_test.exe",,,,
+"bin/triangulation_test.exe",,,,
+"bin/turbojpeg.dll","libjpeg-turbo","3.2.0","0,5,0,0","The libjpeg-turbo Project"
+"bin/two_view_geometry_test.exe",,,,
+"bin/types_test.exe",,,,
+"bin/undistorters_test.exe",,,,
+"bin/undistortion_test.exe",,,,
+"bin/union_find_test.exe",,,,
+"bin/utils_test.exe",,,,
+"bin/version_test.exe",,,,
+"bin/view_graph_calibration_test.exe",,,,
+"bin/visibility_pyramid_test.exe",,,,
+"bin/visual_index_test.exe",,,,
+"bin/vote_and_verify_test.exe",,,,
+"bin/warp_test.exe",,,,
+"bin/workspace_test.exe",,,,
+"bin/yaml-cpp.dll",,,,
+"bin/z.dll","zlib","1.3.2","1.3.2",""
+"bin/zstd.dll","Zstandard","1.5.7","1.5.7","Meta Platforms, Inc."
+"plugins/generic/qtuiotouchplugin.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/iconengines/qsvgicon.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/imageformats/qgif.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/imageformats/qico.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/imageformats/qjpeg.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/imageformats/qsvg.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/networkinformation/qnetworklistmanager.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/platforms/qdirect2d.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/platforms/qminimal.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/platforms/qoffscreen.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/platforms/qwindows.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/sqldrivers/qsqlite.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/sqldrivers/qsqlpsql.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/styles/qmodernwindowsstyle.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/tls/qcertonlybackend.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/tls/qopensslbackend.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."
+"plugins/tls/qschannelbackend.dll","Qt6","6.11.1.0","6.11.1.0","The Qt Company Ltd."

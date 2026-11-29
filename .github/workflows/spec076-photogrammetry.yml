@@ -1,0 +1,32 @@
+name: SPEC 076 photogrammetry core acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/ovg-processing/**'
+      - 'crates/ovg-spatial/**'
+      - 'providers/photogrammetry/**'
+      - 'infra/photogrammetry/**'
+      - '.github/workflows/spec076-photogrammetry.yml'
+permissions:
+  contents: read
+concurrency:
+  group: spec076-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - run: cargo test --locked -p ovg-processing --lib photogrammetry -- --test-threads=2
+      - name: Enforce Rust-native photogrammetry sources
+        shell: bash
+        run: |
+          if find providers/photogrammetry infra/photogrammetry -type f -name '*.py' -print -quit | grep -q .; then
+            echo 'custom Python source is not allowed in SPEC 076' >&2
+            exit 1
+          fi

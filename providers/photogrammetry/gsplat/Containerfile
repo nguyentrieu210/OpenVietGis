@@ -1,0 +1,5 @@
+# The disabled artifact deliberately contains no Python or GPU runtime.
+FROM alpine:3.21
+COPY unavailable.sh /usr/local/bin/ovg-provider-unavailable
+RUN chmod 0555 /usr/local/bin/ovg-provider-unavailable
+ENTRYPOINT ["/usr/local/bin/ovg-provider-unavailable"]

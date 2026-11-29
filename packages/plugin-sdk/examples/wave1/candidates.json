@@ -1,0 +1,427 @@
+{
+  "schema": "openvietgis.wave1.candidates.v1",
+  "packages": [
+    {
+      "id": "PLG-001",
+      "slug": "spatial_analysis",
+      "title": "Spatial Analysis / Phân tích không gian",
+      "command": "gis_processing_plan",
+      "capability": "processing_plan",
+      "instructions": "Use Core layer IDs and explicit stored CRS; buffer, clip, dissolve, difference, intersection, union and spatial_join. Review the plan and confirm as project manager. Core job creates a new layer; original remains unchanged.",
+      "sample": {
+        "algorithm_id": "buffer",
+        "input_layer_id": "10000000-0000-0000-0000-000000000001",
+        "parameters": {
+          "distance_meters": 10
+        },
+        "output_name": "Buffer preview"
+      }
+    },
+    {
+      "id": "PLG-002",
+      "slug": "topology_inspector",
+      "title": "Topology Inspector / Kiểm tra topology",
+      "command": "gis_topology_preview",
+      "capability": "topology_preview",
+      "instructions": "Read-only pinned topology: duplicate, invalid, overlap, dangling, outside, gap, adjacency (shared boundary segment without interior overlap), connectivity (exact shared endpoints). Graph checks selected features only, max 128 valid XY EPSG:4326 features. No automatic repair.",
+      "sample": {
+        "operation": "topology",
+        "check": "overlap",
+        "primary": {
+          "layer_id": "10000000-0000-0000-0000-000000000001",
+          "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "feature_ids": []
+        }
+      }
+    },
+    {
+      "id": "PLG-003",
+      "slug": "geometry_repair",
+      "title": "Geometry Repair / Sửa hình học",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Preview supplied polygon or review one stored invalid EPSG:4326 Polygon at exact layer revisions. Only a single valid Polygon can be confirmed through Core changeset; multipart is preview/export only. Invalid original is retained in history but cannot be restored by ordinary revert.",
+      "sample": {
+        "operation": "repair",
+        "crs": 4326,
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                2
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                2,
+                0
+              ],
+              [
+                0,
+                0
+              ]
+            ]
+          ]
+        }
+      },
+      "additional_actions": [
+        {
+          "id": "repair_feature",
+          "label": "Kiểm tra và sửa đối tượng / Repair feature",
+          "command": "gis_repair_preview",
+          "capability": "repair_preview",
+          "sample": {
+            "operation": "repair_feature",
+            "primary": {
+              "layer_id": "10000000-0000-0000-0000-000000000001",
+              "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "feature_ids": [
+                "fixture_polygon"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "PLG-004",
+      "slug": "network_analysis",
+      "title": "Network Analysis / Phân tích mạng",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Use supplied directed graph or a revision-pinned EPSG:3857 LineString layer. Optional explicit direction and prohibited-turn rules refer to selected feature IDs and exact shared vertices. Forward follows stored vertex order. Unspecified roads are bidirectional. Cost is map distance; export WGS84 GeoJSON for Core import. No automatic traffic or turn inference.",
+      "sample": {
+        "operation": "route",
+        "node_count": 4,
+        "start": 0,
+        "end": 3,
+        "edges": [
+          {
+            "from": 0,
+            "to": 1,
+            "cost": 2
+          },
+          {
+            "from": 1,
+            "to": 3,
+            "cost": 3
+          },
+          {
+            "from": 0,
+            "to": 3,
+            "cost": 1,
+            "blocked": true
+          }
+        ]
+      },
+      "additional_actions": [
+        {
+          "id": "layer_route",
+          "label": "Tìm đường trên lớp / Layer route",
+          "command": "gis_network_preview",
+          "capability": "network_preview",
+          "sample": {
+            "operation": "network_layer",
+            "primary": {
+              "layer_id": "10000000-0000-0000-0000-000000000001",
+              "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "feature_ids": [
+                "road_a",
+                "road_b"
+              ]
+            },
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              2,
+              3
+            ],
+            "tolerance": 0.1,
+            "rules": {
+              "directions": [
+                {
+                  "feature_id": "road_a",
+                  "direction": "forward"
+                },
+                {
+                  "feature_id": "road_b",
+                  "direction": "both"
+                }
+              ],
+              "prohibited_turns": [
+                {
+                  "from_feature": "road_a",
+                  "via": [
+                    1,
+                    0
+                  ],
+                  "to_feature": "road_b"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "PLG-005",
+      "slug": "spatial_statistics",
+      "title": "Spatial Statistics / Thống kê không gian",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Distance-band connected components, map-area density and Moran I. Optional 19–999 permutations and explicit nonzero integer seed; conditional random-label test assumes exchangeability. No DBSCAN or calibrated confidence.",
+      "sample": {
+        "operation": "statistics",
+        "crs": 3405,
+        "distance_band": 1.1,
+        "area_m2": 1000000,
+        "samples": [
+          {
+            "x": 0,
+            "y": 0,
+            "value": 1
+          },
+          {
+            "x": 1,
+            "y": 0,
+            "value": 1
+          },
+          {
+            "x": 10,
+            "y": 0,
+            "value": 3
+          },
+          {
+            "x": 11,
+            "y": 0,
+            "value": 3
+          }
+        ],
+        "permutations": 99,
+        "seed": 12345
+      }
+    },
+    {
+      "id": "PLG-006",
+      "slug": "geostatistics",
+      "title": "Geostatistics / Địa thống kê",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "IDW, ordinary kriging with supplied parameters, or bounded automatic exponential variogram fit and raster grid. Surface: 6–32 samples, up to 32 × 32 cells, projected CRS, explicit extent. Refitted leave-one-out for 7+ samples. Download prediction and model-variance GeoTIFF separately. Extrapolation outside sample hull; model variance is not calibrated confidence.",
+      "sample": {
+        "operation": "kriging_surface",
+        "crs": 3857,
+        "bounds": [
+          0,
+          0,
+          30,
+          20
+        ],
+        "width": 4,
+        "height": 3,
+        "samples": [
+          {
+            "x": 0,
+            "y": 0,
+            "value": 1
+          },
+          {
+            "x": 10,
+            "y": 0,
+            "value": 2
+          },
+          {
+            "x": 20,
+            "y": 0,
+            "value": 4
+          },
+          {
+            "x": 30,
+            "y": 0,
+            "value": 7
+          },
+          {
+            "x": 0,
+            "y": 20,
+            "value": 2
+          },
+          {
+            "x": 10,
+            "y": 20,
+            "value": 3
+          },
+          {
+            "x": 20,
+            "y": 20,
+            "value": 5
+          },
+          {
+            "x": 30,
+            "y": 20,
+            "value": 8
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-007",
+      "slug": "coordinate_transformer",
+      "title": "Coordinate Transformer / Chuyển hệ tọa độ",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Existing reference CRS kernel; explicit source/target and x/y axis order. Batch preview of supplied coordinates; layer reprojection remains in Core Processing. Regional provenance-gated transformations are not bypassed.",
+      "sample": {
+        "operation": "transform",
+        "source_crs": 4326,
+        "target_crs": 3857,
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 1,
+            "y": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-008",
+      "slug": "georeferencer",
+      "title": "Georeferencer / Định vị ảnh và bản đồ",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Fit affine model from source XY to projected CRS, or warp a supplied single-band raster (up to 32×32). GCP source coordinates are pixel corners from upper-left; input values row-major, null NoData. Explicit output bounds/size, nearest or bilinear, export Float64 GeoTIFF. No uploaded image ingestion or full-size raster warp. For actual TIFF files, the trusted Web host can open the existing Core Georeferencer (32 MiB, 2 million pixels, up to 16 bands; separate Core validation).",
+      "sample": {
+        "operation": "raster_warp",
+        "target_crs": 3857,
+        "control_points": [
+          [
+            0,
+            0,
+            100,
+            240
+          ],
+          [
+            2,
+            0,
+            120,
+            240
+          ],
+          [
+            0,
+            2,
+            100,
+            220
+          ],
+          [
+            2,
+            2,
+            120,
+            220
+          ]
+        ],
+        "source": {
+          "width": 2,
+          "height": 2,
+          "values": [
+            1,
+            2,
+            null,
+            4
+          ]
+        },
+        "bounds": [
+          90,
+          220,
+          120,
+          240
+        ],
+        "width": 3,
+        "height": 2,
+        "resampling": "nearest"
+      }
+    },
+    {
+      "id": "PLG-009",
+      "slug": "advanced_digitizing",
+      "title": "Advanced Digitizing / Biên tập chính xác",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Use snap for Core vertex/segment snapping or precision_sketch for explicit projected coordinates, distance and grid bearing, relative clockwise turns, undo/redo draft replay. EPSG:3857 draft lines export as WGS84 GeoJSON. Save through Core Editing/Import; no automatic edits or persisted undo/redo from plugin.",
+      "sample": {
+        "operation": "precision_sketch",
+        "crs": 3857,
+        "origin": [
+          100,
+          200
+        ],
+        "steps": [
+          {
+            "kind": "polar",
+            "distance": 10,
+            "bearing_deg": 90
+          },
+          {
+            "kind": "relative",
+            "distance": 20,
+            "deflection_deg": -90
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-010",
+      "slug": "spatial_etl",
+      "title": "Spatial ETL / Ánh xạ dữ liệu",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Typed attribute mapping or transform supplied point features to WGS84. ETL verifies exact Core GeoJSON schema/value roundtrip, rejecting inferred type or nullability drift. Human manager may upload/inspect and confirm a new layer via Core Import. Recovery via Core Jobs; scheduled execution unavailable.",
+      "sample": {
+        "operation": "etl_transform",
+        "source_crs": 3857,
+        "mapping": [
+          {
+            "source": "qty",
+            "target": "quantity",
+            "kind": "integer",
+            "nullable": false
+          },
+          {
+            "source": "price",
+            "target": "cost",
+            "kind": "decimal",
+            "nullable": false
+          }
+        ],
+        "features": [
+          {
+            "id": "point_a",
+            "point": [
+              111319.49079327357,
+              0
+            ],
+            "attributes": {
+              "qty": 3,
+              "price": "1.250"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

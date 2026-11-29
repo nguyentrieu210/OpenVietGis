@@ -262,7 +262,8 @@ def test_domain_and_format_profiles_are_consistent() -> None:
         profile.code for profile in crs.CRS_PROFILES if profile.disposition == "readable"
     }
     assert set(EPSG_WKT1) == set(EPSG_NAMES)
-    assert {
-        code for code, definition in EPSG_WKT1.items()
-        if parse_prj_to_epsg(definition) == code
-    } == READABLE_CRS_CODES
+    assert READABLE_CRS_CODES <= set(EPSG_WKT1)
+    for code in READABLE_CRS_CODES:
+        assert parse_prj_to_epsg(EPSG_WKT1[code]) == code
+    for code in set(EPSG_WKT1) - READABLE_CRS_CODES:
+        assert parse_prj_to_epsg(EPSG_WKT1[code]) is None

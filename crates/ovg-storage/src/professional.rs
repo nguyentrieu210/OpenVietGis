@@ -56,6 +56,7 @@ pub struct SchemaParams {
 #[derive(Debug, Clone)]
 struct PinnedSource {
     id: Uuid,
+    kind: String,
     stored_crs: i32,
     schema_state: String,
     geometry_family: String,
@@ -93,9 +94,27 @@ async fn pinned(
     editable: bool,
     tile_read: bool,
 ) -> Result<PinnedSource, EditError> {
-    let lock = if editable { "FOR UPDATE" } else { "FOR SHARE" };
     let org_id = scope.organization_id();
     let project_id = scope.project_id();
+    pinned_tx(
+        scope.tx_mut(),
+        org_id,
+        project_id,
+        spec,
+        editable,
+        tile_read,
+    )
+    .await
+}
+async fn pinned_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
+    spec: &Selection,
+    editable: bool,
+    tile_read: bool,
+) -> Result<PinnedSource, EditError> {
+    let lock = if editable { "FOR UPDATE" } else { "FOR SHARE" };
 
     let layer_sql = format!(
         "SELECT source_id, lifecycle FROM spatial.layers
@@ -105,7 +124,7 @@ async fn pinned(
         .bind(org_id)
         .bind(project_id)
         .bind(spec.layer_id)
-        .fetch_optional(&mut **scope.tx_mut())
+        .fetch_optional(&mut **tx)
         .await
         .map_err(db_err)?;
     let Some(layer_row) = layer_row else {
@@ -128,7 +147,7 @@ async fn pinned(
         .bind(org_id)
         .bind(project_id)
         .bind(source_id)
-        .fetch_optional(&mut **scope.tx_mut())
+        .fetch_optional(&mut **tx)
         .await
         .map_err(db_err)?;
     let Some(src_row) = src_row else {
@@ -172,6 +191,7 @@ async fn pinned(
     }
 
     Ok(PinnedSource {
+        kind,
         id: src_row.try_get("id").map_err(db_err)?,
         stored_crs: stored_crs.unwrap_or(4326),
         schema_state: src_row.try_get("schema_state").map_err(db_err)?,
@@ -784,7 +804,9 @@ pub async fn geometry_preview(
 
 /// Check the exact pinned population before running a topology rule.
 async fn topology_population(
-    scope: &mut EditScope<'_>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
     source: &PinnedSource,
     selection: &Selection,
 ) -> Result<(i64, i64), EditError> {
@@ -802,13 +824,13 @@ async fn topology_population(
          WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
            AND (cardinality($4::text[]) = 0 OR feature_id = ANY($4))",
     )
-    .bind(scope.organization_id())
-    .bind(scope.project_id())
+    .bind(org_id)
+    .bind(project_id)
     .bind(source.id)
     .bind(&selection.feature_ids)
     .bind(&source.content_revision)
     .bind(&source.schema_revision)
-    .fetch_one(&mut **scope.tx_mut())
+    .fetch_one(&mut **tx)
     .await
     .map_err(op_err)?;
     let total: i64 = row.try_get("total").map_err(db_err)?;
@@ -830,16 +852,175 @@ async fn topology_population(
 
 pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<Value, EditError> {
     set_timeout(scope).await?;
-    let src = pinned(scope, &req.primary, false, false).await?;
-    let org_id = scope.organization_id();
-    let project_id = scope.project_id();
+    let org = scope.organization_id();
+    let project = scope.project_id();
+    topology_tx(scope.tx_mut(), org, project, req, false).await
+}
+/// Reuse the canonical topology engine inside the already-authorized broker
+/// transaction, with stricter resource bounds and no mutation.
+pub async fn plugin_topology(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    req: TopologyParams,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    topology_tx(tx, org, project, req, true).await
+}
+/// Compact exact feature adjacency / endpoint graph, not a road-routing graph.
+fn topology_components(graph: &Value) -> Result<Value, EditError> {
+    let nodes: Vec<String> =
+        serde_json::from_value(graph["nodes"].clone()).map_err(|_| EditError::InvalidRequest)?;
+    let edges: Vec<[String; 2]> =
+        serde_json::from_value(graph["edges"].clone()).map_err(|_| EditError::InvalidRequest)?;
+    if nodes.is_empty()
+        || nodes.len() > 128
+        || edges.len() > 8128
+        || !nodes.windows(2).all(|w| w[0] < w[1])
+    {
+        return Err(EditError::InvalidRequest);
+    }
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut degree = vec![0; nodes.len()];
+    let mut seen = HashSet::new();
+    for [a, b] in &edges {
+        let u = nodes
+            .binary_search(a)
+            .map_err(|_| EditError::InvalidRequest)?;
+        let v = nodes
+            .binary_search(b)
+            .map_err(|_| EditError::InvalidRequest)?;
+        if u >= v || !seen.insert((u, v)) {
+            return Err(EditError::InvalidRequest);
+        }
+        let (x, y) = (root(&mut parent, u), root(&mut parent, v));
+        parent[x.max(y)] = x.min(y);
+        degree[u] += 1;
+        degree[v] += 1;
+    }
+    let mut groups = std::collections::BTreeMap::<usize, Vec<&str>>::new();
+    for (i, n) in nodes.iter().enumerate() {
+        groups.entry(root(&mut parent, i)).or_default().push(n);
+    }
+    let isolated = nodes
+        .iter()
+        .zip(&degree)
+        .filter_map(|(n, d)| (*d == 0).then_some(n))
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"feature_count":nodes.len(),"edge_count":edges.len(),"component_count":groups.len(),
+        "components":groups.into_values().collect::<Vec<_>>(),"isolated_feature_ids":isolated,"edges":edges}),
+    )
+}
+async fn topology_graph(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: Uuid,
+    project: Uuid,
+    src: &PinnedSource,
+    selection: &Selection,
+    check: &str,
+    count: i64,
+    present: i64,
+) -> Result<Value, EditError> {
+    let family = match (check, src.geometry_family.as_str()) {
+        ("adjacency", "Polygon") => "POLYGON",
+        ("connectivity", "LineString") => "LINESTRING",
+        _ => {
+            return Err(EditError::detail(
+                422,
+                "Adjacency requires polygons; connectivity requires lines",
+            ))
+        }
+    };
+    if count != present || !(1..=128).contains(&count) {
+        return Err(EditError::detail(422, "Select 1–128 present features"));
+    }
+    let graph: Option<Value> = sqlx::query_scalar(include_str!("sql/plugin_topology_graph.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&selection.feature_ids)
+        .bind(family)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let graph = graph.ok_or_else(|| {
+        EditError::detail(422, "Invalid geometry or graph vertex budget exceeded")
+    })?;
+    let components = topology_components(&graph)?;
+    Ok(
+        json!({"source_id":src.id,"content_revision":src.content_revision,"schema_revision":src.schema_revision,
+      "crs":4326,"check":check,"complete":true,"population":"selected_features_only",
+      "edge_rule":if family=="POLYGON"{"shared_boundary_segment_without_interior_overlap"}else{"exact_shared_endpoints"},
+      "graph":components,"effect":"preview_only"}),
+    )
+}
+#[cfg(test)]
+mod plugin_graph_tests {
+    use super::*;
+    #[test]
+    fn components_and_isolates() {
+        let g = json!({"nodes":["a","b","c","d"],"edges":[["a","b"],["b","c"]]});
+        let r = topology_components(&g).unwrap();
+        assert_eq!(r["components"], json!([["a", "b", "c"], ["d"]]));
+        assert_eq!(r["isolated_feature_ids"], json!(["d"]));
+        assert!(
+            topology_components(&json!({"nodes":["a","b"],"edges":[["a","b"],["a","b"]]})).is_err()
+        );
+    }
+}
+async fn topology_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
+    req: TopologyParams,
+    plugin: bool,
+) -> Result<Value, EditError> {
+    let src = pinned_tx(tx, org_id, project_id, &req.primary, false, false).await?;
+    if plugin && src.feature_count > 5000 {
+        return Err(EditError::detail(
+            422,
+            "Plugin topology supports at most 5000 source features",
+        ));
+    }
     let check = req.check.as_str();
-    let (requested_count, scanned_count) = topology_population(scope, &src, &req.primary).await?;
+    let (requested_count, scanned_count) =
+        topology_population(tx, org_id, project_id, &src, &req.primary).await?;
     let skipped_count = requested_count - scanned_count;
     if req.secondary.is_some() && !matches!(check, "outside" | "gap") {
         return Err(EditError::InvalidRequest);
     }
 
+    if plugin && matches!(check, "adjacency" | "connectivity") {
+        return topology_graph(
+            tx,
+            org_id,
+            project_id,
+            &src,
+            &req.primary,
+            check,
+            requested_count,
+            scanned_count,
+        )
+        .await;
+    }
     let primary_sql = selection_sql(
         "$3",
         if req.primary.feature_ids.is_empty() {
@@ -856,7 +1037,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
         let Some(ref sec) = req.secondary else {
             return Err(EditError::detail(422, "Reference boundary layer required"));
         };
-        let target = pinned(scope, sec, false, false).await?;
+        let target = pinned_tx(tx, org_id, project_id, sec, false, false).await?;
         if target.geometry_family != "Polygon" || target.feature_count > 5000 {
             return Err(EditError::detail(
                 422,
@@ -869,7 +1050,8 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
                 "Reference boundary must be a different source",
             ));
         }
-        let (requested, present) = topology_population(scope, &target, sec).await?;
+        let (requested, present) =
+            topology_population(tx, org_id, project_id, &target, sec).await?;
         if requested == 0 || present != requested {
             return Err(EditError::detail(
                 422,
@@ -900,7 +1082,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "invalid" => {
             let sql = format!(
@@ -913,7 +1095,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "overlap" => {
             if src.geometry_family != "Polygon" {
@@ -938,7 +1120,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "dangling" => {
             if src.geometry_family != "LineString" {
@@ -960,7 +1142,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "outside" | "gap" => {
             if check == "gap" && (src.geometry_family != "Polygon" || src.feature_count > 5000) {
@@ -1013,7 +1195,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !target_ids.is_empty() {
                 q = q.bind(&target_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         _ => return Err(EditError::InvalidRequest),
     };
@@ -1451,4 +1633,159 @@ pub async fn tile(
 
 fn now_micros() -> chrono::DateTime<Utc> {
     Utc::now().trunc_subsecs(6)
+}
+
+/// Supplied geometry only, in the caller's authorized scoped transaction.
+pub async fn plugin_repair_polygon(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    geometry: &Value,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    if geometry.to_string().len() > 16384 {
+        return Err(EditError::InvalidRequest);
+    }
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let result: Value = sqlx::query_scalar(include_str!("sql/plugin_repair_polygon.sql"))
+        .bind(geometry.to_string())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    Ok(result)
+}
+
+/// Exact pinned line selection for an explicitly granted routing preview.
+/// Only geometry and feature identity; no attributes or arbitrary SQL.
+pub async fn plugin_network_lines(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    spec: &Selection,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    let src = pinned_tx(tx, org, project, spec, false, true).await?;
+    if src.stored_crs != 3857 || src.geometry_family != "LineString" || src.feature_count > 5000 {
+        return Err(EditError::detail(422,"Routing preview requires a ready EPSG:3857 LineString source with at most 5000 features"));
+    }
+    let (count, present) = topology_population(tx, org, project, &src, spec).await?;
+    if count == 0 || count > 128 || count != present {
+        return Err(EditError::detail(
+            422,
+            "Select 1–128 complete line features",
+        ));
+    }
+    let positions: Option<i64> = sqlx::query_scalar(include_str!("sql/plugin_network_budget.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    if !positions.is_some_and(|n| (2..=1024).contains(&n)) {
+        return Err(EditError::detail(
+            422,
+            "Network geometry or position budget invalid",
+        ));
+    }
+    let rows = sqlx::query_scalar::<_, Value>(include_str!("sql/plugin_network_lines.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    if rows.len() != count as usize {
+        return Err(EditError::conflict(
+            "SOURCE_CHANGED",
+            "Network population changed",
+        ));
+    }
+    Ok(
+        json!({"source_id":src.id,"content_revision":src.content_revision,"schema_revision":src.schema_revision,"crs":src.stored_crs,"lines":rows}),
+    )
+}
+
+/// Read-only, single-feature repair review under the current project scope.
+/// Never changes the source; the trusted host may submit a separate Core
+/// changeset, subject to its own edit ACL and revision checks.
+pub async fn plugin_repair_feature(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    spec: &Selection,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" || spec.feature_ids.len() != 1 {
+        return Err(EditError::InvalidRequest);
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let src = pinned_tx(tx, org, project, spec, false, false).await?;
+    if src.geometry_family != "Polygon" || src.stored_crs != 4326 || src.feature_count > 5000 {
+        return Err(EditError::detail(
+            422,
+            "Repair requires a ready EPSG:4326 Polygon source with at most 5000 features",
+        ));
+    }
+    let (count, present) = topology_population(tx, org, project, &src, spec).await?;
+    if count != 1 || present != 1 {
+        return Err(EditError::detail(422, "Select one present polygon"));
+    }
+    let result: Value = sqlx::query_scalar(include_str!("sql/plugin_repair_feature.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids[0])
+        .bind(&src.content_revision)
+        .bind(&src.schema_revision)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(op_err)?
+        .ok_or_else(|| EditError::detail(422, "Invalid or oversized repair input"))?;
+    if validate_ready_geojson(&result["original"], Some("Polygon"), 4326).is_err() {
+        return Err(EditError::detail(
+            422,
+            "Original coordinate domain unsupported",
+        ));
+    }
+    if result["valid"] != true
+        || result["empty"] != false
+        || !matches!(result["type"].as_str(), Some("POLYGON" | "MULTIPOLYGON"))
+    {
+        return Err(EditError::detail(
+            422,
+            "Repair did not yield valid polygonal geometry",
+        ));
+    }
+    let apply_eligible = src.kind != "reference_fixture"
+        && result["type"] == "POLYGON"
+        && validate_ready_geojson(&result["repaired"], Some("Polygon"), 4326).is_ok();
+    Ok(
+        json!({"schema":"openvietgis.repair.review.v1","layer_id":spec.layer_id,"source_id":src.id,
+       "feature_id":spec.feature_ids[0],"content_revision":src.content_revision,"schema_revision":src.schema_revision,
+       "crs":4326,"result":result,"apply_eligible":apply_eligible,"effect":"preview_only",
+       "original_invalid":true,"restore_invalid_original_supported":false}),
+    )
 }
