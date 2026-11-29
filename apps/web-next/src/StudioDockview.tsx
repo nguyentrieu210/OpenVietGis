@@ -44,7 +44,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  const [name,setName]=useState(""),[notice,setNotice]=useState("");
  const activeScope={...scope,workspace:catalog.active};
  const dynamic=studioDockPanels(contribution);
- const panels=[...corePanels.map(p=>p.id==="map"&&mode==="3d"?{...p,title:"Địa cầu 3D"}:p),...dynamic.map(p=>p.spec)];
+ const panels=[...corePanels,...dynamic.map(p=>p.spec)];
  const content=new Map<string,ReactNode>(Object.entries(slots));
  for(const p of dynamic)content.set(p.spec.id,p.content);
  const visible=panels.filter(p=>p.persistent||!!content.get(p.id)).map(p=>p.id);

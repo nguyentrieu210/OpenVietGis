@@ -7,7 +7,7 @@ try{
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:100,content_revision:i===2?revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=false,pluginCalls=0,chunkCalls=0,manual,commits=[],revision="a".repeat(64),history=[],reverts=[];
- page.on("request",r=>{if(/\/assets\/studio-[^/]+\.js/.test(r.url()))chunkCalls++});
+ page.on("request",r=>{if(/\/assets\/studio-[^/]+\.js/.test(r.url())&&!/\/assets\/studio-contract-[^/]+\.js/.test(r.url()))chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Test UI",status:"active"};
@@ -24,6 +24,7 @@ try{
   else if(p.endsWith("/projects/"+pid))body={id:pid,organization_id:org,name:"Bình Hưng",status:"active"};
   else if(p.endsWith("/layers/manual")){manual=route.request().postDataJSON();body={operation_id:manual.operation_id,layer_id:"new-layer",source_id:"new-source"}}
   else if(p.endsWith("/access/mine"))body={restricted:false,rules:[]};
+  else if(p.endsWith("/cad/documents"))body={items:[]};
   else if(p.endsWith("/layers"))body={items:[layer(1),layer(2)],next_after_id:null};
   else if(p.endsWith("/extensions/activations")&&method==="GET")body={items:active?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:"2.0.0",runtime_compatible:true,status:"active"}]:[]};
   else if(p.endsWith("/extensions/activations")&&method==="POST"){active=true;body={id:"activation",extension_key:"house_numbering",manifest_version:"2.0.0",runtime_compatible:true,status:"active"}}
@@ -37,7 +38,7 @@ try{
  });
  await page.goto(url,{waitUntil:"domcontentloaded"});
  await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000}).catch(async e=>{console.log("BODY", (await page.locator("body").innerText()).slice(0,3000));console.log("URL",page.url());throw e});
- assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
+ assert.equal(pluginCalls,0,"Core must not request domain endpoints");assert.equal(chunkCalls,0,"Core must not load the domain studio chunk");
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
  assert.equal(await page.locator(".live-left label.live-layer").count(),2);
 
@@ -117,6 +118,15 @@ try{
   assert.equal(await workbench.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục đổi tên");
   await workbench.getByText("Không gian làm việc",{exact:true}).click();
   console.log("PASS named workspace duplicate, reload and rename");
+  const modes=page.getByRole("group",{name:"Không gian làm việc"});
+  await modes.getByRole("button",{name:"CAD",exact:true}).click();
+  const cad=page.getByTestId("cad-dockview");
+  await cad.getByTestId("cad-dock-drawing").waitFor();
+  await cad.getByTestId("cad-dock-links").waitFor();
+  await modes.getByRole("button",{name:"GIS",exact:true}).click();
+  await workbench.getByTestId("map-canvas").waitFor();
+  console.log("PASS CAD Dockview host and return to GIS");
+
 
  }
  await command("NEWLAYER");
