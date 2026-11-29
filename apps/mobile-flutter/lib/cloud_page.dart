@@ -19,10 +19,13 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   String? _message;
   Timer? _expiry;
   final List<Map<String,dynamic>> _layers=[],_plugins=[];
-  String? _nextLayer;
+  String? _nextLayer,_nextFeature;
+  Map<String,dynamic>? _featureLayer;
+  final List<Map<String,dynamic>> _features=[];
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
-  void _clearCatalog(){_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;}
+  void _clearFeatures(){_features.clear();_featureLayer=null;_nextFeature=null;}
+  void _clearCatalog(){_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
   @override void dispose(){
@@ -73,8 +76,21 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       final page=MobileCatalogPage.parse(result,scope,plugins:plugins,after:after);
       if(!mounted||epoch!=_catalogEpoch||!_signin.catalogReady)return;
       if(plugins){_plugins..clear()..addAll(page.rows);_loadedPlugins=true;}
-      else{if(!more)_layers.clear();if(_layers.length+page.rows.length>500)throw StateError('DISPLAY_LIMIT');_layers.addAll(page.rows);_nextLayer=page.next;_loadedLayers=true;}
+      else{if(!more){_layers.clear();_clearFeatures();}if(_layers.length+page.rows.length>500)throw StateError('DISPLAY_LIMIT');_layers.addAll(page.rows);_nextLayer=page.next;_loadedLayers=true;}
     }catch(_){_clearCatalog();_message=t('Không đọc được danh mục theo quyền hiện tại. Dữ liệu cũ đã được xóa.','Project metadata unavailable. Previous results cleared.');}
+  });
+  Future<void> _loadFeatures(Map<String,dynamic> layer,{bool more=false})=>_run(()async{
+    final scope=_signin.identityScope,epoch=_catalogEpoch;
+    if(scope==null||!_signin.catalogReady||!MobileFeaturePage.canRead(layer)||more&&(_nextFeature==null||!identical(layer,_featureLayer)))return;
+    final after=more?_nextFeature:null;
+    if(!more)_clearFeatures();
+    try{
+      final response=await _signin.readFeatures(layer['id'] as String,contentRevision:layer['content_revision'] as String,schemaRevision:layer['schema_revision'] as String,after:after);
+      final page=MobileFeaturePage.parse(response,scope,layer,after:after);
+      if(!mounted||epoch!=_catalogEpoch||!_signin.catalogReady)return;
+      if(_features.length+page.rows.length>200)throw StateError('FEATURE_DISPLAY_LIMIT');
+      _featureLayer=layer;_features.addAll(page.rows);_nextFeature=page.next;
+    }catch(_){_clearFeatures();_message=t('Không đọc được đối tượng hoặc revision đã thay đổi. Tải lại danh sách lớp để xác minh quyền và phiên bản.','Feature read failed or revision changed. Reload the layer catalog to verify access and pins.');}
   });
   Future<void> _cancel()=>_run(()async{
     _clearCatalog();
@@ -120,10 +136,20 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null&&_signin.signedIn)...[
             const Divider(),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
-            Text(t('Chỉ hiển thị metadata do máy chủ cấp; chưa tải hình học hoặc đồng bộ dữ liệu.','Server-authorized metadata only; geometry download and sync are unavailable.')),
+            Text(t('Đọc metadata và đối tượng online; chưa mở đồng bộ hoặc lưu offline.','Read online metadata and features; sync and offline persistence are unavailable.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
             if(_loadedLayers)Text('${_layers.length} '+t('lớp đã tải','layers loaded')),
-            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}')),
+            for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row)))),
+            if(_featureLayer!=null)...[
+              const Divider(),
+              Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
+              Text(t('Dữ liệu online WGS84, không lưu offline.','Online WGS84 data, not cached offline.')),
+              for(final item in _features)ExpansionTile(title:Text(item['feature_id'].toString()),subtitle:Text((item['geometry'] as Map)['type'].toString()),children:[
+                for(final entry in (item['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
+              ]),
+              if(_nextFeature!=null&&_features.length<200)TextButton(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadFeatures(_featureLayer!,more:true)),child:Text(t('Tải thêm đối tượng','Load more features'))),
+              if(_nextFeature!=null&&_features.length>=200)Text(t('Đã đạt giới hạn 200 đối tượng hiển thị.','200-feature display limit reached.')),
+            ],
             if(_nextLayer!=null&&_layers.length<500)TextButton(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false,more:true)),child:Text(t('Tải thêm lớp','Load more layers'))),
             if(_nextLayer!=null&&_layers.length>=500)Text(t('Đã đạt giới hạn 500 lớp hiển thị.','500-layer display limit reached.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:true)),icon:const Icon(Icons.extension),label:Text(t('Đọc plugin dự án','Read project plugins'))),
