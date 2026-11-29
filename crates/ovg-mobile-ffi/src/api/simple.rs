@@ -38,6 +38,37 @@ pub fn survey_crs_profile(epsg:u32)->Result<String,String>{
     ovg_mobile_engine::crs::profile(epsg).map(|v|v.to_string()).map_err(|e|e.to_string())
 }
 
+/// Read-only private raster PMTiles lease. Only uncompressed PNG/JPEG supported.
+pub struct NativeRasterArchive {
+    archive: Mutex<Option<ovg_mobile_engine::pmtiles::Archive>>,
+}
+pub fn open_raster_archive(root_path:String,archive_id:String)->Result<NativeRasterArchive,String>{
+    let path=root(&root_path)?.join(format!("{}.pmtiles",id(&archive_id)?));
+    let archive=ovg_mobile_engine::pmtiles::Archive::open(&path).map_err(|e|e.to_string())?;
+    if archive.tile_compression!=1||!matches!(archive.tile_type,2|3)||archive.max_zoom>22{return Err("UNSUPPORTED_RASTER_PROFILE".into());}
+    Ok(NativeRasterArchive{archive:Mutex::new(Some(archive))})
+}
+impl NativeRasterArchive{
+    pub fn metadata(&self)->Result<String,String>{
+        let guard=self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?;
+        let a=guard.as_ref().ok_or_else(||"ARCHIVE_CLOSED".to_owned())?;
+        Ok(serde_json::json!({"format":if a.tile_type==2{"png"}else{"jpeg"},"attribution":a.attribution,"min_zoom":a.min_zoom,"max_zoom":a.max_zoom}).to_string())
+    }
+    pub fn raster_tile(&self,z:u8,x:u32,y:u32)->Result<Vec<u8>,String>{
+        let mut guard=self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?;
+        let a=guard.as_mut().ok_or_else(||"ARCHIVE_CLOSED".to_owned())?;
+        let Some(bytes)=a.tile(z,x,y).map_err(|e|e.to_string())? else{return Ok(vec![])};
+        // Reject mismatched payload types before handing bytes to the renderer.
+        let valid=if a.tile_type==2{bytes.starts_with(b"\x89PNG\r\n\x1a\n")}else{bytes.starts_with(&[0xff,0xd8,0xff])};
+        if !valid{return Err("INVALID_RASTER_TILE".into())}
+        Ok(bytes)
+    }
+    pub fn close(&self)->Result<(),String>{
+        self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?.take();
+        Ok(())
+    }
+}
+
 fn root(path: &str)->Result<PathBuf,String>{
     let p=Path::new(path);
     if !p.is_absolute() {return Err("INVALID_PRIVATE_ROOT".into());}
