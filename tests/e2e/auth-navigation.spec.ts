@@ -6,7 +6,7 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 
 test("public landing and login modal are separate surfaces", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Nền tảng GIS mở/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
   await expect(page).toHaveURL("/");
 
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
@@ -26,7 +26,7 @@ test("protected deep link returns to the intended canonical destination", async 
 
 test("external return_to is ignored and authentication remains same-origin", async ({ page }, testInfo) => {
   await page.goto("/?return_to=" + encodeURIComponent("https://evil.example.test/steal-session"));
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Nền tảng GIS mở/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
 
   const auth = page.frameLocator("dialog.landing-auth iframe");
@@ -47,7 +47,7 @@ test("sign out from a deep route invalidates the application session", async ({ 
   await page.locator(".ovg-account-popover").getByRole("button", { name: "Đăng xuất", exact: true }).click();
 
   await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Nền tảng GIS mở/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
 
   await page.goto("/app/account");
   await expect(page).toHaveURL("/app/account");
