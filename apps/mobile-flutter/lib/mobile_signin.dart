@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
 import 'mobile_identity_links.dart';
 import 'mobile_credential_vault.dart';
+import 'mobile_sync_status.dart';
+import 'src/rust/api/simple.dart';
 
 /// Candidate identity only: no managed project authorization is inferred.
 final class MobileSignIn {
@@ -106,6 +109,15 @@ final class MobileSignIn {
  Future<Map<String,dynamic>> readLayers({String? afterId})=>_read((c)=>c.mobileProjectLayers(afterId:afterId,limit:50));
  Future<Map<String,dynamic>> readPlugins()=>_read((c)=>c.mobileProjectPlugins());
  Future<Map<String,dynamic>> readFeatures(String layer,{required String contentRevision,required String schemaRevision,String? after})=>_read((c)=>c.mobileProjectFeatures(layer,contentRevision:contentRevision,schemaRevision:schemaRevision,afterFeatureId:after));
+ /// Status is tied to the exact live human identity and native enrolled scope.
+ Future<SyncQueuePage> readSyncStatus({String? after})async{
+  final scope=identityScope,device=_device,epoch=_epoch;
+  if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
+  final raw=await managedSyncStatus(scopeJson:jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session}),after:after,limit:25);
+  if(epoch!=_epoch||!catalogReady||!scope.same(identityScope!))throw StateError('SCOPE_CLOSED');
+  return SyncQueuePage.parse(raw,after:after);
+ }
+ Future<void> lockSync()=>managedSyncLock();
  /// Close local state first. Revocation is best effort and never retried
  /// with an uncertain token; return false if server revocation is unknown.
  Future<bool> cancel()async{
@@ -113,8 +125,9 @@ final class MobileSignIn {
   _catalog?.close();_catalog=null;
   final identity=_identity,credentials=_credentials,device=_device;
   _identity=null;_credentials=null;_device=null;_origin=null;_organization=null;_project=null;
-  await links.cancel();
   var confirmed=true;
+  try{await managedSyncLock();}catch(_){confirmed=false;}
+  await links.cancel();
   if(credentials!=null&&device!=null){
    try{await vault.delete(credentials.scope,device);}catch(_){confirmed=false;}
    try{if(identity==null){confirmed=false;}else{await identity.revoke(credentials);}}catch(_){confirmed=false;}
