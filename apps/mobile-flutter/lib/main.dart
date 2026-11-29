@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'native_map.dart';
+import 'offline_raster_page.dart';
 import 'export_cache.dart';
 import 'survey_page.dart';
 import 'attribute_page.dart';
@@ -34,6 +35,7 @@ final cloudProvider=ChangeNotifierProvider<CloudSession>((ref)=>CloudSession());
 final router=GoRouter(routes:[
   GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
+  GoRoute(path:'/offline-raster',builder:(context,state)=>const OfflineRasterPage()),
   GoRoute(path:'/unified',builder:(context,state)=>const UnifiedPage()),
   GoRoute(path:'/workspaces',builder:(context,state)=>const WorkspacePage()),
   GoRoute(path:'/survey',builder:(context,state)=>const SurveyRoute()),
@@ -93,6 +95,7 @@ class _MapPageState extends ConsumerState<MapPage> {
           ListTile(title:const Text('OpenVietGIS'),subtitle:Text(tr(vi,'Khảo sát hiện trường','Field survey'))),
           const Divider(),
           entry(Icons.folder_open,tr(vi,'Dự án cục bộ','Local projects'),_draft?null:()=>context.push('/workspaces')),
+          entry(Icons.map_outlined,tr(vi,'Kho bản đồ ngoại tuyến','Offline map library'),ready?()=>context.push('/offline-raster'):null),
           entry(Icons.storage,tr(vi,'Kho dữ liệu Unified','Unified Store'),ready?()=>context.push('/unified'):null,subtitle:tr(vi,'Thử nghiệm','Experimental')),
           entry(Icons.file_open,tr(vi,'Nhập GeoJSON','Import GeoJSON'),ready?()=>unawaited(importFile(context,c)):null),
           entry(Icons.table_rows,tr(vi,'Nhập CSV tọa độ','Import CSV coordinates'),ready?()=>unawaited(importCsvFile(context,c)):null),
