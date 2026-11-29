@@ -47,8 +47,10 @@ final class ScopedMobileTransport implements HumanTransport {
     if (p.length < 3 || p[0] != 'api' || p[1] != 'v1' ||
         p.any((s) => s.isEmpty || s == '.' || s == '..' || s.contains('/') || s.contains('\\'))) return false;
     if (p[2] == 'mobile') {
-      return p.length == 8 && p[3] == 'organizations' && p[4] == scope.organization &&
-        p[5] == 'projects' && p[6] == scope.project && ['layers','plugins'].contains(p[7]);
+      return p.length >= 8 && p[3] == 'organizations' && p[4] == scope.organization &&
+        p[5] == 'projects' && p[6] == scope.project &&
+        (p.length==8 && ['layers','plugins'].contains(p[7]) ||
+         p.length==10 && p[7]=='layers' && Scope.isUuid(p[8]) && p[9]=='features');
     }
     if (dedicatedReadOnly) return false;
     if (p[2] == 'organizations') {
