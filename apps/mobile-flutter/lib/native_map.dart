@@ -35,6 +35,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   MapLibreMapController? _map;
   CameraPosition? _camera;
   String _basemap='offline';
+  String _customTiles='',_customAttribution='';
   double _opacity=1;
   int _styleEpoch=0;
   CameraPosition? _restoreCamera;
@@ -269,6 +270,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     if(_basemap=='osm'){
       sources['street']={'type':'raster','tiles':['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],'tileSize':256,'maxzoom':19,'attribution':'© OpenStreetMap contributors'};
       layers.insert(1,{'id':'street','type':'raster','source':'street'});
+    }else if(_basemap=='custom'){
+      sources['custom-raster']={'type':'raster','tiles':[_customTiles],'tileSize':256,'maxzoom':22,'attribution':_customAttribution};
+      layers.insert(1,{'id':'custom-raster','type':'raster','source':'custom-raster'});
     }
     for(final layer in layers.cast<Map>()){
       final paint=layer['paint'] as Map?;
@@ -324,6 +328,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     var visible=_visible;
     var opacity=_opacity;
     var basemap=_basemap;
+    var customTiles=_customTiles,customAttribution=_customAttribution;
+    String? invalid;
     final apply=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:StatefulBuilder(builder:(context,update)=>SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(title:Text(vi?'Lớp bản đồ':'Map layers'),subtitle:Text(vi?'GeoPackage cục bộ · WGS84':'Local GeoPackage · WGS84')),
       SwitchListTile(title:Text(vi?'Lớp dữ liệu cục bộ':'Local data layer'),value:visible,onChanged:(value)=>update(()=>visible=value)),
@@ -332,16 +338,30 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       ListTile(title:Text(vi?'Bản đồ nền':'Basemap')),
       ListTile(leading:Icon(basemap=='offline'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'Nền trống · ngoại tuyến':'Blank offline'),onTap:()=>update(()=>basemap='offline')),
       ListTile(leading:Icon(basemap=='osm'?Icons.check_circle:Icons.circle_outlined),title:const Text('OpenStreetMap'),subtitle:Text(vi?'Trực tuyến · vùng bản đồ xem được gửi đến nhà cung cấp. Không tải hàng loạt.':'Online · viewport tiles requested from provider. No bulk downloading.'),onTap:()=>update(()=>basemap='osm')),
-      Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:()=>Navigator.pop(sheet,true),child:Text(vi?'Áp dụng':'Apply'))),
+      ListTile(leading:Icon(basemap=='custom'?Icons.check_circle:Icons.circle_outlined),title:Text(vi?'XYZ riêng / ảnh vệ tinh':'Custom XYZ / imagery'),subtitle:Text(vi?'Nguồn HTTPS được phép sử dụng, không nhập khóa API hoặc thông tin đăng nhập.':'Use an authorized HTTPS provider without credentials or API keys.'),onTap:()=>update(()=>basemap='custom')),
+      if(basemap=='custom')Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Column(children:[
+        TextFormField(initialValue:customTiles,onChanged:(v)=>customTiles=v.trim(),decoration:const InputDecoration(labelText:'HTTPS XYZ URL',hintText:'https://tiles.example.org/{z}/{x}/{y}.png')),
+        TextFormField(initialValue:customAttribution,onChanged:(v)=>customAttribution=v.trim(),decoration:InputDecoration(labelText:vi?'Nguồn / bản quyền':'Attribution'),maxLength:160),
+        if(invalid!=null)Text(invalid!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+      ])),
+      Padding(padding:const EdgeInsets.all(12),child:FilledButton(onPressed:(){
+        if(basemap=='custom'){
+          final uri=Uri.tryParse(customTiles.replaceAll('{z}','0').replaceAll('{x}','0').replaceAll('{y}','0'));
+          if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||uri.hasQuery||uri.hasFragment||customTiles.length>2048||!customTiles.contains('{z}')||!customTiles.contains('{x}')||!customTiles.contains('{y}')||customAttribution.isEmpty||customAttribution.length>160){
+            update(()=>invalid=vi?'URL hoặc thông tin nguồn không hợp lệ.':'Invalid URL or attribution.');return;
+          }
+        }
+        Navigator.pop(sheet,true);
+      },child:Text(vi?'Áp dụng':'Apply'))),
     ])))));
     if(apply!=true||!mounted||_drawing!=null)return;
-    final rebuild=basemap!=_basemap||opacity!=_opacity;
+    final rebuild=basemap!=_basemap||opacity!=_opacity||(basemap=='custom'&&(customTiles!=_customTiles||customAttribution!=_customAttribution));
     if(rebuild){
       _restoreCamera=_map?.cameraPosition??_camera;
       _epoch++;_timer?.cancel();_map=null;
     }
     setState((){
-      _visible=visible;_opacity=opacity;_basemap=basemap;
+      _visible=visible;_opacity=opacity;_basemap=basemap;_customTiles=customTiles;_customAttribution=customAttribution;
       if(rebuild){_loaded=false;_styleEpoch++;}
     });
     if(!rebuild)_schedule();
@@ -394,6 +414,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         padding:const EdgeInsets.all(8),
         child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
           if(_basemap=='osm')const Text('© OpenStreetMap contributors',style:TextStyle(fontSize:10)),
+          if(_basemap=='custom')Text(_customAttribution,style:const TextStyle(fontSize:10),maxLines:2,overflow:TextOverflow.ellipsis),
           InkWell(onTap:ready&&_drawing==null?()=>unawaited(_transformCenter()):null,child:Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall)),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
