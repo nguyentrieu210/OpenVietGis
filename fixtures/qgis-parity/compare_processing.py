@@ -37,6 +37,31 @@ def _lineage_counts(rows: list[dict]) -> Counter:
     return Counter((row.get("source_feature_id"), row.get("overlay_feature_id")) for row in rows)
 
 
+def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
+    """Normalize QGIS field names and Rust output-field IDs to source/overlay codes."""
+    source_field, overlay_field = (
+        ("code", "code_2") if engine == "QGIS" else ("input_0", "overlay_0")
+    )
+    values = Counter()
+    for row in rows:
+        attrs = row.get("attributes")
+        if not isinstance(attrs, dict):
+            raise ValueError(f"Missing Union attribute evidence: {engine}/attributes")
+        if source_field not in attrs or overlay_field not in attrs:
+            missing = source_field if source_field not in attrs else overlay_field
+            raise ValueError(f"Missing Union attribute evidence: {engine}/{missing}")
+        source_code, overlay_code = attrs[source_field], attrs[overlay_field]
+        if source_code is not None and not isinstance(source_code, str):
+            raise ValueError(f"Invalid Union source attribute evidence: {engine}/{source_field}")
+        if overlay_code is not None and not isinstance(overlay_code, str):
+            raise ValueError(f"Invalid Union overlay attribute evidence: {engine}/{overlay_field}")
+        values[(
+            row.get("source_feature_id"), row.get("overlay_feature_id"),
+            source_code, overlay_code,
+        )] += 1
+    return values
+
+
 def _coordinate_multiset(row: dict, algorithm: str) -> tuple:
     wkt = row.get("wkt")
     if not isinstance(wkt, str):
@@ -106,6 +131,10 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
         raise ValueError(
             f"Union lineage mismatch: QGIS={_lineage_counts(qrows)}, Rust={_lineage_counts(rrows)}"
         )
+    qattributes = _union_attribute_counts(qrows, "QGIS")
+    rattributes = _union_attribute_counts(rrows, "Rust")
+    if qattributes != rattributes:
+        raise ValueError(f"Union attribute mismatch: QGIS={qattributes}, Rust={rattributes}")
     qgeometry = Counter((
         row.get("source_feature_id"), row.get("overlay_feature_id"),
         _coordinate_multiset(row, "mixed_crs_union"),

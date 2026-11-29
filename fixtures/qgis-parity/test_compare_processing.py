@@ -52,8 +52,18 @@ class ComparisonTest(unittest.TestCase):
                      "source_code": "pt", "x": 50.0, "y": 50.0}]},
             },
         }
+        for row in self.q["actual"]["mixed_crs_union"]["rows"]:
+            row["attributes"] = {
+                "code": row["source_feature_id"],
+                "code_2": row["overlay_feature_id"],
+            }
         self.r = json.loads(json.dumps(self.q))
         del self.r["qgis_version"]
+        for row in self.r["actual"]["mixed_crs_union"]["rows"]:
+            row["attributes"] = {
+                "input_0": row["attributes"]["code"],
+                "overlay_0": row["attributes"]["code_2"],
+            }
         reproject = self.r["actual"]["mixed_crs_reproject"]["rows"][0]
         reproject["code"] = reproject.pop("source_code")
 
@@ -112,6 +122,34 @@ class ComparisonTest(unittest.TestCase):
     def test_union_lineage_mismatch(self):
         self.r["actual"]["mixed_crs_union"]["rows"][0]["source_feature_id"] = "wrong"
         with self.assertRaisesRegex(ValueError, "Union lineage mismatch"):
+            self.run_compare()
+
+    def test_union_source_attribute_mismatch(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_0"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
+            self.run_compare()
+
+    def test_union_overlay_attribute_mismatch(self):
+        self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["overlay_0"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
+            self.run_compare()
+
+    def test_union_missing_qgis_attribute(self):
+        del self.q["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["code_2"]
+        with self.assertRaisesRegex(ValueError, "Missing Union attribute evidence: QGIS/code_2"):
+            self.run_compare()
+
+    def test_union_missing_rust_attribute(self):
+        del self.r["actual"]["mixed_crs_union"]["rows"][0]["attributes"]["input_0"]
+        with self.assertRaisesRegex(ValueError, "Missing Union attribute evidence: Rust/input_0"):
+            self.run_compare()
+
+    def test_union_attributes_remain_bound_to_lineage(self):
+        rows = self.r["actual"]["mixed_crs_union"]["rows"]
+        rows[0]["attributes"]["input_0"], rows[1]["attributes"]["input_0"] = (
+            rows[1]["attributes"]["input_0"], rows[0]["attributes"]["input_0"]
+        )
+        with self.assertRaisesRegex(ValueError, "Union attribute mismatch"):
             self.run_compare()
 
     def test_union_wkt_coordinate_mismatch(self):
