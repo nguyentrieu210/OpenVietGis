@@ -3,7 +3,7 @@
 use super::{autotune,hardware,ingest,images,colmap,local_worker,colmap_model,jpeg_source,ortho,pipeline,disk_store};
 use sha2::{Digest,Sha256};
 use std::{fs::{self,File},io::Read,path::{Path,PathBuf},collections::{BTreeMap,BTreeSet},time::{Duration,Instant},sync::atomic::{AtomicBool,Ordering}};
-#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Unsupported,AmbiguousModel,Registration,Io(std::io::Error),Tune(autotune::Error),Ingest(ingest::Error),Worker(local_worker::Error),Render(pipeline::Error),Control(super::control_network::Error),Checkpoint,Surface(super::cloud_dsm::Error),Dense(super::cuda_candidate::Error)}
+#[derive(Debug)]pub enum Error{Invalid,Limit,Cancelled,Unsupported,AmbiguousModel,Registration,Io(std::io::Error),Tune(autotune::Error),Ingest(ingest::Error),Worker(local_worker::Error),Render(pipeline::Error),Control(super::control_network::Error),Checkpoint,Surface(super::cloud_dsm::Error),Dense(super::cuda_candidate::Error),Fusion(super::cloud_fusion::Error),Partition(super::dense_partition::Error),WorkerPanic}
 impl From<std::io::Error> for Error{fn from(e:std::io::Error)->Self{Self::Io(e)}}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]pub enum Stage{Import,Sparse,Undistort,AwaitAlignment,Dense,Surface,Render,Complete}
 pub struct PreparedFlight{root:PathBuf,model:local_worker::Prepared,plan:autotune::Plan,pub input_sha256:String,pub model_sha256:String,pub registered:usize,pub total:usize}
@@ -242,6 +242,94 @@ pub fn reconstruct_dense(flight:&PreparedFlight,aligned:&QualifiedAlignment,work
  let dsm=derive_dsm(flight,aligned,CloudInput{path:&ply,sha256:&sha,model_sha256:&aligned.model_sha256},grid,surface_policy,dem,cancel)?;
  let mosaic=render(flight,&dsm.surface,output,cancel,&mut progress)?;
  Ok(DenseProduct{dsm,cloud,mosaic})
+}
+
+/// Local multi-GPU clustered dense route with common camera registration.
+/// Host must hold exclusive device leases, immutable flight snapshot, quota-backed
+/// worker roots and independently reconcile orphan containers. Failed staging is
+/// retained for inspection; do not delete/reuse a possibly active worker root.
+#[cfg(target_os="linux")]
+pub fn reconstruct_clustered_cloud(flight:&PreparedFlight,aligned:&QualifiedAlignment,
+ ordered_names:&[String],neighbors:&BTreeMap<String,Vec<String>>,partition:super::dense_partition::Policy,
+ gpus:&[super::cuda_candidate::Policy],cache_gib:u16,work:&Path,cloud_out:&Path,
+ fusion:super::cloud_fusion::Policy,cancel:&AtomicBool,mut progress:impl FnMut(Stage,u64,u64))
+ ->Result<super::cloud_fusion::Receipt,Error>{
+ if aligned.model_sha256!=flight.model_sha256||gpus.is_empty()||gpus.len()>8||!work.is_absolute()||work.exists()||
+ !cloud_out.is_absolute()||cloud_out.exists()||cloud_out.starts_with(work)||work.starts_with(&flight.root)||
+ cloud_out.starts_with(&flight.root)||flight.registered!=ordered_names.len(){return Err(Error::Invalid);}
+ let expected:BTreeSet<_>=flight.model.views.iter().map(|v|v.name.as_str()).collect();
+ let actual:BTreeSet<_>=ordered_names.iter().map(String::as_str).collect();
+ if expected!=actual||actual.len()!=ordered_names.len(){return Err(Error::Invalid);}
+ let clusters=super::dense_partition::plan(ordered_names,neighbors,partition).map_err(Error::Partition)?;
+ let budget=flight.plan.admission.budget;
+ let mut devices=BTreeSet::new();let(mut ram,mut threads,mut per_cluster)=(0u64,0u32,0u64);
+ for gpu in gpus{
+ if !devices.insert(gpu.gpu_uuid.to_ascii_lowercase())||gpu.image_id!=gpus[0].image_id||
+ u64::from(cache_gib)*(1<<30)>gpu.host_bytes/2{return Err(Error::Invalid);}
+ ram=ram.checked_add(gpu.host_bytes).ok_or(Error::Limit)?;threads=threads.checked_add(u32::from(gpu.threads)).ok_or(Error::Limit)?;
+ per_cluster=per_cluster.max(gpu.max_input_bytes.checked_add(gpu.cloud.max_bytes).ok_or(Error::Limit)?);
+ }
+ // Conservative reservation for retained per-cluster snapshots and cloud files.
+ // Intermediate depth maps are scene dependent and need a host disk quota.
+ let disk=per_cluster.checked_mul(clusters.len()as u64).and_then(|v|v.checked_add(fusion.max_scratch_bytes)).and_then(|v|v.checked_add(fusion.max_output_bytes)).ok_or(Error::Limit)?;
+ if ram.checked_add(16<<20).is_none_or(|n|n>budget.host_bytes)||threads>u32::from(budget.threads)||
+ disk>budget.scratch_bytes||fusion.max_work_bytes>budget.host_bytes/2{return Err(Error::Limit);}
+ if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256{return Err(Error::Invalid);}
+ let mut files=Vec::new();
+ for name in ordered_names{files.push(PathBuf::from("dense/images").join(name));}
+ for name in ["cameras.bin","images.bin","points3D.bin"]{files.push(PathBuf::from("dense/sparse").join(name));}
+ let mut hashes=BTreeMap::new();
+ let max_input=gpus.iter().map(|g|g.max_input_bytes).max().ok_or(Error::Invalid)?;
+ for rel in &files{hashes.insert(rel.clone(),digest(&flight.root.join(rel),max_input,cancel)?);}
+ if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256{return Err(Error::Invalid);}
+ fs::create_dir(work)?;
+ let total=clusters.len()as u64;let mut inputs=Vec::new();
+ progress(Stage::Dense,0,total);
+ for batch in clusters.chunks(gpus.len()){
+ if cancel.load(Ordering::Acquire){return Err(Error::Cancelled);}
+ let mut roots=Vec::new();
+ for (cluster,gpu) in batch.iter().zip(gpus){
+ let root=work.join(format!("cluster-{:08}",cluster.id));fs::create_dir(&root)?;
+ for n in ["images","sparse","dense","dense/images","dense/sparse"]{fs::create_dir(root.join(n))?;}
+ let mut bytes=0u64;
+ for rel in &files{
+ let remaining=gpu.max_input_bytes.checked_sub(bytes).ok_or(Error::Limit)?;
+ bytes+=copy_model(&flight.root.join(rel),&root.join(rel),remaining,cancel)?;
+ if digest(&root.join(rel),gpu.max_input_bytes,cancel)?!=hashes[rel]{return Err(Error::Invalid);}
+ }
+ roots.push(root);
+ }
+ let abort=AtomicBool::new(false);
+ let results=std::thread::scope(|scope|{
+ let mut handles=Vec::new();
+ for ((cluster,gpu),root) in batch.iter().zip(gpus).zip(&roots){
+ let abort=&abort;
+ let c=colmap::Config{image_count:flight.registered as u32,max_image_side:flight.plan.sparse.max_image_side,
+ threads:gpu.threads,device:super::Device::Cuda,gpu_index:Some(0),pairing:flight.plan.sparse.pairing};
+ handles.push(scope.spawn(move||{
+ let result=super::cuda_candidate::run_prepared_cluster(root,&c,partition.max_sources,cache_gib,gpu,ordered_names,cluster,
+ ||cancel.load(Ordering::Acquire)||abort.load(Ordering::Acquire)).map_err(Error::Dense);
+ if result.is_err(){abort.store(true,Ordering::Release);}result
+ }));
+ }
+ let mut error=None;
+ for h in handles{
+ match h.join(){Ok(Ok(_))=>{},Ok(Err(e))=>{abort.store(true,Ordering::Release);if error.is_none(){error=Some(e);}},Err(_)=>{abort.store(true,Ordering::Release);error=Some(Error::WorkerPanic);}}
+ }
+ match error{Some(e)=>Err(e),None=>Ok(())}
+ });results?;
+ for ((cluster,gpu),root) in batch.iter().zip(gpus).zip(roots){
+ if cancel.load(Ordering::Acquire){return Err(Error::Cancelled);}
+ for rel in &files{if digest(&root.join(rel),gpu.max_input_bytes,cancel)?!=hashes[rel]{return Err(Error::Invalid);}}
+ let path=root.join("dense/fused.ply");let bytes=fs::symlink_metadata(&path)?.len();
+ let sha=digest(&path,gpu.cloud.max_bytes,cancel)?;
+ inputs.push(super::cloud_fusion::Input{cluster:cluster.id,frame_sha256:aligned.model_sha256.clone(),sha256:sha,bytes,path});
+ progress(Stage::Dense,inputs.len()as u64,total);
+ }
+ }
+ if model_digest(&flight.root,&flight.model.views,cancel)?!=aligned.model_sha256{return Err(Error::Invalid);}
+ let ids:Vec<_>=clusters.iter().map(|c|c.id).collect();
+ super::cloud_fusion::fuse(&inputs,&ids,&aligned.model_sha256,&work.join("fusion-scratch"),cloud_out,fusion,||cancel.load(Ordering::Acquire)).map_err(Error::Fusion)
 }
 #[cfg(test)]mod tests{
  use super::*;
