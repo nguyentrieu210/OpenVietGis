@@ -125,6 +125,43 @@ pub fn read_node(root:&Path,n:&Node,max_points:u32)->Result<Vec<Splat>,Error>{
  if !valid(&s){return Err(Error::Invalid);}out.push(s);
  }Ok(out)
 }
+
+/// Manifest bytes are bounded and checked against an independently retained digest.
+pub fn open(root:&Path,expected_sha256:&str)->Result<Manifest,Error>{
+ if !root.is_absolute()||!super::digest(expected_sha256){return Err(Error::Invalid);}
+ let p=root.join("gaussian.json");let meta=fs::symlink_metadata(&p)?;
+ if !meta.file_type().is_file()||meta.len()>32*1024*1024{return Err(Error::Invalid);}
+ let b=disk_store::bounded_read(&p,32*1024*1024).map_err(Error::Store)?;
+ if disk_store::hash(&b)!=expected_sha256{return Err(Error::Invalid);}
+ serde_json::from_slice(&b).map_err(|_|Error::Invalid)
+}
+#[derive(Debug)]pub enum RenderError{Package(Error),Render(super::gaussian_render::Error)}
+/// View-dependent preview. The caller authorizes the package and digest before
+/// reading; selected primitives are held in one bounded array for depth sorting.
+pub fn render_view(root:&Path,expected_sha256:&str,camera:super::ortho::Camera,width:u32,height:u32,
+ target_px:f64,max_nodes:usize,host_bytes:u64,p:super::gaussian_render::Policy,mut stop:impl FnMut()->bool)
+ ->Result<(super::gaussian_render::Frame,Vec<u32>),RenderError>{
+ if stop(){return Err(RenderError::Package(Error::Cancelled));}
+ if !camera.valid()||p.max_splats==0||p.max_splats>2_000_000||width==0||height==0||
+ p.max_work_bytes>=host_bytes{return Err(RenderError::Package(Error::Limit));}
+ let m=open(root,expected_sha256).map_err(RenderError::Package)?;
+ // Charge decoded manifest, validation/selection metadata, selected primitive
+ // array, one shard decode and the renderer's own separately reserved budget.
+ let fixed=(m.nodes.len()as u64).checked_mul(1024).and_then(|v|v.checked_add(32*1024*1024))
+ .and_then(|v|v.checked_add(65536*RECORD as u64*3)).ok_or(RenderError::Package(Error::Limit))?;
+ let limit=host_bytes.saturating_sub(p.max_work_bytes).saturating_sub(fixed)/ (RECORD as u64*2);
+ let max_points=limit.min(p.max_splats as u64);
+ if max_points==0{return Err(RenderError::Package(Error::Limit));}
+ let ids=select(&m,View{eye:camera.center,focal_px:camera.fx.max(camera.fy),target_px,max_points,max_nodes}).map_err(RenderError::Package)?;
+ let count=ids.iter().map(|&i|m.nodes[i as usize].points as usize).sum::<usize>();
+ let mut points=Vec::with_capacity(count);
+ for &id in &ids{
+ if stop(){return Err(RenderError::Package(Error::Cancelled));}
+ points.extend(read_node(root,&m.nodes[id as usize],max_points.min(65536)as u32).map_err(RenderError::Package)?);
+ }
+ let frame=super::gaussian_render::render(camera,&points,width,height,p,&mut stop).map_err(RenderError::Render)?;
+ Ok((frame,ids))
+}
 #[cfg(test)]mod tests{
  use super::*;
  #[test]fn lod_frontier_and_verified_content(){
@@ -137,6 +174,12 @@ pub fn read_node(root:&Path,n:&Node,max_points:u32)->Result<Vec<Splat>,Error>{
  let far=select(&m,View{eye:[0.,0.,-1e6],..v}).unwrap();assert_eq!(far,vec![0]);
  assert_eq!(read_node(&dir,&m.nodes[0],8).unwrap().len(),1);
  assert_eq!(select(&m,View{max_points:1,..v}).unwrap(),vec![0]);
+ let sha=disk_store::hash(&fs::read(dir.join("gaussian.json")).unwrap());
+ let c=super::super::ortho::Camera{world_to_camera:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]],center:[0.;3],fx:10.,fy:10.,cx:4.5,cy:4.5};
+ let policy=super::super::gaussian_render::Policy{max_splats:8,max_pixels:81,max_work_bytes:8192,max_pixel_visits:1000,near:0.1,far:100.,max_radius_px:20.};
+ let(frame,ids)=render_view(&dir,&sha,c,9,9,1.,32,128<<20,policy,||false).unwrap();
+ assert!(!ids.is_empty());assert_eq!(frame.rgba.len(),324);
+ assert!(open(&dir,&"b".repeat(64)).is_err());
  let _=fs::remove_dir_all(dir);
  }
 }
