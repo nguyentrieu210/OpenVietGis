@@ -34,9 +34,10 @@ if s.count(anchor) != 1 or "OVGMobileUniversalLinks" in s or "OVGMediaIO.install
 match = re.search(r"class AppDelegate\s*:\s*FlutterAppDelegate\s*\{", s)
 if not match:
     raise SystemExit("Expected FlutterAppDelegate")
-s = s[:match.end()] + "\n  private var mobileLinks: OVGMobileUniversalLinks?\n" + s[match.end():]
+s = s[:match.end()] + "\n  private var mobileLinks: OVGMobileUniversalLinks?\n  private var mobileVault: OVGMobileCredentialVault?\n" + s[match.end():]
 s = s.replace(anchor, """if let controller = window?.rootViewController as? FlutterViewController {
       mobileLinks = OVGMobileUniversalLinks(messenger: controller.binaryMessenger, host: "%s")
+      mobileVault = OVGMobileCredentialVault(messenger: controller.binaryMessenger)
     }
     """ % domain + anchor, 1)
 # Insert the override inside the AppDelegate class, before the startup method.
@@ -51,6 +52,7 @@ s = s[:method.start()] + """
   }
 """ + s[method.start():]
 s += "\n" + (repo / "infra/mobile/native/identity/MobileUniversalLinks.swift").read_text()
+s += "\n" + (repo / "infra/mobile/native/identity/MobileCredentialVault.swift").read_text()
 info["FlutterDeepLinkingEnabled"] = False
 delegate.write_text(s)
 plist.write_bytes(plistlib.dumps(info))
