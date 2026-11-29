@@ -6,15 +6,14 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 
 test("public landing and login modal are separate surfaces", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*GIS cho mọi người/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
   await expect(page).toHaveURL("/");
 
-  const popupPromise = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
-  const auth = await popupPromise;
+  const auth = page.frameLocator("dialog.landing-auth iframe");
   await expect(page.getByRole("dialog", { name: "Tài khoản OpenVietGIS" })).toBeVisible();
   await expect(auth.locator("#username")).toBeVisible();
-  await auth.close();
+  await page.getByRole("dialog", {name:"Tài khoản OpenVietGIS"}).getByRole("button",{name:"Đóng",exact:true}).click();
   await expect(page).toHaveURL("/");
 });
 
@@ -27,11 +26,10 @@ test("protected deep link returns to the intended canonical destination", async 
 
 test("external return_to is ignored and authentication remains same-origin", async ({ page }, testInfo) => {
   await page.goto("/?return_to=" + encodeURIComponent("https://evil.example.test/steal-session"));
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*GIS cho mọi người/i })).toBeVisible();
-  const popupPromise = page.waitForEvent("popup");
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
 
-  const auth = await popupPromise;
+  const auth = page.frameLocator("dialog.landing-auth iframe");
   await auth.locator("#username").fill("owner-a");
   await auth.locator("#password").fill("openvietgis-test-owner-a");
   await auth.locator("#kc-login").click();
@@ -49,10 +47,10 @@ test("sign out from a deep route invalidates the application session", async ({ 
   await page.locator(".ovg-account-popover").getByRole("button", { name: "Đăng xuất", exact: true }).click();
 
   await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: /OpenVietGIS.*GIS cho mọi người/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /OpenVietGIS.*Một nền tảng/i })).toBeVisible();
 
   await page.goto("/app/account");
   await expect(page).toHaveURL("/app/account");
-  await expect(page.locator(".landing-page")).toBeVisible();
+  await expect(page.locator(".pub-site")).toBeVisible();
   await expect(page.getByRole("button", { name: "Đăng nhập", exact: true })).toBeVisible();
 });

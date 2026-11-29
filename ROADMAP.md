@@ -292,3 +292,6 @@ Child slice of R004/R007/R010 (R005/R008 for derived GIS outputs): OSM-backed pl
 ### R014 extension — Universal Plugin Ecosystem (SPEC 075)
 
 [Spec](specs/075-universal-plugin-ecosystem/spec.md) · [Catalog](specs/075-universal-plugin-ecosystem/plugin-catalog.md) · [Tasks](specs/075-universal-plugin-ecosystem/tasks.md). Planned/draft: 150 plugin packages, 16 waves; extends existing registry and SDK, depends on R002–R014 and relevant 073/074 interfaces; commercial release gated by R015. No implementation or acceptance claim.
+
+### R004 / R014 — Universal Workbench extension
+[SPEC 080](specs/080-universal-dockview-workbench/spec.md) extends SPEC 077 shared UI and SPEC 075 module contributions, with R006/R007/R008/R009/R012/R013/R015 compatibility. Stage: implementation in progress; no release or qualification asserted.

@@ -1,0 +1,24 @@
+import {createContext,useContext,type ReactNode} from "react";
+import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
+import "@openvietgis/ui-react/styles.css";
+import DesktopDisplayControl from "./DesktopDisplayControl";
+type PanelId="map"|"controls"|"tools"|"data"|"processing"|"cad"|"scene"|"attributes";
+type Slots=Record<PanelId,ReactNode>;
+const Content=createContext<Slots|null>(null);
+const Slot=({api}:Parameters<PanelSpec["render"]>[0])=><div className={api.id==="map"?"ovg-unified-dock-map":"ovg-unified-dock-panel"} data-testid={"unified-dock-"+api.id}>{useContext(Content)?.[api.id as PanelId]}</div>;
+const panels:PanelSpec[]=[
+ {id:"map",title:"Bản đồ ACID",render:Slot,persistent:true},
+ {id:"controls",title:"Dự án và lớp",render:Slot,placement:"left",initialWidth:260},
+ {id:"attributes",title:"Thuộc tính",render:Slot,placement:"below",initialHeight:200},
+ {id:"tools",title:"Công cụ và in ấn",render:Slot,placement:"right",initialWidth:320},
+ {id:"data",title:"Dữ liệu và tài nguyên",render:Slot,placement:"within",referencePanel:"tools"},
+ {id:"processing",title:"Processing và plugin",render:Slot,placement:"within",referencePanel:"tools"},
+ {id:"cad",title:"CAD native",render:Slot,placement:"within",referencePanel:"tools"},
+ {id:"scene",title:"Địa cầu 3D offline",render:Slot,placement:"right",initialWidth:460}
+];
+export default function UnifiedDockview({locked,...slots}:Slots&{locked:boolean}){
+ // A stable device-local presentation scope keeps the authoritative renderer
+ // mounted while the parent opens and closes project handles.
+ const visible=panels.filter(p=>p.persistent||!!slots[p.id as PanelId]).map(p=>p.id);
+ return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></Content.Provider>
+}

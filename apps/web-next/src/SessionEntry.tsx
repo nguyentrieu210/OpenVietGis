@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from "react";
 import {ApiError,getCurrentUser,listIdentityProviders,loadCsrfToken,logout,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {Brand} from "./Brand";
 import {Landing,appPath} from "./Landing";
+import {isPublicPath} from "./public-site/release";
 import {readInvitation,InviteAccept,clearInvitation} from "./InviteFlow";
 import {captureHouseQrFocus} from "./HouseQrLink";
 import {initialWorkspaceRoute,workspaceEntryPath} from "./route-compat";
@@ -12,7 +13,7 @@ import {apiClient as client} from "./workbenches/app/api";
 import {msg} from "./api-error-message";
 import {invalidateProjectAccess} from "./project-access-flight";
 
-const studioEntryPath=()=>workspaceEntryPath(location.pathname)+(new URLSearchParams(location.search).get("dockview")==="1"?"?dockview=1":"");
+const studioEntryPath=()=>{const mode=new URLSearchParams(location.search).get("dockview");return workspaceEntryPath(location.pathname)+(mode==="0"?"?dockview=0":mode==="1"?"?dockview=1":"")};
 
 // Fetch the heavy spatial workspace only after identity and entry checks pass.
 const Tenant = React.lazy(async()=>{
@@ -25,8 +26,9 @@ export function LiveApp(){
  useEffect(()=>{captureHouseQrFocus(location.search)},[]);
  const [invitation,setInvitation]=useState(readInvitation),[preferredOrg,setPreferredOrg]=useState(initialWorkspaceRoute.org),[preferredProject,setPreferredProject]=useState(initialWorkspaceRoute.project);
  const [user,setUser]=useState<CurrentUser|null>(null),[providers,setProviders]=useState<IdentityProviderSummary[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState("");
- const [workspace,setWorkspace]=useState(()=>location.pathname!=="/");
- const enter=useCallback(()=>{history.replaceState(null,"",studioEntryPath());setWorkspace(true)},[]);
+ const [workspace,setWorkspace]=useState(()=>location.pathname!=="/"&&!isPublicPath(location.pathname));
+ const enter=useCallback(()=>{history.pushState(null,"",studioEntryPath());setWorkspace(true)},[]);
+ useEffect(()=>{const handle=()=>setWorkspace(location.pathname!=="/"&&!isPublicPath(location.pathname));window.addEventListener("popstate",handle);return()=>window.removeEventListener("popstate",handle)},[]);
  const goHome=useCallback(()=>{history.replaceState(null,"",appPath.startsWith("/devui/")?appPath:"/");setWorkspace(false)},[]);
  const sessionGeneration=useRef(0),signingOut=useRef(false),actor=useRef<string|null>(null);
  const observeActor=async(id:string|null)=>{const previous=actor.current;if(previous!==id){invalidateProjectAccess(client);actor.current=id;observeOnlineActor(id);if(previous)await Promise.all([clearSpatialCache(previous),clearCadDrafts(previous)]);return}observeOnlineActor(id)};

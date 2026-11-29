@@ -138,3 +138,44 @@ html.ovg-embedded #kc-form-login .pf-v5-c-input-group { display:flex;align-items
 html.ovg-embedded #kc-form-login .pf-v5-c-input-group__item.pf-m-fill { flex:1 1 auto;min-width:0 }
 html.ovg-embedded #password-show-password { display:grid;place-items:center;flex:0 0 45px;width:45px;height:45px;min-width:45px }
 html.ovg-embedded #kc-login { display:block!important;width:100%!important;min-height:45px }
+
+/* Standalone/popup fallback: do not depend on the large vendor CSS arriving
+   intact. These rules also apply to native register/reset/required-action forms. */
+body#keycloak-bg,body#keycloak-bg *{box-sizing:border-box}
+body#keycloak-bg .pf-v5-c-login__main-body,body#keycloak-bg #kc-form,body#keycloak-bg #kc-form-wrapper,body#keycloak-bg #kc-social-providers{width:100%;min-width:0;max-width:100%}
+body#keycloak-bg .pf-v5-c-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0;width:100%}
+body#keycloak-bg .pf-v5-c-form__group,body#keycloak-bg .pf-v5-c-form-control{display:block;width:100%;max-width:100%;min-width:0}
+body#keycloak-bg .pf-v5-c-form__group-label{margin-bottom:6px}
+body#keycloak-bg .pf-v5-c-form-control input:not([type=hidden]),body#keycloak-bg .pf-v5-c-form-control select{display:block;width:100%;max-width:100%;min-width:0;min-height:44px;padding:9px 12px;border:1px solid #cddce4;border-radius:9px;background:#f8fafc;font:inherit;color:#10212a}
+body#keycloak-bg .pf-v5-c-form-control:has(>input),body#keycloak-bg .pf-v5-c-form-control:has(>select){background:transparent;min-height:0;box-shadow:none}
+body#keycloak-bg .pf-v5-c-form-control::before,body#keycloak-bg .pf-v5-c-form-control::after{display:none}
+body#keycloak-bg .pf-v5-c-input-group{display:flex;align-items:stretch;gap:7px;width:100%;min-width:0}
+body#keycloak-bg .pf-v5-c-input-group__item.pf-m-fill{flex:1 1 auto;min-width:0}
+body#keycloak-bg .pf-v5-c-input-group__item:not(.pf-m-fill){flex:0 0 auto}
+body#keycloak-bg #password-show-password{position:relative;display:grid;place-items:center;min-width:44px;width:44px;height:44px;min-height:44px;border:1px solid #cddce4;background:#f8fafc;border-radius:9px}
+body#keycloak-bg #password-show-password>i{display:block;width:19px;height:13px;border:1.7px solid currentColor;border-radius:75% 15%;transform:rotate(45deg);position:relative}
+body#keycloak-bg #password-show-password>i::before{content:"";position:absolute;width:5px;height:5px;border:1.5px solid currentColor;border-radius:50%;inset:0;margin:auto;font-size:0}
+body#keycloak-bg #password-show-password>i[class*="slash"]::after{content:"";position:absolute;left:8px;top:-5px;width:2px;height:22px;background:currentColor;transform:rotate(0deg)}
+body#keycloak-bg .pf-v5-c-button.pf-m-primary{display:inline-flex;align-items:center;justify-content:center;width:100%;min-height:44px;color:white;border:1px solid #126b60;background:#126b60;text-decoration:none;cursor:pointer}
+body#keycloak-bg .pf-v5-c-button.pf-m-primary:hover{background:#0c554d}
+body#keycloak-bg #kc-social-providers{margin-top:16px}
+body#keycloak-bg #kc-social-providers ul,body#keycloak-bg #kc-social-providers li{list-style:none;margin:0;padding:0;width:100%;min-width:0}
+body#keycloak-bg #kc-social-providers a[id^="social-"]{display:flex!important;align-items:center!important;justify-content:center!important;gap:12px!important;width:100%!important;max-width:100%;min-height:44px;padding:10px 14px!important;border:1px solid #cddce4;border-radius:9px;background:#fff;color:#193b48;text-decoration:none;font-size:14px;font-weight:650}
+body#keycloak-bg #kc-social-providers img,body#keycloak-bg #kc-social-providers svg{display:block!important;width:20px!important;height:20px!important;max-width:20px!important;max-height:20px!important;flex:0 0 20px!important;object-fit:contain!important}
+body#keycloak-bg #kc-social-providers a>span{min-width:0;flex:0 1 auto!important;margin:0!important}
+body#keycloak-bg #login-select-toggle{width:auto;min-height:36px;max-width:135px;font-size:13px;padding:5px 8px}
+body#keycloak-bg .pf-v5-c-login__main-header-utilities{max-width:100%;flex:0 0 auto}
+body#keycloak-bg .pf-v5-c-login__main-footer-band{padding-top:12px;margin-top:12px}
+body#keycloak-bg input[type=checkbox]{width:16px;height:16px;vertical-align:middle;accent-color:#126b60}
+body#keycloak-bg input:focus-visible,body#keycloak-bg select:focus-visible{outline:2px solid #146b55;outline-offset:2px}
+@media(max-width:780px){
+ html:not(.ovg-embedded) #kc-header.pf-v5-c-login__header{height:auto;min-height:80px;padding:16px 24px;border-radius:0 0 16px 16px;justify-content:center}
+ html:not(.ovg-embedded) #kc-header::after{display:none}
+ html:not(.ovg-embedded) #kc-header-wrapper::after{display:none}
+ html:not(.ovg-embedded) body#keycloak-bg .pf-v5-c-login__main{margin:12px 16px 20px;padding:20px 24px;justify-content:flex-start}
+ html:not(.ovg-embedded) body#keycloak-bg .pf-v5-c-login__main-header{padding-bottom:16px}
+ html:not(.ovg-embedded) #kc-page-title{font-size:26px}
+ html:not(.ovg-embedded) #kc-page-title::before{margin-bottom:6px}
+ html:not(.ovg-embedded) body[data-page-id="login-login"] #kc-page-title::after{margin-top:5px;font-size:13px}
+}
+@media(max-width:350px){html:not(.ovg-embedded) body#keycloak-bg .pf-v5-c-login__main{margin:10px;padding:18px 14px}}

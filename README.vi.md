@@ -4,15 +4,19 @@
 
 **Nền tảng GIS mã nguồn mở đa nền tảng.**
 
-One core. Multiple platforms. Open ecosystem.
+One platform. Every spatial dimension.
 
-[WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [English](README.md) · [License](LICENSE)
+![OpenVietGIS Studio — actual GIS workspace](apps/web-next/public/brand/product/gis-clean.webp)
+
+Ảnh chụp giao diện OpenVietGIS thật với dữ liệu địa lý công khai Natural Earth qua API kiểm thử. [Xem ảnh chụp sản phẩm](https://openvietgis.cloud/#workflow).
+
+[WebGIS](https://openvietgis.cloud) · [Download](https://openvietgis.cloud/download) · [Docs](https://openvietgis.cloud/docs) · [Plugins](https://openvietgis.cloud/plugins) · [English](README.md) · [License](LICENSE)
 
 > Bản phát triển công khai, chưa chứng nhận production. Chỉ sử dụng dữ liệu thử nghiệm được phép; không tải dữ liệu cá nhân, địa chính chính thức hoặc bí mật lên demo.
 
-![OpenVietGIS workspace — synthetic API fixture](apps/web-next/public/brand/product/workspace-demo.webp)
+![OpenVietGIS attribute table — public data](apps/web-next/public/brand/product/attributes-clean.webp)
 
-Ảnh chụp giao diện thật với dữ liệu tổng hợp, không phải dự án production.
+Bảng thuộc tính thật với dữ liệu Natural Earth; API kiểm thử, không phải dự án khách hàng.
 
 ## Năng lực
 
@@ -61,6 +65,9 @@ Sơ đồ khái niệm; không khẳng định mọi host đã hội tụ.
 [API & integrations](docs/developer-integrations.md) · [Plugin SDK](docs/partner-plugin-sdk.md) · [Roadmap](ROADMAP.md)
 
 ## Community & license
+
+[Ủng hộ dự án](https://openvietgis.cloud/#donate) · đóng góp tự nguyện qua VietQR hiện có trên website.
+
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 

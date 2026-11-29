@@ -14,7 +14,10 @@ export type StudioHost={
 };
 export type StudioSearchResult={key:string;label:string;detail?:string};
 export type StudioLayerGroup={label:string;color:string;layers:SpatialLayer[];countLabel:string};
+// Trusted host modules only. Marketplace declarative UI must be validated by SPEC 075 before reaching this adapter.
+export type StudioDockContribution={id:string;title:string;content:ReactNode;placement?:"left"|"right"|"below"|"within";initialWidth?:number;initialHeight?:number};
 export type StudioContribution={
+ dockPanels?:readonly StudioDockContribution[];
  mapRevision?:unknown;actions?:PluginAction[];toolbar?:ReactNode;workspace?:ReactNode;panel?:ReactNode;inspector?:ReactNode;modal?:ReactNode;legend?:ReactNode;
  layerGroups?:StudioLayerGroup[];layerColor?:(layer:SpatialLayer,fallback:string)=>string;filter?:(row:StudioRow)=>boolean;
  paint?:(row:StudioRow)=>Partial<{color:string;selected:boolean;opacity:number;strokeWidth:number}>;

@@ -5,13 +5,13 @@
  * public GIS/plugin contracts (those use GeoJSON and studio-contract).
  */
 import {
-  Map, Marker, LngLat, LngLatBounds, NavigationControl, ScaleControl,
+  Map, Marker, LngLat, LngLatBounds, NavigationControl, ScaleControl, AttributionControl,
   setWorkerCount, setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
-export { Map, Marker, LngLat, LngLatBounds, NavigationControl, ScaleControl };
+export { Map, Marker, LngLat, LngLatBounds, NavigationControl, ScaleControl, AttributionControl };
 export type {
   ErrorEvent, FillLayerSpecification, GeoJSONSource, LayerSpecification, SymbolLayerSpecification,
   LngLatBoundsLike, LngLatLike, MapMouseEvent, StyleSpecification,

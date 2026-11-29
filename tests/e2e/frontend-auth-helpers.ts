@@ -7,15 +7,13 @@ export async function signInIdentity(
   startPath = "/"
 ): Promise<void> {
   await page.goto(startPath);
-  await expect(page.locator(".landing-page")).toBeVisible();
+  await expect(page.locator(".pub-site")).toBeVisible();
 
   const dialog = page.getByRole("dialog", { name: "Tài khoản OpenVietGIS" });
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await expect(dialog).toBeVisible();
 
-  const popupPromise = page.waitForEvent("popup");
-  await dialog.getByRole("button", { name: "Mở cửa sổ đăng nhập", exact: true }).click();
-  const auth = await popupPromise;
+  const auth = dialog.frameLocator("iframe");
   await auth.locator("#username").fill(username);
   await auth.locator("#password").fill(password);
   await auth.locator("#kc-login").click();

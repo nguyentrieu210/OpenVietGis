@@ -1,10 +1,26 @@
-import {useEffect,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
+import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
 import {DockviewReact,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button} from './primitives';
 
-export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean};
+export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean};
+const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
+type WorkbenchLocale='en'|'vi';
+const labels={
+ en:{panel:'Panel',open:'Open panel',left:'Dock left',right:'Dock right',bottom:'Dock bottom',tab:'Dock tab',float:'Float panel',maximize:'Maximize / restore',reset:'Reset layout',close:'Close '},
+ vi:{panel:'Khung làm việc',open:'Mở khung',left:'Gắn trái',right:'Gắn phải',bottom:'Gắn dưới',tab:'Gom tab',float:'Khung nổi',maximize:'Phóng to / khôi phục',reset:'Đặt lại bố cục',close:'Đóng '}
+} as const;
+const HeaderContext=createContext({locked:false,managed:false,locale:'en' as WorkbenchLocale});
+function WorkbenchTab({api:panelApi}:IDockviewPanelHeaderProps){
+ const {locked,managed,locale}=useContext(HeaderContext);
+ const spec=useContext(RegistryContext).get(panelApi.id);
+ return <span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||!spec||!!spec.persistent} disabled={locked} aria-label={labels[locale].close+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed&&spec&&!spec.persistent)panelApi.close()}}>×</button></span>;
+}
+function RegisteredPanel(props:IDockviewPanelProps){
+ const Render=useContext(RegistryContext).get(props.api.id)?.render;
+ return Render?<Render {...props}/>:null;
+}
 export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,browserPopout:false,nativeWindow:false});
 export type Preset='qgis'|'map'|'analysis';
 export type Scope={account:string;project:string;workspace:string};
@@ -41,47 +57,108 @@ export function decodeLayout(raw:string|null,specs:readonly PanelSpec[]):Seriali
   return l as unknown as SerializedDockview;
  }catch{return null}
 }
+// Portable files contain only geometry and registered panel IDs, not host data.
+export function portableLayout(raw:string|null,specs:readonly PanelSpec[]):string|null{
+ const layout=decodeLayout(raw,specs);
+ if(!layout)return null;
+ try{
+  const group=(g:any)=>({id:g.id,views:[...g.views],...(g.activeView!==undefined?{activeView:g.activeView}:{})});
+  const node=(n:any):any=>({type:n.type,...(n.size!==undefined?{size:n.size}:{}),data:n.type==='leaf'?group(n.data):n.data.map(node)});
+  const positions=['width','height','left','right','top','bottom'];
+  const result={version:1,layout:{grid:{root:node(layout.grid.root),width:layout.grid.width,height:layout.grid.height,orientation:layout.grid.orientation},
+   panels:Object.fromEntries(Object.entries(layout.panels).map(([id,p])=>[id,{id,contentComponent:id,title:specs.find(s=>s.id===id)!.title,renderer:'always',...(p.tabComponent?{tabComponent:p.tabComponent}:{})}])),
+   ...(layout.activeGroup?{activeGroup:layout.activeGroup}:{}),
+   ...(layout.floatingGroups?{floatingGroups:layout.floatingGroups.map(f=>{
+    const position=Object.fromEntries(Object.entries(f.position).filter(([k,v])=>positions.includes(k)&&typeof v==='number'&&Number.isFinite(v)));
+    if(typeof position.width!=='number'||typeof position.height!=='number'||position.width<1||position.height<1||!('left' in position||'right' in position)||!('top' in position||'bottom' in position))throw Error('Invalid window bounds');
+    return {data:group(f.data),position};
+   })}:{})}};
+  const safe=JSON.stringify(result);return decodeLayout(safe,specs)?safe:null;
+ }catch{return null}
+}
 export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSpec[]){try{return decodeLayout(storage.getItem(key),specs)}catch{return null}}
 export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockview,specs:readonly PanelSpec[]){try{const raw=JSON.stringify({version:1,layout});if(!decodeLayout(raw,specs))return false;storage.setItem(key,raw);return true}catch{return false}}
-export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset){
+export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
  const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,initialWidth,initialHeight,minimumWidth:120,minimumHeight:80})};
  add('map');
- if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
- if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);
+ if(visiblePanels){for(const s of specs)if(s.id!=='map'&&visiblePanels.includes(s.id))add(s.id,{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},s.initialWidth,s.initialHeight)}
+ else {if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
+ if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);}
  for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,{referencePanel:'map',direction:'within'});
  api.getPanel('map')?.api.setActive();
 }
-export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
+export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void}){
  const key=layoutKey(scope);
  // Changing the account/project/workspace remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels}>{children}</ScopedWorkbench>
+ return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy}>{children}</ScopedWorkbench>
 }
-function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[]}){
+function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void}){
  validateRegistry(panels);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const live=useRef({panels,onReady,onPersistence});live.current={panels,onReady,onPersistence};
- const [registry]=useState(()=>Object.fromEntries(panels.map(s=>[s.id,s.render])));
- const registryIds=Object.keys(registry).sort().join('|');if(registryIds!==panels.map(s=>s.id).sort().join('|'))throw Error('Remount workbench for registry changes');
- const persist=(a:DockviewApi)=>{try{live.current.onPersistence?.(saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels))}catch{live.current.onPersistence?.(false)}};
+ const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
+ const windowFlight=useRef(false);
+ const live=useRef({panels,onReady,onPersistence,onWindowBusy});live.current={panels,onReady,onPersistence,onWindowBusy};
+ const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
+ const effectiveLock=locked||windowBusy;
+ const registryIds=panels.map(s=>s.id).sort().join('|');
+ const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
+ const specs=new Map(panels.map(s=>[s.id,s]));
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
-  if(!restored)initPreset(a,panels,preset);
+  if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
   disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}));
+  disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
+ // The Dockview React child applies its component options before this host effect.
+ // Registry revocation is not a user layout action and must also work while locked.
+ useEffect(()=>{
+  if(!api)return;
+  const available=new Map(panels.map(s=>[s.id,s]));
+  for(const p of [...api.panels]){
+   const spec=available.get(p.id);
+   if(!spec||(managed&&visiblePanels&&!spec.persistent&&!visiblePanels.includes(p.id)))api.removePanel(p);
+   else if(p.api.title!==spec.title)p.api.setTitle(spec.title);
+  }
+  for(const s of panels){
+   if(api.getPanel(s.id)||(!s.persistent&&!(managed&&visiblePanels?.includes(s.id))))continue;
+   api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80});
+  }
+ },[api,panels,managed,visiblePanels]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
- const tab=({api:panelApi}:IDockviewPanelHeaderProps)=><span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||panels.some(s=>s.id===panelApi.id&&s.persistent)} disabled={locked} aria-label={'Close '+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed)panelApi.close()}}>×</button></span>;
+ const t=labels[locale];
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
  const find=()=>api?.getPanel(activeSelection);
- const open=()=>{if(!api||locked)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:'map',direction:'within'}})};
- const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!locked&&p&&map&&p.id!==map.id)p.api.moveTo({group:map.group,position:direction})};
- const float=()=>{const p=find();if(!locked&&p&&api&&p.id!=='map')api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})};
- return <section className="ovg-workbench"><div className="ovg-workbench-tools">
- <select aria-label="Panel" value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
- <Button disabled={locked} onClick={open}>Open panel</Button><Button disabled={locked} onClick={()=>move('left')}>Dock left</Button><Button disabled={locked} onClick={()=>move('right')}>Dock right</Button><Button disabled={locked} onClick={()=>move('bottom')}>Dock bottom</Button><Button disabled={locked} onClick={()=>move('center')}>Dock tab</Button><Button disabled={locked} onClick={float}>Float panel</Button>
- <Button disabled={locked} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>Maximize / restore</Button>
- <Button disabled={locked||!canReset} onClick={()=>{if(!locked&&api&&canReset?.()===true)initPreset(api,panels,preset)}}>Reset layout</Button>{children}</div>
- <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={tab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={()=>[]} disableDnd={locked} /></div></section>
+ const [hiddenGroups,setHiddenGroups]=useState<string[]>([]);
+ const hidden=useRef(new Set<string>());
+ const collapseGroup=()=>{const p=find();if(!api||effectiveLock||!p||p.group.api.location.type!=='grid'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;const id=p.group.id;hidden.current.add(id);p.group.api.setVisible(false);setHiddenGroups([...hidden.current])};
+ const revealGroup=(id:string)=>{if(!api||effectiveLock)return;api.getGroup(id)?.api.setVisible(true);hidden.current.delete(id);setHiddenGroups([...hidden.current])};
+ const revealAll=()=>{if(!api)return;for(const id of hidden.current)api.getGroup(id)?.api.setVisible(true);hidden.current.clear();setHiddenGroups([])};
+ const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){if(hidden.current.has(existing.group.id))revealGroup(existing.group.id);existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
+ const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id){if(hidden.current.has(p.group.id))revealGroup(p.group.id);p.api.moveTo({group:map.group,position:direction})}};
+ const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map'){if(hidden.current.has(p.group.id))revealGroup(p.group.id);api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})}};
+ const selectedSpec=specs.get(activeSelection);
+ const popout=async()=>{
+  const p=find();
+  if(!api||!p||!browserPopoutUrl||effectiveLock||windowFlight.current||hidden.current.size||!selectedSpec?.readOnlyPopout)return;
+  if(p.group.panels.length!==1){setWindowNotice(locale==='vi'?'Gắn khung riêng trước khi tách cửa sổ.':'Dock the panel separately before detaching.');return}
+  try{
+   const url=new URL(browserPopoutUrl,location.href);
+   if(url.origin!==location.origin||!['https:','http:'].includes(url.protocol)||url.search||url.hash)throw Error('Invalid popout origin');
+   persist(api);reportWindow(true);
+   const width=Math.min(560,Math.max(320,screen.availWidth)),height=Math.min(480,Math.max(240,screen.availHeight));
+   const opened=await api.addPopoutGroup(p,{popoutUrl:url.href,position:{left:Math.max(0,screen.availWidth-width),top:0,width,height}});
+   if(!opened){reportWindow(false);setWindowNotice(locale==='vi'?'Trình duyệt không mở được cửa sổ.':'Unable to open window.')}
+  }catch{reportWindow(false);setWindowNotice(locale==='vi'?'Không thể tách cửa sổ.':'Unable to detach window.')}
+ };
+ const rejoin=()=>{if(api)for(const w of api.getPopouts())w.window.close()};
+ return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench"><div className="ovg-workbench-tools" onKeyDown={e=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}}}>
+ <select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>
+ <Button disabled={effectiveLock} onClick={open}>{t.open}</Button><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button>
+ <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
+ <Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();initPreset(api,panels,preset,managed?visiblePanels:undefined)}}}>{t.reset}</Button><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Thu gọn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện tất cả nhóm':'Show all groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>
+ <div className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={({panel})=>effectiveLock?[]:[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}]} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }
