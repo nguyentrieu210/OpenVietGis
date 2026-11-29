@@ -23,7 +23,7 @@ jobs:
           - os: windows-latest
             bundles: nsis
             suffix: '.exe'
-          - os: macos-14
+          - os: macos-latest
             bundles: dmg
             suffix: ''
     runs-on: ${{ matrix.os }}
