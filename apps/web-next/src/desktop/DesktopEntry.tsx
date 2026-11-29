@@ -2,7 +2,7 @@ import {DesktopAppearance} from "./DesktopAppearance";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
-import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay} from "./transport";
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,StudioCommands,type StudioMode,type Command,readRecent,saveRecent} from "./StudioShell";
@@ -13,6 +13,8 @@ export default function DesktopEntry(){
   const [mode,setMode]=useState<StudioMode>("gis");
   const [recent,setRecent]=useState(readRecent);
   const [diagnostics,setDiagnostics]=useState(false);
+  const [displays,setDisplays]=useState<WorkspaceDisplay[]>([]);
+  const [displayPicker,setDisplayPicker]=useState(false);
   const [palette,setPalette]=useState(false);
   const [caps,setCaps]=useState<Capabilities>();
   const [connection,setConnection]=useState<ConnectedStatus>();
@@ -97,6 +99,7 @@ export default function DesktopEntry(){
     {group:"Không gian làm việc",name:"GIS",disabled:!ready,run:()=>returnLocal("gis")},
     {group:"Không gian làm việc",name:"Xử lý ảnh Flycam",disabled:!ready,run:()=>returnLocal("photo")},
     ...advancedTabs.map(t=>({group:"Không gian làm việc",name:t.label,disabled:!projectReady,run:()=>switchAdvanced(t.id)})),
+    {group:"Cửa sổ",name:"Di chuyển sang màn hình khác",disabled:!ready,run:()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})},
     {group:"Trợ giúp",name:"Chẩn đoán hệ thống",run:()=>setDiagnostics(v=>!v)},
   ];
   useEffect(()=>{document.title="OpenVietGIS Studio";const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setPalette(v=>!v)}if(e.key==="Escape")setPalette(false)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[]);
@@ -104,6 +107,7 @@ export default function DesktopEntry(){
     <header className="studio-title"><img src={import.meta.env.BASE_URL+"brand/ovg-icon-192.png"} alt="OpenVietGIS" width={32} height={32}/><strong>OpenVietGIS Studio</strong><span>{opened?recent[opened.id]?.name||"Dự án "+opened.id.slice(0,8):"Không gian làm việc"}</span><button className="studio-search" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><DesktopAppearance/></header>
     <StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)}/>
     <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
+    {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ hiện tại; chưa hỗ trợ cửa sổ tài liệu độc lập.</small></section>}
     <main className="studio-main">{unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:opened&&caps?.local_edit&&caps.viewport?<DesktopProject key={opened.handle} rootHandle={opened.handle} projectId={opened.id} mode={mode} onActivity={reportActivity}/>:opened?<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>:<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>}</main>
     {diagnostics&&<section className="studio-diagnostics"><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button></section>}
     <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span><span>OpenVietGIS Studio</span></footer>

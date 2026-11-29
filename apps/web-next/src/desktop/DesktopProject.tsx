@@ -20,6 +20,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{r
  const [presentation,setPresentation]=useState<ProjectState>();
  const [photoPreview,setPhotoPreview]=useState<string>();
  const view=useRef<ViewState>({lon:106.7,lat:11,zoom:5,bearing:0,pitch:0});
+ const layerViews=useRef<Record<string,ViewState>>({});
  const current=useRef(handles);current.current=handles;const alive=useRef(true);const lock=useRef(false);
  const reload=useCallback(async()=>{const x=await desktop.listLayers(rootHandle);if(alive.current)setLayers(x)},[rootHandle]);
  const run=useCallback(async(f:()=>Promise<void>)=>{
@@ -30,7 +31,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{r
  useEffect(()=>{alive.current=true;void run(async()=>{
    await reload();const s=await desktop.projectState(rootHandle);
    if(!alive.current)return;
-   view.current=s.view;
+   view.current=s.view;layerViews.current[s.active]=s.view;
    const ids=s.layers.filter(l=>l.visible).map(l=>l.id);
    const opened:Record<string,string>={root:rootHandle};
    try{
@@ -47,7 +48,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{r
    if(!alive.current){await desktop.close(w.handle).catch(()=>{});throw Error("WORKSPACE_CLOSED")}
    const next={...current.current,[id]:w.handle};current.current=next;setHandles(next);return w.handle;
  };
- const select=async(id:string)=>{if(mapBusy&&id!==active)throw Error("Hãy hoàn tất biên tập hoặc tác vụ trước khi đổi lớp.");await ensure(id);setActive(id);setVisible(v=>v.includes(id)?v:[...v,id])};
+ const select=async(id:string)=>{if(mapBusy&&id!==active)throw Error("Hãy hoàn tất biên tập hoặc tác vụ trước khi đổi lớp.");await ensure(id);if(id!==active){layerViews.current[active]=view.current;view.current=layerViews.current[id]??view.current;setActive(id)}setVisible(v=>v.includes(id)?v:[...v,id])};
  const toggle=async(id:string)=>{
    if(id===active)return;
    if(visible.includes(id)){
@@ -87,6 +88,6 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity}:{r
      {error&&<span role="alert">{error}</span>}
    </div>;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoBusy}/>:null;
- const mapPanel=presentation&&handles[active]?<LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} onActivity={setMapBusy} initialView={view.current} onView={v=>{view.current=v}} layerStyle={styleFor(active)}/>:<p role="status">Đang mở bản đồ…</p>;
+ const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||mapBusy&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} onActivity={setMapBusy} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} layerStyle={styleFor(active)}/></>:<p role="status">Đang mở bản đồ…</p>;
  return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,attributeRef:setAttributeHost}}><Workbench scope={{account:"local",project:projectId,workspace:"studio"}} panels={panels} preset="analysis" locale="vi"/></StudioPanels.Provider>;
 }
