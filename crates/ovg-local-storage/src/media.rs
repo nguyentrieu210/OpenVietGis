@@ -31,8 +31,7 @@ impl Vault{
    let result=(||->Result<(),Error>{
       let mut f=OpenOptions::new().write(true).create_new(true).open(&tmp)?;
       f.write_all(&blob)?;f.sync_all()?;drop(f);
-      fs::hard_link(&tmp,self.path(id))?;
-      File::open(&self.root)?.sync_all()?;Ok(())
+      publish_blob(&tmp,&self.path(id),&self.root)?;Ok(())
    })();
    let _=fs::remove_file(&tmp);result?;
    Ok(BlobRef{id,ciphertext_sha256:hash})
@@ -56,10 +55,46 @@ impl Vault{
      let name=item.file_name();let Some(s)=name.to_str()else{continue};
      if s.strip_prefix('.').and_then(|x|x.strip_suffix(".staging")).is_some_and(|x|Uuid::parse_str(x).is_ok())&&item.file_type()?.is_file(){fs::remove_file(item.path())?;count+=1;}
    }
-   File::open(&self.root)?.sync_all()?;Ok(count)
+   #[cfg(unix)] File::open(&self.root)?.sync_all()?;
+   Ok(count)
  }
 }
 /// QR is only a bounded opaque text payload; do not open URLs or execute commands.
 pub fn qr_text(value:&str)->Result<&str,Error>{
  if value.is_empty()||value.len()>4096||value.chars().any(char::is_control){return Err(Error::Invalid);}Ok(value)
+}
+
+#[cfg(unix)]
+fn publish_blob(tmp:&Path,dst:&Path,root:&Path)->Result<(),Error>{
+ fs::hard_link(tmp,dst)?;
+ File::open(root)?.sync_all()?;
+ Ok(())
+}
+#[cfg(windows)]
+fn publish_blob(tmp:&Path,dst:&Path,_root:&Path)->Result<(),Error>{
+ use std::os::windows::ffi::OsStrExt;
+ use windows_sys::Win32::Storage::FileSystem::{MoveFileExW,MOVEFILE_WRITE_THROUGH};
+ let source:Vec<u16>=tmp.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+ let target:Vec<u16>=dst.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+ // Same-directory publication; omit REPLACE_EXISTING and COPY_ALLOWED.
+ // The staged encrypted bytes have already been flushed.
+ if unsafe { MoveFileExW(source.as_ptr(),target.as_ptr(),MOVEFILE_WRITE_THROUGH) }==0{
+  return Err(std::io::Error::last_os_error().into());
+ }
+ Ok(())
+}
+
+#[cfg(test)]
+mod publication_tests {
+ use super::*;
+ #[test]
+ fn publication_never_replaces_existing_blob(){
+  let root=std::env::temp_dir().join(format!("ovg-publish-{}",Uuid::new_v4()));
+  fs::create_dir(&root).unwrap();
+  let src=root.join("staged");let dst=root.join("existing");
+  fs::write(&src,b"new").unwrap();fs::write(&dst,b"old").unwrap();
+  assert!(publish_blob(&src,&dst,&root).is_err());
+  assert_eq!(fs::read(&dst).unwrap(),b"old");assert_eq!(fs::read(&src).unwrap(),b"new");
+  fs::remove_dir_all(root).unwrap();
+ }
 }

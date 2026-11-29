@@ -64,3 +64,19 @@ fn crs_registry_and_native_vn2000_oracle(){
  assert!((p[0]-expected[0]).hypot(p[1]-expected[1])<0.01);
  assert!(crs::vn2000_native(4326,3405,103.5,21.5).is_err()); // no implicit datum transform
 }
+
+#[test]
+fn zip_rejects_inconsistent_local_header(){
+ let dir=std::env::temp_dir().join(format!("ovg-zip-header-{}",Uuid::new_v4()));
+ std::fs::create_dir(&dir).unwrap();
+ let path=dir.join("archive.zip");let dst=dir.join("staged");
+ archive(&path,"safe.txt",b"fixture");
+ let mut bytes=std::fs::read(&path).unwrap();
+ assert_eq!(&bytes[..4],&[80,75,3,4]);
+ assert_eq!(&bytes[30..38],b"safe.txt");
+ bytes[30..38].copy_from_slice(b"evil.txt");
+ std::fs::write(&path,&bytes).unwrap();
+ assert!(staging::unpack_zip(&path,&dst,&AtomicBool::new(false),1024*1024).is_err());
+ assert!(!dst.exists());
+ std::fs::remove_dir_all(dir).unwrap();
+}

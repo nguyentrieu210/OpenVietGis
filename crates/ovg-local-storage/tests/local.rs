@@ -31,3 +31,12 @@ fn durable_local_journal_index_replay_and_snapshot(){
     assert!(matches!(db.apply(&modified),Err(Error::Conflict)));
     db.checkpoint().unwrap();drop(db);drop(other);std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn sqlite_runtime_is_patched_and_unsigned_values_are_checked(){
+ let db=rusqlite::Connection::open_in_memory().unwrap();
+ let version=rusqlite::version_number();
+ assert!(version>=3054000,"SQLite runtime must include 3.54.0 fix");
+ assert!(db.query_row("SELECT -1",[],|r|r.get::<_,u64>(0)).is_err());
+ assert!(db.query_row("SELECT ?1",[u64::MAX],|r|r.get::<_,i64>(0)).is_err());
+}
