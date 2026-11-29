@@ -43,6 +43,7 @@ pub mod mesh;
 pub mod mesh_simplify;
 pub mod depth_mesh;
 pub mod tsdf;
+pub mod tsdf_blocks;
 pub mod poisson;
 pub mod cloud_normals;
 pub mod streaming;
