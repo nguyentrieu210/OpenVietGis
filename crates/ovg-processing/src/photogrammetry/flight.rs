@@ -147,6 +147,22 @@ pub fn reopen_model(root:&Path,expected_model:&str,registered:usize,cancel:&Atom
  if views.len()!=registered||model_digest(root,&views,cancel)?!=expected_model{return Err(Error::Invalid);}
  Ok(local_worker::Prepared{images:root.join("dense/images"),views})
 }
+/// Rebuild only the resource plan from live telemetry, not the sparse model.
+/// The complete staged input and registered model are independently rehashed.
+pub fn reopen_saved_flight(root:&Path,input_sha:&str,model_sha:&str,registered:usize,total:u32,bytes:u64,
+ telemetry:hardware::Snapshot,output_pixels:u64,cancel:&AtomicBool)->Result<PreparedFlight,Error>{
+ if !super::digest(input_sha)||!(2..=4096).contains(&total)||registered>total as usize||
+ registered*100<total as usize*95||bytes==0||bytes>8*hardware::GIB{return Err(Error::Invalid);}
+ if !fs::symlink_metadata(root.join("images"))?.file_type().is_dir(){return Err(Error::Invalid);}
+ let stop=||cancel.load(Ordering::Acquire);
+ if ingest::verify_staged(root,total,bytes,stop).map_err(Error::Ingest)?!=input_sha{return Err(Error::Invalid);}
+ let model=reopen_model(root,model_sha,registered,cancel)?;
+ let mut largest=images::Dimensions{width:0,height:0};
+ for v in &model.views{largest.width=largest.width.max(v.width);largest.height=largest.height.max(v.height);}
+ let plan=autotune::plan(telemetry,autotune::Workload{images:total,largest,input_bytes:bytes,output_pixels,ordered_flight:true}).map_err(Error::Tune)?;
+ Ok(PreparedFlight{root:root.to_owned(),model,plan,input_sha256:input_sha.to_owned(),model_sha256:model_sha.to_owned(),registered,total:total as usize})
+}
+pub fn resource_budget(flight:&PreparedFlight)->super::Budget{flight.plan.admission.budget}
 pub fn qualify_saved_model(root:&Path,expected_model:&str,registered:usize,epsg:u16,vertical_datum:&str,
  marks:&[GroundMark<'_>],policy:super::control_network::Policy,cancel:&AtomicBool)->Result<QualifiedAlignment,Error>{
  let model=reopen_model(root,expected_model,registered,cancel)?;
@@ -345,7 +361,7 @@ pub fn reconstruct_clustered_cloud(flight:&PreparedFlight,aligned:&QualifiedAlig
  for ((cluster,gpu),root) in batch.iter().zip(gpus).zip(&roots){
  let abort=&abort;
  let c=colmap::Config{image_count:flight.registered as u32,max_image_side:flight.plan.sparse.max_image_side,
- threads:gpu.threads,device:super::Device::Cuda,gpu_index:Some(0),pairing:flight.plan.sparse.pairing};
+ threads:gpu.threads,device:super::Device::Cuda,gpu_index:Some(0),pairing:flight.plan.sparse.pairing.clone()};
  handles.push(scope.spawn(move||{
  let result=super::cuda_candidate::run_prepared_cluster(root,&c,partition.max_sources,cache_gib,gpu,ordered_names,cluster,
  ||cancel.load(Ordering::Acquire)||abort.load(Ordering::Acquire)).map_err(Error::Dense);

@@ -71,7 +71,7 @@ pub struct Dataset{pub count:u32,pub bytes:u64,pub manifest_sha256:String}
 struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64,phase:AtomicU64}
 static ACTIVE:OnceLock<Mutex<Option<Arc<Active>>>>=OnceLock::new();
 fn active()->&'static Mutex<Option<Arc<Active>>>{ACTIVE.get_or_init(||Mutex::new(None))}
-#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment}
+#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment,Dense}
 struct Guard(Arc<Active>);
 impl Drop for Guard{fn drop(&mut self){if let Ok(mut s)=active().lock(){if s.as_ref().is_some_and(|v|Arc::ptr_eq(v,&self.0)){*s=None;}}}}
 fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
@@ -273,10 +273,15 @@ pub fn desktop_photo_sparse_status(window:WebviewWindow,host:State<'_,Host>,hand
 /// set executable paths, arguments, resource limits or bypass qualification.
 #[cfg(target_os="linux")]
 fn sparse_runtime(project:&std::path::Path)->Result<(ovg_processing::photogrammetry::local_worker::ApprovedPack,ovg_processing::photogrammetry::hardware::Snapshot),&'static str>{
- use ovg_processing::photogrammetry::{local_worker,autotune,hardware};
+ use ovg_processing::photogrammetry::local_worker;
  let binary=std::env::var_os("OVG_PHOTO_COLMAP").map(PathBuf::from).ok_or("PHOTO_PROVIDER_NOT_CONFIGURED")?;
  let sha256=std::env::var("OVG_PHOTO_COLMAP_SHA256").map_err(|_|"PHOTO_PROVIDER_NOT_CONFIGURED")?;
  if !binary.is_absolute()||sha256.len()!=64||!sha256.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return Err("PHOTO_PROVIDER_NOT_CONFIGURED");}
+ Ok((local_worker::ApprovedPack{binary,sha256},photo_telemetry(project)?))
+}
+#[cfg(target_os="linux")]
+fn photo_telemetry(project:&std::path::Path)->Result<ovg_processing::photogrammetry::hardware::Snapshot,&'static str>{
+ use ovg_processing::photogrammetry::{autotune,hardware};
  let(physical_bytes,available_bytes)=autotune::linux_memory().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
  let out=std::process::Command::new("/usr/bin/df").env_clear().env("LC_ALL","C").args(["-P","-B1","--"]).arg(project).output().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
  if !out.status.success()||out.stdout.len()>8192{return Err("PHOTO_TELEMETRY_FAILED");}
@@ -286,7 +291,7 @@ fn sparse_runtime(project:&std::path::Path)->Result<(ovg_processing::photogramme
  let volume_bytes=row[1].parse::<u64>().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
  let free_bytes=row[3].parse::<u64>().map_err(|_|"PHOTO_TELEMETRY_FAILED")?;
  let logical_cpus=std::thread::available_parallelism().map_err(|_|"PHOTO_TELEMETRY_FAILED")?.get().min(u16::MAX as usize)as u16;
- Ok((local_worker::ApprovedPack{binary,sha256},hardware::Snapshot{physical_bytes,available_bytes,volume_bytes,free_bytes,logical_cpus,gpu:None}))
+ Ok(hardware::Snapshot{physical_bytes,available_bytes,volume_bytes,free_bytes,logical_cpus,gpu:None})
 }
 #[tauri::command]
 pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,ordered:bool)->Reply<SparseReceipt>{
@@ -350,12 +355,11 @@ pub async fn desktop_photo_sparse_list(window:WebviewWindow,host:State<'_,Host>,
 }
 #[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpMark{id:String,role:String,target:[f64;3],sigma_m:f64,images:Vec<GcpImage>}
 #[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpImage{view_id:u32,pixel:[f64;2],sigma_px:f64}
-#[derive(Serialize)]pub struct AlignmentReceipt{pub job_id:Uuid,pub sparse_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub control_count:usize,pub check_count:usize,pub xy_rmse:f64,pub z_rmse:f64,pub max_3d:f64,pub rejected_controls:Vec<String>}
+#[derive(Serialize,serde::Deserialize)]pub struct AlignmentReceipt{pub job_id:Uuid,pub sparse_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub control_count:usize,pub check_count:usize,pub xy_rmse:f64,pub z_rmse:f64,pub max_3d:f64,pub rejected_controls:Vec<String>}
 #[tauri::command]
 pub async fn desktop_photo_align(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,sparse_id:Uuid)->Reply<Option<AlignmentReceipt>>{
  let app=window.app_handle().clone();
  crate::run(window,host.inner().clone(),move|h|{
- use ovg_processing::photogrammetry::{flight,control_network::{Policy,Role},gcp};
  let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Alignment)?;let job=&guard.0;
  let sparse=sparse_receipt(&project,sparse_id)?;
  let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
@@ -367,17 +371,129 @@ pub async fn desktop_photo_align(window:WebviewWindow,host:State<'_,Host>,handle
  let mut b=Vec::new();File::open(path).map_err(|_|"INVALID_GCP")?.take(2*1024*1024+1).read_to_end(&mut b).map_err(|_|"INVALID_GCP")?;
  if b.len()as u64!=m.len(){return Err("INVALID_GCP");}
  let q:GcpFile=serde_json::from_slice(&b).map_err(|_|"INVALID_GCP")?;
+ let root=project.join("photogrammetry-reconstruction").join(sparse_id.to_string());
+ let aligned=qualify_gcp(&root,&sparse,&q,&job.cancel)?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let report=&aligned.report;
+ let receipt=AlignmentReceipt{job_id:id,sparse_id,model_sha256:q.model_sha256,epsg:q.epsg,vertical_datum:q.vertical_datum,control_count:report.fitted.len(),check_count:report.check.count,xy_rmse:report.check.xy_rmse,z_rmse:report.check.z_rmse,max_3d:report.check.max_3d,rejected_controls:report.rejected_controls.clone()};
+ let runs=project.join("photogrammetry-alignments");
+ fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
+ if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(32).count()>=32{return Err("PHOTO_ALIGNMENT_LIMIT");}
+ let stage=tempfile::Builder::new().prefix(".align-").tempdir_in(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ write_new(&stage.path().join("gcp.json"),&b)?;
+ write_new(&stage.path().join("receipt.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_GCP")?)?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let dest=runs.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
+ fs::rename(stage.path(),dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ Ok(Some(receipt))
+ }).await
+}
+fn write_new(path:&std::path::Path,bytes:&[u8])->Result<(),&'static str>{
+ use std::io::Write;
+ let mut f=File::options().write(true).create_new(true).open(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ f.write_all(bytes).map_err(|_|"STORAGE_UNAVAILABLE")?;f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")
+}
+fn qualify_gcp(root:&std::path::Path,sparse:&SparseReceipt,q:&GcpFile,cancel:&AtomicBool)->Result<ovg_processing::photogrammetry::flight::QualifiedAlignment,&'static str>{
+ use ovg_processing::photogrammetry::{flight,control_network::{Policy,Role},gcp};
  if q.version!=1||q.model_sha256!=sparse.model_sha256||q.marks.len()>512||q.marks.iter().any(|m|m.images.len()>64||!matches!(m.role.as_str(),"control"|"checkpoint"))||
  ![q.max_control_residual_m,q.max_xy_rmse_m,q.max_z_rmse_m,q.max_check_3d_m].iter().all(|v|v.is_finite()&&*v>0.&&*v<=10.){return Err("INVALID_GCP");}
  let images:Vec<Vec<_>>=q.marks.iter().map(|m|m.images.iter().map(|o|flight::ImageMark{view_id:o.view_id,pixel:o.pixel,sigma_px:o.sigma_px}).collect()).collect();
  let marks:Vec<_>=q.marks.iter().zip(&images).map(|(m,o)|flight::GroundMark{id:&m.id,role:if m.role=="control"{Role::Control}else{Role::Checkpoint},target:m.target,sigma_m:m.sigma_m,images:o}).collect();
  let policy=Policy{triangulation:gcp::Policy{min_views:3,min_angle_deg:1.,max_error_px:2.,max_hypotheses:128},min_controls:3,min_checks:3,max_control_residual_m:q.max_control_residual_m,max_xy_rmse_m:q.max_xy_rmse_m,max_z_rmse_m:q.max_z_rmse_m,max_check_3d_m:q.max_check_3d_m,max_trials:512};
- let root=project.join("photogrammetry-reconstruction").join(sparse_id.to_string());
+
+ if cancel.load(Ordering::Acquire){return Err("CANCELLED");}
+ let aligned=flight::qualify_saved_model(root,&q.model_sha256,sparse.registered,q.epsg,&q.vertical_datum,&marks,policy,cancel)
+ .map_err(|e|if cancel.load(Ordering::Acquire){"CANCELLED"}else if matches!(e,flight::Error::Checkpoint){"GCP_CHECKPOINT_FAILED"}else{"GCP_QUALIFICATION_FAILED"})?;
+ if cancel.load(Ordering::Acquire){return Err("CANCELLED");}
+
+ Ok(aligned)
+}
+fn alignment_path(project:&std::path::Path,id:Uuid)->Result<PathBuf,&'static str>{
+ let runs=project.join("photogrammetry-alignments");let root=runs.join(id.to_string());
+ for p in [&runs,&root]{if !fs::symlink_metadata(p).map_err(|_|"INVALID_GCP")?.file_type().is_dir(){return Err("INVALID_GCP");}}
+ Ok(root)
+}
+fn read_json<T:serde::de::DeserializeOwned>(p:&std::path::Path,cap:u64)->Result<T,&'static str>{
+ let m=fs::symlink_metadata(p).map_err(|_|"INVALID_PHOTO_RECEIPT")?;
+ if !m.file_type().is_file()||m.len()==0||m.len()>cap{return Err("INVALID_PHOTO_RECEIPT");}
+ let mut b=Vec::new();File::open(p).map_err(|_|"INVALID_PHOTO_RECEIPT")?.take(cap+1).read_to_end(&mut b).map_err(|_|"INVALID_PHOTO_RECEIPT")?;
+ if b.len()as u64!=m.len(){return Err("INVALID_PHOTO_RECEIPT");}
+ serde_json::from_slice(&b).map_err(|_|"INVALID_PHOTO_RECEIPT")
+}
+#[tauri::command]
+pub async fn desktop_photo_alignments(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Vec<AlignmentReceipt>>{
+ crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let runs=project.join("photogrammetry-alignments");
+ match fs::symlink_metadata(&runs){Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),Ok(m)if m.file_type().is_dir()=>{},_=>return Err("INVALID_PHOTO_ROOT")}
+ let mut out=Vec::new();
+ for(i,e)in fs::read_dir(runs).map_err(|_|"STORAGE_UNAVAILABLE")?.enumerate(){
+ if i>=32{return Err("PHOTO_ALIGNMENT_LIMIT");}let e=e.map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let Some(id)=e.file_name().to_str().and_then(|n|Uuid::parse_str(n).ok())else{continue;};
+ let q:AlignmentReceipt=read_json(&alignment_path(&project,id)?.join("receipt.json"),65536)?;
+ if q.job_id!=id{return Err("INVALID_PHOTO_RECEIPT");}out.push(q);
+ }out.sort_by_key(|q|q.job_id);Ok(out)
+ }).await
+}
+#[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]
+pub struct DenseGrid{pub origin_x:f64,pub origin_y:f64,pub gsd:f64,pub width:u32,pub height:u32,pub min_coverage:f64}
+#[tauri::command]
+pub fn desktop_photo_dense_status(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid)->Reply<Option<SparseProgress>>{
+ crate::trusted(&window)?;host.generation(handle).map_err(str::to_owned)?;
+ let s=active().lock().map_err(|_|"SESSION_FAILED".to_owned())?;
+ Ok(s.as_ref().filter(|v|v.handle==handle&&v.id==id&&v.kind==JobKind::Dense).map(|v|SparseProgress{phase:v.phase.load(Ordering::Acquire),completed:v.completed.load(Ordering::Acquire),total:v.total_files.load(Ordering::Acquire)}))
+}
+#[tauri::command]
+pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,alignment_id:Uuid,grid:DenseGrid)->Reply<RenderReceipt>{
+ crate::run(window,host.inner().clone(),move|h|{
+ #[cfg(not(target_os="linux"))]{let _=(h,handle,id,alignment_id,grid);return Err("PHOTO_DENSE_UNSUPPORTED_PLATFORM");}
+ #[cfg(target_os="linux")]{
+ use ovg_processing::photogrammetry::{flight::{self,Stage},cuda_candidate,cloud_dsm,fused_ply,ortho};
+ // Explicit operator qualification of pinned image, physical device, quota
+ // and exclusive GPU allocation is mandatory. Never select a GPU from IPC.
+ if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref()!=Some("1"){return Err("PHOTO_DENSE_PROVIDER_NOT_QUALIFIED");}
+ let image_id=std::env::var("OVG_PHOTO_CUDA_IMAGE").map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
+ let gpu_uuid=std::env::var("OVG_PHOTO_CUDA_GPU").map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
+ let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Dense)?;let job=&guard.0;
+ let aroot=alignment_path(&project,alignment_id)?;
+ let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),65536)?;
+ if a.job_id!=alignment_id{return Err("INVALID_PHOTO_RECEIPT");}
+ let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
+ let sparse=sparse_receipt(&project,a.sparse_id)?;
+ let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
+ if dataset.manifest_sha256!=sparse.input_sha256||a.model_sha256!=sparse.model_sha256||q.model_sha256!=a.model_sha256{return Err("PHOTO_MODEL_MISMATCH");}
+ let pixels=u64::from(grid.width)*u64::from(grid.height);
+ if pixels==0||pixels>16_000_000||![grid.origin_x,grid.origin_y,grid.gsd,grid.min_coverage].iter().all(|v|v.is_finite())||grid.gsd<=0.||
+ grid.min_coverage<=0.||grid.min_coverage>1.{return Err("INVALID_GRID");}
+ let root=project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string());
+ let aligned=qualify_gcp(&root,&sparse,&q,&job.cancel)?;
+ let f=flight::reopen_saved_flight(&root,&sparse.input_sha256,&sparse.model_sha256,sparse.registered,dataset.count,dataset.bytes,photo_telemetry(&project)?,pixels,&job.cancel)
+ .map_err(|e|{eprintln!("photo resume failed: {e:?}");"PHOTO_MODEL_REOPEN_FAILED"})?;
+ let budget=flight::resource_budget(&f);
+ let cap=budget.scratch_bytes/4;let cache_gib=(budget.host_bytes/(4<<30)).min(2)as u16;
+ if cap<dataset.bytes||cache_gib==0{return Err("RESOURCE_LIMIT");}
+ let cloud=fused_ply::Policy{max_points:100_000_000,max_bytes:cap.min(8<<30),max_abs_coordinate:1e7};
+ let gpu=cuda_candidate::Policy{image_id,gpu_uuid,host_bytes:budget.host_bytes,threads:budget.threads,timeout:std::time::Duration::from_secs(12*3600),max_input_bytes:cap,cloud};
+ let surface=cloud_dsm::Policy{cloud,min_points:1,min_coverage:grid.min_coverage,max_work_bytes:budget.host_bytes/2,min_z:-10000.,max_z:10000.};
+ let g=ortho::Grid{origin_x:grid.origin_x,origin_y:grid.origin_y,gsd:grid.gsd,width:grid.width,height:grid.height};
+ let previews=project.join("photogrammetry-preview");let dense=project.join("photogrammetry-dense");
+ for p in [&previews,&dense]{fs::create_dir_all(p).map_err(|_|"STORAGE_UNAVAILABLE")?;if !fs::symlink_metadata(p).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
+ if fs::read_dir(p).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}}
+ let work=dense.join(id.to_string());fs::create_dir(&work).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let stage=tempfile::Builder::new().prefix(".dense-preview-").tempdir_in(&previews).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let output=stage.path().join("result");
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
- let aligned=flight::qualify_saved_model(&root,&q.model_sha256,sparse.registered,q.epsg,&q.vertical_datum,&marks,policy,&job.cancel)
- .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else if matches!(e,flight::Error::Checkpoint){"GCP_CHECKPOINT_FAILED"}else{"GCP_QUALIFICATION_FAILED"})?;
+ let q=flight::reconstruct_dense(&f,&aligned,&work.join("worker"),&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,
+ |stage,n,total|{if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
+ job.phase.store(match stage{Stage::Dense=>1,Stage::Surface=>2,Stage::Render=>3,Stage::Complete=>4,_=>0},Ordering::Release);
+ job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);})
+ .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");"PHOTO_DENSE_FAILED"})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
- let report=&aligned.report;
- Ok(Some(AlignmentReceipt{job_id:id,sparse_id,model_sha256:q.model_sha256,epsg:q.epsg,vertical_datum:q.vertical_datum,control_count:report.fitted.len(),check_count:report.check.count,xy_rmse:report.check.xy_rmse,z_rmse:report.check.z_rmse,max_3d:report.check.max_3d,rejected_controls:report.rejected_controls.clone()}))
+ let receipt=RenderReceipt{job_id:id,result:prepared_render::Receipt{revision:q.mosaic.revision,tiles:q.mosaic.tiles,pixels:q.mosaic.pixels,covered:q.mosaic.covered,written_bytes:q.mosaic.written_bytes,epsg:a.epsg}};
+ write_new(&output.join("preview.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
+ let dest=previews.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
+ fs::rename(output,dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ Ok(receipt)
+ }
  }).await
 }

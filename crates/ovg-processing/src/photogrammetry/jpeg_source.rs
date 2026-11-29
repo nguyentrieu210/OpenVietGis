@@ -96,7 +96,7 @@ impl pipeline::Source for Source{
  let grid=ortho::Grid{origin_x:0.,origin_y:0.,gsd:1.,width:1,height:1};
  let p=pipeline::Policy{tiles:tiles::Policy{min_side:1,max_side:1,halo_px:0,bytes_per_pixel:64,
  max_working_bytes:1024,max_tiles:2,max_depth:2},source_bytes:4096,tile_bytes:1024,max_samples:100,output_bytes:1024};
- let result=pipeline::run(&mut source,&store,0,"grid",32648,grid,p,||false).unwrap();
+ let result=pipeline::run(&mut source,&store,0,"grid",grid,32648,p,||false).unwrap();
  assert_eq!(result.covered,1);assert_eq!(store.head().unwrap(),1);
  }
  #[test]fn repeated_tiles_reuse_decoded_buffer(){

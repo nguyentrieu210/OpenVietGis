@@ -301,7 +301,7 @@ impl Source for RawSource{
  fn policy()->Policy{Policy{tiles:tiles::Policy{min_side:1,max_side:2,halo_px:1,bytes_per_pixel:64,max_working_bytes:2048,max_tiles:16,max_depth:4},source_bytes:1024,tile_bytes:1024,max_samples:1000,output_bytes:8192}}
  #[test]fn tiled_file_output_matches_whole_frame(){
  let(t,mut source,g)=fixture();let s=disk_store::Store::open(&t.0.join("store")).unwrap();
- let r=run(&mut source,&s,0,"grid",32648,g,policy(),||false).unwrap();assert_eq!(r.covered,9);assert_eq!(r.tiles,4);
+ let r=run(&mut source,&s,0,"grid",g,32648,policy(),||false).unwrap();assert_eq!(r.covered,9);assert_eq!(r.tiles,4);
  let mut assembled=vec![0;36];
  for tile in s.revision(1).unwrap().tiles.values(){
  let b=fs::read(t.0.join("store/objects").join(&tile.sha256)).unwrap();let w=tile.window;
@@ -317,37 +317,37 @@ impl Source for RawSource{
  let first=&source.images[0];source.images.push(RawImage{path:first.path.clone(),camera:first.camera,width:first.width,height:first.height,footprint:None});
  let store=disk_store::Store::open(&t.0.join("pair")).unwrap();let mut p=policy();p.tiles.max_working_bytes=32768;
  let sp=PairSeamPolicy{seam:super::super::seam::SeamPolicy{max_pixels:100,max_work_bytes:4096,step_penalty:1,feather_px:1},offset:[0;3]};
- let r=run_pair_seamed(&mut source,&store,0,"grid",32648,g,p,sp,||false).unwrap();
+ let r=run_pair_seamed(&mut source,&store,0,"grid",g,32648,p,sp,||false).unwrap();
  assert_eq!(r.covered,9);assert_eq!(store.head().unwrap(),1);
  }
  #[test]fn parallel_pipeline_matches_serial_digests(){
  let(t,mut source,g)=fixture();let a=disk_store::Store::open(&t.0.join("a")).unwrap();let b=disk_store::Store::open(&t.0.join("b")).unwrap();
- let ra=run(&mut source,&a,0,"grid",32648,g,policy(),||false).unwrap();
+ let ra=run(&mut source,&a,0,"grid",g,32648,policy(),||false).unwrap();
  let cancel=std::sync::atomic::AtomicBool::new(false);
- let rb=run_parallel(&mut source,&b,0,"grid",32648,g,policy(),None,2,&cancel).unwrap();
+ let rb=run_parallel(&mut source,&b,0,"grid",g,32648,policy(),None,2,&cancel).unwrap();
  assert_eq!(ra,rb);assert_eq!(a.revision(1).unwrap().tiles,b.revision(1).unwrap().tiles);
  }
  #[test]fn multitile_batch_matches_serial_and_checks_budget(){
  let(t,mut source,g)=fixture();let a=disk_store::Store::open(&t.0.join("a")).unwrap();let b=disk_store::Store::open(&t.0.join("b")).unwrap();
- let ra=run(&mut source,&a,0,"grid",32648,g,policy(),||false).unwrap();
+ let ra=run(&mut source,&a,0,"grid",g,32648,policy(),||false).unwrap();
  let cancel=std::sync::atomic::AtomicBool::new(false);
  let bp=BatchPolicy{threads:2,max_in_flight:2,host_bytes:8*1024*1024};
- assert!(matches!(run_multitile(&mut source,&b,0,"grid",32648,g,policy(),BatchPolicy{host_bytes:1,..bp},None,&cancel),Err(Error::Limit)));
+ assert!(matches!(run_multitile(&mut source,&b,0,"grid",g,32648,policy(),BatchPolicy{host_bytes:1,..bp},None,&cancel),Err(Error::Limit)));
  assert_eq!(b.head().unwrap(),0);
- let rb=run_multitile(&mut source,&b,0,"grid",32648,g,policy(),bp,None,&cancel).unwrap();
+ let rb=run_multitile(&mut source,&b,0,"grid",g,32648,policy(),bp,None,&cancel).unwrap();
  assert_eq!(ra,rb);assert_eq!(a.revision(1).unwrap().tiles,b.revision(1).unwrap().tiles);
  }
  #[test]fn resumes_verified_tile_after_cancel(){
  let(t,mut source,g)=fixture();let s=disk_store::Store::open(&t.0.join("store")).unwrap();
  let hash="a".repeat(64);let mut calls=0;
- let r=run_resumable(&mut source,&s,0,"grid",32648,g,policy(),&hash,||{calls+=1;calls>1});
+ let r=run_resumable(&mut source,&s,0,"grid",g,32648,policy(),&hash,||{calls+=1;calls>1});
  assert!(matches!(r,Err(Error::Cancelled)));assert_eq!(s.head().unwrap(),0);
- let r=run_resumable(&mut source,&s,0,"grid",32648,g,policy(),&hash,||false).unwrap();
+ let r=run_resumable(&mut source,&s,0,"grid",g,32648,policy(),&hash,||false).unwrap();
  assert_eq!(r.covered,9);assert_eq!(r.tiles,4);assert_eq!(s.head().unwrap(),1);
  }
  #[test]fn cancelled_does_not_publish(){
  let(t,mut source,g)=fixture();let s=disk_store::Store::open(&t.0.join("store")).unwrap();
- let mut calls=0;let r=run(&mut source,&s,0,"grid",32648,g,policy(),||{calls+=1;calls>1});
+ let mut calls=0;let r=run(&mut source,&s,0,"grid",g,32648,policy(),||{calls+=1;calls>1});
  assert!(matches!(r,Err(Error::Cancelled)));assert_eq!(s.head().unwrap(),0);
  }
 }

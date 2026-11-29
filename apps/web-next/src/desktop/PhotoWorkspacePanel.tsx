@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt} from "./transport";
+import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoDenseGrid} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
@@ -11,11 +11,25 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const [rendering,setRendering]=useState(false);
  const [ordered,setOrdered]=useState(false),[sparse,setSparse]=useState<PhotoSparseReceipt|null>(null),[sparseProgress,setSparseProgress]=useState<PhotoSparseProgress|null>(null),[reconstructing,setReconstructing]=useState(false);
  const [saved,setSaved]=useState<PhotoSparseReceipt[]>([]),[alignment,setAlignment]=useState<PhotoAlignmentReceipt|null>(null),[aligning,setAligning]=useState(false);
+ const [alignments,setAlignments]=useState<PhotoAlignmentReceipt[]>([]);
+ const [denseRunning,setDenseRunning]=useState(false),[denseProgress,setDenseProgress]=useState<PhotoSparseProgress|null>(null);
+ const [grid,setGrid]=useState<Record<keyof PhotoDenseGrid,string>>({origin_x:"",origin_y:"",gsd:"0.05",width:"",height:"",min_coverage:"0.5"});
+ const dense=async()=>{
+  if(locked.current||!alignment||renders.length>=4)return;
+  const g=Object.fromEntries(Object.entries(grid).map(([k,v])=>[k,v.trim()===""?NaN:Number(v)])) as PhotoDenseGrid;
+  if(!Object.values(g).every(Number.isFinite)||g.gsd<=0||!Number.isSafeInteger(g.width)||!Number.isSafeInteger(g.height)||g.width<1||g.height<1||g.width*g.height>16_000_000||g.min_coverage<=0||g.min_coverage>1){setError("Lưới đầu ra không hợp lệ (tối đa 16 triệu pixel).");return;}
+  locked.current=true;setBusy(true);setDenseRunning(true);setDenseProgress(null);setError("");
+  const id=crypto.randomUUID();request.current=id;
+  const timer=setInterval(()=>{void desktop.photoDenseStatus(handle,id).then(p=>{if(alive.current&&request.current===id&&p)setDenseProgress(p)}).catch(()=>{})},400);
+  try{const q=await desktop.photoDense(handle,id,alignment.job_id,g);if(alive.current&&request.current===id){setRenders(v=>[...v,q]);onSelect(q.job_id);}}
+  catch(e){if(alive.current)setError(String(e));}
+  finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setDenseRunning(false);setDenseProgress(null);}}
+ };
  const align=async()=>{
   if(locked.current||!sparse)return;
   locked.current=true;setBusy(true);setAligning(true);setError("");setAlignment(null);
   const id=crypto.randomUUID();request.current=id;
-  try{const q=await desktop.photoAlign(handle,id,sparse.job_id);if(alive.current&&q)setAlignment(q);}
+  try{const q=await desktop.photoAlign(handle,id,sparse.job_id);if(alive.current&&q){setAlignment(q);setAlignments(v=>[...v,q]);}}
   catch(e){if(alive.current)setError(String(e));}
   finally{request.current=null;locked.current=false;if(alive.current){setBusy(false);setAligning(false);}}
  };
@@ -28,7 +42,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   catch(e){if(alive.current)setError(String(e));}
   finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setReconstructing(false);setSparseProgress(null);}}
  };
- useEffect(()=>{alive.current=true;setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]); 
+ useEffect(()=>{alive.current=true;setAlignments([]);void desktop.photoAlignments(handle).then(v=>{if(alive.current)setAlignments(v)}).catch(e=>{if(alive.current)setError(String(e))});setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]);
  const stage=async()=>{
   if(locked.current||dataset)return;
   locked.current=true;setBusy(true);setError("");setProgress(null);
@@ -58,7 +72,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   <p>Kiểm tra ảnh JPEG cục bộ trước khi xử lý. Không tải ảnh lên mạng, không sửa ảnh gốc.</p>
   <button disabled={busy} onClick={()=>void inspect()}>{busy?"Đang kiểm tra…":"Chọn ảnh flycam"}</button>
   <button disabled={busy||!!dataset} onClick={()=>void stage()}>Lưu bộ ảnh vào dự án (tối đa 8 GiB)</button>
-  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{aligning?"Hủy căn chỉnh":reconstructing?"Hủy tái tạo":rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
+  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{denseRunning?"Hủy tái dựng dense":aligning?"Hủy căn chỉnh":reconstructing?"Hủy tái tạo":rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
   {progress&&<div role="status"><progress max={Math.max(1,progress.total_bytes)} value={progress.copied}/><span>{progress.completed}/{progress.total_files} ảnh · {(progress.copied/1024**2).toFixed(1)} MiB</span></div>}
   {dataset&&<p>Đã lưu {dataset.count} ảnh · {(dataset.bytes/1024**2).toFixed(1)} MiB · SHA-256 {dataset.manifest_sha256.slice(0,12)}…</p>}
   {inventory&&<dl>
@@ -84,7 +98,16 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
    <p>Chọn JSON GCP đã chuẩn bị cho đúng model SHA-256, tọa độ WGS84 UTM (E, N, Z) và điểm ảnh trên ảnh đã khử méo. Cần ít nhất 3 điểm khống chế, 3 điểm kiểm tra độc lập và 3 ảnh/điểm.</p>
    <button disabled={busy||!sparse} onClick={()=>void align()}>Nhập GCP và kiểm tra</button>
    {aligning&&<p role="status">Đang xác minh model và tính sai số…</p>}
-   {alignment&&<p role="status">Đạt ngưỡng trong tệp nhập · EPSG:{alignment.epsg} · {alignment.control_count} điểm khống chế · {alignment.check_count} checkpoint · RMSE XY {alignment.xy_rmse.toFixed(3)} m · RMSE Z {alignment.z_rmse.toFixed(3)} m · Max 3D {alignment.max_3d.toFixed(3)} m · {alignment.rejected_controls.length} điểm khống chế bị loại. Kết quả kiểm tra chưa được lưu hoặc áp dụng vào render.</p>}
+   {sparse&&alignments.some(a=>a.sparse_id===sparse.job_id)&&<label>Kết quả GCP đã lưu <select disabled={busy} value={alignment?.job_id??""} onChange={e=>setAlignment(alignments.find(v=>v.job_id===e.target.value)??null)}><option value="">Chọn kết quả</option>{alignments.filter(v=>v.sparse_id===sparse.job_id).map(v=><option key={v.job_id} value={v.job_id}>{v.job_id.slice(0,8)} · EPSG:{v.epsg}</option>)}</select></label>}
+   {alignment&&<p role="status">Đạt ngưỡng trong tệp nhập · EPSG:{alignment.epsg} · {alignment.control_count} điểm khống chế · {alignment.check_count} checkpoint · RMSE XY {alignment.xy_rmse.toFixed(3)} m · RMSE Z {alignment.z_rmse.toFixed(3)} m · Max 3D {alignment.max_3d.toFixed(3)} m · {alignment.rejected_controls.length} điểm khống chế bị loại. Kết quả đã lưu; sẽ kiểm tra lại từ dữ liệu GCP trước khi chạy dense.</p>}
+  </section>
+  <section>
+   <h3>Tái dựng dense và ghép ảnh từ mô hình đã căn chỉnh</h3>
+   <p>Linux, CUDA provider được quản trị viên xác nhận. Khai báo lưới đầu ra theo EPSG của GCP; góc trên trái là Easting/Northing, kích thước tính theo pixel.</p>
+   {([["origin_x","Easting góc trái (m)"],["origin_y","Northing góc trên (m)"],["gsd","GSD (m/pixel)"],["width","Rộng (pixel)"],["height","Cao (pixel)"],["min_coverage","Độ phủ DSM tối thiểu (0–1)"]] as const).map(([key,label])=><label key={key} style={{display:"block"}}>{label} <input type="number" step="any" disabled={busy} value={grid[key]} onChange={e=>setGrid(v=>({...v,[key]:e.target.value}))}/></label>)}
+   <button disabled={busy||!alignment||renders.length>=4} onClick={()=>void dense()}>Tái dựng dense → DSM → orthomosaic</button>
+   {denseRunning&&<p role="status">{["Kiểm tra model và GCP","Tái dựng cloud","Tạo DSM","Render tile","Hoàn tất"][denseProgress?.phase??0]??"Đang xử lý"} {denseProgress?.total?<progress max={denseProgress.total} value={denseProgress.completed}/>:null}</p>}
+   <p>Cloud PLY và DSM raw được lưu trong dự án. Bản xem trước không thay thế nghiệm thu khảo sát hoặc bộ sản phẩm DTM/mesh/COG.</p>
   </section>
   <section>
    <h3>Render CPU thử nghiệm</h3>

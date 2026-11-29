@@ -10,7 +10,7 @@ pub struct Overview{pub info:Info,pub rgba:Vec<u8>}
 pub fn lonlat(epsg:u16,e:f64,n:f64)->Result<[f64;2],Error>{
  let(zone,south)=match epsg{32601..=32660=>(epsg-32600,false),32701..=32760=>(epsg-32700,true),_=>return Err(Error::Invalid)};
  if !e.is_finite()||!n.is_finite()||!(100000. ..=900000.).contains(&e)||!(0. ..=10000000.).contains(&n){return Err(Error::Invalid);}
- let a=6378137.0f64;let f=1./298.257223563;let es=f*(2.-f);let ep=es/(1.-es);let k=0.9996;
+ let a=6378137.0f64;let f=1./298.257223563;let es: f64=f*(2.-f);let ep=es/(1.-es);let k=0.9996;
  let y=if south{n-10000000.}else{n};let m=y/k;
  let mu=m/(a*(1.-es/4.-3.*es.powi(2)/64.-5.*es.powi(3)/256.));
  let q=(1.-(1.-es).sqrt())/(1.+(1.-es).sqrt());
