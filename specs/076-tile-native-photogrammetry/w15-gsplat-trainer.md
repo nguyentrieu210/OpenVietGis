@@ -1,0 +1,2 @@
+# W15 gsplat trainer candidate
+Implements train-gaussian ABI as optional Python/CUDA provider, Rust control plane unchanged. Fixed-count optimization with actual gsplat differentiable rasterization, calibrated pinhole cameras, strict seed PLY, SH 0–3, held-out PSNR, canonical PLY export. Container recipe requires qualified digest-pinned base with compiled gsplat 1.5.3. No built image or GPU run, no dynamic densification, no independent metric gate, no Desktop viewer.
