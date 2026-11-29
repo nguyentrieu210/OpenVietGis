@@ -12,6 +12,7 @@ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
  await page.goto(base+"/");await page.getByRole("button",{name:"Đăng nhập",exact:true}).waitFor({timeout:20000});
  assert.equal(new URL(page.url()).pathname,"/");assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.screenshot({path:"/tmp/ovg-landing-"+viewport.width+".png",fullPage:true});
+ if(viewport.width<=1180 && !await page.locator(".pub-register").isVisible()) await page.locator(".pub-menu").click();
  await page.getByRole("button",{name:"Đăng ký",exact:true}).click();
  await page.locator("dialog[open]").waitFor();
  const frame=page.frameLocator('dialog iframe');
