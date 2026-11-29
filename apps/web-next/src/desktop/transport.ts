@@ -21,6 +21,7 @@ function host():Host {
   return h;
 }
 // Deliberately not a general invoke facade. All exposed calls are typed and bounded by Rust.
+export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:string;epsg:number;vertical_datum:string;control_count:number;check_count:number;xy_rmse:number;z_rmse:number;max_3d:number;rejected_controls:string[]};
 export type PhotoSparseProgress={phase:number;completed:number;total:number};
 export type PhotoSparseReceipt={job_id:string;input_sha256:string;model_sha256:string;registered:number;total:number};
 export type PhotoInventory={count:number;bytes:number;pixels:number;gps_count:number;metadata_errors:number;non_default_orientation:number;min_width:number;max_width:number;min_height:number;max_height:number};
@@ -67,6 +68,8 @@ export const desktop={
   photoRenderStatus:(handle:string,id:string)=>host().core.invoke<PhotoRenderProgress|null>("desktop_photo_render_status",{handle,id}),
   photoPreviews:(handle:string)=>host().core.invoke<PhotoRenderReceipt[]>("desktop_photo_previews",{handle}),
   photoDataset:(handle:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_dataset",{handle}),
+  photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
+  photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),
   photoSparse:(handle:string,id:string,ordered:boolean)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered}),
   photoSparseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_sparse_status",{handle,id}),
   photoStage:(handle:string,id:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_stage",{handle,id}),

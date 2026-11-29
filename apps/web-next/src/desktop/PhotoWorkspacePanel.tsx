@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt} from "./transport";
+import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt,type PhotoSparseProgress,type PhotoSparseReceipt,type PhotoAlignmentReceipt} from "./transport";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:string;selected?:string;onSelect:(id:string|undefined)=>void}){
  const [inventory,setInventory]=useState<PhotoInventory|null>(null);
@@ -10,16 +10,25 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
  const [renders,setRenders]=useState<PhotoRenderReceipt[]>([]),[renderProgress,setRenderProgress]=useState<PhotoRenderProgress|null>(null);
  const [rendering,setRendering]=useState(false);
  const [ordered,setOrdered]=useState(false),[sparse,setSparse]=useState<PhotoSparseReceipt|null>(null),[sparseProgress,setSparseProgress]=useState<PhotoSparseProgress|null>(null),[reconstructing,setReconstructing]=useState(false);
+ const [saved,setSaved]=useState<PhotoSparseReceipt[]>([]),[alignment,setAlignment]=useState<PhotoAlignmentReceipt|null>(null),[aligning,setAligning]=useState(false);
+ const align=async()=>{
+  if(locked.current||!sparse)return;
+  locked.current=true;setBusy(true);setAligning(true);setError("");setAlignment(null);
+  const id=crypto.randomUUID();request.current=id;
+  try{const q=await desktop.photoAlign(handle,id,sparse.job_id);if(alive.current&&q)setAlignment(q);}
+  catch(e){if(alive.current)setError(String(e));}
+  finally{request.current=null;locked.current=false;if(alive.current){setBusy(false);setAligning(false);}}
+ };
  const reconstruct=async()=>{
   if(locked.current||!dataset)return;
   locked.current=true;setBusy(true);setReconstructing(true);setError("");setSparseProgress(null);
   const id=crypto.randomUUID();request.current=id;
   const timer=setInterval(()=>{void desktop.photoSparseStatus(handle,id).then(p=>{if(alive.current&&request.current===id&&p)setSparseProgress(p)}).catch(()=>{})},400);
-  try{const result=await desktop.photoSparse(handle,id,ordered);if(alive.current)setSparse(result);}
+  try{const result=await desktop.photoSparse(handle,id,ordered);if(alive.current){setSparse(result);setSaved(v=>[...v,result]);setAlignment(null);}}
   catch(e){if(alive.current)setError(String(e));}
   finally{clearInterval(timer);request.current=null;locked.current=false;if(alive.current){setBusy(false);setReconstructing(false);setSparseProgress(null);}}
  };
- useEffect(()=>{alive.current=true;void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]); 
+ useEffect(()=>{alive.current=true;setSaved([]);setSparse(null);setAlignment(null);void desktop.photoSparseList(handle).then(v=>{if(alive.current)setSaved(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoPreviews(handle).then(v=>{if(alive.current)setRenders(v)}).catch(e=>{if(alive.current)setError(String(e))});void desktop.photoDataset(handle).then(d=>{if(alive.current)setDataset(d)}).catch(e=>{if(alive.current)setError(String(e))});return()=>{alive.current=false;if(request.current)void desktop.photoCancel(handle,request.current).catch(()=>{})}},[handle]); 
  const stage=async()=>{
   if(locked.current||dataset)return;
   locked.current=true;setBusy(true);setError("");setProgress(null);
@@ -49,7 +58,7 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
   <p>Kiểm tra ảnh JPEG cục bộ trước khi xử lý. Không tải ảnh lên mạng, không sửa ảnh gốc.</p>
   <button disabled={busy} onClick={()=>void inspect()}>{busy?"Đang kiểm tra…":"Chọn ảnh flycam"}</button>
   <button disabled={busy||!!dataset} onClick={()=>void stage()}>Lưu bộ ảnh vào dự án (tối đa 8 GiB)</button>
-  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{reconstructing?"Hủy tái tạo":rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
+  {busy&&request.current&&<button onClick={()=>{if(request.current)void desktop.photoCancel(handle,request.current).catch(e=>setError(String(e)) )}}>{aligning?"Hủy căn chỉnh":reconstructing?"Hủy tái tạo":rendering?"Hủy render":"Hủy nhập ảnh"}</button>}
   {progress&&<div role="status"><progress max={Math.max(1,progress.total_bytes)} value={progress.copied}/><span>{progress.completed}/{progress.total_files} ảnh · {(progress.copied/1024**2).toFixed(1)} MiB</span></div>}
   {dataset&&<p>Đã lưu {dataset.count} ảnh · {(dataset.bytes/1024**2).toFixed(1)} MiB · SHA-256 {dataset.manifest_sha256.slice(0,12)}…</p>}
   {inventory&&<dl>
@@ -67,7 +76,15 @@ export default function PhotoWorkspacePanel({handle,selected,onSelect}:{handle:s
    <label><input type="checkbox" checked={ordered} disabled={busy} onChange={e=>setOrdered(e.target.checked)}/> Ảnh đã nhập theo thứ tự bay (bắt buộc nếu trên 250 ảnh)</label>
    <button disabled={busy||!dataset} onClick={()=>void reconstruct()}>Tái tạo camera</button>
    {reconstructing&&<p role="status">{["Đang kiểm tra","Sao chép ảnh","Tái tạo sparse","Khử méo","Chờ căn chỉnh tọa độ"][sparseProgress?.phase??0]??"Đang xử lý"} {sparseProgress?.total?<progress max={sparseProgress.total} value={sparseProgress.completed}/>:null}</p>}
+   {saved.length>0&&<label>Mô hình đã lưu <select disabled={busy} value={sparse?.job_id??""} onChange={e=>{setSparse(saved.find(v=>v.job_id===e.target.value)??null);setAlignment(null);}}><option value="">Chọn mô hình</option>{saved.map(v=><option key={v.job_id} value={v.job_id}>{v.job_id.slice(0,8)} · {v.registered}/{v.total} ảnh</option>)}</select></label>}
    {sparse&&<p>Đã đăng ký {sparse.registered}/{sparse.total} ảnh · Model {sparse.model_sha256.slice(0,12)}… · Cần căn chỉnh tọa độ và tạo bề mặt trước khi ghép ảnh.</p>}
+  </section>
+  <section>
+   <h3>Căn chỉnh GCP và kiểm tra độc lập</h3>
+   <p>Chọn JSON GCP đã chuẩn bị cho đúng model SHA-256, tọa độ WGS84 UTM (E, N, Z) và điểm ảnh trên ảnh đã khử méo. Cần ít nhất 3 điểm khống chế, 3 điểm kiểm tra độc lập và 3 ảnh/điểm.</p>
+   <button disabled={busy||!sparse} onClick={()=>void align()}>Nhập GCP và kiểm tra</button>
+   {aligning&&<p role="status">Đang xác minh model và tính sai số…</p>}
+   {alignment&&<p role="status">Đạt ngưỡng trong tệp nhập · EPSG:{alignment.epsg} · {alignment.control_count} điểm khống chế · {alignment.check_count} checkpoint · RMSE XY {alignment.xy_rmse.toFixed(3)} m · RMSE Z {alignment.z_rmse.toFixed(3)} m · Max 3D {alignment.max_3d.toFixed(3)} m · {alignment.rejected_controls.length} điểm khống chế bị loại. Kết quả kiểm tra chưa được lưu hoặc áp dụng vào render.</p>}
   </section>
   <section>
    <h3>Render CPU thử nghiệm</h3>

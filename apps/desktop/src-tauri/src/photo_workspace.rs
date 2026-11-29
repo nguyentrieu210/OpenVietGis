@@ -71,7 +71,7 @@ pub struct Dataset{pub count:u32,pub bytes:u64,pub manifest_sha256:String}
 struct Active{handle:Uuid,id:Uuid,kind:JobKind,cancel:AtomicBool,completed:AtomicU64,copied:AtomicU64,total_files:AtomicU64,total_bytes:AtomicU64,phase:AtomicU64}
 static ACTIVE:OnceLock<Mutex<Option<Arc<Active>>>>=OnceLock::new();
 fn active()->&'static Mutex<Option<Arc<Active>>>{ACTIVE.get_or_init(||Mutex::new(None))}
-#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse}
+#[derive(Clone,Copy,PartialEq,Eq)]enum JobKind{Import,Render,Sparse,Alignment}
 struct Guard(Arc<Active>);
 impl Drop for Guard{fn drop(&mut self){if let Ok(mut s)=active().lock(){if s.as_ref().is_some_and(|v|Arc::ptr_eq(v,&self.0)){*s=None;}}}}
 fn acquire(handle:Uuid,id:Uuid,kind:JobKind)->Result<Guard,&'static str>{
@@ -315,5 +315,69 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  f.write_all(&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?).map_err(|_|"STORAGE_UNAVAILABLE")?;f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
  Ok(receipt)
  }
+ }).await
+}
+
+fn sparse_receipt(project:&std::path::Path,id:Uuid)->Result<SparseReceipt,&'static str>{
+ let runs=project.join("photogrammetry-reconstruction");let root=runs.join(id.to_string());
+ for p in [&runs,&root]{if !fs::symlink_metadata(p).map_err(|_|"INVALID_PHOTO_ROOT")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}}
+ let p=root.join("sparse-receipt.json");let m=fs::symlink_metadata(&p).map_err(|_|"INVALID_PHOTO_RECEIPT")?;
+ if !m.file_type().is_file()||m.len()>4096{return Err("INVALID_PHOTO_RECEIPT");}
+ let mut b=Vec::new();File::open(p).map_err(|_|"INVALID_PHOTO_RECEIPT")?.take(4097).read_to_end(&mut b).map_err(|_|"INVALID_PHOTO_RECEIPT")?;
+ let q:SparseReceipt=serde_json::from_slice(&b).map_err(|_|"INVALID_PHOTO_RECEIPT")?;
+ let digest=|s:&str|s.len()==64&&s.bytes().all(|v|v.is_ascii_hexdigit()&&!v.is_ascii_uppercase());
+ if q.job_id!=id||q.registered<2||q.registered>q.total||q.total>4096||!digest(&q.input_sha256)||!digest(&q.model_sha256){return Err("INVALID_PHOTO_RECEIPT");}
+ Ok(q)
+}
+#[tauri::command]
+pub async fn desktop_photo_sparse_list(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Vec<SparseReceipt>>{
+ crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let runs=project.join("photogrammetry-reconstruction");
+ match fs::symlink_metadata(&runs){Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),Ok(m)if m.file_type().is_dir()=>{},_=>return Err("INVALID_PHOTO_ROOT")}
+ let mut out=Vec::new();
+ for (i,e) in fs::read_dir(runs).map_err(|_|"STORAGE_UNAVAILABLE")?.enumerate(){
+ if i>=32{return Err("PHOTO_RECONSTRUCTION_LIMIT");}let e=e.map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let Some(id)=e.file_name().to_str().and_then(|n|Uuid::parse_str(n).ok())else{continue;};
+ if !e.path().join("sparse-receipt.json").is_file(){continue;}
+ out.push(sparse_receipt(&project,id)?);
+ }
+ out.sort_by_key(|q|q.job_id);Ok(out)
+ }).await
+}
+#[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpFile{
+ version:u32,model_sha256:String,epsg:u16,vertical_datum:String,
+ max_control_residual_m:f64,max_xy_rmse_m:f64,max_z_rmse_m:f64,max_check_3d_m:f64,marks:Vec<GcpMark>,
+}
+#[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpMark{id:String,role:String,target:[f64;3],sigma_m:f64,images:Vec<GcpImage>}
+#[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpImage{view_id:u32,pixel:[f64;2],sigma_px:f64}
+#[derive(Serialize)]pub struct AlignmentReceipt{pub job_id:Uuid,pub sparse_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub control_count:usize,pub check_count:usize,pub xy_rmse:f64,pub z_rmse:f64,pub max_3d:f64,pub rejected_controls:Vec<String>}
+#[tauri::command]
+pub async fn desktop_photo_align(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,sparse_id:Uuid)->Reply<Option<AlignmentReceipt>>{
+ let app=window.app_handle().clone();
+ crate::run(window,host.inner().clone(),move|h|{
+ use ovg_processing::photogrammetry::{flight,control_network::{Policy,Role},gcp};
+ let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Alignment)?;let job=&guard.0;
+ let sparse=sparse_receipt(&project,sparse_id)?;
+ let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
+ if dataset.manifest_sha256!=sparse.input_sha256{return Err("PHOTO_MODEL_MISMATCH");}
+ let Some(file)=app.dialog().file().add_filter("GCP JSON",&["json"]).blocking_pick_file()else{return Ok(None);};
+ let path=file.into_path().map_err(|_|"INVALID_GCP")?;
+ let m=fs::symlink_metadata(&path).map_err(|_|"INVALID_GCP")?;
+ if !m.file_type().is_file()||m.len()==0||m.len()>2*1024*1024{return Err("INVALID_GCP");}
+ let mut b=Vec::new();File::open(path).map_err(|_|"INVALID_GCP")?.take(2*1024*1024+1).read_to_end(&mut b).map_err(|_|"INVALID_GCP")?;
+ if b.len()as u64!=m.len(){return Err("INVALID_GCP");}
+ let q:GcpFile=serde_json::from_slice(&b).map_err(|_|"INVALID_GCP")?;
+ if q.version!=1||q.model_sha256!=sparse.model_sha256||q.marks.len()>512||q.marks.iter().any(|m|m.images.len()>64||!matches!(m.role.as_str(),"control"|"checkpoint"))||
+ ![q.max_control_residual_m,q.max_xy_rmse_m,q.max_z_rmse_m,q.max_check_3d_m].iter().all(|v|v.is_finite()&&*v>0.&&*v<=10.){return Err("INVALID_GCP");}
+ let images:Vec<Vec<_>>=q.marks.iter().map(|m|m.images.iter().map(|o|flight::ImageMark{view_id:o.view_id,pixel:o.pixel,sigma_px:o.sigma_px}).collect()).collect();
+ let marks:Vec<_>=q.marks.iter().zip(&images).map(|(m,o)|flight::GroundMark{id:&m.id,role:if m.role=="control"{Role::Control}else{Role::Checkpoint},target:m.target,sigma_m:m.sigma_m,images:o}).collect();
+ let policy=Policy{triangulation:gcp::Policy{min_views:3,min_angle_deg:1.,max_error_px:2.,max_hypotheses:128},min_controls:3,min_checks:3,max_control_residual_m:q.max_control_residual_m,max_xy_rmse_m:q.max_xy_rmse_m,max_z_rmse_m:q.max_z_rmse_m,max_check_3d_m:q.max_check_3d_m,max_trials:512};
+ let root=project.join("photogrammetry-reconstruction").join(sparse_id.to_string());
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let aligned=flight::qualify_saved_model(&root,&q.model_sha256,sparse.registered,q.epsg,&q.vertical_datum,&marks,policy,&job.cancel)
+ .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else if matches!(e,flight::Error::Checkpoint){"GCP_CHECKPOINT_FAILED"}else{"GCP_QUALIFICATION_FAILED"})?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
+ let report=&aligned.report;
+ Ok(Some(AlignmentReceipt{job_id:id,sparse_id,model_sha256:q.model_sha256,epsg:q.epsg,vertical_datum:q.vertical_datum,control_count:report.fitted.len(),check_count:report.check.count,xy_rmse:report.check.xy_rmse,z_rmse:report.check.z_rmse,max_3d:report.check.max_3d,rejected_controls:report.rejected_controls.clone()}))
  }).await
 }
