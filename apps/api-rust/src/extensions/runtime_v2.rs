@@ -496,6 +496,15 @@ async fn run(
             .map_err(|_| invalid("invalid layer id"))?;
             layer_summary(&read.get_layer(id).await?)
         }
+        "gis_network_preview" => {
+            super::professional_preview::network(
+                read,
+                body.input["request"]
+                    .as_str()
+                    .ok_or_else(|| invalid("network request required"))?,
+            )
+            .await?
+        }
         "gis_topology_preview" => {
             super::professional_preview::topology(
                 read,
@@ -791,8 +800,8 @@ mod tests {
         for f in fixtures.as_array().unwrap() {
             let key = f["key"].as_str().unwrap();
             let doc = Document::parse(&serde_json::to_vec(&f["document"]).unwrap()).unwrap();
-            let perms =
-                std::collections::BTreeSet::from([f["permission"].as_str().unwrap().to_owned()]);
+            let perms: std::collections::BTreeSet<String> =
+                serde_json::from_value(f["permissions"].clone()).unwrap();
             let caps = std::collections::BTreeSet::from(["map_view".to_owned()]);
             let policies = ovg_module_sdk::host_profile::read_only_policies(key, &caps);
             ovg_module_sdk::host_profile::validate_read_only(&doc, &perms, &policies).unwrap();
@@ -802,6 +811,14 @@ mod tests {
                 &policies
             )
             .is_err());
+            for permission in &perms {
+                let mut missing = perms.clone();
+                missing.remove(permission);
+                assert!(ovg_module_sdk::host_profile::validate_read_only(
+                    &doc, &missing, &policies
+                )
+                .is_err());
+            }
             let denied = ovg_module_sdk::host_profile::read_only_policies(
                 key,
                 &std::collections::BTreeSet::new(),

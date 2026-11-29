@@ -142,6 +142,110 @@ fn route(n: usize, edges: Vec<Edge>, start: usize, end: usize) -> Result<Value, 
     path.reverse();
     Ok(json!({"reachable":true,"path":path,"cost":dist[end],"directed":true}))
 }
+/// Build a bounded, bidirectional graph from explicitly noded projected lines.
+/// Only identical vertices connect. Crossings without a common vertex do not
+/// connect, and no direction or turn restrictions are inferred.
+pub fn network_preview(
+    lines: &Value,
+    start: [f64; 2],
+    end: [f64; 2],
+    tolerance: f64,
+) -> Result<Value, AppError> {
+    let rows = lines.as_array().ok_or_else(bad)?;
+    if rows.is_empty()
+        || rows.len() > 128
+        || !(0.001..=1000.).contains(&tolerance)
+        || start.iter().chain(&end).any(|v| !bounded(*v, 20_037_509.))
+    {
+        return Err(bad());
+    }
+    let mut nodes: Vec<[f64; 2]> = Vec::new();
+    let mut edge_sources = std::collections::BTreeMap::new();
+    let mut ids = BTreeSet::new();
+    let mut positions = 0;
+    for row in rows {
+        let id = row["feature_id"].as_str().ok_or_else(bad)?;
+        if id.is_empty() || id.len() > 128 || !ids.insert(id) {
+            return Err(bad());
+        }
+        let g = &row["geometry"];
+        if g["type"] != "LineString" {
+            return Err(bad());
+        }
+        let pts: Vec<[f64; 2]> =
+            serde_json::from_value(g["coordinates"].clone()).map_err(|_| bad())?;
+        positions += pts.len();
+        if pts.len() < 2
+            || positions > 1024
+            || pts.iter().flatten().any(|v| !bounded(*v, 20_037_509.))
+        {
+            return Err(bad());
+        }
+        let mut prev = None;
+        for pt in pts {
+            let idx = match nodes.iter().position(|p| *p == pt) {
+                Some(i) => i,
+                None => {
+                    if nodes.len() >= 256 {
+                        return Err(bad());
+                    }
+                    nodes.push(pt);
+                    nodes.len() - 1
+                }
+            };
+            if let Some(p) = prev {
+                if p == idx {
+                    return Err(bad());
+                }
+                // Duplicate overlapping edges are ambiguous: refuse instead of
+                // silently choosing which source feature is traversed.
+                for pair in [(p, idx), (idx, p)] {
+                    if edge_sources.insert(pair, id).is_some() {
+                        return Err(bad());
+                    }
+                }
+            }
+            prev = Some(idx);
+        }
+    }
+    if edge_sources.len() > 1024 {
+        return Err(bad());
+    }
+    let nearest = |p: [f64; 2]| {
+        nodes
+            .iter()
+            .enumerate()
+            .map(|(i, q)| (i, distance(p[0], p[1], q[0], q[1])))
+            .filter(|(_, d)| *d <= tolerance)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .ok_or_else(bad)
+    };
+    let (a, da) = nearest(start)?;
+    let (b, db) = nearest(end)?;
+    let edges = edge_sources
+        .keys()
+        .map(|&(from, to)| Edge {
+            from,
+            to,
+            cost: distance(nodes[from][0], nodes[from][1], nodes[to][0], nodes[to][1]),
+            blocked: false,
+        })
+        .collect();
+    let result = route(nodes.len(), edges, a, b)?;
+    let path: Vec<usize> = serde_json::from_value(result["path"].clone()).map_err(|_| bad())?;
+    let coordinates = path.iter().map(|i| nodes[*i]).collect::<Vec<_>>();
+    let features = path
+        .windows(2)
+        .map(|p| edge_sources[&(p[0], p[1])])
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"reachable":result["reachable"],"cost_map_units":result["cost"],"crs":3857,
+      "start_snap_distance":da,"end_snap_distance":db,"node_count":nodes.len(),
+      "geometry":if coordinates.len()>=2{json!({"type":"LineString","coordinates":coordinates})}else{Value::Null},
+      "traversed_feature_ids":features,"network_model":"bidirectional_explicit_shared_vertices",
+      "distance_basis":"web_mercator_map_units_not_ground_distance","turn_restrictions_applied":false,"effect":"preview_only"}),
+    )
+}
 fn statistics(crs: u32, s: Vec<Sample>, band: f64, area: f64) -> Result<Value, AppError> {
     if !planar(crs)
         || !valid_samples(&s)
@@ -547,6 +651,31 @@ mod tests {
     use super::*;
     fn run(v: Value) -> Result<Value, AppError> {
         preview(&v.to_string())
+    }
+    #[test]
+    fn network_shared_vertex_and_disconnected_crossing() {
+        let lines = json!([
+          {"feature_id":"a","geometry":{"type":"LineString","coordinates":[[0,0],[1,0],[2,0]]}},
+          {"feature_id":"b","geometry":{"type":"LineString","coordinates":[[2,0],[2,3]]}},
+          {"feature_id":"c","geometry":{"type":"LineString","coordinates":[[1,-1],[1,1]]}}
+        ]);
+        let r = network_preview(&lines, [0., 0.], [2., 3.], 0.1).unwrap();
+        assert_eq!(r["cost_map_units"], 5.);
+        assert_eq!(r["traversed_feature_ids"], json!(["a", "a", "b"]));
+        assert_eq!(
+            r["geometry"]["coordinates"],
+            json!([[0., 0.], [1., 0.], [2., 0.], [2., 3.]])
+        );
+        assert_eq!(
+            network_preview(&lines, [0., 0.], [1., 1.], 0.1).unwrap()["reachable"],
+            false
+        );
+        assert!(network_preview(&lines, [50., 50.], [2., 3.], 0.1).is_err());
+        let mut duplicate = lines.clone();
+        duplicate.as_array_mut().unwrap().push(
+            json!({"feature_id":"d","geometry":{"type":"LineString","coordinates":[[0,0],[1,0]]}}),
+        );
+        assert!(network_preview(&duplicate, [0., 0.], [2., 3.], 0.1).is_err());
     }
     #[test]
     fn kriging_symmetric_oracle_and_exact_observation() {

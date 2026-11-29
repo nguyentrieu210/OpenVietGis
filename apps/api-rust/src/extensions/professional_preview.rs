@@ -160,6 +160,42 @@ async fn repair(read: &mut ProjectRead<'_>, r: Repair) -> Result<Value, AppError
 }
 /// Separate explicit signed permission: unlike input-only previews, this reads
 /// existing project features. Never widen an already-approved preview grant.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NetworkLayer {
+    operation: String,
+    primary: Selected,
+    start: [f64; 2],
+    end: [f64; 2],
+    tolerance: f64,
+}
+pub(super) async fn network(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
+    if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(bad());
+    }
+    let n: NetworkLayer = serde_json::from_str(raw).map_err(|_| bad())?;
+    if n.operation != "network_layer"
+        || !(0.001..=1000.).contains(&n.tolerance)
+        || n.start
+            .iter()
+            .chain(&n.end)
+            .any(|v| !v.is_finite() || v.abs() > 20_037_509.)
+    {
+        return Err(bad());
+    }
+    let pinned = ovg_storage::professional::plugin_network_lines(read, &n.primary.checked()?)
+        .await
+        .map_err(super::processing_plan::edit_error)?;
+    let route = ovg_spatial::professional_preview::network_preview(
+        &pinned["lines"],
+        n.start,
+        n.end,
+        n.tolerance,
+    )?;
+    Ok(
+        json!({"source_id":pinned["source_id"],"content_revision":pinned["content_revision"],"schema_revision":pinned["schema_revision"],"result":route}),
+    )
+}
 pub(super) async fn topology(read: &mut ProjectRead<'_>, raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 || read.is_gis_scoped() || read.actor_type() != "human" {
         return Err(bad());

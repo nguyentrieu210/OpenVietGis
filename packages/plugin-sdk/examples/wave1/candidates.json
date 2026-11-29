@@ -80,7 +80,7 @@
       "title": "Network Analysis / Phân tích mạng",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Explicit directed graph, nonnegative costs and blocked edges. Preview only; no road-network import or turn-restriction inference.",
+      "instructions": "Use supplied directed graph for Preview or choose Find route on layer with exact revision pins. Layer routing requires EPSG:3857 LineString and shared vertices; bidirectional map-distance cost, no inferred turn restrictions. Exports preview geometry only.",
       "sample": {
         "operation": "route",
         "node_count": 4,
@@ -104,7 +104,33 @@
             "blocked": true
           }
         ]
-      }
+      },
+      "additional_actions": [
+        {
+          "id": "layer_route",
+          "label": "Tìm đường trên lớp / Layer route",
+          "command": "gis_network_preview",
+          "capability": "network_preview",
+          "sample": {
+            "operation": "network_layer",
+            "primary": {
+              "layer_id": "10000000-0000-0000-0000-000000000001",
+              "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "feature_ids": []
+            },
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              2,
+              3
+            ],
+            "tolerance": 0.1
+          }
+        }
+      ]
     },
     {
       "id": "PLG-005",

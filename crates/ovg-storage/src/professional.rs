@@ -1537,3 +1537,66 @@ pub async fn plugin_repair_polygon(
         .map_err(op_err)?;
     Ok(result)
 }
+
+/// Exact pinned line selection for an explicitly granted routing preview.
+/// Only geometry and feature identity; no attributes or arbitrary SQL.
+pub async fn plugin_network_lines(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    spec: &Selection,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    let src = pinned_tx(tx, org, project, spec, false, true).await?;
+    if src.stored_crs != 3857 || src.geometry_family != "LineString" || src.feature_count > 5000 {
+        return Err(EditError::detail(422,"Routing preview requires a ready EPSG:3857 LineString source with at most 5000 features"));
+    }
+    let (count, present) = topology_population(tx, org, project, &src, spec).await?;
+    if count == 0 || count > 128 || count != present {
+        return Err(EditError::detail(
+            422,
+            "Select 1–128 complete line features",
+        ));
+    }
+    let positions: Option<i64> = sqlx::query_scalar(include_str!("sql/plugin_network_budget.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    if !positions.is_some_and(|n| (2..=1024).contains(&n)) {
+        return Err(EditError::detail(
+            422,
+            "Network geometry or position budget invalid",
+        ));
+    }
+    let rows = sqlx::query_scalar::<_, Value>(include_str!("sql/plugin_network_lines.sql"))
+        .bind(org)
+        .bind(project)
+        .bind(src.id)
+        .bind(&spec.feature_ids)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    if rows.len() != count as usize {
+        return Err(EditError::conflict(
+            "SOURCE_CHANGED",
+            "Network population changed",
+        ));
+    }
+    Ok(
+        json!({"source_id":src.id,"content_revision":src.content_revision,"schema_revision":src.schema_revision,"crs":src.stored_crs,"lines":rows}),
+    )
+}

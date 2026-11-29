@@ -2,7 +2,9 @@
   {
     "id": "PLG-001",
     "key": "partner_fixture_spatial_analysis",
-    "permission": "ext.partner_fixture_spatial_analysis.processing_plan",
+    "permissions": [
+      "ext.partner_fixture_spatial_analysis.processing_plan"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -52,12 +54,15 @@
         "distance_meters": 10
       },
       "output_name": "Buffer preview"
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-002",
     "key": "partner_fixture_topology_inspector",
-    "permission": "ext.partner_fixture_topology_inspector.topology_preview",
+    "permissions": [
+      "ext.partner_fixture_topology_inspector.topology_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -109,12 +114,15 @@
         "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "feature_ids": []
       }
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-003",
     "key": "partner_fixture_geometry_repair",
-    "permission": "ext.partner_fixture_geometry_repair.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_geometry_repair.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -187,12 +195,16 @@
           ]
         ]
       }
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-004",
     "key": "partner_fixture_network_analysis",
-    "permission": "ext.partner_fixture_network_analysis.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_network_analysis.network_preview",
+      "ext.partner_fixture_network_analysis.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -204,7 +216,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "Explicit directed graph, nonnegative costs and blocked edges. Preview only; no road-network import or turn-restriction inference."
+          "text": "Use supplied directed graph for Preview or choose Find route on layer with exact revision pins. Layer routing requires EPSG:3857 LineString and shared vertices; bidirectional map-distance cost, no inferred turn restrictions. Exports preview geometry only."
         },
         {
           "kind": "input",
@@ -217,6 +229,12 @@
           "id": "preview",
           "label": "Xem trước / Preview",
           "action": "preview"
+        },
+        {
+          "kind": "button",
+          "id": "layer_route",
+          "label": "Tìm đường trên lớp / Layer route",
+          "action": "layer_route"
         }
       ],
       "actions": [
@@ -224,6 +242,19 @@
           "id": "preview",
           "command_id": "gis_professional_preview",
           "permission": "ext.partner_fixture_network_analysis.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        },
+        {
+          "id": "layer_route",
+          "command_id": "gis_network_preview",
+          "permission": "ext.partner_fixture_network_analysis.network_preview",
           "consent": "read",
           "timeout_ms": 30000,
           "input": {
@@ -258,12 +289,40 @@
           "blocked": true
         }
       ]
-    }
+    },
+    "additional_actions": [
+      {
+        "id": "layer_route",
+        "label": "Tìm đường trên lớp / Layer route",
+        "command": "gis_network_preview",
+        "capability": "network_preview",
+        "sample": {
+          "operation": "network_layer",
+          "primary": {
+            "layer_id": "10000000-0000-0000-0000-000000000001",
+            "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "feature_ids": []
+          },
+          "start": [
+            0,
+            0
+          ],
+          "end": [
+            2,
+            3
+          ],
+          "tolerance": 0.1
+        }
+      }
+    ]
   },
   {
     "id": "PLG-005",
     "key": "partner_fixture_spatial_statistics",
-    "permission": "ext.partner_fixture_spatial_statistics.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_spatial_statistics.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -333,12 +392,15 @@
           "value": 3
         }
       ]
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-006",
     "key": "partner_fixture_geostatistics",
-    "permission": "ext.partner_fixture_geostatistics.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_geostatistics.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -405,12 +467,15 @@
           "y": 0
         }
       ]
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-007",
     "key": "partner_fixture_coordinate_transformer",
-    "permission": "ext.partner_fixture_coordinate_transformer.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_coordinate_transformer.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -467,12 +532,15 @@
           "y": 0
         }
       ]
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-008",
     "key": "partner_fixture_georeferencer",
-    "permission": "ext.partner_fixture_georeferencer.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_georeferencer.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -544,12 +612,15 @@
           5
         ]
       ]
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-009",
     "key": "partner_fixture_advanced_digitizing",
-    "permission": "ext.partner_fixture_advanced_digitizing.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_advanced_digitizing.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -613,12 +684,15 @@
         ]
       ],
       "tolerance": 2
-    }
+    },
+    "additional_actions": []
   },
   {
     "id": "PLG-010",
     "key": "partner_fixture_spatial_etl",
-    "permission": "ext.partner_fixture_spatial_etl.professional_preview",
+    "permissions": [
+      "ext.partner_fixture_spatial_etl.professional_preview"
+    ],
     "document": {
       "slot": "workspace",
       "widgets": [
@@ -676,6 +750,7 @@
           "qty": 3
         }
       ]
-    }
+    },
+    "additional_actions": []
   }
 ]

@@ -28,7 +28,7 @@ describe("shared universal declarative contract",()=>{
 import wave1 from "../../../fixtures/spec075/wave1-contributions.json";
 it("validates Wave 1 candidates and rejects missing reviewed permissions",()=>{
  for(const f of wave1){
-  expect(parseReadOnlyPluginDocument(f.document,[f.permission],f.key)).toEqual(f.document);
-  expect(()=>parseReadOnlyPluginDocument(f.document,[],f.key)).toThrow();
+  expect(parseReadOnlyPluginDocument(f.document,f.permissions,f.key)).toEqual(f.document);
+  for(const permission of f.permissions) expect(()=>parseReadOnlyPluginDocument(f.document,f.permissions.filter(p=>p!==permission),f.key)).toThrow();
  }
 });
