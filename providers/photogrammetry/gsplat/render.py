@@ -45,8 +45,12 @@ def load_model(path, cap, byte_cap):
     require(np.max(np.abs(xyz))<=1e6,"local frame")
     origin=xyz.mean(axis=0)
     scale=float(np.max(np.linalg.norm(xyz-origin,axis=1)))
-    require(math.isfinite(scale) and scale>1e-6,"model extent")
     k=9+rest
+    # A selected view can contain only one primitive or coincident centres.
+    # Use a positive local scale based on its covariance when extent is zero.
+    if scale<=1e-6:
+        scale=float(np.exp(rows[:,k+1:k+4].astype(np.float64)).max())
+    require(math.isfinite(scale) and scale>1e-12,"model extent")
     logscale=rows[:,k+1:k+4]-math.log(scale)
     require(np.all(logscale>=-30) and np.all(logscale<=5),"scale limits")
     require(np.all(np.abs(rows[:,6:k])<=100),"SH limits")

@@ -100,7 +100,9 @@ fn validate(m:&Manifest)->Result<(),Error>{
 /// All intersecting support boxes or explicit budget failure. No silent loss.
 /// GPU estimate includes parameter/temporary allowance, not a hard VRAM cap.
 pub fn select(m:&Manifest,c:Camera,width:u32,height:u32,p:ViewPolicy,mut stop:impl FnMut()->bool)->Result<Selection,Error>{
- validate(m)?;let mut q=Selection{ids:Vec::new(),points:0,decoded_bytes:0,estimated_gpu_bytes:0};
+ validate(m)?;
+ if width==0||height==0||width>8192||height>8192||u64::from(width)*u64::from(height)>4194304{return Err(Error::Limit);}
+ let mut q=Selection{ids:Vec::new(),points:0,decoded_bytes:0,estimated_gpu_bytes:0};
  let stride=(14+codec::coefficients(m.degree).map_err(Error::Codec)?)as u64*4;
  if p.max_points==0||p.max_points>500000||p.max_shards==0||p.max_decoded_bytes==0||p.estimated_gpu_bytes==0{return Err(Error::Invalid);}
  for (i,s) in m.shards.iter().enumerate(){
@@ -141,6 +143,29 @@ pub fn materialize(root:&Path,manifest_sha:&str,c:Camera,width:u32,height:u32,p:
  f.sync_all()?;drop(f);if stop(){return Err(Error::Cancelled);}
  fs::hard_link(&tmp,output)?;Ok((q,format!("{:x}",h.finalize())))
  })();let _=fs::remove_file(tmp);result
+}
+
+/// Experimental GPU bridge: materialize only the selected view, validate it
+/// through the existing host and render one frame. Each call starts a new
+/// session; no retained VRAM shard cache or cross-camera reuse.
+#[cfg(target_os="linux")]
+#[derive(Debug)]pub enum GpuError{Shard(Error),Host(super::gaussian_session_host::Error)}
+#[cfg(target_os="linux")]
+pub fn render_gpu_view(root:&Path,manifest_sha:&str,c:Camera,width:u32,height:u32,p:ViewPolicy,
+ staging:&Path,host:&super::gaussian_session_host::Policy,mut stop:impl FnMut()->bool)
+ ->Result<(Selection,super::gaussian_session::Frame),GpuError>{
+ // Reserve a private fresh staging directory; never accept an existing path.
+ if !staging.is_absolute()||staging.starts_with(root)||p.max_points>host.model.max_points||
+ p.max_decoded_bytes>host.model.max_bytes{return Err(GpuError::Shard(Error::Invalid));}
+ fs::create_dir(staging).map_err(|e|GpuError::Shard(Error::Io(e)))?;
+ let result=(||{
+ let path=staging.join("view.ply");
+ let(q,sha)=materialize(root,manifest_sha,c,width,height,p,&path,&mut stop).map_err(GpuError::Shard)?;
+ let mut session=super::gaussian_session_host::Host::open(&path,&sha,host,&mut stop).map_err(GpuError::Host)?;
+ let frame=session.render(c,width,height,&mut stop).map_err(GpuError::Host)?;
+ session.close();Ok((q,frame))
+ })();
+ let _=fs::remove_dir_all(staging);result
 }
 #[cfg(test)]mod tests{
  use super::*;
