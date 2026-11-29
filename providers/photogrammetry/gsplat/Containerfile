@@ -1,7 +1,7 @@
 # Offline qualified digest-pinned base, compiled gsplat 1.5.3 + dependencies.
 ARG QUALIFIED_BASE
 FROM ${QUALIFIED_BASE}
-COPY train.py render.py /opt/ovg/
-RUN printf '#!/bin/sh\nexec python /opt/ovg/train.py "$@"\n' > /opt/ovg/train-gaussian && printf '#!/bin/sh\nexec python /opt/ovg/render.py "$@"\n' > /opt/ovg/render-gaussian && chmod 0555 /opt/ovg/train-gaussian /opt/ovg/render-gaussian
+COPY train.py render.py session.py /opt/ovg/
+RUN printf '#!/bin/sh\nexec python /opt/ovg/train.py "$@"\n' > /opt/ovg/train-gaussian && printf '#!/bin/sh\nexec python /opt/ovg/render.py "$@"\n' > /opt/ovg/render-gaussian && printf '#!/bin/sh\nexec python -u /opt/ovg/session.py "$@"\n' > /opt/ovg/session-gaussian && chmod 0555 /opt/ovg/train-gaussian /opt/ovg/render-gaussian /opt/ovg/session-gaussian
 ENV PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["/opt/ovg/train-gaussian"]

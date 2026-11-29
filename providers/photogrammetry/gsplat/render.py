@@ -66,7 +66,9 @@ def load_model(path, cap, byte_cap):
 
 def camera(path,origin,scale):
     require(path.stat().st_size<=16384,"camera bytes")
-    v=json.loads(path.read_text())
+    return camera_object(json.loads(path.read_text()),origin,scale)
+
+def camera_object(v,origin,scale):
     require(set(v)=={"version","width","height","rotation","center","K"} and v["version"]==1,"camera schema")
     w,h=v["width"],v["height"]
     require(type(w)is int and type(h)is int and 0<w<=8192 and 0<h<=8192 and w*h<=MAX_PIXELS,"image size")
