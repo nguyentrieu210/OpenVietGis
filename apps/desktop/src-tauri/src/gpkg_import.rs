@@ -5,7 +5,7 @@ use ovg_spatial::{parse_xy_wkb,encode_wkb,ValidationLimits,to_geojson,parse_geoj
 use serde::Serialize;
 use serde_json::{Value,Map,json};
 use uuid::Uuid;
-use std::path::Path;
+use std::{fs,io::{Read,Write},path::{Path,PathBuf}};
 type Result<T>=std::result::Result<T,&'static str>;
 fn sql<T>(v:rusqlite::Result<T>)->Result<T>{v.map_err(|_|"INVALID_GEOPACKAGE")}
 fn ident(s:&str)->Result<String>{
@@ -52,10 +52,36 @@ fn layers(c:&Connection)->Result<Vec<Layer>>{
  Ok(rows)
 }
 pub struct Catalog {file:tempfile::NamedTempFile,pub layers:Vec<Layer>}
+fn require_checkpointed(path:&Path)->Result<()>{
+ for suffix in ["-wal","-shm","-journal"]{
+  let mut sidecar=path.as_os_str().to_os_string();sidecar.push(suffix);
+  match fs::symlink_metadata(PathBuf::from(sidecar)){
+   Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+   _=>return Err("CHECKPOINTED_GPKG_REQUIRED"),
+  }
+ }
+ Ok(())
+}
+/// Copy only a checkpointed main database into a private directory. SQLite must
+/// never open an attacker-controlled sibling WAL/journal from the source path.
+fn checkpointed_copy(path:&Path,max:u64)->Result<tempfile::NamedTempFile>{
+ let before=fs::symlink_metadata(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if !before.file_type().is_file()||before.len()>max{return Err("RESOURCE_LIMIT")}
+ require_checkpointed(path)?;
+ let mut input=fs::File::open(path).map_err(|_|"STORAGE_UNAVAILABLE")?.take(max.saturating_add(1));
+ let mut copy=tempfile::NamedTempFile::new().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let bytes=std::io::copy(&mut input,copy.as_file_mut()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if bytes!=before.len()||bytes>max{return Err("SOURCE_CHANGED")}
+ copy.as_file_mut().flush().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ copy.as_file().sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let after=fs::symlink_metadata(path).map_err(|_|"SOURCE_CHANGED")?;
+ if !after.file_type().is_file()||after.len()!=before.len()||after.modified().ok()!=before.modified().ok(){return Err("SOURCE_CHANGED")}
+ require_checkpointed(path).map_err(|_|"SOURCE_CHANGED")?;
+ Ok(copy)
+}
 pub fn sqlite_snapshot(path:&Path,max:u64)->Result<tempfile::NamedTempFile>{
-   let m=std::fs::symlink_metadata(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
-   if !m.file_type().is_file()||m.len()>max{return Err("RESOURCE_LIMIT")}
-   let src=sql(Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
+   let input=checkpointed_copy(path,max)?;
+   let src=sql(Connection::open_with_flags(input.path(),OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
    sql(src.pragma_update(None,"trusted_schema","OFF"))?;sql(src.pragma_update(None,"query_only","ON"))?;
    sql(src.busy_timeout(std::time::Duration::from_secs(2)))?;
    let file=tempfile::NamedTempFile::new().map_err(|_|"STORAGE_UNAVAILABLE")?;
@@ -83,7 +109,10 @@ impl Catalog{
  }
  pub fn import(&self,store:&LocalStore,table:&str)->Result<u32>{import_layer(store,self.file.path(),Some(table))}
 }
-pub fn import(store:&LocalStore,path:&Path)->Result<u32>{import_layer(store,path,None)}
+pub fn import(store:&LocalStore,path:&Path)->Result<u32>{
+ let snapshot=sqlite_snapshot(path,256*1024*1024)?;
+ import_layer(store,snapshot.path(),None)
+}
 pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<u32>{
  let meta=std::fs::symlink_metadata(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if !meta.file_type().is_file()||meta.len()>256*1024*1024{return Err("RESOURCE_LIMIT")}
@@ -140,6 +169,17 @@ mod tests{
  use super::*;
  #[test]fn header_rejects_extended_or_wrong_srid(){let mut b=vec![b'G',b'P',0,1,0,0,0,0,1];assert!(wkb(&b,4326).is_err());b[3]=0x21;assert!(wkb(&b,4326).is_err());}
  #[test]fn quote_identifier(){assert_eq!(ident("a\"b").unwrap(),"\"a\"\"b\"");}
+ #[test]fn checkpointed_copy_rejects_sqlite_sidecars(){
+  let dir=tempfile::tempdir().unwrap();let source=dir.path().join("input.gpkg");
+  let contents=b"bounded checkpointed main database";fs::write(&source,contents).unwrap();
+  let copy=checkpointed_copy(&source,1024).unwrap();assert_eq!(fs::read(copy.path()).unwrap(),contents);
+  for suffix in ["-wal","-shm","-journal"]{
+   let mut name=source.as_os_str().to_os_string();name.push(suffix);let sidecar=PathBuf::from(name);
+   fs::write(&sidecar,b"untrusted sidecar").unwrap();
+   assert!(matches!(checkpointed_copy(&source,1024),Err("CHECKPOINTED_GPKG_REQUIRED")),"{suffix}");
+   fs::remove_file(sidecar).unwrap();
+  }
+ }
 }
 
 #[derive(Serialize)]
@@ -147,7 +187,7 @@ pub struct DirectPage{pub data:Value,pub next:Option<String>}
 /// Explicitly granted read-only source. No import, snapshot or writeback.
 /// The initial profile is indexed EPSG:4326 XY feature tables only.
 pub struct Direct {
- db:Connection,path:std::path::PathBuf,stamp:(u64,std::time::SystemTime),version:i64,
+ db:Connection,_snapshot:tempfile::NamedTempFile,path:std::path::PathBuf,stamp:(u64,std::time::SystemTime),version:i64,
  pub layers:Vec<Layer>,
 }
 fn stamp(p:&Path)->Result<(u64,std::time::SystemTime)>{
@@ -158,18 +198,19 @@ fn stamp(p:&Path)->Result<(u64,std::time::SystemTime)>{
 impl Direct{
  pub fn open(p:&Path)->Result<Self>{
   let before=stamp(p)?;
-  let db=sql(Connection::open_with_flags(p,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
+  let snapshot=checkpointed_copy(p,256*1024*1024)?;
+  let db=sql(Connection::open_with_flags(snapshot.path(),OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
   sql(db.pragma_update(None,"trusted_schema","OFF"))?;
   sql(db.pragma_update(None,"query_only","ON"))?;
   sql(db.busy_timeout(std::time::Duration::from_secs(1)))?;
   let version=sql(db.pragma_query_value(None,"data_version",|r|r.get(0)))?;
   let layers=layers(&db)?;
-  if before!=stamp(p)?{return Err("SOURCE_CHANGED")}
-  Ok(Self{db,path:p.to_path_buf(),stamp:before,version,layers})
+  if before!=stamp(p)?||require_checkpointed(p).is_err(){return Err("SOURCE_CHANGED")}
+  Ok(Self{db,_snapshot:snapshot,path:p.to_path_buf(),stamp:before,version,layers})
  }
  fn unchanged(&self)->Result<()>{
   let version:i64=sql(self.db.pragma_query_value(None,"data_version",|r|r.get(0)))?;
-  if self.stamp!=stamp(&self.path)?||self.version!=version{return Err("SOURCE_CHANGED_REOPEN")}
+  if self.stamp!=stamp(&self.path)?||self.version!=version||require_checkpointed(&self.path).is_err(){return Err("SOURCE_CHANGED_REOPEN")}
   Ok(())
  }
  pub fn page(&self,table:&str,b:[f64;4],after:&str)->Result<DirectPage>{
