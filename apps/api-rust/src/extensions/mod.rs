@@ -7,6 +7,7 @@ pub mod commerce;
 mod entitlement;
 pub mod installation;
 mod processing_plan;
+mod professional_preview;
 pub mod marketplace_v2;
 pub mod runtime_v2;
 pub mod marketplace_developers;

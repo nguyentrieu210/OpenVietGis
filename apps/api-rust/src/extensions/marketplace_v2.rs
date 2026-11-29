@@ -159,6 +159,7 @@ fn verified_all(
             if caps.iter().any(|v| v.as_str() == Some("map_view")) {
                 allowed.insert(format!("ext.{}.processing_plan", e.extension_key));
                 allowed.insert(format!("ext.{}.professional_preview", e.extension_key));
+                allowed.insert(format!("ext.{}.topology_preview", e.extension_key));
             }
             for cap in ["host_context", "host_notice", "map_view"] {
                 if caps.iter().any(|v| v.as_str() == Some(cap)) {

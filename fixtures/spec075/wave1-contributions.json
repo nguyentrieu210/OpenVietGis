@@ -55,6 +55,141 @@
     }
   },
   {
+    "id": "PLG-002",
+    "key": "partner_fixture_topology_inspector",
+    "permission": "ext.partner_fixture_topology_inspector.topology_preview",
+    "document": {
+      "slot": "workspace",
+      "widgets": [
+        {
+          "kind": "text",
+          "id": "title",
+          "text": "Topology Inspector / Kiểm tra topology"
+        },
+        {
+          "kind": "text",
+          "id": "instructions",
+          "text": "Read-only Core topology checks against exact layer revisions: duplicate, invalid, overlap, dangling, outside and gap. Outside/gap require a separate reference boundary. No automatic repair."
+        },
+        {
+          "kind": "input",
+          "id": "request",
+          "field": "request",
+          "label": "Yêu cầu JSON / JSON request"
+        },
+        {
+          "kind": "button",
+          "id": "preview",
+          "label": "Xem trước / Preview",
+          "action": "preview"
+        }
+      ],
+      "actions": [
+        {
+          "id": "preview",
+          "command_id": "gis_topology_preview",
+          "permission": "ext.partner_fixture_topology_inspector.topology_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "sample": {
+      "operation": "topology",
+      "check": "overlap",
+      "primary": {
+        "layer_id": "10000000-0000-0000-0000-000000000001",
+        "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "feature_ids": []
+      }
+    }
+  },
+  {
+    "id": "PLG-003",
+    "key": "partner_fixture_geometry_repair",
+    "permission": "ext.partner_fixture_geometry_repair.professional_preview",
+    "document": {
+      "slot": "workspace",
+      "widgets": [
+        {
+          "kind": "text",
+          "id": "title",
+          "text": "Geometry Repair / Sửa hình học"
+        },
+        {
+          "kind": "text",
+          "id": "instructions",
+          "text": "Preview MakeValid for supplied XY polygon in EPSG:4326. Original retained in result; no edit or automatic save. Multipart output may require further supported geometry conversion."
+        },
+        {
+          "kind": "input",
+          "id": "request",
+          "field": "request",
+          "label": "Yêu cầu JSON / JSON request"
+        },
+        {
+          "kind": "button",
+          "id": "preview",
+          "label": "Xem trước / Preview",
+          "action": "preview"
+        }
+      ],
+      "actions": [
+        {
+          "id": "preview",
+          "command_id": "gis_professional_preview",
+          "permission": "ext.partner_fixture_geometry_repair.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "sample": {
+      "operation": "repair",
+      "crs": 4326,
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              0
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              2
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              0,
+              0
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  {
     "id": "PLG-004",
     "key": "partner_fixture_network_analysis",
     "permission": "ext.partner_fixture_network_analysis.professional_preview",
@@ -215,7 +350,7 @@
         {
           "kind": "text",
           "id": "instructions",
-          "text": "IDW prediction at specified targets and leave-one-out error. Kriging and uncertainty surface unavailable."
+          "text": "IDW or ordinary kriging with supplied exponential covariance range, partial sill and nugget. Leave-one-out error and conditional model variance at specified targets; no fitted variogram or raster export."
         },
         {
           "kind": "input",
@@ -247,9 +382,11 @@
       ]
     },
     "sample": {
-      "operation": "idw",
+      "operation": "kriging",
       "crs": 3405,
-      "power": 2,
+      "range": 10,
+      "partial_sill": 2,
+      "nugget": 0,
       "samples": [
         {
           "x": 0,
@@ -328,6 +465,215 @@
         {
           "x": 1,
           "y": 0
+        }
+      ]
+    }
+  },
+  {
+    "id": "PLG-008",
+    "key": "partner_fixture_georeferencer",
+    "permission": "ext.partner_fixture_georeferencer.professional_preview",
+    "document": {
+      "slot": "workspace",
+      "widgets": [
+        {
+          "kind": "text",
+          "id": "title",
+          "text": "Georeferencer / Định vị ảnh và bản đồ"
+        },
+        {
+          "kind": "text",
+          "id": "instructions",
+          "text": "Fit affine model from source XY to explicit projected CRS using 3–32 GCPs; inspect residuals/RMSE. Raster warp/export requires existing Core workbench."
+        },
+        {
+          "kind": "input",
+          "id": "request",
+          "field": "request",
+          "label": "Yêu cầu JSON / JSON request"
+        },
+        {
+          "kind": "button",
+          "id": "preview",
+          "label": "Xem trước / Preview",
+          "action": "preview"
+        }
+      ],
+      "actions": [
+        {
+          "id": "preview",
+          "command_id": "gis_professional_preview",
+          "permission": "ext.partner_fixture_georeferencer.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "sample": {
+      "operation": "affine_fit",
+      "target_crs": 3405,
+      "control_points": [
+        [
+          0,
+          0,
+          100,
+          200
+        ],
+        [
+          10,
+          0,
+          120,
+          190
+        ],
+        [
+          0,
+          10,
+          130,
+          240
+        ]
+      ],
+      "targets": [
+        [
+          5,
+          5
+        ]
+      ]
+    }
+  },
+  {
+    "id": "PLG-009",
+    "key": "partner_fixture_advanced_digitizing",
+    "permission": "ext.partner_fixture_advanced_digitizing.professional_preview",
+    "document": {
+      "slot": "workspace",
+      "widgets": [
+        {
+          "kind": "text",
+          "id": "title",
+          "text": "Advanced Digitizing / Biên tập chính xác"
+        },
+        {
+          "kind": "text",
+          "id": "instructions",
+          "text": "Core vertex-first/segment snapping on supplied projected XY candidates. Tolerance in map units. Apply constraints and undo/redo using existing editing workbench; no automatic edit."
+        },
+        {
+          "kind": "input",
+          "id": "request",
+          "field": "request",
+          "label": "Yêu cầu JSON / JSON request"
+        },
+        {
+          "kind": "button",
+          "id": "preview",
+          "label": "Xem trước / Preview",
+          "action": "preview"
+        }
+      ],
+      "actions": [
+        {
+          "id": "preview",
+          "command_id": "gis_professional_preview",
+          "permission": "ext.partner_fixture_advanced_digitizing.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "sample": {
+      "operation": "snap",
+      "crs": 3405,
+      "target": [
+        5,
+        1
+      ],
+      "vertices": [],
+      "segments": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            10,
+            0
+          ]
+        ]
+      ],
+      "tolerance": 2
+    }
+  },
+  {
+    "id": "PLG-010",
+    "key": "partner_fixture_spatial_etl",
+    "permission": "ext.partner_fixture_spatial_etl.professional_preview",
+    "document": {
+      "slot": "workspace",
+      "widgets": [
+        {
+          "kind": "text",
+          "id": "title",
+          "text": "Spatial ETL / Ánh xạ dữ liệu"
+        },
+        {
+          "kind": "text",
+          "id": "instructions",
+          "text": "Typed attribute mapping preview using Core validation. No coercion of strings to integer; exact decimal and timestamp canonicalization. Scheduling/import unavailable."
+        },
+        {
+          "kind": "input",
+          "id": "request",
+          "field": "request",
+          "label": "Yêu cầu JSON / JSON request"
+        },
+        {
+          "kind": "button",
+          "id": "preview",
+          "label": "Xem trước / Preview",
+          "action": "preview"
+        }
+      ],
+      "actions": [
+        {
+          "id": "preview",
+          "command_id": "gis_professional_preview",
+          "permission": "ext.partner_fixture_spatial_etl.professional_preview",
+          "consent": "read",
+          "timeout_ms": 30000,
+          "input": {
+            "request": {
+              "kind": "text",
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "sample": {
+      "operation": "etl_map",
+      "mapping": [
+        {
+          "source": "qty",
+          "target": "quantity",
+          "kind": "integer",
+          "nullable": false
+        }
+      ],
+      "rows": [
+        {
+          "qty": 3
         }
       ]
     }

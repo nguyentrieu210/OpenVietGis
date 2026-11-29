@@ -93,9 +93,27 @@ async fn pinned(
     editable: bool,
     tile_read: bool,
 ) -> Result<PinnedSource, EditError> {
-    let lock = if editable { "FOR UPDATE" } else { "FOR SHARE" };
     let org_id = scope.organization_id();
     let project_id = scope.project_id();
+    pinned_tx(
+        scope.tx_mut(),
+        org_id,
+        project_id,
+        spec,
+        editable,
+        tile_read,
+    )
+    .await
+}
+async fn pinned_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
+    spec: &Selection,
+    editable: bool,
+    tile_read: bool,
+) -> Result<PinnedSource, EditError> {
+    let lock = if editable { "FOR UPDATE" } else { "FOR SHARE" };
 
     let layer_sql = format!(
         "SELECT source_id, lifecycle FROM spatial.layers
@@ -105,7 +123,7 @@ async fn pinned(
         .bind(org_id)
         .bind(project_id)
         .bind(spec.layer_id)
-        .fetch_optional(&mut **scope.tx_mut())
+        .fetch_optional(&mut **tx)
         .await
         .map_err(db_err)?;
     let Some(layer_row) = layer_row else {
@@ -128,7 +146,7 @@ async fn pinned(
         .bind(org_id)
         .bind(project_id)
         .bind(source_id)
-        .fetch_optional(&mut **scope.tx_mut())
+        .fetch_optional(&mut **tx)
         .await
         .map_err(db_err)?;
     let Some(src_row) = src_row else {
@@ -784,7 +802,9 @@ pub async fn geometry_preview(
 
 /// Check the exact pinned population before running a topology rule.
 async fn topology_population(
-    scope: &mut EditScope<'_>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
     source: &PinnedSource,
     selection: &Selection,
 ) -> Result<(i64, i64), EditError> {
@@ -802,13 +822,13 @@ async fn topology_population(
          WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
            AND (cardinality($4::text[]) = 0 OR feature_id = ANY($4))",
     )
-    .bind(scope.organization_id())
-    .bind(scope.project_id())
+    .bind(org_id)
+    .bind(project_id)
     .bind(source.id)
     .bind(&selection.feature_ids)
     .bind(&source.content_revision)
     .bind(&source.schema_revision)
-    .fetch_one(&mut **scope.tx_mut())
+    .fetch_one(&mut **tx)
     .await
     .map_err(op_err)?;
     let total: i64 = row.try_get("total").map_err(db_err)?;
@@ -830,11 +850,48 @@ async fn topology_population(
 
 pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<Value, EditError> {
     set_timeout(scope).await?;
-    let src = pinned(scope, &req.primary, false, false).await?;
-    let org_id = scope.organization_id();
-    let project_id = scope.project_id();
+    let org = scope.organization_id();
+    let project = scope.project_id();
+    topology_tx(scope.tx_mut(), org, project, req, false).await
+}
+/// Reuse the canonical topology engine inside the already-authorized broker
+/// transaction, with stricter resource bounds and no mutation.
+pub async fn plugin_topology(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    req: TopologyParams,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    let org = read.organization_id();
+    let project = read.project_id();
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+    topology_tx(tx, org, project, req, true).await
+}
+async fn topology_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org_id: Uuid,
+    project_id: Uuid,
+    req: TopologyParams,
+    plugin: bool,
+) -> Result<Value, EditError> {
+    let src = pinned_tx(tx, org_id, project_id, &req.primary, false, false).await?;
+    if plugin && src.feature_count > 5000 {
+        return Err(EditError::detail(
+            422,
+            "Plugin topology supports at most 5000 source features",
+        ));
+    }
     let check = req.check.as_str();
-    let (requested_count, scanned_count) = topology_population(scope, &src, &req.primary).await?;
+    let (requested_count, scanned_count) =
+        topology_population(tx, org_id, project_id, &src, &req.primary).await?;
     let skipped_count = requested_count - scanned_count;
     if req.secondary.is_some() && !matches!(check, "outside" | "gap") {
         return Err(EditError::InvalidRequest);
@@ -856,7 +913,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
         let Some(ref sec) = req.secondary else {
             return Err(EditError::detail(422, "Reference boundary layer required"));
         };
-        let target = pinned(scope, sec, false, false).await?;
+        let target = pinned_tx(tx, org_id, project_id, sec, false, false).await?;
         if target.geometry_family != "Polygon" || target.feature_count > 5000 {
             return Err(EditError::detail(
                 422,
@@ -869,7 +926,8 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
                 "Reference boundary must be a different source",
             ));
         }
-        let (requested, present) = topology_population(scope, &target, sec).await?;
+        let (requested, present) =
+            topology_population(tx, org_id, project_id, &target, sec).await?;
         if requested == 0 || present != requested {
             return Err(EditError::detail(
                 422,
@@ -900,7 +958,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "invalid" => {
             let sql = format!(
@@ -913,7 +971,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "overlap" => {
             if src.geometry_family != "Polygon" {
@@ -938,7 +996,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "dangling" => {
             if src.geometry_family != "LineString" {
@@ -960,7 +1018,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !req.primary.feature_ids.is_empty() {
                 q = q.bind(&req.primary.feature_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         "outside" | "gap" => {
             if check == "gap" && (src.geometry_family != "Polygon" || src.feature_count > 5000) {
@@ -1013,7 +1071,7 @@ pub async fn topology(scope: &mut EditScope<'_>, req: TopologyParams) -> Result<
             if !target_ids.is_empty() {
                 q = q.bind(&target_ids);
             }
-            q.fetch_all(&mut **scope.tx_mut()).await.map_err(op_err)?
+            q.fetch_all(&mut **tx).await.map_err(op_err)?
         }
         _ => return Err(EditError::InvalidRequest),
     };
@@ -1451,4 +1509,31 @@ pub async fn tile(
 
 fn now_micros() -> chrono::DateTime<Utc> {
     Utc::now().trunc_subsecs(6)
+}
+
+/// Supplied geometry only, in the caller's authorized scoped transaction.
+pub async fn plugin_repair_polygon(
+    read: &mut crate::catalog::ProjectRead<'_>,
+    geometry: &Value,
+) -> Result<Value, EditError> {
+    if read.is_gis_scoped() || read.actor_type() != "human" {
+        return Err(EditError::forbidden(
+            "FORBIDDEN",
+            "unrestricted human required",
+        ));
+    }
+    if geometry.to_string().len() > 16384 {
+        return Err(EditError::InvalidRequest);
+    }
+    let tx = read.transaction();
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    let result: Value = sqlx::query_scalar(include_str!("sql/plugin_repair_polygon.sql"))
+        .bind(geometry.to_string())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(op_err)?;
+    Ok(result)
 }

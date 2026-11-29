@@ -496,11 +496,24 @@ async fn run(
             .map_err(|_| invalid("invalid layer id"))?;
             layer_summary(&read.get_layer(id).await?)
         }
-        "gis_professional_preview" => ovg_spatial::professional_preview::preview(
-            body.input["request"]
-                .as_str()
-                .ok_or_else(|| invalid("professional request required"))?,
-        )?,
+        "gis_topology_preview" => {
+            super::professional_preview::topology(
+                read,
+                body.input["request"]
+                    .as_str()
+                    .ok_or_else(|| invalid("topology request required"))?,
+            )
+            .await?
+        }
+        "gis_professional_preview" => {
+            super::professional_preview::preview(
+                read,
+                body.input["request"]
+                    .as_str()
+                    .ok_or_else(|| invalid("professional request required"))?,
+            )
+            .await?
+        }
         "gis_processing_plan" => {
             super::processing_plan::preview(
                 read,
@@ -796,7 +809,12 @@ mod tests {
             assert!(
                 ovg_module_sdk::host_profile::validate_read_only(&doc, &perms, &denied).is_err()
             );
-            if doc.actions[0].command_id == "gis_professional_preview" {
+            if doc.actions[0].command_id == "gis_professional_preview"
+                && matches!(
+                    f["sample"]["operation"].as_str(),
+                    Some("route" | "statistics" | "idw" | "transform" | "kriging" | "affine_fit")
+                )
+            {
                 assert!(
                     ovg_spatial::professional_preview::preview(&f["sample"].to_string()).is_ok()
                 );

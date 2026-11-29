@@ -49,6 +49,7 @@ def publisher(args):
     if "map_view" in manifest.get("capabilities", []):
         allowed.add("ext." + envelope["extension_key"] + ".processing_plan")
         allowed.add("ext." + envelope["extension_key"] + ".professional_preview")
+        allowed.add("ext." + envelope["extension_key"] + ".topology_preview")
     allowed.update("ext." + envelope["extension_key"] + "." + cap for cap in ("host_context", "host_notice", "map_view") if cap in manifest.get("capabilities", []))
     if not set(envelope["permissions"]).issubset(allowed):
         raise ValueError("permission escalation")

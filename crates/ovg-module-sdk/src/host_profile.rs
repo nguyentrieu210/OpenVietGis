@@ -66,13 +66,14 @@ pub fn availability(platform: Platform, api: &str, web_enabled: bool) -> HostAva
         reason,
     }
 }
-pub const READ_COMMANDS: [(&str, &str); 6] = [
+pub const READ_COMMANDS: [(&str, &str); 7] = [
     ("host_context", "host_context"),
     ("host_notice", "host_notice"),
     ("gis_layers", "map_view"),
     ("gis_layer", "map_view"),
     ("gis_processing_plan", "processing_plan"),
     ("gis_professional_preview", "professional_preview"),
+    ("gis_topology_preview", "topology_preview"),
 ];
 /// Same reviewed capability mapping for all hosts. This validates the document,
 /// but only a currently qualified host can obtain authorization to execute.
@@ -81,8 +82,10 @@ pub fn read_only_policies(key: &str, caps: &BTreeSet<String>) -> BTreeMap<String
         .iter()
         .filter(|(_, cap)| {
             caps.contains(*cap)
-                || (matches!(*cap, "processing_plan" | "professional_preview")
-                    && caps.contains("map_view"))
+                || (matches!(
+                    *cap,
+                    "processing_plan" | "professional_preview" | "topology_preview"
+                ) && caps.contains("map_view"))
         })
         .map(|(command, cap)| {
             (
@@ -126,7 +129,9 @@ pub fn validate_read_only(
             "host_notice" => field("text", true),
             "gis_layers" => input.is_empty() || field("after_id", false),
             "gis_layer" => field("layer_id", true),
-            "gis_processing_plan" | "gis_professional_preview" => field("request", true),
+            "gis_processing_plan" | "gis_professional_preview" | "gis_topology_preview" => {
+                field("request", true)
+            }
             _ => false,
         };
         if !valid {

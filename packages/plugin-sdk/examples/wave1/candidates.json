@@ -1,10 +1,294 @@
 {
   "schema": "openvietgis.wave1.candidates.v1",
   "packages": [
-    {"id":"PLG-001","slug":"spatial_analysis","title":"Spatial Analysis / Phân tích không gian","command":"gis_processing_plan","capability":"processing_plan","instructions":"Use Core layer IDs and explicit stored CRS; buffer, clip, dissolve, difference, intersection, union and spatial_join. Review the plan and confirm as project manager. Core job creates a new layer; original remains unchanged.","sample":{"algorithm_id":"buffer","input_layer_id":"10000000-0000-0000-0000-000000000001","parameters":{"distance_meters":10},"output_name":"Buffer preview"}},
-    {"id":"PLG-004","slug":"network_analysis","title":"Network Analysis / Phân tích mạng","command":"gis_professional_preview","capability":"professional_preview","instructions":"Explicit directed graph, nonnegative costs and blocked edges. Preview only; no road-network import or turn-restriction inference.","sample":{"operation":"route","node_count":4,"start":0,"end":3,"edges":[{"from":0,"to":1,"cost":2},{"from":1,"to":3,"cost":3},{"from":0,"to":3,"cost":1,"blocked":true}]}},
-    {"id":"PLG-005","slug":"spatial_statistics","title":"Spatial Statistics / Thống kê không gian","command":"gis_professional_preview","capability":"professional_preview","instructions":"Projected map coordinates and supplied area, binary distance-band weights, connected-component clusters and descriptive Moran's I. No statistical significance claim.","sample":{"operation":"statistics","crs":3405,"distance_band":1.1,"area_m2":1000000,"samples":[{"x":0,"y":0,"value":1},{"x":1,"y":0,"value":1},{"x":10,"y":0,"value":3},{"x":11,"y":0,"value":3}]}},
-    {"id":"PLG-006","slug":"geostatistics","title":"Geostatistics / Địa thống kê","command":"gis_professional_preview","capability":"professional_preview","instructions":"IDW prediction at specified targets and leave-one-out error. Kriging and uncertainty surface unavailable.","sample":{"operation":"idw","crs":3405,"power":2,"samples":[{"x":0,"y":0,"value":10},{"x":2,"y":0,"value":20}],"targets":[{"x":1,"y":0}]}},
-    {"id":"PLG-007","slug":"coordinate_transformer","title":"Coordinate Transformer / Chuyển hệ tọa độ","command":"gis_professional_preview","capability":"professional_preview","instructions":"Existing reference CRS kernel; explicit source/target and x/y axis order. Batch preview of supplied coordinates; layer reprojection remains in Core Processing. Regional provenance-gated transformations are not bypassed.","sample":{"operation":"transform","source_crs":4326,"target_crs":3857,"points":[{"x":0,"y":0},{"x":1,"y":0}]}}
+    {
+      "id": "PLG-001",
+      "slug": "spatial_analysis",
+      "title": "Spatial Analysis / Phân tích không gian",
+      "command": "gis_processing_plan",
+      "capability": "processing_plan",
+      "instructions": "Use Core layer IDs and explicit stored CRS; buffer, clip, dissolve, difference, intersection, union and spatial_join. Review the plan and confirm as project manager. Core job creates a new layer; original remains unchanged.",
+      "sample": {
+        "algorithm_id": "buffer",
+        "input_layer_id": "10000000-0000-0000-0000-000000000001",
+        "parameters": {
+          "distance_meters": 10
+        },
+        "output_name": "Buffer preview"
+      }
+    },
+    {
+      "id": "PLG-002",
+      "slug": "topology_inspector",
+      "title": "Topology Inspector / Kiểm tra topology",
+      "command": "gis_topology_preview",
+      "capability": "topology_preview",
+      "instructions": "Read-only Core topology checks against exact layer revisions: duplicate, invalid, overlap, dangling, outside and gap. Outside/gap require a separate reference boundary. No automatic repair.",
+      "sample": {
+        "operation": "topology",
+        "check": "overlap",
+        "primary": {
+          "layer_id": "10000000-0000-0000-0000-000000000001",
+          "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "feature_ids": []
+        }
+      }
+    },
+    {
+      "id": "PLG-003",
+      "slug": "geometry_repair",
+      "title": "Geometry Repair / Sửa hình học",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Preview MakeValid for supplied XY polygon in EPSG:4326. Original retained in result; no edit or automatic save. Multipart output may require further supported geometry conversion.",
+      "sample": {
+        "operation": "repair",
+        "crs": 4326,
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                2
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                2,
+                0
+              ],
+              [
+                0,
+                0
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "PLG-004",
+      "slug": "network_analysis",
+      "title": "Network Analysis / Phân tích mạng",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Explicit directed graph, nonnegative costs and blocked edges. Preview only; no road-network import or turn-restriction inference.",
+      "sample": {
+        "operation": "route",
+        "node_count": 4,
+        "start": 0,
+        "end": 3,
+        "edges": [
+          {
+            "from": 0,
+            "to": 1,
+            "cost": 2
+          },
+          {
+            "from": 1,
+            "to": 3,
+            "cost": 3
+          },
+          {
+            "from": 0,
+            "to": 3,
+            "cost": 1,
+            "blocked": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-005",
+      "slug": "spatial_statistics",
+      "title": "Spatial Statistics / Thống kê không gian",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Projected map coordinates and supplied area, binary distance-band weights, connected-component clusters and descriptive Moran's I. No statistical significance claim.",
+      "sample": {
+        "operation": "statistics",
+        "crs": 3405,
+        "distance_band": 1.1,
+        "area_m2": 1000000,
+        "samples": [
+          {
+            "x": 0,
+            "y": 0,
+            "value": 1
+          },
+          {
+            "x": 1,
+            "y": 0,
+            "value": 1
+          },
+          {
+            "x": 10,
+            "y": 0,
+            "value": 3
+          },
+          {
+            "x": 11,
+            "y": 0,
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-006",
+      "slug": "geostatistics",
+      "title": "Geostatistics / Địa thống kê",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "IDW or ordinary kriging with supplied exponential covariance range, partial sill and nugget. Leave-one-out error and conditional model variance at specified targets; no fitted variogram or raster export.",
+      "sample": {
+        "operation": "kriging",
+        "crs": 3405,
+        "range": 10,
+        "partial_sill": 2,
+        "nugget": 0,
+        "samples": [
+          {
+            "x": 0,
+            "y": 0,
+            "value": 10
+          },
+          {
+            "x": 2,
+            "y": 0,
+            "value": 20
+          }
+        ],
+        "targets": [
+          {
+            "x": 1,
+            "y": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-007",
+      "slug": "coordinate_transformer",
+      "title": "Coordinate Transformer / Chuyển hệ tọa độ",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Existing reference CRS kernel; explicit source/target and x/y axis order. Batch preview of supplied coordinates; layer reprojection remains in Core Processing. Regional provenance-gated transformations are not bypassed.",
+      "sample": {
+        "operation": "transform",
+        "source_crs": 4326,
+        "target_crs": 3857,
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 1,
+            "y": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "PLG-008",
+      "slug": "georeferencer",
+      "title": "Georeferencer / Định vị ảnh và bản đồ",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Fit affine model from source XY to explicit projected CRS using 3–32 GCPs; inspect residuals/RMSE. Raster warp/export requires existing Core workbench.",
+      "sample": {
+        "operation": "affine_fit",
+        "target_crs": 3405,
+        "control_points": [
+          [
+            0,
+            0,
+            100,
+            200
+          ],
+          [
+            10,
+            0,
+            120,
+            190
+          ],
+          [
+            0,
+            10,
+            130,
+            240
+          ]
+        ],
+        "targets": [
+          [
+            5,
+            5
+          ]
+        ]
+      }
+    },
+    {
+      "id": "PLG-009",
+      "slug": "advanced_digitizing",
+      "title": "Advanced Digitizing / Biên tập chính xác",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Core vertex-first/segment snapping on supplied projected XY candidates. Tolerance in map units. Apply constraints and undo/redo using existing editing workbench; no automatic edit.",
+      "sample": {
+        "operation": "snap",
+        "crs": 3405,
+        "target": [
+          5,
+          1
+        ],
+        "vertices": [],
+        "segments": [
+          [
+            [
+              0,
+              0
+            ],
+            [
+              10,
+              0
+            ]
+          ]
+        ],
+        "tolerance": 2
+      }
+    },
+    {
+      "id": "PLG-010",
+      "slug": "spatial_etl",
+      "title": "Spatial ETL / Ánh xạ dữ liệu",
+      "command": "gis_professional_preview",
+      "capability": "professional_preview",
+      "instructions": "Typed attribute mapping preview using Core validation. No coercion of strings to integer; exact decimal and timestamp canonicalization. Scheduling/import unavailable.",
+      "sample": {
+        "operation": "etl_map",
+        "mapping": [
+          {
+            "source": "qty",
+            "target": "quantity",
+            "kind": "integer",
+            "nullable": false
+          }
+        ],
+        "rows": [
+          {
+            "qty": 3
+          }
+        ]
+      }
+    }
   ]
 }

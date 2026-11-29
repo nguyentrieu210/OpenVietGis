@@ -52,6 +52,19 @@ enum Request {
         target_crs: u32,
         points: Vec<Point>,
     },
+    Kriging {
+        crs: u32,
+        samples: Vec<Sample>,
+        targets: Vec<Point>,
+        range: f64,
+        partial_sill: f64,
+        nugget: f64,
+    },
+    AffineFit {
+        target_crs: u32,
+        control_points: Vec<[f64; 4]>,
+        targets: Vec<[f64; 2]>,
+    },
     Idw {
         crs: u32,
         samples: Vec<Sample>,
@@ -281,6 +294,211 @@ fn transform(source: u32, target: u32, points: Vec<Point>) -> Result<Value, AppE
       "registry_version":ovg_core::crs::CRS_REGISTRY_VERSION,"reference_provenance":"not_supplied","axis_order":"x_y"}),
     )
 }
+/// Center/scale source axes before fitting. Unlike the existing WGS84
+/// vector workbench this reports a projected GCP model, not a warped raster.
+fn affine_fit(crs: u32, g: Vec<[f64; 4]>, targets: Vec<[f64; 2]>) -> Result<Value, AppError> {
+    if !planar(crs)
+        || !(3..=32).contains(&g.len())
+        || targets.len() > 128
+        || g.iter()
+            .flatten()
+            .chain(targets.iter().flatten())
+            .any(|x| !bounded(*x, 30_000_000.))
+    {
+        return Err(bad());
+    }
+    for i in 0..g.len() {
+        for j in i + 1..g.len() {
+            if g[i][..2] == g[j][..2] {
+                return Err(bad());
+            }
+        }
+    }
+    let n = g.len() as f64;
+    let mean = |k| g.iter().map(|p| p[k]).sum::<f64>() / n;
+    let (mx, my, mu, mv) = (mean(0), mean(1), mean(2), mean(3));
+    let sx = g.iter().map(|p| (p[0] - mx).abs()).fold(0., f64::max);
+    let sy = g.iter().map(|p| (p[1] - my).abs()).fold(0., f64::max);
+    if sx == 0. || sy == 0. {
+        return Err(bad());
+    }
+    let (mut xx, mut xy, mut yy, mut xu, mut yu, mut xv, mut yv) = (0., 0., 0., 0., 0., 0., 0.);
+    for [x, y, u, v] in &g {
+        let a = (x - mx) / sx;
+        let b = (y - my) / sy;
+        xx += a * a;
+        xy += a * b;
+        yy += b * b;
+        xu += a * (u - mu);
+        yu += b * (u - mu);
+        xv += a * (v - mv);
+        yv += b * (v - mv);
+    }
+    let det = xx * yy - xy * xy;
+    if det <= 1e-10 * xx * yy {
+        return Err(bad());
+    }
+    let (a, b, c, d) = (
+        (yy * xu - xy * yu) / det,
+        (xx * yu - xy * xu) / det,
+        (yy * xv - xy * yv) / det,
+        (xx * yv - xy * xv) / det,
+    );
+    let scale = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+    if scale == 0. || !scale.is_finite() || (a * d - b * c).abs() <= 1e-10 * scale * scale {
+        return Err(bad());
+    }
+    let transform = |x: f64, y: f64| {
+        [
+            mu + a * (x - mx) / sx + b * (y - my) / sy,
+            mv + c * (x - mx) / sx + d * (y - my) / sy,
+        ]
+    };
+    let residuals = g
+        .iter()
+        .map(|p| {
+            let q = transform(p[0], p[1]);
+            distance(q[0], q[1], p[2], p[3])
+        })
+        .collect::<Vec<_>>();
+    let rms = (residuals.iter().map(|r| r * r).sum::<f64>() / n).sqrt();
+    let points = targets
+        .iter()
+        .map(|p| transform(p[0], p[1]))
+        .collect::<Vec<_>>();
+    if !rms.is_finite() || points.iter().flatten().any(|p| !bounded(*p, 30_000_000.)) {
+        return Err(bad());
+    }
+    Ok(
+        json!({"target_crs":crs,"method":"affine_least_squares","source_center":[mx,my],"source_scale":[sx,sy],"target_center":[mu,mv],"normalized_matrix":[[a,b],[c,d]],"residuals_map_units":residuals,"rmse_map_units":rms,"points":points,"warp_available":false}),
+    )
+}
+/// Ordinary kriging with exponential covariance and explicit parameters.
+/// Prediction variance is conditional on the supplied model, not a calibrated
+/// confidence interval. The normalized covariance system uses Cholesky.
+fn kriging(
+    crs: u32,
+    s: Vec<Sample>,
+    targets: Vec<Point>,
+    range: f64,
+    sill: f64,
+    nugget: f64,
+) -> Result<Value, AppError> {
+    if !planar(crs)
+        || !valid_samples(&s)
+        || s.len() > 32
+        || targets.is_empty()
+        || targets.len() > 64
+        || !bounded(range, 1e7)
+        || range < 0.001
+        || !bounded(sill, 1e18)
+        || sill < 1e-12
+        || !bounded(nugget, 1e18)
+        || nugget < 0.
+        || targets
+            .iter()
+            .any(|p| !bounded(p.x, 30_000_000.) || !bounded(p.y, 30_000_000.))
+    {
+        return Err(bad());
+    }
+    for i in 0..s.len() {
+        for j in i + 1..s.len() {
+            if s[i].x == s[j].x && s[i].y == s[j].y {
+                return Err(bad());
+            }
+        }
+    }
+    let total = sill + nugget;
+    let fraction = sill / total;
+    let cov = |a: &Sample, b: &Sample| fraction * (-distance(a.x, a.y, b.x, b.y) / range).exp();
+    let predict = |samples: &[Sample], p: Point| -> Result<(f64, f64), AppError> {
+        let n = samples.len();
+        let mut l = vec![vec![0.; n]; n];
+        for i in 0..n {
+            for j in 0..=i {
+                let mut v = if i == j {
+                    1.
+                } else {
+                    cov(&samples[i], &samples[j])
+                };
+                for k in 0..j {
+                    v -= l[i][k] * l[j][k];
+                }
+                if i == j {
+                    if !v.is_finite() || v <= 1e-12 {
+                        return Err(bad());
+                    }
+                    l[i][j] = v.sqrt();
+                } else {
+                    l[i][j] = v / l[j][j];
+                }
+            }
+        }
+        let solve = |rhs: &[f64]| {
+            let mut x = rhs.to_vec();
+            for i in 0..n {
+                for j in 0..i {
+                    x[i] -= l[i][j] * x[j];
+                }
+                x[i] /= l[i][i];
+            }
+            for i in (0..n).rev() {
+                for j in i + 1..n {
+                    x[i] -= l[j][i] * x[j];
+                }
+                x[i] /= l[i][i];
+            }
+            x
+        };
+        let c = samples
+            .iter()
+            .map(|q| fraction * (-distance(p.x, p.y, q.x, q.y) / range).exp())
+            .collect::<Vec<_>>();
+        let a = solve(&c);
+        let b = solve(&vec![1.; n]);
+        let denom = b.iter().sum::<f64>();
+        if !denom.is_finite() || denom <= 0. {
+            return Err(bad());
+        }
+        let adjust = (1. - a.iter().sum::<f64>()) / denom;
+        let w = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| x + adjust * y)
+            .collect::<Vec<_>>();
+        let val = w.iter().zip(samples).map(|(w, s)| w * s.value).sum::<f64>();
+        // Predict latent field (diagonal observation includes nugget).
+        let var = fraction - w.iter().zip(&c).map(|(w, c)| w * c).sum::<f64>() + adjust;
+        if !val.is_finite() || !var.is_finite() || var < -1e-9 {
+            return Err(bad());
+        }
+        Ok((val, var.max(0.) * total))
+    };
+    let predictions = targets
+        .into_iter()
+        .map(|p| {
+            let (v, var) = predict(&s, p)?;
+            Ok(json!({"x":p.x,"y":p.y,"value":v,"model_variance":var}))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let mut sq = 0.;
+    let mut abs = 0.;
+    for (i, p) in s.iter().enumerate() {
+        let train = s
+            .iter()
+            .enumerate()
+            .filter_map(|(j, s)| (i != j).then_some(*s))
+            .collect::<Vec<_>>();
+        let (v, _) = predict(&train, Point { x: p.x, y: p.y })?;
+        let e = v - p.value;
+        sq += e * e;
+        abs += e.abs();
+    }
+    Ok(
+        json!({"crs":crs,"method":"ordinary_kriging","model":{"covariance":"exponential","range":range,"partial_sill":sill,"nugget":nugget,"parameter_source":"user_supplied"},
+ "predictions":predictions,"holdout":{"method":"leave_one_out","rmse":(sq/s.len() as f64).sqrt(),"mae":abs/s.len() as f64},"variance_basis":"latent_field_conditional_on_supplied_model","raster_export":false}),
+    )
+}
 pub fn preview(raw: &str) -> Result<Value, AppError> {
     if raw.len() > 16384 {
         return Err(bad());
@@ -303,6 +521,19 @@ pub fn preview(raw: &str) -> Result<Value, AppError> {
             target_crs,
             points,
         } => transform(source_crs, target_crs, points),
+        Request::Kriging {
+            crs,
+            samples,
+            targets,
+            range,
+            partial_sill,
+            nugget,
+        } => kriging(crs, samples, targets, range, partial_sill, nugget),
+        Request::AffineFit {
+            target_crs,
+            control_points,
+            targets,
+        } => affine_fit(target_crs, control_points, targets),
         Request::Idw {
             crs,
             samples,
@@ -316,6 +547,30 @@ mod tests {
     use super::*;
     fn run(v: Value) -> Result<Value, AppError> {
         preview(&v.to_string())
+    }
+    #[test]
+    fn kriging_symmetric_oracle_and_exact_observation() {
+        let v = json!({"operation":"kriging","crs":3405,"range":10,"partial_sill":2,"nugget":0,"samples":[{"x":0,"y":0,"value":10},{"x":2,"y":0,"value":20}],"targets":[{"x":1,"y":0},{"x":0,"y":0}]});
+        let r = run(v.clone()).unwrap();
+        assert!((r["predictions"][0]["value"].as_f64().unwrap() - 15.).abs() < 1e-9);
+        let expected = 2. * (1.5 + 0.5 * (-0.2f64).exp() - 2. * (-0.1f64).exp());
+        assert!((r["predictions"][0]["model_variance"].as_f64().unwrap() - expected).abs() < 1e-9);
+        assert!(r["predictions"][1]["model_variance"].as_f64().unwrap() < 1e-9);
+        assert!((r["holdout"]["rmse"].as_f64().unwrap() - 10.).abs() < 1e-9);
+        let mut bad = v;
+        bad["samples"][1]["x"] = json!(0);
+        assert!(run(bad).is_err());
+    }
+    #[test]
+    fn affine_known_controls_and_degenerate_guard() {
+        let v = json!({"operation":"affine_fit","target_crs":3405,"control_points":[[0,0,100,200],[10,0,120,190],[0,10,130,240],[10,10,150,230]],"targets":[[5,5]]});
+        let r = run(v.clone()).unwrap();
+        assert!((r["points"][0][0].as_f64().unwrap() - 125.).abs() < 1e-9);
+        assert!((r["points"][0][1].as_f64().unwrap() - 215.).abs() < 1e-9);
+        assert!(r["rmse_map_units"].as_f64().unwrap() < 1e-9);
+        let mut bad = v;
+        bad["control_points"] = json!([[0, 0, 100, 200], [1, 1, 101, 201], [2, 2, 102, 202]]);
+        assert!(run(bad).is_err());
     }
     #[test]
     fn coordinate_preview_uses_existing_reference_kernel() {
