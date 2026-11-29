@@ -702,6 +702,45 @@ impl<'a> TransferScope<'a> {
         Ok(items)
     }
 
+    /// Discover durable pending imports independently of the recent history
+    /// window. The caller's scoped read authority remains mandatory.
+    pub async fn list_pending_imports(&mut self, limit: i64) -> Result<Vec<Value>> {
+        self.checked()?;
+        let rows = sqlx::query(include_str!("sql/transfer_pending_imports.sql"))
+            .bind(self.organization_id)
+            .bind(self.project_id)
+            .bind(limit.clamp(1, 100))
+            .fetch_all(&mut **self.tx.tx_mut())
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in rows {
+            items.push(self.hydrate(row).await?.wire);
+        }
+        Ok(items)
+    }
+
+    /// Read-only candidate discovery. Retry still rechecks authorization,
+    /// asset identity, due time and attempt fence in a write transaction.
+    pub async fn list_dispatchable_imports(
+        &mut self,
+        limit: i64,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Value>> {
+        self.checked()?;
+        let rows = sqlx::query(include_str!("sql/transfer_dispatchable_imports.sql"))
+            .bind(self.organization_id)
+            .bind(self.project_id)
+            .bind(limit.clamp(1, 100))
+            .bind(now)
+            .fetch_all(&mut **self.tx.tx_mut())
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in rows {
+            items.push(self.hydrate(row).await?.wire);
+        }
+        Ok(items)
+    }
+
     pub async fn create_job(&mut self, job: &NewJob) -> Result<()> {
         self.checked()?;
         let inspection = (!job.inspection_report.is_null()).then_some(&job.inspection_report);

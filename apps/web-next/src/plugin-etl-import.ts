@@ -48,3 +48,10 @@ export function canDispatchImport(job:TransferJob,now=Date.now()):boolean{
  if(job.status==="recoverable_failed")return job.attempt_count>=1;
  return job.status==="active"&&job.attempt_count>=1&&Date.parse(job.updated_at)<=now-900000;
 }
+
+export function validQueueJob(job:TransferJob,org:string,project:string,id?:string):boolean{
+ return !!job&&uuid(job.id)&&uuid(job.operation_id)&&job.organization_id===org&&job.project_id===project&&
+ (id===undefined||job.id===id)&&(job.kind==="import"||job.kind==="export")&&Number.isInteger(job.attempt_count)&&job.attempt_count>=0&&
+ ["accepted","queued","active","awaiting_confirmation","cancel_requested","recoverable_failed","succeeded","failed","denied","cancelled"].includes(job.status)&&
+ Number.isFinite(Date.parse(job.updated_at))&&(job.scheduled_at==null||Number.isFinite(Date.parse(job.scheduled_at)));
+}

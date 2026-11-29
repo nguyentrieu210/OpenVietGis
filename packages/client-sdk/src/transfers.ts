@@ -128,11 +128,12 @@ export async function listTransferJobs(
   client: ApiClient,
   organizationId: string,
   projectId: string,
-  limit = 50
+  limit = 50,
+  filter: "all" | "pending_imports" | "dispatchable_imports" = "all"
 ): Promise<TransferJobList> {
   return wrapTransfer(() =>
     client.request<TransferJobList>(
-      `${projectBase(organizationId, projectId)}/jobs?limit=${encodeURIComponent(String(limit))}`
+      `${projectBase(organizationId, projectId)}/jobs?limit=${encodeURIComponent(String(limit))}${filter!=="all"?"&filter="+encodeURIComponent(filter):""}`
     )
   );
 }

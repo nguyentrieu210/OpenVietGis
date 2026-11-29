@@ -1486,7 +1486,14 @@ async fn list_transfer_jobs(
             .ok_or_else(invalid)?,
     };
     scope.authorize(false).await?;
-    let items = scope.list_jobs(limit).await?;
+    let items = match query.get("filter").map(String::as_str) {
+        None | Some("all") => scope.list_jobs(limit).await?,
+        Some("pending_imports") => scope.list_pending_imports(limit).await?,
+        Some("dispatchable_imports") => {
+            scope.list_dispatchable_imports(limit, now_micros()).await?
+        }
+        _ => return Err(invalid().into()),
+    };
     Ok(Json(json!({ "items": items })).into_response())
 }
 

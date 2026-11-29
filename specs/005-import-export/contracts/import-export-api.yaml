@@ -137,6 +137,14 @@ paths:
             minimum: 1
             maximum: 100
             default: 50
+        - name: filter
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, pending_imports, dispatchable_imports]
+            default: all
+          description: Pending imports excludes terminal jobs; dispatchable imports selects only due or recoverable candidates under the server clock. Both are scoped and bounded. Neither starts jobs.
       responses:
         '200':
           description: Scoped durable import/export jobs

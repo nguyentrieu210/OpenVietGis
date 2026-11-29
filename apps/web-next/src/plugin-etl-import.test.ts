@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import type {ImportInspectionResponse,TransferJob} from "@openvietgis/client-sdk";
-import {parseEtlReview,etlImportIntent,validEtlJob,canDispatchImport} from "./plugin-etl-import";
+import {parseEtlReview,etlImportIntent,validEtlJob,canDispatchImport,validQueueJob} from "./plugin-etl-import";
 const org="10000000-0000-0000-0000-000000000001",project="20000000-0000-0000-0000-000000000001",asset="30000000-0000-0000-0000-000000000001",op="40000000-0000-0000-0000-000000000001";
 const sha="a".repeat(64);
 const result={schema:"openvietgis.etl.review.v1",effect:"preview_only",schema_roundtrip_verified:true,target_crs:4326,row_count:1,field_schema:[{field_id:"cost",type:"decimal",nullable:false}],export_geojson:{type:"FeatureCollection",features:[{type:"Feature",id:"point_a",geometry:{type:"Point",coordinates:[1,0]},properties:{cost:"1.25"}}]}};
@@ -35,4 +35,13 @@ it("dispatches only due or stale/recoverable imports, never terminal or capped j
  expect(canDispatchImport({...active,status:"recoverable_failed",attempt_count:5},now)).toBe(false);
  expect(canDispatchImport({...active,status:"succeeded"},now+900000)).toBe(false);
  expect(canDispatchImport({...active,kind:"export"},now+900000)).toBe(false);
+});
+
+it("rejects a foreign or malformed durable job before redispatch",()=>{
+ const j={id:asset,organization_id:org,project_id:project,operation_id:op,kind:"import",status:"queued",attempt_count:0,scheduled_at:"2026-01-01T10:00:00Z",updated_at:"2026-01-01T09:00:00Z"} as TransferJob;
+ expect(validQueueJob(j,org,project,asset)).toBe(true);
+ expect(validQueueJob(j,project,org,asset)).toBe(false);
+ expect(validQueueJob(j,org,project,op)).toBe(false);
+ expect(validQueueJob({...j,scheduled_at:"invalid"},org,project)).toBe(false);
+ expect(validQueueJob({...j,attempt_count:-1},org,project)).toBe(false);
 });

@@ -633,6 +633,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                filter?: "all" | "pending_imports" | "dispatchable_imports";
             };
             header?: never;
             path: {
