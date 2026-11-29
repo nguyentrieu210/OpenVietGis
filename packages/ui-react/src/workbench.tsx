@@ -4,7 +4,7 @@ import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button,Select} from './primitives';
 
-export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean};
+export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean;document?:boolean};
 const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
 type WorkbenchLocale='en'|'vi';
 const labels={
@@ -78,6 +78,17 @@ export function portableLayout(raw:string|null,specs:readonly PanelSpec[]):strin
 }
 export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSpec[]){try{return decodeLayout(storage.getItem(key),specs)}catch{return null}}
 export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockview,specs:readonly PanelSpec[]){try{const raw=JSON.stringify({version:1,layout});if(!decodeLayout(raw,specs))return false;storage.setItem(key,raw);return true}catch{return false}}
+// Keep tool groups subordinate to the document without destroying panel instances.
+export function constrainWorkbench(api:DockviewApi,width:number,height:number,specs:readonly PanelSpec[]){
+ const map=api.getPanel('map');if(!map||map.api.isMaximized()||width<1||height<1)return;
+ const documents=new Set(specs.filter(s=>s.persistent||s.document).map(s=>s.id));
+ if(api.groups.some(g=>g.panels.some(p=>p.id!=='map'&&documents.has(p.id))))return;
+ const tools=api.groups.filter(g=>g!==map.group&&g.api.location.type==='grid'&&g.api.isVisible);
+ const side=tools.filter(g=>g.height>map.group.height*.6&&g.width<width-8);
+ const budget=width*(side.length>1?.5:.35);
+ for(const g of side){const limit=Math.max(120,Math.min(420,Math.floor(budget/Math.max(1,side.length))));if(g.width>limit+2)g.api.setSize({width:limit});}
+ for(const g of tools.filter(g=>!side.includes(g))){const limit=Math.max(80,Math.floor(height*.35));if(g.height>limit+2)g.api.setSize({height:limit});}
+}
 export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
  const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,initialWidth,initialHeight,minimumWidth:120,minimumHeight:80})};
@@ -96,6 +107,7 @@ export function Workbench({scope,panels,preset='qgis',children,onReady,onPersist
 function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void}){
  validateRegistry(panels);
  const bodyRef=useRef<HTMLDivElement>(null);
+ const sizing=useRef(false);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
  const windowFlight=useRef(false);
@@ -109,7 +121,7 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
-  disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}));
+  disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(host&&!sizing.current){sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels)}finally{sizing.current=false}}persist(a)},120)}));
   disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
@@ -131,7 +143,7 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  },[api,panels,managed,visiblePanels]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
- useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0)api.layout(host.clientWidth,host.clientHeight,true)})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
+ useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0){api.layout(host.clientWidth,host.clientHeight,true);constrainWorkbench(api,host.clientWidth,host.clientHeight,live.current.panels)}})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
  const t=labels[locale];
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
