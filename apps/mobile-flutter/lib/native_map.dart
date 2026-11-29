@@ -25,7 +25,8 @@ const _style=<String,Object>{
 class NativeLocalMap extends StatefulWidget{
   final WorkspaceController controller;
   final ValueChanged<bool>? onDraftChanged;
-  const NativeLocalMap({super.key,required this.controller,this.onDraftChanged});
+  final VoidCallback? onSurvey;
+  const NativeLocalMap({super.key,required this.controller,this.onDraftChanged,this.onSurvey});
   @override NativeLocalMapState createState()=>NativeLocalMapState();
 }
 class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObserver{
@@ -41,9 +42,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   final List<LatLng> _vertices=[];
   bool _snapping=true,_editingBusy=false;
   int _draftEpoch=0;
-  Timer? _timer;
+  Timer? _timer,_fixExpiry;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);widget.controller.addListener(_changed);}
-  @override void dispose(){_epoch++;_timer?.cancel();widget.controller.removeListener(_changed);WidgetsBinding.instance.removeObserver(this);super.dispose();}
+  @override void dispose(){_epoch++;_locationEpoch++;_timer?.cancel();_fixExpiry?.cancel();widget.controller.removeListener(_changed);WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;_epoch++;
     if(_foreground){_schedule();}else{_timer?.cancel();_locationEpoch++;if(mounted)setState((){_fix=null;_locating=false;});if(_loaded)unawaited(_gpsMarker().catchError((Object _){}));}
@@ -110,10 +111,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     await map.setGeoJsonSource('draft',{'type':'FeatureCollection','features':features});
   }
   Future<void> _addVertex(LatLng p)async{
-    if(_editingBusy||_drawing==null||_vertices.length>=4095)return;
+    if(_editingBusy||_drawing==null||_vertices.length>=4095||!p.latitude.isFinite||!p.longitude.isFinite||p.latitude.abs()>90||p.longitude.abs()>180)return;
     final epoch=++_draftEpoch;final dataEpoch=widget.controller.dataEpoch;setState(()=>_editingBusy=true);
     try{
-      if(_snapping){
+      if(_snapping&&_drawing!='measure'){
         final zoom=_map?.cameraPosition?.zoom??18;
         final metres=(8*156543.03392804097*math.cos(p.latitude*math.pi/180)/math.pow(2,zoom)).clamp(0.1,100.0).toDouble();
         final raw=await widget.controller.local.snapLocal(x:p.longitude,y:p.latitude,toleranceM:metres);
@@ -130,7 +131,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   Future<void> _endDraft(bool save)async{
     if(_editingBusy)return;
     final kind=_drawing;if(kind==null)return;
-    if(!save&&_vertices.isNotEmpty){
+    if(save&&kind=='measure'){return;}
+    if(!save&&kind!='measure'&&_vertices.isNotEmpty){
       final discard=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:Text(widget.controller.vi?'Bỏ bản nháp?':'Discard draft?'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(widget.controller.vi?'Tiếp tục vẽ':'Keep editing')),TextButton(onPressed:()=>Navigator.pop(d,true),child:Text(widget.controller.vi?'Bỏ':'Discard'))]));
       if(discard!=true||!mounted)return;
     }
@@ -141,15 +143,19 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     }
     if(!mounted)return;
     _draftEpoch++;setState((){_drawing=null;_vertices.clear();_editingBusy=false;});
+    widget.onDraftChanged?.call(false);
     try{await _preview();}catch(_){}
   }
   Future<void> _startDraft()async{
     final vi=widget.controller.vi;
     final kind=await showModalBottomSheet<String>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(leading:const Icon(Icons.straighten),title:Text(vi?'Đo khoảng cách':'Measure distance'),onTap:()=>Navigator.pop(sheet,'measure')),
+      if(widget.onSurvey!=null)ListTile(leading:const Icon(Icons.gps_fixed),title:Text(vi?'Điểm mốc / Tracklog':'Waypoints / Tracklog'),onTap:()=>Navigator.pop(sheet,'survey')),
       for(final item in ['point','line','polygon'])ListTile(title:Text(item=='point'?(vi?'Điểm':'Point'):item=='line'?(vi?'Đường':'Line'):(vi?'Vùng':'Polygon')),onTap:()=>Navigator.pop(sheet,item)),
       ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(false));}),
       ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:(){Navigator.pop(sheet);unawaited(widget.controller.history(true));}),
     ])));
+    if(kind=='survey'&&mounted){widget.onSurvey?.call();return;}
     if(kind!=null&&mounted){setState(()=>_drawing=kind);widget.onDraftChanged?.call(true);}
   }
   void _cameraIdle(){
@@ -174,6 +180,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   Future<void> _locate()async{
     if(_locating||!_foreground||!_loaded)return;
     final epoch=++_locationEpoch;
+    _fixExpiry?.cancel();
     setState((){_locating=true;_gpsError=null;_fix=null;});
     try{
       await _gpsMarker();
@@ -185,12 +192,48 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(!mounted||!_foreground||epoch!=_locationEpoch)return;
       if(DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
       setState(()=>_fix=p);
+      _fixExpiry=Timer(const Duration(seconds:30),(){
+        if(!mounted||epoch!=_locationEpoch)return;
+        setState(()=>_fix=null);
+        unawaited(_gpsMarker().catchError((Object _){}));
+      });
       await _gpsMarker();
       if(!mounted||!_foreground||epoch!=_locationEpoch)return;
       await _map?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(p.latitude,p.longitude),16));
     }catch(_){
       if(mounted&&epoch==_locationEpoch)setState(()=>_gpsError=widget.controller.vi?'Không lấy được GPS · kiểm tra quyền và tín hiệu':'GPS unavailable · check permission and signal');
     }finally{if(mounted&&epoch==_locationEpoch)setState(()=>_locating=false);}
+  }
+  double get _distance {
+    var total=0.0;
+    for(var i=1;i<_vertices.length;i++){
+      final a=_vertices[i-1],b=_vertices[i];
+      total+=Geolocator.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude);
+    }
+    return total;
+  }
+  Future<void> _coordinateVertex()async{
+    final vi=widget.controller.vi;
+    final form=GlobalKey<FormState>();
+    final lon=TextEditingController(text:_camera?.target.longitude.toStringAsFixed(7)??'');
+    final lat=TextEditingController(text:_camera?.target.latitude.toStringAsFixed(7)??'');
+    String? validate(String? text,double max){
+      final n=double.tryParse((text??'').trim());
+      return n==null||!n.isFinite||n.abs()>max?(vi?'Tọa độ không hợp lệ':'Invalid coordinate'):null;
+    }
+    LatLng? p;
+    try{
+      p=await showDialog<LatLng>(context:context,builder:(d)=>AlertDialog(
+        title:Text(vi?'Thêm đỉnh WGS84':'Add WGS84 vertex'),
+        content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+          TextFormField(controller:lon,decoration:InputDecoration(labelText:vi?'Kinh độ (X)':'Longitude (X)'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,180)),
+          TextFormField(controller:lat,decoration:InputDecoration(labelText:vi?'Vĩ độ (Y)':'Latitude (Y)'),keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),validator:(v)=>validate(v,90)),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
+        FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,LatLng(double.parse(lat.text.trim()),double.parse(lon.text.trim())));},child:Text(vi?'Thêm':'Add'))],
+      ));
+    }finally{lon.dispose();lat.dispose();}
+    if(p!=null&&mounted)await _addVertex(p);
   }
   Future<void> showLayers()async{
     final vi=widget.controller.vi;
@@ -234,8 +277,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
             const Divider(height:1),
             control(_snapping?Icons.my_location:Icons.location_searching,'Snap',_editingBusy?null:()=>setState(()=>_snapping=!_snapping)),
             control(Icons.add_location_alt_outlined,vi?'Thêm đỉnh tại tâm':'Add center vertex',_editingBusy||c==null?null:()=>unawaited(_addVertex(c.target))),
+            control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude)))),
+            control(Icons.edit_location_alt_outlined,vi?'Nhập tọa độ':'Enter coordinates',_editingBusy?null:()=>unawaited(_coordinateVertex())),
             control(Icons.undo,vi?'Xóa đỉnh cuối':'Remove last vertex',_editingBusy||_vertices.isEmpty?null:(){setState(()=>_vertices.removeLast());unawaited(_preview());}),
-            control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
+            if(_drawing!='measure')control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
             control(Icons.close,vi?'Hủy':'Cancel',_editingBusy?null:()=>unawaited(_endDraft(false))),
           ],
         ])),
@@ -250,6 +295,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           Text(c==null?'WGS84 · —':'WGS84 · ${c.target.longitude.toStringAsFixed(6)}, ${c.target.latitude.toStringAsFixed(6)}',style:Theme.of(context).textTheme.bodySmall),
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
+          if(_drawing=='measure')Text('~ ${_distance.toStringAsFixed(1)} m · '+(vi?'ước tính GPS':'geodesic estimate')),
           if(_gpsError!=null)Text(_gpsError!,style:Theme.of(context).textTheme.bodySmall),
           Text(_failed?(vi?'Lỗi tải lớp local':'Local layer unavailable'):_truncated?(vi?'Giới hạn hiển thị · phóng to':'Display limit · zoom in'):_drawing!=null?'${_drawing!} · ${_vertices.length}':_selected!=null?'ID: ${_selected!}':(vi?'GeoPackage cục bộ':'Local GeoPackage'),maxLines:2,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.bodySmall),
         ]),
