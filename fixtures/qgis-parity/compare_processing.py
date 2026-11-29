@@ -149,25 +149,63 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
         if qlineage != rlineage:
             raise ValueError(f"Spatial Join lineage mismatch: {alg}: QGIS={qlineage}, Rust={rlineage}")
         for key in ("source_code", "overlay_code"):
-            qvalues = Counter((row.get("source_feature_id"), row.get("overlay_feature_id"), row.get(key))
-                              for row in qrows if key in row)
-            rvalues = Counter((row.get("source_feature_id"), row.get("overlay_feature_id"), row.get(key))
-                              for row in rrows if key in row)
-            if qvalues and rvalues and qvalues != rvalues:
-                raise ValueError(f"Spatial Join attribute mismatch: {alg}/{key}: QGIS={qvalues}, Rust={rvalues}")
+            def attribute_values(rows: list[dict], engine: str) -> Counter:
+                if any(key not in row or row[key] is None for row in rows):
+                    raise ValueError(
+                        f"Missing Spatial Join attribute evidence: {alg}/{engine}/{key}"
+                    )
+                return Counter(
+                    (row.get("source_feature_id"), row.get("overlay_feature_id"), row[key])
+                    for row in rows
+                )
+
+            qvalues = attribute_values(qrows, "QGIS")
+            rvalues = attribute_values(rrows, "Rust")
+            if qvalues != rvalues:
+                raise ValueError(
+                    f"Spatial Join attribute mismatch: {alg}/{key}: QGIS={qvalues}, Rust={rvalues}"
+                )
         checks.append({"algorithm": alg, "features": len(qrows), "lineage": dict(qlineage)})
 
     qa, ra = q["actual"]["mixed_crs_reproject"], r["actual"]["mixed_crs_reproject"]
     if qa.get("crs") != ra.get("crs") or qa.get("crs") != "EPSG:3857":
         raise ValueError(f"Reproject CRS mismatch: QGIS={qa.get('crs')}, Rust={ra.get('crs')}")
     qrows, rrows = _compare_reproject_rows(qa, ra)
-    for key in ("x", "y"):
-        qvalues = sorted(row.get(key) for row in qrows)
-        rvalues = sorted(row.get(key) for row in rrows)
-        if any(type(v) not in (int, float) or not math.isfinite(v) for v in qvalues + rvalues):
-            raise ValueError(f"Invalid reproject coordinate: {key}")
-        if any(not math.isclose(x, y, rel_tol=0, abs_tol=1e-6) for x, y in zip(qvalues, rvalues, strict=True)):
-            raise ValueError(f"Reproject coordinate mismatch: {key}: QGIS={qvalues}, Rust={rvalues}")
+    def coordinates_by_lineage(rows: list[dict], engine: str) -> dict[tuple, list[tuple[float, float]]]:
+        grouped: dict[tuple, list[tuple[float, float]]] = defaultdict(list)
+        for row in rows:
+            source_id = row.get("source_feature_id")
+            if source_id is None:
+                raise ValueError(f"Missing Reproject source lineage: {engine}")
+            x, y = row.get("x"), row.get("y")
+            if (type(x) not in (int, float) or type(y) not in (int, float)
+                    or not math.isfinite(x) or not math.isfinite(y)):
+                raise ValueError(f"Invalid reproject coordinate: {engine}")
+            grouped[(source_id, row.get("overlay_feature_id"))].append((float(x), float(y)))
+        return grouped
+
+    qcoords = coordinates_by_lineage(qrows, "QGIS")
+    rcoords = coordinates_by_lineage(rrows, "Rust")
+    if qcoords.keys() != rcoords.keys():
+        raise ValueError(
+            f"Reproject coordinate lineage mismatch: QGIS={qcoords.keys()}, Rust={rcoords.keys()}"
+        )
+    for lineage, qpoints in qcoords.items():
+        rpoints = rcoords[lineage]
+        if len(qpoints) != len(rpoints):
+            raise ValueError(f"Reproject coordinate count mismatch: {lineage}")
+        # Pair coordinates within each feature lineage before applying tolerance;
+        # comparing X/Y axes independently can accept swapped point pairs.
+        qpoints, rpoints = sorted(qpoints), sorted(rpoints)
+        if any(
+            not math.isclose(qx, rx, rel_tol=0, abs_tol=1e-6)
+            or not math.isclose(qy, ry, rel_tol=0, abs_tol=1e-6)
+            for (qx, qy), (rx, ry) in zip(qpoints, rpoints, strict=True)
+        ):
+            raise ValueError(
+                f"Reproject coordinate mismatch for lineage {lineage}: "
+                f"QGIS={qpoints}, Rust={rpoints}"
+            )
     checks.append({"algorithm": "mixed_crs_reproject", "features": len(qrows), "crs": qa["crs"]})
 
     return {
