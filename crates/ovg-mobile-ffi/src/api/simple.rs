@@ -670,3 +670,30 @@ mod unified_tile_bridge_tests{
   w.close().unwrap();assert!(!path.exists());drop(w);fs::remove_dir_all(dir).unwrap();
  }
 }
+
+
+/// Native managed cache status. The default build has no enrolled authority.
+/// This read-only bridge cannot accept credentials, keys, clocks or leases.
+pub fn managed_sync_status(after:Option<String>,limit:u32)->Result<String,String>{
+    if !(1..=100).contains(&limit)||after.as_ref().is_some_and(|s|s.is_empty()||s.len()>128){return Err("INVALID_QUEUE_PAGE".into());}
+    #[cfg(feature="managed-sync-candidate")]
+    {
+        return crate::managed_host::with_active(|host|{
+            let cursor=host.cursor()?;
+            let rows=host.status(after.as_deref(),limit as usize)?;
+            Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows}).to_string())
+        }).or_else(|e|match e{
+            ovg_managed_mobile::Error::Locked|ovg_managed_mobile::Error::Reset|ovg_managed_mobile::Error::Scope=>Ok(serde_json::json!({"state":"locked","items":[]}).to_string()),
+            _=>Err(e.to_string()),
+        });
+    }
+    #[cfg(not(feature="managed-sync-candidate"))]
+    Ok(serde_json::json!({"state":"unavailable","items":[]}).to_string())
+}
+
+/// Closing managed authority never affects a standalone local workspace.
+pub fn managed_sync_lock()->Result<(),String>{
+    #[cfg(feature="managed-sync-candidate")]
+    crate::managed_host::detach().map_err(|e|e.to_string())?;
+    Ok(())
+}
