@@ -33,8 +33,8 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   final List<Map<String,dynamic>> _features=[];
   bool _loadedLayers=false,_loadedPlugins=false;
   int _catalogEpoch=0;
-  void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_offlineLayer=null;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
-  void _clearCatalog(){_offlineExpiry?.cancel();_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
+  void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
+  void _clearCatalog(){_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
   @override void dispose(){
@@ -127,7 +127,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
         final page=await _signin.readSyncStatus();
         if(!mounted||epoch!=_catalogEpoch)return;
         if(page.availability.name!='active')throw StateError('LEASE_EXPIRED');
-      }catch(_){if(mounted&&epoch==_catalogEpoch)setState((){_clearFeatures();_message=t('Quyền offline đã hết hạn hoặc bị khóa.','Offline lease expired or locked.');});_offlineExpiry?.cancel();}
+      }catch(_){if(mounted&&epoch==_catalogEpoch)setState((){_offlineLayer=null;_clearFeatures();_message=t('Quyền offline đã hết hạn hoặc bị khóa.','Offline lease expired or locked.');});_offlineExpiry?.cancel();}
       finally{_checkingOffline=false;}
     });
   }
@@ -153,8 +153,49 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
       },child:Text(t('Xác nhận ghi','Confirm write')))]));
     }finally{for(final c in controllers.values)c.dispose();}
     if(properties==null||!mounted||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
+    await _commitOperation(layer,scope,{'op_type':'update','feature_id':item['feature_id'],'properties':properties});
+  }
+  Future<void> _editGeometry(Map<String,dynamic> item)async{
+    final layer=_featureLayer,scope=_signin.identityScope;
+    if(layer==null||scope==null||_offlineView||_working||_uncertainOperation!=null||!_signin.catalogReady||!_nativeWgs84(layer))return;
+    final geometry=item['geometry'] as Map;
+    final kind=geometry['type'];
+    if(!['Point','LineString','Polygon'].contains(kind))return;
+    // Preserve all polygon holes. Each ring is edited separately, and
+    // submitted as a single revision-checked geometry operation.
+    final coords=geometry['coordinates'] as List;
+    final parts=kind=='Point'?[ [coords] ]:kind=='LineString'?[coords]:coords;
+    if(parts.length>32)return;
+    final controllers=<TextEditingController>[];
+    Map<String,dynamic>? result;
+    try{
+      for(final part in parts){controllers.add(TextEditingController(text:(part as List).map((p)=>(p as List).join(', ')).join('\n')));}
+      String? error;
+      result=await showDialog<Map<String,dynamic>>(context:context,builder:(d)=>StatefulBuilder(builder:(d,refresh)=>AlertDialog(title:Text(t('Chỉnh tọa độ WGS84','Edit WGS84 coordinates')),content:SizedBox(width:480,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text(t('Mỗi dòng: kinh độ, vĩ độ. Giữ nguyên số vòng polygon; vòng phải khép kín. Máy chủ kiểm tra topology trước khi ghi.','One longitude, latitude pair per line. Preserve polygon rings; each ring must close. Server validates topology before commit.')),
+        for(var i=0;i<controllers.length;i++)TextField(controller:controllers[i],minLines:1,maxLines:8,decoration:InputDecoration(labelText:kind=='Polygon'?'Ring ${i+1}':kind.toString())),
+        if(error!=null)Text(error!),
+      ]))),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:Text(t('Hủy','Cancel'))),FilledButton(onPressed:(){
+        try{
+          var count=0;
+          final parsed=controllers.map((c)=>c.text.trim().split('\n').map((line){
+            final xy=line.split(',').map((v)=>double.parse(v.trim())).toList();
+            if(++count>4096||xy.length!=2||xy.any((v)=>!v.isFinite)||xy[0].abs()>180||xy[1].abs()>90)throw StateError('COORDINATES');
+            return xy;
+          }).toList()).toList();
+          if(kind=='Point'&&parsed.single.length!=1||kind=='LineString'&&parsed.single.length<2||kind=='Polygon'&&parsed.any((r)=>r.length<4||r.first[0]!=r.last[0]||r.first[1]!=r.last[1]))throw StateError('GEOMETRY');
+          Navigator.pop(d,<String,dynamic>{'type':kind,'coordinates':kind=='Point'?parsed.single.single:kind=='LineString'?parsed.single:parsed});
+        }catch(_){refresh(()=>error=t('Tọa độ không hợp lệ hoặc vòng chưa khép kín.','Invalid coordinates or unclosed ring.'));}
+      },child:Text(t('Xác nhận ghi','Confirm write')))])));
+    }finally{for(final c in controllers)c.dispose();}
+    if(!mounted||result==null||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
+    await _commitOperation(layer,scope,{'op_type':'update','feature_id':item['feature_id'],'geometry':result});
+  }
+  bool _nativeWgs84(Map<String,dynamic> layer)=>layer['crs'] is Map&&layer['crs']['code']==4326;
+  Future<void> _commitOperation(Map<String,dynamic> layer,Scope scope,Map<String,dynamic> operation)async{
+    if(_working||_offlineView||_uncertainOperation!=null||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
     final id='mobile-${scope.session}-${MobileSignIn.newDevice()}';
-    final body=<String,dynamic>{'source_id':layer['source_id'],'operation_id':id,'base_content_revision':layer['content_revision'],'base_schema_revision':layer['schema_revision'],'consent':true,'operations':[{'op_type':'update','feature_id':item['feature_id'],'properties':properties}]};
+    final body=<String,dynamic>{'source_id':layer['source_id'],'operation_id':id,'base_content_revision':layer['content_revision'],'base_schema_revision':layer['schema_revision'],'consent':true,'operations':[operation]};
     if(utf8.encode(jsonEncode(body)).length>8192){setState(()=>_message=t('Yêu cầu vượt giới hạn 8 KiB.','Request exceeds 8 KiB.'));return;}
     await _run(()async{
       _uncertainOperation=id;
@@ -223,7 +264,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(scope!=null)Card(child:ListTile(leading:const Icon(Icons.verified_user),title:Text(t('Phiên danh tính thử nghiệm','Candidate identity session')),subtitle:Text(scope.subject))),
           if(scope!=null&&_signin.catalogReady)...[
             const Divider(),
-            MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:()async{await _signin.lockSync();if(mounted)setState(_clearFeatures);}),
+            MobileSyncPanel(key:ValueKey(scope.session),vi:widget.vi,read:_signin.readSyncStatus,lock:()async{await _signin.lockSync();if(mounted)setState((){_offlineLayer=null;_clearFeatures();});}),
             if(_uncertainOperation!=null)SelectableText('Operation ID: $_uncertainOperation'),
             OutlinedButton(onPressed:_working?null:()=>unawaited(_recoverReceipt()),child:Text(t('Tra cứu biên nhận','Recover receipt'))),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
@@ -243,6 +284,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
               ])),
               for(final item in _features)ExpansionTile(title:Text(item['feature_id'].toString()),subtitle:Text((item['geometry'] as Map)['type'].toString()),children:[
                 if(!_offlineView)OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editOnline(item)),child:Text(t('Sửa thuộc tính online','Edit attributes online'))),
+                if(!_offlineView&&_featureLayer!=null&&_nativeWgs84(_featureLayer!)&&['Point','LineString','Polygon'].contains((item['geometry'] as Map)['type']))OutlinedButton(onPressed:_working||_uncertainOperation!=null?null:()=>unawaited(_editGeometry(item)),child:Text(t('Sửa tọa độ online','Edit coordinates online'))),
                 for(final entry in (item['attributes'] as Map<String,dynamic>).entries.take(100))ListTile(dense:true,title:Text(entry.key),subtitle:Text(entry.value.toString(),maxLines:3,overflow:TextOverflow.ellipsis)),
               ]),
               if(_nextFeature!=null&&_features.length<200)TextButton(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadFeatures(_featureLayer!,more:true)),child:Text(t('Tải thêm đối tượng','Load more features'))),

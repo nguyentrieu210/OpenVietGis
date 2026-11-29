@@ -8,7 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'src/rust/api/simple.dart';
 
-/// Read-only local CAD / 3D preview using shared Rust parsers. Native units
+/// Local CAD editing and read-only 3D preview using shared Rust parsers. Native units
 /// are retained; unreferenced coordinates never become geographic features.
 class SurveyAssetsPage extends StatefulWidget{
  const SurveyAssetsPage({super.key});
