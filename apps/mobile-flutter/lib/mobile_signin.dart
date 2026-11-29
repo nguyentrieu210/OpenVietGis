@@ -93,6 +93,11 @@ final class MobileSignIn {
    final value=await action(client).timeout(const Duration(seconds:30));
    if(epoch!=_epoch||!catalogReady||!identical(client,_catalog))throw StateError('SCOPE_CLOSED');
    return value;
+  }on ProtocolError catch(e){
+   // Stale revision or oversized page is recoverable by re-reading metadata;
+   // permission errors remain fail-closed.
+   if(![409,413,422].contains(e.status)&&epoch==_epoch&&identical(client,_catalog)){client.close();_catalog=null;}
+   rethrow;
   }catch(_){
    if(epoch==_epoch&&identical(client,_catalog)){client.close();_catalog=null;}
    rethrow;
