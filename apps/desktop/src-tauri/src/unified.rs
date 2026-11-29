@@ -310,6 +310,54 @@ pub async fn unified_restore(window:WebviewWindow,u:State<'_,Unified>)->Reply<Op
  }).await
 }
 #[tauri::command]
+pub async fn unified_export_layout(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,png:Vec<u8>)->Reply<bool>{
+ let app=window.app_handle().clone();
+ work(window,u.inner().clone(),move|s|{
+  use std::io::Write;
+  if png.len()<33||png.len()>8*1024*1024||png[..8]!=[137,80,78,71,13,10,26,10]||&png[12..16]!=b"IHDR"{return Err("INVALID_LAYOUT")}
+  let w=u32::from_be_bytes(png[16..20].try_into().unwrap());let h=u32::from_be_bytes(png[20..24].try_into().unwrap());
+  if (w,h)!=(1754,1240)&&(w,h)!=(1240,1754){return Err("INVALID_LAYOUT_SIZE")}
+  let rev=number(&expected)?;s.with(handle,|store|if store.revision().map_err(err)?==rev{Ok(())}else{Err("REVISION_CONFLICT")})?;
+  let Some(file)=app.dialog().file().add_filter("A4 map PNG",&["png"]).set_file_name("map-a4.png").blocking_save_file() else{return Ok(false)};
+  let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+  if path.extension().and_then(|v|v.to_str())!=Some("png"){return Err("UNSUPPORTED_FORMAT")}
+  s.with(handle,|store|{
+   if store.revision().map_err(err)?!=rev{return Err("REVISION_CONFLICT")}
+   let mut stage=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.write_all(&png).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+   stage.persist_noclobber(&path).map_err(|_|"DESTINATION_UNAVAILABLE")?;Ok(true)
+  })
+ }).await
+}
+#[tauri::command]
+pub async fn unified_processing_registry(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|_|Ok(crate::w3_geometry::registry()))).await
+}
+#[tauri::command]
+pub async fn unified_process(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,request:crate::w3_geometry::Request,publish:bool,request_id:Uuid)->Reply<Value>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+ let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
+ work(window,u.inner().clone(),move|s|{let _slot=slot;s.with(handle,|store|crate::w3_geometry::run(store,number(&expected)?,request,&read.token.flag,publish))}).await
+}
+#[tauri::command]
+pub async fn unified_snap_candidates(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,layers:Vec<Uuid>,bbox:[f64;4],exclude:Option<crate::w3_geometry::FeatureRef>)->Reply<Value>{
+ work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+  let r=number(&expected)?;if layers.is_empty()||layers.len()>8||bbox.iter().any(|x|!x.is_finite())||bbox[0]>=bbox[2]||bbox[1]>=bbox[3]||bbox[0]< -180.||bbox[2]>180.||bbox[1]< -85.05112878||bbox[3]>85.05112878||bbox[2]-bbox[0]>2.||bbox[3]-bbox[1]>2.{return Err("SNAP_BOUNDS_UNSUPPORTED")}
+  let mut seen=std::collections::HashSet::new();let mut rows=Vec::new();let mut bytes=0;
+  for layer in layers{if !seen.insert(layer){return Err("INVALID_LAYER")}
+   let mut cursor=0;
+   loop{let p=store.query(layer,bbox,cursor,64,r).map_err(err)?;
+    for f in p.rows{if exclude.is_some_and(|v|v.layer==layer&&v.feature==f.id){continue}
+     let g=ovg_spatial::parse_xy_wkb(&f.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+     let value=serde_json::json!({"layer":layer,"feature":f.id,"geometry":ovg_spatial::to_geojson(&g.geometry)});
+     bytes+=value.to_string().len();if rows.len()>=128||bytes>1024*1024{return Err("SNAP_DENSITY_LIMIT")}rows.push(value);
+    }
+    match p.next{Some(n) if n>cursor=>cursor=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
+   }
+  }Ok(serde_json::json!({"revision":r.to_string(),"rows":rows}))
+ })).await
+}
+#[tauri::command]
 pub async fn unified_portable_transform(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,expected:String,source:u32,target:u32,xy:Vec<[f64;2]>)->Reply<Value>{
  work(window,u.inner().clone(),move|s|s.with(handle,|store|{
   if store.revision().map_err(err)?!=number(&expected)?{return Err("REVISION_CONFLICT")}

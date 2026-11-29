@@ -14,7 +14,7 @@ type Pick={kind:"footprint"|"model"|"terrain";id:string};
 type MeshGroup={id:Pick;positions:number[];color:Cesium.Color};
 export type ProjectImagery={name:string;url:string;bounds:[number,number,number,number];maxzoom:number};
 export type LegacyImagery={id:"google-satellite"|"google-hybrid";name:string;url:string;maxzoom:number;credit:string};
-type SceneOptions={localMesh?:{nodes:readonly (readonly [number,number,number])[];triangles:readonly number[];minHeight:number;maxHeight:number;dataset?:{frames:readonly (readonly (number|null)[])[];min:number;max:number}};pointCloud?:readonly {longitude:number;latitude:number;height:number;intensity:number;rgb?:readonly [number,number,number]}[];pointStyle?:{colorMode:"height"|"intensity"|"rgb";pixelSize:number};vectors?:readonly SharedVector[];initialBasemap?:string;onBasemapChange?:(id:string)=>void;legacyImagery?:readonly LegacyImagery[];imagery?:readonly ProjectImagery[];terrain?:TerrainGrid;model?:PlacedModel;models?:readonly NamedModel[];onModelPick?:(id:string)=>void};
+type SceneOptions={offlineOnly?:boolean;localMesh?:{nodes:readonly (readonly [number,number,number])[];triangles:readonly number[];minHeight:number;maxHeight:number;dataset?:{frames:readonly (readonly (number|null)[])[];min:number;max:number}};pointCloud?:readonly {longitude:number;latitude:number;height:number;intensity:number;rgb?:readonly [number,number,number]}[];pointStyle?:{colorMode:"height"|"intensity"|"rgb";pixelSize:number};vectors?:readonly SharedVector[];initialBasemap?:string;onBasemapChange?:(id:string)=>void;legacyImagery?:readonly LegacyImagery[];imagery?:readonly ProjectImagery[];terrain?:TerrainGrid;model?:PlacedModel;models?:readonly NamedModel[];onModelPick?:(id:string)=>void};
 const abortError=()=>new DOMException("Aborted","AbortError");
 let runtime:Promise<C>|undefined;
 export function loadCesium():Promise<C>{
@@ -49,7 +49,7 @@ function getCamera(c:C,widget:Cesium.CesiumWidget,maxPitch=75):GeographicCamera{
  const pitch=range>0?Math.asin(clamp(-offset.z/range,-1,1)):camera.pitch;
  return {longitude:c.Math.toDegrees(ll.longitude),latitude,zoom:clamp(Math.log2(40075016.6856*Math.max(.08,Math.cos(ll.latitude))/Math.max(5,range)),0,22),bearing:c.Math.toDegrees(c.Math.negativePiToPi(heading)),pitch:clamp(90+c.Math.toDegrees(pitch),0,maxPitch)};
 }
-function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initial:GeographicCamera,imagery:readonly ProjectImagery[]=[],legacyImagery:readonly LegacyImagery[]=[],initialBasemap?:string,onBasemapChange?:(id:string)=>void){
+function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initial:GeographicCamera,imagery:readonly ProjectImagery[]=[],legacyImagery:readonly LegacyImagery[]=[],initialBasemap?:string,onBasemapChange?:(id:string)=>void,offlineOnly=false){
  const scene=widget.scene,controller=scene.screenSpaceCameraController,E=c.CameraEventType,M=c.KeyboardEventModifier;
  // Globe-ray camera navigation avoids synchronous GPU depth-buffer readback on drag.
  scene.useDepthPicking=false;
@@ -79,9 +79,9 @@ function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initia
  };
  quality.onchange=resolution;
  const resize=new ResizeObserver(resolution);resize.observe(surface);
- const cleanImagery=imagery.filter(i=>i.name&&i.bounds.length===4&&i.bounds.every(Number.isFinite)&&i.bounds[0]>=-180&&i.bounds[2]<=180&&i.bounds[1]>=-85.0512&&i.bounds[3]<=85.0512&&i.bounds[0]<i.bounds[2]&&i.bounds[1]<i.bounds[3]&&Number.isInteger(i.maxzoom)&&i.maxzoom>=0&&i.maxzoom<=24&&/^\/api\/v1\/organizations\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+\/raster\/layers\/[A-Za-z0-9_-]+\/tiles\/\{z\}\/\{x\}\/\{y\}\.png$/.test(i.url));
- const legacy=legacyImagery.filter(i=>i.id==="google-satellite"&&i.url==="https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"||i.id==="google-hybrid"&&i.url==="https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}");
- const imagerySelect=choice("Ảnh nền 3D",[...legacy.map(i=>[i.id,i.name+" (legacy)"] as const),["natural","Natural Earth"],["sentinel","Vệ tinh Sentinel-2 (10 m)"],...cleanImagery.map((i,n)=>["project-"+n,i.name] as const)]);
+ const cleanImagery=(offlineOnly?[]:imagery).filter(i=>i.name&&i.bounds.length===4&&i.bounds.every(Number.isFinite)&&i.bounds[0]>=-180&&i.bounds[2]<=180&&i.bounds[1]>=-85.0512&&i.bounds[3]<=85.0512&&i.bounds[0]<i.bounds[2]&&i.bounds[1]<i.bounds[3]&&Number.isInteger(i.maxzoom)&&i.maxzoom>=0&&i.maxzoom<=24&&/^\/api\/v1\/organizations\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+\/raster\/layers\/[A-Za-z0-9_-]+\/tiles\/\{z\}\/\{x\}\/\{y\}\.png$/.test(i.url));
+ const legacy=(offlineOnly?[]:legacyImagery).filter(i=>i.id==="google-satellite"&&i.url==="https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"||i.id==="google-hybrid"&&i.url==="https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}");
+ const imagerySelect=choice("Ảnh nền 3D",[...legacy.map(i=>[i.id,i.name+" (legacy)"] as const),["natural","Natural Earth"],...(offlineOnly?[]:[["sentinel","Vệ tinh Sentinel-2 (10 m)"]] as const),...cleanImagery.map((i,n)=>["project-"+n,i.name] as const)]);
  let overlay:Cesium.ImageryLayer|undefined;imagerySelect.value="natural";
  const info=document.createElement("div");info.className="ovg-earth-imagery-status";info.setAttribute("role","status");info.textContent="Natural Earth · ảnh tổng quan";
  imagerySelect.onchange=()=>{
@@ -93,7 +93,7 @@ function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initia
    overlay=widget.imageryLayers.addImageryProvider(provider);
    info.textContent=selected.name+" · nguồn legacy không chính thức";
    provider.errorEvent.addEventListener(()=>{if(imagerySelect.value===selected.id)info.textContent="Nguồn Google legacy không phản hồi; ảnh tổng quan vẫn hiển thị"});
-  }else if(imagerySelect.value==="sentinel"){
+  }else if(!offlineOnly&&imagerySelect.value==="sentinel"){
    const provider=new c.UrlTemplateImageryProvider({url:"https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",tilingScheme:new c.WebMercatorTilingScheme(),maximumLevel:14,credit:new c.Credit("EOX · Sentinel-2 cloudless (Copernicus 2016/2017)",true)});
    overlay=widget.imageryLayers.addImageryProvider(provider);
    info.textContent="Sentinel-2 · 10 m, không phải ảnh độ phân giải thửa đất";
@@ -106,7 +106,7 @@ function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initia
   }else info.textContent="Natural Earth · ảnh tổng quan";
   scene.requestRender();
  };
- if(legacy.some(i=>i.id===initialBasemap)||initialBasemap==="sentinel"){imagerySelect.value=initialBasemap!;imagerySelect.dispatchEvent(new Event("change"))}
+ if(!offlineOnly&&(legacy.some(i=>i.id===initialBasemap)||initialBasemap==="sentinel")){imagerySelect.value=initialBasemap!;imagerySelect.dispatchEvent(new Event("change"))}
  settings.append(info);
  const help=document.createElement("small");help.textContent="Trái: nắm và kéo địa cầu · Phải xuống/lên: zoom · Cuộn: zoom tại con trỏ · Giữa/Ctrl: xoay 360° và nghiêng · N/U/R: đặt lại";settings.append(help);
  const details=document.createElement("details");details.className="ovg-earth-settings-menu";const summary=document.createElement("summary");summary.textContent="Hiển thị 3D";details.append(summary,settings);tools.append(details);
@@ -362,7 +362,7 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   }
   if(extras?.pointCloud)replacePointCloud(extras.pointCloud);
   setCamera(c,widget,camera);
-  cleanupNav=addNavigation(c,widget,surface,camera,extras?.imagery,extras?.legacyImagery,extras?.initialBasemap,extras?.onBasemapChange);
+  cleanupNav=addNavigation(c,widget,surface,camera,extras?.imagery,extras?.legacyImagery,extras?.initialBasemap,extras?.onBasemapChange,extras?.offlineOnly);
   let waitingForModels=true;scene.postRender.addEventListener(()=>{if(waitingForModels&&[...modelLayers.values()].every(v=>v.primitive.ready)){waitingForModels=false;applyModelHighlight();render()}});
   widget.screenSpaceEventHandler.setInputAction((e:{position:Cesium.Cartesian2})=>{
    if(!active||disposed||!widget)return;

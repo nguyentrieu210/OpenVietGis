@@ -166,6 +166,21 @@ mod durable_tests{
 }
 
 #[tauri::command]
+pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,chunk:u32,request_id:Uuid)->Reply<tauri::ipc::Response>{
+ trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+ let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
+ let bytes=work(window,u.inner().clone(),move|s|{
+  let _slot=slot;if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+  let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|match &e.asset{
+   Asset::Glb(a) if chunk==0=>Ok(a.bytes()),
+   Asset::Las(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
+   Asset::Cloud(a) if e.info.epsg==Some(4326)=>a.chunk(chunk),
+   _=>Err("SCENE_ASSET_UNSUPPORTED")
+  })?;
+  if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}if b.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}Ok(b)
+ }).await?;Ok(tauri::ipc::Response::new(bytes))
+}
+#[tauri::command]
 pub async fn unified_render_raster(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,z:u8,x:u32,y:u32,band:Option<usize>,stretch:Option<[f64;2]>,request_id:Uuid)->Reply<tauri::ipc::Response>{
  trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
  let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};

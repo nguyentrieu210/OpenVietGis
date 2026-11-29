@@ -123,7 +123,17 @@ export const nativeProviders={
  pointSummary:(handle:string,layer:string,expected:string,spatial:boolean)=>host().core.invoke<Record<string,unknown>>("native_point_summary",{handle,layer,expected,spatial}),
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[]}|null>("native_raster_preview",{handle,band})
 };
+export type ProcessingRef={layer:string;feature:string};
+export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join";
+export type ProcessingRequest={operation:ProcessingOp;left:ProcessingRef[];right:ProcessingRef[];distance:number|null;name:string};
+export type ProcessingCapability={id:string;enabled:boolean;input?:string;coordinate_model?:string;reason?:string};
+export type ProcessingResult={revision:string;count:number;layer?:string;data?:GeoJSON.FeatureCollection};
 export const unified={
+ exportLayout:(handle:string,expected:string,png:number[])=>host().core.invoke<boolean>("unified_export_layout",{handle,expected,png}),
+ processingRegistry:(handle:string)=>host().core.invoke<ProcessingCapability[]>("unified_processing_registry",{handle}),
+ process:(handle:string,expected:string,request:ProcessingRequest,publish:boolean,requestId:string)=>host().core.invoke<ProcessingResult>("unified_process",{handle,expected,request,publish,requestId}),
+ snapCandidates:(handle:string,expected:string,layers:string[],bbox:[number,number,number,number],exclude:ProcessingRef|null)=>host().core.invoke<{revision:string;rows:{layer:string;feature:string;geometry:GeoJSON.Geometry}[]}>("unified_snap_candidates",{handle,expected,layers,bbox,exclude}),
+
  portableTransform:(handle:string,expected:string,source:number,target:number,xy:[number,number][])=>host().core.invoke<{coordinates:[number,number][];operation:string;source:number;target:number}>("unified_portable_transform",{handle,expected,source,target,xy}),
  feature:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<GeoJSON.Feature>("unified_feature",{handle,layer,feature,expected}),
  importGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<{revision:string}|null>("unified_import_geojson",{handle,layer,expected}),
@@ -160,6 +170,13 @@ export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:numb
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
 export const unifiedAssets={
+ scene:async(handle:string,id:string,expected:string,chunk:number,signal:AbortSignal)=>{
+  if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk,requestId});if(signal.aborted)throw new DOMException("Aborted","AbortError");const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b}finally{signal.removeEventListener("abort",cancel)}
+ },
+
  renderRaster:async(handle:string,id:string,expected:string,z:number,x:number,y:number,band:number|null,stretch:[number,number]|null,signal:AbortSignal)=>{
   if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
   const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
