@@ -31,3 +31,11 @@
 - `corepack pnpm@12.21.0 --filter @openvietgis/web-next exec tsc --noEmit` — exit 0.
 - Both commands ran on Windows x64 with Node `24.20.0` and emitted the repository engine warning (`>=26 <27`). These focused checks do not qualify the Node 26 CI gate or close SPEC 074 acceptance.
 - `git diff 1f5ea0c0dfe0130459227ecc344cc9b273fd17b8 HEAD --check` — exit 0; the code change is limited to the two new transport tests.
+
+## Windows CAD sidecar build and handshake — code SHA `314eba1d7b4db8a74019b8dad55424d4100b9f43`
+
+- Pinned source: OpenVietCAD `3e738a2447d0cccf196f3b0f81823cd6a3e1d62d`, clean tracked worktree, Windows x64, stable MSVC toolchain.
+- `cargo +stable build --release --locked --bin OpenCADStudio` — exit 0 after 109 minutes. Binary: `target/release/OpenCADStudio.exe`, 265,688,576 bytes, SHA-256 `afeb08e165e1cfe4e052a81874ae9ed0ab0fe29f71685b206c937b86ea16941f`. Upstream emitted warnings; no compile errors.
+- `cargo +stable run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- package-cad-sidecar --source <pinned-source> --binary <binary> --resource-root <temp-resource-root>` — exit 0; generated pinned manifest, license and source pointer.
+- `cargo +stable run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- verify-cad-package --resource-root <temp-resource-root>` — exit 0; verified manifest digest and license/source metadata, then launched the packaged binary in a temporary directory with restricted environment and validated its bounded stdio `--serve` ready/state handshake.
+- This qualifies a local Windows binary build and package handshake only. It does not qualify a Tauri installer, signing, upgrade/rollback, malware/security review, CAD editing workflows, or macOS/Linux packages; those acceptance gates remain open.
