@@ -99,7 +99,7 @@
       "title": "Network Analysis / Phân tích mạng",
       "command": "gis_professional_preview",
       "capability": "professional_preview",
-      "instructions": "Use supplied directed graph for Preview or choose Find route on layer with exact revision pins. Layer routing requires EPSG:3857 LineString and shared vertices; bidirectional map-distance cost, no inferred turn restrictions. Exports preview geometry only.",
+      "instructions": "Use supplied directed graph or a revision-pinned EPSG:3857 LineString layer. Optional explicit direction and prohibited-turn rules refer to selected feature IDs and exact shared vertices. Forward follows stored vertex order. Unspecified roads are bidirectional. Cost is map distance; export WGS84 GeoJSON for Core import. No automatic traffic or turn inference.",
       "sample": {
         "operation": "route",
         "node_count": 4,
@@ -136,7 +136,10 @@
               "layer_id": "10000000-0000-0000-0000-000000000001",
               "content_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "schema_revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-              "feature_ids": []
+              "feature_ids": [
+                "road_a",
+                "road_b"
+              ]
             },
             "start": [
               0,
@@ -146,7 +149,29 @@
               2,
               3
             ],
-            "tolerance": 0.1
+            "tolerance": 0.1,
+            "rules": {
+              "directions": [
+                {
+                  "feature_id": "road_a",
+                  "direction": "forward"
+                },
+                {
+                  "feature_id": "road_b",
+                  "direction": "both"
+                }
+              ],
+              "prohibited_turns": [
+                {
+                  "from_feature": "road_a",
+                  "via": [
+                    1,
+                    0
+                  ],
+                  "to_feature": "road_b"
+                }
+              ]
+            }
           }
         }
       ]

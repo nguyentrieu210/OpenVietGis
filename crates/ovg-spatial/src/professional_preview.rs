@@ -142,6 +142,89 @@ fn route(n: usize, edges: Vec<Edge>, start: usize, end: usize) -> Result<Value, 
     path.reverse();
     Ok(json!({"reachable":true,"path":path,"cost":dist[end],"directed":true}))
 }
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TravelDirection {
+    Both,
+    Forward,
+    Reverse,
+    Closed,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadDirection {
+    pub feature_id: String,
+    pub direction: TravelDirection,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnRestriction {
+    pub from_feature: String,
+    pub via: [f64; 2],
+    pub to_feature: String,
+}
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoutingRules {
+    #[serde(default)]
+    pub directions: Vec<RoadDirection>,
+    #[serde(default)]
+    pub prohibited_turns: Vec<TurnRestriction>,
+}
+/// Dijkstra on incoming directed-edge states. A node alone is insufficient
+/// when the legal outgoing edges depend on how the junction was reached.
+fn turn_route(
+    n: usize,
+    edges: &[Edge],
+    start: usize,
+    end: usize,
+    forbidden: &BTreeSet<(usize, usize)>,
+) -> Result<Value, AppError> {
+    if n == 0 || n > 256 || start >= n || end >= n || edges.len() > 1024 {
+        return Err(bad());
+    }
+    let sentinel = edges.len();
+    let mut adjacency = vec![Vec::new(); n];
+    for (i, e) in edges.iter().enumerate() {
+        if e.from >= n || e.to >= n || e.from == e.to || !bounded(e.cost, 1e12) || e.cost < 0. {
+            return Err(bad());
+        }
+        if !e.blocked {
+            adjacency[e.from].push(i);
+        }
+    }
+    let mut dist = vec![f64::INFINITY; sentinel + 1];
+    let mut prev = vec![None; sentinel + 1];
+    let mut done = vec![false; sentinel + 1];
+    dist[sentinel] = 0.;
+    for _ in 0..=sentinel {
+        let Some(u) = (0..=sentinel)
+            .filter(|i| !done[*i] && dist[*i].is_finite())
+            .min_by(|a, b| dist[*a].total_cmp(&dist[*b]).then(a.cmp(b)))
+        else {
+            break;
+        };
+        done[u] = true;
+        let at = if u == sentinel { start } else { edges[u].to };
+        if at == end {
+            let mut path = vec![at];
+            let mut cur = u;
+            while cur != sentinel {
+                path.push(edges[cur].from);
+                cur = prev[cur].ok_or_else(bad)?;
+            }
+            path.reverse();
+            return Ok(json!({"reachable":true,"path":path,"cost":dist[u]}));
+        }
+        for &v in &adjacency[at] {
+            if !done[v] && !forbidden.contains(&(u, v)) && dist[u] + edges[v].cost < dist[v] {
+                dist[v] = dist[u] + edges[v].cost;
+                prev[v] = Some(u);
+            }
+        }
+    }
+    Ok(json!({"reachable":false,"path":[],"cost":null}))
+}
 /// Build a bounded, bidirectional graph from explicitly noded projected lines.
 /// Only identical vertices connect. Crossings without a common vertex do not
 /// connect, and no direction or turn restrictions are inferred.
@@ -151,7 +234,29 @@ pub fn network_preview(
     end: [f64; 2],
     tolerance: f64,
 ) -> Result<Value, AppError> {
+    network_preview_with_rules(lines, start, end, tolerance, &RoutingRules::default())
+}
+pub fn network_preview_with_rules(
+    lines: &Value,
+    start: [f64; 2],
+    end: [f64; 2],
+    tolerance: f64,
+    rules: &RoutingRules,
+) -> Result<Value, AppError> {
     let rows = lines.as_array().ok_or_else(bad)?;
+    if rules.directions.len() > 128 || rules.prohibited_turns.len() > 128 {
+        return Err(bad());
+    }
+    let mut directions = std::collections::BTreeMap::new();
+    for d in &rules.directions {
+        if directions
+            .insert(d.feature_id.as_str(), d.direction)
+            .is_some()
+        {
+            return Err(bad());
+        }
+    }
+    let mut undirected = BTreeSet::new();
     if rows.is_empty()
         || rows.len() > 128
         || !(0.001..=1000.).contains(&tolerance)
@@ -181,7 +286,7 @@ pub fn network_preview(
         {
             return Err(bad());
         }
-        let mut prev = None;
+        let mut prev: Option<usize> = None;
         for pt in pts {
             let idx = match nodes.iter().position(|p| *p == pt) {
                 Some(i) => i,
@@ -199,16 +304,21 @@ pub fn network_preview(
                 }
                 // Duplicate overlapping edges are ambiguous: refuse instead of
                 // silently choosing which source feature is traversed.
-                for pair in [(p, idx), (idx, p)] {
-                    if edge_sources.insert(pair, id).is_some() {
-                        return Err(bad());
-                    }
+                if !undirected.insert((p.min(idx), p.max(idx))) {
+                    return Err(bad());
+                }
+                let direction = directions.get(id).copied().unwrap_or(TravelDirection::Both);
+                if matches!(direction, TravelDirection::Both | TravelDirection::Forward) {
+                    edge_sources.insert((p, idx), id);
+                }
+                if matches!(direction, TravelDirection::Both | TravelDirection::Reverse) {
+                    edge_sources.insert((idx, p), id);
                 }
             }
             prev = Some(idx);
         }
     }
-    if edge_sources.len() > 1024 {
+    if directions.keys().any(|id| !ids.contains(id)) || edge_sources.len() > 1024 {
         return Err(bad());
     }
     let nearest = |p: [f64; 2]| {
@@ -222,7 +332,7 @@ pub fn network_preview(
     };
     let (a, da) = nearest(start)?;
     let (b, db) = nearest(end)?;
-    let edges = edge_sources
+    let edges: Vec<Edge> = edge_sources
         .keys()
         .map(|&(from, to)| Edge {
             from,
@@ -231,19 +341,78 @@ pub fn network_preview(
             blocked: false,
         })
         .collect();
-    let result = route(nodes.len(), edges, a, b)?;
+    let mut forbidden = BTreeSet::new();
+    let mut seen_turns = BTreeSet::new();
+    for t in &rules.prohibited_turns {
+        if t.from_feature == t.to_feature
+            || !ids.contains(t.from_feature.as_str())
+            || !ids.contains(t.to_feature.as_str())
+        {
+            return Err(bad());
+        }
+        let via = nodes.iter().position(|p| *p == t.via).ok_or_else(bad)?;
+        if !seen_turns.insert((t.from_feature.as_str(), via, t.to_feature.as_str())) {
+            return Err(bad());
+        }
+        let incoming = edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.to == via && edge_sources[&(e.from, e.to)] == t.from_feature)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let outgoing = edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.from == via && edge_sources[&(e.from, e.to)] == t.to_feature)
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        if incoming.is_empty() || outgoing.is_empty() {
+            return Err(bad());
+        }
+        for i in &incoming {
+            for j in &outgoing {
+                forbidden.insert((*i, *j));
+            }
+        }
+        if forbidden.len() > 16384 {
+            return Err(bad());
+        }
+    }
+    let result = turn_route(nodes.len(), &edges, a, b, &forbidden)?;
     let path: Vec<usize> = serde_json::from_value(result["path"].clone()).map_err(|_| bad())?;
     let coordinates = path.iter().map(|i| nodes[*i]).collect::<Vec<_>>();
     let features = path
         .windows(2)
         .map(|p| edge_sources[&(p[0], p[1])])
         .collect::<Vec<_>>();
+    // Export uses the same qualified portable CRS kernel as Core. Keep the
+    // projected preview separate from RFC7946 longitude/latitude coordinates.
+    use crate::{Coord2D, PortableTransformKernel, TransformBackend};
+    let export_geojson = if coordinates.len() >= 2 {
+        let kernel = PortableTransformKernel::new();
+        let lonlat = coordinates
+            .iter()
+            .map(|p| {
+                let q = kernel.transform_point(3857, 4326, Coord2D::new(p[0], p[1]))?;
+                Ok::<_, AppError>([q.x, q.y])
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if lonlat.windows(2).any(|p| (p[0][0] - p[1][0]).abs() > 180.) {
+            return Err(bad());
+        }
+        json!({"type":"FeatureCollection","features":[{"type":"Feature",
+            "geometry":{"type":"LineString","coordinates":lonlat},
+            "properties":{"cost_map_units":result["cost"],"network_model":"explicit_shared_vertices",
+            "direction_rule_count":rules.directions.len(),"prohibited_turn_count":rules.prohibited_turns.len()}}]})
+    } else {
+        Value::Null
+    };
     Ok(
         json!({"reachable":result["reachable"],"cost_map_units":result["cost"],"crs":3857,
       "start_snap_distance":da,"end_snap_distance":db,"node_count":nodes.len(),
       "geometry":if coordinates.len()>=2{json!({"type":"LineString","coordinates":coordinates})}else{Value::Null},
-      "traversed_feature_ids":features,"network_model":"bidirectional_explicit_shared_vertices",
-      "distance_basis":"web_mercator_map_units_not_ground_distance","turn_restrictions_applied":false,"effect":"preview_only"}),
+      "traversed_feature_ids":features,"network_model":if rules.directions.is_empty(){"bidirectional_explicit_shared_vertices"}else{"explicit_direction_shared_vertices"},
+      "distance_basis":"web_mercator_map_units_not_ground_distance","turn_restrictions_applied":!rules.prohibited_turns.is_empty(),"direction_rule_count":rules.directions.len(),"prohibited_turn_count":rules.prohibited_turns.len(),"export_geojson":export_geojson,"effect":"preview_only"}),
     )
 }
 fn statistics(crs: u32, s: Vec<Sample>, band: f64, area: f64) -> Result<Value, AppError> {
@@ -651,6 +820,74 @@ mod tests {
     use super::*;
     fn run(v: Value) -> Result<Value, AppError> {
         preview(&v.to_string())
+    }
+    #[test]
+    fn network_turn_restriction_uses_incoming_edge_state() {
+        let lines = json!([
+          {"feature_id":"a","geometry":{"type":"LineString","coordinates":[[0,0],[1,0]]}},
+          {"feature_id":"b","geometry":{"type":"LineString","coordinates":[[1,0],[2,0]]}},
+          {"feature_id":"c","geometry":{"type":"LineString","coordinates":[[0,0],[0,1],[1,0]]}}
+        ]);
+        let rules:RoutingRules=serde_json::from_value(json!({"directions":[{"feature_id":"a","direction":"forward"},{"feature_id":"b","direction":"forward"},{"feature_id":"c","direction":"forward"}],
+          "prohibited_turns":[{"from_feature":"a","via":[1,0],"to_feature":"b"}]})).unwrap();
+        let r = network_preview_with_rules(&lines, [0., 0.], [2., 0.], 0.1, &rules).unwrap();
+        let export = &r["export_geojson"];
+        assert_eq!(export["type"], "FeatureCollection");
+        assert_eq!(
+            export["features"][0]["geometry"]["coordinates"][0],
+            json!([0., 0.])
+        );
+        let lon = export["features"][0]["geometry"]["coordinates"][3][0]
+            .as_f64()
+            .unwrap();
+        assert!((lon - 2. / 111319.49079327357).abs() < 1e-10);
+        assert_eq!(r["traversed_feature_ids"], json!(["c", "c", "b"]));
+        assert!((r["cost_map_units"].as_f64().unwrap() - (2. + 2f64.sqrt())).abs() < 1e-10);
+        assert_eq!(
+            network_preview_with_rules(&lines, [2., 0.], [0., 0.], 0.1, &rules).unwrap()
+                ["reachable"],
+            false
+        );
+        let invalid: RoutingRules = serde_json::from_value(
+            json!({"directions":[{"feature_id":"missing","direction":"closed"}]}),
+        )
+        .unwrap();
+        assert!(network_preview_with_rules(&lines, [0., 0.], [2., 0.], 0.1, &invalid).is_err());
+    }
+    #[test]
+    fn network_reverse_closed_and_invalid_turn_contract() {
+        let lines = json!([
+            {"feature_id":"a","geometry":{"type":"LineString","coordinates":[[0,0],[1,0]]}},
+            {"feature_id":"b","geometry":{"type":"LineString","coordinates":[[1,0],[2,0]]}}
+        ]);
+        let reverse: RoutingRules = serde_json::from_value(
+            json!({"directions":[{"feature_id":"a","direction":"reverse"}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            network_preview_with_rules(&lines, [0., 0.], [2., 0.], 0.1, &reverse).unwrap()
+                ["reachable"],
+            false
+        );
+        assert_eq!(
+            network_preview_with_rules(&lines, [2., 0.], [0., 0.], 0.1, &reverse).unwrap()
+                ["reachable"],
+            true
+        );
+        let closed: RoutingRules =
+            serde_json::from_value(json!({"directions":[{"feature_id":"b","direction":"closed"}]}))
+                .unwrap();
+        let r = network_preview_with_rules(&lines, [0., 0.], [2., 0.], 0.1, &closed).unwrap();
+        assert_eq!(r["reachable"], false);
+        assert!(r["export_geojson"].is_null());
+        for v in [
+            json!({"directions":[{"feature_id":"a","direction":"forward"},{"feature_id":"a","direction":"reverse"}]}),
+            json!({"prohibited_turns":[{"from_feature":"a","via":[0,0],"to_feature":"b"}]}),
+            json!({"directions":[{"feature_id":"b","direction":"closed"}],"prohibited_turns":[{"from_feature":"a","via":[1,0],"to_feature":"b"}]}),
+        ] {
+            let r: RoutingRules = serde_json::from_value(v).unwrap();
+            assert!(network_preview_with_rules(&lines, [0., 0.], [2., 0.], 0.1, &r).is_err());
+        }
     }
     #[test]
     fn network_shared_vertex_and_disconnected_crossing() {

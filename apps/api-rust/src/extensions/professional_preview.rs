@@ -168,6 +168,8 @@ struct NetworkLayer {
     start: [f64; 2],
     end: [f64; 2],
     tolerance: f64,
+    #[serde(default)]
+    rules: ovg_spatial::professional_preview::RoutingRules,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -211,11 +213,12 @@ pub(super) async fn network(read: &mut ProjectRead<'_>, raw: &str) -> Result<Val
     let pinned = ovg_storage::professional::plugin_network_lines(read, &n.primary.checked()?)
         .await
         .map_err(super::processing_plan::edit_error)?;
-    let route = ovg_spatial::professional_preview::network_preview(
+    let route = ovg_spatial::professional_preview::network_preview_with_rules(
         &pinned["lines"],
         n.start,
         n.end,
         n.tolerance,
+        &n.rules,
     )?;
     Ok(
         json!({"source_id":pinned["source_id"],"content_revision":pinned["content_revision"],"schema_revision":pinned["schema_revision"],"result":route}),
