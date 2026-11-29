@@ -83,3 +83,8 @@ Source checks alone are not runtime acceptance. Missing external branch objects 
 | Spatial-mode full production fixture classic and Dockview beta | PASS both, including plugin and access revocation |
 | Ruff 0.17.5 full Python lint scope | PASS local; migration DB/runtime qualification not executed |
 | Dedicated UI, Rust MCP, E15 at 9b9bf98 | PASS remote; new commit CI pending |
+
+| E17 keyboard processing receipt fixture, exact input refs and retry/batch recovery | PASS local production fixture |
+| Desktop PR123 / Photo PR124 | PASS frontend build, each 8/8 focused tests and appearance smoke with mocked IPC; native/renderer qualification pending |
+| AI PR125 | PASS Web build and 3/3 session guard tests; actual relay/visual qualification pending |
+| Dedicated 08603ff UI, Rust MCP, E15, QGIS connector, E06/E08 | PASS remote; final root/E17 pending |
