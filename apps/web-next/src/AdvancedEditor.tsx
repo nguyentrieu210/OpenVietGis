@@ -14,7 +14,7 @@ import {formValues,validateForm,type FormValues} from "./attribute-form-layout";
 import {attachVertexHandles} from "./gpu-vertex-handles";
 import {snapCoordinate,snapLabel,type WorkspacePrefs} from "./LayerProperties";
 import "./advanced-editor.css";
-import {derive,fmtArea,fmtLength,lineLength} from "./geom-measure";
+import {derive,fmtArea,fmtLength,lineLength} from "./geometry/geom-measure";
 type XY=[number,number];
 type Mode="new"|"vertex"|"split"|"merge"|"bulk"|"attribute"|"form";
 type Field={field_id:string;name:string;type:"text"|"integer"|"decimal"|"boolean"|"timestamp";nullable:boolean};

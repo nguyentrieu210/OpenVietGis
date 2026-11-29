@@ -1,4 +1,5 @@
 # Native geometry kernel
+Source: `crates/ovg-spatial/wasm/geometry.rs`. This directory contains only the build tooling.
 Rust 1.85.1, wasm32-unknown-unknown, no third-party dependencies. Rebuild:
 `rustup target add wasm32-unknown-unknown --toolchain 1.85.1` then
 `bash tools/geometry-wasm/build.sh`. The checked-in artifact lets existing

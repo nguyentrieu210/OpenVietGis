@@ -37,7 +37,7 @@ try{
   const records=projectSnapRecords(g,p=>p,false),worker=await request("/src/snap-index.worker.ts",records);
   const workerParity=worker.ok&&JSON.stringify(queryPreparedSnapIndex(worker.index,[50000,0],5))===JSON.stringify(querySnapRecords(records,[50000,0],5));
   const t=performance.now(),coldCandidates=indexedSnapCandidates(m,"synthetic",g,p=>p,false,[50000,0],5),asyncColdMs=performance.now()-t;
-  const metrics=await request("/src/geometry-metrics.worker.ts",{type:"LineString",coordinates:[[106,10],[106.001,10]]});
+  const metrics=await request("/src/geometry/geometry-metrics.worker.ts",{type:"LineString",coordinates:[[106,10],[106.001,10]]});
   const frames=[];let last=performance.now();m.on("render",()=>{const now=performance.now();frames.push(now-last);last=now});
   m.easeTo({center:[106.601,10.601],zoom:15,bearing:20,duration:600});await new Promise(r=>m.once("moveend",r));
   frames.sort((a,b)=>a-b);dispose();removePointLabels(m,COMMENT_SOURCE);removePointLabels(m,PRESENCE_SOURCE);const cleaned=!m.getSource("ovg-vertex-handles")&&!m.getSource(COMMENT_SOURCE)&&!m.getSource(PRESENCE_SOURCE);m.remove();host.remove();delete window.__ovgNativeSmoke;
