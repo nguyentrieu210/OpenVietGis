@@ -212,6 +212,9 @@ Child [Spec 021 — AI Copilot / MCP](specs/021-ai-copilot/spec.md): isolated MC
 
 ### R015
 
+- **R015-WEB — Product website, Download Center & developer documentation**: [SPEC 078](specs/078-product-website-docs-redesign/spec.md). Proposed; dependencies SPEC 064, 072/077, 073–076 and existing release policy. Product-first public communication, verified release metadata and bilingual documentation; no engine or release acceptance claim.
+
+
 Production & Commercial Readiness.
 
 ### R031
