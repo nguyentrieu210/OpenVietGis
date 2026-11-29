@@ -21,15 +21,21 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   bool _connecting=false,_foreground=true,_saving=false;
   int _epoch=0,_accepted=0,_rejected=0;
   String? _error;
-  String? _scope;
+  String? _scope,_track;
+  NativeWorkspace? _trackWorkspace;
+  bool _trackBusy=false,_recording=false,_fixedOnly=false;
+  int _saved=0,_filtered=0,_lastUtc=0;
+  Future<void>? _appendTask;
+  Future<void>? _stopTask;
   @override void initState(){super.initState();_scope=widget.controller.selected;WidgetsBinding.instance.addObserver(this);}
-  @override void dispose(){_epoch++;_socket?.destroy();_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
+  @override void dispose(){_epoch++;unawaited(_stopTrack(false));_socket?.destroy();_expiry?.cancel();_host.dispose();_port.dispose();WidgetsBinding.instance.removeObserver(this);super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
     if(!_foreground)_disconnect();
   }
   void _disconnect(){
     _epoch++;_expiry?.cancel();_socket?.destroy();_socket=null;
+    unawaited(_stopTrack(false));
     if(mounted)setState((){_fix=null;_connecting=false;});
   }
   InternetAddress? _privateAddress(String input){
@@ -66,7 +72,8 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
                   if(!mounted||epoch!=_epoch||!_foreground)return;
                   _expiry?.cancel();
                   setState((){_fix=parsed;_accepted++;_error=null;});
-                  _expiry=Timer(const Duration(seconds:30),(){if(mounted&&epoch==_epoch)setState(()=>_fix=null);});
+                  _expiry=Timer(const Duration(seconds:30),(){if(mounted&&epoch==_epoch){setState(()=>_fix=null);unawaited(_stopTrack(false));}});
+                  await _recordFix(parsed);
                 }catch(_){
                   if(!mounted||epoch!=_epoch)return;
                   setState(()=>_rejected++);
@@ -83,13 +90,64 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
     }catch(_){if(mounted&&epoch==_epoch)setState(()=>_error='Mất kết nối GNSS, hết thời gian chờ hoặc thiết bị không phản hồi.');}
     finally{
       next?.destroy();
-      if(mounted&&epoch==_epoch){_expiry?.cancel();setState((){_socket=null;_connecting=false;_fix=null;});}
+      if(mounted&&epoch==_epoch){_expiry?.cancel();setState((){_socket=null;_connecting=false;_fix=null;});await _stopTrack(false);}
     }
+  }
+  Future<void> _startTrack()async{
+    final c=widget.controller;
+    if(_trackBusy||_recording||_socket==null||!_foreground||c.selected!=_scope||c.busy)return;
+    final epoch=_epoch,w=c.local;
+    setState(()=>_trackBusy=true);
+    String? id;
+    try{
+      id=_track??await w.createTrack(name:'GNSS ${DateTime.now().toUtc().toIso8601String()}');
+      if(!mounted||epoch!=_epoch||!_foreground)return;
+      await w.trackState(trackId:id,action:'resume');
+      if(!mounted||epoch!=_epoch||!_foreground){await w.trackState(trackId:id,action:'pause');return;}
+      setState((){_track=id;_trackWorkspace=w;_recording=true;});
+    }catch(_){if(mounted)setState(()=>_error='Không bắt đầu được track GNSS.');}
+    finally{if(mounted)setState(()=>_trackBusy=false);}
+  }
+  Future<void> _recordFix(Map<String,dynamic> fix)async{
+    final id=_track,w=_trackWorkspace;
+    if(!_recording||id==null||w==null||!_foreground||widget.controller.selected!=_scope)return;
+    final utc=(fix['utc_ms'] as num).toInt();
+    if(!_fresh(fix)||utc<=_lastUtc||(_fixedOnly&&fix['quality']!='rtk_fixed')){
+      if(mounted)setState(()=>_filtered++);return;
+    }
+    final task=(()async{
+      await w.appendFix(trackId:id,fixJson:jsonEncode(fix));
+      _lastUtc=utc;
+      if(mounted)setState(()=>_saved++);
+    })();
+    _appendTask=task;
+    try{await task;}
+    catch(_){
+      if(mounted)setState(()=>_error='Không ghi được điểm GNSS; track đã yêu cầu tạm dừng.');
+      unawaited(_stopTrack(false));
+    }finally{if(identical(_appendTask,task))_appendTask=null;}
+  }
+  Future<void> _stopTrack(bool finish){
+    if(_stopTask!=null)return _stopTask!;
+    final id=_track,w=_trackWorkspace;
+    if(id==null||w==null||(!_recording&&!finish))return Future.value();
+    _recording=false;
+    if(mounted)setState(()=>_trackBusy=true);
+    final task=(()async{
+      try{
+        try{await _appendTask;}catch(_){}
+        await w.trackState(trackId:id,action:finish?'finish':'pause');
+        if(finish){_track=null;_trackWorkspace=null;_lastUtc=0;}
+      }catch(_){if(mounted)setState(()=>_error='Không cập nhật được trạng thái track; kiểm tra danh sách track đã lưu.');}
+      finally{if(mounted)setState(()=>_trackBusy=false);}
+    })();
+    _stopTask=task;
+    return task.whenComplete(()=>_stopTask=null);
   }
   bool _fresh(Map<String,dynamic> fix)=>DateTime.now().millisecondsSinceEpoch-(fix['utc_ms'] as num).toInt()<30000&&((fix['utc_ms'] as num).toInt()-DateTime.now().millisecondsSinceEpoch)<30000;
   Future<void> _save()async{
     final fix=_fix,c=widget.controller;
-    if(fix==null||_saving||!_foreground||!_fresh(fix)||c.selected!=_scope)return;
+    if(fix==null||_saving||!_foreground||!_fresh(fix)||c.selected!=_scope||(_fixedOnly&&fix['quality']!='rtk_fixed'))return;
     setState(()=>_saving=true);
     try{
       final metadata=<String,dynamic>{
@@ -121,7 +179,7 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
   }
   @override Widget build(BuildContext context){
     final fix=_fix,connected=_socket!=null;
-    return Scaffold(appBar:AppBar(title:const Text('GNSS ngoài · NMEA TCP')),body:ListView(padding:const EdgeInsets.all(16),children:[
+    return PopScope(canPop:!_recording&&!_trackBusy&&!_saving,child:Scaffold(appBar:AppBar(title:const Text('GNSS ngoài · NMEA TCP')),body:ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Kết nối đọc NMEA trực tiếp qua Wi-Fi/LAN riêng với thiết bị hoặc cầu nối TCP. Không gửi tọa độ, lệnh hoặc thông tin đăng nhập. Không phải NTRIP, Bluetooth hay USB.'),
       TextField(controller:_host,enabled:!connected&&!_connecting,decoration:const InputDecoration(labelText:'IPv4 thiết bị')),
       TextField(controller:_port,enabled:!connected&&!_connecting,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Cổng TCP')),
@@ -129,13 +187,20 @@ class _GnssTcpPageState extends State<GnssTcpPage> with WidgetsBindingObserver {
       Text(_connecting?'Đang kết nối':connected?'Đã mở TCP · chờ GGA hợp lệ':'Chưa kết nối'),
       Text('GGA hợp lệ: $_accepted · từ chối: $_rejected'),
       if(_error!=null)Text(_error!),
+      SwitchListTile(title:const Text('Chỉ nhận RTK Fixed khi lưu'),subtitle:const Text('Lọc theo trạng thái máy thu, không bảo đảm độ chính xác centimet.'),value:_fixedOnly,onChanged:_recording||_trackBusy||_saving?null:(v)=>setState(()=>_fixedOnly=v)),
+      Text('Track GNSS: ${_recording?'đang ghi':_track!=null?'tạm dừng':'chưa ghi'} · $_saved điểm · $_filtered bỏ qua'),
+      Wrap(spacing:8,children:[
+        FilledButton(onPressed:connected&&!_recording&&!_trackBusy&&!_saving?_startTrack:null,child:Text(_track==null?'Bắt đầu track':'Tiếp tục track')),
+        OutlinedButton(onPressed:_recording&&!_trackBusy?()=>unawaited(_stopTrack(false)):null,child:const Text('Tạm dừng')),
+        OutlinedButton(onPressed:_track!=null&&!_trackBusy?()=>unawaited(_stopTrack(true)):null,child:const Text('Kết thúc')),
+      ]),
       if(fix!=null)...[
         Text("WGS84: ${fix['lon']}, ${fix['lat']}"),
         Text("Fix: ${fix['quality']} · Vệ tinh: ${fix['satellites']}"),
         Text("Độ cao GGA: ${fix['altitude_m']} m"),
         const Text('Độ chính xác ngang chưa được thiết bị cung cấp theo mét. RTK chỉ là trạng thái do thiết bị báo.'),
-        FilledButton(onPressed:_saving?null:_save,child:const Text('Lưu điểm GNSS')),
+        FilledButton(onPressed:_saving||(_fixedOnly&&fix['quality']!='rtk_fixed')?null:_save,child:const Text('Lưu điểm GNSS')),
       ],
-    ]));
+    ])));
   }
 }
