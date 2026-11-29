@@ -13,21 +13,31 @@ class ProcessingPage extends StatefulWidget{
  @override State<ProcessingPage> createState()=>_ProcessingPageState();
 }
 class _ProcessingPageState extends State<ProcessingPage>{
- final _input=TextEditingController(),_overlay=TextEditingController(),_params=TextEditingController(text:'{}');
+ final _input=TextEditingController(),_overlay=TextEditingController(),_distance=TextEditingController(text:'10'),_target=TextEditingController(text:'3857'),_advanced=TextEditingController(text:'{}');
  String _algorithm='clip';
  NativeProcessingJob? _job;
  bool _busy=false,_cancel=false;
  int _progress=0;
  String? _result,_error,_resultScope;
  Map<String,dynamic>? _summary;
- @override void dispose(){_cancel=true;final j=_job;if(j!=null){unawaited(j.close());}_input.dispose();_overlay.dispose();_params.dispose();super.dispose();}
+ @override void dispose(){_cancel=true;final j=_job;if(j!=null){unawaited(j.close());}_input.dispose();_overlay.dispose();_distance.dispose();_target.dispose();_advanced.dispose();super.dispose();}
  List<String> _ids(String s)=>s.split(RegExp(r'[\s,;]+')).where((v)=>v.isNotEmpty).toList();
  Future<void> _run()async{
   if(_busy)return;final scope=widget.controller.selected;
+  String parameters;
+  try{
+    if(_algorithm=='buffer'){
+      final d=double.parse(_distance.text.trim());if(!d.isFinite||d<=0)throw const FormatException();
+      parameters=jsonEncode({'distance_meters':d});
+    }else if(_algorithm=='reproject'){
+      final n=int.parse(_target.text.trim());if(n<=0||n>2147483647)throw const FormatException();
+      parameters=jsonEncode({'target_srid':n});
+    }else{final v=jsonDecode(_advanced.text);if(v is! Map)throw const FormatException();parameters=jsonEncode(v);}
+  }catch(_){setState(()=>_error=widget.controller.vi?'Tham số không hợp lệ':'Invalid parameters');return;}
   setState((){_busy=true;_cancel=false;_error=null;_result=null;_resultScope=null;_summary=null;_progress=0;});
   NativeProcessingJob? job;
   try{
-    job=await widget.controller.local.startLocalProcessing(algorithm:_algorithm,inputIds:_ids(_input.text),overlayIds:_ids(_overlay.text),parametersJson:_params.text);
+    job=await widget.controller.local.startLocalProcessing(algorithm:_algorithm,inputIds:_ids(_input.text),overlayIds:_ids(_overlay.text),parametersJson:parameters);
     if(!mounted||_cancel){await job.close();return;}_job=job;
     while(!await job.isFinished()){
       if(_cancel){await job.cancel();}
@@ -59,10 +69,12 @@ class _ProcessingPageState extends State<ProcessingPage>{
   final vi=widget.controller.vi;final r=_summary;
   return Scaffold(appBar:AppBar(title:Text(vi?'Xử lý không gian':'Spatial processing')),body:ListView(padding:const EdgeInsets.all(16),children:[
    Text(vi?'Chế độ local · tối đa 128 đối tượng mỗi tập. Buffer dùng Web Mercator, không phải khoảng cách trắc địa.':'Local mode · max 128 features per set. Buffer uses Web Mercator, not geodesic distance.'),
-   DropdownButton<String>(value:_algorithm,isExpanded:true,items:[for(final a in ['buffer','clip','dissolve','difference','intersection','union','reproject','spatial_join'])DropdownMenuItem(value:a,child:Text(a))],onChanged:_busy?null:(a){if(a!=null)setState((){_algorithm=a;_params.text=a=='buffer'?'{"distance_meters":10}':a=='reproject'?'{"target_srid":3857}':'{}';});}),
+   DropdownButton<String>(value:_algorithm,isExpanded:true,items:[for(final a in ['buffer','clip','dissolve','difference','intersection','union','reproject','spatial_join'])DropdownMenuItem(value:a,child:Text(a))],onChanged:_busy?null:(a){if(a!=null)setState((){_algorithm=a;_advanced.text='{}';});}),
    TextField(controller:_input,enabled:!_busy,maxLines:3,decoration:const InputDecoration(labelText:'Input feature UUIDs')),
    TextField(controller:_overlay,enabled:!_busy,maxLines:3,decoration:const InputDecoration(labelText:'Overlay feature UUIDs')),
-   TextField(controller:_params,enabled:!_busy,maxLines:3,decoration:const InputDecoration(labelText:'Parameters JSON')),
+   if(_algorithm=='buffer')TextField(controller:_distance,enabled:!_busy,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:vi?'Khoảng cách vùng đệm (m)':'Buffer distance (m)')),
+   if(_algorithm=='reproject')TextField(controller:_target,enabled:!_busy,keyboardType:TextInputType.number,decoration:InputDecoration(labelText:vi?'Mã EPSG đích':'Target EPSG')),
+   if(_algorithm!='buffer'&&_algorithm!='reproject')ExpansionTile(title:Text(vi?'Tham số nâng cao (tùy chọn)':'Advanced parameters (optional)'),children:[TextField(controller:_advanced,enabled:!_busy,maxLines:3,decoration:const InputDecoration(labelText:'JSON'))]),
    FilledButton(onPressed:_busy?null:_run,child:Text(vi?'Chạy local':'Run local')),
    if(_busy)...[LinearProgressIndicator(value:_progress/100),TextButton(onPressed:(){_cancel=true;final j=_job;if(j!=null){unawaited(j.cancel());}},child:const Text('Cancel'))],
    if(_error!=null)Text(_error!),
