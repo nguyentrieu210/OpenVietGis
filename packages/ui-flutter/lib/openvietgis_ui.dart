@@ -24,6 +24,13 @@ class OvgFieldStatus extends StatelessWidget {
 class OvgAdaptiveWorkspace extends StatelessWidget {
  final Widget map;final Widget tools;final String toolsLabel;
  const OvgAdaptiveWorkspace({super.key,required this.map,required this.tools,this.toolsLabel='Tools'});
- @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,c)=>c.maxWidth>=840?Row(children:[Expanded(child:map),SizedBox(width:320,child:tools)]):Stack(children:[Positioned.fill(child:map),Positioned(bottom:16,right:16,child:OvgButton(label:toolsLabel,onPressed:()=>showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(context)=>SafeArea(child:SizedBox(height:MediaQuery.sizeOf(context).height*.75,child:tools)))))]));
+ @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,c){
+  final wide=c.maxWidth>=840;
+  return Stack(children:[
+   Positioned(top:0,bottom:0,left:0,right:wide?320:0,child:map),
+   if(wide)Positioned(top:0,bottom:0,right:0,width:320,child:SafeArea(child:tools))
+   else Positioned(bottom:16,right:16,child:SafeArea(child:OvgButton(label:toolsLabel,onPressed:()=>showModalBottomSheet<void>(context:context,isScrollControlled:true,useSafeArea:true,builder:(context)=>FractionallySizedBox(heightFactor:.75,child:tools)))))
+  ]);
+ });
 }
 ThemeData ovgNativeTheme(Brightness brightness)=>OvgTokens.theme(brightness,density:OvgDensity.touch);
