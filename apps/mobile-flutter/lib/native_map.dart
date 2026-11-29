@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'local_tile_server.dart';
 import 'workspaces.dart';
 import 'survey_form.dart';
+import 'geometry_draft.dart';
 import 'src/rust/api/simple.dart';
 
 const _source='local';
@@ -23,7 +24,7 @@ const _style=<String,Object>{
     {'id':'local-fill','type':'fill','source':'local','filter':['==',['geometry-type'],'Polygon'],'paint':{'fill-color':['case',['boolean',['feature-state','selected'],false],'#f57c00','#278876'],'fill-opacity':0.5}},
     {'id':'local-line','type':'line','source':'local','filter':['in',['geometry-type'],['literal',['LineString','Polygon']]],'paint':{'line-color':['case',['boolean',['feature-state','selected'],false],'#f57c00','#00695c'],'line-width':2}},
     {'id':'draft-line','type':'line','source':'draft','filter':['==',['geometry-type'],'LineString'],'paint':{'line-color':'#e65100','line-width':3}},
-    {'id':'draft-point','type':'circle','source':'draft','filter':['==',['geometry-type'],'Point'],'paint':{'circle-color':'#e65100','circle-radius':5}},
+    {'id':'draft-point','type':'circle','source':'draft','filter':['==',['geometry-type'],'Point'],'paint':{'circle-color':['case',['boolean',['get','chosen'],false],'#1976d2','#e65100'],'circle-radius':['case',['boolean',['get','chosen'],false],8,5]}},
     {'id':'gps-guide','type':'line','source':'gps','filter':['==',['get','kind'],'guide'],'paint':{'line-color':'#1565c0','line-width':2,'line-dasharray':[2,2]}},
     {'id':'gps-fix','type':'circle','source':'gps','filter':['==',['get','kind'],'fix'],'paint':{'circle-color':'#1976d2','circle-radius':8,'circle-stroke-color':'#ffffff','circle-stroke-width':2}},
     {'id':'gps-destination','type':'circle','source':'gps','filter':['==',['get','kind'],'destination'],'paint':{'circle-color':'#d84315','circle-radius':8,'circle-stroke-color':'#ffffff','circle-stroke-width':2}},
@@ -60,6 +61,9 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   int _epoch=0,_seen=-1,_focusSeen=-1;
   String? _scope,_selected,_drawing;
   final List<LatLng> _vertices=[];
+  String? _replaceId,_replaceRevision;
+  int _vertexIndex=0;
+  bool _insertVertex=false;
   Map<String,dynamic>? _measurement;
   String? _measureError;
   int _measureEpoch=0;
@@ -133,16 +137,16 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
     final map=_map;if(map==null||!_loaded)return;
     final coords=_vertices.map((v)=>[v.longitude,v.latitude]).toList();
     final features=<Map<String,dynamic>>[
-      for(final p in coords){'type':'Feature','properties':{},'geometry':{'type':'Point','coordinates':p}},
+      for(var i=0;i<coords.length;i++){'type':'Feature','properties':{'chosen':_replaceId!=null&&i==_vertexIndex},'geometry':{'type':'Point','coordinates':coords[i]}},
       if(coords.length>=2){'type':'Feature','properties':{},'geometry':{'type':'LineString','coordinates':(_drawing=='polygon'||_drawing=='measure_area')&&coords.length>=3?[...coords,coords.first]:coords}},
     ];
     await map.setGeoJsonSource('draft',{'type':'FeatureCollection','features':features});
   }
   Future<void> _addVertex(LatLng p)async{
-    if(_editingBusy||_drawing==null||_vertices.length>=4095||!p.latitude.isFinite||!p.longitude.isFinite||p.latitude.abs()>90||p.longitude.abs()>180)return;
+    if(_editingBusy||_drawing==null||(_vertices.length>=4095&&(_replaceId==null||_insertVertex))||!p.latitude.isFinite||!p.longitude.isFinite||p.latitude.abs()>90||p.longitude.abs()>180)return;
     final epoch=++_draftEpoch;final dataEpoch=widget.controller.dataEpoch;setState(()=>_editingBusy=true);
     try{
-      if(_snapping&&!_isMeasurement){
+      if(_snapping&&!_isMeasurement&&_replaceId==null){
         final zoom=_map?.cameraPosition?.zoom??18;
         final metres=(8*156543.03392804097*math.cos(p.latitude*math.pi/180)/math.pow(2,zoom)).clamp(0.1,100.0).toDouble();
         final raw=await widget.controller.local.snapLocal(x:p.longitude,y:p.latitude,toleranceM:metres);
@@ -151,7 +155,12 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         if(hit is Map)p=LatLng((hit['y'] as num).toDouble(),(hit['x'] as num).toDouble());
       }
       if(!mounted||epoch!=_draftEpoch)return;
-      setState((){if(_drawing=='point'){_vertices.clear();}_vertices.add(p);});
+      setState((){
+        if(_replaceId!=null){
+          if(_insertVertex&&_drawing!='point'){_vertices.insert(++_vertexIndex,p);_insertVertex=false;}
+          else{_vertices[_vertexIndex]=p;}
+        }else{if(_drawing=='point')_vertices.clear();_vertices.add(p);}
+      });
       await _preview();
     }catch(_){if(mounted)setState(()=>_failed=true);}
     finally{if(mounted)setState(()=>_editingBusy=false);}
@@ -172,6 +181,10 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       setState(()=>_editingBusy=true);
       try{
         final c=widget.controller,scope=c.selected;
+        final replacement=_replaceId,revision=_replaceRevision;
+        if(replacement!=null&&revision!=null){
+          await c.mutateGeometry((w)=>w.replaceDrawing(featureId:replacement,expectedRevision:revision,kind:kind,xy:Float64List.fromList([for(final p in _vertices)...[p.longitude,p.latitude]])));
+        }else{
         final schema=jsonDecode(await c.local.attributeSchemaJson());
         if(!mounted||scope!=c.selected)return;
         Map<String,dynamic> attrs={};
@@ -183,13 +196,74 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           attrs=value;
         }
         await c.draw(kind,[for(final p in _vertices)...[p.longitude,p.latitude]],attrs);
+        }
       }
       catch(_){if(mounted){setState(()=>_editingBusy=false);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Invalid geometry or attribute constraints')));}return;}
     }
     if(!mounted)return;
-    _draftEpoch++;setState((){_drawing=null;_vertices.clear();_editingBusy=false;});
+    _draftEpoch++;setState((){_drawing=null;_vertices.clear();_editingBusy=false;_replaceId=null;_replaceRevision=null;_insertVertex=false;_vertexIndex=0;});
     widget.onDraftChanged?.call(false);
     try{await _preview();}catch(_){}
+  }
+  Future<void> _selectedTools()async{
+    final id=_selected,c=widget.controller,scope=widget.controller.selected;
+    if(id==null||_drawing!=null||_editingBusy||c.busy)return;
+    setState(()=>_editingBusy=true);
+    final vi=c.vi;
+    try{
+      final detail=jsonDecode(await c.local.featureJson(featureId:id)) as Map<String,dynamic>;
+      if(!mounted||scope!=c.selected||_selected!=id)return;
+      final revision=detail['revision'].toString();
+      final d=GeometryDraft.parse(Map<String,dynamic>.from(detail['geometry'] as Map));
+      final simple=['Point','LineString','Polygon'].contains(d.type)&&d.paths.length==1;
+      final action=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        ListTile(title:Text(vi?'Đối tượng đã chọn':'Selected feature'),subtitle:Text('${d.type} · ${d.vertexCount} · $id')),
+        ListTile(leading:const Icon(Icons.info_outline),title:Text(vi?'Thông tin thuộc tính':'Attributes'),onTap:()=>Navigator.pop(sheet,'info')),
+        ListTile(leading:const Icon(Icons.edit_location_alt_outlined),enabled:simple,title:Text(vi?'Chỉnh sửa đỉnh':'Edit vertices'),subtitle:simple?null:Text(vi?'Đối tượng nhiều phần/vòng: dùng Unified editor':'Multipart/rings: use Unified editor'),onTap:simple?()=>Navigator.pop(sheet,'edit'):null),
+        ListTile(leading:const Icon(Icons.call_split),enabled:d.type=='LineString'&&d.paths.single.length>2,title:Text(vi?'Tách đường tại đỉnh':'Split line at vertex'),onTap:d.type=='LineString'&&d.paths.single.length>2?()=>Navigator.pop(sheet,'split'):null),
+        ListTile(leading:const Icon(Icons.merge_type),enabled:d.type=='LineString',title:Text(vi?'Nối hai đường':'Merge lines'),onTap:d.type=='LineString'?()=>Navigator.pop(sheet,'merge'):null),
+        ListTile(leading:const Icon(Icons.delete_outline),title:Text(vi?'Xóa đối tượng':'Delete feature'),onTap:()=>Navigator.pop(sheet,'delete')),
+      ]))));
+      if(!mounted||scope!=c.selected||_selected!=id)return;
+      if(action=='edit'&&simple){
+        setState((){
+          _replaceId=id;_replaceRevision=revision;_vertexIndex=0;_insertVertex=false;
+          _drawing=d.type=='Point'?'point':d.type=='LineString'?'line':'polygon';
+          _vertices..clear()..addAll(d.paths.single.map((p)=>LatLng(p[1],p[0])));
+        });
+        widget.onDraftChanged?.call(true);await _preview();
+      }else if(action=='info'){
+        await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(title:Text(vi?'Thuộc tính':'Attributes'),content:SingleChildScrollView(child:SelectableText(const JsonEncoder.withIndent('  ').convert(detail['attributes']))),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(vi?'Đóng':'Close'))]));
+      }else if(action=='delete'){
+        final ok=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(title:Text(vi?'Xóa đối tượng?':'Delete feature?'),content:Text(id),actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:Text(vi?'Hủy':'Cancel')),FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:Text(vi?'Xóa':'Delete'))]));
+        if(ok==true&&mounted&&scope==c.selected)await c.mutateGeometry((w)=>w.deleteLocalFeature(featureId:id,expectedRevision:revision));
+      }else if(action=='split'){
+        final index=await showDialog<int>(context:context,builder:(dialog)=>AlertDialog(
+          title:Text(vi?'Chọn đỉnh tách':'Choose split vertex'),
+          content:SizedBox(width:320,child:ListView.builder(shrinkWrap:true,itemCount:d.paths.single.length-2,itemBuilder:(context,i){
+            final n=i+1,p=d.paths.single[n];
+            return ListTile(title:Text(vi?'Đỉnh ${n+1}':'Vertex ${n+1}'),subtitle:Text('${p[0]}, ${p[1]}'),onTap:()=>Navigator.pop(dialog,n));
+          })),
+          actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(vi?'Hủy':'Cancel'))]));
+        if(index!=null&&mounted&&scope==c.selected)await c.mutateGeometry((w)async{await w.splitFeature(featureId:id,expectedRevision:revision,vertexIndex:index);});
+      }else if(action=='merge'){
+        final input=TextEditingController();
+        String? second;
+        try{second=await showDialog<String>(context:context,builder:(dialog)=>AlertDialog(
+          title:Text(vi?'Nối đường trùng đầu mút':'Merge lines with shared endpoint'),
+          content:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(vi?'Nhập UUID đường thứ hai. Rust kiểm tra đầu mút và revision.':'Enter the second line UUID. Rust checks endpoints and revisions.'),
+            TextField(controller:input,decoration:const InputDecoration(labelText:'UUID')),
+          ]),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(vi?'Hủy':'Cancel')),FilledButton(onPressed:()=>Navigator.pop(dialog,input.text.trim()),child:Text(vi?'Nối':'Merge'))]));
+        }finally{input.dispose();}
+        if(second==null||second==id||!mounted||scope!=c.selected)return;
+        final otherId=second;
+        final other=jsonDecode(await c.local.featureJson(featureId:otherId)) as Map;
+        if(!mounted||scope!=c.selected)return;
+        await c.mutateGeometry((w)=>w.mergeFeatures(firstId:id,firstRevision:revision,secondId:otherId,secondRevision:other['revision'].toString()));
+      }
+    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không thực hiện được: kiểm tra hình học và revision':'Operation failed: check geometry and revision')));}
+    finally{if(mounted)setState(()=>_editingBusy=false);}
   }
   Future<void> _startDraft()async{
     final vi=widget.controller.vi;
@@ -584,7 +658,15 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
             control(Icons.add_location_alt_outlined,vi?'Thêm đỉnh tại tâm':'Add center vertex',_editingBusy||c==null?null:()=>unawaited(_addVertex(c.target))),
             control(Icons.pin_drop_outlined,vi?'Thêm đỉnh GPS':'Add GPS vertex',_editingBusy||fix==null?null:()=>unawaited(_addVertex(LatLng(fix.latitude,fix.longitude)))),
             control(Icons.edit_location_alt_outlined,vi?'Nhập tọa độ':'Enter coordinates',_editingBusy?null:()=>unawaited(_coordinateVertex())),
-            control(Icons.undo,vi?'Xóa đỉnh cuối':'Remove last vertex',_editingBusy||_vertices.isEmpty?null:(){setState(()=>_vertices.removeLast());unawaited(_preview());}),
+            if(_replaceId!=null)...[
+              control(Icons.chevron_left,vi?'Đỉnh trước':'Previous vertex',_editingBusy||_vertexIndex==0?null:(){setState(()=>_vertexIndex--);unawaited(_preview());}),
+              control(Icons.chevron_right,vi?'Đỉnh sau':'Next vertex',_editingBusy||_vertexIndex>=_vertices.length-1?null:(){setState(()=>_vertexIndex++);unawaited(_preview());}),
+              if(_drawing!='point')control(Icons.add,vi?'Chèn sau đỉnh chọn':'Insert after selected vertex',_editingBusy||_vertices.length>=4095?null:()=>setState(()=>_insertVertex=!_insertVertex)),
+            ],
+            control(Icons.undo,_replaceId==null?(vi?'Xóa đỉnh cuối':'Remove last vertex'):(vi?'Xóa đỉnh đang chọn':'Remove selected vertex'),_editingBusy||_vertices.isEmpty||(_replaceId!=null&&_vertices.length<=(_drawing=='polygon'?3:_drawing=='line'?2:1))?null:(){
+              setState((){if(_replaceId==null){_vertices.removeLast();}else{_vertices.removeAt(_vertexIndex);_vertexIndex=math.min(_vertexIndex,_vertices.length-1);_insertVertex=false;}});
+              unawaited(_preview());
+            }),
             if(!_isMeasurement)control(Icons.check,vi?'Lưu':'Save',_editingBusy?null:()=>unawaited(_endDraft(true))),
             control(Icons.close,vi?'Hủy':'Cancel',_editingBusy?null:()=>unawaited(_endDraft(false))),
           ],
@@ -604,6 +686,8 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           if(_locating)Text(vi?'Đang lấy GPS…':'Locating…'),
           if(fix!=null)Text('GPS: ${fix.longitude.toStringAsFixed(6)}, ${fix.latitude.toStringAsFixed(6)} · ±${fix.accuracy.toStringAsFixed(1)} m',style:Theme.of(context).textTheme.bodySmall),
           if(_isMeasurement)Text(_measurementLabel(vi),style:Theme.of(context).textTheme.bodySmall),
+          if(_replaceId!=null)Text('${vi?'Đỉnh':'Vertex'} ${_vertexIndex+1}/${_vertices.length} · ${_insertVertex?(vi?'Chèn':'Insert'):(vi?'Chạm để di chuyển':'Tap to move')}'),
+          if(_selected!=null&&_drawing==null)TextButton(onPressed:ready&&!_editingBusy?_selectedTools:null,child:Text(vi?'Công cụ đối tượng':'Feature tools')),
           if(_destination!=null)Row(mainAxisSize:MainAxisSize.min,children:[
             Flexible(child:Text(fix==null?(vi?'Đã đặt đích · cần GPS mới':'Destination set · acquire GPS'):
               '${Geolocator.distanceBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude).toStringAsFixed(1)} m · ${((Geolocator.bearingBetween(fix.latitude,fix.longitude,_destination!.latitude,_destination!.longitude)+360)%360).toStringAsFixed(0)}°',
