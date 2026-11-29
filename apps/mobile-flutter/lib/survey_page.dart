@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvietgis_ui/openvietgis_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'workspaces.dart';
+import 'survey_form.dart';
 
 class SurveyPage extends StatefulWidget{
  final WorkspaceController controller;
@@ -33,7 +34,7 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      if(permission==LocationPermission.denied){permission=await Geolocator.requestPermission();}
      if(permission!=LocationPermission.whileInUse&&permission!=LocationPermission.always)throw StateError('LOCATION_PERMISSION_DENIED');
      final p=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:20)));
-     if(mounted)setState(()=>_fix=p);
+     if(mounted&&_foreground)setState(()=>_fix=p);
    }catch(e){if(mounted)setState(()=>_error=e.toString());}
    finally{if(mounted)setState(()=>_busy=false);}
  }
@@ -46,10 +47,30 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
    setState(()=>_busy=true);
    try{
      if(DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
-     await widget.controller.draw('point',[p.longitude,p.latitude],{
+     final c=widget.controller,scope=c.selected;
+     final metadata=<String,dynamic>{
        'survey_provider':'os','fix_quality':'unknown','accuracy_m':p.accuracy,
        'altitude_m':p.altitude,'utc':p.timestamp.toUtc().toIso8601String(),
-     });
+     };
+     final schema=jsonDecode(await c.local.attributeSchemaJson());
+     if(!mounted||scope!=c.selected)return;
+     Map<String,dynamic> attrs=metadata;
+     if(schema is List){
+       final fields=schema.cast<Map<String,dynamic>>();
+       final initial=<String,dynamic>{};
+       for(final field in fields){
+         final name=field['name'] as String,value=metadata[field['name']],kind=field['kind'];
+         if((kind=='text'&&value is String)||(kind=='number'&&value is num)||(kind=='integer'&&value is int)||(kind=='boolean'&&value is bool))initial[name]=value;
+       }
+       if(fields.isEmpty){attrs={};}
+       else{
+         final result=await showSurveyForm(context,vi:c.vi,fields:fields,initial:initial);
+         if(result==null||!mounted||scope!=c.selected)return;
+         attrs=result;
+       }
+     }
+     if(!mounted||!_foreground||scope!=c.selected||DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
+     await c.draw('point',[p.longitude,p.latitude],attrs);
      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Waypoint saved')));
    }catch(e){if(mounted)setState(()=>_error=e.toString());}
    finally{if(mounted)setState(()=>_busy=false);}
@@ -126,7 +147,9 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      if(p!=null)...[
        Text('XY: ${p.longitude.toStringAsFixed(7)}, ${p.latitude.toStringAsFixed(7)}'),
        Text('Accuracy: ${p.accuracy.toStringAsFixed(1)} m · OS fix, RTK unknown'),
-       Text(jsonEncode({'time':p.timestamp.toUtc().toIso8601String(),'altitude_m':p.altitude})),
+       Text('${vi?'Độ cao GPS':'GPS altitude'}: ${p.altitude.toStringAsFixed(1)} m · ${vi?'Tốc độ':'Speed'}: ${(p.speed*3.6).toStringAsFixed(1)} km/h'),
+       Text('${vi?'Thời điểm đo':'Fix time'}: ${p.timestamp.toLocal()}'),
+       Text(vi?'Chất lượng RTK và số vệ tinh: chưa có dữ liệu từ thiết bị ngoài.':'RTK quality and satellite count: no external receiver data.'),
        OvgButton(label:vi?'Lưu điểm khảo sát':'Save waypoint',onPressed:_busy?null:_save,busy:_busy)
      ],
    ]));
