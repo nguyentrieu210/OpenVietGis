@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compare_processing import compare
+from compare_processing import compare, _polygon_signature
 
 
 def union_rows():
@@ -93,10 +93,87 @@ class ComparisonTest(unittest.TestCase):
         # QGIS and Rust may serialize a ring in a different start order and as
         # Polygon versus MultiPolygon; coordinates and lineage must still match.
         self.r["actual"]["mixed_crs_union"]["rows"][0]["wkt"] = (
-            "POLYGON ((100 0, 50.00000000000001 0, "
-            "50.00000000000001 100, 100 100, 100 0))"
+            "POLYGON ((100 0, 50.000000000000007110 0, "
+            "50.000000000000007110 100, 100 100, 100 0))"
         )
         self.assertEqual(len(self.run_compare()["checks"]), 8)
+
+
+    def test_polygon_signature_ignores_ring_start_winding_and_component_order(self):
+        first = {
+            "wkt": "MULTIPOLYGON (((0 0, 10 0, 10 10, 0 10, 0 0), "
+                   "(1 1, 1 2, 2 2, 2 1, 1 1), "
+                   "(5 5, 5 6, 6 6, 6 5, 5 5)), "
+                   "((20 20, 22 20, 22 22, 20 22, 20 20)))"
+        }
+        equivalent = {
+            "wkt": "MULTIPOLYGON (((22.0 22, 22 20, 20 20, 20 22, 22 22)), "
+                   "((10 10, 10 0, 0 0, 0 10, 10 10), "
+                   "(6 6, 6 5, 5 5, 5 6, 6 6), "
+                   "(2 2, 2 1, 1 1, 1 2, 2 2)))"
+        }
+        self.assertEqual(
+            _polygon_signature(first, "test"),
+            _polygon_signature(equivalent, "test"),
+        )
+
+    def test_polygon_signature_preserves_edge_topology(self):
+        square = {"wkt": "POLYGON ((0 0, 4 0, 4 4, 0 4, 0 0))"}
+        crossed = {"wkt": "POLYGON ((0 0, 4 4, 4 0, 0 4, 0 0))"}
+        self.assertEqual(
+            sorted({(0, 0), (4, 0), (4, 4), (0, 4)}),
+            sorted({(0, 0), (4, 4), (4, 0), (0, 4)}),
+        )
+        self.assertNotEqual(
+            _polygon_signature(square, "test"),
+            _polygon_signature(crossed, "test"),
+        )
+
+    def test_polygon_signature_preserves_hole_roles(self):
+        holed = {
+            "wkt": "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), "
+                   "(2 2, 2 4, 4 4, 4 2, 2 2))"
+        }
+        separate_component = {
+            "wkt": "MULTIPOLYGON (((0 0, 10 0, 10 10, 0 10, 0 0)), "
+                   "((2 2, 2 4, 4 4, 4 2, 2 2)))"
+        }
+        self.assertNotEqual(
+            _polygon_signature(holed, "test"),
+            _polygon_signature(separate_component, "test"),
+        )
+
+
+    def test_polygon_signature_preserves_sub_ulp_overlay_sliver(self):
+        sliver = {
+            "wkt": "POLYGON ((50.00000000000000711 100, "
+                   "50.00000000000000711 100.00000000000001421, "
+                   "150 100.00000000000001421, 150 100, 100 100, "
+                   "50.00000000000000711 100))"
+        }
+        collapsed = {
+            "wkt": "POLYGON ((50.00000000000000711 100, "
+                   "50.00000000000000711 100, 150 100, 150 100, "
+                   "100 100, 50.00000000000000711 100))"
+        }
+        self.assertNotEqual(
+            _polygon_signature(sliver, "test"),
+            _polygon_signature(collapsed, "test"),
+        )
+
+    def test_polygon_signature_rejects_malformed_or_unsupported_wkt(self):
+        for wkt in (
+            "POLYGON ((0 0, 4 0, 4 4, 0 4))",
+            "POLYGON ((0 0, 4 0, 0 0))",
+            "POLYGON Z ((0 0 1, 4 0 1, 4 4 1, 0 4 1, 0 0 1))",
+            "LINESTRING (0 0, 4 4)",
+            "POLYGON ((0 0, NaN 0, 4 4, 0 4, 0 0))",
+            "POLYGON ((0-1 0, 4 0, 4 4, 0 4, 0 0))",
+        ):
+            with self.subTest(wkt=wkt), self.assertRaisesRegex(
+                ValueError, "Invalid 2D polygon WKT"
+            ):
+                _polygon_signature({"wkt": wkt}, "test")
 
     def test_commit_mismatch(self):
         (self.rust / "candidate-sha.txt").write_text("c" * 40)
@@ -223,7 +300,7 @@ class ComparisonTest(unittest.TestCase):
         self.r["actual"]["mixed_crs_union"]["rows"][0]["wkt"] = (
             "POLYGON ((100 0, 50 0, 50 99.9, 100 100, 100 0))"
         )
-        with self.assertRaisesRegex(ValueError, "Union WKT coordinate mismatch"):
+        with self.assertRaisesRegex(ValueError, "Union WKT topology mismatch"):
             self.run_compare()
 
     def test_spatial_join_attributes_mismatch(self):

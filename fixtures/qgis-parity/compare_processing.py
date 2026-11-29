@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import re
+from decimal import Decimal, InvalidOperation, localcontext
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -100,20 +101,133 @@ def _union_attribute_counts(rows: list[dict], engine: str) -> Counter:
     return values
 
 
-def _coordinate_multiset(row: dict, algorithm: str) -> tuple:
+def _least_ring_rotation(ring: tuple[tuple[Decimal, Decimal], ...]) -> tuple:
+    """Return the lexicographically least cyclic rotation in linear time."""
+    size = len(ring)
+    doubled = ring + ring
+    first, second, offset = 0, 1, 0
+    while first < size and second < size and offset < size:
+        left, right = doubled[first + offset], doubled[second + offset]
+        if left == right:
+            offset += 1
+            continue
+        if left > right:
+            first += offset + 1
+            if first <= second:
+                first = second + 1
+        else:
+            second += offset + 1
+            if second <= first:
+                second = first + 1
+        offset = 0
+    start = min(first, second)
+    return doubled[start:start + size]
+
+
+def _polygon_signature(row: dict, algorithm: str) -> tuple:
+    """Parse and canonicalize a 2D Polygon/MultiPolygon without losing topology."""
     wkt = row.get("wkt")
     if not isinstance(wkt, str):
         raise ValueError(f"Missing geometry WKT evidence: {algorithm}")
-    number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
-    values = [float(item) for item in re.findall(number, wkt)]
-    if not values or len(values) % 2:
-        raise ValueError(f"Invalid 2D geometry WKT: {algorithm}")
-    coordinates = list(zip(values[::2], values[1::2], strict=True))
-    # Ring closure duplicates its start coordinate; remove that closing point
-    # before sorting so a different ring start/order does not cause a mismatch.
-    if len(coordinates) > 1 and coordinates[0] == coordinates[-1]:
-        coordinates.pop()
-    return tuple(sorted(Counter(coordinates).items()))
+    token_pattern = re.compile(
+        r"MULTIPOLYGON|POLYGON|[(),]|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?",
+        re.IGNORECASE,
+    )
+    tokens = []
+    cursor = 0
+    for match in token_pattern.finditer(wkt):
+        separator = wkt[cursor:match.start()]
+        if separator.strip():
+            raise ValueError(f"Invalid 2D polygon WKT: {algorithm}")
+        token = match.group(0)
+        is_number = token[0].isdigit() or token[0] in "+-."
+        previous_is_number = bool(tokens) and (
+            tokens[-1][0].isdigit() or tokens[-1][0] in "+-."
+        )
+        if is_number and previous_is_number and not separator:
+            raise ValueError(f"Invalid 2D polygon WKT: {algorithm}")
+        tokens.append(token.upper() if token[0].isalpha() else token)
+        cursor = match.end()
+    if wkt[cursor:].strip() or not tokens:
+        raise ValueError(f"Invalid 2D polygon WKT: {algorithm}")
+
+    position = 0
+
+    def fail() -> None:
+        raise ValueError(f"Invalid 2D polygon WKT: {algorithm}")
+
+    def peek():
+        return tokens[position] if position < len(tokens) else None
+
+    def expect(token: str) -> None:
+        nonlocal position
+        if peek() != token:
+            fail()
+        position += 1
+
+    def coordinate_number() -> Decimal:
+        nonlocal position
+        token = peek()
+        if token is None or token in {"(", ")", ","}:
+            fail()
+        position += 1
+        try:
+            value = Decimal(token)
+            if not value.is_finite():
+                fail()
+            if value.is_zero():
+                return Decimal(0)
+            with localcontext() as context:
+                context.prec = max(50, len(value.as_tuple().digits) + 5)
+                return value.normalize()
+        except (InvalidOperation, ValueError):
+            fail()
+
+    def canonical_ring(points: list[tuple[Decimal, Decimal]]) -> tuple:
+        if len(points) < 4 or points[0] != points[-1]:
+            fail()
+        open_ring = tuple(points[:-1])
+        if len(set(open_ring)) < 3:
+            fail()
+        forward = _least_ring_rotation(open_ring)
+        reverse = _least_ring_rotation(tuple(reversed(open_ring)))
+        return min(forward, reverse)
+
+    def read_ring() -> tuple:
+        expect("(")
+        points = [(coordinate_number(), coordinate_number())]
+        while peek() == "," and position + 1 < len(tokens) and tokens[position + 1] != "(":
+            expect(",")
+            points.append((coordinate_number(), coordinate_number()))
+        expect(")")
+        return canonical_ring(points)
+
+    def read_polygon() -> tuple:
+        expect("(")
+        rings = [read_ring()]
+        while peek() == ",":
+            expect(",")
+            rings.append(read_ring())
+        expect(")")
+        # First ring is the shell. Keep its role separate from sorted holes.
+        return (rings[0], *sorted(rings[1:]))
+
+    kind = peek()
+    if kind not in {"POLYGON", "MULTIPOLYGON"}:
+        fail()
+    position += 1
+    if kind == "POLYGON":
+        polygons = [read_polygon()]
+    else:
+        expect("(")
+        polygons = [read_polygon()]
+        while peek() == ",":
+            expect(",")
+            polygons.append(read_polygon())
+        expect(")")
+    if position != len(tokens):
+        fail()
+    return tuple(sorted(polygons))
 
 
 def _compare_reproject_rows(reference: dict, candidate: dict) -> tuple[list[dict], list[dict]]:
@@ -175,14 +289,14 @@ def compare(qgis_root: Path, rust_root: Path) -> dict:
         raise ValueError(f"Union attribute mismatch: QGIS={qattributes}, Rust={rattributes}")
     qgeometry = Counter((
         row.get("source_feature_id"), row.get("overlay_feature_id"),
-        _coordinate_multiset(row, "mixed_crs_union"),
+        _polygon_signature(row, "mixed_crs_union"),
     ) for row in qrows)
     rgeometry = Counter((
         row.get("source_feature_id"), row.get("overlay_feature_id"),
-        _coordinate_multiset(row, "mixed_crs_union"),
+        _polygon_signature(row, "mixed_crs_union"),
     ) for row in rrows)
     if qgeometry != rgeometry:
-        raise ValueError(f"Union WKT coordinate mismatch: QGIS={qgeometry}, Rust={rgeometry}")
+        raise ValueError(f"Union WKT topology mismatch: QGIS={qgeometry}, Rust={rgeometry}")
     for row in qrows + rrows:
         _finite_area(row.get("area_m2"), "mixed_crs_union")
     qarea, rarea = _finite_area(qa.get("area_m2"), "mixed_crs_union"), _finite_area(ra.get("area_m2"), "mixed_crs_union")
