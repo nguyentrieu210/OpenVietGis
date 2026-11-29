@@ -27,3 +27,6 @@ Matrix check: 78 parent tasks, 238 leaves, 0 formally checked; 235 Android leave
 ## Shared schema v10 and Flutter analysis
 - Pin shared Desktop store commit 88de4278730bbdf8d5d12c8505c5268378735d45 for additive v10 deduplicated CAD restoration payloads and native command receipts. Mobile shares the store reader/integrity and migration, not a CAD editor. Desktop store regression and mobile-host shared-kernel unit test passed; Android/iOS app builds remain pending.
 - Workflow 46224678003 passed generated Kotlin host setup and typed bindings; failed at ten informational Flutter analyzer lints. Fixed braces, interpolation and package imports at the reported locations without disabling lint checks. No local Flutter installation, so re-run actual analyze/tests on candidate CI.
+
+## Portable snapshot dependency alignment
+- Pin shared Desktop store commit 5cb6813b6532943fbf549828c37b78f9a7ded22c (same schema v10). Apply matching local-store writable file sync + Unix-only directory fsync to the Mobile source used by generated-host dependency patches, retaining atomic no-clobber publication. Desktop Linux actual LAZ/storage regression tests passed; Windows and Android/iOS require candidate CI.
