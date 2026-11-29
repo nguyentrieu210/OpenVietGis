@@ -1,0 +1,2 @@
+# W15 resident session host protocol
+Adds Rust typed camera serialization, exact readiness handshake, monotonic request IDs, frame dimension/byte checks before allocation, per-session frame/pixel/tile caps, poisoned session after ambiguous I/O or protocol mismatch. Generic Read/Write transport: host process supervisor, actual deadline/cancellation enforcement, GPU lease and Desktop IPC remain external and are not implemented by this client. Two synthetic protocol tests authored, not executed.

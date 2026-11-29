@@ -73,6 +73,7 @@ pub mod gaussian;
 pub mod gaussian_render;
 pub mod gaussian_lod;
 pub mod gaussian_training;
+pub mod gaussian_session;
 pub mod cuda_candidate;
 
 use serde::{Deserialize, Serialize};
