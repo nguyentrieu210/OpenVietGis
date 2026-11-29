@@ -50,8 +50,8 @@ ET.SubElement(f, "action", {attr("name"): "android.intent.action.VIEW"})
 for name in ("DEFAULT", "BROWSABLE"):
     ET.SubElement(f, "category", {attr("name"): "android.intent.category." + name})
 ET.SubElement(f, "data", {attr("scheme"): "https", attr("host"): domain, attr("path"): "/mobile/callback"})
-s = s.replace(anchor, '    private var mobileLinks: org.openvietgis.secure.MobileAppLinks? = null\n' + anchor)
-s = s.replace(start, start + '\n        mobileLinks = org.openvietgis.secure.MobileAppLinks(this, flutterEngine.dartExecutor.binaryMessenger, "' + domain + '")')
+s = s.replace(anchor, '    private var mobileLinks: org.openvietgis.secure.MobileAppLinks? = null\n    private var mobileVault: org.openvietgis.secure.MobileCredentialVault? = null\n' + anchor)
+s = s.replace(start, start + '\n        mobileLinks = org.openvietgis.secure.MobileAppLinks(this, flutterEngine.dartExecutor.binaryMessenger, "' + domain + '")\n        mobileVault = org.openvietgis.secure.MobileCredentialVault(this, flutterEngine.dartExecutor.binaryMessenger)')
 s = s.rstrip()
 if not s.endswith("}"):
     raise SystemExit("Unexpected MainActivity body")
@@ -62,6 +62,8 @@ s = s[:-1] + """    override fun onNewIntent(intent: android.content.Intent) {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         mobileLinks?.close()
         mobileLinks = null
+        mobileVault?.close()
+        mobileVault = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }
@@ -69,5 +71,6 @@ s = s[:-1] + """    override fun onNewIntent(intent: android.content.Intent) {
 dst = src / "org/openvietgis/secure/MobileAppLinks.kt"
 dst.parent.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(repo / "infra/mobile/native/identity/MobileAppLinks.kt", dst)
+shutil.copyfile(repo / "infra/mobile/native/identity/MobileCredentialVault.kt", dst.parent / "MobileCredentialVault.kt")
 activity.write_text(s)
 tree.write(manifest, encoding="utf-8", xml_declaration=True)
