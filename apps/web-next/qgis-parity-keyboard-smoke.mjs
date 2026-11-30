@@ -399,18 +399,25 @@ try{
  assert.equal(await table.getByRole("columnheader").filter({hasText:"height_m"}).getAttribute("aria-sort"),"ascending");
  await table.getByRole("columnheader").filter({hasText:"height_m"}).getByRole("button",{name:/^height_m(?:\s+[↑↓])?$/}).click();
  assert.equal(await table.getByRole("columnheader").filter({hasText:"height_m"}).getAttribute("aria-sort"),"descending");
+ const sortedRow=table.getByRole("row").filter({has:page.getByRole("cell",{name:"building",exact:true})});
+ await sortedRow.click();
+ await expect(sortedRow).toHaveClass(/\bselected\b/);
  await table.getByRole("button",{name:"Biểu mẫu",exact:true}).click();
+ await expect(columnPicker).toHaveCount(0);
  await table.getByLabel("Thông tin đối tượng",{exact:true}).waitFor();
  await table.getByText(/chỉ đọc/).waitFor();
  await table.getByRole("button",{name:"Bảng",exact:true}).click();
  await table.locator("tbody tr").first().waitFor();
  console.log("PASS synthetic Chromium: sortable typed headers and read-only feature form");
+ await table.getByRole("button",{name:"Cột",exact:true}).click();
+ await expect(columnPicker).toBeVisible();
  await table.getByRole("button",{name:"Truy vấn máy chủ",exact:true}).click();
  await table.getByRole("button",{name:"Chạy truy vấn",exact:true}).click();
  await table.getByText("Thiếu hình học",{exact:true}).waitFor();
  assert.equal(await table.getByRole("button",{name:"missing",exact:true}).isEnabled(),false);
  assert.equal(await table.getByRole("button",{name:"building",exact:true}).isEnabled(),true);
  await table.getByRole("button",{name:"Truy vấn máy chủ",exact:true}).click();
+ await expect(columnPicker).toHaveCount(0);
  console.log("PASS synthetic Chromium: attribute-only result includes absent geometry");
 
  await table.locator("tbody tr").first().click();
