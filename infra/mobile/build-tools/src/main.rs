@@ -1,3 +1,5 @@
+mod local_tiles;
+
 use serde_json::Value;
 use std::{env, error::Error, fs, path::Path};
 use toml_edit::{value, DocumentMut};
@@ -139,6 +141,7 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [cmd, repo, host] if cmd == "prepare" => prepare(Path::new(repo), Path::new(host)),
         [cmd, host] if cmd == "ios" => prepare_ios(Path::new(host)),
+        [cmd, host] if cmd == "local-tiles" => local_tiles::configure(Path::new(host)),
         [cmd, file] if cmd == "check-graph" => {
             let metadata = serde_json::from_reader(fs::File::open(file)?)?;
             let managed = check_graph(&metadata)?;
@@ -149,7 +152,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => Err(
-            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | check-graph METADATA".into(),
+            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | local-tiles HOST | check-graph METADATA".into(),
         ),
     }
 }

@@ -53,7 +53,7 @@ jobs:
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- ios "$PWD"
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- local-tiles "$PWD"
           flutter pub get
           flutter_rust_bridge_codegen generate
           flutter analyze lib test

@@ -27,6 +27,8 @@ Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả v
 
 ## Đường production cần xử lý trước
 
+CLI `ovg-mobile-build local-tiles HOST` cấu hình truy cập tile nội bộ cho host Flutter được tạo trên Android và iOS. Lệnh dựng sản phẩm và hai workflow SPEC 073 đã dùng Rust cho bước này. Trên Windows, năm ca đối chứng so cấu trúc Android XML, nội dung plist hoặc kết quả từ chối với script cũ ở `105e566a`: hai host cùng có mặt, cấu hình sẵn, HTTP tổng quát trên Android, policy Android khác và ngoại lệ ATS tổng quát trên iOS. Hai bài kiểm Rust xác minh chạy lại được và đầu vào xung đột giữ nguyên manifest. Ca cài và tải tile trên thiết bị thuộc gate Mobile. Sau khi gỡ script còn 773 tệp Python được Git theo dõi.
+
 CLI Rust `infra/mobile/build-tools` chuẩn bị Rust host cho Flutter Android/iOS và kiểm tra cây phụ thuộc mà Cargo thực sự giải quyết. Đã so cấu hình TOML và SHA-256 của cả sáu tệp nguồn với host tạo bằng Python. Hai công cụ cho cùng kết quả khi kiểm tra cây SQLite thường và cây SQLCipher. Năm bài kiểm Rust thay thế các bài kiểm Python cho manifest, mã nguồn và workflow. Sau đợt này còn 774 tệp `.py` được Git theo dõi.
 
 **E07 · Xuất lớp từ dự án.** Các thao tác xem trước, xác nhận và tải GeoPackage hoặc Shapefile ZIP đi qua API Rust. Bộ ghi dùng revision, mapping và CRS của lượt xem trước. Với GeoPackage, E07 ghi lớp vector thường, còn E13 dùng cùng bộ ghi và bổ sung snapshot riêng. Shapefile ZIP gồm SHP, SHX, DBF, PRJ và CPG UTF-8. Hàng đợi giới hạn hai tác vụ ghi đồng thời.
