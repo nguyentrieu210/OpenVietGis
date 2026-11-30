@@ -186,6 +186,8 @@ final class MobileSignIn {
  }
  Future<Map<String,dynamic>> readLayers({String? afterId})=>_read((c)=>c.mobileProjectLayers(afterId:afterId,limit:50));
  Future<Map<String,dynamic>> readCurrentFeature(String layer,String feature)=>_read((c)=>c.mobileCurrentFeature(layer,feature));
+ Future<Map<String,dynamic>> readTilesets()=>_read((c)=>c.mobileTilesets());
+ Future<Map<String,dynamic>> readTilesetManifest(String id)=>_read((c)=>c.mobileTilesetManifest(id));
  Future<Map<String,dynamic>> readPluginRuntime(String manifest,String host)=>_read((c)=>c.mobilePluginRuntime(manifest,host));
  Future<Map<String,dynamic>> invokePlugin(String manifest,String host,Map<String,dynamic> input)=>_read((c)=>c.mobilePluginInvoke(manifest,host,input));
  Future<Map<String,dynamic>> readPlugins()=>_read((c)=>c.mobileProjectPlugins());

@@ -8,6 +8,7 @@ import 'mobile_project_catalog.dart';
 import 'cloud_feature_map.dart';
 import 'mobile_sync_panel.dart';
 import 'conflict_review.dart';
+import 'cloud_plugin_page.dart';
 
 class CloudPage extends StatefulWidget{
   final CloudSession session;
@@ -381,7 +382,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             if(_nextLayer!=null&&_layers.length>=500)Text(t('Đã đạt giới hạn 500 lớp hiển thị.','500-layer display limit reached.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:true)),icon:const Icon(Icons.extension),label:Text(t('Đọc plugin dự án','Read project plugins'))),
             if(_loadedPlugins)Text('${_plugins.length} '+t('plugin trong dự án','project plugins')),
-            for(final row in _plugins)ListTile(dense:true,leading:const Icon(Icons.lock_outline),title:Text(row['name'].toString()),subtitle:Text('v${row['version']} · ${row['status']} · rev ${row['revision']}')),
+            for(final row in _plugins)ListTile(dense:true,leading:const Icon(Icons.extension_outlined),title:Text(row['name'].toString()),subtitle:Text('v${row['version']} · ${row['status']} · rev ${row['revision']}'),onTap:_working||row['manifest_id'] is! String||!Scope.isUuid(row['manifest_id'] as String)?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CloudPluginPage(identity:_signin,manifest:row['manifest_id'] as String)))),
           ],
           if(_message!=null)Text(_message!),
           if(h!=null&&!locked)TextButton(onPressed:(){s.disconnect();setState(()=>_available=false);},child:Text(t('Ngắt kết nối','Disconnect'))),

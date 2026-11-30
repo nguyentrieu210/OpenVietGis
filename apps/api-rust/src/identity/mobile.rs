@@ -89,6 +89,8 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/auth/revoke", post(revoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
+        .route("/mobile/organizations/{org}/projects/{project}/tilesets", get(mobile_tilesets))
+        .route("/mobile/organizations/{org}/projects/{project}/tilesets/{id}", get(mobile_tileset_manifest))
         .route("/mobile/organizations/{org}/projects/{project}/plugins/{manifest}/{host}", get(mobile_plugin_document).post(mobile_plugin_invoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features/{feature}", get(project_feature_current))
@@ -562,4 +564,23 @@ async fn mobile_plugin_invoke(State(state):State<AppState>,Path((org,project,man
 fn plugin_error(e:crate::extensions::ExtensionError)->IdentityError{
  use axum::response::IntoResponse;
  IdentityError::Http(e.into_response().status(),"mobile plugin request rejected")
+}
+
+async fn mobile_tilesets(State(state):State<AppState>,Path((org,project)):Path<(Uuid,Uuid)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;
+ let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(database(&state)?,org,project,&client,raw).await?;
+ let value=ovg_storage::tilesets::list(&mut read).await?;
+ let items=value["items"].as_array().ok_or_else(unavailable)?;
+ if items.len()>500{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"tileset catalog limit"));}
+ let items:Vec<_>=items.iter().map(|r|json!({"id":r["id"],"name":r["name"],"tile_count":r["tile_count"],"byte_size":r["byte_size"]})).collect();
+ read.commit().await?;
+ Ok(no_store(json!({"items":items,"organization_id":org,"project_id":project})))
+}
+async fn mobile_tileset_manifest(State(state):State<AppState>,Path((org,project,id)):Path<(Uuid,Uuid,Uuid)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;
+ let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(database(&state)?,org,project,&client,raw).await?;
+ let manifest=ovg_storage::tilesets::manifest(&mut read,id).await?.ok_or(IdentityError::Http(StatusCode::NOT_FOUND,"tileset not found"))?;
+ if serde_json::to_vec(&manifest).map_err(|_|unavailable())?.len()>512*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"manifest limit"));}
+ read.commit().await?;
+ Ok(no_store(json!({"tileset_id":id,"organization_id":org,"project_id":project,"manifest":manifest})))
 }
