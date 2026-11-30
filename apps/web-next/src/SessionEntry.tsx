@@ -1,3 +1,4 @@
+import {clearAccountPointCheckpoints} from "./editing/edit-recovery";
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {ApiError,getCurrentUser,listIdentityProviders,loadCsrfToken,logout,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {Brand} from "./Brand";
@@ -8,7 +9,7 @@ import {captureHouseQrFocus} from "./HouseQrLink";
 import {initialWorkspaceRoute,workspaceEntryPath} from "./route-compat";
 import {observeOnlineActor} from "./workbenches/features/offline/offline-store";
 import {clearSpatialCache} from "./SpatialCache";
-import {clearCadDrafts} from "./CadDraftStorage";
+import {clearCadDrafts} from "./cad/CadDraftStorage";
 import {apiClient as client} from "./workbenches/app/api";
 import {msg} from "./api-error-message";
 import {invalidateProjectAccess} from "./project-access-flight";
@@ -31,7 +32,7 @@ export function LiveApp(){
  useEffect(()=>{const handle=()=>setWorkspace(location.pathname!=="/"&&!isPublicPath(location.pathname));window.addEventListener("popstate",handle);return()=>window.removeEventListener("popstate",handle)},[]);
  const goHome=useCallback(()=>{history.replaceState(null,"",appPath.startsWith("/devui/")?appPath:"/");setWorkspace(false)},[]);
  const sessionGeneration=useRef(0),signingOut=useRef(false),actor=useRef<string|null>(null);
- const observeActor=async(id:string|null)=>{const previous=actor.current;if(previous!==id){invalidateProjectAccess(client);actor.current=id;observeOnlineActor(id);if(previous)await Promise.all([clearSpatialCache(previous),clearCadDrafts(previous)]);return}observeOnlineActor(id)};
+ const observeActor=async(id:string|null)=>{const previous=actor.current;if(previous!==id){invalidateProjectAccess(client);actor.current=id;observeOnlineActor(id);if(previous)clearAccountPointCheckpoints(sessionStorage,previous);if(previous)await Promise.all([clearSpatialCache(previous),clearCadDrafts(previous)]);return}observeOnlineActor(id)};
  const refresh=useCallback(async()=>{if(signingOut.current)return false;const generation=sessionGeneration.current;try{const who=await getCurrentUser(client);if(generation!==sessionGeneration.current||signingOut.current)return false;await observeActor(who.status==="active"?who.id:null);setUser(who);setError("");return true}catch(e){if(generation!==sessionGeneration.current||signingOut.current)return false;setUser(null);client.setCsrfToken(undefined);await observeActor(null);if(!(e instanceof ApiError&&e.status===401))setError(msg(e));return false}finally{if(generation===sessionGeneration.current&&!signingOut.current)setLoading(false)}},[]);
  const onAuth=useCallback(async()=>{if(signingOut.current)return false;const generation=sessionGeneration.current;try{const who=await getCurrentUser(client);if(generation!==sessionGeneration.current||signingOut.current)return false;await observeActor(who.status==="active"?who.id:null);setUser(who);setError("");enter();return true}catch(e){if(generation===sessionGeneration.current&&!(e instanceof ApiError&&e.status===401))setError(msg(e));return false}},[enter]);
  const signOut=async()=>{if(signingOut.current)return;signingOut.current=true;sessionGeneration.current++;invalidateProjectAccess(client);try{await loadCsrfToken(client);await logout(client);await observeActor(null);client.setCsrfToken(undefined);setUser(null);window.location.replace("/")}catch(e){signingOut.current=false;throw e}};

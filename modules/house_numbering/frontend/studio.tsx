@@ -1,5 +1,5 @@
-import {PluginWorkspace,PluginToolPalette} from "../../../apps/web-next/src/PluginWorkspace";
-import type {PluginAction} from "../../../apps/web-next/src/plugin-ui-registry";
+import {PluginWorkspace,PluginToolPalette} from "../../../apps/web-next/src/plugins/PluginWorkspace";
+import type {PluginAction} from "../../../apps/web-next/src/plugins/plugin-ui-registry";
 import {uiConfirm,uiPrompt} from "../../../apps/web-next/src/ui-dialog";
 import React,{useCallback,useEffect,useMemo,useState,type ReactNode} from "react";
 import {ApiClient,ApiError,commitChangeset,loadCsrfToken} from "@openvietgis/client-sdk";

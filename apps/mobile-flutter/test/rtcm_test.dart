@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/rtcm.dart';
+import 'package:openvietgis_mobile/features/survey/rtcm.dart';
 void main(){
  test('CRC24Q standard check and split RTCM frame',(){
   expect(crc24q('123456789'.codeUnits),0xcde703);

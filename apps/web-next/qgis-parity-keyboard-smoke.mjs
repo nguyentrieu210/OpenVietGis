@@ -62,7 +62,12 @@ try{
 
  const first=page.locator('[data-layer-id="layer1"] .qgis-layer-name'), second=page.locator('[data-layer-id="layer2"] .qgis-layer-name');
  await first.waitFor();await second.waitFor();
- if(process.env.OVG_PLUGIN071_ONLY==="1"){
+ if(process.env.OVG_SELECTION_ONLY==="1"){
+  const canvas=page.locator(".maplibregl-canvas").first();await canvas.waitFor();await page.locator('[data-testid="map-engine-ready"][data-ready="true"]').waitFor({state:"attached"});
+  const box=page.locator(".ovg-select-box");const r=await canvas.boundingBox();assert.ok(r&&r.width>160&&r.height>160);
+  const drag=async(end,escape=false)=>{await page.mouse.move(r.x+40,r.y+80);await page.mouse.down();await page.mouse.move(end[0],end[1],{steps:8});await box.waitFor({state:"visible"});if(escape)await page.keyboard.press("Escape");await page.mouse.up();await box.waitFor({state:"detached"});};
+  await drag([r.x+140,r.y+180]);await drag([r.x-20,r.y+150]);await drag([r.x+140,r.y+180],true);await drag([r.x+140,r.y+180]);assert.deepEqual(errors,[]);console.log("PASS LiveApp selection rectangle release inside/outside, Escape and next gesture");
+ }else if(process.env.OVG_PLUGIN071_ONLY==="1"){
   assert.equal(await page.locator(".qgis-plugin-toolbar").getByText("Quản lý số nhà",{exact:false}).count(),0);
   assert.equal(domainCalls,0,"no business API before opening plugin");
   const command=async(label)=>{await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();const root=page.getByRole("region",{name:"Menu Plugin",exact:true});const trigger=root.locator(".ovg-plugin-sub-trigger").first();await trigger.focus();await trigger.press("ArrowRight");const submenu=page.locator(".ovg-plugin-submenu");await submenu.waitFor();assert.equal(await submenu.locator("code").count(),0);const contained=await submenu.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight});assert.ok(contained,"submenu remains inside viewport");await submenu.getByText(label,{exact:true}).click()};
@@ -76,13 +81,13 @@ try{
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("top");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-top")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("bottom");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-bottom")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("float");
-  await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")));
+  const dock=page.getByTestId("studio-dockview");if(await dock.count()){assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));const picker=dock.getByLabel("Khung làm việc",{exact:true});const pluginId=await picker.locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v.startsWith("plugin:")&&v.endsWith(":workspace")));assert.ok(pluginId);await picker.selectOption(pluginId);await dock.getByRole("button",{name:"Gắn trái",exact:true}).click();await expect.poll(async()=>{const p=await workspace.boundingBox(),m=await page.getByTestId("map-canvas").boundingBox();return p&&m&&p.x<m.x}).toBeTruthy()}else{await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")))}
   await workspace.getByRole("button",{name:"Địa bàn",exact:true}).click();
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await workspace.waitFor({state:"detached"});assert.equal(await palette.count(),0);
   assert.equal(await first.count(),1);assert.equal(await second.count(),1);
   await command("Mở không gian");await workspace.waitFor();
-  assert.equal(await workspace.getByLabel("Vị trí khung plugin").inputValue(),"left");
+  if(await dock.count())assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));else assert.equal(await workspace.getByLabel("Vị trí khung plugin").inputValue(),"left");
   await workspace.getByRole("button",{name:"Nghiệp vụ số nhà",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Nghiệp vụ số nhà",exact:true});await dialog.waitFor();
   await dialog.getByRole("button",{name:"Đóng",exact:true}).click();await dialog.waitFor({state:"detached"});
@@ -264,9 +269,9 @@ try{
   await page.keyboard.press("Escape");await perf.waitFor({state:"detached"});
   await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Xem hiệu năng GIS");
   const sizes=[];
-  for(const width of [1280,1440,1920,390,1280]){
+  for(const width of [1280,1440,1920,768,390,1280]){
    const start=performance.now();await page.setViewportSize({width,height:width===390?844:850});
-   await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect();return r.width>=100&&r.height>=100&&Math.abs(r.width-p.clientWidth)<2&&Math.abs(r.height-p.clientHeight)<2});
+   await page.waitForFunction(()=>{const c=document.querySelector(".maplibregl-canvas"),p=c?.closest(".maplibregl-map");if(!c||!p)return false;const r=c.getBoundingClientRect();return r.width>=100&&r.height>=100&&Math.abs(r.width-p.clientWidth)<2&&Math.abs(r.height-p.clientHeight)<2&&r.left>=-2&&Math.abs(r.right-innerWidth)<=2});
    const rect=await canvas.boundingBox();sizes.push({viewport:width,canvas:[Math.round(rect.width),Math.round(rect.height)],settle_ms:Math.round(performance.now()-start)});console.log("RESIZE",JSON.stringify(sizes.at(-1)));
   }
   console.log("SHELL_RESIZE "+JSON.stringify(sizes));

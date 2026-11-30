@@ -24,8 +24,8 @@ import {
   type IntegrationSyncPushResponse
 } from "@openvietgis/client-sdk";
 import { QgisBindingManager } from "./QgisBindingManager";
-import { zipFiles } from "./zip";
-import {verifyExport,verifySyncPreview,verifySyncPush,safeTransferName} from "./transfer-verification";
+import { zipFiles } from "./transfer/zip";
+import {verifyExport,verifySyncPreview,verifySyncPush,safeTransferName} from "./transfer/transfer-verification";
 import "./integration-catalog.css";
 
 interface IntegrationCatalogProps {

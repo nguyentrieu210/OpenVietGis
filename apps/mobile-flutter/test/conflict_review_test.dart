@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/conflict_review.dart';
+import 'package:openvietgis_mobile/features/cloud/conflict_review.dart';
 void main(){
  test('retains remote-only edits and requires explicit decisions',(){
   final base={'a':1,'b':2,'c':3},local={'a':4,'b':2,'c':5},remote={'a':6,'b':7,'c':3};

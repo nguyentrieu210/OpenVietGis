@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/tile_mesh.dart';
+import 'package:openvietgis_mobile/features/cloud/tile_mesh.dart';
 Uint8List fixture(){
  final doc=jsonEncode({'asset':{'version':'2.0'},'buffers':[{'byteLength':36}],'bufferViews':[{'buffer':0,'byteLength':36}],'accessors':[{'bufferView':0,'componentType':5126,'type':'VEC3','count':3}],'meshes':[{'primitives':[{'attributes':{'POSITION':0}}]}]});
  final json=Uint8List.fromList(utf8.encode(doc.padRight((doc.length+3)~/4*4)));

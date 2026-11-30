@@ -1,27 +1,49 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod host;
+#[path="processing/w3_processing.rs"]
 mod w3_processing;
+#[path="processing/layout_pdf.rs"]
 mod layout_pdf;
+#[path="project/workspace_monitor.rs"]
 mod workspace_monitor;
+#[path="processing/w3_geometry.rs"]
 mod w3_geometry;
+#[path="platform/unified.rs"]
 mod unified;
+#[path="platform/unified_assets.rs"]
 mod unified_assets;
+#[path="data/native_providers.rs"]
 mod native_providers;
+#[path="data/remote_sources.rs"]
 mod remote_sources;
+#[path="cad/cad_bridge.rs"]
 mod cad_bridge;
+#[path="cad/cad_preview.rs"]
 mod cad_preview;
+#[path="data/mvt.rs"]
 mod mvt;
+#[path="data/gpkg_import.rs"]
 mod gpkg_import;
+#[path="data/resource_files.rs"]
 mod resource_files;
+#[path="data/local_tiles.rs"]
 mod local_tiles;
+#[path="platform/desktop_plugins.rs"]
 mod desktop_plugins;
+#[path="platform/desktop_authority.rs"]
 mod desktop_authority;
+#[path="data/compressed_points.rs"]
 mod compressed_points;
+#[path="project/snapshot_restore.rs"]
 mod snapshot_restore;
+#[path="project/project_backup.rs"]
 mod project_backup;
+#[path="project/project_state.rs"]
 mod project_state;
+#[path="processing/photo_workspace.rs"]
 mod photo_workspace;
 #[cfg(test)]
+#[path="project/recovery_tests.rs"]
 mod recovery_tests;
 #[path="../../../../infra/desktop/wave0/protocol.rs"]
 mod protocol;

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
-import 'package:openvietgis_mobile/mobile_project_catalog.dart';
+import 'package:openvietgis_mobile/features/cloud/mobile_project_catalog.dart';
 
 const a='12345678-1234-1234-1234-123456789abc';
 const b='22345678-1234-1234-1234-123456789abc';

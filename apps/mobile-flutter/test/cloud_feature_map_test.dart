@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/cloud_feature_map.dart';
+import 'package:openvietgis_mobile/features/cloud/cloud_feature_map.dart';
 
 Map<String,dynamic> row(String id,String type,Object coordinates)=>{'feature_id':id,'geometry':{'type':type,'coordinates':coordinates},'attributes':{'private':'must not reach map renderer'}};
 void main(){

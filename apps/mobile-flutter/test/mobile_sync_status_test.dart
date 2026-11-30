@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/mobile_sync_status.dart';
+import 'package:openvietgis_mobile/features/cloud/mobile_sync_status.dart';
 void main(){
  const id='12345678-1234-1234-1234-123456789abc';
  test('distinguishes unknown and conflict without treating receipt as delta',(){

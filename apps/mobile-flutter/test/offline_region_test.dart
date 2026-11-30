@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/offline_region.dart';
+import 'package:openvietgis_mobile/features/map/offline_region.dart';
 void main(){
  test('small region produces bounded unique XYZ cells',(){
   final c=regionTiles(106,11,106.001,11.001,10,12);

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/layer_tree_state.dart';
+import 'package:openvietgis_mobile/features/map/layer_tree_state.dart';
 
 void main(){
  test('show group is atomic and respects visibility cap',(){

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evalLabel } from "./src/label-expr.ts";
+import { evalLabel } from "./src/symbology/label-expr.ts";
 
 test("label expression functions", () => {
   const a = { so_nha: "15", hem: "", ten: "đường số 3", dt: "1234.567", trong: null };
@@ -14,14 +14,14 @@ test("label expression functions", () => {
   assert.equal(evalLabel("{so_nha|unknown}", a), "15");
 });
 
-import {validateLabel} from "./src/label-expr.ts";
+import {validateLabel} from "./src/symbology/label-expr.ts";
 test("validate typed template syntax and prevent inherited attribute lookup",()=>{
  assert.equal(validateLabel("{name|upper} {area|round:2}",["name","area"]),null);
  for(const x of ["{unknown}","{name|script}","{name|round:7}","{name|upper:a}","{name|prefix}","{name","{{name}}"])assert.notEqual(validateLabel(x,["name"]),null);
  assert.equal(evalLabel("{constructor}",{}),"");
 });
 
-import {parseExpression,evaluateExpression} from "./src/label-expr.ts";
+import {parseExpression,evaluateExpression} from "./src/symbology/label-expr.ts";
 test("bounded AST expressions retain legacy labels and implement typed null logic",()=>{
  const attrs={name:"abc",area:12.345,empty:null,n:"2"};
  const fields=Object.keys(attrs);

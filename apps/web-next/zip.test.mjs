@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 test('crc32 matches the standard check value', async () => {
-  const {crc32} = await import('./src/zip.ts');
+  const {crc32} = await import('./src/transfer/zip.ts');
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
 });
 
 test('zip has readable entries with UTF-8 names and unique file names', async () => {
-  const {zipFiles} = await import('./src/zip.ts');
+  const {zipFiles} = await import('./src/transfer/zip.ts');
   const blob = await zipFiles([
     {name: 'khao-sat.gpkg', blob: new Blob(['abc'])},
     {name: 'khao-sat.gpkg', blob: new Blob(['de'])},

@@ -6,13 +6,53 @@ lives in source code.
 
 ## Ownership boundaries
 
-- apps/web-next: the single canonical public/live frontend (/ and /app); production Docker, Playwright and pnpm workspace build this app.
-- apps/web: retired by Spec 066 after route/offline/OIDC parity gates. Historical specs and QA reports keep the old path as immutable evidence; see archive/legacy-frontend-history.md.
-- `apps/api`: application backend and HTTP adapter.
-- `packages/*`: reusable public or cross-application contracts with explicit ownership.
-- `modules/*`: vertical domain modules downstream of platform contracts.
-- `tools/*`: repository validation/development tools.
-- `infra/*`: deployment/development infrastructure definitions.
+The following paths are canonical. Keep existing package names and public interfaces stable;
+move implementation only with its imports, tests, assets and build references updated together.
+
+| Directory | Ownership |
+| --- | --- |
+| `apps/web-next/` | Sole React frontend for Web and Desktop; application composition and browser adapters. |
+| `apps/desktop/` | Native Tauri host, IPC and managed desktop host; no second frontend. |
+| `apps/mobile-flutter/` | Flutter application composition and device adapters. |
+| `apps/api-rust/`, `apps/mcp-rust/` | Rust HTTP and MCP application entry points. |
+| `apps/api/`, `apps/mcp/` | Existing Python implementations and compatibility/migration/test paths; retire only after verified parity. |
+| `crates/` | Reusable Rust platform engines, storage, sync, processing, native adapters and FFI. |
+| `packages/design-tokens/` | Canonical design definitions and generated platform tokens. |
+| `packages/ui-react/`, `packages/ui-flutter/` | Platform-specific component implementations sharing the design standard. |
+| `packages/spatial-workspace/` | Reusable spatial workspace and renderer contracts. |
+| `packages/client-sdk/`, `packages/dart-sdk/`, `packages/plugin-sdk/`, `packages/flutter-plugin-sdk/` | Public client and extension interfaces. |
+| `modules/` | Vertical business modules; depend on public platform interfaces. |
+| `providers/`, `integrations/` | Replaceable processing providers and external product connectors. |
+| `infra/`, `tools/` | Deployment definitions and development/build tooling, not canonical engine source. |
+| `tests/`, `fixtures/`, `docs/`, `specs/` | Cross-platform evidence, test data, documentation and requirements. |
+
+Within `apps/web-next/src/`, group cohesive features with their adapters and local tests.
+The geometry measurement family now resides in `geometry/` (including its worker and
+WASM artifact); the Rust kernel source resides in `crates/ovg-spatial/wasm/` and the
+existing reproducible build entry point remains in `tools/geometry-wasm/`.
+
+`apps/web/` was retired by SPEC 066; historical specs retain the original paths.
+See [legacy frontend history](archive/legacy-frontend-history.md).
+
+Source layout within applications:
+
+- Web: `src/geometry/`, `editing/`, `cad/`, `attributes/`, `cartography/`, `symbology/`,
+  `point-cloud/`, `raster/`, `processing/`, `transfer/`, `terrain/`, `navigation/`,
+  `georeference/`, `collaboration/`, `plugins/`; keep app entry points, integration and
+  workbench shell paths stable while active UI work converges. Feature-local tests and
+  styles follow their implementation. Cross-feature fixtures remain under `src/fixtures/`.
+- Desktop: `src-tauri/src/{cad,data,project,processing,platform}/`; `main.rs` owns
+  module assembly, preserving Rust module identities and IPC contracts.
+- Mobile: `lib/features/{cloud,attributes,processing,search,survey,map,workspace,ai}/`;
+  `main.dart` owns shell composition and generated Rust bridge paths remain unchanged.
+- Shared packages and Rust crate roots retain established public exports, package names,
+  generated contracts and workspace boundaries. Do not rename stable paths merely for
+  cosmetic symmetry. Existing Python migration and compatibility paths are preserved.
+
+Independent Rust workspaces and existing pinned Git dependencies are still present.
+Directory normalization does not establish a single resolved Rust dependency graph;
+that requires a separate dependency and platform qualification change. Do not remove
+legacy runtime or migration directories based solely on their names.
 
 ## Allowed dependency direction
 

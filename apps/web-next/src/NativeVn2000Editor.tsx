@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {attributeValue} from "./attribute-value";
+import {attributeValue} from "./attributes/attribute-value";
 import {loadCsrfToken,type ApiClient,type SpatialLayer} from "@openvietgis/client-sdk";
 type NativeFeature={feature_id:string;attributes:Record<string,unknown>;geometry:{type:string;coordinates:unknown;coordinate_reference:{code:number}}};
 type Props={client:ApiClient;org:string;pid:string;layer:SpatialLayer;onSaved:()=>void};
