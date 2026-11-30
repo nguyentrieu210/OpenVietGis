@@ -8,12 +8,14 @@ try{
  await page.addInitScript(()=>{window.__TAURI__={core:{invoke:async(command)=>{if(command==="desktop_capabilities")return {protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:false};if(command==="desktop_list")return [];throw Error("Unexpected mock IPC "+command)}}};});
  const url="http://127.0.0.1:"+server.httpServer.address().port+"/rewrite/";
  await page.goto(url);const root=page.locator(".ovg-desktop");await root.waitFor();
+ const openAppearance=()=>page.locator(".studio-appearance-menu > summary").click();
+ await openAppearance();
  const theme=page.getByLabel("Giao diện Desktop"),density=page.getByLabel("Mật độ Desktop");
  await theme.selectOption("dark");await density.selectOption("touch");
  await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="dark"&&document.documentElement.dataset.ovgDensity==="touch");
  assert.equal(await root.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(32, 43, 52)");
  assert.equal(await theme.evaluate(el=>getComputedStyle(el).minHeight),"48px");
- await page.reload();await theme.waitFor();assert.equal(await theme.inputValue(),"dark");assert.equal(await density.inputValue(),"touch");
+ await page.reload();await openAppearance();await theme.waitFor();assert.equal(await theme.inputValue(),"dark");assert.equal(await density.inputValue(),"touch");
  await theme.selectOption("light");await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="light");
  assert.equal(await root.evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
  console.log("PASS desktop production frontend: dark/light, density, persistence with mocked native IPC");
