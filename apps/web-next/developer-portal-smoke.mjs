@@ -80,7 +80,11 @@ try{
  await first.check();
  assert.ok(!(await instructions.locator("pre").innerText()).includes("--base"));
  await first.uncheck();
+ const previous=JSON.parse(readFileSync(join(work,"catalog.json"),"utf8")).payload;
  for (const args of [merge,publish]) execFileSync(process.env.OVG_MARKETPLACE_SIGN,args,{cwd:work});
+ const next=JSON.parse(readFileSync(join(work,"catalog-next.json"),"utf8")).payload;
+ assert.deepEqual(next.releases,[...previous.releases,...entry.releases]);
+ assert.deepEqual(next.publishers,[...previous.publishers,...entry.publishers]);
  renameSync(join(work,"catalog-next.json"),join(work,"catalog.json"));
  await dev.getByRole("button",{name:"Làm mới hồ sơ",exact:true}).click();
  await dev.getByText("Đã phát hành",{exact:true}).waitFor();

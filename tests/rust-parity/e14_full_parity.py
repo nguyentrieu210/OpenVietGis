@@ -8,6 +8,7 @@ import argparse
 import base64
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -16,7 +17,12 @@ from uuid import uuid4
 
 import psycopg
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "rust-parity"))
@@ -204,9 +210,25 @@ def create_second_project(owner_url: str, org_id: str, actor_id: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument(
+        "--review-browser",
+        type=Path,
+        metavar="MARKETPLACE_SIGN",
+        help="Run the reviewer workflow against the native API using this signing CLI and OVG_DEVELOPER_BROWSER_URL.",
+    )
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
+    if args.review_browser:
+        signer = args.review_browser.resolve()
+        req(
+            signer.is_file() and os.access(signer, os.X_OK),
+            "marketplace-sign binary missing",
+        )
+        req(
+            os.environ.get("OVG_DEVELOPER_BROWSER_URL"),
+            "reviewer test requires a local Web preview",
+        )
     admin_url = os.environ.get("OVG_PARITY_PG_ADMIN_URL", baseline.DEFAULT_ADMIN_PG_URL)
 
     with tempfile.TemporaryDirectory(prefix="ovg-e14-full-") as d:
@@ -252,7 +274,9 @@ def main() -> int:
                 "publishers": [{"id": "acme", "name": "Acme Geo", "public_key": pub_b64(acme_key)}],
                 "releases": [rel_o, rel_r],
             }
-            catalog_path = work / "catalog.json"
+            signing_dir = work / "operator"
+            signing_dir.mkdir(mode=0o700)
+            catalog_path = signing_dir / "catalog.json"
             catalog_bytes = json.dumps(
                 {"payload": catalog_payload, "signature": sign_b64(op_key, catalog_payload)}
             )
@@ -1103,6 +1127,36 @@ def main() -> int:
                         oracle.get(f"{proj}/extensions/demo_oracle/portable-export", headers=owner_h),
                         rust.get(f"{proj}/extensions/demo_rust/portable-export", headers=owner_h),
                     )
+                    if args.review_browser:
+                        _, _, browser_token, _ = create_user_session(
+                            owner_url, f["org_a_id"], "member", "Browser Publisher"
+                        )
+                        # Only the offline test CLI receives the disposable operator key file.
+                        with (signing_dir / "operator-private.pem").open(
+                            "xb"
+                        ) as keyfile:
+                            keyfile.write(
+                                op_key.private_bytes(
+                                    Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+                                )
+                            )
+                        (signing_dir / "operator-public.txt").write_text(
+                            op_pub, encoding="ascii"
+                        )
+                        subprocess.run(
+                            ["node", "developer-portal-smoke.mjs"],
+                            cwd=ROOT / "apps/web-next",
+                            check=True,
+                            timeout=125,
+                            env={
+                                **os.environ,
+                                "OVG_DEVELOPER_TEST_API": str(rust.base_url),
+                                "OVG_DEVELOPER_TEST_SESSION": browser_token,
+                                "OVG_DEVELOPER_REVIEW_SESSION": rev_tok,
+                                "OVG_MARKETPLACE_SIGN": str(signer),
+                                "OVG_MARKETPLACE_WORK": str(signing_dir),
+                            },
+                        )
             finally:
                 get_engine().dispose()
 
