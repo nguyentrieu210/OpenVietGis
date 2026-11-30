@@ -50,3 +50,12 @@ The candidate remains Draft. No SPEC acceptance checkbox is changed. No migratio
 - The broader `cargo test --locked -p openvietgis-api-rust --no-default-features --lib` on Windows recorded 131 passed and two failures in `field_offline::snapshot_tests::sqlite_snapshot_requires_exact_digest` and `field_worker::tests::build_and_validate_offline_package_round_trip`. Those tests require a Linux SQLite worker.
 - `97f400a62214e88b3ccaa21748c082abeb58d516`. The spatial package typecheck and 54 unit tests, 9 focused Web tests, 5 E17 contract tests and the production Web build passed. Build ID `d0dd01f82aa9540dc443f310`. Manifest SHA-256 `06acb05d05087917f4395b43b36c2aed54223835fbf6b048f72c4469248e8047`.
 - `node spec070-navigation-smoke.mts` on the same Web source exited 0. Chromium flew in Cesium to a point and to a Photon-style extent, observed actual camera coordinates, and verified the search panel and Cesium scene were disposed when returning to 2D. Search and identity used synthetic responses. Live-provider staging and dataset-specific 3D Tiles verification remain open.
+
+## SPEC 070 navigation output and layer creation
+
+Development checks on `cd3042d68eb2729f4d1f441d9e567a8c281f98a3`:
+
+- `corepack pnpm --filter @openvietgis/web-next exec vitest run src/navigation` passed 9 tests across 3 files. `node --test tests/e17/contract.mjs` passed 5 tests. `cargo test --locked -p openvietgis-api-rust --lib transfers::codec::` passed 8 tests, including GeoJSON parsing and inspection fingerprints.
+- `corepack pnpm --filter @openvietgis/web-next build` passed. Build ID `cbdf136a750807d66f0e0e6a`. Manifest SHA-256 `b208308591247fafaaf1329c76f7a5a4d5e922fab1e9162f9de8a65f1a8a44d0`.
+- `node spec070-navigation-smoke.mts` passed in Chromium with synthetic session, provider and transfer responses. It checked copied longitude/latitude and downloaded GeoJSON coordinates and provenance for places and routes. A viewer could download the data. An editor could inspect the point and line imports in the active project, dismiss the review without confirmation, and confirm with the inspection fingerprint and CSRF token. The catalog refreshed after simulated publication. The 3D globe opened the same point import review and remained active when the review was dismissed.
+- Live-provider staging and real SPEC 005 import-worker publication still require verification for E13.
