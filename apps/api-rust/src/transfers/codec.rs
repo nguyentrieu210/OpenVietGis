@@ -206,7 +206,7 @@ fn valid_field_id(id: &str) -> bool {
 }
 
 /// `sanitize_field_id`.
-fn sanitize_field_id(raw: &str, used: &mut Vec<String>, ordinal: usize) -> String {
+pub(super) fn sanitize_field_id(raw: &str, used: &mut Vec<String>, ordinal: usize) -> String {
     let mut candidate = String::new();
     let mut in_run = false;
     for c in raw.trim().chars() {
@@ -353,9 +353,11 @@ impl<'de> Visitor<'de> for JVisitor {
 
 // ----- geometry -----
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "type", content = "coordinates")]
 pub enum Geom {
     Point([f64; 2]),
+    #[serde(rename = "LineString")]
     Line(Vec<[f64; 2]>),
     Polygon(Vec<Vec<[f64; 2]>>),
 }
@@ -743,7 +745,7 @@ pub struct Field {
 }
 
 impl Field {
-    fn wire(&self) -> Value {
+    pub(super) fn wire(&self) -> Value {
         json!({
             "field_id": self.field_id,
             "name": self.name,
@@ -764,7 +766,11 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn new(code: &'static str, message: impl Into<String>, index: Option<usize>) -> Self {
+    pub(super) fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        index: Option<usize>,
+    ) -> Self {
         Self {
             code,
             message: message.into(),
@@ -773,7 +779,7 @@ impl Finding {
         }
     }
 
-    fn wire(&self) -> Value {
+    pub(super) fn wire(&self) -> Value {
         json!({
             "severity": "error",
             "code": self.code,
@@ -928,9 +934,9 @@ fn digits(s: &str) -> bool {
 }
 
 /// `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$` (ASCII digits).
-fn is_iso_ts(s: &str) -> bool {
+pub(super) fn is_iso_ts(s: &str) -> bool {
     let b = s.as_bytes();
-    if b.len() < 20 {
+    if b.len() < 20 || !s.is_ascii() {
         return false;
     }
     let fixed = digits(&s[0..4])
@@ -970,7 +976,7 @@ fn is_dec_str(s: &str) -> bool {
         .is_some_and(|(int, frac)| digits(int) && digits(frac))
 }
 
-fn is_feature_id(s: &str) -> bool {
+pub(super) fn is_feature_id(s: &str) -> bool {
     (1..=128).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

@@ -1,12 +1,12 @@
 //! E07 import/export and durable transfer job routes (R005), matching the FastAPI wire
 //! in `apps/api/openvietgis_api/adapters/http/transfers.py`.
 //!
-//! GeoJSON is migrated end to end. Binary exports use the bounded, unprivileged
-//! format adapter; Rust owns authorization, revision pins, jobs and publication.
-//! Binary imports use the same bounded decoder; Rust controls selection, CRS policy,
-//! confirmation, revisions and database publication.
+//! Rust reads GeoJSON and GeoPackage and writes both binary export formats. Incoming
+//! GeoPackage and Shapefile data are inspected in resource-limited child processes.
+//! The API owns authorization, selection, CRS policy, revision pins and publication.
 
 mod codec;
+pub(crate) mod geopackage;
 pub(crate) mod store;
 
 use std::collections::HashMap;

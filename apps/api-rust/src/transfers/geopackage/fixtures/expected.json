@@ -1,0 +1,249 @@
+{
+  "members": [
+    {
+      "name": "Cao độ",
+      "eligible": false,
+      "reason": "Only 2D XY vector layers are supported.",
+      "geometry_family": "Point",
+      "dimensions": "XYZ",
+      "feature_count": 0,
+      "detected_crs": 4326,
+      "detected_encoding": "utf-8",
+      "fields": []
+    },
+    {
+      "name": "Khảo sát A",
+      "eligible": true,
+      "reason": null,
+      "geometry_family": "Point",
+      "dimensions": "XY",
+      "feature_count": 2,
+      "detected_crs": null,
+      "detected_encoding": "utf-8",
+      "fields": [
+        {
+          "field_id": "S_hi_u",
+          "name": "Số hiệu",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Số hiệu"
+        },
+        {
+          "field_id": "S_hi_u_2",
+          "name": "Số-hiệu",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Số-hiệu"
+        },
+        {
+          "field_id": "ngay",
+          "name": "ngay",
+          "type": "timestamp",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "ngay"
+        },
+        {
+          "field_id": "do_cao",
+          "name": "do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "do_cao"
+        },
+        {
+          "field_id": "co_moc",
+          "name": "co_moc",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "co_moc"
+        }
+      ]
+    },
+    {
+      "name": "Ranh \"B\"",
+      "eligible": true,
+      "reason": null,
+      "geometry_family": "Polygon",
+      "dimensions": "XY",
+      "feature_count": 1,
+      "detected_crs": 4326,
+      "detected_encoding": "utf-8",
+      "fields": []
+    },
+    {
+      "name": "Ảnh",
+      "eligible": false,
+      "reason": "Member data_type 'tiles' is not a vector feature layer.",
+      "geometry_family": "unknown",
+      "dimensions": "unknown",
+      "feature_count": 0,
+      "detected_crs": null,
+      "detected_encoding": "utf-8",
+      "fields": []
+    }
+  ],
+  "parsed_by_name": {
+    "Khảo sát A": {
+      "member_name": "Khảo sát A",
+      "geometry_family": "Point",
+      "dimensions": "XY",
+      "detected_crs": null,
+      "detected_encoding": "utf-8",
+      "requires_encoding_resolution": false,
+      "fields": [
+        {
+          "field_id": "S_hi_u",
+          "name": "Số hiệu",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Số hiệu"
+        },
+        {
+          "field_id": "S_hi_u_2",
+          "name": "Số-hiệu",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Số-hiệu"
+        },
+        {
+          "field_id": "ngay",
+          "name": "ngay",
+          "type": "timestamp",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "ngay"
+        },
+        {
+          "field_id": "do_cao",
+          "name": "do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "do_cao"
+        },
+        {
+          "field_id": "co_moc",
+          "name": "co_moc",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "co_moc"
+        }
+      ],
+      "features": [
+        {
+          "feature_id": "same",
+          "attributes": {
+            "S_hi_u": "Bến Tre",
+            "S_hi_u_2": 0,
+            "ngay": "2026-11-30T05:22:33Z",
+            "do_cao": "20",
+            "co_moc": false
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.6,
+              10.7
+            ]
+          }
+        },
+        {
+          "feature_id": "feat-000002",
+          "attributes": {
+            "S_hi_u": null,
+            "S_hi_u_2": null,
+            "ngay": null,
+            "do_cao": "-2.35",
+            "co_moc": true
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.7,
+              10.8
+            ]
+          }
+        }
+      ],
+      "findings": [],
+      "extent": {
+        "min_x": 106.6,
+        "min_y": 10.7,
+        "max_x": 106.7,
+        "max_y": 10.8,
+        "crs_code": 4326
+      }
+    },
+    "Ranh \"B\"": {
+      "member_name": "Ranh \"B\"",
+      "geometry_family": "Polygon",
+      "dimensions": "XY",
+      "detected_crs": 4326,
+      "detected_encoding": "utf-8",
+      "requires_encoding_resolution": false,
+      "fields": [],
+      "features": [
+        {
+          "feature_id": "42",
+          "attributes": {},
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  4.0,
+                  0.0
+                ],
+                [
+                  4.0,
+                  4.0
+                ],
+                [
+                  0.0,
+                  0.0
+                ]
+              ],
+              [
+                [
+                  1.0,
+                  1.0
+                ],
+                [
+                  2.0,
+                  1.0
+                ],
+                [
+                  2.0,
+                  2.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ]
+            ]
+          }
+        }
+      ],
+      "findings": [],
+      "extent": {
+        "min_x": 0.0,
+        "min_y": 0.0,
+        "max_x": 4.0,
+        "max_y": 4.0,
+        "crs_code": 4326
+      }
+    }
+  }
+}

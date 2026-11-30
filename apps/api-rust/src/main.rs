@@ -6,7 +6,15 @@ use tokio::net::TcpListener;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--read-field-snapshot")) {
+    let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-geopackage")) {
+        let request = args.next().ok_or("missing inspection request")?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return openvietgis_api_rust::inspect_file_request(std::path::Path::new(&request));
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--read-field-snapshot")) {
         let path = args.next().ok_or("missing GeoPackage")?;
         let digest = args.next().ok_or("missing digest")?;
         if args.next().is_some() {

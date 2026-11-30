@@ -1,5 +1,5 @@
 //! E13 runs native package construction and sync validation on bounded blocking tasks.
-//! E07 encodes binary exports natively. Its import inspector runs in an isolated subprocess.
+//! E07 exports natively and inspects incoming GeoPackages in an isolated Rust process.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -41,10 +41,6 @@ const MODULES: &[(&str, &str)] = &[
     (
         "openvietgis_api/adapters/formats/wkt_crs.py",
         include_str!("../../api/openvietgis_api/adapters/formats/wkt_crs.py"),
-    ),
-    (
-        "openvietgis_api/adapters/formats/geopackage.py",
-        include_str!("../../api/openvietgis_api/adapters/formats/geopackage.py"),
     ),
     (
         "openvietgis_api/adapters/formats/shapefile_zip.py",
@@ -107,36 +103,20 @@ try:
     action = req["action"]
     if action == "inspect_transfer":
         resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
-        from openvietgis_api.adapters.formats.geopackage import (
-            inspect_geopackage, parse_geopackage_member,
-        )
+        from openvietgis_api.adapters.formats.shapefile_zip import inspect_shapefile_zip, parse_shapefile_member
         data = Path(req["payload_path"]).read_bytes()
         encoding = req["declared_encoding"]
-        source_crs = req["declared_source_crs"]
-        if req["format"] == "geopackage":
-            members = inspect_geopackage(data)
-        elif req["format"] == "shapefile_zip":
-            from openvietgis_api.adapters.formats.shapefile_zip import (
-                inspect_shapefile_zip, parse_shapefile_member,
-            )
-            members = inspect_shapefile_zip(data, encoding=encoding)
-        else:
-            raise ValueError("unsupported binary import format")
+        members = inspect_shapefile_zip(data, encoding=encoding)
         eligible = [m for m in members if m.eligible]
         selected = req["selected_member"]
         if selected is None and len(eligible) == 1:
             selected = eligible[0].name
         parsed = None
         if any(m.name == selected for m in eligible):
-            if req["format"] == "geopackage":
-                parsed = parse_geopackage_member(
-                    data, member_name=selected, declared_crs=source_crs,
-                )
-            else:
-                parsed = parse_shapefile_member(
-                    data, member_name=selected, declared_crs=source_crs,
-                    declared_encoding=encoding,
-                )
+            parsed = parse_shapefile_member(
+                data, member_name=selected, declared_crs=req["declared_source_crs"],
+                declared_encoding=encoding,
+            )
         report = {"members": [m.to_wire() for m in members], "parsed": None}
         if parsed is not None:
             report["parsed"] = {
@@ -307,8 +287,9 @@ async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
 async fn run_driver(
     scratch: &WorkerScratch,
     req: &impl serde::Serialize,
+    native_gpkg: bool,
 ) -> Result<Value, WorkerError> {
-    if !crate::raster_compute::worker_nonroot() {
+    if !native_gpkg && !crate::raster_compute::worker_nonroot() {
         return Err(unavailable(
             "offline format worker requires an unprivileged Linux runtime",
         ));
@@ -332,10 +313,19 @@ async fn run_driver(
         .await
         .map_err(|_| unavailable("offline worker request staging failed"))?;
 
-    let mut command = tokio::process::Command::new("/usr/bin/python3");
+    let mut command = if native_gpkg {
+        let binary = crate::field_snapshot::reader_executable()
+            .map_err(|_| unavailable("GeoPackage inspector unavailable"))?;
+        let mut cmd = tokio::process::Command::new(binary);
+        cmd.arg("--inspect-geopackage");
+        cmd
+    } else {
+        let mut cmd = tokio::process::Command::new("/usr/bin/python3");
+        cmd.args(["-E", "-s", "-B"])
+            .arg(scratch.0.join("driver.py"));
+        cmd
+    };
     command
-        .args(["-E", "-s", "-B"])
-        .arg(scratch.0.join("driver.py"))
         .arg(&req_path)
         .current_dir(&scratch.0)
         .env_clear()
@@ -471,7 +461,12 @@ pub(crate) async fn inspect_transfer_payload(
     declared_source_crs: Option<i64>,
     declared_encoding: Option<&str>,
 ) -> Result<Value, WorkerError> {
-    let scratch = create_scratch().await?;
+    let native_gpkg = format == "geopackage";
+    let scratch = match format {
+        "geopackage" => private_directory()?,
+        "shapefile_zip" => create_scratch().await?,
+        _ => return Err(unavailable("unsupported binary import format")),
+    };
     let input = scratch.0.join("source.bin");
     let output = scratch.0.join("inspection.json");
     tokio::fs::write(&input, payload)
@@ -486,7 +481,7 @@ pub(crate) async fn inspect_transfer_payload(
         "declared_source_crs": declared_source_crs,
         "declared_encoding": declared_encoding,
     });
-    run_driver(&scratch, &request).await?;
+    run_driver(&scratch, &request, native_gpkg).await?;
     let metadata = tokio::fs::metadata(&output)
         .await
         .map_err(|_| unavailable("missing transfer inspection"))?;

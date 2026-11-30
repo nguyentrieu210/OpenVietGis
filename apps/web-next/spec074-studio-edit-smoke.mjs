@@ -1,7 +1,7 @@
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {preview} from 'vite';
-const server=await preview({preview:{host:'127.0.0.1',port:0,strictPort:true}});
+const server=await preview({build:{outDir:process.env.OVG_STUDIO_DIST??'dist'},preview:{host:'127.0.0.1',port:0,strictPort:true}});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -9,7 +9,7 @@ try{
  case 'desktop_capabilities':return {protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:false,native_window:false};
  case 'desktop_list':return ids.map(id=>({id}));case 'desktop_connected_status':return {managed:false,cloud:false,standalone_fallback:true,reason:'offline',plugin_catalog:'local'};
  case 'desktop_open':return {id:args.id,handle:'h-'+args.id};case 'desktop_close':return null;case 'desktop_list_layers':return layers;
- case 'desktop_inspect_gpkg':return {id:'source',layers:[{table:'survey',column:'geom',epsg:4326,z:0,m:0}]};
+ case 'desktop_inspect_gpkg':return {id:'source',layers:['elevation','draft','survey'].map(table=>({table,column:'geom',epsg:4326,z:table==='elevation'?1:0,m:0}))};
  case 'desktop_create_layer':{const layer={id:'layer1',name:args.name,source_table:args.table,source_epsg:4326};layers.push(layer);return layer;}
  case 'desktop_open_layer':return {id:'p1',handle:'h-'+args.layer};
  case 'desktop_export':return true;
@@ -40,6 +40,11 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.__calls.filter(c=>c.command==='desktop_close').map(c=>c.args.handle)),['h-p2']);
  await page.waitForFunction(()=>document.querySelectorAll('.studio-document-body').length===1);
  await page.getByRole('button',{name:'Nhập lớp từ GPKG',exact:true}).click();
+ const sourceLayer=page.getByRole('combobox',{name:/Lớp trong tệp/});
+ assert.equal(await sourceLayer.inputValue(),'');
+ assert.ok(await page.getByRole('button',{name:'Tạo lớp từ bảng',exact:true}).isDisabled());
+ assert.ok(await sourceLayer.locator('option[value="elevation"]').isDisabled());
+ await sourceLayer.selectOption('survey');
  assert.ok(await page.getByLabel('Giữ kiểu trường nguồn').isChecked());
  await page.getByRole('button',{name:'Tạo lớp từ bảng',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.ovg-layer-chip button[aria-pressed="true"]')?.textContent==='survey');

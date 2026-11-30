@@ -1,9 +1,10 @@
 import {SymbolEditor,SymbolPreview} from "@openvietgis/ui-react/gis";
 import {symbolFor,storedSymbol,presentationSignature} from "./layer-presentation";
-import {Button,Input,Select} from "@openvietgis/ui-react";
+import {Button,Input} from "@openvietgis/ui-react";
 import {GisIcon} from "../GisIcon";
 import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import LocalWorkbench from "./LocalWorkbench";
+import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioMode,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
@@ -153,8 +154,8 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
        <Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button><Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
      </span>)}
      <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>
-     <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</Button>
-     {catalog&&<><Select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</Select>
+     <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(singleLocalImportLayer(c.layers))}})}>Nhập lớp từ GPKG</Button>
+     {catalog&&<><ImportLayerSelect options={localImportOptions(catalog.layers)} value={table} onChange={setTable} disabled={busy}/>
       <label><input type="checkbox" checked={preserveSchema} onChange={e=>setPreserveSchema(e.target.checked)}/> Giữ kiểu trường nguồn</label>
       <Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
      <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>

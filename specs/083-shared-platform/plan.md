@@ -111,3 +111,13 @@ Android ARM64 tại 858b60a3 đã dựng APK và chạy các bước kiểm thư
 Hai lựa chọn **GeoPackage** và **Shapefile** trong hộp thoại xuất toàn lớp dùng API E07. Đã kiểm tra từ HTTP qua PostGIS đến tệp tải xuống và mở lại bằng GDAL trên Windows. Tệp mẫu có điểm ở kinh độ 106.65, vĩ độ 10.75, thuộc tính `Alpha` và EPSG:4326. Bộ đọc độc lập xác nhận kết quả của API Python và Rust. Bộ kiểm thử E07 còn đối chiếu vòng nhập GeoJSON rồi xuất cả hai định dạng nhị phân. Phạm vi này chưa gồm trình nhập tệp nhị phân và ứng dụng cài trên thiết bị.
 
 Android ARM64 đã qua [CI 46462233033](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46462233033) tại `2ae9b0a5`. CLI dựng host iOS dùng Rust để cấu hình deployment target tối thiểu 15.5 mà MapLibre yêu cầu và khai báo quyền định vị khi sử dụng.
+
+### Chọn lớp và gán CRS khi nhập GeoPackage
+
+Trong **Quản lý nguồn dữ liệu → Vector**, người dùng chọn một lớp từ danh mục, xem tên trường nguồn, mã trường sau khi nhập và kiểu dữ liệu. CRS đã nhận diện được khóa. Với lớp thiếu thông tin hệ tọa độ, người dùng chọn CRS nguồn và kiểm tra lại. Xác nhận chỉ mở sau khi báo cáo khớp lựa chọn hiện hành.
+
+Trên Windows, Chromium đã nhập hai điểm vào PostGIS bằng API Rust, từ một GeoPackage có bốn mục gồm hai lớp đủ điều kiện. Đã mở bảng thuộc tính ở 390 và 1280 CSS pixel. Bài đối chiếu E07 còn kiểm 401 khi chưa đăng nhập, 403 khi thiếu CSRF, 404 giữa hai tenant, 409 khi fingerprint cũ, gửi lại cùng thao tác, xuất và nhập lại.
+
+Để tái lập phần giao diện, build `apps/web-next` rồi chạy `node spec083-geopackage-import-smoke.mjs` trong thư mục đó. Dùng một dự án thử có quyền ghi. Khai báo `OPENVIETGIS_API_PROXY_PORT` cho API loopback, `OVG_IMPORT_ORG`, `OVG_IMPORT_PROJECT` và cookie phiên thử qua `OVG_IMPORT_SESSION`. Nếu cần giữ ảnh chụp, đặt `OVG_IMPORT_EVIDENCE` tới thư mục kết quả. Script tự tạo GeoPackage từ cùng fixture SQL đã dùng để đối chiếu hai bộ đọc.
+
+Web và hai điểm nhập lớp cục bộ của Studio dùng cùng component **Lớp trong tệp**. Khi chỉ có một lớp phù hợp, ứng dụng chọn sẵn; với nhiều lớp phù hợp, người dùng chọn đích danh lớp cần nhập. Studio dùng thông tin chiều hình học và mã nguồn do native host trả về để khóa mục ngoài khả năng nhập. Bài Chromium `spec074-studio-edit-smoke.mjs` dùng bản build desktop và IPC fixture, kiểm cả bảng nguồn và dự án nhận lệnh tạo lớp. Việc khai báo CRS còn thiếu hiện chỉ được nghiệm thu trên Web. Native host cục bộ còn yêu cầu mã SRS đã đăng ký trùng với mã EPSG.

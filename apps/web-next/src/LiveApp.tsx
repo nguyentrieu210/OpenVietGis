@@ -77,6 +77,7 @@ import {TeamCollaboration} from "./collaboration/TeamCollaboration";
 import {TaskReminder} from "./collaboration/TaskReminder";
 import {AppMarket} from "./AppMarket";
 import {ExportDialog} from "./transfer/ExportDialog";
+import {ImportLayerSelect} from "./transfer/ImportLayerSelect";
 import {useProjectTasks,newTask,taskLayerId,isLate,type ProjectTask} from "./collaboration/project-tasks";
 import {ArcgisPane,CsvPane,WfsPane} from "./DsmPanes";
 import {HOTKEYS,FIXED_KEYS,findHotkey,hotkeysEnabled,setHotkeysEnabled} from "./hotkeys";
@@ -992,11 +993,71 @@ function DataSourceManager({tab,setTab,panes,canRaster,canWrite}:{tab:DsmTab;set
 }
 const NAME_FIELDS=["name","ten","title","label","ten_duong","so_nha","ma","code","id","fid","objectid"];
 function displayName(r:Row,rows:Row[]){const a=r.feature.attributes;const keys=Object.keys(a);for(const want of NAME_FIELDS){const k=keys.find(x=>x.toLowerCase()===want||x.toLowerCase().startsWith(want+"_"));const v=k?a[k]:undefined;if(v!==null&&v!==undefined&&String(v).trim()!=="")return String(v).trim().slice(0,80)}const first=keys.map(k=>a[k]).find(v=>typeof v==="string"&&v.trim()&&v.length<=60);if(typeof first==="string")return first.trim();const n=rows.filter(x=>x.layer.id===r.layer.id).findIndex(x=>x.key===r.key);return "Đối tượng #"+(n>=0?n+1:"?")}
+const importCrsOptions=[
+ [4326,"WGS 84"],[3857,"Web Mercator"],[4756,"VN-2000"],[5899,"VN-2000 / TM-3 107-45"],
+] as const;
+const importFamilies:Record<string,string>={Point:"Điểm",LineString:"Đường",Polygon:"Vùng"};
+const importFamilyName=(family:string|null)=>family?(importFamilies[family]??family):"";
+const importTypes:Record<string,string>={text:"Văn bản",integer:"Số nguyên",decimal:"Số thập phân",boolean:"Đúng / sai",timestamp:"Ngày giờ"};
 export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:string;pid:string;busy:boolean;action:(fn:()=>Promise<void>)=>Promise<void>;refresh:()=>void;file?:File|null;hidePicker?:boolean}){
  const [inspection,setInspection]=useState<ImportInspectionResponse|null>(null),[name,setName]=useState(""),[member,setMember]=useState(""),[crs,setCrs]=useState(""),[target,setTarget]=useState(""),[encoding,setEncoding]=useState(""),[approved,setApproved]=useState<string[]>([]),[op,setOp]=useState(()=>crypto.randomUUID()),[dirty,setDirty]=useState(false),[imported,setImported]=useState(false);
  const upload=async(f:File)=>{setImported(false);if(!/\.(geojson|json|gpkg|zip)$/i.test(f.name))throw Error("Chọn GeoJSON, GeoPackage hoặc ZIP Shapefile đầy đủ .shp/.shx/.dbf/.prj. DXF dùng công cụ CAD.");update(await uploadImportAsset(client,org,pid,f,f.name))};
  const update=(r:ImportInspectionResponse)=>{setImported(false);setInspection(r);setMember(r.inspection.selected_member??"");setCrs(String(r.inspection.resolved_source_crs??""));setTarget(String(r.inspection.target_crs??""));setEncoding(r.inspection.resolved_encoding??"");setApproved([]);setDirty(false);setOp(crypto.randomUUID())};
  const i=inspection?.inspection;
- useEffect(()=>{if(!file)return;setInspection(null);setName(file.name.replace(/.[^.]+$/,""));void action(async()=>upload(file))},[file]);
- return <div className="live-import"><h3>Nhập tệp GIS</h3><p className="live-note">Nhập lớp mới: GeoJSON, GeoPackage, ZIP Shapefile (XY đơn phần, CRS được hỗ trợ). Shapefile cần .shp/.shx/.dbf/.prj; khai báo encoding nếu thiếu .cpg. DXF dùng công cụ CAD.</p>{!hidePicker&&<label>Tệp dữ liệu<input aria-label="Tệp dữ liệu" data-testid="import-file-input" disabled={busy} type="file" accept=".geojson,.json,.gpkg,.zip" onChange={e=>{const f=e.target.files?.[0];if(!f)return;setInspection(null);setName(f.name.replace(/\.[^.]+$/,""));void action(async()=>upload(f))}}/></label>}{i&&inspection&&<><div className="live-list-row" data-testid="import-inspection"><b>{i.detected_format} · {i.feature_count} đối tượng</b><span>{i.geometry_family??"Chưa xác định"}</span></div>{(i.requires_member_selection||(i.members?.length??0)>1)&&<label>Lớp trong tệp<select value={member} onChange={e=>{setMember(e.target.value);setCrs("");setTarget("");setEncoding("");setDirty(true)}}><option value="">— chọn lớp —</option>{(i.members??[]).map((m:{name:string;eligible:boolean;geometry_family:string;feature_count:number})=><option key={m.name} value={m.name} disabled={!m.eligible}>{m.name} · {m.geometry_family} · {m.feature_count}</option>)}</select></label>}<label>CRS nguồn (EPSG)<input readOnly={i.detected_format!=="geojson"} value={crs} onChange={e=>{setCrs(e.target.value);setDirty(true)}}/></label><label>CRS đích (EPSG)<input value={target} onChange={e=>{setTarget(e.target.value);setDirty(true)}}/></label>{(i.requires_encoding_resolution||encoding)&&<label>Mã hóa<input value={encoding} onChange={e=>{setEncoding(e.target.value);setDirty(true)}}/></label>}<button disabled={busy} onClick={()=>void action(async()=>update(await inspectImportAsset(client,org,pid,{source_asset_id:inspection.asset.id,selected_member:member||null,declared_source_crs:crs?Number(crs):null,target_crs:target?Number(target):null,declared_encoding:encoding||null})))}>Kiểm tra lại tệp</button>{i.findings.map((f,index)=><p key={index} className="live-note">{f.message}</p>)}{i.conversions.filter(c=>c.requires_approval).map((c,index)=><label className="live-layer" key={index}><input type="checkbox" checked={approved.includes(c.code)} onChange={e=>setApproved(p=>e.target.checked?[...p,c.code]:p.filter(x=>x!==c.code))}/>{c.message}</label>)}<label>Tên lớp nhập<input value={name} onChange={e=>setName(e.target.value)}/></label><button className="primary" disabled={busy||dirty||!i.confirmable||!member||!name.trim()||i.conversions.some(c=>c.requires_approval&&!approved.includes(c.code))} onClick={()=>void action(async()=>{setImported(false);const job=await confirmImport(client,org,pid,{operation_id:op,source_asset_id:inspection.asset.id,selected_member:member,source_name:name.trim(),layer_name:name.trim(),declared_source_crs:crs?Number(crs):null,target_crs:target?Number(target):null,declared_encoding:encoding||null,approved_conversions:approved,inspection_fingerprint:i.inspection_fingerprint});if(job.status!=="succeeded"||!job.target_layer_id)throw Error("Job nhập dữ liệu: "+job.status);setImported(true);refresh()})} data-testid="confirm-import-btn">Xác nhận nhập dữ liệu</button>{imported&&<p role="status" data-testid="import-notice">Nhập dữ liệu thành công</p>}</>}</div>
+ useEffect(()=>{if(!file)return;setInspection(null);setName(file.name.replace(/\.[^.]+$/,""));void action(async()=>upload(file))},[file]);
+ const selectedMetadata=i?.members.find(m=>m.name===member);
+ const assignSource=Boolean(i && i.detected_format!=="geojson" && selectedMetadata?.eligible && selectedMetadata.detected_crs==null);
+ function chooseMember(value:string) {
+   const next=i?.members.find(m=>m.name===value);
+   setMember(value);
+   setCrs(String(next?.detected_crs??""));setTarget("");setEncoding(next?.detected_encoding??"");
+   setApproved([]);setDirty(true);
+ }
+ const scope={selected_member:member||null, declared_source_crs:crs?Number(crs):null, target_crs:target?Number(target):null, declared_encoding:encoding||null};
+ return <div className="live-import">
+   <h3>Nhập lớp từ tệp</h3>
+   {!i&&<p className="live-note">Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP có hình học XY đơn phần. Với DXF, dùng công cụ CAD.</p>}
+   {!hidePicker&&<label>Tệp dữ liệu<input aria-label="Tệp dữ liệu" data-testid="import-file-input" disabled={busy} type="file" accept=".geojson,.json,.gpkg,.zip" onChange={e=>{
+     const f=e.target.files?.[0];if(!f)return;
+     setInspection(null);setName(f.name.replace(/\.[^.]+$/,""));void action(async()=>upload(f));
+   }}/></label>}
+   {i&&inspection&&<>
+     <div className="live-list-row" data-testid="import-inspection" role="status">
+       {dirty?<b>Kiểm tra lại tệp để cập nhật bản xem trước.</b>:i.requires_member_selection?<b>Chọn lớp để xem trước · {i.members.filter(m=>m.eligible).length} lớp có thể nhập</b>:
+         <><b>{{geojson:"GeoJSON",geopackage:"GeoPackage",shapefile_zip:"Shapefile ZIP"}[i.detected_format]} · {i.feature_count.toLocaleString("vi-VN")} đối tượng</b><span>{[importFamilyName(i.geometry_family),i.resolved_encoding?.toUpperCase()].filter(Boolean).join(" · ")}</span></>}
+     </div>
+     {(i.requires_member_selection||i.members.length>1)&&<ImportLayerSelect value={member} disabled={busy} onChange={chooseMember}
+       options={i.members.map(m=>({name:m.name,eligible:m.eligible,detail:m.eligible?importFamilyName(m.geometry_family)+" · "+m.feature_count.toLocaleString("vi-VN"):m.reason??"Lớp không được hỗ trợ"}))}/>}
+     <div className="import-coordinate-systems"><label>CRS nguồn (EPSG)
+       {assignSource?<select value={crs} disabled={busy} onChange={e=>{setCrs(e.target.value);setDirty(true)}}>
+         <option value="">Chọn hệ tọa độ của dữ liệu</option>
+         {importCrsOptions.map(([code,title])=><option key={code} value={code}>EPSG:{code} · {title}</option>)}
+       </select>:<input readOnly value={crs}/>}
+     </label>
+     <label>CRS đích (EPSG)<select disabled={busy} value={target} onChange={e=>{setTarget(e.target.value);setDirty(true)}}>
+       <option value="">Giữ hệ tọa độ nguồn</option>
+       {importCrsOptions.map(([code,title])=><option key={code} value={code}>EPSG:{code} · {title}</option>)}
+     </select></label></div>
+     {i.detected_format==="shapefile_zip"&&(i.requires_encoding_resolution||encoding)&&<label>Mã hóa<input disabled={busy} value={encoding} onChange={e=>{setEncoding(e.target.value);setDirty(true)}}/></label>}
+     <button disabled={busy||!member} onClick={()=>void action(async()=>update(await inspectImportAsset(client,org,pid,{source_asset_id:inspection.asset.id,...scope})))}>Kiểm tra lại tệp</button>
+     {!dirty&&i.findings.map((f,index)=><p key={index} className="live-note">{f.code==="MISSING_CRS"?"Tệp thiếu thông tin hệ tọa độ. Chọn CRS nguồn rồi kiểm tra lại tệp.":f.message}</p>)}
+     {!dirty&&i.fields.length>0&&<details className="import-fields"><summary>Trường thuộc tính ({i.fields.length})</summary>
+       <table><thead><tr><th scope="col">Trường nguồn</th><th scope="col">Mã trường khi nhập</th><th scope="col">Kiểu dữ liệu</th></tr></thead>
+         <tbody>{i.fields.map(field=><tr key={field.field_id}><td>{field.source_name}</td><td>{field.field_id}</td><td>{importTypes[field.type]??field.type}</td></tr>)}</tbody>
+       </table>
+     </details>}
+     {!dirty&&i.conversions.filter(c=>c.requires_approval).map(c=><label className="live-layer" key={c.code}>
+       <input disabled={busy||dirty} type="checkbox" checked={approved.includes(c.code)} onChange={e=>setApproved(p=>e.target.checked?[...p,c.code]:p.filter(x=>x!==c.code))}/>{c.message}
+     </label>)}
+     <label>Tên lớp nhập<input disabled={busy} value={name} onChange={e=>setName(e.target.value)}/></label>
+     <button className="primary" disabled={busy||dirty||!i.confirmable||!member||!name.trim()||i.conversions.some(c=>c.requires_approval&&!approved.includes(c.code))}
+       onClick={()=>void action(async()=>{
+         setImported(false);
+         const job=await confirmImport(client,org,pid,{...scope,operation_id:op,source_asset_id:inspection.asset.id,selected_member:member,source_name:name.trim(),layer_name:name.trim(),approved_conversions:approved,inspection_fingerprint:i.inspection_fingerprint});
+         if(job.status!=="succeeded"||!job.target_layer_id)throw Error("Job nhập dữ liệu: "+job.status);
+         setImported(true);refresh();
+       })} data-testid="confirm-import-btn">Xác nhận nhập dữ liệu</button>
+     {imported&&<p role="status" data-testid="import-notice">Nhập dữ liệu thành công</p>}
+   </>}
+ </div>
 }

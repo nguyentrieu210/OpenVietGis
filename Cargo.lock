@@ -1130,6 +1130,7 @@ dependencies = [
  "hyper-util",
  "jpeg-decoder",
  "jpeg-encoder",
+ "libc",
  "miniz_oxide",
  "ovg-core",
  "ovg-module-house-numbering",
@@ -1154,6 +1155,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "windows-sys 0.59.0",
  "zip",
 ]
 
