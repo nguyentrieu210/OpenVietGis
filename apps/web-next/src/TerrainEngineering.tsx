@@ -4,11 +4,11 @@ import type {Map as MLMap} from "maplibre-gl";
 import type {FeatureCollection} from "geojson";
 import {geographic3857,validateTerrain,type TerrainGrid} from "@openvietgis/spatial-workspace/terrain";
 import {analysisFeatures,contours,cutFill,differenceTerrain,conditionedFlow,conditionedFlowFeatures,connectedInundation,elevationPoints,flowD8,gridGeoTiff,buildTIN,terrainDerivatives,simulateSurfaceFlow,surfaceFlowFeatures,type HydraulicOptions,type AnalysisMode,type ElevationPoint} from "@openvietgis/spatial-workspace/terrain-analysis";
-import {NativeDemWindow} from "./NativeDemWindow";
+import {NativeDemWindow} from "./terrain/NativeDemWindow";
 import {eligibleDem} from "./Spatial3DSettings";
-import {rasterPath,type StoredRaster} from "./ProjectRaster";
+import {rasterPath,type StoredRaster} from "./raster/ProjectRaster";
 import type {StudioRow} from "./studio-contract";
-import {bindTerrainFlowWorker} from "./terrain-flow-client";
+import {bindTerrainFlowWorker} from "./terrain/terrain-flow-client";
 const sourceId="ovg-engineering-result",fillId=sourceId+"-fill",lineId=sourceId+"-line";
 const fmt=(n:number)=>n.toLocaleString("vi-VN",{maximumFractionDigits:2});
 const modes={elevation:"Màu cao độ",contour:"Đường đồng mức",slope:"Độ dốc",aspect:"Hướng dốc",cutfill:"Đào / đắp",compare:"Đào / đắp hai DEM",flow:"Hướng dòng chảy D8",conditioned:"D8 hiệu chỉnh hố trũng",flood:"Vùng thấp dưới mực nước",connected:"Vùng ngập kết nối biên",hydraulic:"Dòng chảy mặt theo thời gian"} as const;
@@ -80,7 +80,7 @@ export function TerrainEngineering({client,org,pid,map,rows,rasters,canWrite,onB
  };
  const runHydraulic=()=>{
   if(!grid)return;
-  const worker=new Worker(new URL("./terrain-flow.worker.ts",import.meta.url),{type:"module"});
+  const worker=new Worker(new URL("./terrain/terrain-flow.worker.ts",import.meta.url),{type:"module"});
   flowWorker.current=worker;
   setBusy(true);setFrames([]);setOutput(null);setSummary("");
   bindTerrainFlowWorker<ReturnType<typeof simulateSurfaceFlow>>(worker,{

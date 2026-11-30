@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toCsv, toKml, toWkt, safeName } from "./src/export-formats.ts";
+import { toCsv, toKml, toWkt, safeName } from "./src/transfer/export-formats.ts";
 
 test("writers keep geometry and escape text", () => {
   const poly = { type: "Polygon", coordinates: [[[106, 10], [107, 10], [107, 11], [106, 10]]] };

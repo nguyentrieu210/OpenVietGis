@@ -5,7 +5,7 @@ import * as ml from "./map-surface";
 import {readCamera,type CameraResume} from "./map-render-plan";
 import {comparisonPrefs,comparisonCollection,moveComparisonLayer,type ComparisonLayer,type ComparisonPrefs} from "./secondary-map-plan";
 import {readPreference,writePreference} from "./spatial-resume";
-import {rasterPaint,defaultRasterDisplay} from "./raster-contract";
+import {rasterPaint,defaultRasterDisplay} from "./raster/raster-contract";
 const empty:FeatureCollection={type:"FeatureCollection",features:[]};
 const capture=(m:ml.Map|null):CameraResume|null=>{if(!m)return null;const c=m.getCenter().wrap(),bearing=((m.getBearing()+180)%360+360)%360-180;return readCamera({center:[c.lng,c.lat],zoom:m.getZoom(),bearing,pitch:m.getPitch()})};
 const idFor=(id:string,template:string)=>"comparison:"+id+":"+template;

@@ -1,8 +1,8 @@
 import {describe,it,expect} from "vitest";
 import {createSnapIndex,indexedSnapCandidates} from "./snap-spatial-index";
 import {vertexData} from "./gpu-vertex-handles";
-import {taskPinData} from "./gpu-task-pins";
-import type {ProjectTask} from "./project-tasks";
+import {taskPinData} from "./collaboration/gpu-task-pins";
+import type {ProjectTask} from "./collaboration/project-tasks";
 import type {Geometry,Position} from "geojson";
 const project=(p:Position):[number,number]=>[p[0],p[1]];
 describe("native rendering inputs",()=>{

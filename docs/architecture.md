@@ -34,6 +34,21 @@ existing reproducible build entry point remains in `tools/geometry-wasm/`.
 `apps/web/` was retired by SPEC 066; historical specs retain the original paths.
 See [legacy frontend history](archive/legacy-frontend-history.md).
 
+Source layout within applications:
+
+- Web: `src/geometry/`, `editing/`, `cad/`, `attributes/`, `cartography/`, `symbology/`,
+  `point-cloud/`, `raster/`, `processing/`, `transfer/`, `terrain/`, `navigation/`,
+  `georeference/`, `collaboration/`, `plugins/`; keep app entry points, integration and
+  workbench shell paths stable while active UI work converges. Feature-local tests and
+  styles follow their implementation. Cross-feature fixtures remain under `src/fixtures/`.
+- Desktop: `src-tauri/src/{cad,data,project,processing,platform}/`; `main.rs` owns
+  module assembly, preserving Rust module identities and IPC contracts.
+- Mobile: `lib/features/{cloud,attributes,processing,search,survey,map,workspace,ai}/`;
+  `main.dart` owns shell composition and generated Rust bridge paths remain unchanged.
+- Shared packages and Rust crate roots retain established public exports, package names,
+  generated contracts and workspace boundaries. Do not rename stable paths merely for
+  cosmetic symmetry. Existing Python migration and compatibility paths are preserved.
+
 Independent Rust workspaces and existing pinned Git dependencies are still present.
 Directory normalization does not establish a single resolved Rust dependency graph;
 that requires a separate dependency and platform qualification change. Do not remove

@@ -1,7 +1,7 @@
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import {Workbench,layoutKey,saveLayout,portableLayout,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
 import {Button,Input,Select} from "@openvietgis/ui-react/primitives";
-import {PluginDockHost} from "./PluginWorkspace";
+import {PluginDockHost} from "./plugins/PluginWorkspace";
 import {ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
 import {apiClient} from "./workbenches/app/api";
 import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";

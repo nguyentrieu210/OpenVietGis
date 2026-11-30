@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeBreaks, gradClassIndex, gradColor, zoomScale } from "./src/graduated.ts";
+import { computeBreaks, gradClassIndex, gradColor, zoomScale } from "./src/symbology/graduated.ts";
 
 test("equal and quantile breaks, class lookup and colour ramp", () => {
   assert.deepEqual(computeBreaks([0, 10, 20, 30, 40], 4, "equal"), [0, 10, 20, 30, 40]);
@@ -16,7 +16,7 @@ test("equal and quantile breaks, class lookup and colour ramp", () => {
   assert.equal(zoomScale(0), "1:591.657.550");
 });
 
-import {numeric,validBreaks,gradKey} from "./src/graduated.ts";
+import {numeric,validBreaks,gradKey} from "./src/symbology/graduated.ts";
 test("graduated nulls, precise legend keys and persisted breaks",()=>{
  for(const x of [null,"", " ",true,[],{},Infinity,"0x10"])assert.equal(numeric(x),null);
  assert.equal(numeric(" 15,5 "),15.5);
@@ -26,7 +26,7 @@ test("graduated nulls, precise legend keys and persisted breaks",()=>{
  assert.notEqual(gradKey(0,v),gradKey(0.000015,v));
 });
 
-import {cleanGradColors,gradLegend} from "./src/graduated.ts";
+import {cleanGradColors,gradLegend} from "./src/symbology/graduated.ts";
 test("custom class colors persist, invalid keys ignored and legend uses same color",()=>{
  const b=[0,10,20,30],colors=cleanGradColors({"0":"#ff0000","1":"#00ff00","2":"#0000ff","3":"#123456","-1":"#111111"},b);
  assert.deepEqual(colors,{"0":"#ff0000","1":"#00ff00","2":"#0000ff"});

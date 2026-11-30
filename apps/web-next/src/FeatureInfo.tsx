@@ -1,5 +1,5 @@
-import {featureAction} from "./feature-diagram";
-import {formGroups,formStorageKey,readFormLayout} from "./attribute-form-layout";
+import {featureAction} from "./symbology/feature-diagram";
+import {formGroups,formStorageKey,readFormLayout} from "./attributes/attribute-form-layout";
 import {useState} from "react";
 import type {StudioRow} from "./studio-contract";
 import {useGeometryMetrics} from "./geometry/use-geometry-metrics";

@@ -7,8 +7,8 @@ try{
  const start=await page.evaluate(async()=>{
   const {Map,configureMapSurface}=await import("/src/map-surface.ts");
   const {attachVertexHandles}=await import("/src/gpu-vertex-handles.ts");
-  const {syncTaskPins,taskPinData}=await import("/src/gpu-task-pins.ts");
-  const {syncPointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/gpu-collaboration.ts");
+  const {syncTaskPins,taskPinData}=await import("/src/collaboration/gpu-task-pins.ts");
+  const {syncPointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/collaboration/gpu-collaboration.ts");
   configureMapSurface();
   const host=document.createElement("div");Object.assign(host.style,{position:"fixed",inset:"0",zIndex:"99999"});document.body.append(host);
   const m=new Map({container:host,style:{version:8,sources:{},layers:[]},center:[106.6,10.6],zoom:14,fadeDuration:0});
@@ -29,7 +29,7 @@ try{
   const {m,host,errors,dispose,commits,counts}=window.__ovgNativeSmoke;
   const {createSnapIndex,indexedSnapCandidates}=await import("/src/snap-spatial-index.ts");
   const {projectSnapRecords,queryPreparedSnapIndex,querySnapRecords}=await import("/src/snap-index-core.ts");
-  const {removePointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/gpu-collaboration.ts");
+  const {removePointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/collaboration/gpu-collaboration.ts");
   const request=(path,data)=>new Promise((resolve,reject)=>{const w=new Worker(path,{type:"module"});const timer=setTimeout(()=>{w.terminate();reject(Error("worker timeout"))},15000);w.onmessage=e=>{clearTimeout(timer);w.terminate();resolve(e.data)};w.onerror=e=>{clearTimeout(timer);w.terminate();reject(Error(e.message))};w.postMessage(data)});
   const g={type:"LineString",coordinates:Array.from({length:100000},(_,i)=>[i,0])};
   const start=performance.now(),index=createSnapIndex(g,p=>p,false),cold=performance.now()-start;
