@@ -93,6 +93,14 @@ final class ManagedClient {
     if(!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');
     return _request('GET',_registry([..._mobileProject,'commits',operationId]));
   }
+  Future<Json> mobilePluginRuntime(String manifest,String host){
+    _id(manifest);if(!['android','ios'].contains(host))throw ArgumentError('Invalid host');
+    return _request('GET',_registry([..._mobileProject,'plugins',manifest,host]));
+  }
+  Future<Json> mobilePluginInvoke(String manifest,String host,Json input){
+    _id(manifest);if(!['android','ios'].contains(host))throw ArgumentError('Invalid host');
+    return _post([..._mobileProject,'plugins',manifest,host],input);
+  }
   Future<Json> mobileProjectPlugins()=>_request('GET',_registry([..._mobileProject,'plugins']));
   Future<Json> mobileCurrentFeature(String layer,String feature){
     _id(layer);

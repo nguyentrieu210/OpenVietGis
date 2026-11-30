@@ -50,6 +50,7 @@ final class ScopedMobileTransport implements HumanTransport {
       return p.length >= 8 && p[3]=='organizations' && p[4]==scope.organization &&
         p[5]=='projects' && p[6]==scope.project &&
         (p.length==8 && ['layers','plugins','offline-package','commits'].contains(p[7]) ||
+         p.length==10 && p[7]=='plugins' && Scope.isUuid(p[8]) && ['android','ios'].contains(p[9]) ||
          p.length==9 && ['commits','signed-receipts'].contains(p[7]) && RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(p[8]) ||
          (p.length==10||p.length==11) && p[7]=='layers' && Scope.isUuid(p[8]) && p[9]=='features' &&
          (p.length==10||RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(p[10])));
@@ -94,7 +95,7 @@ final class ScopedMobileTransport implements HumanTransport {
   @override Future<http.StreamedResponse> send(http.Request request) async {
     _active();
     if (!_allowed(request.url) ||
-        (request.url.pathSegments[2]=='mobile' && (['offline-package','commits'].contains(request.url.pathSegments.last) ? request.method!='POST' : request.method!='GET')) ||
+        (request.url.pathSegments[2]=='mobile' && (request.url.pathSegments.length==10&&request.url.pathSegments[7]=='plugins' ? !['GET','POST'].contains(request.method) : ['offline-package','commits'].contains(request.url.pathSegments.last) ? request.method!='POST' : request.method!='GET')) ||
         !['GET','POST','PATCH','PUT','DELETE'].contains(request.method) ||
         request.headers.keys.any((k) => !['accept','content-type'].contains(k.toLowerCase()))) {
       throw StateError('REQUEST_SCOPE_DENIED');

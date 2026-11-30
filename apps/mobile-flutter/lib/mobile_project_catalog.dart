@@ -18,7 +18,7 @@ final class MobileCatalogPage {
    if(id is! String||!Scope.isUuid(id)||!ids.add(id))throw StateError('CATALOG_ID');
    if(plugins){
     if(row['extension_key'] is! String||row['manifest_version'] is! String||row['status'] is! String||row['mobile_runtime_available']!=false||row['revision'] is! int)throw StateError('CATALOG_PLUGIN');
-    rows.add(Map.unmodifiable({'id':id,'name':row['extension_key'],'version':row['manifest_version'],'status':row['status'],'revision':row['revision']}));
+    rows.add(Map.unmodifiable({'id':id,'manifest_id':row['manifest_id'],'name':row['extension_key'],'version':row['manifest_version'],'status':row['status'],'revision':row['revision']}));
    }else{
     if(row['organization_id']!=scope.organization||row['project_id']!=scope.project||row['name'] is! String||row['lifecycle']!='active'||row['layer_revision'] is! int||last!=null&&id.compareTo(last)<=0)throw StateError('CATALOG_LAYER');
     last=id;

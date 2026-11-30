@@ -89,6 +89,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/auth/revoke", post(revoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
+        .route("/mobile/organizations/{org}/projects/{project}/plugins/{manifest}/{host}", get(mobile_plugin_document).post(mobile_plugin_invoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features/{feature}", get(project_feature_current))
         .route("/mobile/organizations/{org}/projects/{project}/offline-package", post(offline_package))
@@ -261,11 +262,13 @@ async fn project_plugins(
     ).await?;
     // Match the existing project activation read policy. Do not expose
     // organization-wide manifests, runtime documents or execution grants.
+    if read.is_gis_scoped(){return Err(IdentityError::Http(StatusCode::FORBIDDEN,"unrestricted project read required"));}
     let rows = ovg_storage::extensions::list_activations(&mut read).await?;
+    if rows.len()>1000{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"plugin catalog limit"));}
     let items: Vec<Value> = rows.into_iter().map(|row| {
         let mut item = row.wire;
         item["manifest_version"] = json!(row.manifest_version);
-        item["mobile_runtime_available"] = json!(false);
+        item["mobile_runtime_available"] = json!(false); // capability checked per runtime document
         item
     }).collect();
     read.commit().await?;
@@ -543,4 +546,20 @@ async fn mobile_signed_receipt(State(state):State<AppState>,Path((org,project,op
     let signed=signed_mobile_receipt(&issuer,org,project,&actor,value)?;
     edit.commit().await.map_err(edit_error)?;
     Ok(no_store(signed))
+}
+
+async fn mobile_plugin_document(State(state):State<AppState>,Path((org,project,manifest,host)):Path<(Uuid,Uuid,Uuid,String)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;
+ let read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(database(&state)?,org,project,&client,raw).await?;
+ let value=crate::extensions::runtime_v2::mobile_document(&state,read,manifest,&host).await.map_err(plugin_error)?;
+ Ok(no_store(value))
+}
+async fn mobile_plugin_invoke(State(state):State<AppState>,Path((org,project,manifest,host)):Path<(Uuid,Uuid,Uuid,String)>,headers:HeaderMap,Json(value):Json<Value>)->Result<PrivateJson<Value>,IdentityError>{
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;
+ let read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(database(&state)?,org,project,&client,raw).await?;
+ Ok(no_store(crate::extensions::runtime_v2::mobile_invoke(&state,read,manifest,&host,value).await.map_err(plugin_error)?))
+}
+fn plugin_error(e:crate::extensions::ExtensionError)->IdentityError{
+ use axum::response::IntoResponse;
+ IdentityError::Http(e.into_response().status(),"mobile plugin request rejected")
 }
