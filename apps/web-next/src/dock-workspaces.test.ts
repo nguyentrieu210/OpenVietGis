@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {addWorkspace,renameWorkspace,deleteWorkspace,selectWorkspace,defaultWorkspaceCatalog,decodeWorkspaceCatalog,workspaceCatalogKey,saveWorkspaceCatalog,loadWorkspaceCatalog} from "./dock-workspaces";
+import {addWorkspace,renameWorkspace,deleteWorkspace,selectWorkspace,defaultWorkspaceCatalog,decodeWorkspaceCatalog,workspaceCatalogKey,saveWorkspaceCatalog,loadWorkspaceCatalog,legacyWorkspaceCatalogKey} from "./dock-workspaces";
 const scope={account:"a",project:"org:project",workspace:"studio"};
 const id="ws-"+"a".repeat(32);
 describe("named workbench layouts",()=>{
@@ -22,13 +22,15 @@ describe("named workbench layouts",()=>{
  });
  it("isolates catalog by account and project",()=>{
   const store=new Map<string,string>();
-  const storage={getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v)}};
+  const storage={getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v)},removeItem:(k:string)=>{store.delete(k)}};
   const value=addWorkspace(defaultWorkspaceCatalog(scope),id,"CAD")!;
   expect(saveWorkspaceCatalog(storage,scope,value)).toBe(true);
   expect(loadWorkspaceCatalog(storage,scope)).toEqual(value);
   const other={...scope,project:"org:other"};
   expect(workspaceCatalogKey(scope)).not.toBe(workspaceCatalogKey(other));
   expect(loadWorkspaceCatalog(storage,other)).toEqual(defaultWorkspaceCatalog(other));
+  store.delete(workspaceCatalogKey(scope));store.set(legacyWorkspaceCatalogKey(scope),JSON.stringify(value));
+  expect(loadWorkspaceCatalog(storage,scope)).toEqual(value);expect(store.has(workspaceCatalogKey(scope))).toBe(true);expect(store.has(legacyWorkspaceCatalogKey(scope))).toBe(false);
  });
 });
 

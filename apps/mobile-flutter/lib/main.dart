@@ -15,6 +15,7 @@ import 'package:openvietgis_mobile/features/attributes/attribute_page.dart';
 import 'package:openvietgis_mobile/features/processing/processing_page.dart';
 import 'package:openvietgis_mobile/features/search/search_page.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:openvietgis_ui/openvietgis_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
@@ -67,13 +68,15 @@ Future<void> cleanOldExports() async {
     // Cache cleanup must not prevent local workspace startup.
   }
 }
-class OpenVietGis extends StatelessWidget {
+class OpenVietGis extends ConsumerWidget {
   const OpenVietGis({super.key});
   @override
-  Widget build(BuildContext context)=>MaterialApp.router(
-    title:'OpenVietGIS', theme:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff00695c)),useMaterial3:true),
-    routerConfig:router,
-  );
+  Widget build(BuildContext context,WidgetRef ref){
+    final c=ref.watch(controllerProvider);
+    final mode=switch(c.themeMode){'light'=>ThemeMode.light,'dark'=>ThemeMode.dark,_=>ThemeMode.system};
+    final density=switch(c.density){'compact'=>OvgDensity.compact,'comfortable'=>OvgDensity.comfortable,_=>OvgDensity.touch};
+    return MaterialApp.router(title:'OpenVietGIS',theme:ovgNativeTheme(Brightness.light,density:density),darkTheme:ovgNativeTheme(Brightness.dark,density:density),themeMode:mode,routerConfig:router);
+  }
 }
 class MapPage extends ConsumerStatefulWidget {
   const MapPage({super.key});
@@ -92,6 +95,23 @@ class _MapPageState extends ConsumerState<MapPage> {
     // New workspace gets a fresh platform view; never retain a prior scope's map frame.
     if(_mapScope!=c.selected){_mapScope=c.selected;_mapKey=GlobalKey<NativeLocalMapState>();_draft=false;}
     final ready=c.ready&&!c.busy&&!_draft;
+    final commands=OvgCommandRegistry(platform:'mobile',documentType:'gis',handlers:{
+      'search.open':()=>context.push('/search'),
+      'project.open':()=>context.push('/workspaces'),
+      'layer.import_geojson':()=>importFile(context,c),
+      'layer.export_geojson':()=>exportFile(context,c),
+      'view.attributes':()=>context.push('/attributes'),
+      'view.layers':()async{await _mapKey.currentState?.showLayers();},
+      'survey.gps':()=>context.push('/survey'),
+      'workspace.processing':()=>context.push('/processing'),
+      'cloud.connect':()=>context.push('/cloud'),
+      'workspace.plugins':()=>context.push('/marketplace'),
+    });
+    String label(String id)=>ovgCommandSpec(id).label(vi);
+    VoidCallback? dispatch(String id,bool available)=>commands.enabled(id,state:available)?(){
+      unawaited(()async{try{await commands.execute(id,state:available&&!_draft);}catch(_){if(context.mounted){final reason=commands.reasonLabel(id,vi,state:available&&!_draft);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(reason.isEmpty?tr(vi,'Không thực hiện được lệnh','Command failed'):reason)));}}}());
+    }:null;
+
     Widget action(IconData icon,String label,VoidCallback? run)=>IconButton(
       tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
     );
@@ -106,29 +126,31 @@ class _MapPageState extends ConsumerState<MapPage> {
         drawer:Drawer(child:SafeArea(child:ListView(padding:EdgeInsets.zero,children:[
           ListTile(title:const Text('OpenVietGIS'),subtitle:Text(tr(vi,'Khảo sát hiện trường','Field survey'))),
           const Divider(),
-          entry(Icons.folder_open,tr(vi,'Dự án cục bộ','Local projects'),_draft?null:()=>context.push('/workspaces')),
+          entry(Icons.folder_open,label('project.open'),dispatch('project.open',!_draft)),
           entry(Icons.map_outlined,tr(vi,'Kho bản đồ ngoại tuyến','Offline map library'),ready?()=>context.push('/offline-raster'):null),
           entry(Icons.download,tr(vi,'Tải vùng bản đồ offline','Download offline map region'),ready?()=>context.push('/offline-region'):null),
           entry(Icons.storage,tr(vi,'Kho dữ liệu Unified','Unified Store'),ready?()=>context.push('/unified'):null,subtitle:tr(vi,'Thử nghiệm','Experimental')),
-          entry(Icons.file_open,tr(vi,'Nhập GeoJSON','Import GeoJSON'),ready?()=>unawaited(importFile(context,c)):null),
+          entry(Icons.file_open,label('layer.import_geojson'),dispatch('layer.import_geojson',ready)),
           entry(Icons.table_rows,tr(vi,'Nhập CSV tọa độ','Import CSV coordinates'),ready?()=>unawaited(importCsvFile(context,c)):null),
-          entry(Icons.share,tr(vi,'Xuất GeoJSON','Export GeoJSON'),ready?()=>unawaited(exportFile(context,c)):null),
-          entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
-          entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
+          entry(Icons.share,label('layer.export_geojson'),dispatch('layer.export_geojson',ready)),
+          entry(Icons.table_chart,label('view.attributes'),dispatch('view.attributes',ready)),
+          entry(Icons.gps_fixed,label('survey.gps'),dispatch('survey.gps',ready)),
           entry(Icons.public,tr(vi,'VN-2000 / chuyển múi chiếu','VN-2000 projection'),ready?()=>context.push('/vn2000'):null),
           entry(Icons.view_in_ar,tr(vi,'CAD / Point Cloud 3D','CAD / Point Cloud 3D'),_draft?null:()=>context.push('/survey-assets')),
-          entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
-          entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
-          entry(Icons.extension,tr(vi,'Plugin Marketplace','Plugin Marketplace'),_draft?null:()=>context.push('/marketplace'),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),
+          entry(Icons.account_tree,label('workspace.processing'),dispatch('workspace.processing',ready)),
+          entry(Icons.cloud,label('cloud.connect'),dispatch('cloud.connect',!_draft)),
+          entry(Icons.extension,label('workspace.plugins'),dispatch('workspace.plugins',!_draft),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),
           entry(Icons.extension_outlined,tr(vi,'Plugin local ký số','Signed local plugins'),ready?()=>context.push('/local-plugin'):null),
           entry(Icons.auto_awesome,tr(vi,'AI Cloud','AI Cloud'),_draft?null:()=>context.push('/ai')),
           const Divider(),
           entry(Icons.language,tr(vi,'Đổi ngôn ngữ','Change language'),_draft?null:()=>unawaited(c.toggleLanguage())),
+          ListTile(leading:const Icon(Icons.contrast),title:Text(tr(vi,'Giao diện','Appearance')),trailing:DropdownButton<String>(value:c.themeMode,onChanged:_draft?null:(v){if(v!=null)unawaited(c.setThemeMode(v));},items:[DropdownMenuItem(value:'system',child:Text(tr(vi,'Hệ thống','System'))),DropdownMenuItem(value:'light',child:Text(tr(vi,'Sáng','Light'))),DropdownMenuItem(value:'dark',child:Text(tr(vi,'Tối','Dark')))])),
+          ListTile(leading:const Icon(Icons.density_medium),title:Text(tr(vi,'Mật độ','Density')),trailing:DropdownButton<String>(value:c.density,onChanged:_draft?null:(v){if(v!=null)unawaited(c.setDensity(v));},items:[DropdownMenuItem(value:'compact',child:Text(tr(vi,'Gọn','Compact'))),DropdownMenuItem(value:'comfortable',child:Text(tr(vi,'Thoáng','Comfortable'))),DropdownMenuItem(value:'touch',child:Text(tr(vi,'Cảm ứng','Touch')))])),
         ]))),
         body:Stack(children:[
           Positioned.fill(child:NativeLocalMap(
             key:_mapKey,controller:c,
-            onSurvey:()=>context.push('/survey'),
+            onSurvey:dispatch('survey.gps',ready),
             onDraftChanged:(value){if(mounted)setState(()=>_draft=value);},
           )),
           Positioned(top:8,left:8,right:8,child:SafeArea(bottom:false,child:Builder(builder:(shell)=>Align(
@@ -143,8 +165,8 @@ class _MapPageState extends ConsumerState<MapPage> {
                 ));
                 if(ok==true&&context.mounted)context.push('/unified');
               }:null),
-              action(Icons.search,tr(vi,'Tìm kiếm','Search'),ready?()=>context.push('/search'):null),
-              action(Icons.layers_outlined,tr(vi,'Lớp bản đồ','Map layers'),_draft?null:()=>_mapKey.currentState?.showLayers()),
+              action(Icons.search,label('search.open'),dispatch('search.open',ready)),
+              action(Icons.layers_outlined,label('view.layers'),dispatch('view.layers',!_draft)),
               action(Icons.more_vert,tr(vi,'Tùy chọn','Options'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
             ])),
           )))),

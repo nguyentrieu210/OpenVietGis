@@ -1,10 +1,11 @@
-import {layoutKey,type Scope} from "@openvietgis/ui-react/workbench";
+import {layoutKey,legacyLayoutKey,type Scope} from "@openvietgis/ui-react/workbench";
 export type WorkspaceEntry={id:string;name:string};
 export type WorkspaceCatalog={version:1;active:string;entries:WorkspaceEntry[]};
-type StorageLike=Pick<Storage,"getItem"|"setItem">;
+type StorageLike=Pick<Storage,"getItem"|"setItem">&Partial<Pick<Storage,"removeItem">>;
 const safeName=(x:unknown):x is string=>typeof x==="string"&&x.trim()===x&&x.length>0&&x.length<=80&&!/[\u0000-\u001f\u007f]/.test(x);
 const safeId=(x:unknown):x is string=>typeof x==="string"&&/^ws-[a-f0-9]{32}$/.test(x);
 export const workspaceCatalogKey=(scope:Scope)=>layoutKey(scope)+":catalog";
+export const legacyWorkspaceCatalogKey=(scope:Scope)=>legacyLayoutKey(scope)+":catalog";
 export function defaultWorkspaceCatalog(scope:Scope):WorkspaceCatalog{return {version:1,active:scope.workspace,entries:[{id:scope.workspace,name:"Mặc định"}]}}
 export function decodeWorkspaceCatalog(raw:string|null,scope:Scope):WorkspaceCatalog{
  const fallback=defaultWorkspaceCatalog(scope);
@@ -21,7 +22,7 @@ export function decodeWorkspaceCatalog(raw:string|null,scope:Scope):WorkspaceCat
   return {version:1,active:value.active,entries};
  }catch{return fallback}
 }
-export function loadWorkspaceCatalog(storage:StorageLike,scope:Scope){try{return decodeWorkspaceCatalog(storage.getItem(workspaceCatalogKey(scope)),scope)}catch{return defaultWorkspaceCatalog(scope)}}
+export function loadWorkspaceCatalog(storage:StorageLike,scope:Scope){try{const key=workspaceCatalogKey(scope),current=storage.getItem(key);if(current!==null)return decodeWorkspaceCatalog(current,scope);const legacy=storage.getItem(legacyWorkspaceCatalogKey(scope));if(legacy===null)return defaultWorkspaceCatalog(scope);const value=decodeWorkspaceCatalog(legacy,scope),raw=JSON.stringify(value);storage.setItem(key,raw);storage.removeItem?.(legacyWorkspaceCatalogKey(scope));return value}catch{return defaultWorkspaceCatalog(scope)}}
 export function saveWorkspaceCatalog(storage:StorageLike,scope:Scope,value:WorkspaceCatalog){
  const raw=JSON.stringify(value);
  if(JSON.stringify(decodeWorkspaceCatalog(raw,scope))!==raw)return false;

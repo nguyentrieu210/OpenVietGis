@@ -1,12 +1,13 @@
 /* Spec 058: one palette and one QGIS-like dialog shell for every tool window.
    Loaded last; scoped to the GIS studio so the landing page keeps its own brand styles. */
+/* Legacy names are aliases, not a second theme. Derived colors follow the
+   active semantic tokens in both themes without recoloring map/print data. */
 .qgis-studio{
-  --ovg-primary:#1565a9;--ovg-primary-hover:#0f528b;--ovg-primary-soft:#e7f0f8;
-  --ovg-ink:#1f2a30;--ovg-muted:#5d6a72;--ovg-line:#cdd5db;--ovg-line-soft:#e3e8ec;
-  --ovg-surface:#ffffff;--ovg-panel:#f3f5f7;--ovg-header:#e9edf0;
-  --ovg-danger:#b42318;--ovg-warn:#a15c07;--ovg-ok:#1d7a4c;
-  /* old accent tokens now resolve to the shared palette */
-  --q-green:var(--ovg-primary);--q-select:var(--ovg-primary-soft);--q-select-border:#8fb3d4;--q-line:var(--ovg-line);--q-ink:var(--ovg-ink);
+  --ovg-primary:var(--ovg-ui-primary);--ovg-primary-hover:color-mix(in srgb,var(--ovg-ui-primary) 85%,var(--ovg-ui-ink));--ovg-primary-soft:color-mix(in srgb,var(--ovg-ui-primary) 18%,var(--ovg-ui-surface));
+  --ovg-ink:var(--ovg-ui-ink);--ovg-muted:var(--ovg-ui-muted);--ovg-line:var(--ovg-ui-line);--ovg-line-soft:color-mix(in srgb,var(--ovg-ui-line) 45%,var(--ovg-ui-surface));
+  --ovg-surface:var(--ovg-ui-surface);--ovg-panel:var(--ovg-ui-panel);--ovg-header:color-mix(in srgb,var(--ovg-ui-panel) 70%,var(--ovg-ui-line));
+  --ovg-danger:var(--ovg-ui-danger);--ovg-warn:var(--ovg-ui-warning);--ovg-ok:var(--ovg-ui-success);
+  --q-green:var(--ovg-primary);--q-select:var(--ovg-primary-soft);--q-select-border:color-mix(in srgb,var(--ovg-ui-primary) 55%,var(--ovg-ui-line));--q-line:var(--ovg-line);--q-ink:var(--ovg-ink);
   --blue:var(--ovg-primary);--navy:var(--ovg-ink);--line:var(--ovg-line);
 }
 
@@ -29,17 +30,17 @@
 .qgis-studio :is(.live-modal-body,.core-workbench-body) legend{padding:0 4px;font-size:12px;font-weight:600;color:var(--ovg-ink)}
 
 /* form controls */
-.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea){min-height:28px;padding:3px 7px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);font-size:12.5px;color:var(--ovg-ink);box-shadow:none}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(input,select,textarea):focus{outline:2px solid #8fb3d4;outline-offset:0;border-color:var(--ovg-primary)}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),select,textarea):where(:not([class*="ovg-v2-"])){min-height:28px;padding:3px 7px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);font-size:12.5px;color:var(--ovg-ink);box-shadow:none}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(input,select,textarea):where(:not([class*="ovg-v2-"])):focus{outline:2px solid #8fb3d4;outline-offset:0;border-color:var(--ovg-primary)}
 .qgis-studio :is(.live-modal-body,.core-workbench-body) label{font-size:12px;color:var(--ovg-ink)}
 
 /* buttons: neutral by default, one primary colour, primary actions sit at the right like QGIS OK */
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button{min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:not(:disabled):hover{background:#eef2f5;border-color:#b4c0c8}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]){background:var(--ovg-primary);border-color:var(--ovg-primary);color:#fff;width:auto;min-width:110px;display:block;margin-left:auto}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):not(:disabled):hover{background:var(--ovg-primary-hover)}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) button:disabled{opacity:.5;cursor:not-allowed}
-.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.danger,.danger>button){color:var(--ovg-danger)}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])){min-height:28px;padding:3px 12px;border:1px solid var(--ovg-line);border-radius:3px;background:var(--ovg-surface);color:var(--ovg-ink);font-size:12.5px;font-weight:500;box-shadow:none;background-image:none}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:#eef2f5;border-color:#b4c0c8}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])){background:var(--ovg-primary);border-color:var(--ovg-primary);color:var(--ovg-ui-on-primary);width:auto;min-width:110px;display:block;margin-left:auto}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.primary,button[type=submit]):where(:not([class*="ovg-v2-"])):not(:disabled):hover{background:var(--ovg-primary-hover)}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) button:where(:not([class*="ovg-v2-"])):disabled{opacity:.5;cursor:not-allowed}
+.qgis-studio :is(.live-modal-body,.core-workbench-body) :is(button.danger,.danger>button):where(:not([class*="ovg-v2-"])){color:var(--ovg-danger)}
 .qgis-studio .live-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 
 /* status colours */
@@ -205,13 +206,6 @@
 .qgis-studio .qgis-row-toggle:hover{border-color:var(--ovg-line)!important;color:var(--ovg-ink)!important}
 .qgis-studio .qgis-row-toggle.on{color:var(--ovg-primary)!important;background:var(--ovg-primary-soft)!important;border-color:#b9cfe4!important}
 .qgis-studio .qgis-row-toggle.pen.on{color:#fff!important;background:var(--ovg-warn)!important;border-color:var(--ovg-warn)!important}
-
-/* Compact command line (QGIS locator size); the idle status is hidden */
-.qgis-studio .core-command{padding:3px 5px!important;gap:2px!important;border-radius:4px}
-.qgis-studio .core-command input{padding:3px 7px!important;font-size:12px!important;min-height:44px;height:44px}
-.qgis-studio .core-command button{min-height:44px!important;height:44px;padding:0 10px!important;font-size:12px!important}
-.qgis-studio .core-command-status[hidden]{display:none!important}
-.qgis-studio .core-command-status small{font-size:10.5px}
 
 /* In-app dialogs (replace browser prompt/confirm/alert) */
 .ovg-dialog-shade{position:fixed;inset:0;z-index:5000;background:#0f1b2440;display:grid;place-items:center;padding:16px}
@@ -693,16 +687,6 @@
 .ovg-chat-pane.size-1{width:340px}
 .ovg-chat-pane.size-2{width:min(520px,calc(100vw - 80px))}
 
-/* Command / search bar on the map: glass */
-.qgis-studio .core-command{background:#0d1720a6!important;border:1px solid #ffffff2b!important;border-radius:12px!important;backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);box-shadow:0 10px 26px #0006,inset 0 1px 0 #ffffff1f!important;color:#eef4f8}
-.qgis-studio .core-command input{background:#ffffff12!important;border:1px solid #ffffff24!important;border-radius:8px!important;color:#fff!important}
-.qgis-studio .core-command input::placeholder{color:#a9b8c3!important}
-.qgis-studio .core-command input:focus{border-color:#5b9bd5!important;background:#ffffff1c!important;outline:0}
-.qgis-studio .core-command button{background:transparent!important;border:0!important;color:#d5e0e8!important;border-radius:7px!important}
-.qgis-studio .core-command button:hover{background:#ffffff1a!important;color:#fff!important}
-.qgis-studio .core-command-prompt,.qgis-studio .core-command>span:first-child{color:#cfe3f5!important}
-.qgis-studio .core-command-status{color:#cbd5e1!important}
-
 /* Folded chat rail: a small tab on the right edge */
 .ovg-rail-fold{flex:none;width:28px;height:20px;border:0;border-radius:6px;background:none;color:#9fb0bc;font-size:16px;line-height:1;cursor:pointer}
 .ovg-rail-fold:hover{background:#ffffff17;color:#fff}
@@ -810,16 +794,11 @@
 .qgis-studio .core-sketch-coords>div>button{white-space:normal}
 
 /* SPEC072 shared theme tokens. The map and document/print content are excluded. */
-[data-ovg-theme=dark] .qgis-studio{
- --ovg-primary:#62a9e5;--ovg-primary-hover:#83bbeb;--ovg-primary-soft:#304e65;
- --ovg-ink:#e2eaf0;--ovg-muted:#aebfca;--ovg-line:#425461;--ovg-line-soft:#354752;
- --ovg-surface:#202b34;--ovg-panel:#26343e;--ovg-header:#31414c;--ovg-danger:#ff9c94;--ovg-warn:#f3cd88;--ovg-ok:#8bd5a9;
- --q-select-border:#628eae;color-scheme:dark;
-}
+[data-ovg-theme=dark] .qgis-studio{color-scheme:dark}
 [data-ovg-theme=dark] :is(.qgis-studio .live-modal,.qgis-studio .core-workbench,.qgis-studio .qgis-dock,.qgis-studio .qgis-layers,.qgis-studio .qgis-tree,.qgis-studio .qgis-browser,.qgis-studio .qgis-basemaps,.qgis-studio .qgis-table,.qgis-studio .qgis-status,.qgis-studio .ovg-plugin-workspace,.qgis-studio .ovg-styling-dock,.qgis-studio .ovg-account-popover,.core-ribbon-menu,.ovg-plugin-submenu,.qgis-context,.ovg-layer-quick,.ovg-compact-pop,.ovg-plugin-palette){
  background:var(--ovg-ui-surface);color:var(--ovg-ui-ink);border-color:var(--ovg-ui-line);color-scheme:dark
 }
-[data-ovg-theme=dark] :is(.qgis-studio .qgis-dock,.qgis-studio .qgis-table,.qgis-studio .ovg-plugin-workspace,.qgis-studio .ovg-styling-dock,.qgis-studio .ovg-account-popover,.core-ribbon-menu,.ovg-plugin-submenu,.qgis-context,.ovg-layer-quick,.ovg-compact-pop,.ovg-plugin-palette,.qgis-studio .ovg-market) :is(button:not(.primary):not(.on),input:not([type=color],[type=checkbox],[type=radio]),select,textarea){
+[data-ovg-theme=dark] :is(.qgis-studio .qgis-dock,.qgis-studio .qgis-table,.qgis-studio .ovg-plugin-workspace,.qgis-studio .ovg-styling-dock,.qgis-studio .ovg-account-popover,.core-ribbon-menu,.ovg-plugin-submenu,.qgis-context,.ovg-layer-quick,.ovg-compact-pop,.ovg-plugin-palette,.qgis-studio .ovg-market) :is(button:not(.primary):not(.on),input:not([type=color],[type=checkbox],[type=radio]),select,textarea):where(:not([class*="ovg-v2-"])){
  background:var(--ovg-ui-panel);color:var(--ovg-ui-ink);border-color:var(--ovg-ui-line)
 }
 [data-ovg-theme=dark] :is(.qgis-studio .qgis-dock,.qgis-studio .qgis-table,.qgis-studio .ovg-market,.qgis-studio .ovg-plugin-workspace,.qgis-studio .ovg-styling-dock) :is(header,.group,.qgis-filter,.qgis-layer-actions,.ovg-plugin-list,.ovg-plugin-details,.lp-tabs,.lp-body,.lp-footer,.hn-plugin-kpis>div){background:var(--ovg-ui-panel);color:var(--ovg-ui-ink);border-color:var(--ovg-ui-line)}

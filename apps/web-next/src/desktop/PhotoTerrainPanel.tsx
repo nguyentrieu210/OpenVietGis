@@ -31,5 +31,5 @@ export default function PhotoTerrainPanel({handle,productId}:{handle:string;prod
   })().catch(e=>{if(!c.signal.aborted){engine?.dispose();engine=undefined;setStatus(String(e))}});
   return()=>{c.abort();engine?.dispose()};
  },[handle,productId]);
- return <section><p role="status">{status}</p><div ref={div} style={{height:440,position:"relative"}} aria-label="Mô hình địa hình Photogrammetry trong Cesium"/></section>;
+ return <section><p role="status">{status}</p><div ref={div} className="studio-terrain-view" style={{position:"relative"}} aria-label="Mô hình địa hình Photogrammetry trong Cesium"/></section>;
 }

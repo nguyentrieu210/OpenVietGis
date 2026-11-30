@@ -1,6 +1,6 @@
 import React, {lazy, Suspense} from "react";
 import {createRoot} from "react-dom/client";
-import {entryRoute} from "./entry-route";
+import {entryRoute,desktopEntry,detachedEntry} from "./entry-route";
 import "./style.css";
 import "./design-system.css";
 
@@ -13,10 +13,12 @@ const MobileConsent = lazy(() => import('./MobileConsentPage').then(m=>({default
 const MobileCallback = lazy(() => import('./MobileConsentPage').then(m=>({default:m.MobileCallbackPage})));
 const routes = {mobileConsent:MobileConsent,mobileCallback:MobileCallback,public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
-const Desktop = import.meta.env.VITE_OVG_DESKTOP === "1" ? lazy(() => import("./desktop/DesktopEntry")) : null;
-if (!Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
-const Page = Desktop ?? routes[route];
-if (!Desktop && route !== "mobileConsent" && route !== "mobileCallback" && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
+const nativeDetached=Boolean((window as Window & {__OVG_NATIVE_DETACHED__?:boolean}).__OVG_NATIVE_DETACHED__);
+const Detached=detachedEntry(new URL(location.href),nativeDetached)?lazy(()=>import("./desktop/DesktopDetachedEntry")):null;
+const Desktop = !Detached&&desktopEntry(new URL(location.href),import.meta.env.VITE_OVG_DESKTOP === "1") ? lazy(() => import("./desktop/DesktopEntry")) : null;
+if (!Detached && !Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
+const Page = Detached ?? Desktop ?? routes[route];
+if (!Detached && !Desktop && route !== "mobileConsent" && route !== "mobileCallback" && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
   const register = () => void navigator.serviceWorker.register("/offline-shell-sw.js").catch(error => console.warn("Offline shell unavailable", error));
   // Offline users explicitly need readiness; other routes should not contend with
   // their critical entry request. Registration remains automatic after page load.

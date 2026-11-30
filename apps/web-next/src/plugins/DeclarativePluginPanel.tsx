@@ -1,5 +1,4 @@
 import {PluginDocumentView,type UniversalNode} from "@openvietgis/ui-react/plugin";
-import "@openvietgis/ui-react/styles.css";
 import React,{useEffect,useRef,useState} from "react";
 import {getPluginV2Runtime,invokePluginV2,confirmPluginProcessing,setPluginV2Grant,loadCsrfToken,type ApiClient,type PluginV2Runtime,type PluginV2Widget,type PluginProcessingProposal} from "@openvietgis/client-sdk";
 

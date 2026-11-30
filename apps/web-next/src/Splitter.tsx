@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 import {clampSize,separatorKeySize} from "./dock-sizing";
+import {attachSplitterPointerLifecycle} from "./splitter-lifecycle";
 export {clampSize} from "./dock-sizing";
 
 // Resize the existing dock without rerendering the map on every pointer move.
@@ -19,7 +20,7 @@ export function Splitter({storageKey,cssVar,axis,edge,min,max,label,defaultSize,
   if(disabled||e.button!==0||!e.isPrimary||abort.current)return;
   e.preventDefault();const el=e.currentTarget,pointer=e.pointerId,from=axis==="x"?e.clientX:e.clientY,base=size(),sign=edge==="start"?-1:1;
   el.focus({preventScroll:true});try{el.setPointerCapture(pointer)}catch{/* window listeners remain active */}
-  let last=base,moved=false,done=false;
+  let last=base,moved=false;
   const ghost=document.createElement("div");ghost.className="ovg-split-ghost ovg-split-ghost-"+axis;document.body.appendChild(ghost);
   const place=(v:number)=>{
    const panel=el.parentElement?.getBoundingClientRect();if(!panel)return;
@@ -29,17 +30,11 @@ export function Splitter({storageKey,cssVar,axis,edge,min,max,label,defaultSize,
    else{ghost.style.top=(v-1)+"px";ghost.style.left=left+"px";ghost.style.width=Math.max(0,right-left)+"px"}
   };place(from);
   const move=(ev:PointerEvent)=>{if(ev.pointerId!==pointer)return;const delta=(axis==="x"?ev.clientX:ev.clientY)-from;moved=moved||delta!==0;const factor=centered?2:1;last=clampSize(base+sign*delta*factor,min,limit());place(from+sign*(last-base)/factor)};
-  const finish=(commit:boolean)=>{if(done)return;done=true;abort.current=null;ghost.remove();
-   window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up);window.removeEventListener("pointercancel",cancel);el.removeEventListener("lostpointercapture",cancel);window.removeEventListener("blur",stop);window.removeEventListener("keydown",escape,true);
+  const session=attachSplitterPointerLifecycle(window,el,pointer,{move,finish:commit=>{abort.current=null;ghost.remove();
    try{if(el.hasPointerCapture(pointer))el.releasePointerCapture(pointer)}catch{/* capture already lost */}
    if(commit&&moved){apply(last);if(controlledSize===undefined)write(storageKey,last);window.dispatchEvent(new Event("resize"))}
-  };
-  const up=(ev:PointerEvent)=>{if(ev.pointerId===pointer){move(ev);finish(true)}};
-  const cancel=(ev:PointerEvent)=>{if(ev.pointerId===pointer)finish(false)};
-  const stop=()=>finish(false);
-  const escape=(ev:KeyboardEvent)=>{if(ev.key==="Escape"){ev.preventDefault();ev.stopPropagation();finish(false)}};
-  abort.current=stop;
-  window.addEventListener("pointermove",move);window.addEventListener("pointerup",up);window.addEventListener("pointercancel",cancel);el.addEventListener("lostpointercapture",cancel);window.addEventListener("blur",stop);window.addEventListener("keydown",escape,true);
+  }});
+  abort.current=session.cancel;
  };
  const key=(e:React.KeyboardEvent)=>{if(disabled||e.altKey||e.ctrlKey||e.metaKey||e.nativeEvent.isComposing)return;const v=separatorKeySize(e.key,axis,edge,size(),min,limit(),e.shiftKey?5:20);if(v===null)return;e.preventDefault();e.stopPropagation();apply(v);if(controlledSize===undefined)write(storageKey,v);window.dispatchEvent(new Event("resize"))};
  const reset=()=>{if(disabled)return;apply(null);if(controlledSize===undefined)write(storageKey,null);window.dispatchEvent(new Event("resize"))};

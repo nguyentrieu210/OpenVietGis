@@ -1,15 +1,18 @@
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
-import {DockviewReact,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview} from 'dockview-react';
+import {DockviewReact,EdgeGroupModule,registerModules,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview,type EdgeGroupPosition} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button,Select} from './primitives';
+registerModules([EdgeGroupModule]);
+import {createPortal} from 'react-dom';
+import type {KeyboardEvent as ReactKeyboardEvent} from 'react';
 
-export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean};
+export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean;document?:boolean};
 const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
 type WorkbenchLocale='en'|'vi';
 const labels={
- en:{panel:'Panel',open:'Open panel',left:'Dock left',right:'Dock right',bottom:'Dock bottom',tab:'Dock tab',float:'Float panel',maximize:'Maximize / restore',reset:'Reset layout',close:'Close '},
- vi:{panel:'Khung làm việc',open:'Mở khung',left:'Gắn trái',right:'Gắn phải',bottom:'Gắn dưới',tab:'Gom tab',float:'Khung nổi',maximize:'Phóng to / khôi phục',reset:'Đặt lại bố cục',close:'Đóng '}
+ en:{panel:'Panel',open:'Open panel',left:'Dock left',right:'Dock right',bottom:'Dock bottom',tab:'Dock tab',float:'Float panel',autoHide:'Auto-hide at edge',pin:'Pin from edge',maximize:'Maximize / restore',reset:'Reset layout',close:'Close '},
+ vi:{panel:'Khung làm việc',open:'Mở khung',left:'Gắn trái',right:'Gắn phải',bottom:'Gắn dưới',tab:'Gom tab',float:'Khung nổi',autoHide:'Tự ẩn ra mép',pin:'Ghim lại khung',maximize:'Phóng to / khôi phục',reset:'Đặt lại bố cục',close:'Đóng '}
 } as const;
 const HeaderContext=createContext({locked:false,managed:false,locale:'en' as WorkbenchLocale});
 function WorkbenchTab({api:panelApi}:IDockviewPanelHeaderProps){
@@ -21,14 +24,15 @@ function RegisteredPanel(props:IDockviewPanelProps){
  const Render=useContext(RegistryContext).get(props.api.id)?.render;
  return Render?<Render {...props}/>:null;
 }
-export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,browserPopout:false,nativeWindow:false});
-export type Preset='qgis'|'map'|'analysis';
-export type Scope={account:string;project:string;workspace:string};
+export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,edgeAutoHide:true,browserPopout:false,nativeWindow:false});
+export type Preset='qgis'|'map'|'analysis'|'studio';
+export type Scope={account:string;organization?:string;project:string;workspace:string;device?:string};
 type StorageLike=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 const keyId=/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/;
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const finite=(x:unknown)=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100000;
-export function layoutKey(scope:Scope){for(const id of Object.values(scope))if(!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v1:'+JSON.stringify([scope.account,scope.project,scope.workspace])}
+export function legacyLayoutKey(scope:Scope){for(const id of [scope.account,scope.project,scope.workspace])if(!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v1:'+JSON.stringify([scope.account,scope.project,scope.workspace])}
+export function layoutKey(scope:Scope){for(const id of Object.values(scope))if(id!==undefined&&!keyId.test(id))throw Error('Invalid scope');return 'ovg:workbench:v2:'+JSON.stringify([scope.account,scope.organization??'',scope.project,scope.workspace,scope.device??''])}
 export function validateRegistry(specs:readonly PanelSpec[]){
  const ids=new Set<string>();for(const s of specs){if(!keyId.test(s.id)||ids.has(s.id)||!s.title.trim()||s.title.length>160)throw Error('Invalid panel registry');ids.add(s.id)}
  if(specs.length>64||!ids.has('map')||!specs.find(s=>s.id==='map')?.persistent)throw Error('Required map panel missing');
@@ -40,7 +44,6 @@ export function decodeLayout(raw:string|null,specs:readonly PanelSpec[]):Seriali
   const l=e.layout;if(!object(l.grid)||!object(l.panels)||!finite(l.grid.width)||!finite(l.grid.height)||!['HORIZONTAL','VERTICAL',0,1].includes(l.grid.orientation as never))return null;
   // Cross-window/edge-group payloads are not accepted by this same-window adapter.
   if(l.popoutGroups!==undefined&&(!Array.isArray(l.popoutGroups)||l.popoutGroups.length))return null;
-  if(l.edgeGroups!==undefined)return null;
   const registry=new Map(specs.map(s=>[s.id,s]));const panels=Object.keys(l.panels);if(panels.length>64)return null;
   for(const id of panels){const p=l.panels[id],s=registry.get(id);if(!s||!object(p)||p.id!==id||p.contentComponent!==id||(p.tabComponent!==undefined&&p.tabComponent!=='props.defaultTabComponent')||p.title!==s.title||p.renderer!=='always'||(p.params!==undefined&&(!object(p.params)||Object.keys(p.params).length)))return null;}
   if(specs.some(s=>s.persistent&&!panels.includes(s.id)))return null;
@@ -51,6 +54,7 @@ export function decodeLayout(raw:string|null,specs:readonly PanelSpec[]):Seriali
   const node=(n:unknown,depth=0):boolean=>{if(++nodes>128||depth>16||!object(n)||(n.size!==undefined&&!finite(n.size)))return false;
    return n.type==='leaf'?group(n.data):n.type==='branch'&&Array.isArray(n.data)&&n.data.every(x=>node(x,depth+1));};
   if(!node(l.grid.root))return null;
+  if(l.edgeGroups!==undefined){if(!object(l.edgeGroups)||Object.keys(l.edgeGroups).some(k=>!['top','bottom','left','right'].includes(k)))return null;for(const e of Object.values(l.edgeGroups)){if(e===undefined)continue;if(!object(e)||!finite(e.size)||typeof e.visible!=='boolean'||(e.collapsed!==undefined&&typeof e.collapsed!=='boolean')||(e.autoHide!==undefined&&typeof e.autoHide!=='boolean')||(e.autoReveal!==undefined&&typeof e.autoReveal!=='boolean')||['minimumSize','maximumSize','collapsedSize'].some(k=>e[k]!==undefined&&!finite(e[k]))||!group(e.group))return null;}}
   if(l.floatingGroups!==undefined){if(!Array.isArray(l.floatingGroups)||l.floatingGroups.length>32)return null;for(const f of l.floatingGroups){if(!object(f)||!object(f.position)||Object.values(f.position).some(x=>typeof x==='number'&&!finite(Math.abs(x))))return null;
    if(f.grid!==undefined||!group(f.data))return null;}}
   if(seen.size!==panels.length||(l.activeGroup!==undefined&&(typeof l.activeGroup!=='string'||!groups.has(l.activeGroup))))return null;
@@ -62,12 +66,13 @@ export function portableLayout(raw:string|null,specs:readonly PanelSpec[]):strin
  const layout=decodeLayout(raw,specs);
  if(!layout)return null;
  try{
-  const group=(g:any)=>({id:g.id,views:[...g.views],...(g.activeView!==undefined?{activeView:g.activeView}:{})});
+  const group=(g:any)=>({id:g.id,views:[...g.views],...(g.activeView!==undefined?{activeView:g.activeView}:{}),...(['top','bottom','left','right'].includes(g.headerPosition)?{headerPosition:g.headerPosition}:{})});
   const node=(n:any):any=>({type:n.type,...(n.size!==undefined?{size:n.size}:{}),data:n.type==='leaf'?group(n.data):n.data.map(node)});
   const positions=['width','height','left','right','top','bottom'];
   const result={version:1,layout:{grid:{root:node(layout.grid.root),width:layout.grid.width,height:layout.grid.height,orientation:layout.grid.orientation},
    panels:Object.fromEntries(Object.entries(layout.panels).map(([id,p])=>[id,{id,contentComponent:id,title:specs.find(s=>s.id===id)!.title,renderer:'always',...(p.tabComponent?{tabComponent:p.tabComponent}:{})}])),
    ...(layout.activeGroup?{activeGroup:layout.activeGroup}:{}),
+   ...((layout as any).edgeGroups?{edgeGroups:Object.fromEntries(Object.entries((layout as any).edgeGroups).map(([position,e]:[string,any])=>[position,{size:e.size,visible:e.visible,...(e.collapsed!==undefined?{collapsed:e.collapsed}:{}),...(e.autoHide!==undefined?{autoHide:e.autoHide}:{}),...(e.autoReveal!==undefined?{autoReveal:e.autoReveal}:{}),...(e.minimumSize!==undefined?{minimumSize:e.minimumSize}:{}),...(e.maximumSize!==undefined?{maximumSize:e.maximumSize}:{}),...(e.collapsedSize!==undefined?{collapsedSize:e.collapsedSize}:{}),group:group(e.group)}]))}:{}),
    ...(layout.floatingGroups?{floatingGroups:layout.floatingGroups.map(f=>{
     const position=Object.fromEntries(Object.entries(f.position).filter(([k,v])=>positions.includes(k)&&typeof v==='number'&&Number.isFinite(v)));
     if(typeof position.width!=='number'||typeof position.height!=='number'||position.width<1||position.height<1||!('left' in position||'right' in position)||!('top' in position||'bottom' in position))throw Error('Invalid window bounds');
@@ -78,38 +83,77 @@ export function portableLayout(raw:string|null,specs:readonly PanelSpec[]):strin
 }
 export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSpec[]){try{return decodeLayout(storage.getItem(key),specs)}catch{return null}}
 export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockview,specs:readonly PanelSpec[]){try{const raw=JSON.stringify({version:1,layout});if(!decodeLayout(raw,specs))return false;storage.setItem(key,raw);return true}catch{return false}}
+// Keep tool groups subordinate to the document without destroying panel instances.
+export function constrainWorkbench(api:DockviewApi,width:number,height:number,specs:readonly PanelSpec[]){
+ const map=api.getPanel('map');if(!map||map.api.isMaximized()||width<1||height<1)return;
+ const documents=new Set(specs.filter(s=>s.document).map(s=>s.id));
+ const tools=api.groups.filter(g=>g!==map.group&&g.api.location.type==='grid'&&g.api.isVisible&&!g.panels.some(p=>documents.has(p.id)));
+ const side=tools.filter(g=>g.height>map.group.height*.6&&g.width<width-8);
+ const budget=width*(side.length>1?.5:.35);
+ for(const g of side){const mapReserve=Math.min(360,Math.max(0,width-120));const limit=Math.max(120,Math.min(420,Math.floor(budget/Math.max(1,side.length)),width-mapReserve));if(g.width>limit+2)g.api.setSize({width:limit});}
+ const bottom=tools.filter(g=>!side.includes(g));
+ for(const g of bottom){const mapReserve=Math.min(240,Math.max(0,height-80));const limit=Math.max(80,Math.min(Math.floor(height*.35),height-mapReserve));if(g.height>limit+2)g.api.setSize({height:limit});}
+ // At constrained viewports, preserve the active document by tabbing secondary
+ // tool groups together instead of allowing a row of narrow docks to exhaust it.
+ let normalized=false;
+ if(width<780&&map.group.width>0&&map.group.width<360&&side.length>1){const target=side[0]!;for(const source of side.slice(1).reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.width>=360)break}}
+ if(height<500&&map.group.height>0&&map.group.height<240&&bottom.length){const target=side[0]??map.group;for(const source of bottom.slice().reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.height>=240)break}}
+ if(normalized)map.api.setActive();
+}
 export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
  const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,initialWidth,initialHeight,minimumWidth:120,minimumHeight:80})};
  add('map');
  if(visiblePanels){for(const s of specs)if(s.id!=='map'&&visiblePanels.includes(s.id))add(s.id,{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},s.initialWidth,s.initialHeight)}
+ else if(preset==='studio'){add('layers',{referencePanel:'map',direction:'left'},260);add('inspector',{referencePanel:'layers',direction:'within'},300);add('attributes',{referencePanel:'map',direction:'below'},undefined,220)}
  else {if(preset!=='map'){add('layers',{referencePanel:'map',direction:'left'},240);add('inspector',{referencePanel:'map',direction:'right'},260)}
  if(preset==='analysis')add('attributes',{referencePanel:'map',direction:'below'},undefined,220);}
  for(const s of specs)if(s.persistent&&!api.getPanel(s.id))add(s.id,{referencePanel:'map',direction:'within'});
  api.getPanel('map')?.api.setActive();
 }
-export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void}){
- const key=layoutKey(scope);
- // Changing the account/project/workspace remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy}>{children}</ScopedWorkbench>
+export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
+ const wanted=new Set<string>(['map']);
+ if(visiblePanels)for(const id of visiblePanels)wanted.add(id);
+ else if(preset==='studio'){wanted.add('layers');wanted.add('inspector');wanted.add('attributes')}
+ else if(preset!=='map'){wanted.add('layers');wanted.add('inspector');if(preset==='analysis')wanted.add('attributes')}
+ for(const s of specs)if(s.persistent)wanted.add(s.id);
+ const map=api.getPanel('map');if(!map)throw Error('Required map panel missing');if(map.api.isMaximized())map.api.exitMaximized();
+ // Close only optional presentation panels that are outside the target preset.
+ for(const panel of [...api.panels]){const spec=specs.find(s=>s.id===panel.id);if(panel.id!=='map'&&!wanted.has(panel.id)&&!spec?.persistent)api.removePanel(panel)}
+ const ensure=(id:string)=>{let panel=api.getPanel(id);const spec=specs.find(s=>s.id===id);if(!panel&&spec){api.addPanel({id:spec.id,component:spec.id,title:spec.title,renderer:'always',position:{referencePanel:spec.referencePanel&&api.getPanel(spec.referencePanel)?spec.referencePanel:'map',direction:spec.placement??'within'},initialWidth:spec.initialWidth,initialHeight:spec.initialHeight,minimumWidth:120,minimumHeight:80});panel=api.getPanel(id)}return panel};
+ const move=(id:string,reference:string,position:'left'|'right'|'top'|'bottom'|'center',width?:number,height?:number)=>{const panel=ensure(id),ref=api.getPanel(reference);if(!panel||!ref||panel.id===ref.id)return;panel.api.moveTo({group:ref.group,position,skipSetActive:true});if(width||height)panel.group.api.setSize({...width?{width}:{},...height?{height}:{}})};
+ if(visiblePanels){for(const spec of specs){if(spec.id==='map'||!wanted.has(spec.id))continue;const ref=spec.referencePanel&&wanted.has(spec.referencePanel)?spec.referencePanel:'map';const pos=spec.placement==='left'?'left':spec.placement==='right'?'right':spec.placement==='below'?'bottom':'center';move(spec.id,ref,pos,spec.initialWidth,spec.initialHeight)}}
+ else if(preset==='studio'){move('layers','map','left',260);move('inspector','layers','center',300);move('attributes','map','bottom',undefined,220)}
+ else if(preset!=='map'){move('layers','map','left',240);move('inspector','map','right',260);if(preset==='analysis')move('attributes','map','bottom',undefined,220)}
+ for(const spec of specs)if(spec.persistent&&spec.id!=='map'&&!api.getPanel(spec.id)){ensure(spec.id)}
+ map.api.setActive();
 }
-function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy}:{storageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void}){
+
+export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
+ const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope);
+ // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
+ return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost} persistLayout={persistLayout}>{children}</ScopedWorkbench>
+}
+function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
  validateRegistry(panels);
  const bodyRef=useRef<HTMLDivElement>(null);
+ const sizing=useRef(false);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
+ const [userLocked,setUserLocked]=useState(()=>{try{const current=localStorage.getItem(storageKey+':locked'),legacy=current===null?localStorage.getItem(legacyStorageKey+':locked'):null;const value=current??legacy;if(current===null&&legacy!==null){localStorage.setItem(storageKey+':locked',legacy);localStorage.removeItem(legacyStorageKey+':locked')}return value==='1'}catch{return false}});
  const windowFlight=useRef(false);
  const live=useRef({panels,onReady,onPersistence,onWindowBusy});live.current={panels,onReady,onPersistence,onWindowBusy};
  const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
- const effectiveLock=locked||windowBusy;
+ const effectiveLock=locked||windowBusy||userLocked;
+ const toggleUserLock=()=>{if(locked||windowBusy)return;setUserLocked(v=>{const next=!v;try{localStorage.setItem(storageKey+':locked',next?'1':'0')}catch{/* optional presentation preference */}return next})};
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
- const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ const persist=(a:DockviewApi)=>{if(!persistLayout||windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
-  let restored=false;try{const layout=readLayout(localStorage,storageKey,panels);if(layout){a.fromJSON(layout);restored=true}}catch{/* fallback */}
+  let restored=false;try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
-  disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}));
+  disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(host&&!sizing.current){sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels)}finally{sizing.current=false}}persist(a)},120)}));
   disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
@@ -131,11 +175,20 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  },[api,panels,managed,visiblePanels]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
- useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0)api.layout(host.clientWidth,host.clientHeight,true)})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
+ useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0){api.layout(host.clientWidth,host.clientHeight,true);constrainWorkbench(api,host.clientWidth,host.clientHeight,live.current.panels)}})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
+ // Dockview 8.x sashes are pointer-only. Add separator semantics and route keyboard
+ // resizing back through Dockview's own pointer primitive so constraints stay canonical.
+ useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;const cleanups=new Map<HTMLElement,()=>void>();
+  const bind=(sash:HTMLElement)=>{if(cleanups.has(sash))return;const split=sash.closest<HTMLElement>(".dv-split-view-container");const horizontal=!!split?.classList.contains("dv-horizontal");sash.setAttribute("role","separator");sash.setAttribute("aria-orientation",horizontal?"vertical":"horizontal");sash.setAttribute("aria-label",locale==="vi"?"Thay đổi kích thước bảng":"Resize panel");sash.tabIndex=0;
+   const key=(e:KeyboardEvent)=>{if(effectiveLock)return;const delta=horizontal?(e.key==="ArrowLeft"?-16:e.key==="ArrowRight"?16:0):(e.key==="ArrowUp"?-16:e.key==="ArrowDown"?16:0);if(!delta)return;e.preventDefault();e.stopPropagation();const b=sash.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;const init={bubbles:true,cancelable:true,pointerId:1,pointerType:"mouse",buttons:1,clientX:x,clientY:y};sash.dispatchEvent(new PointerEvent("pointerdown",init));document.dispatchEvent(new PointerEvent("pointermove",{...init,clientX:x+(horizontal?delta:0),clientY:y+(horizontal?0:delta)}));document.dispatchEvent(new PointerEvent("pointerup",{...init,buttons:0,clientX:x+(horizontal?delta:0),clientY:y+(horizontal?0:delta)}));};
+   sash.addEventListener("keydown",key);cleanups.set(sash,()=>sash.removeEventListener("keydown",key));};
+  const sync=()=>host.querySelectorAll<HTMLElement>(".dv-sash").forEach(bind);sync();const mutation=new MutationObserver(sync);mutation.observe(host,{childList:true,subtree:true});return()=>{mutation.disconnect();for(const dispose of cleanups.values())dispose();cleanups.clear()};
+ },[api,locale,effectiveLock]);
  const t=labels[locale];
  const options=managed&&visiblePanels?panels.filter(p=>visiblePanels.includes(p.id)):panels;
  const activeSelection=options.some(p=>p.id===selected)?selected:'map';
  const find=()=>api?.getPanel(activeSelection);
+ const queuePersist=()=>{if(!api)return;clearTimeout(timer.current);timer.current=setTimeout(()=>persist(api),120)};
  const [hiddenGroups,setHiddenGroups]=useState<string[]>([]);
  const hidden=useRef(new Set<string>());
  const collapseGroup=()=>{const p=find();if(!api||effectiveLock||!p||p.group.api.location.type!=='grid'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;const id=p.group.id;hidden.current.add(id);p.group.api.setVisible(false);setHiddenGroups([...hidden.current])};
@@ -144,6 +197,9 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
  const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){if(hidden.current.has(existing.group.id))revealGroup(existing.group.id);existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
  const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id){if(hidden.current.has(p.group.id))revealGroup(p.group.id);p.api.moveTo({group:map.group,position:direction})}};
  const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map'){if(hidden.current.has(p.group.id))revealGroup(p.group.id);api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})}};
+ const edgeFor=(p:NonNullable<ReturnType<typeof find>>):EdgeGroupPosition=>{const spec=specs.get(p.id);return spec?.placement==='left'?'left':spec?.placement==='below'?'bottom':spec?.placement==='right'?'right':'right'};
+ const autoHide=()=>{const p=find();if(!api||effectiveLock||!p||p.id==='map'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;if(hidden.current.has(p.group.id))revealGroup(p.group.id);if(p.group.api.location.type==='edge'){p.group.api.collapse();return}const edge=edgeFor(p);api.revealEdgeGroupWithData(edge,{groupId:p.group.id},{autoHide:false});api.getEdgeGroup(edge)?.collapse();queuePersist()};
+ const pinEdge=()=>{const p=find(),map=api?.getPanel('map');if(!api||effectiveLock||!p||!map||p.group.api.location.type!=='edge')return;const edge=p.group.api.location.position;const position=edge==='top'?'top':edge==='bottom'?'bottom':edge==='left'?'left':'right';p.api.moveTo({group:map.group,position});p.api.setActive();queuePersist()};
  const selectedSpec=specs.get(activeSelection);
  const popout=async()=>{
   const p=find();
@@ -159,10 +215,14 @@ function ScopedWorkbench({storageKey,panels,preset,children,onReady,onPersistenc
   }catch{reportWindow(false);setWindowNotice(locale==='vi'?'Không thể tách cửa sổ.':'Unable to detach window.')}
  };
  const rejoin=()=>{if(api)for(const w of api.getPopouts())w.window.close()};
- return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench"><div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={e=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}}}>
- <Select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</Select>
- <Button disabled={effectiveLock} onClick={open}>{t.open}</Button><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button>
+ const layoutControls=<><Select aria-label={t.panel} value={activeSelection} onChange={e=>setSelected(e.target.value)}>{options.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</Select>
+ <Button disabled={effectiveLock} onClick={open}>{t.open}</Button><Button disabled={effectiveLock} onClick={()=>move('left')}>{t.left}</Button><Button disabled={effectiveLock} onClick={()=>move('right')}>{t.right}</Button><Button disabled={effectiveLock} onClick={()=>move('bottom')}>{t.bottom}</Button><Button disabled={effectiveLock} onClick={()=>move('center')}>{t.tab}</Button><Button disabled={effectiveLock} onClick={float}>{t.float}</Button><Button disabled={effectiveLock||!find()||find()?.id==='map'||!!find()?.group.panels.some(x=>specs.get(x.id)?.persistent)} onClick={autoHide}>{t.autoHide}</Button>{find()?.group.api.location.type==='edge'&&<Button disabled={effectiveLock} onClick={pinEdge}>{t.pin}</Button>}
  <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
- <Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();initPreset(api,panels,preset,managed?visiblePanels:undefined)}}}>{t.reset}</Button><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Thu gọn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện tất cả nhóm':'Show all groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>
- <div ref={bodyRef} className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={({panel})=>effectiveLock?[]:[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}]} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
+ <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();resetPresetInPlace(api,panels,preset,managed?visiblePanels:undefined)}}}>{t.reset}</Button><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>;
+ const keyHandler=(e:ReactKeyboardEvent)=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}};
+ const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed?<details className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
+ const compactMenu=<details className="ovg-workbench-compact"><summary>{locale==='vi'?'Bố cục bảng':'Panel layout'}</summary>{toolbar}</details>;
+ const controls=compact?(controlsHost?createPortal(compactMenu,controlsHost):compactMenu):toolbar;
+ return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench">{controls}
+ <div ref={bodyRef} className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={({panel})=>{if(effectiveLock)return[];const map=api?.getPanel('map'),spec=specs.get(panel.id),items:Array<{label:string;action:()=>void}>=[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}];if(map&&panel.id!=='map'){if(panel.group.api.location.type==='edge')items.push({label:t.pin,action:()=>{const edge=panel.group.api.location.type==='edge'?panel.group.api.location.position:'right';panel.api.moveTo({group:map.group,position:edge==='top'?'top':edge==='bottom'?'bottom':edge==='left'?'left':'right'})}});else items.push({label:t.left,action:()=>panel.api.moveTo({group:map.group,position:'left'})},{label:t.right,action:()=>panel.api.moveTo({group:map.group,position:'right'})},{label:t.bottom,action:()=>panel.api.moveTo({group:map.group,position:'bottom'})},{label:t.tab,action:()=>panel.api.moveTo({group:map.group,position:'center'})},{label:t.float,action:()=>api?.addFloatingGroup(panel,{width:300,height:220,x:24,y:24})},{label:t.autoHide,action:()=>{const edge=edgeFor(panel);api?.revealEdgeGroupWithData(edge,{groupId:panel.group.id},{autoHide:false});api?.getEdgeGroup(edge)?.collapse();queuePersist()}})};if(spec&&!spec.persistent)items.push({label:t.close+panel.title,action:()=>panel.api.close()});return items}} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }

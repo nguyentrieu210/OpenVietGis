@@ -7,9 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
 import 'package:openvietgis_mobile/src/rust/frb_generated.dart';
 
-/// Local workspace UI preferences are separate from Rust-owned spatial features.
+/// Presentation preferences stay device-local; project/business state remains Rust-owned.
 class WorkspaceController extends ChangeNotifier{
   bool busy=true,ready=false,vi=true;
+  String themeMode="system",density="touch";
   String? selected,error;
   List<String> ids=[];
   String? _root;
@@ -28,6 +29,8 @@ class WorkspaceController extends ChangeNotifier{
       _root='${support.path}${Platform.pathSeparator}local-workspaces';
       _prefs=await SharedPreferences.getInstance();
       vi=_prefs!.getBool('vi')??true;
+      final savedTheme=_prefs!.getString('theme-mode');themeMode={'system','light','dark'}.contains(savedTheme)?savedTheme!:'system';
+      final savedDensity=_prefs!.getString('ui-density');density={'compact','comfortable','touch'}.contains(savedDensity)?savedDensity!:'touch';
       ids=await listLocalWorkspaces(rootPath:_root!);
       if(ids.isEmpty){ids=[await createLocalWorkspace(rootPath:_root!)];}
       final saved=_prefs!.getString('selected-local-workspace');
@@ -125,6 +128,8 @@ class WorkspaceController extends ChangeNotifier{
     finally{busy=false;_notify();}
   }
   Future<void> toggleLanguage()async{vi=!vi;_notify();await _prefs?.setBool('vi',vi);}
+  Future<void> setThemeMode(String value)async{if(!{'system','light','dark'}.contains(value)||themeMode==value)return;themeMode=value;_notify();await _prefs?.setString('theme-mode',value);}
+  Future<void> setDensity(String value)async{if(!{'compact','comfortable','touch'}.contains(value)||density==value)return;density=value;_notify();await _prefs?.setString('ui-density',value);}
   @override
   void dispose(){_disposed=true;_workspace?.close();super.dispose();}
 }

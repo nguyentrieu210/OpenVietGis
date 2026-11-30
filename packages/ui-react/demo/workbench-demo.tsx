@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Workbench,type PanelSpec} from '../src/workbench';
+import type {DockviewApi} from 'dockview-react';
 import type {IDockviewPanelProps} from 'dockview-react';
 let mounts=0;
 function MapPanel({api}:IDockviewPanelProps){
@@ -11,6 +12,8 @@ const Simple=({api}:IDockviewPanelProps)=><div data-testid={api.id+'-panel'}>{ap
 const panels:PanelSpec[]=[{id:'map',title:'Map',render:MapPanel,persistent:true},{id:'layers',title:'Layers',render:Simple},{id:'inspector',title:'Inspector',render:Simple},{id:'attributes',title:'Attributes',render:Simple}];
 export function WorkbenchDemo(){
  const [workspace,setWorkspace]=useState('gis'),[account,setAccount]=useState('a'),[saved,setSaved]=useState(false),[installed,setInstalled]=useState(false),[locked,setLocked]=useState(false);
+ const apiRef=useRef<DockviewApi|null>(null);
  const dynamic=installed?[...panels,{id:'plugin:survey:results',title:'Survey results',render:Simple,placement:'right' as const}]:panels;
- return <div style={{height:'98vh'}}><Workbench scope={{account,project:'p1',workspace}} panels={dynamic} locked={locked} canReset={()=>true} onPersistence={new URLSearchParams(location.search).has('noPersistenceCallback')?undefined:setSaved}><button onClick={()=>setWorkspace(w=>w==='gis'?'alternate':'gis')}>Switch workspace</button><button onClick={()=>setAccount(a=>a==='a'?'b':'a')}>Switch account</button><button onClick={()=>setInstalled(x=>!x)}>Toggle plugin</button><button onClick={()=>setLocked(x=>!x)}>Toggle lock</button><output data-testid="saved">{saved?'saved':'not saved'}</output></Workbench></div>;
+ const studioPreset=new URLSearchParams(location.search).has('studioPreset');
+ return <div style={{height:'98vh'}}><Workbench scope={{account,project:'p1',workspace}} panels={dynamic} preset={studioPreset?'studio':'qgis'} locked={locked} canReset={()=>true} onReady={api=>{apiRef.current=api}} onPersistence={new URLSearchParams(location.search).has('noPersistenceCallback')?undefined:setSaved}><button onClick={()=>setWorkspace(w=>w==='gis'?'alternate':'gis')}>Switch workspace</button><button onClick={()=>setAccount(a=>a==='a'?'b':'a')}>Switch account</button><button onClick={()=>setInstalled(x=>!x)}>Toggle plugin</button><button onClick={()=>setLocked(x=>!x)}>Toggle lock</button><button onClick={()=>{const api=apiRef.current;if(api){const layout=api.toJSON();api.fromJSON(layout,{reuseExistingPanels:true})}}}>Roundtrip layout</button><output data-testid="saved">{saved?'saved':'not saved'}</output></Workbench></div>;
 }

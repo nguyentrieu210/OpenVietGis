@@ -1,8 +1,4 @@
 .live-modal:has(.integration-catalog) {
-  width: min(940px, calc(100vw - 32px)) !important;
-  max-width: 940px !important;
-  height: min(700px, calc(100dvh - 48px)) !important;
-  max-height: min(700px, calc(100dvh - 48px)) !important;
   display: flex !important;
   flex-direction: column !important;
   border-radius: 16px !important;
@@ -730,13 +726,10 @@
 
 /* R026 guided integration center: task-first UI, 2026-11-23 */
 .live-modal:has(.integration-catalog) {
-  width: min(1200px, calc(100vw - 26px)) !important;
-  max-width: 1200px !important;
   border-radius: 18px;
 }
 .live-modal:has(.integration-catalog) .live-modal-body {
   padding: 0;
-  max-height: calc(94dvh - 72px);
 }
 .integration-catalog {
   margin: 0;
@@ -836,8 +829,6 @@
   .integration-hero-meta { display: none; }
 }
 @media (max-width: 640px) {
-  .live-modal:has(.integration-catalog) { width: calc(100vw - 10px) !important; max-height: 97dvh !important; }
-  .live-modal:has(.integration-catalog) .live-modal-body { max-height: calc(97dvh - 70px); }
   .integration-guided-shell { padding: 0 13px 20px; }
   .live-modal .integration-hero { margin: 0 -13px 15px; padding: 20px 17px; }
   .integration-eyebrow { font-size: 9px; }

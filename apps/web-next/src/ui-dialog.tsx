@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {useDesktopDialog} from "./studio-ui";
+import {HostedDialog} from "@openvietgis/ui-react";
 import {createRoot} from "react-dom/client";
 
 // Spec 058: in-app replacements for window.prompt / confirm / alert (styled like the rest of the app,
@@ -10,8 +10,7 @@ function mount<T>(render:(done:(v:T)=>void)=>React.ReactElement):Promise<T>{
   const done=(v:T)=>{root.unmount();host.remove();resolve(v)};root.render(render(done))});
 }
 function Shell({title,children,onCancel}:{title:string;children:React.ReactNode;onCancel:()=>void}){
- const panel=useRef<HTMLDivElement>(null);useDesktopDialog(panel,onCancel);
- return <div className="ovg-dialog-shade" onMouseDown={e=>{if(e.target===e.currentTarget)onCancel()}}><div ref={panel} tabIndex={-1} className="ovg-dialog" role="dialog" aria-modal="true" aria-label={title}><header>{title}</header>{children}</div></div>;
+ return <div className="ovg-dialog-shade" onMouseDown={e=>{if(e.target===e.currentTarget)onCancel()}}><HostedDialog as="div" className="ovg-dialog" title={title} onRequestClose={onCancel}><header>{title}</header>{children}</HostedDialog></div>;
 }
 function Ask({message,initial,opts,done}:{message:string;initial:string;opts:Opts;done:(v:string|null)=>void}){
  const [v,setV]=useState(initial),ref=useRef<HTMLInputElement>(null);useEffect(()=>{ref.current?.focus();ref.current?.select()},[]);

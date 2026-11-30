@@ -1,5 +1,5 @@
 {
-  "productName": "OpenVietGIS Desktop",
+  "productName": "OpenVietGIS Studio",
   "version": "0.1.0",
   "identifier": "cloud.openvietgis.desktop",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OpenVietGIS Desktop",
+        "title": "OpenVietGIS Studio",
         "width": 1280,
         "height": 800,
         "minWidth": 780,

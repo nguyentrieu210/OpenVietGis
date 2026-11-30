@@ -659,3 +659,69 @@ pub async fn desktop_photo_terrain_scene(window:WebviewWindow,host:State<'_,Host
  }).await?;
  Ok(tauri::ipc::Response::new(bytes))
 }
+
+// Drafts are intentionally not qualified GCP input. Incomplete coordinates
+// are represented as null and must be validated by the existing GCP solver.
+#[derive(serde::Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GcpDraft {
+ version:u32, model_sha256:String, epsg:String, datum:String, threshold:String, marks:Vec<DraftMark>,
+}
+#[derive(serde::Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct DraftMark {id:String,role:String,target:[Option<f64>;3],sigma_m:Option<f64>,images:Vec<DraftImage>}
+#[derive(serde::Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+struct DraftImage {view_id:u32,pixel:[f64;2],sigma_px:f64}
+const MAX_GCP_DRAFT:usize=2*1024*1024;
+fn validate_draft(d:&GcpDraft,model:&str)->Result<(),&'static str>{
+ if d.version!=1||d.model_sha256!=model||d.epsg.len()>16||d.datum.len()>256||d.threshold.len()>32||d.marks.len()>512{return Err("INVALID_GCP_DRAFT")}
+ let mut count=0usize;
+ for m in &d.marks{
+  if m.id.len()>128||!matches!(m.role.as_str(),"control"|"checkpoint")||m.images.len()>4096||m.target.iter().flatten().any(|x|!x.is_finite())||m.sigma_m.is_some_and(|x|!x.is_finite()){return Err("INVALID_GCP_DRAFT")}
+  count=count.checked_add(m.images.len()).ok_or("INVALID_GCP_DRAFT")?;
+  if count>16384{return Err("INVALID_GCP_DRAFT")}
+  let mut ids=BTreeSet::new();
+  for i in &m.images{if !ids.insert(i.view_id)||i.pixel.iter().any(|v|!v.is_finite()||*v<0.||*v>32768.)||!i.sigma_px.is_finite()||i.sigma_px<=0.{return Err("INVALID_GCP_DRAFT")}}
+ }
+ Ok(())
+}
+fn draft_path(project:&std::path::Path,id:Uuid)->PathBuf{
+ project.join("photogrammetry-reconstruction").join(id.to_string()).join("studio-gcp-draft.json")
+}
+#[tauri::command]
+pub async fn desktop_photo_gcp_draft(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,sparse_id:Uuid)->Reply<Option<GcpDraft>>{
+ crate::run(window,host.inner().clone(),move|h|{
+ let project=h.photo_project_dir(handle)?;let receipt=sparse_receipt(&project,sparse_id)?;
+ let path=draft_path(&project,sparse_id);
+ let m=match fs::symlink_metadata(&path){Ok(m)=>m,Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),_=>return Err("INVALID_GCP_DRAFT")};
+ if !m.file_type().is_file()||m.len()==0||m.len()>MAX_GCP_DRAFT as u64{return Err("INVALID_GCP_DRAFT")}
+ let mut b=Vec::new();File::open(&path).map_err(|_|"INVALID_GCP_DRAFT")?.take(MAX_GCP_DRAFT as u64+1).read_to_end(&mut b).map_err(|_|"INVALID_GCP_DRAFT")?;
+ if b.len()as u64!=m.len(){return Err("INVALID_GCP_DRAFT")}
+ let d:GcpDraft=serde_json::from_slice(&b).map_err(|_|"INVALID_GCP_DRAFT")?;validate_draft(&d,&receipt.model_sha256)?;h.generation(handle)?;Ok(Some(d))
+ }).await
+}
+#[tauri::command]
+pub async fn desktop_photo_save_gcp_draft(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,sparse_id:Uuid,draft:GcpDraft)->Reply<()>{
+ crate::run(window,host.inner().clone(),move|h|{
+ use std::io::Write;
+ let project=h.photo_project_dir(handle)?;let receipt=sparse_receipt(&project,sparse_id)?;
+ validate_draft(&draft,&receipt.model_sha256)?;
+ let b=serde_json::to_vec(&draft).map_err(|_|"INVALID_GCP_DRAFT")?;
+ if b.len()>MAX_GCP_DRAFT{return Err("INVALID_GCP_DRAFT")}
+ let path=draft_path(&project,sparse_id);
+ match fs::symlink_metadata(&path){Ok(m)if m.file_type().is_file()=>{},Err(e)if e.kind()==std::io::ErrorKind::NotFound=>{},_=>return Err("INVALID_GCP_DRAFT")}
+ let mut temp=tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_GCP_DRAFT")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ temp.write_all(&b).map_err(|_|"STORAGE_UNAVAILABLE")?;temp.as_file().sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ h.generation(handle)?;temp.persist(&path).map_err(|_|"STORAGE_UNAVAILABLE")?;Ok(())
+ }).await
+}
+#[cfg(test)]
+mod draft_tests {
+ use super::*;
+ #[test]fn permits_incomplete_marks_but_rejects_wrong_model(){
+ let mut d=GcpDraft{version:1,model_sha256:"model".into(),epsg:"32648".into(),datum:"".into(),threshold:"0.1".into(),marks:vec![DraftMark{id:"P1".into(),role:"control".into(),target:[None,Some(5.),None],sigma_m:None,images:vec![]}]};
+ assert!(validate_draft(&d,"model").is_ok());assert!(validate_draft(&d,"other").is_err());
+ d.marks[0].role="invalid".into();assert!(validate_draft(&d,"model").is_err());
+ }
+}

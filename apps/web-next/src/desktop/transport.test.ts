@@ -51,6 +51,26 @@ describe("desktop transport",()=>{
     invoke.mockReset().mockResolvedValue(new ArrayBuffer(4*1024*1024+1));
     await expect(desktop.resource("ovg://v1/workspaces/00000000-0000-4000-8000-000000000001/layers/00000000-0000-4000-8000-000000000002/revisions/1/tilejson")).rejects.toThrow("RESOURCE_LIMIT");
   });
+  it("keeps GCP drafts scoped to a native project and sparse model",async()=>{
+    const draft={version:1 as const,model_sha256:"a".repeat(64),epsg:"32648",datum:"",threshold:"0.1",marks:[]};
+    const invoke=vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(undefined);
+    vi.stubGlobal("window",{__TAURI__:{core:{invoke}}});
+    expect(await desktop.photoGcpDraft("workspace","sparse")).toEqual(draft);
+    await desktop.photoSaveGcpDraft("workspace","sparse",draft);
+    expect(invoke.mock.calls).toEqual([
+      ["desktop_photo_gcp_draft",{handle:"workspace",sparseId:"sparse"}],
+      ["desktop_photo_save_gcp_draft",{handle:"workspace",sparseId:"sparse",draft}]
+    ]);
+  });
+  it("uses scoped detached-window IPC without granting event subscriptions",async()=>{
+    const payload={title:"Overview",project:"Project",mode:"GIS",status:"Ready"};
+    const invoke=vi.fn().mockResolvedValueOnce("detached-0123456789abcdef0123456789abcdef").mockResolvedValueOnce(payload).mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
+    const listen=vi.fn();vi.stubGlobal("window",{__TAURI__:{core:{invoke},event:{listen}}});
+    const label=await desktop.openDetached(payload);expect(await desktop.detachedSnapshot()).toEqual(payload);
+    expect(await desktop.updateDetached(label,payload)).toBe(true);await desktop.closeDetached();
+    expect(invoke.mock.calls).toEqual([["desktop_open_detached",{payload}],["desktop_detached_snapshot"],["desktop_update_detached",{label,payload}],["desktop_close_detached"]]);
+    expect(listen).not.toHaveBeenCalled();
+  });
   it("fails closed without the desktop host",()=>{
     vi.stubGlobal("window",{});
     expect(()=>desktop.capabilities()).toThrow("DESKTOP_HOST_REQUIRED");

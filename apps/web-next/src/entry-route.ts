@@ -14,3 +14,18 @@ export function entryRoute(pathname: string, search: string): EntryRoute {
   if (isPublicPath(path)) return "public";
   return "workspace";
 }
+
+// Native packaged origins match the Rust Host allowlist. Never let a packaged
+// window fall through to the public website, even if Vite was built without
+// the desktop flag or the IPC bridge fails to initialize.
+export function desktopEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"username"|"password">,desktopBuild=false):boolean {
+  if(desktopBuild)return true;
+  if(location.port||location.username||location.password)return false;
+  return (location.protocol==="tauri:"&&location.hostname==="localhost")||
+    ((location.protocol==="http:"||location.protocol==="https:")&&location.hostname==="tauri.localhost");
+}
+
+// Only the packaged host may select the detached read-only entry.
+export function detachedEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"username"|"password">,nativeMarker:boolean):boolean {
+  return nativeMarker&&desktopEntry(location);
+}
