@@ -10,6 +10,7 @@ import 'mobile_sync_panel.dart';
 import 'conflict_review.dart';
 import 'cloud_plugin_page.dart';
 import 'cloud_ai_page.dart';
+import 'cloud_tileset_page.dart';
 
 class CloudPage extends StatefulWidget{
   final CloudSession session;
@@ -357,6 +358,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             if(_uncertainOperation!=null)SelectableText('Operation ID: $_uncertainOperation'),
             OutlinedButton(onPressed:_working?null:()=>unawaited(_recoverReceipt()),child:Text(t('Tra cứu biên nhận','Recover receipt'))),
             OutlinedButton.icon(onPressed:_working?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CloudAiPage(identity:_signin))),icon:const Icon(Icons.auto_awesome),label:Text(t('AI Agent Mobile','Mobile AI Agent'))),
+            OutlinedButton.icon(onPressed:_working?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CloudTilesetPage(identity:_signin))),icon:const Icon(Icons.view_in_ar),label:Text(t('3D Tiles Cloud','Cloud 3D Tiles'))),
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
             Text(t('Đọc đối tượng online hoặc xin cấp gói offline ký số.','Read online features or request a signed offline package.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
