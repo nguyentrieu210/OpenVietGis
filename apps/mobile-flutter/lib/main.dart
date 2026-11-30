@@ -68,12 +68,19 @@ class MapPage extends ConsumerWidget{
   const MapPage({super.key});
   @override
   Widget build(BuildContext context,WidgetRef ref){
-    final c=ref.watch(controllerProvider); final vi=c.vi;
+    final c=ref.watch(controllerProvider); final vi=c.vi;final available=c.ready&&!c.busy;
     String commandLabel(String id)=>ovgCommandSpec(id).label(vi);
+    final commands=OvgCommandRegistry(platform:'mobile',documentType:'gis',handlers:{
+      'search.open':()=>context.push('/search'),'project.open':()=>context.push('/workspaces'),
+      'layer.import_geojson':()=>importFile(context,c),'layer.export_geojson':()=>exportFile(context,c),
+      'view.attributes':()=>context.push('/attributes'),'survey.gps':()=>context.push('/survey'),
+      'workspace.processing':()=>context.push('/processing'),'cloud.connect':()=>context.push('/cloud'),
+    });
+    Future<void> runCommand(String id,{bool state=true})async{try{await commands.execute(id,state:state);}catch(e){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(commands.reasonLabel(id,vi,state:state)))) ;}}
     return Scaffold(
       appBar:AppBar(title:const Text('OpenVietGIS'),actions:[
-        IconButton(tooltip:commandLabel('search.open'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
-        IconButton(tooltip:commandLabel('project.open'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
+        IconButton(tooltip:commandLabel('search.open'),onPressed:commands.enabled('search.open',state:available)?()=>unawaited(runCommand('search.open',state:available)):null,icon:const Icon(Icons.search)),
+        IconButton(tooltip:commandLabel('project.open'),onPressed:commands.enabled('project.open')?()=>unawaited(runCommand('project.open')):null,icon:const Icon(Icons.folder_open)),
         IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
         PopupMenuButton<String>(tooltip:tr(vi,'Giao diện','Appearance'),icon:const Icon(Icons.contrast),onSelected:(value){if(value.startsWith('theme:'))unawaited(c.setThemeMode(value.substring(6)));else if(value.startsWith('density:'))unawaited(c.setDensity(value.substring(8)));},itemBuilder:(context)=>[
           PopupMenuItem(enabled:false,child:Text(tr(vi,'Giao diện','Theme'))),
@@ -96,17 +103,17 @@ class MapPage extends ConsumerWidget{
         ]),
         tools:Builder(builder:(toolContext){
           void closeSheet(){final nav=Navigator.of(toolContext);if(nav.canPop())nav.pop();}
-          void go(String route){closeSheet();context.push(route);}
+          Widget commandTile(String id,IconData icon,{bool state=true,String? detail}){final enabled=commands.enabled(id,state:state),reason=commands.reasonLabel(id,vi,state:state);return ListTile(leading:Icon(icon),title:Text(commandLabel(id)),subtitle:Text(detail??(enabled?'':reason)),enabled:enabled,onTap:enabled?(){closeSheet();unawaited(runCommand(id,state:state));}:null);}
           return ListView(padding:const EdgeInsets.symmetric(vertical:8),children:[
-            ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:()=>go('/workspaces')),
-            ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:()=>go('/unified')),
-            ListTile(leading:const Icon(Icons.file_open),title:Text(commandLabel('layer.import_geojson')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(importFile(context,c));}),
-            ListTile(leading:const Icon(Icons.share),title:Text(commandLabel('layer.export_geojson')),enabled:c.ready&&!c.busy,onTap:(){closeSheet();unawaited(exportFile(context,c));}),
-            ListTile(leading:const Icon(Icons.table_chart),title:Text(commandLabel('view.attributes')),enabled:c.ready&&!c.busy,onTap:()=>go('/attributes')),
-            ListTile(leading:const Icon(Icons.gps_fixed),title:Text(commandLabel('survey.gps')),enabled:c.ready&&!c.busy,onTap:()=>go('/survey')),
-            ListTile(leading:const Icon(Icons.account_tree),title:Text(commandLabel('workspace.processing')),enabled:c.ready&&!c.busy,onTap:()=>go('/processing')),
-            ListTile(leading:const Icon(Icons.cloud),title:Text(commandLabel('cloud.connect')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:()=>go('/cloud')),
-            ListTile(leading:const Icon(Icons.extension),title:Text(commandLabel('workspace.plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
+            commandTile('project.open',Icons.folder),
+            ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:available,onTap:available?(){closeSheet();context.push('/unified');}:null),
+            commandTile('layer.import_geojson',Icons.file_open,state:available,detail:tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),
+            commandTile('layer.export_geojson',Icons.share,state:available),
+            commandTile('view.attributes',Icons.table_chart,state:available),
+            commandTile('survey.gps',Icons.gps_fixed,state:available),
+            commandTile('workspace.processing',Icons.account_tree,state:available),
+            commandTile('cloud.connect',Icons.cloud,detail:tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),
+            commandTile('workspace.plugins',Icons.extension,detail:commands.reasonLabel('workspace.plugins',vi)),
           ]);
         }),
       ),

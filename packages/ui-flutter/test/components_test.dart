@@ -9,6 +9,12 @@ void main(){
   await tester.pumpWidget(MaterialApp(home:Scaffold(body:OvgButton(label:'Save',busy:true,onPressed:()=>count++))));
   expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,isNull);
  });
+ test('mobile command registry enforces platform, document and binding',()async{
+  var ran=0;final r=OvgCommandRegistry(platform:'mobile',documentType:'gis',handlers:{'view.attributes':()async{ran++;}});
+  expect(r.reason('view.attributes'),isNull);await r.execute('view.attributes');expect(ran,1);
+  expect(r.reason('workspace.cad'),'unsupported-platform');expect(r.reason('view.photo'),'unsupported-platform');
+  expect(r.reason('workspace.plugins'),'unbound');
+ });
  testWidgets('layer visibility callback', (tester)async{
   bool? changed;
   await tester.pumpWidget(MaterialApp(home:Scaffold(body:OvgLayerTile(label:'Roads',visible:false,onVisibility:(v)=>changed=v))));

@@ -241,5 +241,6 @@ html[data-ovg-icons=large] .qgis-toolrow .qgis-icon-button svg{width:24px;height
 .qgis-studio .core-command-list button:disabled{opacity:1;color:#768893;background:#f7f9fa}
 .qgis-studio .core-command-list button:disabled>span,.qgis-studio .core-command-list button:disabled>span>small{color:#687b86}
 
-/* Keep the primary command field usable as a touch target in the compact GIS shell. */
-.qgis-studio .core-command input[aria-label="Dòng lệnh GIS"]{min-height:44px;box-sizing:border-box}
+/* Command field follows compact desktop density; coarse pointers get a native-sized target. */
+.qgis-studio .core-command input[aria-label="Dòng lệnh GIS"]{min-height:28px;box-sizing:border-box}
+@media (pointer:coarse){.qgis-studio .core-command input[aria-label="Dòng lệnh GIS"]{min-height:44px}}

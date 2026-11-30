@@ -1,7 +1,26 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
 export 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
 export 'src/command_catalog.g.dart';
+
+typedef OvgCommandHandler=FutureOr<void> Function();
+class OvgCommandRegistry {
+ final String platform;final String? documentType;final Set<String> capabilities,permissions;final Map<String,OvgCommandHandler> handlers;
+ const OvgCommandRegistry({required this.platform,this.documentType,this.capabilities=const {},this.permissions=const {},this.handlers=const {}});
+ String? reason(String id,{bool enabled=true}){
+  OvgCommandSpec spec;try{spec=ovgCommandSpec(id);}catch(_){return 'unknown';}
+  if(!spec.supports(platform))return 'unsupported-platform';
+  if(spec.documentTypes.isNotEmpty&&documentType!=null&&!spec.documentTypes.contains(documentType))return 'unsupported-document';
+  if(spec.capability!=null&&!capabilities.contains(spec.capability))return 'forbidden';
+  if(spec.permission!=null&&!permissions.contains(spec.permission))return 'forbidden';
+  if(!enabled)return 'disabled';if(!handlers.containsKey(id))return 'unbound';return null;
+ }
+ bool enabled(String id,{bool state=true})=>reason(id,enabled:state)==null;
+ Future<void> execute(String id,{bool state=true})async{final denied=reason(id,enabled:state);if(denied!=null)throw StateError('COMMAND_DENIED:$id:$denied');await handlers[id]!();}
+ String reasonLabel(String id,bool vi,{bool state=true})=>switch(reason(id,enabled:state)){'unsupported-platform'=>vi?'Không hỗ trợ trên thiết bị này':'Unsupported on this device','unsupported-document'=>vi?'Không áp dụng cho tài liệu hiện tại':'Unavailable for this document','forbidden'=>vi?'Thiếu quyền hoặc khả năng':'Missing permission or capability','disabled'=>vi?'Tạm thời không khả dụng':'Temporarily unavailable','unbound'=>vi?'Chưa có bộ xử lý tương thích':'No compatible handler','unknown'=>vi?'Lệnh không xác định':'Unknown command',_=>''};
+}
+
 class OvgButton extends StatelessWidget {
  final String label; final VoidCallback? onPressed; final bool busy;
  const OvgButton({super.key,required this.label,this.onPressed,this.busy=false});

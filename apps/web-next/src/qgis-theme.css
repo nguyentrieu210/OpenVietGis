@@ -206,13 +206,6 @@
 .qgis-studio .qgis-row-toggle.on{color:var(--ovg-primary)!important;background:var(--ovg-primary-soft)!important;border-color:#b9cfe4!important}
 .qgis-studio .qgis-row-toggle.pen.on{color:#fff!important;background:var(--ovg-warn)!important;border-color:var(--ovg-warn)!important}
 
-/* Compact command line (QGIS locator size); the idle status is hidden */
-.qgis-studio .core-command{padding:3px 5px!important;gap:2px!important;border-radius:4px}
-.qgis-studio .core-command input{padding:3px 7px!important;font-size:12px!important;min-height:44px;height:44px}
-.qgis-studio .core-command button{min-height:44px!important;height:44px;padding:0 10px!important;font-size:12px!important}
-.qgis-studio .core-command-status[hidden]{display:none!important}
-.qgis-studio .core-command-status small{font-size:10.5px}
-
 /* In-app dialogs (replace browser prompt/confirm/alert) */
 .ovg-dialog-shade{position:fixed;inset:0;z-index:5000;background:#0f1b2440;display:grid;place-items:center;padding:16px}
 .ovg-dialog{width:min(420px,100%);background:var(--ovg-panel,#f3f5f7);border:1px solid var(--ovg-line,#cdd5db);border-radius:4px;box-shadow:0 12px 32px #0f1b2440;font-size:12.5px;color:var(--ovg-ink,#1f2a30)}
@@ -692,16 +685,6 @@
 .ovg-chat-pane.size-0{width:280px;top:auto!important;height:min(360px,50vh)}
 .ovg-chat-pane.size-1{width:340px}
 .ovg-chat-pane.size-2{width:min(520px,calc(100vw - 80px))}
-
-/* Command / search bar on the map: glass */
-.qgis-studio .core-command{background:#0d1720a6!important;border:1px solid #ffffff2b!important;border-radius:12px!important;backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);box-shadow:0 10px 26px #0006,inset 0 1px 0 #ffffff1f!important;color:#eef4f8}
-.qgis-studio .core-command input{background:#ffffff12!important;border:1px solid #ffffff24!important;border-radius:8px!important;color:#fff!important}
-.qgis-studio .core-command input::placeholder{color:#a9b8c3!important}
-.qgis-studio .core-command input:focus{border-color:#5b9bd5!important;background:#ffffff1c!important;outline:0}
-.qgis-studio .core-command button{background:transparent!important;border:0!important;color:#d5e0e8!important;border-radius:7px!important}
-.qgis-studio .core-command button:hover{background:#ffffff1a!important;color:#fff!important}
-.qgis-studio .core-command-prompt,.qgis-studio .core-command>span:first-child{color:#cfe3f5!important}
-.qgis-studio .core-command-status{color:#cbd5e1!important}
 
 /* Folded chat rail: a small tab on the right edge */
 .ovg-rail-fold{flex:none;width:28px;height:20px;border:0;border-radius:6px;background:none;color:#9fb0bc;font-size:16px;line-height:1;cursor:pointer}
