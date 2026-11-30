@@ -1,3 +1,5 @@
+import {Button,Input,Select} from "@openvietgis/ui-react";
+import {GisIcon} from "../GisIcon";
 import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import LocalWorkbench from "./LocalWorkbench";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
@@ -87,13 +89,13 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      <strong>Lớp dự án</strong>
      {ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).map(l=><span key={l.id} className="ovg-layer-chip">
        <input aria-label={"Hiển thị "+l.name} type="checkbox" checked={visible.includes(l.id)} disabled={busy||active===l.id} onChange={()=>void run(()=>toggle(l.id))}/>
-       <button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</button>
-       <button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}>↑</button><button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}>↓</button>
+       <Button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</Button>
+       <Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button><Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
      </span>)}
-     <input aria-label="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)}>Tạo lớp</button>
-     <button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</button>
-     {catalog&&<><select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</select><button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</button></>}
-     <label>Màu lớp <input type="color" value={styleFor(active).color} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),color:e.target.value})}/></label><label>Độ mờ <input type="range" min="0" max="1" step=".05" value={styleFor(active).opacity} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),opacity:Number(e.target.value)})}/></label><button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</button>
+     <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>
+     <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</Button>
+     {catalog&&<><Select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</Select><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
+     <label>Màu lớp <input type="color" value={styleFor(active).color} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),color:e.target.value})}/></label><label>Độ mờ <input type="range" min="0" max="1" step=".05" value={styleFor(active).opacity} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),opacity:Number(e.target.value)})}/></label><Button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</Button>
      {error&&<span role="alert">{error}</span>}
    </div>;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;

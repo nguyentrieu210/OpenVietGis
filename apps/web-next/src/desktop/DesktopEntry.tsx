@@ -161,7 +161,7 @@ export default function DesktopEntry(){
     command("workspace.photo",ready,()=>returnLocal("photo")),
     command("view.photo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.photo")),
     command("workspace.processing",projectReady,()=>switchAdvanced("analysis")),
-    command("workspace.plugins",projectReady,()=>switchAdvanced("analysis")),
+    command("workspace.plugins",false,()=>{}),
     command("workspace.layout",projectReady,()=>switchAdvanced("layout")),
     command("window.move_display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
     command("window.detach_overview",ready&&!!caps?.native_window,detachOverview),
