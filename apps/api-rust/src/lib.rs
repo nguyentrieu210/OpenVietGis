@@ -13,13 +13,13 @@ pub(crate) mod editing;
 pub mod error;
 pub(crate) mod extensions;
 pub(crate) mod external_sources;
-mod field_geopackage;
 pub(crate) mod field_offline;
 pub mod field_snapshot;
 mod field_worker;
 pub(crate) mod gis_access;
 #[cfg(feature = "house-numbering")]
 pub(crate) mod house_numbering;
+mod vector_export;
 /// Without the official module compiled in, Core mounts no house-numbering routes.
 #[cfg(not(feature = "house-numbering"))]
 pub(crate) mod house_numbering {

@@ -1,6 +1,7 @@
 //! Typed field projection stored in a real GeoPackage. Authorization and artifact
 //! verification belong to the calling HTTP route.
 use crate::legacy_json::PythonNumbers;
+use crate::vector_export::VectorError;
 use rusqlite::{limits::Limit, Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::Value;
@@ -47,25 +48,6 @@ impl Write for BoundedJson {
     }
 }
 
-#[derive(Debug)]
-pub(crate) enum EmbedError {
-    SnapshotTooLarge,
-    PackageTooLarge,
-    Database,
-    InvalidData,
-    InvalidAttributes(ovg_sync::field::FieldError),
-}
-
-impl From<rusqlite::Error> for EmbedError {
-    fn from(error: rusqlite::Error) -> Self {
-        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
-            Self::PackageTooLarge
-        } else {
-            Self::Database
-        }
-    }
-}
-
 fn connect(path: &Path, mode: OpenFlags) -> rusqlite::Result<Connection> {
     let db = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")?;
@@ -75,37 +57,39 @@ fn connect(path: &Path, mode: OpenFlags) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-/// Only receives a private, freshly generated vector database before publication.
-pub(crate) fn encode(snapshot: &Value) -> Result<Vec<u8>, EmbedError> {
+pub(crate) fn encode(snapshot: &Value) -> Result<Vec<u8>, VectorError> {
     let mut buf = BoundedJson(Vec::new());
     snapshot
         .serialize(&mut serde_json::Serializer::with_formatter(
             &mut buf,
             PythonNumbers,
         ))
-        .map_err(|_| EmbedError::SnapshotTooLarge)?;
+        .map_err(|_| VectorError::SnapshotTooLarge)?;
     Ok(buf.0)
 }
 
-pub(crate) fn writable(path: &Path, flags: OpenFlags) -> Result<Connection, EmbedError> {
+/// Only receives a private, freshly generated vector database before publication.
+pub(crate) fn writable(path: &Path, flags: OpenFlags) -> Result<Connection, VectorError> {
     let db = connect(path, flags)?;
+    // A vector export may contain a larger row than the private E13 snapshot.
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_PACKAGE as i32)?;
     let page_size: usize = db
         .query_row("PRAGMA page_size", [], |r| r.get(0))
-        .map_err(|_| EmbedError::Database)?;
+        .map_err(|_| VectorError::Storage)?;
     if !(512..=65536).contains(&page_size) {
-        return Err(EmbedError::Database);
+        return Err(VectorError::Storage);
     }
     db.pragma_update(None, "max_page_count", MAX_PACKAGE / page_size)
-        .map_err(|_| EmbedError::Database)?;
+        .map_err(|_| VectorError::Storage)?;
     Ok(db)
 }
 
-pub(crate) fn insert(tx: &rusqlite::Transaction<'_>, bytes: &[u8]) -> Result<String, EmbedError> {
+pub(crate) fn insert(tx: &rusqlite::Transaction<'_>, bytes: &[u8]) -> Result<String, VectorError> {
     tx.execute(
         "CREATE TABLE ovg_offline_snapshot (payload BLOB NOT NULL)",
         [],
     )
-    .map_err(|_| EmbedError::Database)?;
+    .map_err(|_| VectorError::Storage)?;
     tx.execute("INSERT INTO ovg_offline_snapshot VALUES (?1)", [bytes])?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }
@@ -143,7 +127,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn embed(path: &Path, snapshot: &Value) -> Result<String, EmbedError> {
+    fn embed(path: &Path, snapshot: &Value) -> Result<String, VectorError> {
         let mut db = writable(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = db.transaction()?;
         let digest = insert(&tx, &encode(snapshot)?)?;

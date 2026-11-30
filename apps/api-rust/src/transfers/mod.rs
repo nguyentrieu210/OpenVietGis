@@ -1298,7 +1298,7 @@ async fn run_export(
             &source.layer_name,
             output_crs,
             &source.geometry_family,
-            &mappings,
+            mappings,
             rows,
         )
         .await

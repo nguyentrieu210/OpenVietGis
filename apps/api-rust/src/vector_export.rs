@@ -1,9 +1,40 @@
-//! Write the interoperable vector layer and its lossless private projection together.
-use crate::field_snapshot::{self, EmbedError};
+//! Vector export shared by E07 transfers and E13 offline field packages.
+use crate::field_snapshot;
 use ovg_spatial::{compute_bbox, encode_wkb, parse_geojson, BBox, ValidationLimits};
 use rusqlite::{params, params_from_iter, types::Value as Sql, OpenFlags};
+use rusqlite::{Connection, Transaction};
 use serde_json::{json, Value};
 use std::path::Path;
+mod shapefile;
+
+fn crs_definitions() -> impl Iterator<Item = (i32, &'static str, &'static str)> {
+    include_str!("vector_export/crs.tsv").lines().map(|row| {
+        let (code, rest) = row.split_once('\t').expect("CRS code");
+        let (name, wkt) = rest.split_once('\t').expect("CRS name and WKT");
+        (code.parse().expect("EPSG number"), name, wkt)
+    })
+}
+
+#[derive(Debug)]
+pub(crate) enum VectorError {
+    SnapshotTooLarge,
+    PackageTooLarge,
+    Storage,
+    Timeout,
+    InvalidData,
+    DbfOverflow(&'static str),
+    InvalidAttributes(ovg_sync::field::FieldError),
+}
+
+impl From<rusqlite::Error> for VectorError {
+    fn from(error: rusqlite::Error) -> Self {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            Self::PackageTooLarge
+        } else {
+            Self::Storage
+        }
+    }
+}
 
 struct Column<'a> {
     id: &'a str,
@@ -12,25 +43,27 @@ struct Column<'a> {
 }
 
 impl<'a> Column<'a> {
-    fn from_mapping(mapping: &'a Value) -> Result<Self, EmbedError> {
+    fn from_mapping(mapping: &'a Value, output_key: &str) -> Result<Self, VectorError> {
         let sql_type = match mapping["type"].as_str() {
             Some("text") => "TEXT",
             Some("integer") => "INTEGER",
             Some("decimal") => "REAL",
             Some("boolean") => "BOOLEAN",
             Some("timestamp") => "DATETIME",
-            _ => return Err(EmbedError::InvalidData),
+            _ => return Err(VectorError::InvalidData),
         };
         Ok(Self {
             id: mapping["field_id"]
                 .as_str()
-                .ok_or(EmbedError::InvalidData)?,
-            name: mapping["output"].as_str().ok_or(EmbedError::InvalidData)?,
+                .ok_or(VectorError::InvalidData)?,
+            name: mapping[output_key]
+                .as_str()
+                .ok_or(VectorError::InvalidData)?,
             sql_type,
         })
     }
 
-    fn value(&self, attributes: &Value) -> Result<Sql, EmbedError> {
+    fn value(&self, attributes: &Value) -> Result<Sql, VectorError> {
         let v = &attributes[self.id];
         if v.is_null() {
             return Ok(Sql::Null);
@@ -42,10 +75,11 @@ impl<'a> Column<'a> {
             "REAL" => v
                 .as_str()
                 .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| v.as_f64())
                 .map(Sql::Real),
             _ => None,
         }
-        .ok_or(EmbedError::InvalidData)
+        .ok_or(VectorError::InvalidData)
     }
 }
 
@@ -55,49 +89,11 @@ pub(crate) fn write(
     family: &str,
     mappings: &[Value],
     snapshot: &Value,
-) -> Result<String, EmbedError> {
+) -> Result<String, VectorError> {
     let bytes = field_snapshot::encode(snapshot)?;
     let features = snapshot["features"]
         .as_array()
-        .ok_or(EmbedError::InvalidData)?;
-    if !matches!(family, "Point" | "LineString" | "Polygon") {
-        return Err(EmbedError::InvalidData);
-    }
-    let columns = mappings
-        .iter()
-        .map(Column::from_mapping)
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut db = field_snapshot::writable(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )?;
-    db.execute_batch(
-        "PRAGMA foreign_keys=ON; PRAGMA application_id=1196444487; PRAGMA user_version=10300;",
-    )?;
-    let tx = db.transaction()?;
-    tx.execute_batch(include_str!("field_geopackage.sql"))?;
-    let mut definitions = String::from(
-        "fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, ovg_feature_id TEXT NOT NULL",
-    );
-    for column in &columns {
-        definitions.push_str(&format!(
-            ", \"{}\" {}",
-            column.name.replace('"', "\"\""),
-            column.sql_type
-        ));
-    }
-    tx.execute(&format!("CREATE TABLE field_layer ({definitions})"), [])?;
-    let placeholders = vec!["?"; columns.len() + 2].join(",");
-    let mut insert = tx.prepare(&format!(
-        "INSERT INTO field_layer VALUES (NULL,{placeholders})"
-    ))?;
-    // The canonical projection already bounds the total number of coordinates and rings.
-    let limits = ValidationLimits {
-        max_vertices: bytes.len(),
-        max_rings_per_polygon: bytes.len(),
-        ..Default::default()
-    };
-    let mut extent: Option<BBox> = None;
+        .ok_or(VectorError::InvalidData)?;
     for chunk in features.chunks(2000) {
         let updates: Vec<_> = chunk
             .iter()
@@ -108,14 +104,144 @@ pub(crate) fn write(
             })
             .collect();
         ovg_sync::field::validate_offline_ops(snapshot, &updates)
-            .map_err(EmbedError::InvalidAttributes)?;
-        for f in chunk {
+            .map_err(VectorError::InvalidAttributes)?;
+    }
+    let mut db = create_database(path)?;
+    let tx = db.transaction()?;
+    let layer = Layer {
+        deadline: None,
+        name: "field_layer",
+        srid,
+        family,
+        features,
+    };
+    layer.write(&tx, mappings, "output")?;
+    let digest = field_snapshot::insert(&tx, &bytes)?;
+    tx.commit()?;
+    Ok(digest)
+}
+
+pub(crate) struct Layer<'a> {
+    pub deadline: Option<std::time::Instant>,
+    pub name: &'a str,
+    pub srid: i32,
+    pub family: &'a str,
+    pub features: &'a [Value],
+}
+
+fn clean_name(name: &str) -> String {
+    let mut result = String::new();
+    let mut separator = false;
+    for ch in name.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            result.push(ch);
+            separator = false;
+        } else if !separator {
+            result.push('_');
+            separator = true;
+        }
+    }
+    result.trim_matches('_').to_owned()
+}
+
+fn table_name(name: &str) -> String {
+    let clean = clean_name(name);
+    let prefixed = match clean.as_bytes().first() {
+        Some(c) if c.is_ascii_alphabetic() => clean.to_owned(),
+        Some(_) => format!("layer_{clean}"),
+        None => "layer_export".to_owned(),
+    };
+    prefixed.chars().take(60).collect()
+}
+
+fn create_database(path: &Path) -> Result<Connection, VectorError> {
+    let db = field_snapshot::writable(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )?;
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA application_id=1196444487; PRAGMA user_version=10300;",
+    )?;
+    Ok(db)
+}
+
+impl Layer<'_> {
+    fn check_time(&self) -> Result<(), VectorError> {
+        if self
+            .deadline
+            .is_some_and(|end| std::time::Instant::now() >= end)
+        {
+            return Err(VectorError::Timeout);
+        }
+        Ok(())
+    }
+    pub(crate) fn geopackage(&self, path: &Path, mappings: &[Value]) -> Result<(), VectorError> {
+        let mut db = create_database(path)?;
+        let tx = db.transaction()?;
+        self.write(&tx, mappings, "output_name")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write(
+        &self,
+        tx: &Transaction<'_>,
+        mappings: &[Value],
+        output_key: &str,
+    ) -> Result<(), VectorError> {
+        let Self {
+            name,
+            srid,
+            family,
+            features,
+            ..
+        } = *self;
+        let table = table_name(name);
+        if !matches!(family, "Point" | "LineString" | "Polygon") {
+            return Err(VectorError::InvalidData);
+        }
+        let columns = mappings
+            .iter()
+            .map(|m| Column::from_mapping(m, output_key))
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.execute_batch(include_str!("geopackage.sql"))?;
+        {
+            let mut register =
+                tx.prepare("INSERT INTO gpkg_spatial_ref_sys VALUES (?1,?2,'EPSG',?2,?3,?1)")?;
+            for (code, name, wkt) in crs_definitions() {
+                register.execute(params![name, code, wkt])?;
+            }
+        }
+        let mut definitions = String::from(
+            "fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, ovg_feature_id TEXT NOT NULL",
+        );
+        for column in &columns {
+            definitions.push_str(&format!(
+                ", \"{}\" {}",
+                column.name.replace('"', "\"\""),
+                column.sql_type
+            ));
+        }
+        tx.execute(&format!("CREATE TABLE \"{table}\" ({definitions})"), [])?;
+        let placeholders = vec!["?"; columns.len() + 2].join(",");
+        let mut insert = tx.prepare(&format!(
+            "INSERT INTO \"{table}\" VALUES (NULL,{placeholders})"
+        ))?;
+        // Both callers bound the serialized input before reaching the geometry writer.
+        let limits = ValidationLimits {
+            max_vertices: field_snapshot::MAX_PACKAGE,
+            max_rings_per_polygon: field_snapshot::MAX_PACKAGE,
+            ..Default::default()
+        };
+        let mut extent: Option<BBox> = None;
+        for f in features {
+            self.check_time()?;
             if f["geometry"]["type"] != family {
-                return Err(EmbedError::InvalidData);
+                return Err(VectorError::InvalidData);
             }
             let geometry =
-                parse_geojson(&f["geometry"], &limits).map_err(|_| EmbedError::InvalidData)?;
-            let b = compute_bbox(&geometry).ok_or(EmbedError::InvalidData)?;
+                parse_geojson(&f["geometry"], &limits).map_err(|_| VectorError::InvalidData)?;
+            let b = compute_bbox(&geometry).ok_or(VectorError::InvalidData)?;
             extent = Some(match extent {
                 None => b,
                 Some(e) => BBox {
@@ -127,34 +253,32 @@ pub(crate) fn write(
             });
             let mut blob = Vec::from(*b"GP\x00\x01");
             blob.extend_from_slice(&srid.to_le_bytes());
-            blob.extend(encode_wkb(&geometry, None).map_err(|_| EmbedError::InvalidData)?);
-            let fid = f["feature_id"].as_str().ok_or(EmbedError::InvalidData)?;
+            blob.extend(encode_wkb(&geometry, None).map_err(|_| VectorError::InvalidData)?);
+            let fid = f["feature_id"].as_str().ok_or(VectorError::InvalidData)?;
             let mut row = vec![Sql::Blob(blob), Sql::Text(fid.to_owned())];
             for c in &columns {
                 row.push(c.value(&f["properties"])?);
             }
             insert.execute(params_from_iter(row))?;
         }
-    }
-    drop(insert);
-    tx.execute(
+        drop(insert);
+        tx.execute(
         "INSERT INTO gpkg_contents (table_name,data_type,identifier,min_x,min_y,max_x,max_y,srs_id)
-         VALUES ('field_layer','features','field_layer',?1,?2,?3,?4,?5)",
+         VALUES (?6,'features',?7,?1,?2,?3,?4,?5)",
         params![
             extent.map(|b| b.min_x),
             extent.map(|b| b.min_y),
             extent.map(|b| b.max_x),
             extent.map(|b| b.max_y),
-            srid
+            srid,table,name
         ],
     )?;
-    tx.execute(
-        "INSERT INTO gpkg_geometry_columns VALUES ('field_layer','geom',?1,?2,0,0)",
-        params![family.to_ascii_uppercase(), srid],
-    )?;
-    let digest = field_snapshot::insert(&tx, &bytes)?;
-    tx.commit()?;
-    Ok(digest)
+        tx.execute(
+            "INSERT INTO gpkg_geometry_columns VALUES (?3,'geom',?1,?2,0,0)",
+            params![family.to_ascii_uppercase(), srid, table],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

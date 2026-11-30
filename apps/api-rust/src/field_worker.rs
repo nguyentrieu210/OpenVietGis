@@ -1,5 +1,5 @@
 //! E13 runs native package construction and sync validation on bounded blocking tasks.
-//! E07 binary transfers still use a subprocess without database credentials.
+//! E07 encodes binary exports natively. Its import inspector runs in an isolated subprocess.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -99,13 +99,7 @@ from pathlib import Path
 resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
 resource.setrlimit(resource.RLIMIT_CPU, (15, 18))
 
-from openvietgis_api.adapters.formats.geopackage import write_geopackage
-from openvietgis_api.domains.platform_errors import (
-    PlatformDomainError,
-    PlatformValidationError,
-)
-from openvietgis_api.domains.spatial.domain import FieldType, NativeGeometry
-from openvietgis_api.domains.transfers.domain import ExportFieldMapping
+from openvietgis_api.domains.platform_errors import PlatformDomainError
 from openvietgis_api.domains.transfers.ports import TransferError
 
 try:
@@ -170,43 +164,6 @@ try:
         with Path(req["out_path"]).open("w", encoding="utf-8") as handle:
             json.dump(report, handle, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
         print(json.dumps({"ok": True}, allow_nan=False))
-    elif action == "export_transfer":
-        resource.setrlimit(resource.RLIMIT_FSIZE, (75 * 1024 * 1024, 75 * 1024 * 1024))
-        srid = int(req["srid"])
-        mappings = [
-            ExportFieldMapping(m["field_id"], m["source_name"], m["output_name"], FieldType(m["type"]))
-            for m in req["mappings"]
-        ]
-        features = [
-            (
-                str(f["feature_id"]),
-                dict(f["properties"]),
-                NativeGeometry(
-                    type=str(f["geometry"]["type"]),
-                    coordinates=f["geometry"]["coordinates"],
-                    srid=srid,
-                ),
-            )
-            for f in req["features"]
-        ]
-        if req["format"] == "geopackage":
-            writer = write_geopackage
-        elif req["format"] == "shapefile_zip":
-            from openvietgis_api.adapters.formats.shapefile_zip import write_shapefile_zip
-            writer = write_shapefile_zip
-        else:
-            raise ValueError("unsupported binary export format")
-        artifact, _, _ = writer(
-            layer_name=req["layer_name"],
-            crs_code=srid,
-            geometry_family=req["geometry_family"],
-            field_mappings=mappings,
-            features=features,
-        )
-        if not artifact or len(artifact) > 75 * 1024 * 1024:
-            raise PlatformValidationError("binary export exceeds format engine output limit")
-        Path(req["out_path"]).write_bytes(artifact)
-        print(json.dumps({"ok": True, "byte_size": len(artifact)}, allow_nan=False))
     else:
         raise ValueError("unsupported action")
 except PlatformDomainError as exc:
@@ -237,7 +194,8 @@ except Exception:
     )
 "####;
 
-use crate::field_snapshot::{EmbedError, MAX_PACKAGE as MAX_PACKAGE_BYTES};
+use crate::field_snapshot::MAX_PACKAGE as MAX_PACKAGE_BYTES;
+use crate::vector_export::VectorError;
 const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -346,7 +304,10 @@ async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
     Ok(scratch)
 }
 
-async fn run_driver(scratch: &WorkerScratch, req: &Value) -> Result<Value, WorkerError> {
+async fn run_driver(
+    scratch: &WorkerScratch,
+    req: &impl serde::Serialize,
+) -> Result<Value, WorkerError> {
     if !crate::raster_compute::worker_nonroot() {
         return Err(unavailable(
             "offline format worker requires an unprivileged Linux runtime",
@@ -445,37 +406,36 @@ pub(crate) async fn build_package(
     let (scratch, out_path, snapshot_sha256) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let out_path = scratch.0.join("package.gpkg");
-        let digest = crate::field_geopackage::write(
-            &out_path,
-            srid,
-            &geometry_family,
-            &mappings,
-            &snapshot,
-        )?;
-        Ok::<_, EmbedError>((scratch, out_path, digest))
+        let digest =
+            crate::vector_export::write(&out_path, srid, &geometry_family, &mappings, &snapshot)?;
+        Ok::<_, VectorError>((scratch, out_path, digest))
     })
     .await
     .map_err(|_| unavailable("offline package task failed"))?
     .map_err(|error| {
         let (code, message) = match error {
-            EmbedError::Database => return unavailable("could not store the offline package"),
-            EmbedError::PackageTooLarge => (
+            VectorError::Storage | VectorError::Timeout => {
+                return unavailable("could not store the offline package")
+            }
+            VectorError::PackageTooLarge => (
                 "VALIDATION_ERROR",
                 "offline package byte limit exceeded; narrow AOI",
             ),
-            EmbedError::SnapshotTooLarge => (
+            VectorError::SnapshotTooLarge => (
                 "VALIDATION_ERROR",
                 "offline snapshot size exceeded; narrow AOI",
             ),
-            EmbedError::InvalidAttributes(e)
+            VectorError::InvalidAttributes(e)
                 if e == ovg_sync::field::FieldError::SchemaMismatch =>
             {
                 (e.code(), "invalid typed offline field value")
             }
-            EmbedError::InvalidAttributes(e) => {
+            VectorError::InvalidAttributes(e) => {
                 (e.code(), "offline properties must match packaged fields")
             }
-            EmbedError::InvalidData => ("VALIDATION_ERROR", "invalid offline vector data"),
+            VectorError::InvalidData | VectorError::DbfOverflow(_) => {
+                ("VALIDATION_ERROR", "invalid offline vector data")
+            }
         };
         WorkerError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
@@ -546,34 +506,72 @@ pub(crate) async fn build_transfer_artifact(
     layer_name: &str,
     srid: i32,
     geometry_family: &str,
-    mappings: &[Value],
+    mappings: Vec<Value>,
     features: Vec<Value>,
 ) -> Result<Vec<u8>, WorkerError> {
-    let scratch = create_scratch().await?;
-    let out_path = scratch.0.join("transfer.bin");
-    let request = json!({
-        "action": "export_transfer",
-        "format": format,
-        "layer_name": layer_name,
-        "srid": srid,
-        "geometry_family": geometry_family,
-        "mappings": mappings,
-        "features": features,
-        "out_path": out_path.to_string_lossy(),
-    });
-    let report = run_driver(&scratch, &request).await?;
-    let metadata = tokio::fs::metadata(&out_path)
-        .await
-        .map_err(|_| unavailable("missing binary export artifact"))?;
-    if metadata.len() == 0
-        || metadata.len() > MAX_PACKAGE_BYTES as u64
-        || report.get("byte_size").and_then(Value::as_u64) != Some(metadata.len())
-    {
-        return Err(unavailable("invalid binary export artifact size"));
+    #[derive(serde::Serialize)]
+    struct Export {
+        action: &'static str,
+        format: String,
+        layer_name: String,
+        srid: i32,
+        geometry_family: String,
+        mappings: Vec<Value>,
+        features: Vec<Value>,
+        out_path: PathBuf,
     }
-    tokio::fs::read(&out_path)
+
+    let scratch = private_directory()?;
+    let out_path = scratch.0.join("transfer.bin");
+    let request = Export {
+        action: "export_transfer",
+        format: format.to_owned(),
+        layer_name: layer_name.to_owned(),
+        srid,
+        geometry_family: geometry_family.to_owned(),
+        mappings,
+        features,
+        out_path: out_path.clone(),
+    };
+    let permit = SLOTS
+        .acquire()
         .await
-        .map_err(|_| unavailable("unable to read binary export artifact"))
+        .map_err(|_| unavailable("format worker pool closed"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let _scratch = scratch;
+        let invalid = |message: &str| WorkerError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "VALIDATION_ERROR",
+            message: message.to_owned(),
+            details: None,
+        };
+        serde_json::to_writer(Remaining(MAX_REQUEST_BYTES), &request)
+            .map_err(|_| invalid("offline package request exceeds worker size limit"))?;
+        let layer = crate::vector_export::Layer {
+            name: &request.layer_name,
+            srid: request.srid,
+            family: &request.geometry_family,
+            features: &request.features,
+            deadline: Some(std::time::Instant::now() + Duration::from_secs(15)),
+        };
+        match request.format.as_str() {
+            "geopackage" => layer.geopackage(&out_path, &request.mappings),
+            "shapefile_zip" => layer.shapefile(&out_path, &request.mappings),
+            _ => return Err(unavailable("unsupported binary export format")),
+        }
+        .map_err(|error| match error {
+            VectorError::DbfOverflow(message) => invalid(message),
+            VectorError::Timeout => unavailable("binary export timed out"),
+            VectorError::PackageTooLarge => {
+                invalid("binary export exceeds format engine output limit")
+            }
+            _ => unavailable("binary format export failed"),
+        })?;
+        std::fs::read(out_path).map_err(|_| unavailable("unable to read binary export artifact"))
+    })
+    .await
+    .map_err(|_| unavailable("binary export task failed"))?
 }
 
 pub(crate) struct ValidatedOpsHashes {
@@ -683,6 +681,46 @@ pub(crate) async fn validate_ops(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn geopackage_transfer_exports_a_named_layer_without_field_metadata() {
+        let bytes = build_transfer_artifact("geopackage", "  12 Đo đạc — NHÓM 1  ", 4756,
+            "Point", vec![json!({"field_id":"rank","source_name":"Thứ hạng","output_name":"select","type":"integer"})],
+            vec![json!({"feature_id":"p1","geometry":{"type":"Point","coordinates":[106.5,10.8]},"properties":{"rank":23}})])
+            .await.unwrap();
+        let scratch = private_directory().unwrap();
+        let file = scratch.0.join("transfer.gpkg");
+        std::fs::write(&file, bytes).unwrap();
+        let db =
+            rusqlite::Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let (table, identifier, srid): (String, String, i32) = db
+            .query_row(
+                "SELECT table_name,identifier,srs_id FROM gpkg_contents",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(table, "layer_12_o_c_nh_m_1");
+        assert_eq!(identifier, "  12 Đo đạc — NHÓM 1  ");
+        assert_eq!(srid, 4756);
+        let value: i64 = db
+            .query_row(
+                "SELECT \"select\" FROM layer_12_o_c_nh_m_1 WHERE ovg_feature_id='p1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, 23);
+        let field_metadata: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='ovg_offline_snapshot')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!field_metadata);
+    }
 
     #[test]
     fn embedded_sources_are_python_311_syntax_compatible() {

@@ -234,7 +234,10 @@ def test_shapefile_zip_rejects_path_traversal_and_detects_missing_crs_encoding()
         crs_code=4326,
         geometry_family="Point",
         field_mappings=[ExportFieldMapping("name", "Name", "NAME", FieldType.TEXT)],
-        features=[("p1", {"name": "Quảng Ninh"}, NativeGeometry("Point", (107.16, 20.71), 4326))],
+        features=[
+            ("p1", {"name": "Quảng Ninh"}, NativeGeometry("Point", (107.16, 20.71), 4326)),
+            ("p2", {"name": None}, NativeGeometry("Point", (107.17, 20.72), 4326)),
+        ],
     )
     assert ext == "zip"
     members = inspect_shapefile_zip(out_zip)
@@ -243,6 +246,9 @@ def test_shapefile_zip_rejects_path_traversal_and_detects_missing_crs_encoding()
         and members[0].detected_crs == 4326
         and members[0].detected_encoding == "utf-8"
     )
+    with zipfile.ZipFile(io.BytesIO(out_zip)) as bundle:
+        with shapefile.Reader(dbf=io.BytesIO(bundle.read("parcels.dbf"))) as reader:
+            assert reader.records()[1]["NAME"] == ""
 
 
 def test_export_loss_matrix_and_job_state_machine() -> None:

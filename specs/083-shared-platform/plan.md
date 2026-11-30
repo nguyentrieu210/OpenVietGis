@@ -105,3 +105,9 @@ Tại commit `a9ec4549`, [Flutter ARM64](https://github.com/nguyentrieu210/OpenV
 API Rust phát hành GeoPackage từ PostGIS. Chromium mở gói, ngắt mạng, sửa thuộc tính, thêm điểm rồi đóng hoàn toàn. Khi mở lại và có mạng, hai thao tác được ghi cùng một nhóm. API cũ và API Rust đều trả lại biên nhận đó khi gửi lại. Giao diện hiển thị số điểm mới và số bản sửa, có thể mở chi tiết biên nhận. Khi phiên đăng nhập hết hạn, liên kết về dự án mở được trang đăng nhập. Đây là kết quả của Web và API trên Windows. Kiểm tra trên điện thoại đã cài vẫn thuộc A3.
 
 Android ARM64 tại 858b60a3 đã dựng APK và chạy các bước kiểm thư viện, ABI và chữ ký debug trong [CI 46457574998](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46457574998).
+
+### Xuất lớp dự án để mở trong GIS khác
+
+Hai lựa chọn **GeoPackage** và **Shapefile** trong hộp thoại xuất toàn lớp dùng API E07. Đã kiểm tra từ HTTP qua PostGIS đến tệp tải xuống và mở lại bằng GDAL trên Windows. Tệp mẫu có điểm ở kinh độ 106.65, vĩ độ 10.75, thuộc tính `Alpha` và EPSG:4326. Bộ đọc độc lập xác nhận kết quả của API Python và Rust. Bộ kiểm thử E07 còn đối chiếu vòng nhập GeoJSON rồi xuất cả hai định dạng nhị phân. Phạm vi này chưa gồm trình nhập tệp nhị phân và ứng dụng cài trên thiết bị.
+
+Android ARM64 đã qua [CI 46462233033](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46462233033) tại `2ae9b0a5`. CLI dựng host iOS dùng Rust để cấu hình deployment target tối thiểu 15.5 mà MapLibre yêu cầu và khai báo quyền định vị khi sử dụng.
