@@ -1,0 +1,44 @@
+# SPEC 083 — Component chung, lõi Rust và chức năng từng nền tảng
+
+Parent: ROADMAP R004, R006, R008–R015, v1 thống nhất (030). Baseline b7c44880421a86da2a0650799af61d858e41df8a. Trạng thái đang triển khai. SPEC 064 chịu trách nhiệm parity engine, 070 tìm kiếm, 073–076 mobile/desktop/plugin/UAV, 077 và 080–082 UI. Yêu cầu chi tiết, fixture và gate của từng SPEC tiếp tục áp dụng.
+
+## Hợp đồng dùng chung
+
+| Thành phần | Nguồn sở hữu | Hành vi cần nghiệm thu |
+|---|---|---|
+| Theme, tương phản, mật độ, chuyển động | packages/design-tokens; preferences trong packages/ui-react; packages/ui-flutter | Giá trị cũ tiếp tục đọc được. System theo OS. Kiểm tra light/dark, scale, focus và touch trên từng host. |
+| Button, input, select, menu, dialog, bảng, cây lớp, trạng thái | primitives, overlays, data, gis của ui-react; widget ngữ nghĩa tương ứng của ui-flutter | Web và Studio dùng cùng component. Mobile dùng Flutter native với cùng ý nghĩa, focus/semantics và hành động. Toolbar desktop 32px, padding 8–12px; mobile ít nhất 48 logical px cho thao tác chính. |
+| Command, toolbar, palette, panel và plugin | packages/spatial-workspace/commands.json, SDK plugin và host registry | Một ID và điều kiện capability/permission cho mọi điểm gọi. Host kiểm tra quyền ở nơi thực thi. Hủy đăng ký khi thu hồi. |
+| Workbench | ui-react/workbench cho Web/Studio, OvgAdaptiveWorkspace cho Flutter | Một chủ sở hữu layout mỗi host. Giữ bản nháp, camera và selection qua đổi panel; cảnh báo trước khi rời tài liệu bẩn. Nội dung nghiệp vụ bắt đầu dưới thanh điều hướng. |
+| Dữ liệu, thuật toán và job | crates/ovg-core, ovg-spatial, ovg-storage, ovg-processing, ovg-sync; Rust module sở hữu nghiệp vụ dọc | CRS rõ ràng, revision, quyền, giới hạn tài nguyên, giao dịch và phục hồi. HTTP, IPC và FFI chỉ chuyển dữ liệu theo contract đã version. |
+
+## Ma trận chức năng đích và bằng chứng
+
+| Nhóm | Web | Studio | Mobile | Phép thử quyết định |
+|---|---|---|---|---|
+| Dự án, tổ chức, quyền | Session phía server, project qua API | Dự án cục bộ hoặc phiên managed | Local offline hoặc managed | Mở lại đúng dự án; thu hồi phiên/quyền; kiểm tra cách ly cache và dữ liệu |
+| GIS 2D, CRS, bảng, biên tập | Lớp, chọn, truy vấn, sửa, undo, xuất | GeoPackage, snap, bảng và chỉnh sửa cục bộ | Map-first, thu GPS, sửa thuộc tính/hình học | GeoPackage → sửa → lưu/mở → xuất → QGIS; so schema, CRS, hình học, revision và audit |
+| Tìm kiếm, dẫn đường, cộng tác | Tìm kiếm có quyền, route, bookmark và đồng bộ | Chế độ kết nối chỉ dùng provider có quyền | Locator offline và đồng bộ khi có mạng | Hủy request cũ, xử lý mất mạng, bản ghi stale và xung đột cùng đối tượng |
+| Raster, CAD, 3D, xử lý | Renderer và job theo capability | Bộ đọc cục bộ, GPU/native adapter theo dữ liệu hỗ trợ | Lớp, tiles và công cụ đã khai báo cho thiết bị | Đối chiếu tọa độ, chọn đúng đối tượng, mở lại, kiểm tra sai số và hủy job |
+| UAV | Xem sản phẩm địa lý đã được cấp quyền | Ảnh, GCP, sparse/dense, DSM/DTM, orthomosaic, báo cáo | Thu điểm kiểm tra và xem sản phẩm đủ khả năng | Chuyến bay 320 ảnh, holdout độc lập, độ chính xác theo SPEC 076; từ chối provider thiếu |
+| Đầu ra, in, nghiệp vụ | Báo cáo, xuất theo trường được phép, số nhà | Xuất tệp, layout và kiểm tra lại | Phiếu hiện trường và xuất phạm vi hỗ trợ | So cả bytes/metadata khi contract yêu cầu; đối chiếu quyền với PostGIS và object store thật |
+| Plugin, AI/MCP, QGIS | Extension có quyền, SDK và dịch vụ | Plugin đã xác minh và native adapter | Plugin khai báo, thao tác theo quyền | Cùng ID nghiệp vụ, kiểm tra revoke, cache, offline và dữ liệu gửi provider theo policy |
+| Phân phối | Web image định danh digest | Bộ cài Windows/macOS/Linux | Gói Android/iOS | Cài sạch, upgrade, backup/restore, rollback, signing và smoke trên thiết bị theo profile |
+
+Ma trận là phạm vi đích. Khả năng hiển thị cho người dùng lấy từ host và quyền hiện hành. Mỗi trường hợp chưa hỗ trợ phải có lý do và owner. Hành vi plugin, nhà cung cấp và nền tảng được kiểm chứng riêng theo profile trước khi công bố.
+
+## Chuyển đổi Rust native
+
+Bao phủ toàn bộ Python do dự án sở hữu, gồm service, module, codec, migration runner, công cụ, connector, benchmark và test. Dùng Rust cho implementation và kiểm thử native; kiểm thử trình duyệt dùng TypeScript. Kiểm kê bằng git ls-files '*.py', truy ngược caller từ HTTP, subprocess, CLI, job, Dockerfile và CI. Gắn từng đường thực thi với engine trong SPEC 064 và owner. Ưu tiên codec/worker được gọi từ chính API Rust và đường chạy production. Engine ngoài chỉ qua adapter giới hạn quyền/dữ liệu/thời gian. Trình tự cho từng luồng: đo oracle, tạo fixture tổng hợp, port, so kết quả và lỗi, đổi caller, kiểm lại failure/rollback rồi mới xóa Python. Không thay API/DB dùng chung nếu thiếu duyệt tích hợp.
+
+## Nghiệm thu và điều phối
+
+| ID | Phụ thuộc | Owner và đường dẫn | Bằng chứng cần có |
+|---|---|---|---|
+| A1 | Baseline 077 tokens/primitives | packages/ui-react và apps/web-next | Component dùng tại entry thực; browser kiểm theme/density, keyboard, dữ liệu preference cũ |
+| A2 | Hợp đồng E15 và fixtures nguồn | apps/api-rust/src/house_numbering | Bytes CSV, BOM, escaping, trường thiếu/rỗng, giới hạn; kiểm caller và transaction/audit |
+| A3 | A1, hợp đồng 073–082 theo host | apps/web-next, desktop, mobile-flutter | Ma trận tính năng theo host, fixture Web/Studio, thiết bị thật, quyền và lifecycle |
+| A4 | Parity riêng từng engine | crates, apps, tools, infra, modules, integrations | Kiểm kê theo file và caller, hoàn thành port có parity, chạy negative/performance, xác nhận rollback |
+| A5 | A1–A4 và gate module | QGIS, PostGIS, object storage, bộ cài | Một SHA tích hợp, lệnh/exit/artifact, dữ liệu đối chiếu, thiết bị và reviewer độc lập |
+
+Constitution check: giữ module dọc ngoài core, dữ liệu có CRS, tenant isolation, revision/audit, adapter theo capability. Thay đổi có thể triển khai riêng theo dependency. Evidence cũ dùng làm baseline. Trạng thái hoàn thành dựa trên kết quả của chính commit ứng viên.
