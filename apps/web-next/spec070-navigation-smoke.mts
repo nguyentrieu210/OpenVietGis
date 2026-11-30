@@ -161,6 +161,58 @@ try {
     properties:{source:"OpenStreetMap / Valhalla",attribution:routeBody.attribution,profile:"auto",distance_km:2,duration_s:120},
   });
 
+  const addStop=panel.getByRole("button",{name:"Thêm điểm dừng",exact:true});
+  const stop=(index:number)=>panel.getByRole("textbox",{name:"Điểm dừng "+index,exact:true});
+  await addStop.click();
+  await expect(calculate).toBeDisabled();
+  await expect(panel.getByText("2.0 km · 2 phút",{exact:true})).toHaveCount(0);
+  await stop(1).fill("địa điểm");
+  await expect(suggestion).toBeVisible();
+  await stop(1).press("ArrowDown");
+  await suggestion.press("Enter");
+  await expect(stop(1)).toHaveValue(place.label);
+  await addStop.click();
+  await stop(2).fill("106.65, 10.95");
+  await panel.getByRole("button",{name:"Đưa điểm dừng 2 lên"}).click();
+  await expect(stop(1)).toHaveValue("106.65, 10.95");
+  await expect(stop(2)).toHaveValue(place.label);
+  await panel.getByRole("combobox",{name:"Phương tiện"}).selectOption("motor_scooter");
+  await calculate.click();
+  await expect.poll(()=>delayedRequests.length).toBe(3);
+  const withStops=new URL(delayedRequests[2]!).searchParams;
+  expect(withStops.get("via")).toBe("106.65,10.95;106.7,11");
+  expect(withStops.get("profile")).toBe("motor_scooter");
+  await expect(page.locator(".ovg-navigation-pin")).toHaveText(["A","1","2","B"]);
+
+  await panel.getByRole("button",{name:"Đảo chiều A ↔ B"}).click();
+  await expect(from).toHaveValue(place.label);
+  await expect(to).toHaveValue("106.5, 11");
+  await expect(stop(1)).toHaveValue(place.label);
+  await expect(stop(2)).toHaveValue("106.65, 10.95");
+  await expect(panel.getByText("2.0 km · 2 phút",{exact:true})).toHaveCount(0);
+  await panel.getByRole("button",{name:"Xóa điểm dừng 1"}).click();
+  await expect(stop(1)).toHaveValue("106.65, 10.95");
+
+  const canvas=page.getByTestId("map-canvas").locator("canvas.maplibregl-canvas");
+  const mapBounds=await canvas.boundingBox();
+  expect(mapBounds).not.toBeNull();
+  await canvas.click({button:"right",position:{x:Math.floor(mapBounds!.width*.60),y:Math.floor(mapBounds!.height*.48)}});
+  await page.getByRole("menuitem",{name:"Thêm điểm dừng tại đây"}).click();
+  await expect(stop(2)).toHaveValue(/^-?\d+(?:\.\d+)?, -?\d+(?:\.\d+)?$/);
+  await expect(from).toHaveValue(place.label);
+  await expect(to).toHaveValue("106.5, 11");
+
+  const stopList=Array.from({length:7},(_,index)=>`${106+index/10}, 11`).join(";");
+  await stop(1).evaluate((input,value)=>{
+    const data=new DataTransfer();
+    data.setData("text/plain",value);
+    input.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+  },stopList);
+  await expect(stop(8)).toBeVisible();
+  await expect(addStop).toBeDisabled();
+  await expect(calculate).toBeEnabled();
+  console.log("PASS SPEC070 waypoints: search, coordinates, reordering, reversal, map context, profile and limit");
+
   await page.setViewportSize({width: 600, height: 760});
   const bounds = await panel.boundingBox();
   expect(bounds).not.toBeNull();

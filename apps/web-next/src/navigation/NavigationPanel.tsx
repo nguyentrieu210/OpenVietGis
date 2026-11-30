@@ -4,7 +4,10 @@ import {parsePoint,validPoint,type Place,type Places,type Point,type RouteResult
 import {downloadNavigationFile,navigationFile,osmAttribution,placeGeoJson,routeGeoJson,routeGeometry} from "./navigation-output";
 import "./navigation.css";
 type ImportNavigation=(file:File)=>void;
-type Props={client:ApiClient;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[])=>void;clearRoute:()=>void;initial?:{from?:Point;to?:Point;reverse?:Point};importLayer?:ImportNavigation|undefined};
+export type NavigationIntent={from?:Point;to?:Point;via?:Point;reverse?:Point};
+type Props={client:ApiClient;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
+type Waypoint={id:number;text:string;point:Point|null};
+const maxWaypoints=8;
 type AddressProps={
   client:ApiClient;
   label:string;
@@ -14,9 +17,10 @@ type AddressProps={
   setPoint:(point:Point|null)=>void;
   center:()=>Point|null;
   onChoose?:(place:Place)=>void;
+  onPaste?:(text:string)=>boolean;
 };
 
-function Address({client,label,value,setValue,point,setPoint,center,onChoose}:AddressProps){
+function Address({client,label,value,setValue,point,setPoint,center,onChoose,onPaste}:AddressProps){
   const [items,setItems]=useState<Place[]>([]);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(false);
@@ -69,6 +73,9 @@ function Address({client,label,value,setValue,point,setPoint,center,onChoose}:Ad
       onChange={event=>{
         setValue(event.target.value);
         setPoint(parsePoint(event.target.value));
+      }}
+      onPaste={event=>{
+        if(onPaste?.(event.clipboardData.getData("text/plain")))event.preventDefault();
       }}
       onKeyDown={event=>{
         if(event.key!=="ArrowDown"&&event.key!=="ArrowUp")return;
@@ -163,7 +170,7 @@ export function GlobePlaceSearch({client,center,focusPlace,close,importLayer}:{
  </aside>;
 }
 export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,importLayer}:Props){
- const [mode,setMode]=useState<"place"|"route">(initial?.from||initial?.to?"route":"place");
+ const [mode,setMode]=useState<"place"|"route">(initial?.from||initial?.to||initial?.via?"route":"place");
  const [term,setTerm]=useState(initial?.reverse?.join(", ")??"");
  const [place,setPlace]=useState<Point|null>(initial?.reverse??null);
  const [selectedPlace,setSelectedPlace]=useState<Place|null>(null);
@@ -171,11 +178,14 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
  const [toText,setToText]=useState(initial?.to?.join(", ")??"");
  const [from,setFrom]=useState<Point|null>(initial?.from??null);
  const [to,setTo]=useState<Point|null>(initial?.to??null);
- const [profile,setProfile]=useState("auto"),[via,setVia]=useState("");
+ const [profile,setProfile]=useState("auto");
+ const [waypoints,setWaypoints]=useState<Waypoint[]>([]);
  const [result,setResult]=useState<{response:RouteResult;points:Point[];profile:string}|null>(null);
  const [reverse,setReverse]=useState<Places|null>(null);
  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[locating,setLocating]=useState(false);
  const alive=useRef(true),locationRequest=useRef(0),request=useRef<AbortController|null>(null);
+ const nextWaypointId=useRef(0);
+ const appliedVia=useRef<NavigationIntent|undefined>(undefined);
  useEffect(()=>{
   alive.current=true;
   return ()=>{alive.current=false;request.current?.abort()};
@@ -228,6 +238,40 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
   setError("");
   setMode(next);
  }
+ function addWaypoint(point:Point|null){
+  if(waypoints.length>=maxWaypoints){setError("Chỉ có thể thêm tối đa 8 điểm dừng.");return}
+  const waypoint={id:++nextWaypointId.current,text:point?.join(", ")??"",point};
+  changeRoute();
+  setWaypoints(current=>[...current,waypoint]);
+ }
+ function updateWaypoint(id:number,patch:Partial<Pick<Waypoint,"text"|"point">>){
+  setWaypoints(current=>current.map(waypoint=>waypoint.id===id?{...waypoint,...patch}:waypoint));
+ }
+ function moveWaypoint(index:number,offset:-1|1){
+  const next=[...waypoints];
+  const waypoint=next[index],other=next[index+offset];
+  if(!waypoint||!other)return;
+  next[index]=other;
+  next[index+offset]=waypoint;
+  changeRoute();
+  setWaypoints(next);
+ }
+ function pasteWaypoints(index:number,value:string){
+  const segments=value.split(";");
+  if(segments.length<2)return false;
+  const points=segments.map(parsePoint).filter((point):point is Point=>point!==null);
+  if(points.length!==segments.length)return false;
+  if(waypoints.length-1+points.length>maxWaypoints){
+   setError("Chỉ có thể thêm tối đa 8 điểm dừng.");
+   return true;
+  }
+  const replacement=points.map((point,position)=>({
+   id:position===0?waypoints[index]!.id:++nextWaypointId.current,text:point.join(", "),point,
+  }));
+  changeRoute();
+  setWaypoints([...waypoints.slice(0,index),...replacement,...waypoints.slice(index+1)]);
+  return true;
+ }
  function choosePlace(selected:Place){
   cancelRequest();
   setPlace(selected.point);
@@ -257,6 +301,11 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
    changeMode("place");
    choosePlace(manualPlace(point,""));
    void lookup(point);
+  }else if(initial?.via){
+   if(appliedVia.current===initial)return;
+   appliedVia.current=initial;
+   changeMode("route");
+   addWaypoint(initial.via);
   }else if(initial?.from||initial?.to){
    changeMode("route");
    changeRoute();
@@ -266,20 +315,21 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
  },[initial]);
 
  async function calculate(){
-  if(!from||!to)return;
+  const stops=waypoints.map(waypoint=>waypoint.point).filter((point):point is Point=>point!==null);
+  if(!from||!to||stops.length!==waypoints.length)return;
   const controller=startRequest();
   setResult(null);
   clearRoute();
   const query=new URLSearchParams({
    from_lon:String(from[0]),from_lat:String(from[1]),to_lon:String(to[0]),to_lat:String(to[1]),profile,
   });
-  if(via.trim())query.set("via",via.trim().split(";").map(value=>value.split(",").map(part=>part.trim()).join(",")).join(";"));
+  if(stops.length)query.set("via",stops.map(point=>point.join(",")).join(";"));
   try{
    const response=await client.request<RouteResult>("/routing/route?"+query,{signal:controller.signal,cache:"no-store"});
    if(controller.signal.aborted)return;
    const points=routeGeometry(response);
    setResult({response,points,profile});
-   showRoute(points);
+   showRoute(points,stops);
   }catch{
    if(!controller.signal.aborted)setError("Không tìm được tuyến đường hoặc dịch vụ chỉ đường chưa sẵn sàng.");
   }finally{
@@ -309,18 +359,35 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
    <Address client={client} label="A · Điểm xuất phát" value={fromText} setValue={setFromText} point={from}
     setPoint={point=>{changeRoute();setFrom(point)}} center={center}/>
    <button type="button" disabled={locating} onClick={locate}>{locating?"Đang định vị…":"Dùng vị trí của tôi"}</button>
-   <button type="button" onClick={()=>{changeRoute();setFrom(to);setFromText(toText);setTo(from);setToText(fromText)}}>Đảo chiều A ↔ B</button>
+   <button type="button" onClick={()=>{changeRoute();setFrom(to);setFromText(toText);setTo(from);setToText(fromText);setWaypoints(current=>[...current].reverse())}}>Đảo chiều A ↔ B</button>
+   <fieldset className="ovg-route-stops">
+    <legend>Điểm dừng ({waypoints.length}/{maxWaypoints})</legend>
+    <button type="button" disabled={waypoints.length>=maxWaypoints} onClick={()=>addWaypoint(null)}>Thêm điểm dừng</button>
+    {waypoints.map((waypoint,index)=>{
+     const label="Điểm dừng "+(index+1);
+     return <div key={waypoint.id} className="ovg-route-stop">
+      <Address client={client} label={label} value={waypoint.text} center={center} point={waypoint.point}
+       setValue={text=>updateWaypoint(waypoint.id,{text})}
+       setPoint={point=>{changeRoute();updateWaypoint(waypoint.id,{point})}}
+       onPaste={text=>pasteWaypoints(index,text)}/>
+      <div className="live-actions">
+       <button type="button" disabled={index===0} aria-label={"Đưa "+label.toLowerCase()+" lên"} onClick={()=>moveWaypoint(index,-1)}>↑</button>
+       <button type="button" disabled={index===waypoints.length-1} aria-label={"Đưa "+label.toLowerCase()+" xuống"} onClick={()=>moveWaypoint(index,1)}>↓</button>
+       <button type="button" aria-label={"Xóa "+label.toLowerCase()}
+        onClick={()=>{changeRoute();setWaypoints(current=>current.filter(item=>item.id!==waypoint.id))}}>Xóa</button>
+      </div>
+     </div>;
+    })}
+   </fieldset>
    <Address client={client} label="B · Điểm đến" value={toText} setValue={setToText} point={to}
     setPoint={point=>{changeRoute();setTo(point)}} center={center}/>
-   <small>Nhấp chuột phải trên bản đồ để đặt điểm A hoặc B.</small>
-   <label>Điểm dừng (kinh độ,vĩ độ; tối đa 8 điểm)<input value={via} maxLength={512} placeholder="106.8,10.9;106.9,11.0"
-    onChange={event=>{changeRoute();setVia(event.target.value)}}/></label>
+   <small>Nhấp chuột phải trên bản đồ để đặt điểm A, B hoặc thêm điểm dừng.</small>
    <label>Phương tiện<select value={profile} onChange={event=>{changeRoute();setProfile(event.target.value)}}>
-    {[["auto","Ô tô"],["motorcycle","Xe máy"],["pedestrian","Đi bộ"],["bicycle","Xe đạp"],["truck","Xe tải"]]
+    {[["auto","Ô tô"],["motorcycle","Xe mô tô"],["motor_scooter","Xe tay ga"],["pedestrian","Đi bộ"],["bicycle","Xe đạp"],["truck","Xe tải"]]
      .map(([value,label])=><option key={value} value={value}>{label}</option>)}
    </select></label>
    <div className="live-actions">
-    <button type="button" className="primary" disabled={!from||!to||busy} onClick={()=>void calculate()}>Tìm đường</button>
+    <button type="button" className="primary" disabled={!from||!to||busy||waypoints.some(waypoint=>!waypoint.point)} onClick={()=>void calculate()}>Tìm đường</button>
     <button type="button" onClick={changeRoute}>Xóa tuyến</button>
    </div>
    {trip&&result&&<>

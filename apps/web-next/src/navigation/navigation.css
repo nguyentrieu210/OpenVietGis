@@ -13,6 +13,18 @@
   @apply text-left whitespace-normal;
 }
 
+.ovg-route-stops {
+  @apply grid min-w-0 gap-2;
+}
+
+.ovg-route-stops > button {
+  @apply justify-self-start;
+}
+
+.ovg-route-stop {
+  @apply grid gap-1;
+}
+
 .ovg-navigation ol {
   @apply m-0 pl-6;
 }
