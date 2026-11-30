@@ -51,6 +51,18 @@ final class NativeIdentityClient {
    return _credentials(data,device:device,organization:organization,project:project);
   }catch(_){close();throw StateError('REAUTHENTICATE');}
  }
+ /// Recover an existing session using a one-time vault token. Never infer
+ /// project access from the response, or accept a different identity/device.
+ Future<MobileCredentials> restoreReviewedSession(Scope expected,String refresh,{required String device})async{
+  if(expected.origin.origin!=origin.origin||expected.issuer!=origin.origin||!Scope.isUuid(device)||!RegExp(r'^ovg_mr_[A-Za-z0-9_-]{43}$').hasMatch(refresh))throw ArgumentError('INVALID_RESTORE_SCOPE');
+  try{
+   final data=await _request('refresh',payload:{'client_id':'openvietgis-mobile','refresh_token':refresh});
+   final next=_credentials(data,device:device,organization:expected.organization,project:expected.project,expected:expected);
+   if(next.refresh==refresh)throw StateError('INVALID_ROTATION');
+   await verifySession(next,device:device);
+   return next;
+  }catch(_){close();throw StateError('REAUTHENTICATE');}
+ }
  Future<MobileCredentials> rotate(MobileCredentials old,{required String device})async{
   if(old.scope.origin.origin!=origin.origin||old.scope.issuer!=origin.origin||!Scope.isUuid(device))throw ArgumentError('INVALID_SCOPE');
   try{

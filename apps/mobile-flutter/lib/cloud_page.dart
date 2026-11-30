@@ -20,7 +20,8 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   final _organization=TextEditingController(),_project=TextEditingController();
   final _signin=MobileSignIn();
   static const _candidate=bool.fromEnvironment('OVG_MOBILE_IDENTITY_CANDIDATE');
-  bool _available=false,_working=false;
+  bool _available=false,_working=false,_remember=false;
+  ({Scope scope,String device})? _saved;
   String? _message;
   Timer? _expiry,_offlineExpiry;
   String? _uncertainOperation;
@@ -39,10 +40,10 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   void _clearFeatures(){_mapRevision++;_showMap=false;_offlineView=false;_selectedFeature=null;_features.clear();_featureLayer=null;_nextFeature=null;}
   void _clearCatalog(){_offlineEditable=false;_conflict=null;_offlineExpiry?.cancel();_offlineLayer=null;_catalogEpoch++;_layers.clear();_plugins.clear();_nextLayer=null;_loadedLayers=false;_loadedPlugins=false;_clearFeatures();}
   String t(String vi,String en)=>widget.vi?vi:en;
-  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
+  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);unawaited(_loadSaved());}
   @override void dispose(){
     WidgetsBinding.instance.removeObserver(this);_expiry?.cancel();_offlineExpiry?.cancel();
-    unawaited(_signin.cancel());_origin.dispose();_organization.dispose();_project.dispose();super.dispose();
+    unawaited(_signin.suspend().catchError((Object _){}));_origin.dispose();_organization.dispose();_project.dispose();super.dispose();
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     if(state==AppLifecycleState.resumed&&_signin.pending&&!_working)unawaited(_complete());
@@ -54,6 +55,27 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     try{await action();}catch(_){if(mounted)setState(()=>_message=t('Không thể hoàn thành xác thực. Kiểm tra cấu hình và thử lại.','Authentication could not complete. Check configuration and retry.'));}
     finally{if(mounted)setState(()=>_working=false);}
   }
+  Future<void> _loadSaved()async{
+    try{final saved=await _signin.savedSession();if(mounted)setState(()=>_saved=saved);}catch(_){}
+  }
+  Future<void> _restore()=>_run(()async{
+    final h=widget.session.health,saved=_saved;
+    if(!_candidate||!_available||h==null||saved==null||saved.scope.origin.origin!=h.origin.origin)return;
+    await _signin.restore(h.origin);
+    if(!mounted){await _signin.suspend();return;}
+    _organization.text=saved.scope.organization;_project.text=saved.scope.project;
+    _startExpiry();
+    _message=t('Phiên đã khôi phục. Xin lại gói offline của lớp để mở Outbox.','Session restored. Request a fresh offline package to reopen its outbox.');
+  });
+  void _startExpiry(){
+    _expiry?.cancel();
+    _expiry=Timer.periodic(const Duration(seconds:5),(timer){
+      if(!_signin.signedIn&&!_working){timer.cancel();if(mounted)unawaited(_run(()async{
+        _clearCatalog();await _signin.suspend();await _loadSaved();
+        _message=t('Phiên đã khóa. Khôi phục online hoặc đăng nhập lại.','Session locked. Restore online or sign in again.');
+      }));}
+    });
+  }
   Future<void> _check()=>_run(()async{
     _clearCatalog();await _signin.cancel();_expiry?.cancel();_available=false;
     await widget.session.check(_origin.text);
@@ -63,7 +85,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   Future<void> _begin()=>_run(()async{
     final h=widget.session.health;
     if(!_candidate||!_available||h==null||!h.databaseReady)return;
-    await _signin.begin(h.origin,organization:_organization.text.trim(),project:_project.text.trim());
+    await _signin.begin(h.origin,organization:_organization.text.trim(),project:_project.text.trim(),remember:_remember);
     if(!mounted){await _signin.cancel();return;}
     _expiry?.cancel();
     _expiry=Timer(const Duration(minutes:5),(){if(mounted&&_signin.pending)unawaited(_cancel());});
@@ -76,7 +98,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     if(ok){
       _expiry?.cancel();
       _message=t('Đã xác minh danh tính. Có thể yêu cầu máy chủ kiểm tra quyền đọc dự án.','Identity verified. Request server-authorized project metadata.');
-      _expiry=Timer.periodic(const Duration(seconds:5),(timer){if(!_signin.signedIn&&!_working){timer.cancel();if(mounted)unawaited(_cancel());}});
+      _startExpiry();await _loadSaved();
     }else{_message=t('Chưa nhận callback hợp lệ. Quay lại trình duyệt hoặc hủy.','No valid callback received. Return to the browser or cancel.');}
   });
   Future<void> _loadCatalog({required bool plugins,bool more=false})=>_run(()async{
@@ -278,7 +300,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   Future<void> _cancel()=>_run(()async{
     _clearCatalog();
     _expiry?.cancel();
-    final confirmed=await _signin.cancel();
+    final confirmed=await _signin.cancel();await _loadSaved();
     _message=confirmed?t('Đã kết thúc phiên cục bộ.','Local session ended.'):t('Đã đóng phiên cục bộ; chưa xác nhận thu hồi trên máy chủ.','Local session closed; server revocation unconfirmed.');
   });
   @override Widget build(BuildContext context)=>ListenableBuilder(
@@ -312,7 +334,13 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             Text(t('UUID do quản trị viên cung cấp; chưa phải xác nhận quyền.','Administrator-provided UUIDs; not proof of authorization.')),
           ],
           const SizedBox(height:12),
-          OutlinedButton(onPressed:!_candidate||!_available||locked?null:()=>unawaited(_begin()),child:Text(t('Đăng nhập an toàn','Secure sign-in'))),
+          if(MobileSignIn.restoreEnabled&&_candidate&&_available&&_saved==null)CheckboxListTile(value:_remember,onChanged:locked?null:(v)=>setState(()=>_remember=v??false),title:Text(t('Cho phép khôi phục phiên bằng kho bảo mật thiết bị','Allow session restoration using device vault'))),
+          if(_saved!=null&&!locked)...[
+            Text(t('Phiên đã lưu: ','Saved session: ')+_saved!.scope.origin.origin),
+            OutlinedButton(onPressed:!_candidate||!_available||h?.origin.origin!=_saved!.scope.origin.origin?null:()=>unawaited(_restore()),child:Text(t('Khôi phục phiên đã lưu','Restore saved session'))),
+            TextButton(onPressed:()=>unawaited(_run(()async{await _signin.forgetSaved();await _loadSaved();})),child:Text(t('Xóa thông tin khôi phục trên thiết bị','Forget local restore information'))),
+          ],
+          OutlinedButton(onPressed:!_candidate||!_available||locked||_saved!=null?null:()=>unawaited(_begin()),child:Text(t('Đăng nhập an toàn','Secure sign-in'))),
           if(_signin.pending)OutlinedButton(onPressed:_working?null:()=>unawaited(_complete()),child:Text(t('Kiểm tra callback','Check callback'))),
           if(_signin.pending||scope!=null)TextButton(onPressed:_working?null:()=>unawaited(_cancel()),child:Text(t('Hủy / đăng xuất','Cancel / sign out'))),
           if(scope!=null)Card(child:ListTile(leading:const Icon(Icons.verified_user),title:Text(t('Phiên danh tính thử nghiệm','Candidate identity session')),subtitle:Text(scope.subject))),

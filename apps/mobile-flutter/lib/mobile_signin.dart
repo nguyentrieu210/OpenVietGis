@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
 import 'mobile_identity_links.dart';
@@ -23,7 +24,10 @@ final class MobileSignIn {
  String? _device;
  Uri? _origin;
  String? _organization,_project;
- bool _pending=false,_busy=false;
+ bool _pending=false,_busy=false,_remember=false;
+ static const restoreEnabled=bool.fromEnvironment('OVG_MOBILE_IDENTITY_RESTORE_CANDIDATE');
+ static const _resumeKey='ovg.mobile.resume.v1';
+ bool get remembered=>_remember;
  int _epoch=0;
  MobileSignIn({MobileIdentityLinks? links,MobileCredentialVault? vault,http.Client Function()? clientFactory}):
   links=links??MobileIdentityLinks(),vault=vault??MobileCredentialVault(),clientFactory=clientFactory??http.Client.new;
@@ -39,11 +43,14 @@ final class MobileSignIn {
   return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20)}';
  }
  Future<bool> available(Uri origin)=>links.available(origin);
- Future<void> begin(Uri origin,{required String organization,required String project})async{
+ Future<void> begin(Uri origin,{required String organization,required String project,bool remember=false})async{
   if(_busy||_pending||_credentials!=null)throw StateError('SIGN_IN_ACTIVE');
   if(!Scope.isUuid(organization)||!Scope.isUuid(project))throw ArgumentError('INVALID_PROJECT_SCOPE');
   final epoch=++_epoch;_busy=true;
   try{
+   if(remember&&!restoreEnabled)throw StateError('RESTORE_DISABLED');
+   if(remember&&await savedSession()!=null)throw StateError('FORGET_OLD_SESSION_FIRST');
+   _remember=remember;
    final device=newDevice();
    _origin=origin;_device=device;_organization=organization;_project=project;
    await links.begin(origin:origin,device:device);
@@ -74,16 +81,14 @@ final class MobileSignIn {
    await vault.save(credentials,device);
    final token=await vault.take(credentials.scope,device);
    if(token!=credentials.refresh)throw StateError('VAULT_MISMATCH');
+   if(_remember)await _persist(credentials,device);
    if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
-   _credentials=credentials;
-   final client=clientFactory();
-   try{
-    _catalog=ManagedClient(credentials.scope,ScopedMobileTransport(scope:credentials.scope,credentials:credentials,rotate:(_)async=>throw StateError('REAUTHENTICATE'),client:client,dedicatedReadOnly:true));
-   }catch(_){client.close();rethrow;}
+   _attach(credentials);
    return true;
   }catch(_){
    if(credentials!=null){
     try{await vault.delete(credentials.scope,device);}catch(_){}
+    if(_remember){try{await (await SharedPreferences.getInstance()).remove(_resumeKey);}catch(_){}}
     try{await identity?.revoke(credentials);}catch(_){}
    }
    identity?.close();
@@ -91,6 +96,76 @@ final class MobileSignIn {
    if(epoch==_epoch){_identity=null;_credentials=null;_pending=false;}
    rethrow;
   }finally{if(epoch==_epoch)_busy=false;}
+ }
+ /// Non-secret resume descriptor only. Refresh credentials never enter preferences.
+ Future<({Scope scope,String device})?> savedSession()async{
+  if(!restoreEnabled)return null;
+  final raw=(await SharedPreferences.getInstance()).getString(_resumeKey);
+  if(raw==null)return null;
+  if(raw.length>2048)throw StateError('INVALID_RESUME_DESCRIPTOR');
+  final v=jsonDecode(raw) as Map<String,dynamic>;
+  if(v.length!=7)throw StateError('INVALID_RESUME_DESCRIPTOR');
+  final scope=Scope(origin:v['origin'] as String,issuer:v['issuer'] as String,subject:v['subject'] as String,organization:v['organization'] as String,project:v['project'] as String,session:v['session'] as String);
+  final device=v['device'] as String;
+  if(!Scope.isUuid(device)||scope.issuer!=scope.origin.origin)throw StateError('INVALID_RESUME_DESCRIPTOR');
+  return (scope:scope,device:device);
+ }
+ Future<void> _persist(MobileCredentials c,String device)async{
+  final scope=c.scope;
+  final prefs=await SharedPreferences.getInstance();
+  // Publish metadata only after the native vault has successfully stored the token.
+  await vault.save(c,device);
+  if(!await prefs.setString(_resumeKey,jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'session':scope.session,'device':device}))){
+   await vault.delete(scope,device);throw StateError('RESUME_DESCRIPTOR_FAILED');
+  }
+ }
+ void _attach(MobileCredentials c){
+  _credentials=c;
+  final client=clientFactory();
+  try{_catalog=ManagedClient(c.scope,ScopedMobileTransport(scope:c.scope,credentials:c,rotate:(_)async=>throw StateError('REAUTHENTICATE'),client:client,dedicatedReadOnly:true));}
+  catch(_){client.close();_credentials=null;rethrow;}
+ }
+ Future<void> restore(Uri origin)async{
+  if(!restoreEnabled||_busy||_pending||_credentials!=null)throw StateError('RESTORE_UNAVAILABLE');
+  final epoch=++_epoch;_busy=true;
+  NativeIdentityClient? identity;MobileCredentials? next;
+  ({Scope scope,String device})? saved;
+  try{
+   saved=await savedSession();
+   if(saved==null||saved.scope.origin.origin!=origin.origin||!await available(origin)||epoch!=_epoch)throw StateError('RESTORE_SCOPE_DENIED');
+   final token=await vault.take(saved.scope,saved.device);
+   if(token==null||epoch!=_epoch)throw StateError('REAUTHENTICATE');
+   identity=NativeIdentityClient(origin,clientFactory());
+   next=await identity.restoreReviewedSession(saved.scope,token,device:saved.device);
+   if(epoch!=_epoch)throw StateError('RESTORE_CANCELLED');
+   await _persist(next,saved.device);
+   if(epoch!=_epoch)throw StateError('RESTORE_CANCELLED');
+   _identity=identity;_origin=origin;_device=saved.device;_organization=saved.scope.organization;_project=saved.scope.project;_remember=true;
+   _attach(next);
+  }catch(_){
+   if(next!=null){try{await identity?.revoke(next);}catch(_){}}
+   identity?.close();
+   if(saved!=null&&saved.scope.origin.origin==origin.origin){
+    try{await vault.delete(saved.scope,saved.device);}catch(_){}
+    try{await (await SharedPreferences.getInstance()).remove(_resumeKey);}catch(_){}
+   }
+   if(epoch==_epoch){_identity=null;_credentials=null;_catalog?.close();_catalog=null;_remember=false;}
+   rethrow;
+  }finally{if(epoch==_epoch)_busy=false;}
+ }
+ Future<void> forgetSaved()async{
+  if(_busy||_pending||_credentials!=null)throw StateError('SESSION_ACTIVE');
+  final saved=await savedSession();
+  if(saved!=null)await vault.delete(saved.scope,saved.device);
+  await (await SharedPreferences.getInstance()).remove(_resumeKey);
+ }
+ /// Leave a remembered session locally. All native data authority closes;
+ /// restoring it requires an online refresh plus a freshly signed lease.
+ Future<void> suspend()async{
+  if(!_remember||_busy||_pending){await cancel();return;}
+  ++_epoch;_catalog?.close();_catalog=null;_identity?.close();_identity=null;
+  _credentials=null;_device=null;_origin=null;_organization=null;_project=null;_remember=false;
+  await managedSyncLock();await links.cancel();
  }
  Future<T> _read<T>(Future<T> Function(ManagedClient) action)async{
   final client=_catalog,epoch=_epoch;
@@ -223,7 +298,9 @@ final class MobileSignIn {
   _catalog?.close();_catalog=null;
   final identity=_identity,credentials=_credentials,device=_device;
   _identity=null;_credentials=null;_device=null;_origin=null;_organization=null;_project=null;
+  final remembered=_remember;_remember=false;
   var confirmed=true;
+  if(remembered){try{await (await SharedPreferences.getInstance()).remove(_resumeKey);}catch(_){confirmed=false;}}
   try{await managedSyncLock();}catch(_){confirmed=false;}
   await links.cancel();
   if(credentials!=null&&device!=null){
