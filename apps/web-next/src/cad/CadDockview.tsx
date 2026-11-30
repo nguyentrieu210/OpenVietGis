@@ -1,6 +1,5 @@
 import {createContext,useContext,type ReactNode} from "react";
 import {Workbench,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
-import "@openvietgis/ui-react/styles.css";
 type Comparison={id:string;title:string;content:ReactNode};
 const Content=createContext<{drawing:ReactNode;links:ReactNode;comparisons:readonly Comparison[]}>({drawing:null,links:null,comparisons:[]});
 function Drawing(){return <div className="ovg-cad-dock-content" data-testid="cad-dock-drawing">{useContext(Content).drawing}</div>}

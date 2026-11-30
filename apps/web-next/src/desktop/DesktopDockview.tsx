@@ -1,6 +1,5 @@
 import {createContext,useContext,type ReactNode} from "react";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
-import "@openvietgis/ui-react/styles.css";
 import DesktopDisplayControl from "./DesktopDisplayControl";
 const Content=createContext<{map:ReactNode;layers:ReactNode;photos:ReactNode}>({map:null,layers:null,photos:null});
 function Map(){return <div className="ovg-desktop-dock-map">{useContext(Content).map}</div>}

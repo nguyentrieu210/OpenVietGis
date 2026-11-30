@@ -1,6 +1,5 @@
 import {createContext,useContext,type ReactNode} from "react";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
-import "@openvietgis/ui-react/styles.css";
 import DesktopDisplayControl from "./DesktopDisplayControl";
 type PanelId="map"|"controls"|"tools"|"data"|"processing"|"cad"|"scene"|"attributes";
 type Slots=Record<PanelId,ReactNode>;

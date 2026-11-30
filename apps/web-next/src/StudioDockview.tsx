@@ -6,7 +6,6 @@ import {ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
 import {apiClient} from "./workbenches/app/api";
 import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
 import type {StudioDockContribution} from "./studio-contract";
-import "@openvietgis/ui-react/styles.css";
 import "./studio-dockview.css";
 type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
