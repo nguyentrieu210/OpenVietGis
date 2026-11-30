@@ -138,7 +138,7 @@ export default function DesktopEntry(){
   const saveActive=()=>{const id=active.current?.id,api=id?lifecycles.current.get(id):undefined;if(!id||!api)return;void execute(async()=>{if(!await api.save())throw Error("Không thể lưu toàn bộ bản nháp của dự án")})};
   const requestHome=()=>requestTransition(active.current?.id,"mở trang dự án",()=>setHome(true));
   const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"layout",label:"In & xuất bản"}];
-  const dispatchStudio=(id:string)=>window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:id}));
+  const dispatchStudio=(id:string)=>{if(!home&&!unifiedMode&&opened)window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:{id,projectId:opened.id}}))};
   const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
     command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())requestTransition(active.current?.id,"tạo dự án mới",()=>createProject(name.trim().slice(0,128),mode))}),
@@ -148,18 +148,18 @@ export default function DesktopEntry(){
     command("project.restore_gpkg",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục GeoPackage",()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}}))),
     command("project.backup",projectReady&&!!opened&&!unifiedMode,()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})),
     command("project.close",projectReady&&!!opened&&!unifiedMode&&!home,()=>void execute(close)),
-    command("edit.undo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.undo")),
-    command("edit.redo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("edit.redo")),
-    command("view.layers",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
-    command("view.attributes",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.attributes")),
-    command("layer.manage",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.layers")),
-    command("layer.import_geojson",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.import_geojson")),
-    command("layer.export_geojson",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("layer.export_geojson")),
+    command("edit.undo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("edit.undo")),
+    command("edit.redo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("edit.redo")),
+    command("view.layers",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.layers")),
+    command("view.attributes",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.attributes")),
+    command("layer.manage",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.layers")),
+    command("layer.import_geojson",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("layer.import_geojson")),
+    command("layer.export_geojson",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("layer.export_geojson")),
     command("workspace.gis",ready,()=>returnLocal("gis")),
     command("workspace.cad",projectReady,()=>switchAdvanced("cad")),
     command("workspace.3d",projectReady,()=>switchAdvanced("scene")),
     command("workspace.photo",ready,()=>returnLocal("photo")),
-    command("view.photo",projectReady&&!!opened&&!unifiedMode,()=>dispatchStudio("view.photo")),
+    command("view.photo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.photo")),
     command("workspace.processing",projectReady,()=>switchAdvanced("analysis")),
     command("workspace.plugins",projectReady,()=>switchAdvanced("analysis")),
     command("workspace.layout",projectReady,()=>switchAdvanced("layout")),

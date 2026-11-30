@@ -444,13 +444,8 @@ async fn desktop_compact_layer(window:WebviewWindow,host:State<'_,Host>,handle:U
     }).await
 }
 fn main(){
+    // Studio owns the single visible menu and dispatches its scoped command catalog.
     tauri::Builder::default()
-        .menu(command_catalog::build_menu)
-        .on_menu_event(|app,event|{
-            if command_catalog::COMMAND_IDS.contains(&event.id().as_ref()){
-                if let Some(window)=app.get_webview_window("main"){let _=window.emit("desktop-menu",event.id().as_ref());}
-            }
-        })
         .plugin(tauri_plugin_dialog::init())
         // Separate read plane; no data provider is qualified in W1. Reject every
         // valid resource as unavailable, never return synthetic project data.
