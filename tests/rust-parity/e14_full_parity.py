@@ -939,6 +939,52 @@ def main() -> int:
                         ),
                     )
 
+                    replacement_key = Ed25519PrivateKey.generate()
+                    rotation = {
+                        "publisher_id": pid_r,
+                        "expected_revision": 1,
+                        "old_public_key": pub_b64(pub_key_r),
+                        "new_public_key": pub_b64(replacement_key),
+                    }
+                    proof = {
+                        "purpose": "openvietgis.publisher.rotate.v1",
+                        "user_id": str(dev_r_uid),
+                        **rotation,
+                    }
+                    rotated = rust.post(
+                        f"{API}/developer/marketplace/publisher/rotate-key",
+                        json={
+                            **rotation,
+                            "old_proof": sign_b64(pub_key_r, proof),
+                            "new_proof": sign_b64(replacement_key, proof),
+                        },
+                        headers=dev_r_csrf_h,
+                    )
+                    req(
+                        rotated.status_code == 200
+                        and rotated.json()["key_revision"] == 2,
+                        "E14 rotate publisher key",
+                    )
+                    for runtime in (rust, oracle):
+                        me = runtime.get(
+                            f"{API}/developer/marketplace/me", headers=dev_r_h
+                        ).json()
+                        req(
+                            me["publisher"]["key_revision"] == 2
+                            and me["publisher"]["public_key"]
+                            == rotation["new_public_key"],
+                            "current publisher key",
+                        )
+                        approved = next(
+                            row for row in me["submissions"] if row["id"] == sid_r
+                        )
+                        req(
+                            approved["public_key"] == rotation["old_public_key"]
+                            and approved["signature"] == sub_r["signature"],
+                            "approved export must retain the original signing key",
+                        )
+                    print("PASS E14 approved release after native key rotation on both APIs", flush=True)
+
                     # --- 6. Partner Platform Contributions & Integration Events ---
                     pmid_o, pmid_r = inst_o["id"], inst_r["id"]
                     req(

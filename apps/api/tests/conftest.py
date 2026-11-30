@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -54,6 +56,32 @@ def clear_runtime_caches() -> None:
     get_engine.cache_clear()
     clear_admin_caches()
     get_settings.cache_clear()
+
+
+@pytest.fixture(scope="session")
+def marketplace_sign() -> str:
+    build = subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "plugin-key-rotation",
+            "--bin",
+            "marketplace-sign",
+            "--message-format=json",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return next(
+        event["executable"]
+        for event in map(json.loads, build.stdout.splitlines())
+        if event.get("executable") and event["target"]["name"] == "marketplace-sign"
+    )
 
 
 @pytest.fixture(autouse=True)

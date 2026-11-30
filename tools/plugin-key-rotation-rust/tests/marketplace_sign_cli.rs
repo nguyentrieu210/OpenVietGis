@@ -10,6 +10,95 @@ fn temp_dir() -> std::path::PathBuf {
     path
 }
 
+#[test]
+fn catalog_commands_keep_the_last_verified_output_on_failure() {
+    let dir = temp_dir();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_marketplace-sign"))
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let put = |name, value: &Value| {
+        fs::write(dir.join(name), serde_json::to_vec(value).unwrap()).unwrap()
+    };
+    let read = |name| fs::read(dir.join(name)).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/spec075/python-signed-catalog.json"
+    ))
+    .unwrap();
+    let envelope = &fixture["v1"];
+    put("base.json", envelope);
+    fs::write(
+        dir.join("operator.txt"),
+        fixture["operator_public_key"].as_str().unwrap(),
+    )
+    .unwrap();
+    let original = &envelope["payload"];
+    put("entry.json", original);
+    let merge = [
+        "merge-reviewed",
+        "--base",
+        "base.json",
+        "--operator-public",
+        "operator.txt",
+        "--output",
+        "out.json",
+        "entry.json",
+    ];
+    assert!(run(&merge));
+    let before = read("out.json");
+    assert_eq!(serde_json::from_slice::<Value>(&before).unwrap(), *original);
+    assert!(run(&merge)); // An unchanged entry can be safely retried in place.
+    for variant in ["publisher conflict", "changed signature", "invalid URL"] {
+        let mut entry = original.clone();
+        match variant {
+            "publisher conflict" => entry["publishers"][0]["name"] = json!("Another publisher"),
+            "changed signature" => {
+                entry["releases"][0]["manifest"]["description"] = json!("Different")
+            }
+            _ => {
+                entry["releases"][0]["manifest"]["ui_contributions"][0]["url"] =
+                    json!("https://localhost/")
+            }
+        }
+        put("entry.json", &entry);
+        assert!(!run(&merge), "{variant}");
+        assert_eq!(read("out.json"), before);
+    }
+    put("entry.json", original);
+    let mut altered = envelope.clone();
+    altered["payload"]["releases"] = json!([]);
+    put("base.json", &altered);
+    assert!(!run(&merge));
+    assert_eq!(read("out.json"), before);
+    assert!(run(&["keygen", "new.pem", "new.txt"]));
+    let publish = [
+        "publish-reviewed",
+        "entry.json",
+        "new.pem",
+        "signed.json",
+        "--reviewed",
+    ];
+    assert!(!run(&publish[..4]));
+    assert!(!dir.join("signed.json").exists());
+    assert!(run(&publish));
+    let signed: Value = serde_json::from_slice(&read("signed.json")).unwrap();
+    verify(
+        &ed25519_dalek::SigningKey::from_pkcs8_pem(
+            &fs::read_to_string(dir.join("new.pem")).unwrap(),
+        )
+        .unwrap()
+        .verifying_key(),
+        original,
+        signed["signature"].as_str().unwrap(),
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn verify(public: &VerifyingKey, payload: &Value, signature: &str) {
     let bytes = serde_json::to_vec(payload).unwrap();
     // serde_json uses sorted object keys here, matching the API's canonical payload.

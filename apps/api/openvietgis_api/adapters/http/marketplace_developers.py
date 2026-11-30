@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -95,11 +96,15 @@ def _lock_user(session: Session, uid: UUID) -> None:
     )
 
 
+def _publisher_wire(row) -> dict[str, Any]:
+    return {**row, "created_at": row["created_at"].astimezone(UTC)}
+
+
 def _publisher(session: Session, uid: UUID) -> dict[str, Any] | None:
     row = (
         session.execute(
             text("""
-            SELECT id,name,public_key,created_at
+            SELECT id,name,public_key,created_at,key_revision
             FROM extensions.marketplace_publishers WHERE owner_user_id=:uid
         """),
             _serialize_uid(uid),
@@ -107,7 +112,7 @@ def _publisher(session: Session, uid: UUID) -> dict[str, Any] | None:
         .mappings()
         .one_or_none()
     )
-    return dict(row) if row else None
+    return _publisher_wire(row) if row else None
 
 
 def _catalog() -> tuple[list[dict[str, Any]], bool]:
@@ -123,6 +128,9 @@ def _catalog() -> tuple[list[dict[str, Any]], bool]:
 
 def _submission(row, *, uid: UUID, catalog: list[dict[str, Any]]) -> dict[str, Any]:
     result = dict(row)
+    result["created_at"] = result["created_at"].astimezone(UTC)
+    if result["reviewed_at"] is not None:
+        result["reviewed_at"] = result["reviewed_at"].astimezone(UTC)
     result["own"] = result.pop("owner_user_id") == uid
     result["published"] = result["status"] == "approved" and any(
         item["publisher_id"] == result["publisher_id"]
@@ -135,7 +143,8 @@ def _submission(row, *, uid: UUID, catalog: list[dict[str, Any]]) -> dict[str, A
 
 _SELECT = """
     SELECT s.id,s.publisher_id,s.owner_user_id,s.manifest,s.signature,s.status,
-           s.review_note,s.reviewed_at,s.created_at,p.name AS publisher_name,p.public_key
+           s.review_note,s.reviewed_at,s.created_at,p.name AS publisher_name,
+           s.signing_public_key AS public_key
     FROM extensions.marketplace_submissions s
     JOIN extensions.marketplace_publishers p ON p.id=s.publisher_id
 """
@@ -198,14 +207,14 @@ def register_publisher(
             text("""
             INSERT INTO extensions.marketplace_publishers(id,owner_user_id,name,public_key)
             VALUES(:pid,:uid,:name,:key)
-            RETURNING id,name,public_key,created_at
+            RETURNING id,name,public_key,created_at,key_revision
         """),
             {"pid": pid, "uid": uid, "name": body.name, "key": body.public_key},
         )
         .mappings()
         .one()
     )
-    result_data = dict(result)
+    result_data = _publisher_wire(result)
     session.commit()
     return result_data
 

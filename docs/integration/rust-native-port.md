@@ -21,9 +21,13 @@ Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả v
 
 ## Ký gói plugin trên máy của nhà phát triển
 
-`marketplace-sign` thay hai CLI Python của SDK đối tác. Lệnh `publisher` đọc manifest, tài nguyên và tạo gói v2. Nhà kiểm duyệt dùng `review` với khóa riêng biệt. Lệnh `assemble` kiểm kỳ phát hành, chữ ký, nội dung và định danh phiên bản trước khi ghi catalog. Cổng nhà phát triển hiển thị lệnh theo vai trò. Công cụ vận hành catalog v1 trong `tools/marketplace_release.py` vẫn dùng Python.
+`marketplace-sign` thay hai CLI Python của SDK đối tác. Lệnh `publisher` đọc manifest, tài nguyên và tạo gói v2. Nhà kiểm duyệt dùng `review` với khóa riêng biệt. Lệnh `assemble` kiểm kỳ phát hành, chữ ký, nội dung và định danh phiên bản trước khi ghi catalog. Cổng nhà phát triển hiển thị lệnh theo vai trò. Với danh mục v1, cùng binary chạy `merge-reviewed` để gộp các bản ghi đã duyệt và `publish-reviewed` để ký bằng khóa vận hành. SDK và API Rust dùng chung hợp đồng kiểm manifest và chữ ký.
 
 Chạy `cargo test --locked -p plugin-key-rotation --test contribution_cli` để dựng lại catalog bốn plugin và so từng chữ ký với fixture SPEC 075. Trên Windows, chạy lại cả hai CLI từ phiên bản Python trước đó và binary Rust với cùng bốn gói, khóa thử và kỳ phát hành 2 cho cùng nội dung catalog và mọi chữ ký. Bài tích hợp `test_standalone_signing_and_safe_catalog_merge` kiểm chữ ký v1 do binary tạo qua bộ xác minh API hiện có. Sau khi chuyển hai CLI, nhánh còn 763 tệp Python được Git theo dõi.
+
+Công cụ v1 kế thừa danh mục đã xác minh, giữ thứ tự các phiên bản và từ chối thay đổi nội dung của cùng mã plugin và phiên bản. Lỗi đọc, gộp hoặc ký giữ nguyên tệp đích. Một danh mục mới có tối đa 100 nhà phát hành và 500 phiên bản để FastAPI và Rust đều đọc được. Hai API giới hạn tệp ở 2.000.000 byte. Khi ký, dùng khóa vận hành riêng với các khóa nhà phát hành của danh mục.
+
+Trên Windows, dùng danh mục mẫu do Python ký gồm bốn bản phát hành rồi thêm một plugin với nhãn tiếng Việt. Với cùng khóa và nội dung, CLI cũ và Rust trả cùng bằng chứng đăng ký, chữ ký nhà phát hành, thứ tự của cả năm phiên bản và chữ ký vận hành. Bộ đọc FastAPI xác minh cả năm. Sau khi chuyển các caller của công cụ vận hành, Git còn theo dõi 762 tệp Python. [Các lệnh trên cổng xét duyệt](../../specs/083-shared-platform/plan.md#phát-hành-danh-mục-plugin-v1).
 
 ## Bước dựng Android đã chuyển sang Rust
 

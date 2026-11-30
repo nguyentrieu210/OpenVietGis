@@ -115,13 +115,13 @@ The project manager opens an active plugin, approves the overlay/tool requests a
 
 The public route `/?marketplace=1` and the authenticated plugin hub consume `GET /api/v1/marketplace/catalog` (no login required for catalog metadata). Organization administrators may install a version explicitly listed in the trusted catalog using `POST /api/v1/organizations/{org}/marketplace/install/{publisher_id}/{extension_key}/{version}`. A project manager activates it separately. An ordinary organization cannot publish a private registration to the public catalog.
 
-The developer generates an Ed25519 key and signs the exact validated manifest. The operator verifies identity, public key, namespace `partner_{publisher_id}_...`, capabilities, URL, sandbox behavior, and release evidence; then maintains the allowlisted catalog and signs it using a distinct operator key. From the repo root, with API virtualenv (cryptography installed):
+The developer generates an Ed25519 key and signs the exact validated manifest. The operator verifies identity, public key, namespace `partner_{publisher_id}_...`, capabilities, URL, sandbox behavior, and release evidence; then maintains the allowlisted catalog and signs it using a distinct operator key. Install the offline CLI from the checkout with `cargo install --locked --path tools/plugin-key-rotation-rust --bin marketplace-sign`. Use a working directory containing the reviewed files.
 
 ```sh
-apps/api/.venv/bin/python tools/marketplace_release.py keygen publisher-private.pem publisher-public.txt
-apps/api/.venv/bin/python tools/marketplace_release.py sign-release acme manifest.json publisher-private.pem release.json
-apps/api/.venv/bin/python tools/marketplace_release.py keygen operator-private.pem operator-public.txt
-apps/api/.venv/bin/python tools/marketplace_release.py publish-reviewed reviewed.json operator-private.pem catalog.json --reviewed
+marketplace-sign keygen publisher-private.pem publisher-public.txt
+marketplace-sign sign-release acme manifest.json publisher-private.pem release.json
+marketplace-sign keygen operator-private.pem operator-public.txt
+marketplace-sign publish-reviewed reviewed.json operator-private.pem catalog.json --reviewed
 ```
 
 `reviewed.json` is an object with `schema: "openvietgis.marketplace.v1"`, `publishers: [{id,name,public_key}]` (base64 raw public key from the text file), and `releases: [...]` (the signed objects from `release.json`). Store private keys outside repositories and application containers; use a private directory. The CLI checks publisher signatures and contract before operator signing. Set `OPENVIETGIS_MARKETPLACE_CATALOG_PATH` to the read-only signed catalog and `OPENVIETGIS_MARKETPLACE_OPERATOR_PUBLIC_KEY` to the trusted operator public value. Both signatures are checked on every catalog load and install; missing trust config yields an empty catalog, invalid config or signatures fail closed. Removing and re-signing a release stops new installations; installed versions remain until disabled by their administrator. The signature authenticates manifest metadata including its URL, not the changing contents fetched from that URL. This is an operator-reviewed workflow, not an automated developer account, self-service approval or publishing service.
@@ -154,10 +154,10 @@ Export one or several approved records. To preserve all previously published rel
 
 ```sh
 # Initial catalog (no --base):
-apps/api/.venv/bin/python tools/marketplace_release.py merge-reviewed --output reviewed.json approved-entry.json
+marketplace-sign merge-reviewed --output reviewed.json approved-entry.json
 # Or merge into a verified existing operator-signed catalog:
-apps/api/.venv/bin/python tools/marketplace_release.py merge-reviewed --base catalog.json --operator-public operator-public.txt --output reviewed.json approved-entry.json
-apps/api/.venv/bin/python tools/marketplace_release.py publish-reviewed reviewed.json operator-private.pem catalog-next.json --reviewed
+marketplace-sign merge-reviewed --base catalog.json --operator-public operator-public.txt --output reviewed.json approved-entry.json
+marketplace-sign publish-reviewed reviewed.json operator-private.pem catalog-next.json --reviewed
 ```
 
 The merge verifies existing operator and incoming publisher signatures, preserves existing releases, and rejects mismatched public keys or replacement payload for the same key/version. The operator must independently confirm exports belong to real approved decisions; the export itself is not an operator signature. Deploy the new signed file atomically. Portal reports published only when the approved record exactly matches the verified active catalog. Removing a release from the signed catalog stops new installs and removes the public status. Existing installations require administrator disable if necessary. Reserve `dev_` publisher namespace for this workflow, not manual allocation.

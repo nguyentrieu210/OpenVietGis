@@ -6,8 +6,6 @@ import base64
 import json
 import os
 import subprocess
-import sys
-from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -205,8 +203,7 @@ def test_developer_self_service_and_review(migrated_database, tmp_path, monkeypa
         assert not any(r["published"] for r in state["submissions"])
 
 
-def test_cli_publisher_proof(tmp_path):
-    cli = Path(__file__).resolve().parents[5] / "tools" / "marketplace_release.py"
+def test_cli_publisher_proof(tmp_path, marketplace_sign):
     from uuid import uuid4
 
     from openvietgis_api.domains.extensions.marketplace import verify
@@ -214,13 +211,13 @@ def test_cli_publisher_proof(tmp_path):
     uid = uuid4()
 
     def run(*args):
-        subprocess.run([sys.executable, str(cli), *args], cwd=tmp_path, check=True)
+        subprocess.run([marketplace_sign, *args], cwd=tmp_path, check=True)
 
     run("keygen", "publisher.pem", "publisher.txt")
     run(
         "publisher-proof", str(uid), "New publisher", "publisher.txt", "publisher.pem", "proof.json"
     )
-    body = json.loads((tmp_path / "proof.json").read_text())
+    body = json.loads((tmp_path / "proof.json").read_text(encoding="utf-8"))
     verify(
         body["public_key"],
         {
@@ -233,32 +230,19 @@ def test_cli_publisher_proof(tmp_path):
     )
 
 
-def test_standalone_signing_and_safe_catalog_merge(tmp_path):
-    root = Path(__file__).resolve().parents[5]
-    cli = root / "tools/marketplace_release.py"
-    build = subprocess.run(
-        ["cargo", "build", "--locked", "-p", "plugin-key-rotation", "--bin",
-         "marketplace-sign", "--message-format=json"],
-        cwd=root, check=True, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-    )
-    standalone = next(
-        event["executable"]
-        for event in map(json.loads, build.stdout.splitlines())
-        if event.get("executable") and event["target"]["name"] == "marketplace-sign"
-    )
+def test_standalone_signing_and_safe_catalog_merge(tmp_path, marketplace_sign):
     from uuid import uuid4
 
     from openvietgis_api.domains.extensions.marketplace import load_catalog, verify
 
-    def run(tool, *args):
-        command = [sys.executable, str(cli)] if tool == cli else [tool]
-        subprocess.run([*command, *args], cwd=tmp_path, check=True)
+    def run(*args):
+        subprocess.run([marketplace_sign, *args], cwd=tmp_path, check=True)
 
     uid = uuid4()
     pid = "dev_" + uid.hex[:24]
-    run(standalone, "keygen", "dev.pem", "dev.txt")
-    run(standalone, "publisher-proof", str(uid), "Portable", "dev.txt", "dev.pem", "proof.json")
-    body = json.loads((tmp_path / "proof.json").read_text())
+    run("keygen", "dev.pem", "dev.txt")
+    run("publisher-proof", str(uid), "Portable", "dev.txt", "dev.pem", "proof.json")
+    body = json.loads((tmp_path / "proof.json").read_text(encoding="utf-8"))
     verify(
         body["public_key"],
         {
@@ -276,10 +260,11 @@ def test_standalone_signing_and_safe_catalog_merge(tmp_path):
             **partner_manifest(),
             "extension_key": f"partner_{pid}_test",
             "version": version,
+            "display_name": "Bản đồ số nhà",
         }
+        manifest["ui_contributions"][0]["label"] = "Địa" * 60
         (tmp_path / f"manifest-{version}.json").write_text(json.dumps(manifest))
         run(
-            standalone,
             "sign-release",
             pid,
             f"manifest-{version}.json",
@@ -289,13 +274,14 @@ def test_standalone_signing_and_safe_catalog_merge(tmp_path):
         payload = {
             "schema": "openvietgis.marketplace.v1",
             "publishers": [{"id": pid, "name": body["name"], "public_key": body["public_key"]}],
-            "releases": [json.loads((tmp_path / f"release-{version}.json").read_text())],
+            "releases": [
+                json.loads((tmp_path / f"release-{version}.json").read_text(encoding="utf-8"))
+            ],
         }
         (tmp_path / f"entry-{version}.json").write_text(json.dumps(payload))
-    run(cli, "keygen", "operator.pem", "operator.txt")
-    run(cli, "publish-reviewed", "entry-1.0.0.json", "operator.pem", "base.json", "--reviewed")
+    run("keygen", "operator.pem", "operator.txt")
+    run("publish-reviewed", "entry-1.0.0.json", "operator.pem", "base.json", "--reviewed")
     run(
-        cli,
         "merge-reviewed",
         "--base",
         "base.json",
@@ -306,8 +292,34 @@ def test_standalone_signing_and_safe_catalog_merge(tmp_path):
         "entry-1.0.1.json",
         "entry-1.0.0.json",
     )
-    run(cli, "publish-reviewed", "merged.json", "operator.pem", "published.json", "--reviewed")
+    run("publish-reviewed", "merged.json", "operator.pem", "published.json", "--reviewed")
     items = load_catalog(
-        str(tmp_path / "published.json"), (tmp_path / "operator.txt").read_text().strip()
+        str(tmp_path / "published.json"),
+        (tmp_path / "operator.txt").read_text(encoding="utf-8").strip(),
     )
     assert {x["manifest"]["version"] for x in items} == {"1.0.0", "1.0.1"}
+    # A fresh valid publisher signature cannot replace an already released version.
+    manifest["description"] = "Bản sửa có cùng số phiên bản"
+    (tmp_path / "modified.json").write_text(json.dumps(manifest))
+    run("sign-release", pid, "modified.json", "dev.pem", "replacement.json")
+    payload["releases"] = [json.loads((tmp_path / "replacement.json").read_text(encoding="utf-8"))]
+    (tmp_path / "conflict.json").write_text(json.dumps(payload))
+    before = (tmp_path / "published.json").read_bytes()
+    failed = subprocess.run(
+        [
+            marketplace_sign,
+            "merge-reviewed",
+            "--base",
+            "published.json",
+            "--operator-public",
+            "operator.txt",
+            "--output",
+            "published.json",
+            "conflict.json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+    assert failed.returncode and b"immutable release conflict" in failed.stderr
+    assert (tmp_path / "published.json").read_bytes() == before

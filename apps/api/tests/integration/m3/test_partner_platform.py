@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
-import sys
-from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -100,15 +99,15 @@ def test_partner_persistent_and_marketplace(migrated_database, tmp_path, monkeyp
         assert owner.post(install).status_code == 422
 
 
-def test_marketplace_cli_roundtrip(tmp_path):
-    cli = Path(__file__).resolve().parents[5] / "tools" / "marketplace_release.py"
+def test_marketplace_cli_roundtrip(tmp_path, marketplace_sign):
 
     def run(*args):
-        subprocess.run([sys.executable, str(cli), *args], cwd=tmp_path, check=True)
+        subprocess.run([marketplace_sign, *args], cwd=tmp_path, check=True)
 
     run("keygen", "publisher.pem", "publisher.txt")
     run("keygen", "operator.pem", "operator.txt")
-    assert (tmp_path / "publisher.pem").stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert (tmp_path / "publisher.pem").stat().st_mode & 0o777 == 0o600
     manifest = {**partner_manifest(), "extension_key": "partner_acme_example"}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     run("sign-release", "acme", "manifest.json", "publisher.pem", "release.json")

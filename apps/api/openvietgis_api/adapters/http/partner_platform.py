@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -168,7 +169,7 @@ def list_events(
     ).scalar_one()
     response.headers["Cache-Control"] = "no-store"
     return {
-        "items": [dict(r) for r in rows],
+        "items": [{**r, "created_at": r["created_at"].astimezone(UTC)} for r in rows],
         "head_sequence": head,
         "next_after_sequence": rows[-1]["sequence"] if rows else after,
     }
