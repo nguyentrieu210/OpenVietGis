@@ -2,6 +2,18 @@
 
 Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex/083-shared-platform. Chủ sở hữu và dependency theo A1–A5 trong spec.md. Các thay đổi hiện tại giữ nguyên schema, ABI và tuyến HTTP.
 
+## Prompt triển khai từ trạng thái hiện tại
+
+> Tiếp quản OpenVietGIS trên HEAD thực tế. Mục tiêu là hoàn thành toàn bộ phạm vi v1 đã duyệt cho Web, Studio desktop và Mobile. Dùng QGIS làm mốc cho biên tập, CRS, xử lý và in bản đồ, MapInfo cho trao đổi bảng và truy vấn không gian, AutoCAD cho hình học CAD, đơn vị, bắt điểm và khả năng mở lại bản vẽ. Với mỗi phép so sánh, chốt phiên bản, định dạng, thao tác và dung sai từ SPEC trước khi kết luận tương thích.
+>
+> Đọc CLAUDE.md, Constitution, roadmap, SPEC, plan, tasks, contract và ma trận nghiệm thu. Kiểm tra main, các PR và SHA thực tế. Với từng yêu cầu, ghi trong ma trận có sẵn nền tảng chịu trách nhiệm, điểm vào người dùng, dữ liệu thử, kết quả chuẩn, bằng chứng hiện có và phần còn thiếu. Phân biệt đã viết mã, đã chạy trên host, đã đối chiếu độc lập và đã đủ điều kiện phát hành. Ghi rõ mục đang bị chặn và điều kiện để kiểm lại.
+>
+> Bắt đầu bằng một dự án khảo sát xuyên suốt. Nhập GeoPackage, kiểm CRS và kiểu trường, sửa hình học và thuộc tính, đóng và mở lại, truy vấn độc lập, xuất bản đồ A4. Đưa cùng dự án qua Web/PostGIS và Mobile, sửa offline, tạo xung đột, kết nối lại và khôi phục. Đối chiếu ID, hình học, thuộc tính, revision, quyền và nội dung bản in sau từng bước. Sau đó áp dụng cùng cách làm cho CAD/3D, raster/UAV, processing, tìm kiếm/dẫn đường, plugin, nghiệp vụ và AI/MCP theo thứ tự phụ thuộc trong ma trận.
+>
+> Với từng bước còn thiếu, chạy ca nhỏ nhất tái hiện vấn đề bằng điểm vào thật. Sửa ở module sở hữu hành vi, tái sử dụng lõi Rust và contract hiện có. Refactor khi có lỗi, hành vi khác nhau giữa host hoặc số đo xác định được nguyên nhân. Chạy lại ca vừa sửa, kiểm caller bị ảnh hưởng và thực hiện gate của module. Ghi SHA, môi trường, dữ liệu, lệnh, kết quả và artifact để người khác chạy lại được.
+>
+> Giữ PR đang triển khai ở Draft. Khi hoàn tất phạm vi của ứng viên tích hợp, chạy full CI, nghiệm thu độc lập, kiểm bảo mật, cài mới, nâng cấp, khôi phục và rollback theo profile phát hành. Chỉ merge ứng viên đủ điều kiện. Báo cáo bằng các quy trình người dùng đã thực hiện được trên từng nền tảng và những phép thử còn mở.
+
 ## Các bước triển khai
 
 1. Đối chiếu component theo entry Web/Studio/Flutter và lập bản đồ command, token, trạng thái và callback nghiệp vụ. Tách phần hiển thị dùng chung, giữ riêng persistence và transport của host. Kiểm chứng tùy chọn cũ và trạng thái disabled/busy qua UI.
@@ -47,3 +59,19 @@ Bài Rust `qgis_geopackage_edit_reopen_and_export` dùng QGIS Processing 3.44.15
 Profile này xuất WGS84 XY và giữ kiểu logic văn bản, số nguyên, số thực và boolean của schema Studio. Hàng chưa có schema được suy kiểu từ dữ liệu thực; cột không thể xác định kiểu hoặc không thể biểu diễn chính xác cần được xử lý trước khi xuất. Còn nghiệm thu ngày/giờ, blob, ràng buộc SQL nguồn, CRS chiếu đầu ra, MapInfo và quy trình in/đồng bộ đa host.
 
 Android ARM64 debug của commit trước `82b11633` đã build và qua kiểm tra đóng gói trên Linux. Artifact `ovg073-wave1-android-candidate` và receipt thuộc [lượt CI 46439708964](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46439708964). Nghiệm thu trên thiết bị thực vẫn mở.
+
+### In bản đồ sau khi mở lại GeoPackage
+
+Mã ứng dụng `35cb7141`. Trong dự án GIS đang mở ở Studio, chọn **In & xuất bản**, đặt tiêu đề, xem khung bản đồ ngang hoặc dọc, rồi chọn **Xuất PDF A4**. Bản in dùng các lớp đang hiển thị, lưới kinh vĩ tuyến tùy chọn, chú giải, hướng Bắc và tỷ lệ gần tâm khi góc nhìn cho phép. Host kiểm tra phiên bản tất cả lớp vector của dự án trước khi lưu và giữ nguyên tệp đích nếu tên đã tồn tại.
+
+Trên Windows với QGIS Processing 3.44.15, bài `studio_prints_reopened_geopackage_as_a4` dùng lại lớp khảo sát đã sửa và mở lại từ đĩa. Chromium chạy giao diện Studio từ bản build desktop, với dữ liệu viewport lấy từ Host thật qua IPC fixture. Trên cả hai ảnh đưa vào PDF, phép chiếu Web Mercator độc lập tìm thấy điểm mới [106.5, 11.25] và điểm đối chứng [105, 10]. Vị trí cũ [106, 11] không còn ký hiệu điểm. Rust đóng gói và ghi hai PDF. Poppler đọc mỗi tệp thành một trang A4 và render được lưới, hai điểm, chú giải, thanh tỷ lệ và hướng Bắc. Hộp thoại lưu của bản cài native, trình in hệ điều hành và bản in vector vẫn cần bằng chứng riêng.
+
+Để chạy lại, chuẩn bị QGIS, Chromium của Playwright và môi trường SPEC 074. Build package web với `VITE_OVG_DESKTOP=1`, đặt `QGIS_PROCESS` thành đường dẫn launcher, rồi chạy từ root:
+
+```sh
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml studio_prints_reopened_geopackage_as_a4 -- --ignored --nocapture
+```
+
+Đặt `OVG_STUDIO_PRINT_EVIDENCE` tới một thư mục trống nếu cần giữ các PDF để chạy `pdfinfo -box` và `pdftoppm`. Các kiểm tra lớp đóng, lớp khác dự án, pin trùng và revision cũ chạy trong bộ Rust mặc định. Bài Chromium Studio cũng đã kiểm lại sáu kích thước cửa sổ, thao tác biên tập và đóng đúng dự án. Trên cùng mã nguồn, Web qua 445 bài Vitest và 87 bài Node, SDK qua 103 bài, spatial-workspace qua 54 bài, E17 qua 5 bài.
+
+Android ARM64 debug đã tạo typed bindings, chạy analyzer và native bridge tests, build và upload APK cho `7ffdefe1` trong [CI 46443053624](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46443053624). Phạm vi của kết quả này là commit Android đã ghi.
