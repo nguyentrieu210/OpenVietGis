@@ -49,4 +49,32 @@ void main(){
   final d=NativeIdentityClient(origin,MockClient((_)async=>json({...reply(),'access_token':'service-secret'})));
   await expectLater(exchange(d),throwsStateError);
  });
+ test('restore rotates exactly once and verifies the original identity',()async{
+  final scope=Scope(origin:origin.origin,issuer:origin.origin,subject:uid,organization:uid,project:uid,session:uid);
+  final calls=<String>[];
+  final c=NativeIdentityClient(origin,MockClient((r)async{
+   calls.add(r.url.path);
+   if(r.url.path.endsWith('/refresh')){
+    expect((jsonDecode(r.body) as Map)['refresh_token'],token('ovg_mr_','a'));
+    expect(r.headers.containsKey('authorization'),false);
+    return json(reply(suffix:'b'));
+   }
+   expect(r.url.path.endsWith('/session'),true);
+   expect(r.headers['authorization'],'Bearer '+token('ovg_ma_','b'));
+   return json(reply(suffix:'b'));
+  }));
+  final restored=await c.restoreReviewedSession(scope,token('ovg_mr_','a'),device:uid);
+  expect(restored.scope.same(scope),true);
+  expect(restored.refresh,token('ovg_mr_','b'));
+  expect(calls,['/api/v1/mobile/auth/refresh','/api/v1/mobile/auth/session']);
+ });
+ test('restore rejects changed session, device or reused refresh token',()async{
+  final scope=Scope(origin:origin.origin,issuer:origin.origin,subject:uid,organization:uid,project:uid,session:uid);
+  for(final bad in [reply(device:other,suffix:'b'),{...reply(suffix:'b'),'session_id':other},reply()]){
+   var calls=0;final c=NativeIdentityClient(origin,MockClient((_)async{calls++;return json(bad);}));
+   await expectLater(c.restoreReviewedSession(scope,token('ovg_mr_','a'),device:uid),throwsStateError);
+   await expectLater(c.restoreReviewedSession(scope,token('ovg_mr_','a'),device:uid),throwsStateError);
+   expect(calls,1);
+  }
+ });
 }

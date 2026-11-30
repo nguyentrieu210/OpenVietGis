@@ -22,3 +22,10 @@ python3 infra/mobile/install-ios-identity-links.py /absolute/repo /absolute/gene
 ```
 
 The installer refuses unconfigured signing entitlements or scene-based templates. Xcode signing, the AASA association, OS delivery of a fragment callback, and background/foreground behavior must be verified on a real iOS device. The opt-in installer is not part of the default build, and no authentication UI or persisted token store is enabled.
+
+
+## Explicit session restore candidate
+
+The Flutter build flag `OVG_MOBILE_IDENTITY_RESTORE_CANDIDATE=true` is separate from `OVG_MOBILE_IDENTITY_CANDIDATE`. Both default to false. Enable only with the reviewed OS vault and verified app-link host. The user must opt in. SharedPreferences contains the non-secret scope descriptor (origin, account, organization, project, session and device UUIDs); the refresh credential is stored only in the platform vault. A restore consumes that credential once, rotates it online, verifies the exact session and persists only the replacement. Uncertain rotation requires new sign-in. No automatic request replay.
+
+Leaving the Cloud screen closes the native cache and the in-memory identity; explicit sign-out removes local restore data and attempts server revocation. Forgetting an inactive saved descriptor removes local restore data only. A new process cannot reconstruct the previous offline lease clock: it must obtain a fresh signed package for the same project, device and session. No cross-session cache migration is authorized. Retained outbox operations remain subject to current permission, revision and receipt checks. This remains a candidate until platform build and real-device lifecycle testing have passed.

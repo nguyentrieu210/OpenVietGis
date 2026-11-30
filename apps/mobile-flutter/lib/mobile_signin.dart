@@ -76,8 +76,8 @@ final class MobileSignIn {
    credentials=await identity.exchangeReviewedGrant(code:grant.code,verifier:grant.verifier,device:device,organization:organization,project:project);
    await identity.verifySession(credentials,device:device);
    if(epoch!=_epoch)throw StateError('SIGN_IN_CANCELLED');
-   // Prove the device vault works without keeping a replayable refresh token
-   // on disk. Persistent restoration requires a separately qualified flow.
+   // Verify native storage. Persist only after explicit restore consent;
+   // otherwise the destructive read leaves no refresh token on disk.
    await vault.save(credentials,device);
    final token=await vault.take(credentials.scope,device);
    if(token!=credentials.refresh)throw StateError('VAULT_MISMATCH');
@@ -191,9 +191,9 @@ final class MobileSignIn {
  /// Status is tied to the exact live human identity and native enrolled scope.
  Future<SyncQueuePage> readSyncStatus({String? after})async{
   final scope=identityScope,device=_device,epoch=_epoch;
-  if(!catalogReady||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
+  if(!signedIn||scope==null||device==null)throw StateError('SYNC_IDENTITY_REQUIRED');
   final raw=await managedSyncStatus(scopeJson:jsonEncode({'origin':scope.origin.origin,'issuer':scope.issuer,'subject':scope.subject,'organization':scope.organization,'project':scope.project,'device':device,'session':scope.session}),after:after,limit:25);
-  if(epoch!=_epoch||!catalogReady||!scope.same(identityScope!))throw StateError('SCOPE_CLOSED');
+  if(epoch!=_epoch||!signedIn||!scope.same(identityScope!))throw StateError('SCOPE_CLOSED');
   return SyncQueuePage.parse(raw,after:after);
  }
  /// One explicit online commit, no automatic retry.
