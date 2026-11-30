@@ -85,11 +85,12 @@ import {fmtArea,fmtLength} from "./geometry/geom-measure";
 import {DockLayoutMenu,FloatHandle,useDockLayout} from "./DockLayout";
 const StudioDockview=lazy(()=>import("./StudioDockview"));
 import {preferenceKey} from "./workspace-preferences";
-import {parseLocator,locatorMatches} from "./navigation/locator";
+import {parseLocator,locatorMatches,locatorLayerAllowed,matchesLocatorPin} from "./navigation/locator";
+import {getSpatialLayer,searchProjectLocator,type ProjectLocatorHit} from "@openvietgis/client-sdk";
 import {NavigationPanel,type NavigationIntent} from "./navigation/NavigationPanel";
 import {placeTarget,validPoint,type Place,type Places,type Point} from "./navigation/navigation";
 import {selectionScopePin} from "./attributes/table-columns";
-type LocatorResult=StudioSearchResult&{kind?:"layer"|"coordinate"|"place";point?:[number,number];place?:Place};
+type LocatorResult=StudioSearchResult&{kind?:"layer"|"coordinate"|"place";point?:[number,number];place?:Place;remote?:ProjectLocatorHit};
 import {executeWorkspace} from "./ai-copilot/workspace-actions";
 import {renderAiLayout} from "./ai-copilot/layout-export";
 import {shareGeometry,partnerOverlay,type PartnerMapBridge,type PartnerOverlay,type PartnerTool} from "./plugins/partner-map-bridge";
@@ -362,7 +363,27 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  const row=data.rows.find(r=>r.key===selected);const derivedMetrics=useGeometryMetrics(row?.geometry);
   const hasAction=(l:SpatialLayer|undefined,a:string)=>!data.restricted||!!(l as (SpatialLayer&{access_actions?:string[]})|undefined)?.access_actions?.includes(a);
   const canEdit=!!row&&hasAction(row.layer,"geometry")&&row.layer.source.stored_crs?.code===4326&&row.geometry?.type==="Point"&&row.layer.capabilities.some(x=>x.name==="edit"&&x.available&&x.actor_authorized);
-  const goto=(k:string)=>{if(draft)return;setSelected(k);const r=data.rows.find(x=>x.key===k);if(!r?.geometry||!map.current)return;if(r.geometry.type==="Point"){map.current.easeTo({center:r.geometry.coordinates as [number,number],zoom:Math.max(15,map.current.getZoom())});flashPoint(map.current,r.geometry.coordinates as [number,number]);return}if("coordinates" in r.geometry){const bounds=new ml.LngLatBounds();const visit=(a:unknown)=>{if(Array.isArray(a)){if(typeof a[0]==="number"&&typeof a[1]==="number"&&Number.isFinite(a[0])&&Number.isFinite(a[1]))bounds.extend([a[0],a[1]]);else a.forEach(visit)}};visit(r.geometry.coordinates);if(!bounds.isEmpty())map.current.fitBounds(bounds,{padding:80,maxZoom:19,duration:450})}};
+  const focusLocatorGeometry=(geometry:Geometry|null)=>{
+   const currentMap=map.current;
+   if(!geometry||!currentMap)return;
+   if(geometry.type==="Point"){
+    const point=geometry.coordinates as Point;
+    currentMap.easeTo({center:point,zoom:Math.max(15,currentMap.getZoom())});
+    flashPoint(currentMap,point);
+    return;
+   }
+   if("coordinates" in geometry){
+    const bounds=new ml.LngLatBounds();
+    const visit=(value:unknown)=>{
+     if(!Array.isArray(value))return;
+     if(typeof value[0]==="number"&&typeof value[1]==="number"&&Number.isFinite(value[0])&&Number.isFinite(value[1]))bounds.extend([value[0],value[1]]);
+     else value.forEach(visit);
+    };
+    visit(geometry.coordinates);
+    if(!bounds.isEmpty())currentMap.fitBounds(bounds,{padding:80,maxZoom:19,duration:450});
+   }
+  };
+  const goto=(key:string)=>{if(draft)return;setSelected(key);focusLocatorGeometry(data.rows.find(r=>r.key===key)?.geometry??null)};
   useEffect(()=>{if(!draft||!map.current){marker.current?.remove();marker.current=null;return}if(!marker.current){const m=new ml.Marker({draggable:!draft.locked,color:"#ef973d"}).setLngLat(draft.point).addTo(map.current);m.on("dragend",()=>{const p=m.getLngLat(),raw:[number,number]=[p.lng,p.lat],snapped=map.current?snapCoordinate(map.current,raw,snapPrefsRef.current,draftRef.current?.row.key,key=>geometryLookupRef.current.get(key),undefined,draftRef.current?.row.layer.id):null;if(snapped)setNotice("Snapping · "+snapLabel[snapped.kind]);setDraft(d=>d&&!d.locked?{...d,point:snapped?.point??raw}:d)});marker.current=m}else{marker.current.setLngLat(draft.point);marker.current.setDraggable(!draft.locked)}},[draft]);
   useEffect(()=>()=>{marker.current?.remove()},[]);
   const action=async(fn:()=>Promise<void>)=>{if(running.current)return;running.current=true;setBusy(true);setError("");try{await loadCsrfToken(client);await fn()}catch(e){fail(e)}finally{running.current=false;setBusy(false)}};
@@ -387,7 +408,29 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  const toolkit=useCoreMapTools({journal,formScope:workspaceKey,client,org,pid,data,row,map,ready,enabled:gisStarted,busy,editing:!!draft,hidden,setHidden,select:setSelected,goto,action,fail,notify:setNotice,refresh,openLayer:()=>open("layer"),toggleTable:()=>setTable(t=>!t),openManager,fallbackColor:l=>layerColor(l.name,data.layers.indexOf(l)),preserveView:()=>{fit.current="full"},hasLocalCamera:()=>resumedCamera.current,workspace,updatePrefs,ortho,geometryLookup:key=>geometryLookupRef.current.get(key),startMove:()=>{if(canEdit&&row&&row.geometry?.type==="Point")setDraft({row,point:row.geometry.coordinates.slice(0,2) as [number,number],operationId:"studio-"+crypto.randomUUID(),locked:false})}});
  const routeOpened=useRef(false);
  useEffect(()=>{if(routeOpened.current||!ready||!initialWorkspaceRoute.tool||initialWorkspaceRoute.org!==org||initialWorkspaceRoute.project!==pid||data.restricted!==false||!data.permissions.includes("project.read"))return;routeOpened.current=true;toolkit.open(initialWorkspaceRoute.tool)},[ready,org,pid,data.restricted,data.permissions]);
- const openPinnedFeature=async(l:SpatialLayer,id:string,isCurrent:()=>boolean)=>{const r=await getSpatialFeature(client,org,pid,l.id,id,{content_revision:l.source.content_revision,schema_revision:l.source.schema_revision,include_geometry:true,response_crs:4326});const c=r.context,t=tableContext.current,current=t.data.layers.find(x=>x.id===l.id);if(!isCurrent()||!alive.current||t.data.restricted!==false||!t.data.permissions.includes("project.read")||!current||!selectionLayerCurrent(current,l)||c.organization_id!==org||c.project_id!==pid||c.layer_id!==l.id||c.source_id!==l.source_id||c.content_revision!==l.source.content_revision||c.schema_revision!==l.source.schema_revision||c.response_crs?.code!==4326||!c.geometry_included||r.feature.feature_id!==id)throw Error("Đối tượng hoặc phạm vi đã thay đổi.");const f=r.feature,entry:Row={key:featureKey(l.source_id,f.feature_id),layer:current,feature:f,geometry:f.geometry_state==="present"&&f.geometry?.coordinate_reference.code===4326?{type:f.geometry.type,coordinates:f.geometry.coordinates} as Geometry:null,color:toolkit.styleFor(current).color};setData(d=>({...d,rows:[...d.rows.filter(x=>x.key!==entry.key),entry]}));setSelected(entry.key);setSelection(new Set([entry.key]));toolkit.setLayerId(l.id);if(entry.geometry?.type==="Point")map.current?.easeTo({center:entry.geometry.coordinates as [number,number],zoom:Math.max(17,map.current.getZoom())})};
+ const openPinnedFeature=async(l:SpatialLayer,id:string,isCurrent:()=>boolean,locator?:{hit:ProjectLocatorHit;signal:AbortSignal})=>{
+  const r=await getSpatialFeature(client,org,pid,l.id,id,{content_revision:l.source.content_revision,schema_revision:l.source.schema_revision,include_geometry:true,response_crs:4326},locator?.signal);
+  const c=r.context,t=tableContext.current,existing=t.data.layers.find(x=>x.id===l.id);
+  const current=existing??(locator?l:undefined);
+  const authorized=locator?current&&matchesLocatorPin(current,locator.hit,org,pid):
+   t.data.restricted===false&&current&&selectionLayerCurrent(current,l);
+  if(!isCurrent()||!alive.current||!t.data.permissions.includes("project.read")||!current||!authorized||
+   c.organization_id!==org||c.project_id!==pid||c.layer_id!==l.id||c.source_id!==l.source_id||
+   c.content_revision!==l.source.content_revision||c.schema_revision!==l.source.schema_revision||
+   c.response_crs?.code!==4326||!c.geometry_included||r.feature.feature_id!==id)throw Error("Đối tượng hoặc phạm vi đã thay đổi.");
+  const f=r.feature,entry:Row={key:featureKey(l.source_id,f.feature_id),layer:current,feature:f,
+   geometry:f.geometry_state==="present"&&f.geometry?.coordinate_reference.code===4326?{type:f.geometry.type,coordinates:f.geometry.coordinates} as Geometry:null,color:toolkit.styleFor(current).color};
+  if(locator&&!existing){
+   // Keep this selection through the catalog change caused by inserting its verified layer.
+   lastSelectionPin.current=selectionScopePin([...t.data.layers,current],t.data.permissions,t.data.restricted);
+  }
+  setData(d=>({...d,layers:d.layers.some(x=>x.id===current.id)?d.layers:[...d.layers,current],rows:[...d.rows.filter(x=>x.key!==entry.key),entry]}));
+  setSelected(entry.key);setSelection(new Set([entry.key]));toolkit.setLayerId(l.id);
+  if(locator){
+   setHidden(old=>{const next=new Set(old);next.delete(l.id);return next});
+   fit.current="full";focusLocatorGeometry(entry.geometry);
+  }else if(entry.geometry?.type==="Point")map.current?.easeTo({center:entry.geometry.coordinates as Point,zoom:Math.max(17,map.current.getZoom())});
+ };
  const advanced=useAdvancedEditor({journal,formScope:workspaceKey,client,org,pid,data,row,layer:toolkit.activeLayer,map,ready,loading,busy,editing:!!draft||toolkit.editingTool,isLocked:id=>!!workspace.layerViews[id]?.locked,snap:workspace.snap,geometryLookup:key=>geometryLookupRef.current.get(key),action,refresh,notify:setNotice,select:setSelected,setLayer:toolkit.setLayerId});
  const pro=useProfessionalTools({views:workspace.layerViews,client,org,pid,data,row,layer:toolkit.activeLayer,map,ready,loading,busy,editing:!!draft||toolkit.editingTool||!!advanced.mode,hidden,selection,setSelection:next=>{setSelection(next);if(selected&&!next.has(selected))setSelected("")},select:setSelected,setLayer:toolkit.setLayerId,action,refresh,notify:setNotice,styleFor:toolkit.styleFor,performance,togglePerformance:()=>{if(extension){setNotice("Chế độ tiles trung lập chỉ dùng trong GIS Core; tắt plugin để không mất ký hiệu nghiệp vụ.");return}fit.current="full";setAutoMode(false);setPerformance(p=>!p);setSelection(new Set());setSelected("");setNotice(performance?"Đã về chế độ chỉnh sửa toàn bộ":"Đã bật vector tiles · dữ liệu lớn tải theo vùng nhìn")},ortho,toggleOrtho:()=>{setOrtho(v=>!v);setNotice(ortho?"Đã tắt ORTHO":"ORTHO · vẽ theo trục Đông / Bắc")},toggleSnap:()=>toolkit.commands.find(c=>c.alias==="SNAP")?.run("")});
  // Spec 058: Google-Sheets-like collaboration — who is here, who is editing what (server edit leases).
@@ -688,31 +731,133 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  const layerCategories=useMemo(()=>Object.fromEntries(data.layers.flatMap(l=>{const v=workspace.layerViews[l.id];return v?.renderer==="graduated"&&v.gradBreaks.length>1?[[l.id,gradLegend((rowsByLayer.get(l.id)??[]),v)]]:v?.renderer==="rules"?[[l.id,ruleLegend((rowsByLayer.get(l.id)??[]),v.rules??[],l.source.schema.fields,toolkit.styleFor(l).color).map(x=>({...x,key:x.key}))]]:v?.renderer==="categorized"?[[l.id,categoriesFor((rowsByLayer.get(l.id)??[]),v.categoryField).map(([key,count])=>({key,count,color:categoryColor(key,v)}))]]:[]})),[data.layers,rowsByLayer,workspace.layerViews,toolkit.styles]);
  const toggle=(ids:string[])=>setHidden(prev=>{const next=new Set(prev),hide=ids.some(id=>!prev.has(id));for(const id of ids)hide?next.add(id):next.delete(id);return next});
  const showTable=(l?:SpatialLayer)=>{setTableScope(l?.id??"");setTable(true)};const switchMouse=(mode:"pan"|"select")=>{if(advanced.activeRef.current||pro.activeRef.current)return;toolkit.cancelSketch();setMouseMode(mode);if(map.current)map.current.getCanvas().style.cursor=mode==="pan"?"grab":""};
- const searchEpoch=useRef(0),[searchBusy,setSearchBusy]=useState(false),[searchMessage,setSearchMessage]=useState("");
- const locatorContext=useRef({data,drawer});locatorContext.current={data,drawer};
- const search=async(e:FormEvent|null,q=query)=>{e?.preventDefault();if(!q.trim())return;const seq=++searchEpoch.current;setResults([]);setError("");setSearchMessage("");setDrawer("search");setSearchBusy(true);
-  try{const osm=/^(?:place|địa chỉ|dia chi|địa điểm|dia diem)\s*:\s*(.*)$/iu.exec(q.trim());if(osm){const term=osm[1]!.trim();if(term.length<2){setSearchMessage("Nhập ít nhất 2 ký tự địa chỉ.");return}const center=navigationCenter(),params=new URLSearchParams({q:term});if(center){params.set("lon",String(center[0]));params.set("lat",String(center[1]))}try{const response=await client.request<Places>("/search?"+params,{cache:"no-store"});if(alive.current&&seq===searchEpoch.current){setResults(response.items.filter(p=>validPoint(p.point)).map((p,i)=>({kind:"place",key:"osm:"+i,label:p.label,detail:p.source,point:p.point,place:p})));setSearchMessage(response.attribution)}}catch{if(alive.current&&seq===searchEpoch.current)setSearchMessage("Dịch vụ địa chỉ OSM chưa sẵn sàng.")}return}const parsed=parseLocator(q),allowed=(l:SpatialLayer)=>l.lifecycle==="active"&&l.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized);
+ const searchEpoch=useRef(0),locatorRequest=useRef<AbortController|null>(null);
+ const [searchBusy,setSearchBusy]=useState(false),[searchMessage,setSearchMessage]=useState("");
+ const locatorReadable=data.restricted!==undefined&&data.permissions.includes("project.read");
+ const locatorBlocked=busy||!!draft||!!advanced.mode||!!pro.panel||toolkit.editingTool||!ready||workspaceMode!=="gis";
+ const locatorContext=useRef({data,drawer,locatorReadable,locatorBlocked});
+ locatorContext.current={data,drawer,locatorReadable,locatorBlocked};
+
+ const search=async(e:FormEvent|null,q=query)=>{
+  e?.preventDefault();if(!q.trim())return;
+  locatorRequest.current?.abort();
+  const controller=new AbortController(),seq=++searchEpoch.current;
+  const {signal}=controller;
+  const pending=()=>alive.current&&!signal.aborted&&seq===searchEpoch.current;
+  const current=()=>pending()&&locatorContext.current.locatorReadable&&locatorContext.current.data.restricted===data.restricted;
+  locatorRequest.current=controller;
+  setResults([]);setError("");setSearchMessage("");setDrawer("search");setSearchBusy(true);
+  try{
+   const osm=/^(?:place|địa chỉ|dia chi|địa điểm|dia diem)\s*:\s*(.*)$/iu.exec(q.trim());
+   if(osm){
+    const term=osm[1]!.trim();
+    if(term.length<2){setSearchMessage("Nhập ít nhất 2 ký tự địa chỉ.");return}
+    const center=navigationCenter(),params=new URLSearchParams({q:term});
+    if(center){params.set("lon",String(center[0]));params.set("lat",String(center[1]))}
+    try{
+     const response=await client.request<Places>("/search?"+params,{signal,cache:"no-store"});
+     if(pending()){
+      setResults(response.items.filter(p=>validPoint(p.point)).map((p,i)=>({kind:"place",key:"osm:"+i,label:p.label,detail:p.source,point:p.point,place:p})));
+      setSearchMessage(response.attribution);
+     }
+    }catch{if(pending())setSearchMessage("Dịch vụ địa chỉ OSM chưa sẵn sàng.")}
+    return;
+   }
+   const parsed=parseLocator(q);
    if(parsed.kind==="invalid"){setSearchMessage(parsed.reason);return}
    if(parsed.kind==="coordinate"){setResults([{kind:"coordinate",key:"coordinate",label:parsed.point.join(", "),detail:"EPSG:4326 · kinh độ, vĩ độ",point:parsed.point}]);return}
-   const layers=data.layers.filter(allowed),ids=new Set(layers.map(l=>l.id)),hits:LocatorResult[]=parsed.kind==="feature"?[]:layers.filter(l=>locatorMatches(l.name,parsed.term)).slice(0,40).map(l=>({kind:"layer",key:l.id,label:l.name,detail:"Layer · "+(l.source.feature_count??"?")+" đối tượng"}));
-   if(parsed.kind!=="layer"){
-    const loaded=data.rows.filter(r=>ids.has(r.layer.id)),keys=new Set(loaded.map(r=>r.key));
-    const features=contribution.search?await contribution.search(parsed.term):loaded.filter(r=>locatorMatches([r.feature.feature_id,...Object.values(r.feature.attributes).map(v=>String(v??""))].join(" "),parsed.term)).slice(0,100).map(r=>({key:r.key,label:label(r),detail:r.layer.name}));
-    if(!alive.current||seq!==searchEpoch.current)return;if(locatorContext.current.data!==data){setSearchMessage("Dữ liệu đã thay đổi trong lúc tìm. Hãy tìm lại.");return}
-    hits.push(...features.filter(r=>keys.has(r.key)).slice(0,100));
-    setSearchMessage("Tìm trong layer được cấp quyền và đối tượng đã tải; không phải truy vấn toàn bộ nguồn.");
+   if(!locatorReadable){setSearchMessage("Không có quyền tìm dữ liệu dự án.");return}
+   const hits=new Map<string,LocatorResult>();
+   let remote;
+   const requested=parsed.term.length>=2;
+   if(requested){
+    try{remote=await searchProjectLocator(client,org,pid,parsed.term,parsed.kind,signal)}
+    catch(error){
+     if(!pending())return;
+     if(error instanceof ApiError){
+      const payload=error.status===404?await error.readPayload():undefined;
+      const missingRoute=error.status===404&&!payload?.detail&&!payload?.code&&!payload?.message;
+      if(!missingRoute&&error.status!==429&&error.status<500)throw error;
+     }
+    }
    }
-   if(alive.current&&seq===searchEpoch.current)setResults(hits);
-  }catch(e){if(alive.current&&seq===searchEpoch.current)fail(e)}finally{if(alive.current&&seq===searchEpoch.current)setSearchBusy(false)}
+   if(!current())return;
+   if(remote){
+    if(remote.account_id!==accountId||remote.organization_id!==org||remote.project_id!==pid)throw Error("Phạm vi tìm kiếm đã thay đổi.");
+    for(const item of remote.items){
+     const key=item.kind==="layer"?item.layer_id:featureKey(item.source_id,item.feature_id);
+     if(!key)continue;
+     hits.set(item.kind+":"+key,{key,label:item.label,detail:item.kind==="layer"?"Lớp · Máy chủ":item.layer_name,remote:item});
+    }
+   }
+   const latest=locatorContext.current.data,layers=latest.layers.filter(locatorLayerAllowed);
+   if(!remote&&parsed.kind!=="feature"){
+    for(const layer of layers.filter(l=>locatorMatches(l.name,parsed.term)).slice(0,40)){
+     hits.set("layer:"+layer.id,{kind:"layer",key:layer.id,label:layer.name,detail:"Lớp đã tải"});
+    }
+   }
+   if(parsed.kind!=="layer"){
+    const ids=new Set(layers.map(l=>l.id));
+    const loaded=latest.rows.filter(r=>ids.has(r.layer.id)),keys=new Set(loaded.map(r=>r.key));
+    if(!remote){
+     for(const row of loaded.filter(r=>locatorMatches([r.feature.feature_id,...Object.values(r.feature.attributes)].join(" "),parsed.term)).slice(0,100)){
+      hits.set("feature:"+row.key,{key:row.key,label:label(row),detail:row.layer.name});
+     }
+    }
+    if(contribution.search){
+     try{
+      const moduleHits=await contribution.search(parsed.term);
+      if(!current()||locatorContext.current.data!==latest)return;
+      for(const item of moduleHits.filter(item=>keys.has(item.key)).slice(0,100)){
+       const key="feature:"+item.key,prior=hits.get(key);
+       hits.set(key,{...prior,...item});
+      }
+     }catch{if(current())setSearchMessage("Nguồn tìm kiếm của mô-đun tạm thời chưa sẵn sàng.")}
+    }
+   }
+   if(!current())return;
+   if(remote?.truncated)setSearchMessage("Đã giới hạn kết quả. Hãy thu hẹp từ khóa để tìm thêm.");
+   else if(!remote)setSearchMessage("Đang hiển thị kết quả từ dữ liệu đã tải trong dự án.");
+   setResults([...hits.values()]);
+  }catch(error){if(pending())fail(error)}
+  finally{if(pending())setSearchBusy(false)}
  };
- const chooseLocator=(r:LocatorResult)=>{if(busy||draft||advanced.mode||pro.panel||toolkit.editingTool||!ready)return;
+
+ const chooseLocator=async(r:LocatorResult)=>{
+  if(locatorBlocked)return;
+  if(r.remote){
+   const hit=r.remote,controller=new AbortController(),seq=++searchEpoch.current;
+   const {signal}=controller;
+   const pending=()=>alive.current&&!signal.aborted&&seq===searchEpoch.current&&locatorContext.current.drawer==="search";
+   const current=()=>pending()&&!locatorContext.current.locatorBlocked&&locatorContext.current.locatorReadable&&locatorContext.current.data.restricted===data.restricted;
+   locatorRequest.current?.abort();locatorRequest.current=controller;
+   setSearchBusy(true);setError("");
+   try{
+    const layer=await getSpatialLayer(client,org,pid,hit.layer_id,signal);
+    if(!current())return;
+    const existing=locatorContext.current.data.layers.find(l=>l.id===hit.layer_id);
+    if(!matchesLocatorPin(layer,hit,org,pid)||(existing&&!matchesLocatorPin(existing,hit,org,pid)))throw Error("Kết quả đã đổi. Hãy tìm lại.");
+    if(hit.kind==="feature")await openPinnedFeature(layer,hit.feature_id,current,{hit,signal});
+    else{
+     if(!existing)setData(d=>d.layers.some(l=>l.id===layer.id)?d:{...d,layers:[...d.layers,layer]});
+     toolkit.setLayerId(layer.id);setHidden(old=>{const next=new Set(old);next.delete(layer.id);return next});
+     await toolkit.zoomLayer(layer);
+    }
+    if(current())setDrawer("");
+   }catch(error){if(current())fail(error)}
+   finally{if(pending())setSearchBusy(false)}
+   return;
+  }
   if(r.kind==="place"&&r.place)navigationFly(r.place,false);
   else if(r.kind==="coordinate"&&r.point&&map.current){fit.current="full";map.current.easeTo({center:r.point,zoom:Math.max(15,map.current.getZoom())});flashPoint(map.current,r.point)}
-  else if(r.kind==="layer"){const l=data.layers.find(l=>l.id===r.key&&l.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized));if(!l)return;toolkit.setLayerId(l.id);setHidden(old=>{const next=new Set(old);next.delete(l.id);return next});void toolkit.zoomLayer(l)}
-  else{const f=data.rows.find(x=>x.key===r.key&&data.layers.some(l=>l.id===x.layer.id&&l.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized)&&l.source.content_revision===x.layer.source.content_revision));if(!f)return;setHidden(old=>{const next=new Set(old);next.delete(f.layer.id);return next});toolkit.setLayerId(f.layer.id);fit.current="full";goto(f.key)}
+  else if(r.kind==="layer"){const l=data.layers.find(l=>l.id===r.key&&locatorLayerAllowed(l));if(!l)return;toolkit.setLayerId(l.id);setHidden(old=>{const next=new Set(old);next.delete(l.id);return next});void toolkit.zoomLayer(l)}
+  else{const f=data.rows.find(x=>x.key===r.key&&data.layers.some(l=>l.id===x.layer.id&&locatorLayerAllowed(l)&&l.source.content_revision===x.layer.source.content_revision));if(!f)return;setHidden(old=>{const next=new Set(old);next.delete(f.layer.id);return next});toolkit.setLayerId(f.layer.id);fit.current="full";goto(f.key)}
   setDrawer("");
  };
- useEffect(()=>{if(drawer!=="search"){searchEpoch.current++;setSearchBusy(false);setResults([])}},[drawer]);
+ useEffect(()=>{
+  if(drawer!=="search"){locatorRequest.current?.abort();searchEpoch.current++;setSearchBusy(false);setResults([])}
+ },[drawer]);
+ useEffect(()=>()=>locatorRequest.current?.abort(),[]);
  const searchRef=useRef(search);searchRef.current=search;
  useEffect(()=>{const on=(e:Event)=>{setQuery(String((e as CustomEvent).detail??""));void searchRef.current(null,String((e as CustomEvent).detail??""))};window.addEventListener("ovg:search",on);return()=>window.removeEventListener("ovg:search",on)},[]);
  const openTileFeature=async(identity:SourceFeatureRef,signal:AbortSignal)=>{

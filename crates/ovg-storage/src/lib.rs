@@ -20,6 +20,7 @@ pub mod pool;
 pub mod processing_jobs;
 pub mod processing_models;
 pub mod professional;
+pub mod project_locator;
 pub mod queries;
 pub mod raster;
 pub mod rls;

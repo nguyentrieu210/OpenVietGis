@@ -2,6 +2,7 @@
 mod bookmarks;
 mod geoapify;
 mod place_query;
+mod project_locator;
 use crate::{identity::HumanSession, ApiError, AppState};
 use axum::{extract::Query, routing::get, Json, Router};
 use ovg_core::AppError;
@@ -393,6 +394,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/geocode/reverse", get(reverse))
         .route("/routing/route", get(route))
         .merge(bookmarks::router())
+        .merge(project_locator::router())
 }
 #[cfg(test)]
 mod tests {

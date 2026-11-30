@@ -47,6 +47,23 @@ try {
   const confirmations: Array<{source_asset_id:string; inspection_fingerprint:string; selected_member:string; declared_source_crs:number;target_crs:number;layer_name:string}> = [];
   const scopePath = "/api/v1/organizations/" + org + "/projects/" + projectId;
   const fingerprint = "a".repeat(64);
+  const locatorFeature = {
+    feature_id: "unloaded-point", attributes: {name: "Đối tượng trên máy chủ"}, geometry_state: "present",
+    geometry: {type: "Point", coordinates: [106.75, 10.84], coordinate_reference: {code: 4326}},
+  };
+  const locatorLayer = {
+    id: "unloaded-layer", organization_id: org, project_id: projectId, source_id: "locator-source",
+    name: "Lớp trên máy chủ", lifecycle: "active", layer_revision: 2,
+    capabilities: [{name: "feature_read", actor_authorized: true, available: true, technical_supported: true}],
+    source: {
+      lifecycle: "active", validation_state: "ready", stored_crs: {code: 4326}, feature_count: 1,
+      content_revision: fingerprint, schema_revision: "b".repeat(64),
+      schema: {fields: [], geometry_family: "Point", dimensions: "XY"},
+    },
+  };
+  let locatorScopeMismatch = true;
+  let locatorLayerRevision = 3;
+  let locatorFeatureReads = 0;
   let layerReads = 0;
   const delayedRequests: string[] = [];
   let releaseRoute = () => {};
@@ -59,6 +76,37 @@ try {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith("/auth/csrf")) return route.fulfill({json:{token:"fixture-csrf"}});
+    if (path.endsWith("/navigation/locator")) {
+      expect(path).toBe(scopePath + "/navigation/locator");
+      expect(route.request().method()).toBe("GET");
+      expect(url.searchParams.get("q")).toBe("doi tuong tren may chu");
+      expect(url.searchParams.get("kind")).toBe("feature");
+      return route.fulfill({json: {
+        account_id: locatorScopeMismatch ? "another-reader" : account, organization_id: org, project_id: projectId,
+        items: [{
+          kind: "feature", label: locatorFeature.attributes.name, feature_id: locatorFeature.feature_id,
+          layer_id: locatorLayer.id, layer_name: locatorLayer.name, layer_revision: locatorLayer.layer_revision,
+          source_id: locatorLayer.source_id, content_revision: locatorLayer.source.content_revision,
+          schema_revision: locatorLayer.source.schema_revision,
+        }],
+        truncated: false,
+      }});
+    }
+    if (path === `${scopePath}/layers/${locatorLayer.id}`) {
+      return route.fulfill({json: {...locatorLayer, layer_revision: locatorLayerRevision}});
+    }
+    if (path === `${scopePath}/layers/${locatorLayer.id}/features/${locatorFeature.feature_id}`) {
+      locatorFeatureReads++;
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        content_revision: locatorLayer.source.content_revision, schema_revision: locatorLayer.source.schema_revision,
+        include_geometry: "true", response_crs: "4326",
+      });
+      return route.fulfill({json: {feature: locatorFeature, context: {
+        organization_id: org, project_id: projectId, layer_id: locatorLayer.id, source_id: locatorLayer.source_id,
+        content_revision: locatorLayer.source.content_revision, schema_revision: locatorLayer.source.schema_revision,
+        geometry_included: true, response_crs: {code: 4326},
+      }}});
+    }
     const bookmarkPath = /^\/api\/v1\/organizations\/([^/]+)\/projects\/([^/]+)\/me\/navigation-bookmarks$/.exec(path);
     if (bookmarkPath) {
       const scope = {account_id: account, organization_id: bookmarkPath[1], project_id: bookmarkPath[2]};
@@ -142,6 +190,7 @@ try {
     if (path.endsWith("/search/suggest")) {
       return route.fulfill({json: url.searchParams.get("q") === "phạm vi" ? {...places, items:[area]} : places});
     }
+    if (path === "/api/v1/search") return route.fulfill({status: 503, json: {}});
     if (path.endsWith("/me")) return route.fulfill({json: {id: account, display_name: "Fixture", status: "active"}});
     if (path.endsWith("/me/organizations")) return route.fulfill({json: [{id: org, name: "Fixture", role: "owner", status: "active"}]});
     if (path.endsWith("/projects")) return route.fulfill({json: [project, anotherProject]});
@@ -455,6 +504,37 @@ try {
   await expect(saved2d.getByText("Chưa lưu địa điểm nào trong dự án này.")).toBeVisible();
   expect(bookmarkWrites).toHaveLength(3);
   console.log("PASS SPEC070 bookmarks: viewer writes, 2D/3D reuse, scope and authorization checks, conflict recovery and deletion");
+
+  await close.click();
+  const results = page.getByRole("dialog", {name: "Kết quả tra cứu"});
+  const hit = results.getByRole("button", {name: `${locatorFeature.attributes.name} · ${locatorLayer.name}`, exact: true});
+  async function searchLocator(query: string) {
+    await page.keyboard.press("Control+k");
+    const command = page.getByRole("textbox", {name: "Dòng lệnh GIS"});
+    await command.fill(query);
+    await command.press("Enter");
+  }
+  await searchLocator("place: ha noi");
+  await expect(results.getByRole("status")).toHaveText("Dịch vụ địa chỉ OSM chưa sẵn sàng.");
+  await results.getByRole("button", {name: "Đóng", exact: true}).click();
+  await searchLocator("feature: doi tuong tren may chu");
+  await expect(results.getByRole("alert")).toHaveText("Phạm vi tìm kiếm đã thay đổi.");
+  await expect(hit).toHaveCount(0);
+  await results.getByRole("button", {name: "Đóng", exact: true}).click();
+  locatorScopeMismatch = false;
+  await searchLocator("feature: doi tuong tren may chu");
+  await hit.click();
+  await expect(results.getByRole("alert")).toHaveText("Kết quả đã đổi. Hãy tìm lại.");
+  expect(locatorFeatureReads).toBe(0);
+  locatorLayerRevision = locatorLayer.layer_revision;
+  await hit.click();
+  await expect(results).toHaveCount(0);
+  const inspector = page.getByTestId("map-inspector");
+  await expect(inspector.getByRole("heading", {name: locatorFeature.attributes.name})).toBeVisible();
+  await expect(inspector.getByLabel("Kinh độ")).toHaveValue("106.75");
+  await expect(inspector.getByLabel("Vĩ độ")).toHaveValue("10.84");
+  expect(locatorFeatureReads).toBe(1);
+  console.log("PASS SPEC070 project locator: keyboard search for an unloaded feature, account scope, stale layer revision and pinned feature selection");
 } finally {
   await browser.close();
   server.httpServer.close();

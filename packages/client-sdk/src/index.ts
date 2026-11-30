@@ -30,6 +30,7 @@ export type {
 } from "./generated/map-workspace";
 export * from "./maps";
 export * from "./navigation-bookmarks";
+export * from "./project-locator";
 export type {
   paths as ImportExportPaths,
   components as ImportExportComponents
