@@ -19,6 +19,9 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [ ] **A1 · Một giao diện GIS cho Web và Desktop.** Đối chiếu cùng dự án, kích thước cửa sổ, lệnh, cách mở bảng thuộc tính và tỷ lệ trên bản đồ. Kiểm lại lưu, lưu bản sao và mở lại qua adapter dự án của từng host.
+- [ ] **A3 · Mobile và chợ ứng dụng.** Từ bản đồ ghi một lần đo GPS, tra cứu biên nhận khi gửi bị ngắt, kiểm tra bản chỉnh đã lưu. Theo một bản phát hành plugin từ danh mục đến cài đặt, kích hoạt, chạy lệnh và thu hồi trên từng host được hỗ trợ. Lưu bằng chứng của điện thoại và desktop đã cài.
+
 - [x] **A3 · Trao đổi một lớp điểm EPSG:4326 với QGIS trên Windows.** Từ bảng GeoPackage, tạo lớp với kiểu trường nguồn, sửa hình học và thứ hạng, khởi động lại backend Studio, xuất lớp, rồi lọc trong QGIS bằng hai cột số. Kết quả và các kiểu dữ liệu đã kiểm nằm trong [plan](plan.md). CQ-03 tổng thể còn các định dạng, CRS và profile khác.
 
 - [ ] **A1/A3 · Studio CAD.** Bắt đầu mút, trung điểm, cạnh và giao điểm. Kiểm tra cả phản hồi đọc đến muộn khi revision đã đổi. Bài Chromium `apps/web-next/spec083-cad-snap-smoke.mjs` dùng component thật và IPC fixture. Rust có bài `snapped_coordinate_survives_project_reopen` cho SQLite thật. Gate đóng gói/native WebView và so với hệ CAD độc lập vẫn mở.

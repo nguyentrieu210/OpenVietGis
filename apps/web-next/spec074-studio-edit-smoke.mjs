@@ -18,6 +18,16 @@ try{
  case 'desktop_photo_previews':return [];case 'desktop_photo_dataset':return null;case 'desktop_edit':return null;case 'desktop_history':return true;case 'desktop_generation':return '0';default:throw Error('Unexpected mock '+command);}}}}});
  await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/');await page.locator('.studio-recent button').first().click();await page.locator('.studio-document-body:not([hidden]) .studio-project-frame').waitFor();await page.locator('.studio-document-body:not([hidden]) canvas.maplibregl-canvas').waitFor();
  const active=page.locator('.studio-document-body:not([hidden])');const map=active.locator('.studio-dock-map');
+ assert.equal(await active.locator('.studio-attribute-host').count(),0);
+ const scale=active.getByRole('combobox',{name:'Tỷ lệ bản đồ'});
+ await page.waitForFunction(()=>document.querySelector('input[aria-label="Tỷ lệ bản đồ"]')?.value.startsWith('1:'));
+ const original=await scale.inputValue();
+ const denominator=value=>Number(value.replace(/^1:/,'').replaceAll('.',''));
+ await scale.fill(String(Math.round(denominator(original)/2)));await scale.press('Enter');
+ assert.ok(Math.abs(denominator(await scale.inputValue())/denominator(original)-.5)<.02);
+ await scale.fill(original);await scale.press('Enter');
+ await active.locator('.studio-panel-shortcuts').getByRole('button',{name:'Bảng thuộc tính'}).click();
+ await active.locator('.studio-attribute-host').waitFor();
  const measure=async()=>await active.evaluate(el=>{const box=el.getBoundingClientRect(),m=el.querySelector('.studio-dock-map').getBoundingClientRect();return {width:box.width,height:box.height,mapWidth:m.width,mapHeight:m.height,inside:m.left>=box.left-2&&m.right<=box.right+2&&m.top>=box.top-2&&m.bottom<=box.bottom+2,overflow:document.documentElement.scrollWidth>innerWidth}});
  for(const [width,height] of [[1440,900],[780,500],[1100,650],[1680,900],[860,550],[1280,800]]){await page.setViewportSize({width,height});await page.waitForTimeout(500);const r=await measure();assert.ok(r.inside&&!r.overflow&&r.mapWidth>=300&&r.mapHeight>=150,JSON.stringify({width,height,...r}));const menu=page.locator('.studio-menu');assert.equal(await menu.count(),1);await menu.locator('summary').first().click();const first=menu.locator('details[open] .studio-dropdown');await first.waitFor();const hit=await first.evaluate(el=>{const r=el.getBoundingClientRect();return !!document.elementFromPoint(r.left+8,r.top+8)?.closest('.studio-dropdown')});assert.equal(hit,true,'menu is clipped');await page.keyboard.press('Escape');assert.equal(await menu.locator('details[open]').count(),0);}
  const sash=active.locator('.dv-sash[role=separator][aria-orientation=vertical]').first();await sash.waitFor();const b=await sash.boundingBox();const before=(await map.boundingBox()).width;await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2-70,b.y+b.height/2,{steps:8});await page.mouse.up();await page.waitForTimeout(350);await page.waitForFunction(({before})=>Math.abs(document.querySelector('.studio-document-body:not([hidden]) .studio-dock-map').getBoundingClientRect().width-before)>10,{before},{timeout:4000});assert.ok((await measure()).inside);

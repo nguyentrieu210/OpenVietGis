@@ -132,7 +132,7 @@ export default function DesktopEntry(){
     if(next==="layout"&&!home&&mode==="gis"&&opened){
       dispatchStudio("workspace.layout");return;
     }
-    const proceed=()=>{if(!documents.length||window.confirm("Mở kho SQLite riêng cho CAD/3D/phân tích? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
+    const proceed=()=>{if(!documents.length||window.confirm("Mở không gian SQLite cho CAD, 3D, phân tích và plugin? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
     requestTransition(active.current?.id,"chuyển không gian làm việc",proceed)
   };
   const returnLocal=(next:StudioMode)=>{
@@ -142,7 +142,7 @@ export default function DesktopEntry(){
   };
   const saveActive=()=>{const id=active.current?.id,api=id?lifecycles.current.get(id):undefined;if(!id||!api)return;void execute(async()=>{if(!await api.save())throw Error("Không thể lưu toàn bộ bản nháp của dự án")})};
   const requestHome=()=>requestTransition(active.current?.id,"mở trang dự án",()=>setHome(true));
-  const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"layout",label:"In & xuất bản"}];
+  const advancedTabs:readonly {id:AdvancedMode;label:string}[]=[{id:"cad",label:"CAD"},{id:"scene",label:"3D"},{id:"analysis",label:"Phân tích"},{id:"plugins",label:"Plugin"},{id:"layout",label:"In & xuất bản"}];
   const dispatchStudio=(id:string)=>{if(!home&&!unifiedMode&&opened)window.dispatchEvent(new CustomEvent(STUDIO_COMMAND_EVENT,{detail:{id,projectId:opened.id}}))};
   const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
@@ -166,7 +166,7 @@ export default function DesktopEntry(){
     command("workspace.photo",ready,()=>returnLocal("photo")),
     command("view.photo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.photo")),
     command("workspace.processing",projectReady,()=>switchAdvanced("analysis")),
-    command("workspace.plugins",false,()=>{}),
+    command("workspace.plugins",projectReady,()=>switchAdvanced("plugins")),
     command("workspace.layout",projectReady,()=>switchAdvanced("layout")),
     command("window.move_display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
     command("window.detach_overview",ready&&!!caps?.native_window,detachOverview),
@@ -189,7 +189,7 @@ export default function DesktopEntry(){
       {unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
     </main>
     {diagnostics&&<section className="studio-diagnostics"><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button></section>}
-    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}{mapStatus[activeId]!.scale!==undefined&&<span>1:{Math.max(1,Math.round(mapStatus[activeId]!.scale!)).toLocaleString('vi-VN')}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{connection?.cloud&&connection.managed?"Online":"Offline"}</span><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></footer>
+    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{connection?.cloud&&connection.managed?"Online":"Offline"}</span><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></footer>
   </div>;
 }
 

@@ -10,9 +10,25 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 >
 > Bắt đầu bằng một dự án khảo sát xuyên suốt. Nhập GeoPackage, kiểm CRS và kiểu trường, sửa hình học và thuộc tính, đóng và mở lại, truy vấn độc lập, xuất bản đồ A4. Đưa cùng dự án qua Web/PostGIS và Mobile, sửa offline, tạo xung đột, kết nối lại và khôi phục. Đối chiếu ID, hình học, thuộc tính, revision, quyền và nội dung bản in sau từng bước. Sau đó áp dụng cùng cách làm cho CAD/3D, raster/UAV, processing, tìm kiếm/dẫn đường, plugin, nghiệp vụ và AI/MCP theo thứ tự phụ thuộc trong ma trận.
 >
+> Nghiệm thu cả công việc của người dùng. Giao cho kỹ thuật viên GIS nhiệm vụ tìm đúng lớp, sửa một điểm và in bản đồ. Giao cho người vẽ CAD nhiệm vụ đặt đơn vị, bắt điểm, lưu và mở lại bản vẽ. Giao cho người đo ngoài hiện trường nhiệm vụ lưu khi mất sóng, kết nối lại và xử lý bản chỉnh chưa có biên nhận. Giao cho người duyệt nhiệm vụ nhận diện ai đã sửa gì, so các phiên bản và duyệt đúng bản. Với mỗi hành trình, ghi điểm bắt đầu, dấu hiệu giúp nhận biết đúng dự án/lớp/CRS, cách biết việc đã thành công và cách phục hồi khi thao tác sai.
+>
+> Thiết kế theo môi trường sử dụng. Web và Studio cần cây lớp, bảng thuộc tính và canvas phối hợp lựa chọn, menu/lệnh/phím tắt nhất quán, focus nhìn thấy và bản nháp còn nguyên khi đổi panel. Mobile cần bản đồ và công việc chính trong tầm chạm, vùng chạm ít nhất 48 logical px cho thao tác chính, phản hồi định vị/lưu/đồng bộ rõ ràng. Cho người dùng phân biệt được “đã lưu trên máy”, “đã gửi”, “chưa rõ máy chủ đã nhận” và “có xung đột”. Mỗi lỗi cần cho biết dữ liệu hiện ở đâu và hành động tiếp theo nào giữ được bản chỉnh. Dùng từ ngữ nghiệp vụ tiếng Việt, đặt mã kỹ thuật ở phần chi tiết.
+>
+> Với UI của từng host, dùng component và token hiện có theo SPEC 077–083. Kiểm thực tế với màn hình hẹp/rộng, chữ phóng lớn, giao diện sáng/tối, bàn phím và trình đọc màn hình phù hợp. Kiểm thứ tự focus và trả focus khi đóng hộp thoại, thông báo trạng thái, tương phản, thao tác không phụ thuộc riêng màu sắc và giảm chuyển động. Kiểm cả dữ liệu rỗng, đang tải, mạng chậm, mất quyền, hủy, lỗi giữa chừng và mở lại. Tác vụ chỉ đọc cần truy cập trực tiếp. Tác vụ làm mất bản chỉnh cần nêu hậu quả trước khi xác nhận.
+>
+> Để chấm UX, chụp màn hình tại đúng bước trước và sau khi sửa, rồi thử lại bằng đường vào bình thường. Ghi kết quả hoàn thành tác vụ, thời gian, số lần cần trợ giúp hoặc phải làm lại, khả năng tự khôi phục và lỗi mất dữ liệu. Ghi rõ số người, thiết bị, dữ liệu và điều kiện mạng khi có thử nghiệm người dùng. Tách quan sát tự động, đánh giá chuyên gia và thử với người dùng thật. Mỗi hàng trong ma trận cần có cả bằng chứng chức năng và bằng chứng sử dụng trên host đó.
+>
 > Với từng bước còn thiếu, chạy ca nhỏ nhất tái hiện vấn đề bằng điểm vào thật. Sửa ở module sở hữu hành vi, tái sử dụng lõi Rust và contract hiện có. Refactor khi có lỗi, hành vi khác nhau giữa host hoặc số đo xác định được nguyên nhân. Chạy lại ca vừa sửa, kiểm caller bị ảnh hưởng và thực hiện gate của module. Ghi SHA, môi trường, dữ liệu, lệnh, kết quả và artifact để người khác chạy lại được.
 >
 > Giữ PR đang triển khai ở Draft. Khi hoàn tất phạm vi của ứng viên tích hợp, chạy full CI, nghiệm thu độc lập, kiểm bảo mật, cài mới, nâng cấp, khôi phục và rollback theo profile phát hành. Chỉ merge ứng viên đủ điều kiện. Báo cáo bằng các quy trình người dùng đã thực hiện được trên từng nền tảng và những phép thử còn mở.
+
+> Web và Desktop phải dùng cùng một GIS Workbench. Dùng chung mã giao diện cho ribbon, lệnh và phím tắt, cây lớp, canvas, bảng thuộc tính, thanh trạng thái, hộp thoại và chợ ứng dụng. Với cùng kích thước cửa sổ và quyền truy cập, một thao tác phải có cùng tên, vị trí và kết quả trên hai host. Tách nơi lưu dự án qua adapter hiện có. Web lưu qua API dự án, Desktop hỗ trợ mở, lưu, lưu bản sao và mở lại từ đĩa. Mọi thay đổi từ xa phải qua xác thực, quyền dự án và kiểm tra revision. Nghiệm thu bằng cùng một bộ dữ liệu, phím tắt, ảnh và kết quả mở lại trên cả hai host.
+>
+> Với Mobile, dùng vTools Survey Pro làm mốc thao tác ngoài hiện trường theo SPEC 079. Từ bản đồ, người đo phải tìm được tâm ngắm, hệ tọa độ, độ chính xác GPS, chức năng ghi điểm/đường/vùng, đo và đính ảnh. Thử mất tín hiệu rồi mở lại dự án, đồng bộ và xử lý xung đột. Chấm từng bước trên điện thoại thật, với dữ liệu đo có thể đối chiếu.
+>
+> Nghiệm thu chợ ứng dụng theo SPEC 075 từ hai phía. Tác giả đóng gói, khai báo quyền, phiên bản và host hỗ trợ, gửi duyệt và phát hành bản cập nhật. Người dùng tìm plugin, xem khả năng tương thích, giấy phép và quyền, cài theo tổ chức, bật cho dự án và chạy lệnh ngay trong workbench. Kiểm lại trên từng host đã khai báo, kể cả sau cập nhật, thu hồi quyền và gỡ plugin. Ghi rõ dữ liệu và thay đổi có thể quan sát được sau mỗi lệnh.
+>
+> Chuyển toàn bộ Python do dự án sở hữu sang Rust native. Kiểm kê cả nguồn, migration lịch sử, generator, kiểm thử, đoạn nhúng, subprocess, image và workflow. Ưu tiên đường production, thay cả caller và đối chiếu bằng dữ liệu cũ trước khi gỡ Python. Kiểm lại nâng cấp từ DB hiện hữu, rollback, CRS, quyền, giao thức, artifact và hành vi lỗi. Với SDK bên ngoài bắt buộc interpreter, ghi rõ ràng buộc host và thiết kế điểm tích hợp native. Chỉ đánh dấu hoàn tất khi đã kiểm cả mã được Git theo dõi lẫn môi trường dựng và chạy sản phẩm.
 
 ## Các bước triển khai
 
@@ -31,7 +47,7 @@ Code head 20c8891aa7f05db87f103be98bc34db71f578847. Commit UI ef4c794d, native A
 | A1-STUDIO | `VITE_OVG_DESKTOP=1 pnpm --filter @openvietgis/web-next build`; `node spec077-desktop-appearance-smoke.mjs`, exit 0, build 7f2cbe4afeb5729923660fac | Chromium: mở menu giao diện qua toolbar, chọn dark/light, touch 48px và đọc lại sau reload. IPC giả lập; cần native WebView. |
 | A2-CSV | `cargo test --locked -p openvietgis-api-rust --lib house_numbering::`, exit 0, 4/4; `cargo fmt --all -- --check`, exit 0 | public_csv_matches_legacy_bytes, public_csv_limits_input_and_escaped_output và hai test báo cáo. BOM, CRLF, Unicode, quote, formula, trường thiếu và thứ tự theo request. Chưa có parity HTTP / role PostGIS / object store cho revision này. |
 | A3-FLUTTER | Trong packages/ui-flutter: `flutter test test/components_test.dart --reporter expanded`, exit 0, 4/4 | Widget busy giữ tên cho screen reader; test registry, layer visibility, layout phone/tablet. Chạy flutter pub get trực tiếp trong apps/mobile-flutter báo thiếu rust_builder (exit 66). Shell cần host tạo bằng FRB 2.11.1; xem spec073-wave1-flutter.yml. |
-| A4-PY | Baseline 783 đường dẫn .py; kiểm kê theo owner trong tài liệu port | CSV private, định dạng khác, CAD worker, migrations, kiểm thử và phần còn lại của backlog còn mở. |
+| A4-PY | Baseline 783 tệp, còn 777 sau khi chuyển bốn bước dựng Android. CSV private dùng Rust và có mẫu so byte từ worker cũ. | Còn đối chiếu API/PostGIS và quyền tải artifact trên SHA mới, các định dạng khác, CAD worker, migration và các nhóm trong kiểm kê. |
 
 ## Truy vết gate còn mở
 

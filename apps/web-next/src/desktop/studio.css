@@ -37,3 +37,11 @@
 .studio-map-frame.print-portrait{--print-aspect:calc((1240 - 120) / (1754 - 360))}
 .studio-map-frame.print-landscape{--print-aspect:calc((1754 - 120) / (1240 - 360))}
 .studio-map-frame:is(.print-portrait,.print-landscape)>.ovg-local-map{width:min(100cqw,calc(100cqh * var(--print-aspect)));height:min(100cqh,calc(100cqw / var(--print-aspect)))}
+.ovg-studio .studio-status{display:flex;align-items:center;gap:0;overflow-x:auto;white-space:nowrap}
+.studio-status>span:not(.studio-spacer){flex:none;padding-inline:7px;border-inline-start:1px solid var(--ovg-ui-line)}
+.studio-status>span:first-child{border:0;padding-inline-start:0}
+.ovg-studio .studio-global-toolbar .studio-ribbon-group>.studio-snap-toggle{width:auto;white-space:nowrap;padding-inline:7px}
+.studio-map-status{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-block-start:1px solid var(--ovg-ui-line);padding-inline-end:6px}
+.studio-map-status .ovg-local-status{border:0}
+.studio-map-status .ovg-map-scale{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.studio-map-status .ovg-map-scale input{width:8em;font:inherit;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius)}

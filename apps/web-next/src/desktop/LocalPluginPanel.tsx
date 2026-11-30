@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {localPlugins,type LocalPluginManifest} from "./transport";
-export default function LocalPluginPanel({handle,revision}:{handle:string;revision:string}){
+export default function LocalPluginPanel({handle,revision,expanded=false}:{handle:string;revision:string;expanded?:boolean}){
  const [manifest,setManifest]=useState<LocalPluginManifest>(),[output,setOutput]=useState(""),[busy,setBusy]=useState(false),[status,setStatus]=useState("");
  const generation=useRef(0);
  useEffect(()=>{const id=++generation.current;setManifest(undefined);setOutput("");setBusy(false);
@@ -14,7 +14,7 @@ export default function LocalPluginPanel({handle,revision}:{handle:string;revisi
   try{const r=await localPlugins.run(handle,revision,manifest.extension_key,manifest.version,id,true);if(generation.current===g&&r.revision===revision)setOutput(JSON.stringify(r.data,null,2))}
   catch(e){if(generation.current===g)setOutput(String(e))}finally{if(generation.current===g)setBusy(false)}
  };
- return <details><summary>Plugin offline / Kết nối</summary><p>{status}</p>
+ return <details open={expanded||undefined}><summary>Plugin offline / Kết nối</summary><p>{status}</p>
  {manifest&&<><strong>{manifest.display_name} · {manifest.version}</strong><p>{manifest.description}</p>
  {manifest.commands.map(c=><button key={c.id} disabled={busy} onClick={()=>void run(c.id)}>{c.label}</button>)}</>}
  <pre role="status">{output}</pre><p>Plugin tích hợp sẵn, chỉ đọc. Chưa kích hoạt marketplace hoặc plugin bên thứ ba.</p></details>

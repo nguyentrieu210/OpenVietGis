@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
 import 'package:openvietgis_mobile/features/cloud/cloud_session.dart';
 import 'package:openvietgis_mobile/features/plugins/plugin_inventory.dart';
 
@@ -107,9 +108,9 @@ class _MarketplacePageState extends State<MarketplacePage>{
  }
  @override Widget build(BuildContext context){
   final origin=widget.session.health?.origin;
-  return Scaffold(appBar:AppBar(title:const Text('Plugin Marketplace')),body:ListView(padding:const EdgeInsets.all(16),children:[
-   const Text('Danh mục bản phát hành do máy chủ cung cấp. Chỉ đọc metadata; tương thích không đồng nghĩa đã cài, được cấp quyền hoặc chạy được trên Mobile.'),
-   if(origin==null)const Text('Kiểm tra kết nối máy chủ trong mục Kết nối OpenVietGIS trước.'),
+  return Scaffold(appBar:AppBar(title:const Text('Chợ ứng dụng')),body:ListView(padding:const EdgeInsets.all(16),children:[
+   if(origin==null)ListTile(leading:const Icon(Icons.cloud_outlined),title:const Text('Kết nối để xem danh mục'),subtitle:const Text('Chọn máy chủ OpenVietGIS của tổ chức.'),trailing:const Icon(Icons.chevron_right),onTap:()=>context.push('/cloud')),
+   ListTile(leading:const Icon(Icons.extension_outlined),title:const Text('Mở plugin cục bộ'),subtitle:const Text('Dùng gói ký số đã được phê duyệt trong dự án trên máy.'),trailing:const Icon(Icons.chevron_right),onTap:()=>context.push('/local-plugin')),
    if(origin!=null)Text('Máy chủ: $origin · $_host'),
    _inventoryPanel(),
    TextField(controller:_query,enabled:!_busy,maxLength:200,decoration:const InputDecoration(labelText:'Tìm plugin'),onChanged:(_){setState((){_next=null;_rows=[];_searched=false;});}),
@@ -122,8 +123,8 @@ class _MarketplacePageState extends State<MarketplacePage>{
     title:Text((row['envelope'] as Map)['extension_key'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
     subtitle:Text('${(row['envelope'] as Map)['publisher_id']} · v${(row['envelope'] as Map)['version']}'),
     children:[
-     ListTile(title:const Text('Phạm vi tương thích'),subtitle:Text((row['envelope'] as Map)['platforms'].toString())),
-     ListTile(title:const Text('Quyền yêu cầu'),subtitle:Text((row['envelope'] as Map)['permissions'].toString())),
+     ListTile(title:const Text('Nền tảng tương thích'),subtitle:Text(((row['envelope'] as Map)['platforms'] as List).join(' · '))),
+     ListTile(title:const Text('Quyền yêu cầu'),subtitle:Text(((row['envelope'] as Map)['permissions'] as List).isEmpty?'Không khai báo quyền':((row['envelope'] as Map)['permissions'] as List).join('\n'))),
      ListTile(title:const Text('Giấy phép'),subtitle:Text(row['license_required']==true?'Yêu cầu quyền sử dụng':'Không báo yêu cầu giấy phép')),
      ListTile(title:const Text('Digest bản phát hành'),subtitle:SelectableText(row['release_digest'].toString())),
      if(_inventory!=null)ListTile(title:const Text('Trạng thái trong dự án'),subtitle:Text(_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', ').isEmpty?'Không có kích hoạt phiên bản này':_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', '))),

@@ -1,4 +1,4 @@
-import {createContext,useContext,type ReactNode} from "react";
+import {createContext,useContext,useEffect,useState,type ComponentProps,type ReactNode} from "react";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
 import DesktopDisplayControl from "./DesktopDisplayControl";
 type PanelId="map"|"controls"|"tools"|"data"|"processing"|"cad"|"scene"|"attributes";
@@ -15,9 +15,11 @@ const panels:PanelSpec[]=[
  {id:"cad",title:"CAD native",render:Slot,placement:"within",referencePanel:"tools"},
  {id:"scene",title:"Địa cầu 3D offline",render:Slot,placement:"right",initialWidth:460}
 ];
-export default function UnifiedDockview({locked,...slots}:Slots&{locked:boolean}){
+export default function UnifiedDockview({locked,focusPanel,...slots}:Slots&{locked:boolean;focusPanel?:PanelId}){
  // A stable device-local presentation scope keeps the authoritative renderer
  // mounted while the parent opens and closes project handles.
+ const [api,setApi]=useState<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]>();
+ useEffect(()=>{if(!api||!focusPanel)return;api.getPanel(focusPanel)?.api.setActive();const added=api.onDidAddPanel(p=>{if(p.id===focusPanel)p.api.setActive()});return ()=>added.dispose()},[api,focusPanel]);
  const visible=panels.filter(p=>p.persistent||!!slots[p.id as PanelId]).map(p=>p.id);
- return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></Content.Provider>
+ return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed onReady={setApi} locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></Content.Provider>
 }
