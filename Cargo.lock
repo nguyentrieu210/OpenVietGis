@@ -1149,6 +1149,7 @@ dependencies = [
  "ovg-spatial",
  "ovg-storage",
  "ovg-sync",
+ "pdf-writer",
  "roxmltree",
  "rusqlite",
  "semver",
@@ -1162,6 +1163,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "ttf-parser",
  "unicode-general-category",
  "unicode-normalization",
  "url",
@@ -1314,6 +1316,18 @@ dependencies = [
  "redox_syscall 0.5.18",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "pdf-writer"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92a79477295a713c2ed425aa82a8b5d20cec3fdee203706cbe6f3854880c1c81"
+dependencies = [
+ "bitflags",
+ "itoa",
+ "memchr",
+ "ryu",
 ]
 
 [[package]]

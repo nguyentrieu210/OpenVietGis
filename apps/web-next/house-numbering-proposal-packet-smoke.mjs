@@ -7,6 +7,12 @@ try{
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Point",dimensions:"XY",fields:Object.keys(features(i)[0].attributes).map(name=>({field_id:name,name,type:"string"}))}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:"Point",coordinates:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=true,pluginCalls=0,chunkCalls=0,applied=false,bodySeen;
+ const proposalItems=Array.from({length:101},(_,i)=>({building_id:"building-"+(i+1)}));
+ const proposals=["approved","draft"].map((status,i)=>({
+   id:"p"+(i+1),scope_kind:"route",scope_id:"root",status,revision:i===0?3:1,rule_id:"rule",
+   rule_version:"Demo",rule_status:"authoritative",authority_ref:"TEST",item_count:proposalItems.length,
+   created_at:"2026-11-23",updated_at:"2026-11-23"
+ }));
  const group={id:'recovery-group',name:'Đường A hẻm C19',root:'a',prefix:'C19',status:'connected',members:[{key:'source-route:child',code:'route-b',name:'Đường A hẻm C19',source_id:'source-route',feature_id:'child',parent_code:'route-a',prefix:'C19'},{key:'source-route:extra',code:'route-c',name:'Đường A hẻm C19',source_id:'source-route',feature_id:'extra',parent_code:'route-a',prefix:'C19'}]};
  const missing={id:'task1',root:'a',prefix:'12',name:'Đường A hẻm 12',parent_prefix:'',children:2,buildings:7,examples:[{name:'Đường A hẻm 12/3',source_id:'source-route',feature_id:'child'}]};
  const candidate={code:"route-a",name:"Đường A",root:"a",prefix:"",distance_m:0,address_match:true,connected:true,current:true,state:"ready"};
@@ -32,8 +38,8 @@ try{
   else if(p.endsWith("/rules")){pluginCalls++;body={items:[{id:"rule",version:"Test rule",status:"draft"}]};}
   else if(p.endsWith("/areas")||p.endsWith("/buildings")){pluginCalls++;body={items:[]};}
   else if(p.endsWith("/numbering-targets")){const q=new URL(route.request().url()).searchParams;assert.equal(q.get("route_id"),"root");assert.equal(q.get("include_descendants"),"true");body={items:[{id:"b1",route_id:"root",parcel_ref:"Nhà một",eligibility:"eligible"},{id:"b2",route_id:"child",parcel_ref:"Nhà hai",eligibility:"eligible"}],total:2,truncated:false};}
-  else if(p.endsWith("/proposals")&&method==="GET")body={items:[{id:"p1",scope_kind:"route",scope_id:"root",status:"approved",revision:3,rule_id:"rule",rule_version:"Demo",rule_status:"authoritative",authority_ref:"TEST",item_count:2,created_at:"2026-11-23",updated_at:"2026-11-23"}],next_offset:null};
-  else if(p.endsWith("/proposals/p1")&&method==="GET")body={proposal:{id:"p1",scope_kind:"route",scope_id:"root",rule_id:"rule",status:"approved",revision:3,decision_comment:"TEST"},items:[{building_id:"b1"},{building_id:"b2"}]};
+  else if(p.endsWith("/proposals")&&method==="GET")body={items:proposals,next_offset:null};
+  else if(/\/proposals\/p[12]$/.test(p)&&method==="GET")body={proposal:proposals.find(item=>p.endsWith("/"+item.id)),items:proposalItems};
   else if(p.endsWith("/previews")&&method==="POST"){let data=route.request().postDataJSON();assert.deepEqual(data.building_ids,["b1","b2"]);assert.equal(data.rule_id,"rule");body={id:"p1",candidate_changes:[{building_id:"b1",route_id:"root",number:"2",side:"right",measure:10,reason:"empty_route_side"},{building_id:"b2",route_id:"child",number:"C19/2",side:"right",measure:10,reason:"empty_route_side"}],warnings:[],applied_at:null};}
   else if(p.endsWith("/previews/p1/apply")){applied=true;body={items:[]};}
   else if(p.endsWith("/features")){
@@ -75,7 +81,8 @@ try{
  assert.ok(applied);
   await dialog.getByRole("button",{name:"Phương án",exact:true}).click();
   await dialog.getByRole("heading",{name:"Hàng đợi trình duyệt số nhà"}).waitFor();
-  await dialog.getByRole("button",{name:"Mở để xử lý",exact:true}).click();
+  const openRow=status=>dialog.getByRole("row").filter({hasText:status}).getByRole("button",{name:"Mở để xử lý"}).click();
+  await openRow("Đã duyệt nội bộ");
   await dialog.getByText(/Đã mở lại phương án/).waitFor();
   const decision=dialog.getByRole("link",{name:"In dự thảo quyết định PDF"});
   const register=dialog.getByRole("link",{name:"Xuất danh sách số nhà Excel"});
@@ -85,6 +92,17 @@ try{
   assert.match(await plates.getAttribute("href"),/packets\/plates\?offset=0&limit=24$/);
   await dialog.getByLabel("Lô QR bắt đầu từ").fill("24");
   assert.match(await plates.getAttribute("href"),/offset=24&limit=24/);
+  const batch=dialog.getByLabel("Phạm vi phụ lục");
+  const appendix=dialog.getByRole("link",{name:/Tải phụ lục PDF/});
+  assert.match(await appendix.getAttribute("href"),/p1\/packets\/appendix\?offset=0&limit=100$/);
+  await batch.selectOption("100");
+  assert.match(await appendix.textContent(),/101–101/);
+  assert.match(await plates.getAttribute("href"),/offset=24&limit=24/);
+  await openRow("Dự thảo");
+  assert.match(await appendix.getAttribute("href"),/p2\/packets\/appendix\?offset=0&limit=100$/);
+  await batch.selectOption("100");
+  assert.match(await appendix.getAttribute("href"),/p2\/packets\/appendix\?offset=100&limit=100$/);
+  assert.equal(await plates.count(),0);
   console.log("PASS proposal queue, re-open and printable draft, register, QR links");
  console.log("PASS route tree target scope, safe preview and explicit confirmation");
  await dialog.getByRole("button",{name:"Đóng",exact:true}).click();

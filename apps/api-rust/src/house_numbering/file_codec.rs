@@ -15,6 +15,7 @@ mod csv_import;
 mod dxf_import;
 mod export;
 mod import;
+mod packet_pdf;
 mod register;
 mod shape_import;
 mod shapefile_zip;
@@ -31,8 +32,13 @@ fn unavailable() -> AppError {
 
 type Encoder = fn(&Value, usize) -> Result<Vec<u8>, AppError>;
 fn native_encoder(req: &Value) -> Option<Encoder> {
-    if req["action"] == "packet" && req["kind"] == "register" {
-        return Some(register::encode);
+    if req["action"] == "packet" {
+        return match req["kind"].as_str()? {
+            "register" => Some(register::encode),
+            "decision" => Some(packet_pdf::decision),
+            "appendix" => Some(packet_pdf::appendix),
+            _ => None,
+        };
     }
     if req["action"] != "export" {
         return None;

@@ -144,6 +144,16 @@ try {
   const workbook=await received;
   expect(workbook.suggestedFilename()).toBe("numbering-register.xlsx");
   await workbook.saveAs(join(downloads,workbook.suggestedFilename()));
+  for (const [label, filename] of [
+    ["In dự thảo quyết định PDF","decision-draft.pdf"],
+    ["Tải phụ lục PDF · hồ sơ 1–1","numbering-appendix.pdf"],
+  ]) {
+    const saved = page.waitForEvent("download");
+    await workbench.getByRole("link",{name:label,exact:true}).click();
+    const pdf = await saved;
+    expect(pdf.suggestedFilename()).toBe(filename);
+    await pdf.saveAs(join(downloads,filename));
+  }
 
   // A delayed, denied read must not expose the previous proposal's packet links.
   const detail="**/proposals/"+proposalId;

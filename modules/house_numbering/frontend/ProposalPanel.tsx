@@ -21,6 +21,7 @@ import { useReloadable } from "./hooks";
 type Props = { organizationId: string; projectId: string };
 
 const statusNames = { draft: "Dự thảo", submitted: "Chờ duyệt", approved: "Đã duyệt nội bộ" } as const;
+const appendixBatchSize = 100;
 
 export function ProposalPanel(props: Props) {
   return <ProjectProposals key={props.organizationId+"/"+props.projectId} {...props}/>;
@@ -45,6 +46,8 @@ function ProjectProposals({ organizationId, projectId }: Props) {
   const [queueStatus,setQueueStatus] = useState<"all"|"draft"|"submitted"|"approved">("all");
   const [queueOffset,setQueueOffset] = useState(0);
   const [qrOffset,setQrOffset] = useState(0);
+  const [appendixOffset, setAppendixOffset] = useState(0);
+  const [itemCount, setItemCount] = useState(0);
   const queue=useReloadable(()=>listHouseNumberingProposals(hnClient,organizationId,projectId,{
     ...(queueStatus==="all"?{}:{status:queueStatus}),offset:queueOffset,limit:100
   }),[organizationId,projectId,queueStatus,queueOffset]);
@@ -105,6 +108,8 @@ function ProjectProposals({ organizationId, projectId }: Props) {
   function beginSelection(message: string) {
     setPendingMessage(message);
     setProposal(null);
+    setItemCount(0);
+    setAppendixOffset(0);
     setComment("");
     setError(null);
     setNotice(null);
@@ -117,6 +122,7 @@ function ProjectProposals({ organizationId, projectId }: Props) {
       const result = await getHouseNumberingProposal(hnClient, organizationId, projectId, id);
       if (selection.current !== current) return;
       setProposal(result.proposal);
+      setItemCount(result.items.length);
       setQrOffset(0);
       setNotice(`Đã mở lại phương án ${id.slice(0,8)} · ${result.items.length} hồ sơ.`);
     } catch (err) {
@@ -136,6 +142,7 @@ function ProjectProposals({ organizationId, projectId }: Props) {
         });
         if (selection.current === current) {
           setProposal(result.proposal);
+          setItemCount(result.items.length);
           setQrOffset(0);
           setNotice("Đã tạo phương án dự thảo. Có thể trình duyệt hoặc tải tài liệu đối soát.");
         }
@@ -368,8 +375,18 @@ function ProjectProposals({ organizationId, projectId }: Props) {
           <div className="hn-actions">
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"decision")}>In dự thảo quyết định PDF</a>
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"register")}>Xuất danh sách số nhà Excel</a>
-            <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"appendix",{offset:qrOffset,limit:24})}>In phụ lục PDF (24 hồ sơ)</a>
           </div>
+          {itemCount > 0 && <div className="hn-form">
+            {itemCount > appendixBatchSize && <label>Phạm vi phụ lục
+              <select value={appendixOffset} onChange={e => setAppendixOffset(Number(e.target.value))}>
+                {Array.from({length: Math.ceil(itemCount / appendixBatchSize)}, (_, page) => {
+                  const start = page * appendixBatchSize;
+                  return <option key={start} value={start}>Hồ sơ {start + 1}–{Math.min(start + appendixBatchSize, itemCount)} trong {itemCount}</option>;
+                })}
+              </select>
+            </label>}
+            <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"appendix",{offset:appendixOffset,limit:appendixBatchSize})}>Tải phụ lục PDF · hồ sơ {appendixOffset + 1}–{Math.min(appendixOffset + appendixBatchSize, itemCount)}</a>
+          </div>}
           {proposal.status==="approved" ? <>
             <p className="hn-muted">Mẫu biển QR chỉ lấy số nhà đã duyệt và còn hiệu lực. QR trỏ tới bản đồ GIS nội bộ, yêu cầu tài khoản có quyền truy cập.</p>
             <div className="hn-form"><label>Trang in QR (24 biển/trang tải)<input aria-label="Lô QR bắt đầu từ" type="number" min={0} step={24} value={qrOffset} onChange={e=>setQrOffset(Math.max(0,Number(e.target.value)||0))}/></label>

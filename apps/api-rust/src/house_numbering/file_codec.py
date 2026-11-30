@@ -5,7 +5,6 @@ import io
 import json
 import resource
 import zipfile
-from datetime import date
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -308,74 +307,6 @@ def pdf(pages: list[Image.Image]) -> bytes:
     return out.getvalue()
 
 
-def appendix_pages(p: dict[str, Any], rows: list[dict[str, Any]]) -> list[Image.Image]:
-    pages = []
-    for start in range(0, len(rows), 27):
-        im, d = page(
-            "DANH SÁCH SỐ NHÀ KÈM PHƯƠNG ÁN", "PHỤ LỤC – TRÍCH XUẤT DỮ LIỆU NỘI BỘ"
-        )
-        put(d, "Phương án: " + str(p["id"]), 90, 215, 1060, 19)
-        for x, v in (
-            (90, "STT"),
-            (155, "Số nhà"),
-            (365, "Đường/hẻm"),
-            (800, "Thửa/Mã công trình"),
-        ):
-            put(d, v, x, 273, 340, 21, True)
-        d.line((85, 315, 1155, 315), fill="#334155", width=2)
-        for i, row in enumerate(rows[start : start + 27]):
-            y = 334 + i * 47
-            put(d, start + i + 1, 91, y, 55, 20)
-            put(
-                d,
-                row.get("number_text") or row["proposed_number"],
-                155,
-                y,
-                190,
-                20,
-                True,
-            )
-            put(d, row.get("route_name") or "Chưa có", 365, y, 423, 20)
-            put(d, row.get("parcel_ref") or row["building_id"], 800, y, 342, 19)
-        put(
-            d,
-            f"Trang phụ lục {len(pages) + 1} · Tổng {len(rows)} hồ sơ",
-            90,
-            1650,
-            1040,
-            18,
-        )
-        pages.append(im)
-    return pages
-
-
-def decision_draft(p: dict[str, Any], rows: list[dict[str, Any]]) -> bytes:
-    im, d = page(
-        "DỰ THẢO QUYẾT ĐỊNH CẤP SỐ NHÀ", "DỰ THẢO – CHƯA KÝ – KHÔNG CÓ GIÁ TRỊ PHÁP LÝ"
-    )
-    lines = [
-        "Cơ quan có thẩm quyền: [GHI TÊN CƠ QUAN BAN HÀNH]",
-        "Số quyết định: [CHƯA CẤP SỐ VĂN BẢN]",
-        "Ngày soạn mẫu: " + date.today().strftime("%d/%m/%Y"),
-        "Căn cứ quy tắc: " + str(p.get("authority_ref") or "[CHƯA BỔ SUNG]"),
-        "Căn cứ hồ sơ khảo sát, xác minh và đối chiếu số nhà.",
-        "Điều 1. Dự thảo phê duyệt danh sách số nhà theo bảng kê kèm theo.",
-        f"Số lượng công trình: {len(rows)}.",
-        f"Trạng thái quy trình nội bộ: {p['status'].upper()}.",
-        "Điều 2. Rà soát điều kiện pháp lý, hồ sơ và các bên liên quan.",
-        "Điều 3. Hiệu lực theo quyết định được ký và ban hành hợp lệ.",
-        "Nơi nhận: [BỔ SUNG]",
-        "Người có thẩm quyền ký: [BỔ SUNG]",
-        "Chữ ký, dấu: [CHƯA CÓ]",
-        "",
-        "Bảng kê chi tiết xuất Excel/PDF riêng từ phương án này.",
-        "Đây là mẫu trình ký, KHÔNG phải quyết định hành chính đã ban hành.",
-    ]
-    for i, v in enumerate(lines):
-        put(d, v, 92, 235 + i * 78, 1020, 23)
-    return pdf([im])
-
-
 def qr_house_link(*, org: UUID, project: UUID, source: UUID, feature: str) -> str:
     """Canonical /app URL; never use the unsupported /app/projects/... path."""
     if not feature or len(feature) > 128:
@@ -476,11 +407,7 @@ def run(req):
     elif action == "packet":
         p, rows = req["proposal"], req["rows"]
         kind = req["kind"]
-        if kind == "decision":
-            data = decision_draft(p, rows)
-        elif kind == "appendix":
-            data = pdf(appendix_pages(p, rows))
-        elif kind == "plates":
+        if kind == "plates":
             data = plates_pdf(p, rows, UUID(req["org"]), UUID(req["project"]),
                               0, len(rows))
         else:

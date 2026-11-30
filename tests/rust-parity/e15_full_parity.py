@@ -4194,8 +4194,143 @@ def check_register_scale(binary: Path, work: Path) -> None:
     )
 
 
+def packet_pdf_pages(data: bytes):
+    import io
+    from pypdf import PdfReader
+
+    pages = PdfReader(io.BytesIO(data), strict=True).pages
+    for page in pages:
+        req(
+            abs(float(page.mediabox.width) - 595.2) < 0.02
+            and abs(float(page.mediabox.height) - 841.92) < 0.02,
+            "packet page geometry",
+        )
+    return pages
+
+
+def check_packet_pdf_forms(binary: Path, work: Path):
+    from unittest.mock import patch
+    from modules.house_numbering import proposal_packet as reference
+
+    folder = work / "packet-pdf"
+    folder.mkdir()
+    proposal = {
+        "id": str(uuid4()),
+        "status": "approved",
+        "authority_ref": "Quyết định số 0017/ĐC",
+    }
+    rows = [
+        {
+            "building_id": f"CT-{i}",
+            "number_text": None if i % 2 else f"{i:04d}",
+            "proposed_number": f"H{i:04d}",
+            "route_name": f"Hẻm Đỗ Quyên {i}",
+            "parcel_ref": f"Thửa {i}",
+        }
+        for i in range(1, 101)
+    ]
+    for kind in ("decision", "appendix"):
+        payload = {"action": "packet", "kind": kind, "proposal": proposal, "rows": rows}
+        (folder / "request.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+        run = subprocess.run(
+            [binary, "--house-numbering-export"],
+            cwd=folder,
+            capture_output=True,
+            timeout=35,
+            check=True,
+        )
+        req(json.loads(run.stdout) == {"ok": True}, f"{kind} CLI")
+        native = (folder / "output.bin").read_bytes()
+        (folder / f"{kind}.pdf").write_bytes(native)
+        # The reference draws text into bitmaps. Observe its actual print calls per page
+        # and render it as usual; the native PDF must expose the same readable content.
+        expected = []
+
+        def record(draw, value, x, y, *args, **kwargs):
+            if (x, y) == (80, 82):
+                expected.append([])
+            expected[-1].append(str(value))
+            return original(draw, value, x, y, *args, **kwargs)
+
+        original = reference.put
+        with patch.object(reference, "put", record):
+            image_pdf = (
+                reference.decision_draft(proposal, rows)
+                if kind == "decision"
+                else reference.pdf(reference.appendix_pages(proposal, rows))
+            )
+        (folder / f"{kind}-reference.pdf").write_bytes(image_pdf)
+        pages = packet_pdf_pages(native)
+        req(
+            len(pages)
+            == len(packet_pdf_pages(image_pdf))
+            == len(expected)
+            == (1 if kind == "decision" else 4),
+            f"{kind} pagination",
+        )
+        for page, fields in zip(pages, expected, strict=True):
+            actual = "".join(page.extract_text().split())
+            required = "".join("".join(fields).split())
+            req(actual == required, f"{kind} printed fields differ: {actual[:120]}")
+    print(
+        "E15 native packet PDF forms PASS (two A4 forms, all printed fields and 100 rows across four appendix pages)"
+    )
+
+
+def check_packet_downloads(ctx: Ctx, proposal: str, state: str):
+    path = f"/proposals/{proposal}/packets/"
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    for kind, filename in (
+        ("decision", "decision-draft.pdf"),
+        ("appendix", "numbering-appendix.pdf"),
+    ):
+        reference = ctx.call("o", "GET", path + kind)
+        native = ctx.call("r", "GET", path + kind)
+        req(native.status_code == reference.status_code == 200, f"{kind} availability")
+        req(
+            native.headers["content-type"] == "application/pdf"
+            and filename in native.headers["content-disposition"]
+            and "private" in native.headers["cache-control"]
+            and "no-store" in native.headers["cache-control"],
+            f"{kind} download headers",
+        )
+        req(
+            len(packet_pdf_pages(native.content))
+            == len(packet_pdf_pages(reference.content))
+            == 1,
+            f"{kind} pages",
+        )
+        content = packet_pdf_pages(native.content)[0].extract_text()
+        if kind == "decision":
+            req(
+                "DỰ THẢO – CHƯA KÝ" in content
+                and f"{state.upper()}." in content
+                and "Số lượng công trình: 1." in content,
+                "draft notice or counts",
+            )
+        else:
+            req(
+                proposal in content and "Thửa mới" in content,
+                "appendix proposal or parcel identity",
+            )
+        req(
+            ctx.call("r", "GET", path + kind, headers=foreign).status_code
+            in (403, 404),
+            f"foreign {kind}",
+        )
+    for side in ("o", "r"):
+        result = ctx.call(side, "GET", path + "appendix?offset=1&limit=100")
+        req(
+            result.status_code in (400, 422)
+            and result.json().get("code") == "EMPTY_APPENDIX_BATCH",
+            "empty appendix slice",
+        )
+
+
 def check_register(
-    ctx: Ctx, route: str, building: str
+    ctx: Ctx, route: str, building: str, *, packet_pdfs: bool = False
 ) -> tuple[str, str, dict[str, bytes]]:
     def post(path, **kwargs):
         response = ctx.call("r", "POST", path, **kwargs)
@@ -4232,6 +4367,8 @@ def check_register(
                 json={"action": action, "expected_revision": proposal["revision"]},
             )
         expected = ctx.call("o", "GET", path)
+        if packet_pdfs:
+            check_packet_downloads(ctx, proposal["id"], proposal["status"])
         actual = ctx.call("r", "GET", path)
         req(
             actual.status_code == expected.status_code == 200,
@@ -4255,6 +4392,78 @@ def check_register(
             "foreign register download",
         )
     return proposal["id"], second["id"], parts
+
+
+def check_appendix_ranges(ctx: Ctx, approved_id: str):
+    parent = ctx.call("r", "GET", "/proposals/" + approved_id).json()["proposal"]
+    route, rule = parent["scope_id"], parent["rule_id"]
+    org, project, actor = (ctx.fx[k] for k in ("org_a_id", "project_a_id", "user_a_id"))
+    points = {f"P{i:03d}": f"POINT({i} {i})" for i in range(1, 102)}
+    source = seed_source(ctx.owner_url, ctx.fx, "Point", points)
+    with psycopg.connect(ctx.owner_url) as conn:
+        ids = conn.execute(
+            """
+            WITH buildings AS (
+                INSERT INTO house_numbering.buildings (id,organization_id,project_id,parcel_ref,
+                    linked_source_id,linked_feature_id,route_id,created_by_actor_id,updated_by_actor_id,
+                    created_at,updated_at)
+                SELECT gen_random_uuid(),%s,%s,'Thửa ' || feature_id,%s,feature_id,%s,%s,%s,now(),now()
+                FROM spatial.reference_features WHERE source_id=%s RETURNING id,linked_feature_id
+            )
+            INSERT INTO house_numbering.address_numbers (id,organization_id,project_id,building_id,
+                route_id,number_text,kind,side,measure_m,rule_id,revision,created_by_actor_id,
+                updated_by_actor_id,created_at,updated_at)
+            SELECT gen_random_uuid(),%s,%s,id,%s,linked_feature_id,'proposed','right',12.5,%s,1,
+                %s,%s,now(),now() FROM buildings RETURNING building_id
+        """,
+            (
+                org,
+                project,
+                source,
+                route,
+                actor,
+                actor,
+                source,
+                org,
+                project,
+                route,
+                rule,
+                actor,
+                actor,
+            ),
+        ).fetchall()
+    req(len(ids) == 101, "appendix range fixture")
+    result = ctx.call(
+        "r",
+        "POST",
+        "/proposals",
+        json={
+            "scope_kind": "route",
+            "scope_id": route,
+            "rule_id": rule,
+            "building_ids": [str(row[0]) for row in ids],
+        },
+    )
+    req(result.status_code == 201, "create 101-building draft: " + result.text[:180])
+    proposal = result.json()["proposal"]["id"]
+    for offset, count in ((0, 100), (100, 1)):
+        path = f"/proposals/{proposal}/packets/appendix?offset={offset}&limit=100"
+        native = ctx.call("r", "GET", path)
+        original = ctx.call("o", "GET", path)
+        req(
+            native.status_code == original.status_code == 200,
+            "read draft appendix range",
+        )
+        pages = packet_pdf_pages(native.content)
+        req(
+            len(pages) == len(packet_pdf_pages(original.content)) == (count + 26) // 27,
+            "selected page count",
+        )
+        text = " ".join(page.extract_text() for page in pages)
+        parcels = re.findall(r"Thửa (P\d{3})", text)
+        expected = [f"P{i:03d}" for i in range(offset + 1, offset + count + 1)]
+        req(parcels == expected, "wrong rows or order in the selected appendix range")
+    print("E15 PostGIS draft appendix PASS (100 + 1 ordered rows, four pages then one)")
 
 
 def check_shape_scale(ctx: Ctx) -> None:
@@ -4375,7 +4584,10 @@ def main() -> int:
     ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
     ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
     ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
+    ap.add_argument("--packet-pdfs", action="store_true", help="Check native decision and appendix PDFs and their reference forms (test dependency: pypdf).")
     args = ap.parse_args()
+    if args.packet_pdfs:
+        args.native_exports_only = True
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
     admin_url = os.environ.get("OVG_PARITY_PG_ADMIN_URL", baseline.DEFAULT_ADMIN_PG_URL)
@@ -4443,7 +4655,9 @@ def main() -> int:
                             return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
                         check_register_scale(binary, work)
-                        register_id, second_id, register = check_register(ctx, *check_native_exports(ctx))
+                        if args.packet_pdfs:
+                            check_packet_pdf_forms(binary, work)
+                        register_id, second_id, register = check_register(ctx, *check_native_exports(ctx), packet_pdfs=args.packet_pdfs)
                         if args.export_browser:
 
                             import ezdxf
@@ -4459,6 +4673,9 @@ def main() -> int:
                             req(register_parts((work / "numbering-register.xlsx").read_bytes()) == register,
                                 "downloaded Workbench register differs from the approved proposal")
                             print("E15 native proposal register PASS (draft, submitted, approved, foreign scope, browser download)")
+                            for kind, filename in (("decision","decision-draft.pdf"),("appendix","numbering-appendix.pdf")):
+                                direct = ctx.call("r","GET",f"/proposals/{register_id}/packets/{kind}")
+                                req(direct.content == (work / filename).read_bytes(), f"{kind} browser download differs from API")
                             drawing = ezdxf.readfile(work / "browser.dxf")
                             audit = drawing.audit()
                             req(not audit.errors and not audit.fixes, "Workbench DXF needs repair")
@@ -4555,6 +4772,8 @@ def main() -> int:
                             print("E15 Workbench DXF PASS (source EPSG, saved label, insertion X and replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
+                        if args.packet_pdfs:
+                            check_appendix_ranges(ctx, register_id)
                         return 0
                     batch_hierarchy(ctx)
                     batch_buildings(ctx)
