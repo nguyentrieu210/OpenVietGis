@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:path_provider/path_provider.dart';
-import '../../src/rust/api/simple.dart';
+import 'package:openvietgis_mobile/src/rust/api/simple.dart';
 
 const _background='{"version":8,"sources":{},"layers":[{"id":"background","type":"background","paint":{"background-color":"#e9efed"}}]}';
 class _Lease{
@@ -27,7 +27,7 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
  MapLibreMapController? _map;
  late Set<String> _visible;
  _Lease? _current;
- bool _ready=false,_running=false,_pending=false,_foreground=true,_fatal=false;
+ bool _ready=false,_running=false,_pending=false,_foreground=true,_fatal=false,_pinned=false;
  int _epoch=0;
  Timer? _timer;
  String? _lastKey,_error,_info;
@@ -35,7 +35,7 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
  @override void initState(){super.initState();_visible={widget.initialLayer};WidgetsBinding.instance.addObserver(this);}
  @override void dispose(){_epoch++;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);final old=_current;if(old!=null)unawaited(widget.project.releaseTileArchive(lease:old.id).catchError((Object _){}));super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){_foreground=state==AppLifecycleState.resumed;_epoch++;_timer?.cancel();if(_foreground)_schedule();}
- void _schedule(){_epoch++;_timer?.cancel();if(!_ready||!_foreground||_fatal)return;_timer=Timer(const Duration(milliseconds:250),(){_pending=true;unawaited(_drain());});}
+ void _schedule(){_epoch++;_timer?.cancel();if(!_ready||!_foreground||_fatal||_pinned)return;_timer=Timer(const Duration(milliseconds:250),(){_pending=true;unawaited(_drain());});}
  Future<void> _remove(MapLibreMapController map,_Lease lease)async{
   // Remove native style references before releasing the underlying file.
   for(final l in lease.renderLayers.reversed){await map.removeLayer(l);}
@@ -46,7 +46,7 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
  Future<void> _drain()async{
   if(_running)return;_running=true;if(mounted)setState((){});
   try{
-   while(mounted&&_pending&&_foreground&&!_fatal){
+   while(mounted&&_pending&&_foreground&&!_fatal&&!_pinned){
     _pending=false;final epoch=_epoch,map=_map;
     if(map==null)break;
     _Lease? next;
@@ -93,6 +93,12 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
    }
   }finally{_running=false;if(mounted)setState((){});}
  }
+ void _togglePin(){
+  if(_running||_fatal||_current==null||_error!=null)return;
+  _timer?.cancel();_epoch++;_pending=false;
+  setState(()=>_pinned=!_pinned);
+  if(!_pinned){_lastKey=null;_schedule();}
+ }
  Future<void> _selectLayers()async{
   final selected=Set<String>.from(_visible);
   final ok=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(d,update)=>AlertDialog(
@@ -122,8 +128,9 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
  }
  @override Widget build(BuildContext context)=>PopScope(canPop:!_running,child:Scaffold(
   appBar:AppBar(title:const Text('Unified MVT · xem bản đồ'),actions:[
-   IconButton(tooltip:'Lớp',onPressed:_running||_fatal?null:()=>unawaited(_selectLayers()),icon:const Icon(Icons.layers)),
-   IconButton(tooltip:'Tải lại',onPressed:_running||_fatal?null:(){_lastKey=null;_schedule();},icon:const Icon(Icons.refresh))
+   IconButton(tooltip:'Lớp',onPressed:_running||_fatal||_pinned?null:()=>unawaited(_selectLayers()),icon:const Icon(Icons.layers)),
+   IconButton(tooltip:_pinned?'Bỏ giữ vùng tile':'Giữ vùng tile ngoại tuyến trong phiên',onPressed:_running||_fatal||_current==null||_error!=null?null:_togglePin,icon:Icon(_pinned?Icons.lock:Icons.lock_open)),
+   IconButton(tooltip:'Tải lại',onPressed:_running||_fatal||_pinned?null:(){_lastKey=null;_schedule();},icon:const Icon(Icons.refresh))
   ]),
   body:Stack(children:[
    Positioned.fill(child:MapLibreMap(styleString:_background,initialCameraPosition:const CameraPosition(target:LatLng(11,106.7),zoom:8),trackCameraPosition:true,onMapCreated:(m)=>_map=m,onStyleLoadedCallback:(){_ready=true;_schedule();},onCameraIdle:_schedule,onMapClick:(p,c)=>unawaited(_pick(p)))),
@@ -131,7 +138,7 @@ class _UnifiedMvtMapState extends State<UnifiedMvtMap> with WidgetsBindingObserv
     Text('Revision ${widget.revision} · ${_visible.length} lớp · ${_info??"Chờ tile"}'),
     if(_running)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!),if(_fatal)const Text('Đóng bản đồ và mở lại để phục hồi nguồn tile.'),
-    const Text('MVT chỉ xem; chỉnh sửa dùng Unified Map. Archive tạm, không tải mạng.')
+    Text(_pinned?'Đang giữ archive của vùng đã tạo ở một mức zoom. Di chuyển ngoài vùng có thể không có tile. Tự giải phóng khi đóng màn hình.':'MVT chỉ xem; tạo tile từ dữ liệu local, không tải mạng. Có thể giữ archive hiện tại trong phiên.')
    ]))))
   ])));
 }

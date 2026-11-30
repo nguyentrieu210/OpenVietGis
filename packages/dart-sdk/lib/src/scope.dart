@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+
 /// Explicit HTTPS origin and server/account/project scope.
 final class Scope {
   final Uri origin;
@@ -18,4 +21,10 @@ final class Scope {
       pathSegments:['api','v1','organizations',organization,'projects',project,'integration-hub','managed',...path],
       queryParameters:query);
   bool same(Scope other)=>origin==other.origin&&issuer==other.issuer&&subject==other.subject&&organization==other.organization&&project==other.project&&session==other.session;
+}
+
+/// Opaque, domain-separated storage key; contains no token or user-readable ID.
+String mobileVaultScope(Scope scope,String device){
+ if(!Scope.isUuid(device))throw ArgumentError('INVALID_DEVICE');
+ return sha256.convert(utf8.encode(jsonEncode(['ovg-mobile-refresh-v1',scope.origin.origin,scope.issuer,scope.subject,scope.organization,scope.project,scope.session,device]))).toString();
 }
