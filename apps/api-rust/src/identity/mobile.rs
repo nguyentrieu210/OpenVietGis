@@ -88,6 +88,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/auth/session", get(session))
         .route("/mobile/auth/revoke", post(revoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers", get(project_layers))
+        .route("/mobile/organizations/{org}/projects/{project}/ai-context", get(mobile_ai_context))
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .route("/mobile/organizations/{org}/projects/{project}/tilesets", get(mobile_tilesets))
         .route("/mobile/organizations/{org}/projects/{project}/tilesets/{id}", get(mobile_tileset_manifest))
@@ -583,4 +584,14 @@ async fn mobile_tileset_manifest(State(state):State<AppState>,Path((org,project,
  if serde_json::to_vec(&manifest).map_err(|_|unavailable())?.len()>512*1024{return Err(IdentityError::Http(StatusCode::PAYLOAD_TOO_LARGE,"manifest limit"));}
  read.commit().await?;
  Ok(no_store(json!({"tileset_id":id,"organization_id":org,"project_id":project,"manifest":manifest})))
+}
+
+async fn mobile_ai_context(State(state):State<AppState>,Path((org,project)):Path<(Uuid,Uuid)>,headers:HeaderMap)->Result<PrivateJson<Value>,IdentityError>{
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;let pool=database(&state)?;
+ let actor=mobile::authenticate(pool,&client,raw).await.map_err(map_error)?;
+ let read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(pool,org,project,&client,raw).await?;
+ let allowed=std::env::var("OVG_MOBILE_AI_ALLOWED_USERS").ok().is_some_and(|v|v.split(',').any(|x|x.trim()==actor.user_id.to_string()));
+ if !allowed{return Err(IdentityError::Http(StatusCode::FORBIDDEN,"mobile AI not enrolled"));}
+ read.commit().await?;
+ Ok(no_store(json!({"user_id":actor.user_id,"session_id":actor.session_id,"organization_id":org,"project_id":project,"profile":"mobile_metadata_only"})))
 }

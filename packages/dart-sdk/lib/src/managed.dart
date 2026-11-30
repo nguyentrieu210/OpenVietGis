@@ -93,6 +93,10 @@ final class ManagedClient {
     if(!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');
     return _request('GET',_registry([..._mobileProject,'commits',operationId]));
   }
+  Future<Json> mobileAi(String action,Json body){
+    if(!['providers','run','status','cancel'].contains(action))throw ArgumentError('Invalid AI action');
+    return _request('POST',scope.origin.replace(pathSegments:['ai-copilot','agent','mobile',scope.organization,scope.project,action]),utf8.encode(jsonEncode(body)));
+  }
   Future<Json> mobileTilesets()=>_request('GET',_registry([..._mobileProject,'tilesets']));
   Future<Json> mobileTilesetManifest(String id){_id(id);return _request('GET',_registry([..._mobileProject,'tilesets',id]));}
   Future<Json> mobilePluginRuntime(String manifest,String host){

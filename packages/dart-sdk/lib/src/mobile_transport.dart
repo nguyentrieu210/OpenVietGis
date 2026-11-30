@@ -44,6 +44,7 @@ final class ScopedMobileTransport implements HumanTransport {
     if (uri.scheme != 'https' || uri.origin != scope.origin.origin ||
         uri.userInfo.isNotEmpty || uri.hasFragment) return false;
     final p = uri.pathSegments;
+    if(p.length==6&&p[0]=='ai-copilot'&&p[1]=='agent'&&p[2]=='mobile'&&p[3]==scope.organization&&p[4]==scope.project&&['providers','run','status','cancel'].contains(p[5])&&!uri.hasQuery)return true;
     if (p.length < 3 || p[0] != 'api' || p[1] != 'v1' ||
         p.any((s) => s.isEmpty || s == '.' || s == '..' || s.contains('/') || s.contains('\\'))) return false;
     if (p[2] == 'mobile') {
@@ -96,6 +97,7 @@ final class ScopedMobileTransport implements HumanTransport {
   @override Future<http.StreamedResponse> send(http.Request request) async {
     _active();
     if (!_allowed(request.url) ||
+        (request.url.pathSegments.first=='ai-copilot'&&request.method!='POST') ||
         (request.url.pathSegments[2]=='mobile' && (request.url.pathSegments.length==10&&request.url.pathSegments[7]=='plugins' ? !['GET','POST'].contains(request.method) : ['offline-package','commits'].contains(request.url.pathSegments.last) ? request.method!='POST' : request.method!='GET')) ||
         !['GET','POST','PATCH','PUT','DELETE'].contains(request.method) ||
         request.headers.keys.any((k) => !['accept','content-type'].contains(k.toLowerCase()))) {
