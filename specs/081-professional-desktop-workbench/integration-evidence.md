@@ -35,3 +35,11 @@ All commands in this section returned exit code 0. JavaScript checks used Node 2
 | Repository CI | The base [main CI run](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46365752813) failed workflow-policy and legacy backend checks. The candidate fixes the observed strict TypeScript errors and Flutter catalog import error. Full integration CI and release signoff remain open. |
 
 The candidate remains Draft. No SPEC acceptance checkbox is changed. No migration, live staging change or release is included.
+
+## Follow-up checks
+
+- `cargo test --locked -p openvietgis-api-rust navigation:: --lib` on `4c2219dc`, with the workspace-pinned toolchain, exited 0. Eight navigation tests passed, including provider normalization, routing profiles, fixed attribution, budget and credential cooldown.
+- Web build and `node spec070-navigation-smoke.mts` exited 0 on `413e2d21693cb12fb442d85a4d8b210eadc50461`. The narrow-screen test verifies a 40 × 40 CSS pixel close target. Build ID `c3d7094365bb946fd231aaf1`. Manifest SHA-256 `ef59175683b59849cffcb0a77b15f8518d6a80212d2c6f3353536bd4c0cb57f9`.
+- `corepack pnpm validate:canonical-smoke` on `4c2219dc` exited 1 at the Copilot fixture. Its wait for the legacy `.ai-copilot-host` timed out on the default Dockview route. [GitHub hosted reproduction](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46409757707/job/141817301569).
+- The GitHub development check on `4c2219dc` also failed Rust formatting in unchanged code and Python lint in the existing migration and tools. These checks remain BLOCKED. [Development checks](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46409757734).
+- The Flutter job on `4c2219dc` passed on GitHub. [Flutter qualification job](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46409757751/job/141817301174).
