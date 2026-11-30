@@ -19,6 +19,8 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [x] **A3 · Đồng bộ khảo sát từ Web qua API Rust.** Phát hành gói, sửa và thêm điểm sau khi ngắt mạng, khởi động lại trình duyệt rồi kết nối. Đối chiếu biên nhận và kiểm gửi lại giữa Rust và phiên bản cũ. Bằng chứng nằm trong [plan](plan.md).
+
 - [x] **A3 · Bản đồ khảo sát Web khi mất mạng.** Hiển thị và chọn điểm mới lưu trên thiết bị. Đã kiểm tra mở lại Chromium khi mất mạng, giữ nguyên bản sửa thuộc tính và tọa độ đã ghi. Phạm vi và kết quả API đi kèm nằm trong [plan](plan.md).
 
 - [ ] **A1 · Một giao diện GIS cho Web và Desktop.** Đối chiếu cùng dự án, kích thước cửa sổ, lệnh, cách mở bảng thuộc tính và tỷ lệ trên bản đồ. Kiểm lại lưu, lưu bản sao và mở lại qua adapter dự án của từng host.

@@ -2,57 +2,13 @@
 use super::export::{checked_columns, Output};
 use ovg_core::AppError;
 use serde_json::Value;
-use unicode_general_category::{get_general_category, GeneralCategory};
-
-// csv.DictWriter used str(value) on lists and objects. Preserve those artifact
-// bytes, including Python's quote choice and Unicode 14 printable categories.
-fn quoted(out: &mut Output, text: &str) -> Result<(), AppError> {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        b'"'
-    } else {
-        b'\''
-    };
-    out.append(&[quote])?;
-    for ch in text.chars() {
-        match ch {
-            '\n' => out.append(br"\n")?,
-            '\t' => out.append(br"\t")?,
-            '\r' => out.append(br"\r")?,
-            '\\' => out.append(br"\\")?,
-            c if c == char::from(quote) => out.append(&[b'\\', quote])?,
-            c if c != ' '
-                && matches!(
-                    get_general_category(c),
-                    GeneralCategory::Control
-                        | GeneralCategory::Format
-                        | GeneralCategory::LineSeparator
-                        | GeneralCategory::ParagraphSeparator
-                        | GeneralCategory::PrivateUse
-                        | GeneralCategory::SpaceSeparator
-                        | GeneralCategory::Unassigned
-                ) =>
-            {
-                let code = u32::from(c);
-                let escaped = match code {
-                    0..=255 => format!("\\x{code:02x}"),
-                    256..=65535 => format!("\\u{code:04x}"),
-                    _ => format!("\\U{code:08x}"),
-                };
-                out.append(escaped.as_bytes())?;
-            }
-            c => out.append(c.encode_utf8(&mut [0; 4]).as_bytes())?,
-        }
-    }
-    out.append(&[quote])
-}
-
 fn representation(out: &mut Output, value: &Value) -> Result<(), AppError> {
     match value {
         Value::Null => out.append(b"None"),
         Value::Bool(true) => out.append(b"True"),
         Value::Bool(false) => out.append(b"False"),
         Value::Number(n) => out.json(n),
-        Value::String(s) => quoted(out, s),
+        Value::String(s) => crate::legacy_json::quoted(s, |bytes| out.append(bytes)),
         Value::Array(values) => {
             out.append(b"[")?;
             for (index, value) in values.iter().enumerate() {
@@ -69,7 +25,7 @@ fn representation(out: &mut Output, value: &Value) -> Result<(), AppError> {
                 if index > 0 {
                     out.append(b", ")?;
                 }
-                quoted(out, key)?;
+                crate::legacy_json::quoted(key, |bytes| out.append(bytes))?;
                 out.append(b": ")?;
                 representation(out, value)?;
             }

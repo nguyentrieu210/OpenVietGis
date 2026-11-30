@@ -1,6 +1,5 @@
-//! Bounded format worker for E07 binary exports and E13 offline packaging/sync validation.
-//! Rust owns the tenant transaction, CSRF/session checks, storage I/O, and changeset commits;
-//! the worker receives no database credentials or network configuration.
+//! E13 runs native package construction and sync validation on bounded blocking tasks.
+//! E07 binary transfers still use a subprocess without database credentials.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -32,10 +31,6 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("../../api/openvietgis_api/domains/spatial/domain.py"),
     ),
     (
-        "openvietgis_api/domains/editing/domain.py",
-        include_str!("../../api/openvietgis_api/domains/editing/domain.py"),
-    ),
-    (
         "openvietgis_api/domains/transfers/domain.py",
         include_str!("../../api/openvietgis_api/domains/transfers/domain.py"),
     ),
@@ -54,10 +49,6 @@ const MODULES: &[(&str, &str)] = &[
     (
         "openvietgis_api/adapters/formats/shapefile_zip.py",
         include_str!("../../api/openvietgis_api/adapters/formats/shapefile_zip.py"),
-    ),
-    (
-        "openvietgis_api/adapters/formats/offline_snapshot.py",
-        include_str!("../../api/openvietgis_api/adapters/formats/offline_snapshot.py"),
     ),
 ];
 
@@ -94,13 +85,12 @@ const PACKAGE_INITS: &[&str] = &[
     "openvietgis_api/domains/tenancy/__init__.py",
     "openvietgis_api/domains/authorization/__init__.py",
     "openvietgis_api/domains/spatial/__init__.py",
-    "openvietgis_api/domains/editing/__init__.py",
     "openvietgis_api/domains/transfers/__init__.py",
     "openvietgis_api/adapters/__init__.py",
     "openvietgis_api/adapters/formats/__init__.py",
 ];
 
-const DRIVER: &str = r####"import hashlib
+const DRIVER: &str = r####"
 import json
 import resource
 import sys
@@ -110,10 +100,6 @@ resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
 resource.setrlimit(resource.RLIMIT_CPU, (15, 18))
 
 from openvietgis_api.adapters.formats.geopackage import write_geopackage
-from openvietgis_api.adapters.formats.offline_snapshot import (
-    canonical_json,
-    validate_offline_ops,
-)
 from openvietgis_api.domains.platform_errors import (
     PlatformDomainError,
     PlatformValidationError,
@@ -125,53 +111,7 @@ from openvietgis_api.domains.transfers.ports import TransferError
 try:
     req = json.loads(Path(sys.argv[1]).read_text("utf-8"))
     action = req["action"]
-    if action == "build_package":
-        snap = req["snapshot"]
-        srid = int(req["srid"])
-        mappings = [
-            ExportFieldMapping(m["field_id"], m["name"], m["output"], FieldType(m["type"]))
-            for m in req["mappings"]
-        ]
-        gpkg_rows = [
-            (
-                str(f["feature_id"]),
-                dict(f["properties"]),
-                NativeGeometry(
-                    type=str(f["geometry"]["type"]),
-                    coordinates=f["geometry"]["coordinates"],
-                    srid=srid,
-                ),
-            )
-            for f in snap["features"]
-        ]
-        gpkg_bytes, _, _ = write_geopackage(
-            layer_name="field_layer",
-            crs_code=srid,
-            geometry_family=str(req["geometry_family"]),
-            field_mappings=mappings,
-            features=gpkg_rows,
-        )
-        for offset in range(0, len(gpkg_rows), 2000):
-            validate_offline_ops(
-                snap,
-                [
-                    {"op_type": "update", "feature_id": fid, "properties": attrs}
-                    for fid, attrs, _ in gpkg_rows[offset : offset + 2000]
-                ],
-            )
-        if len(gpkg_bytes) > 75 * 1024 * 1024:
-            raise PlatformValidationError("offline package byte limit exceeded; narrow AOI")
-        Path(req["out_path"]).write_bytes(gpkg_bytes)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "byte_size": len(gpkg_bytes),
-                },
-                allow_nan=False,
-            )
-        )
-    elif action == "inspect_transfer":
+    if action == "inspect_transfer":
         resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
         from openvietgis_api.adapters.formats.geopackage import (
             inspect_geopackage, parse_geopackage_member,
@@ -267,22 +207,6 @@ try:
             raise PlatformValidationError("binary export exceeds format engine output limit")
         Path(req["out_path"]).write_bytes(artifact)
         print(json.dumps({"ok": True, "byte_size": len(artifact)}, allow_nan=False))
-    elif action == "validate_ops":
-        validate_offline_ops(req["snapshot"], req["operations"])
-        scope_hash = hashlib.sha256(canonical_json(req["scope_tuple"])).hexdigest()[:48]
-        payload_hash = hashlib.sha256(
-            canonical_json([req["base_rev"], req["operations"]])
-        ).hexdigest()
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "scope_hash": scope_hash,
-                    "payload_hash": payload_hash,
-                },
-                allow_nan=False,
-            )
-        )
     else:
         raise ValueError("unsupported action")
 except PlatformDomainError as exc:
@@ -313,7 +237,7 @@ except Exception:
     )
 "####;
 
-use crate::field_snapshot::{self, EmbedError, MAX_PACKAGE as MAX_PACKAGE_BYTES};
+use crate::field_snapshot::{EmbedError, MAX_PACKAGE as MAX_PACKAGE_BYTES};
 const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -378,7 +302,7 @@ impl Drop for WorkerScratch {
     }
 }
 
-async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
+fn private_directory() -> Result<WorkerScratch, WorkerError> {
     let path = std::env::temp_dir().join(format!("ovg-field-{}", Uuid::new_v4()));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -389,7 +313,11 @@ async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
     builder
         .create(&path)
         .map_err(|_| unavailable("offline scratch unavailable"))?;
-    let scratch = WorkerScratch(path);
+    Ok(WorkerScratch(path))
+}
+
+async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
+    let scratch = private_directory()?;
     for init in PACKAGE_INITS {
         let file = scratch.0.join(init);
         if let Some(parent) = file.parent() {
@@ -505,47 +433,56 @@ pub(crate) struct BuiltPackage {
 
 pub(crate) async fn build_package(
     srid: i32,
-    geometry_family: &str,
-    mappings: &[Value],
-    snapshot: &Value,
+    geometry_family: String,
+    mappings: Vec<Value>,
+    snapshot: Value,
 ) -> Result<BuiltPackage, WorkerError> {
-    let scratch = create_scratch().await?;
-    let out_path = scratch.0.join("package.gpkg");
-    let mut req = json!({
-        "action": "build_package",
-        "srid": srid,
-        "geometry_family": geometry_family,
-        "mappings": mappings,
-        "snapshot": snapshot,
-        "out_path": out_path.to_string_lossy(),
-    });
-    run_driver(&scratch, &req).await?;
-
-    let projection = req["snapshot"].take();
-    drop(req);
     let permit = SLOTS
         .acquire()
         .await
         .map_err(|_| unavailable("offline worker pool closed"))?;
+    let scratch = private_directory()?;
     let (scratch, out_path, snapshot_sha256) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let digest = field_snapshot::embed(&out_path, &projection)?;
+        let out_path = scratch.0.join("package.gpkg");
+        let digest = crate::field_geopackage::write(
+            &out_path,
+            srid,
+            &geometry_family,
+            &mappings,
+            &snapshot,
+        )?;
         Ok::<_, EmbedError>((scratch, out_path, digest))
     })
     .await
-    .map_err(|_| unavailable("offline snapshot task failed"))?
-    .map_err(|error| match error {
-        EmbedError::Database => unavailable("could not store the offline snapshot"),
-        EmbedError::PackageTooLarge | EmbedError::SnapshotTooLarge => WorkerError {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            code: "VALIDATION_ERROR",
-            message: match error {
-                EmbedError::SnapshotTooLarge => "offline snapshot size exceeded; narrow AOI",
-                _ => "offline package byte limit exceeded; narrow AOI",
+    .map_err(|_| unavailable("offline package task failed"))?
+    .map_err(|error| {
+        let (code, message) = match error {
+            EmbedError::Database => return unavailable("could not store the offline package"),
+            EmbedError::PackageTooLarge => (
+                "VALIDATION_ERROR",
+                "offline package byte limit exceeded; narrow AOI",
+            ),
+            EmbedError::SnapshotTooLarge => (
+                "VALIDATION_ERROR",
+                "offline snapshot size exceeded; narrow AOI",
+            ),
+            EmbedError::InvalidAttributes(e)
+                if e == ovg_sync::field::FieldError::SchemaMismatch =>
+            {
+                (e.code(), "invalid typed offline field value")
             }
-            .to_owned(),
+            EmbedError::InvalidAttributes(e) => {
+                (e.code(), "offline properties must match packaged fields")
+            }
+            EmbedError::InvalidData => ("VALIDATION_ERROR", "invalid offline vector data"),
+        };
+        WorkerError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            message: message.to_owned(),
             details: None,
-        },
+        }
     })?;
     let gpkg_bytes = tokio::fs::read(&out_path)
         .await
@@ -644,37 +581,103 @@ pub(crate) struct ValidatedOpsHashes {
     pub(crate) payload_hash: String,
 }
 
-pub(crate) async fn validate_ops(
-    snapshot: &Value,
-    operations: &[Value],
-    base_rev: &str,
-    scope_tuple: [&str; 5],
-) -> Result<ValidatedOpsHashes, WorkerError> {
-    let scratch = create_scratch().await?;
-    let req = json!({
-        "action": "validate_ops",
-        "snapshot": snapshot,
-        "operations": operations,
-        "base_rev": base_rev,
-        "scope_tuple": scope_tuple,
-    });
-    let res = run_driver(&scratch, &req).await?;
-    let scope_hash = res
-        .get("scope_hash")
-        .and_then(Value::as_str)
-        .filter(|s| s.len() == 48)
-        .ok_or_else(|| unavailable("missing scope hash"))?
-        .to_owned();
-    let payload_hash = res
-        .get("payload_hash")
-        .and_then(Value::as_str)
-        .filter(|s| s.len() == 64)
-        .ok_or_else(|| unavailable("missing payload hash"))?
-        .to_owned();
+#[derive(serde::Serialize)]
+struct ValidationInput<'a> {
+    // Include the original envelope overhead when enforcing the 64 MiB input limit.
+    action: &'static str,
+    snapshot: &'a Value,
+    operations: &'a [Value],
+    base_rev: &'a str,
+    scope_tuple: [&'a str; 5],
+}
+
+struct Remaining(usize);
+impl std::io::Write for Remaining {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or(std::io::ErrorKind::FileTooLarge)?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn checked_hashes(input: ValidationInput<'_>) -> Result<ValidatedOpsHashes, WorkerError> {
+    use ovg_sync::field::{check_offline_ops, FieldRejection};
+    use serde::Serialize;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let invalid = |code, message| WorkerError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        code,
+        message,
+        details: None,
+    };
+    serde_json::to_writer(Remaining(MAX_REQUEST_BYTES), &input).map_err(|_| {
+        invalid(
+            "VALIDATION_ERROR",
+            "offline package request exceeds worker size limit".to_owned(),
+        )
+    })?;
+    check_offline_ops(input.snapshot, input.operations).map_err(|rejection| {
+        let code = rejection.kind().code();
+        let message = match rejection {
+            FieldRejection::Reason(_, message) => message.to_owned(),
+            FieldRejection::MalformedFeatureId(id) => {
+                let mut message = b"invalid feature_id ".to_vec();
+                crate::legacy_json::quoted(&id, |bytes| message.write_all(bytes))
+                    .expect("writing to a Vec");
+                String::from_utf8(message).expect("UTF-8 feature identity")
+            }
+        };
+        invalid(code, message)
+    })?;
+    fn hash(value: impl Serialize) -> Result<String, WorkerError> {
+        let mut digest = Sha256::new();
+        value
+            .serialize(&mut serde_json::Serializer::with_formatter(
+                &mut digest,
+                crate::legacy_json::PythonNumbers,
+            ))
+            .map_err(|_| unavailable("invalid offline group payload"))?;
+        Ok(hex::encode(digest.finalize()))
+    }
+    let mut scope_hash = hash(input.scope_tuple)?;
+    scope_hash.truncate(48);
     Ok(ValidatedOpsHashes {
         scope_hash,
-        payload_hash,
+        payload_hash: hash((input.base_rev, input.operations))?,
     })
+}
+
+pub(crate) async fn validate_ops(
+    snapshot: Value,
+    operations: Vec<Value>,
+    base_rev: String,
+    scope_tuple: [String; 5],
+) -> Result<(ValidatedOpsHashes, Vec<Value>), WorkerError> {
+    let permit = SLOTS
+        .acquire()
+        .await
+        .map_err(|_| unavailable("offline worker pool closed"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let input = ValidationInput {
+            action: "validate_ops",
+            snapshot: &snapshot,
+            operations: &operations,
+            base_rev: &base_rev,
+            scope_tuple: scope_tuple.each_ref().map(String::as_str),
+        };
+        let hashes = checked_hashes(input)?;
+        Ok((hashes, operations))
+    })
+    .await
+    .map_err(|_| unavailable("offline validation task failed"))?
 }
 
 #[cfg(test)]
@@ -733,7 +736,7 @@ mod tests {
             "output": "name",
             "type": "text",
         })];
-        let built = build_package(4326, "Point", &mappings, &snapshot)
+        let built = build_package(4326, "Point".to_owned(), mappings, snapshot.clone())
             .await
             .expect("build_package succeeds");
         assert!(built.gpkg_bytes.starts_with(b"SQLite format 3\0"));
@@ -746,11 +749,11 @@ mod tests {
             "geometry": {"type": "Point", "coordinates": [106.6, 10.6]},
             "properties": {"name": "Beta"},
         })];
-        let hashes = validate_ops(
-            &snapshot,
-            &ops,
-            &content_rev,
-            [&org_id, &proj_id, &actor_id, &pkg_id, "op-1"],
+        let (hashes, _) = validate_ops(
+            snapshot.clone(),
+            ops,
+            content_rev.clone(),
+            [&*org_id, &*proj_id, &*actor_id, &*pkg_id, "op-1"].map(str::to_owned),
         )
         .await
         .expect("validate_ops succeeds");
@@ -764,10 +767,10 @@ mod tests {
             "properties": {"name": "Outside"},
         })];
         let err = validate_ops(
-            &snapshot,
-            &oob,
-            &content_rev,
-            [&org_id, &proj_id, &actor_id, &pkg_id, "op-2"],
+            snapshot,
+            oob,
+            content_rev.clone(),
+            [org_id, proj_id, actor_id, pkg_id, "op-2".to_owned()],
         )
         .await
         .err()

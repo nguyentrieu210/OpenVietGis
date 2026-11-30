@@ -1,5 +1,16 @@
 import { expect, test } from "@playwright/test";
 
+test("expired survey session provides a working return to the project", async ({page}) => {
+  await page.route("**/api/v1/me", route => route.fulfill({status:401, json:{detail:"unauthorized"}}));
+  await page.goto("/offline-field/org1/prj1");
+  await expect(page.getByRole("alert")).toContainText("đăng nhập lại từ trang dự án");
+  const navigation = page.waitForRequest(request =>
+    request.isNavigationRequest() && new URL(request.url()).pathname === "/app/organizations/org1/projects/prj1/platform-hub");
+  await page.getByRole("link",{name:"Về dự án"}).click();
+  await navigation;
+  await expect(page.getByTestId("offline-field-page")).toHaveCount(0);
+});
+
 test("verified package remains readable and draft survives real browser disconnect/reload; sync receipt persists", async ({page,context,request})=>{
   // A local static/synthetic server supplies the exact response bytes.
   // No request is forwarded to any live backend, even if SW bypasses routing.
@@ -33,6 +44,11 @@ test("verified package remains readable and draft survives real browser disconne
   await page.getByRole("button",{name:"Mở gói",exact:true}).click();
   await page.getByRole("button",{name:"Thử lại đúng nhóm đã gửi"}).click();
   await expect(page.getByTestId("offline-receipt")).toContainText("Đã chấp nhận toàn bộ nhóm");
+  const receipt = page.getByTestId("offline-receipt");
+  await expect(receipt.getByText("0 điểm mới · 1 bản sửa thuộc tính")).toBeVisible();
+  await expect(receipt.locator("pre")).toBeHidden();
+  await receipt.getByText("Chi tiết biên nhận").click();
+  await expect(receipt.locator("pre")).toContainText("receipt1");
   const submit = await (await request.get("/__fixture/submits")).json();
   expect(submit).toHaveLength(2);
   expect(submit[0]).toEqual(submit[1]);

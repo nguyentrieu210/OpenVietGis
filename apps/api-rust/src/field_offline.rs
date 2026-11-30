@@ -105,15 +105,15 @@ async fn create_package(
         )));
     }
 
-    let prepared =
+    let mut prepared =
         field_packages::prepare_package_data(&mut edit, req.layer_id, &req.aoi_bbox, req.ttl_hours)
             .await
             .map_err(FieldError::Domain)?;
     let built = field_worker::build_package(
         prepared.srid,
-        &prepared.geometry_family,
-        &prepared.mappings,
-        &prepared.snapshot,
+        prepared.geometry_family.clone(),
+        std::mem::take(&mut prepared.mappings),
+        prepared.snapshot.take(),
     )
     .await
     .map_err(FieldError::Worker)?;
@@ -497,22 +497,23 @@ async fn sync_outbox(
     })?;
     let snapshot = read_snapshot_json(&state, &pkg.storage_key, &pkg.sha256, digest).await?;
 
-    let org_s = org_id.to_string();
-    let proj_s = proj_id.to_string();
-    let actor_s = actor_id.to_string();
-    let pkg_s = pkg.id.to_string();
-    let hashes = field_worker::validate_ops(
-        &snapshot,
-        &req.operations,
-        &pkg.base_rev,
-        [&org_s, &proj_s, &actor_s, &pkg_s, &clean_op],
+    let (hashes, operations) = field_worker::validate_ops(
+        snapshot,
+        req.operations,
+        pkg.base_rev.clone(),
+        [
+            org_id.to_string(),
+            proj_id.to_string(),
+            actor_id.to_string(),
+            pkg.id.to_string(),
+            clean_op.clone(),
+        ],
     )
     .await
     .map_err(FieldError::Worker)?;
-
-    let mut feature_ids = Vec::with_capacity(req.operations.len());
-    let mut seen_core = HashSet::with_capacity(req.operations.len());
-    for op in &req.operations {
+    let mut feature_ids = Vec::with_capacity(operations.len());
+    let mut seen_core = HashSet::with_capacity(operations.len());
+    for op in &operations {
         let local_id = op
             .get("feature_id")
             .and_then(Value::as_str)
@@ -567,7 +568,7 @@ async fn sync_outbox(
                 "operation identity reused with different content",
             ))));
         }
-        let body = field_packages::sync_wire(&existing, &clean_op, &req.operations, &feature_ids);
+        let body = field_packages::sync_wire(&existing, &clean_op, &operations, &feature_ids);
         scope
             .commit()
             .await
@@ -586,8 +587,8 @@ async fn sync_outbox(
     .await
     .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;
 
-    let mut edit_ops = Vec::with_capacity(req.operations.len());
-    for (op, feature_id) in req.operations.iter().zip(feature_ids.iter()) {
+    let mut edit_ops = Vec::with_capacity(operations.len());
+    for (op, feature_id) in operations.iter().zip(feature_ids.iter()) {
         let op_type = match op.get("op_type").and_then(Value::as_str) {
             Some("create") => OpType::Create,
             Some("update") => OpType::Update,
@@ -683,7 +684,7 @@ async fn sync_outbox(
                 "operation identity reused with different content",
             ))));
         }
-        let body = field_packages::sync_wire(&raced, &clean_op, &req.operations, &feature_ids);
+        let body = field_packages::sync_wire(&raced, &clean_op, &operations, &feature_ids);
         scope2
             .commit()
             .await
@@ -705,7 +706,7 @@ async fn sync_outbox(
     )
     .await
     .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;
-    let body = field_packages::sync_wire(&inserted, &clean_op, &req.operations, &feature_ids);
+    let body = field_packages::sync_wire(&inserted, &clean_op, &operations, &feature_ids);
     scope2
         .commit()
         .await

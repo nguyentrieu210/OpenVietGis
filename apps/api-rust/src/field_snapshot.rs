@@ -52,6 +52,18 @@ pub(crate) enum EmbedError {
     SnapshotTooLarge,
     PackageTooLarge,
     Database,
+    InvalidData,
+    InvalidAttributes(ovg_sync::field::FieldError),
+}
+
+impl From<rusqlite::Error> for EmbedError {
+    fn from(error: rusqlite::Error) -> Self {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            Self::PackageTooLarge
+        } else {
+            Self::Database
+        }
+    }
 }
 
 fn connect(path: &Path, mode: OpenFlags) -> rusqlite::Result<Connection> {
@@ -64,7 +76,7 @@ fn connect(path: &Path, mode: OpenFlags) -> rusqlite::Result<Connection> {
 }
 
 /// Only receives a private, freshly generated vector database before publication.
-pub(crate) fn embed(path: &Path, snapshot: &Value) -> Result<String, EmbedError> {
+pub(crate) fn encode(snapshot: &Value) -> Result<Vec<u8>, EmbedError> {
     let mut buf = BoundedJson(Vec::new());
     snapshot
         .serialize(&mut serde_json::Serializer::with_formatter(
@@ -72,8 +84,11 @@ pub(crate) fn embed(path: &Path, snapshot: &Value) -> Result<String, EmbedError>
             PythonNumbers,
         ))
         .map_err(|_| EmbedError::SnapshotTooLarge)?;
-    let mut db =
-        connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| EmbedError::Database)?;
+    Ok(buf.0)
+}
+
+pub(crate) fn writable(path: &Path, flags: OpenFlags) -> Result<Connection, EmbedError> {
+    let db = connect(path, flags)?;
     let page_size: usize = db
         .query_row("PRAGMA page_size", [], |r| r.get(0))
         .map_err(|_| EmbedError::Database)?;
@@ -82,22 +97,17 @@ pub(crate) fn embed(path: &Path, snapshot: &Value) -> Result<String, EmbedError>
     }
     db.pragma_update(None, "max_page_count", MAX_PACKAGE / page_size)
         .map_err(|_| EmbedError::Database)?;
-    let tx = db.transaction().map_err(|_| EmbedError::Database)?;
+    Ok(db)
+}
+
+pub(crate) fn insert(tx: &rusqlite::Transaction<'_>, bytes: &[u8]) -> Result<String, EmbedError> {
     tx.execute(
         "CREATE TABLE ovg_offline_snapshot (payload BLOB NOT NULL)",
         [],
     )
     .map_err(|_| EmbedError::Database)?;
-    tx.execute("INSERT INTO ovg_offline_snapshot VALUES (?1)", [&buf.0])
-        .map_err(|e| {
-            if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
-                EmbedError::PackageTooLarge
-            } else {
-                EmbedError::Database
-            }
-        })?;
-    tx.commit().map_err(|_| EmbedError::Database)?;
-    Ok(hex::encode(Sha256::digest(&buf.0)))
+    tx.execute("INSERT INTO ovg_offline_snapshot VALUES (?1)", [bytes])?;
+    Ok(hex::encode(Sha256::digest(bytes)))
 }
 
 /// The API starts an isolated reader for a checksummed copy in private scratch.
@@ -132,6 +142,14 @@ pub fn write_verified(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn embed(path: &Path, snapshot: &Value) -> Result<String, EmbedError> {
+        let mut db = writable(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = db.transaction()?;
+        let digest = insert(&tx, &encode(snapshot)?)?;
+        tx.commit()?;
+        Ok(digest)
+    }
 
     #[test]
     fn embeds_legacy_canonical_bytes_without_changing_vector_data() {

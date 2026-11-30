@@ -11,7 +11,10 @@ import { activeOfflineActor, installRecord, listLocalPackages, lockLocalScope, l
   type Draft, type PackageRecord, type Snapshot, type Bounds, type Value } from "./offline-store";
 import "./offline.css";
 
-const errorText = (err: unknown) => err instanceof Error ? err.message : "Thao tác thất bại.";
+const errorText = (err: unknown) => {
+  if (err instanceof ApiError && err.status === 401) return "Hãy đăng nhập lại từ trang dự án, rồi quay lại gói khảo sát để tiếp tục.";
+  return err instanceof Error ? err.message : "Thao tác thất bại.";
+};
 const displayTime = new Intl.DateTimeFormat("vi-VN", {dateStyle:"short",timeStyle:"short"});
 const path = (org: string, prj: string, pkg: string) =>
   `/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(prj)}/field/packages/${encodeURIComponent(pkg)}`;
@@ -83,6 +86,11 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
   const draft = record.drafts.find(d => d.feature_id === selection);
   const baseline = snapshot.features.find(f => f.feature_id === selection);
   const canEdit = !disabled && !record.batch?.attempted;
+  const receipt = record.batch?.receipt;
+  const createdPoints = record.drafts.filter(d => d.op_type === "create").length;
+  const queueStatus = receipt
+    ? (receipt.status === "applied" ? "đã đồng bộ" : "cần đối chiếu")
+    : (record.batch?.attempted ? "đã gửi, chờ xác nhận" : "đang chờ");
   async function compareCurrent() {
     try {
       setCompare(null);
@@ -111,23 +119,21 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
     {selection && (baseline || draft || selection === "new-point") && <DraftEditor key={selection + record.revision} id={selection} snapshot={snapshot} draft={draft}
       disabled={!canEdit} save={async d => { await save(queueDraft(record, d)); setSelection(d.feature_id); }}/>}
     <h3>Hàng đợi bản nháp · {record.drafts.length}</h3>
-    <p>Bản nháp không phải dữ liệu đã xuất bản. Tất cả thay đổi dùng cùng mốc phiên bản.</p>
-    <ul>{record.drafts.map(d => {
-      const result = record.batch?.receipt?.operation_receipts?.find(r => r.client_operation_id === d.client_operation_id);
-      return <li key={d.feature_id}>
-      {d.op_type === "create" ? "Tạo điểm" : "Sửa thuộc tính"} — {d.feature_id} — {record.batch?.receipt?.status ?? (record.batch?.attempted ? "đã gửi, chờ xác nhận" : "đang chờ")}
-      {result && <span> · Core: {result.core_feature_id ?? "Không xuất bản"}</span>}
+    {!receipt && <p>Các thay đổi sẽ được gửi cùng nhau khi đồng bộ.</p>}
+    <ul>{record.drafts.map(d => <li key={d.feature_id}>
+      {d.op_type === "create" ? "Tạo điểm" : "Sửa thuộc tính"} — {d.feature_id} — {queueStatus}
       <button type="button" onClick={() => {setSelection(d.feature_id);setCompare(null);}}>Xem</button>
       {canEdit && <button type="button" onClick={() => {if (window.confirm("Bỏ bản nháp này?")) void save({...record, drafts: record.drafts.filter(x => x.feature_id !== d.feature_id)});}}>Bỏ nháp</button>}
-    </li>;})}</ul>
-    <button type="button" disabled={!online || disabled || !record.drafts.length || Boolean(record.batch?.receipt)} onClick={() => {if (window.confirm("Gửi toàn bộ nhóm thay đổi để máy chủ kiểm tra quyền và phiên bản?")) void sync();}}>
+    </li>)}</ul>
+    {!receipt && <button type="button" disabled={!online || disabled || !record.drafts.length} onClick={() => {if (window.confirm("Gửi toàn bộ nhóm thay đổi để máy chủ kiểm tra quyền và phiên bản?")) void sync();}}>
       {record.batch?.attempted ? "Thử lại đúng nhóm đã gửi" : "Đồng bộ nhóm bản nháp"}
-    </button>
-    {record.batch?.receipt && <section data-testid="offline-receipt"><h3>Kết quả đồng bộ đã lưu</h3>
-      <p>{record.batch.receipt.status === "applied" ? "Đã chấp nhận toàn bộ nhóm" : "Nhóm không được xuất bản; cần review rõ ràng."}</p>
-      <pre>{JSON.stringify(record.batch.receipt, null, 2)}</pre>
-      {record.batch.receipt.status !== "applied" && <>
-        <p>Cần giữ bản nháp cũ để đối chiếu. Chỉ tạo bản nháp mới trên gói mới được máy chủ cấp; không tự đổi phiên bản của nhóm đã gửi.</p>
+    </button>}
+    {receipt && <section data-testid="offline-receipt"><h3>Kết quả đồng bộ đã lưu</h3>
+      <p>{receipt.status === "applied" ? "Đã chấp nhận toàn bộ nhóm." : "Nhóm không được xuất bản. Xem xung đột trong biên nhận."}</p>
+      <p>{createdPoints} điểm mới · {record.drafts.length - createdPoints} bản sửa thuộc tính</p>
+      <details><summary>Chi tiết biên nhận</summary><pre>{JSON.stringify(receipt, null, 2)}</pre></details>
+      {receipt.status !== "applied" && <>
+        <p>Chọn đối tượng để đối chiếu với dữ liệu hiện tại. Tải gói mới trước khi chỉnh sửa và gửi lại.</p>
         {baseline && <button type="button" disabled={!online || disabled} onClick={() => void compareCurrent()}>Đối chiếu dữ liệu hiện tại</button>}
         {compare != null && <pre>{JSON.stringify(compare, null, 2)}</pre>}
       </>}
@@ -330,7 +336,7 @@ function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
     <h1>Khảo sát ngoại tuyến</h1>
     <p><strong data-testid="offline-connectivity">{online ? "Trực tuyến" : "Mất kết nối"}</strong> · {actor ? (online ? "Đã xác minh tài khoản" : "Đã mở khóa dữ liệu trên máy") : "Dữ liệu đang khóa"} · Ứng dụng ngoại tuyến <strong data-testid="offline-shell">{shellReady ? "đã sẵn sàng" : "chưa sẵn sàng"}</strong></p>
     <details><summary>Điều kiện lưu trên thiết bị</summary><p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p></details>
-    {online && <p><Link to={`/app/organizations/${org}/projects/${prj}/platform-hub`}>Về dự án</Link> · <button onClick={() => setRefresh(n => n+1)}>Kiểm tra lại quyền và gói</button></p>}
+    {online && <p><Link reloadDocument to={`/app/organizations/${org}/projects/${prj}/platform-hub`}>Về dự án</Link> · <button onClick={() => setRefresh(n => n+1)}>Kiểm tra lại quyền và gói</button></p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {record && snapshot && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
       <OpenPackage key={record.id} record={record} snapshot={snapshot} online={online} disabled={busy}

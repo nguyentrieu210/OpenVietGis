@@ -43,6 +43,52 @@ impl Formatter for PythonNumbers {
     }
 }
 
+use unicode_general_category::{get_general_category, GeneralCategory};
+
+// Legacy CSV values and invalid feature ID diagnostics use Python string repr.
+pub(crate) fn quoted<E>(
+    text: &str,
+    mut append: impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        b'"'
+    } else {
+        b'\''
+    };
+    append(&[quote])?;
+    for ch in text.chars() {
+        match ch {
+            '\n' => append(br"\n")?,
+            '\t' => append(br"\t")?,
+            '\r' => append(br"\r")?,
+            '\\' => append(br"\\")?,
+            c if c == char::from(quote) => append(&[b'\\', quote])?,
+            c if c != ' '
+                && matches!(
+                    get_general_category(c),
+                    GeneralCategory::Control
+                        | GeneralCategory::Format
+                        | GeneralCategory::LineSeparator
+                        | GeneralCategory::ParagraphSeparator
+                        | GeneralCategory::PrivateUse
+                        | GeneralCategory::SpaceSeparator
+                        | GeneralCategory::Unassigned
+                ) =>
+            {
+                let code = u32::from(c);
+                let escaped = match code {
+                    0..=255 => format!("\\x{code:02x}"),
+                    256..=65535 => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                };
+                append(escaped.as_bytes())?;
+            }
+            c => append(c.encode_utf8(&mut [0; 4]).as_bytes())?,
+        }
+    }
+    append(&[quote])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

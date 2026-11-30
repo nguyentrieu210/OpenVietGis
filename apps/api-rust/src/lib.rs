@@ -13,6 +13,7 @@ pub(crate) mod editing;
 pub mod error;
 pub(crate) mod extensions;
 pub(crate) mod external_sources;
+mod field_geopackage;
 pub(crate) mod field_offline;
 pub mod field_snapshot;
 mod field_worker;

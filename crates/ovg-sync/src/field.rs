@@ -128,94 +128,151 @@ fn canonical_value(value: &Value, kind: &str, nullable: bool) -> bool {
     }
 }
 
-pub fn validate_offline_ops(snapshot: &Value, operations: &[Value]) -> Result<(), FieldError> {
-    use FieldError::*;
-    if operations.is_empty() || operations.len() > 2000 {
-        return Err(Validation);
+#[derive(Debug)]
+pub enum FieldRejection {
+    Reason(FieldError, &'static str),
+    MalformedFeatureId(String),
+}
+
+impl FieldRejection {
+    pub fn kind(&self) -> FieldError {
+        match self {
+            Self::Reason(kind, _) => *kind,
+            Self::MalformedFeatureId(_) => FieldError::InvalidFeatureId,
+        }
     }
-    let b = validate_bbox(&snapshot["aoi_bbox"]).map_err(|_| InvalidPackage)?;
-    let features = snapshot["features"].as_array().ok_or(InvalidPackage)?;
-    let mut ids = HashSet::with_capacity(features.len());
-    for f in features {
-        if !ids.insert(f["feature_id"].as_str().ok_or(InvalidPackage)?) {
-            return Err(InvalidPackage);
+}
+
+pub fn validate_offline_ops(snapshot: &Value, operations: &[Value]) -> Result<(), FieldError> {
+    check_offline_ops(snapshot, operations).map_err(|e| e.kind())
+}
+
+pub fn check_offline_ops(snapshot: &Value, operations: &[Value]) -> Result<(), FieldRejection> {
+    use FieldError::*;
+    use FieldRejection::Reason;
+    let invalid_package = || {
+        Reason(
+            InvalidPackage,
+            "offline snapshot missing or invalid; create a fresh package",
+        )
+    };
+    if operations.is_empty() || operations.len() > 2000 {
+        return Err(Reason(
+            Validation,
+            "offline group requires 1..2000 operations",
+        ));
+    }
+    let b = validate_bbox(&snapshot["aoi_bbox"]).map_err(|_| invalid_package())?;
+    let mut ids = HashSet::new();
+    for f in snapshot["features"]
+        .as_array()
+        .ok_or_else(invalid_package)?
+    {
+        if !ids.insert(f["feature_id"].as_str().ok_or_else(invalid_package)?) {
+            return Err(invalid_package());
         }
     }
     let mut fields = HashMap::new();
-    for f in snapshot["fields"].as_array().ok_or(InvalidPackage)? {
-        let id = f["field_id"].as_str().ok_or(InvalidPackage)?;
-        let kind = f["type"].as_str().ok_or(InvalidPackage)?;
-        let nullable = f["nullable"].as_bool().ok_or(InvalidPackage)?;
+    for f in snapshot["fields"].as_array().ok_or_else(invalid_package)? {
+        let id = f["field_id"].as_str().ok_or_else(invalid_package)?;
+        let kind = f["type"].as_str().ok_or_else(invalid_package)?;
+        let nullable = f["nullable"].as_bool().ok_or_else(invalid_package)?;
         if !matches!(
             kind,
             "text" | "integer" | "decimal" | "boolean" | "timestamp"
         ) || fields.insert(id, (kind, nullable)).is_some()
         {
-            return Err(InvalidPackage);
+            return Err(invalid_package());
         }
     }
     let mut seen = HashSet::new();
     let mut operation_ids = HashSet::new();
     for op in operations {
-        let obj = op.as_object().ok_or(Validation)?;
+        let bad_fields = || Reason(Validation, "unknown offline operation fields");
+        let obj = op.as_object().ok_or_else(bad_fields)?;
         if obj.keys().any(|k| {
             !matches!(
                 k.as_str(),
                 "op_type" | "feature_id" | "geometry" | "properties" | "client_operation_id"
             )
         }) {
-            return Err(Validation);
+            return Err(bad_fields());
         }
-        let id = op["feature_id"].as_str().ok_or(Validation)?;
+        let missing_id = || Reason(Validation, "missing or repeated feature identity");
+        let id = op["feature_id"].as_str().ok_or_else(missing_id)?;
         if !seen.insert(id) {
-            return Err(Validation);
+            return Err(missing_id());
         }
         if let Some(raw) = obj.get("client_operation_id") {
-            let raw = raw.as_str().ok_or(InvalidOperationId)?;
-            let uuid = Uuid::parse_str(raw).map_err(|_| InvalidOperationId)?;
+            let bad_uuid = || {
+                Reason(
+                    InvalidOperationId,
+                    "client_operation_id must be a unique canonical non-nil UUID",
+                )
+            };
+            let raw = raw.as_str().ok_or_else(bad_uuid)?;
+            let uuid = Uuid::parse_str(raw).map_err(|_| bad_uuid())?;
             if uuid.is_nil() || uuid.to_string() != raw || !operation_ids.insert(uuid) {
-                return Err(InvalidOperationId);
+                return Err(bad_uuid());
             }
-            if id.is_empty()
-                || id.len() > 128
-                || !id
+            let cleaned =
+                id.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}'));
+            if id.chars().count() > 128 {
+                return Err(Reason(InvalidFeatureId, "invalid local feature identity"));
+            }
+            if cleaned.is_empty()
+                || !cleaned
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             {
-                return Err(InvalidFeatureId);
+                return Err(FieldRejection::MalformedFeatureId(id.to_owned()));
+            }
+            if cleaned != id {
+                return Err(Reason(InvalidFeatureId, "invalid local feature identity"));
             }
         }
-        let props = op["properties"].as_object().ok_or(Validation)?;
+        let bad_properties = || Reason(Validation, "offline properties must match packaged fields");
+        let props = op["properties"].as_object().ok_or_else(bad_properties)?;
         if props.len() != fields.len() || props.keys().any(|k| !fields.contains_key(k.as_str())) {
-            return Err(Validation);
+            return Err(bad_properties());
         }
         for (key, value) in props {
             let (kind, nullable) = fields[key.as_str()];
             if !canonical_value(value, kind, nullable) {
-                return Err(SchemaMismatch);
+                return Err(Reason(SchemaMismatch, "invalid typed offline field value"));
             }
         }
         match op["op_type"].as_str() {
-            Some("update") if ids.contains(id) && op["geometry"].is_null() => {}
-            Some("create")
-                if snapshot["geometry_family"] == "Point"
-                    && !ids.contains(id)
-                    && op["geometry"]["type"] == "Point" =>
-            {
-                let c = op["geometry"]["coordinates"]
-                    .as_array()
-                    .ok_or(OutsidePackageScope)?;
-                if c.len() != 2 {
-                    return Err(OutsidePackageScope);
-                }
-                let x = c[0].as_f64().ok_or(OutsidePackageScope)?;
-                let y = c[1].as_f64().ok_or(OutsidePackageScope)?;
-                if !x.is_finite() || !y.is_finite() || x < b[0] || x > b[2] || y < b[1] || y > b[3]
-                {
-                    return Err(OutsidePackageScope);
+            Some("update") => {
+                if !ids.contains(id) || !op["geometry"].is_null() {
+                    return Err(Reason(
+                        OutsidePackageScope,
+                        "only attribute updates to included features are permitted",
+                    ));
                 }
             }
-            _ => return Err(OutsidePackageScope),
+            Some("create") => {
+                if snapshot["geometry_family"] != "Point"
+                    || ids.contains(id)
+                    || op["geometry"]["type"] != "Point"
+                {
+                    return Err(Reason(OutsidePackageScope, "only new points are permitted"));
+                }
+                let outside = || Reason(OutsidePackageScope, "point outside package AOI");
+                let c = op["geometry"]["coordinates"]
+                    .as_array()
+                    .ok_or_else(outside)?;
+                if c.len() != 2 {
+                    return Err(outside());
+                }
+                let x = c[0].as_f64().ok_or_else(outside)?;
+                let y = c[1].as_f64().ok_or_else(outside)?;
+                if !x.is_finite() || !y.is_finite() || x < b[0] || x > b[2] || y < b[1] || y > b[3]
+                {
+                    return Err(outside());
+                }
+            }
+            _ => return Err(Reason(OutsidePackageScope, "unsupported offline operation")),
         }
     }
     Ok(())

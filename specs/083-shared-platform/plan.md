@@ -96,6 +96,12 @@ Android ARM64 debug đã tạo typed bindings, chạy analyzer và native bridge
 
 Trên Windows với PostGIS thật, cùng tài khoản và gói do API Python phát hành, hai API trả về cùng 942 byte snapshot. Người chưa đăng nhập nhận 401, người ở tổ chức khác nhận 404 và chủ gói nhận 403 sau khi thu hồi. SQLite CLI đã được thay bằng chế độ đọc riêng của binary Rust.
 
-Trong Chromium, người khảo sát mở khóa gói, ngắt mạng, sửa thuộc tính và thêm một điểm. Sau khi đóng hẳn trình duyệt và mở lại khi vẫn mất mạng, cả hai bản nháp còn nguyên. Có thể ẩn, hiện và chọn điểm mới ngay trên bản đồ. Đã kiểm tra bố cục Web ở chiều rộng 1024 và 390 CSS pixel. Nghiệm thu ứng dụng điện thoại cài thật, desktop đóng gói và đồng bộ toàn tuyến vẫn mở.
+Trong Chromium, người khảo sát mở khóa gói, ngắt mạng, sửa thuộc tính và thêm một điểm. Sau khi đóng hẳn trình duyệt và mở lại khi vẫn mất mạng, cả hai bản nháp còn nguyên. Có thể ẩn, hiện và chọn điểm mới ngay trên bản đồ. Đã kiểm tra bố cục Web ở chiều rộng 1024 và 390 CSS pixel. Nghiệm thu ứng dụng điện thoại cài thật và desktop đóng gói vẫn mở.
 
 Tại commit `a9ec4549`, [Flutter ARM64](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46452290816) và [FRB Android probe](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46452289187) đều qua.
+
+### Từ đo ngoại tuyến đến biên nhận máy chủ
+
+API Rust phát hành GeoPackage từ PostGIS. Chromium mở gói, ngắt mạng, sửa thuộc tính, thêm điểm rồi đóng hoàn toàn. Khi mở lại và có mạng, hai thao tác được ghi cùng một nhóm. API cũ và API Rust đều trả lại biên nhận đó khi gửi lại. Giao diện hiển thị số điểm mới và số bản sửa, có thể mở chi tiết biên nhận. Khi phiên đăng nhập hết hạn, liên kết về dự án mở được trang đăng nhập. Đây là kết quả của Web và API trên Windows. Kiểm tra trên điện thoại đã cài vẫn thuộc A3.
+
+Android ARM64 tại 858b60a3 đã dựng APK và chạy các bước kiểm thư viện, ABI và chữ ký debug trong [CI 46457574998](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46457574998).
