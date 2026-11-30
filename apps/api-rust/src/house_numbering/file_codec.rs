@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
+mod export;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -28,14 +29,19 @@ fn unavailable() -> AppError {
     )
 }
 
-pub(super) async fn public_csv(request: Value) -> Result<Vec<u8>, AppError> {
+pub(super) async fn encode_export(request: Value, private: bool) -> Result<Vec<u8>, AppError> {
+    let encoder = match request["format"].as_str() {
+        Some("csv") if !private => csv::encode,
+        Some("geojson") => export::geojson,
+        _ => return run(&request, None, false).await,
+    };
     if !crate::raster_compute::worker_nonroot() {
         return Err(unavailable());
     }
     let permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        csv::encode(&request, LIMIT)
+        encoder(&request, LIMIT)
     })
     .await
     .map_err(|_| unavailable())?

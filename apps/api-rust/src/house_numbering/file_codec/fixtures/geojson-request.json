@@ -1,0 +1,17 @@
+{
+  "action": "export",
+  "format": "geojson",
+  "fields": ["state", "custom", "_geometry", "missing", "house_number", "_native_x"],
+  "rows": [
+    {
+      "_geometry": {"coordinates": [106.125, -0.0], "type": "Point"},
+      "_native_x": 12345,
+      "custom": {"a": [true, null, 1e-5, 1e16, 0.0001, 1000000000000000.2], "z": "Đường \"A\"\n\\B\u0001"},
+      "house_number": 12,
+      "other": "outside projection",
+      "state": "mẫu"
+    },
+    {"state": null, "custom": false}
+  ],
+  "prj": ""
+}

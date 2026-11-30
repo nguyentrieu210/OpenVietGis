@@ -1,42 +1,10 @@
 //! CSV dialect used by the public field allowlist in storage::house_numbering.
 //! Private records can contain structured values and use their own codec.
+use super::export::{checked_columns, Output};
 use ovg_core::AppError;
 use serde_json::Value;
-use std::io::{self, Write};
 
-fn too_large() -> AppError {
-    AppError::validation("REPORT_SIZE_EXCEEDED", "Format payload exceeds byte limit")
-}
-
-// serde streams the same request the external worker would receive. Count
-// without allocating a second copy of the request just to enforce the limit.
-struct Budget(usize);
-impl Write for Budget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or(io::ErrorKind::FileTooLarge)?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-struct Output {
-    bytes: Vec<u8>,
-    limit: usize,
-}
 impl Output {
-    fn append(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        if bytes.len() > self.limit - self.bytes.len() {
-            return Err(too_large());
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(())
-    }
-
     fn cell(&mut self, text: &str, single: bool, protect_formula: bool) -> Result<(), AppError> {
         let quote = (single && text.is_empty()) || text.contains([',', '"', '\r', '\n']);
         if quote {
@@ -59,18 +27,8 @@ impl Output {
 }
 
 pub(super) fn encode(request: &Value, limit: usize) -> Result<Vec<u8>, AppError> {
-    serde_json::to_writer(Budget(limit), request).map_err(|_| too_large())?;
-    let invalid = || AppError::validation("FORMAT_ENGINE_FAILED", "Invalid public export record");
-    let fields = request["fields"].as_array().ok_or_else(invalid)?;
-    let fields: Vec<&str> = fields
-        .iter()
-        .map(|f| f.as_str().ok_or_else(invalid))
-        .collect::<Result<_, _>>()?;
-    let rows = request["rows"].as_array().ok_or_else(invalid)?;
-    let mut out = Output {
-        bytes: Vec::new(),
-        limit,
-    };
+    let (fields, rows) = checked_columns(request, limit)?;
+    let mut out = Output::new(limit);
     out.append(b"\xef\xbb\xbf")?;
     // DictWriter derives the header from the first record. An empty result
     // therefore has a BOM and an empty CRLF record, even with requested fields.
@@ -94,7 +52,7 @@ pub(super) fn encode(request: &Value, limit: usize) -> Result<Vec<u8>, AppError>
                 Value::Number(number) if number.is_i64() => {
                     out.append(number.to_string().as_bytes())?
                 }
-                _ => return Err(invalid()),
+                _ => return Err(super::export::invalid_record()),
             }
         }
         out.append(b"\r\n")?;
