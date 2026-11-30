@@ -92,6 +92,7 @@ pub(super) fn router() -> Router<AppState> {
         .route("/mobile/organizations/{org}/projects/{project}/plugins", get(project_plugins))
         .route("/mobile/organizations/{org}/projects/{project}/tilesets", get(mobile_tilesets))
         .route("/mobile/organizations/{org}/projects/{project}/tilesets/{id}", get(mobile_tileset_manifest))
+        .route("/mobile/organizations/{org}/projects/{project}/tilesets/{id}/tile", get(mobile_tile_preview))
         .route("/mobile/organizations/{org}/projects/{project}/plugins/{manifest}/{host}", get(mobile_plugin_document).post(mobile_plugin_invoke))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features", get(project_features))
         .route("/mobile/organizations/{org}/projects/{project}/layers/{layer}/features/{feature}", get(project_feature_current))
@@ -594,4 +595,18 @@ async fn mobile_ai_context(State(state):State<AppState>,Path((org,project)):Path
  if !allowed{return Err(IdentityError::Http(StatusCode::FORBIDDEN,"mobile AI not enrolled"));}
  read.commit().await?;
  Ok(no_store(json!({"user_id":actor.user_id,"session_id":actor.session_id,"organization_id":org,"project_id":project,"profile":"mobile_metadata_only"})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MobileTileQuery{uri:String}
+async fn mobile_tile_preview(State(state):State<AppState>,Path((org,project,id)):Path<(Uuid,Uuid,Uuid)>,headers:HeaderMap,Query(q):Query<MobileTileQuery>)->Result<PrivateJson<Value>,IdentityError>{
+ use base64::{engine::general_purpose::STANDARD,Engine};
+ if !crate::tilesets_codec::is_valid_tile_uri(&q.uri)||!q.uri.ends_with(".glb"){return Err(IdentityError::InvalidPayload);}
+ let raw=access(&headers)?;let(client,_,_)=config(&state)?;
+ let mut read=ovg_storage::catalog::ProjectRead::begin_mobile_unrestricted(database(&state)?,org,project,&client,raw).await?;
+ let (hash,bytes)=ovg_storage::tilesets::get_tile_payload(&mut read,id,&q.uri).await?.ok_or(IdentityError::Http(StatusCode::NOT_FOUND,"tile not found"))?;
+ if bytes.len()>10*1024*1024||crate::tilesets::sha256_hex(&bytes)!=hash||crate::tilesets_codec::validate_glb_bytes(q.uri.rsplit('/').next().unwrap_or(""),&bytes).is_err(){return Err(IdentityError::InvalidPayload);}
+ read.commit().await?;
+ Ok(no_store(json!({"tileset_id":id,"uri":q.uri,"sha256":hash,"glb":STANDARD.encode(bytes)})))
 }

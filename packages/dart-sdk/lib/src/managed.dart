@@ -98,6 +98,7 @@ final class ManagedClient {
     return _request('POST',scope.origin.replace(pathSegments:['ai-copilot','agent','mobile',scope.organization,scope.project,action]),utf8.encode(jsonEncode(body)));
   }
   Future<Json> mobileTilesets()=>_request('GET',_registry([..._mobileProject,'tilesets']));
+  Future<Json> mobileTile(String id,String uri){_id(id);if(uri.length>256||!uri.endsWith('.glb')||uri.split('/').any((p)=>!RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(p)||p=='.'||p=='..'))throw ArgumentError('Invalid tile URI');return _request('GET',_registry([..._mobileProject,'tilesets',id,'tile'],{'uri':uri}));}
   Future<Json> mobileTilesetManifest(String id){_id(id);return _request('GET',_registry([..._mobileProject,'tilesets',id]));}
   Future<Json> mobilePluginRuntime(String manifest,String host){
     _id(manifest);if(!['android','ios'].contains(host))throw ArgumentError('Invalid host');
