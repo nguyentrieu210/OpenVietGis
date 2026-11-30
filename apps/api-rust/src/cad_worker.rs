@@ -1,6 +1,5 @@
 //! Bounded Python worker for E10 CAD/DXF parsing, serialization, georeference fitting, and native delta.
 
-use axum::http::StatusCode;
 use ovg_storage::editing::EditError;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -236,23 +235,6 @@ try:
             )
         )
 
-    elif action == "write_dxf":
-        dxf_bytes = write_dxf_2d(
-            req["features"],
-            layer_name=req["layer_name"],
-            units=CadUnit(req["units"]),
-        )
-        Path(req["output_path"]).write_bytes(dxf_bytes)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "sha256": hashlib.sha256(dxf_bytes).hexdigest(),
-                    "byte_size": len(dxf_bytes),
-                }
-            )
-        )
-
     elif action == "export_georef_draft":
         original = Path(req["original_path"]).read_bytes()
         doc_id = UUID(req["document_id"])
@@ -441,23 +423,6 @@ pub(crate) async fn run_parse_dxf(payload: &[u8], mut req: Value) -> Result<Valu
     invoke(&work.0, req).await
 }
 
-pub(crate) async fn run_write_dxf(mut req: Value) -> Result<(Vec<u8>, String, i64), EditError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e10-write-{}", Uuid::new_v4())));
-    tokio::fs::create_dir_all(&work.0)
-        .await
-        .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
-    let out_path = work.0.join("output.dxf");
-    req["action"] = Value::String("write_dxf".to_owned());
-    req["output_path"] = Value::String(out_path.to_string_lossy().into_owned());
-    let meta = invoke(&work.0, req).await?;
-    let bytes = tokio::fs::read(&out_path)
-        .await
-        .map_err(|err| EditError::Internal(format!("read dxf output: {err}")))?;
-    let sha256 = meta["sha256"].as_str().unwrap_or_default().to_owned();
-    let byte_size = meta["byte_size"].as_i64().unwrap_or(bytes.len() as i64);
-    Ok((bytes, sha256, byte_size))
-}
-
 pub(crate) async fn run_export_georef_draft(
     original: &[u8],
     mut req: Value,
@@ -599,7 +564,6 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, EditError> {
     }
 
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let _ = StatusCode::INTERNAL_SERVER_ERROR;
     Err(EditError::Internal(format!("CAD worker failed: {stderr}")))
 }
 

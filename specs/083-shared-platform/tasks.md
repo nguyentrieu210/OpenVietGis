@@ -19,6 +19,9 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [x] **A3/A4 · Xuất DXF và mở lại dự án CAD.** E10 xuất điểm, đường và vùng qua Rust. Web và bảng xem CAD của Studio hiển thị cùng đơn vị và tên lớp tiếng Việt. Trên Windows, lõi Desktop lưu một đỉnh đã sửa thành phiên bản mới, mở lại kho cục bộ và kiểm bằng QGIS. [Phạm vi và phép thử](plan.md#cad--xuất-dxf-và-mở-lại-trên-web-và-desktop).
+- [ ] **A4 · Nhập DXF và định vị.** Chạy toàn bộ `e10_cad_dxf.py` trên Windows gặp HTTP 500 tại `/cad/inspect` của tệp hợp lệ và tại `/cad/import` khi thiếu xác nhận mất dữ liệu. Bản tham chiếu trả lần lượt 200 và 422. Bộ đọc và biến đổi điều khiển vẫn nằm trong worker Python. Cần port rồi đối chiếu cả preview, import, draft và delta trong cùng lần chạy.
+
 - [x] **A4 · Xuất lớp và xem trước đồng bộ QGIS bằng Rust.** E12 đã đối chiếu bốn định dạng tải xuống, quyền đọc và revision trên PostGIS. Trong QGIS 3.44.15 trên Windows, dùng khóa chỉ đọc để chọn lớp và mở hai bản riêng bằng nút **Mở bản chỉ xem**. OGR đọc đúng đối tượng và CRS. Có kiểm thử hủy tải và bảo toàn tệp cũ. Xem [bằng chứng trên host](plan.md#qgis--tải-và-mở-bản-chỉ-xem) và [phạm vi port E12](../../docs/integration/rust-native-port.md).
 
 - [x] **A3 · Đồng bộ khảo sát từ Web qua API Rust.** Phát hành gói, sửa và thêm điểm sau khi ngắt mạng, khởi động lại trình duyệt rồi kết nối. Đối chiếu biên nhận và kiểm gửi lại giữa Rust và phiên bản cũ. Bằng chứng nằm trong [plan](plan.md).

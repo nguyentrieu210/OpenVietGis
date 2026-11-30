@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {blankDxf,parseDxf,appendDxf,editDxf,visibleDxfShapes} from "./src/cad/native-dxf.ts";
+import {blankDxf,parseDxf,appendDxf,editDxf,visibleDxfShapes,dxfUnitsLabel} from "./src/cad/native-dxf.ts";
 test("create real R12 line, circle, point and edit coordinates without changing other groups",()=>{
  let t=blankDxf;
  for(const [k,v] of [["LINE",[0,0,10,10]],["CIRCLE",[5,5,2]],["POINT",[2,3]]])t=appendDxf(parseDxf(t),k,v);
@@ -21,6 +21,20 @@ test("unsafe or unsupported drawings fail closed",()=>{
  assert.throws(()=>appendDxf(parseDxf(blankDxf),"LINE",[0,0,0,0]));
  const d=parseDxf(blankDxf.replace("0\nENDSEC\n0\nEOF","0\nINSERT\n8\n0\n0\nENDSEC\n0\nEOF"));
  assert.equal(d.unsupported,1);assert.equal(d.canAppend,false);
+});
+
+test("R2010 keeps Vietnamese layer names and projected millimetre coordinates",()=>{
+ const text=blankDxf.replace("AC1009","AC1024\n9\n$INSUNITS\n70\n4")
+   .replace("0\nENDSEC\n0\nEOF","0\nPOINT\n8\nĐo đạc\n10\n11872000000\n20\n1204000000\n0\nENDSEC\n0\nEOF");
+ const drawing=parseDxf(text);
+ assert.deepEqual(drawing.shapes[0].points,[[11872000000,1204000000]]);
+ assert.equal(drawing.shapes[0].layer,"Đo đạc");
+ assert.equal(dxfUnitsLabel(drawing.unitCode),"mm");
+ assert.equal(drawing.canAppend,false);
+ assert.equal(parseDxf(blankDxf).unitCode,null);
+ assert.throws(()=>parseDxf(text.replace("AC1024","AC1009")),/UTF-8/);
+ assert.throws(()=>parseDxf(text.replace("Đo đạc","a\u0000b")),/điều khiển/);
+ assert.throws(()=>parseDxf(text.replace("Đo đạc","Đ".repeat(2097152))),/4 MiB/);
 });
 
 test("viewport culling keeps only intersecting CAD shapes and stays bounded at 100k",()=>{

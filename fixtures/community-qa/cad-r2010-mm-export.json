@@ -1,0 +1,13 @@
+{
+  "action": "cad_dxf",
+  "layer_name": "Đường đo",
+  "units": "millimeter",
+  "features": [
+    {
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[11872000, 1204000], [11872100, 1204100]]
+      }
+    }
+  ]
+}

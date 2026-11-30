@@ -23,14 +23,14 @@ pub(crate) struct WorkerError {
     pub(crate) message: String,
 }
 impl WorkerError {
-    pub(super) fn invalid(msg: &str) -> Self {
+    pub(crate) fn invalid(msg: &str) -> Self {
         Self {
             code: None,
             status: StatusCode::UNPROCESSABLE_ENTITY,
             message: msg.into(),
         }
     }
-    pub(super) fn coded(code: &'static str, msg: &str) -> Self {
+    pub(crate) fn coded(code: &'static str, msg: &str) -> Self {
         Self {
             code: Some(code),
             ..Self::invalid(msg)
@@ -60,12 +60,23 @@ impl From<serde_json::Error> for WorkerError {
 enum Request {
     Export(Export),
     SyncDiff(Sync),
+    CadDxf(crate::cad_dxf::CadExport),
 }
 fn execute(dir: &Path) -> Result<(), WorkerError> {
     let input = File::open(dir.join("request.json"))?;
     let output = dir.join("result");
     match serde_json::from_reader(BufReader::new(input))? {
         Request::Export(export) => export.write(&output)?,
+        Request::CadDxf(export) => {
+            let mut writer = BufWriter::new(File::create(output)?);
+            crate::cad_dxf::write(
+                &mut writer,
+                &export.layer_name,
+                &export.features,
+                crate::cad_dxf::Profile::Cad(export.units),
+            )?;
+            writer.flush()?;
+        }
         Request::SyncDiff(sync) => {
             let result = sync.plan(&dir.join("upload.gpkg"))?;
             let mut writer = BufWriter::new(File::create(output)?);
@@ -156,6 +167,8 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
         }
         return Err(match meta["code"].as_str() {
             Some("INVALID_GEOPACKAGE") => WorkerError::coded("INVALID_GEOPACKAGE", msg),
+            Some("INVALID_GEOMETRY") => WorkerError::coded("INVALID_GEOMETRY", msg),
+            Some("UNSUPPORTED_DIMENSIONS") => WorkerError::coded("UNSUPPORTED_DIMENSIONS", msg),
             Some("CAD_FEATURE_LIMIT") => WorkerError::coded("CAD_FEATURE_LIMIT", msg),
             Some("CAD_CURVE_LIMIT") => WorkerError::coded("CAD_CURVE_LIMIT", msg),
             Some("CAD_COORDINATE_LIMIT") => WorkerError::coded("CAD_COORDINATE_LIMIT", msg),

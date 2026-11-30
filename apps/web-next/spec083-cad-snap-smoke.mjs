@@ -14,10 +14,14 @@ const server = await createServer({
         import {createElement} from 'react';
         import {createRoot} from 'react-dom/client';
         import Canvas from '/src/desktop/CadCanvasPanel.tsx';
+        import Preview from '/src/desktop/CadPreviewPanel.tsx';
         const root = createRoot(document.body.appendChild(document.createElement('main')));
         window.showRevision = revision => root.render(
           createElement(Canvas,{handle:'project',asset:{id:'drawing'},revision,onChanged:async()=>{}}));
         window.showRevision('revision-1');
+        window.showPreview = () => root.render(createElement(Preview,{
+          handle:'project',asset:'drawing',revision:'revision-2',onChanged:async()=>{}
+        }));
       `;
     },
   }],
@@ -40,6 +44,8 @@ try {
         feature("C","LineString",[[106.5,10],[106.5,12]]),
       ]};}
       if(command === "native_cad_canvas_commit"){window.savedCad=args;return {}}
+      if(command === "native_cad_preview")return {sha256:"b".repeat(64),unit_code:4,coordinate_system:"native-unassigned",
+        strokes:[{handle:"100",kind:"LWPOLYLINE",layer:"Đường_đo",fill:false,paths:[[[11872000000,1204000000],[11872100000,1204100000]]]}]};
       throw Error(command);
     }}};
   });
@@ -91,6 +97,12 @@ try {
   assert.equal(await entity.count(),0,"A late read cannot reopen the previous revision");
   await openCanvas.click();await entity.waitFor();
   console.log("PASS DXF entity placement, four snap modes, CSS-pixel tolerance and pinned commit");
+  await page.evaluate(()=>window.showPreview());
+  await page.getByText("Chỉnh sửa CAD XY mở rộng",{exact:true}).click();
+  await page.getByRole("button",{name:"Đọc DXF",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Đường_đo",exact:true}).waitFor();
+  await page.getByText(/Tọa độ CAD gốc · mm/).waitFor();
+  console.log("PASS Studio native CAD preview displays drawing units and the Vietnamese layer name");
 } finally {
   await browser?.close();
   await server.close();

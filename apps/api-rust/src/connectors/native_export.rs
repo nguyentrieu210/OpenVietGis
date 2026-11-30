@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-mod dxf;
+use crate::cad_dxf::{self, Profile};
 mod sql;
 
 #[derive(Deserialize)]
@@ -41,10 +41,22 @@ mod tests {
         let outer = json!([[0, 0], [0, 4], [4, 4], [4, 0], [0, 0]]);
         let hole = json!([[1, 1], [2, 1], [2, 2], [1, 1]]);
         let polygon = layer("dxf", json!({"type":"Polygon","coordinates":[outer,hole]}));
-        let err = dxf::write(&polygon, &mut Vec::new()).unwrap_err();
+        let err = cad_dxf::write(
+            &mut Vec::new(),
+            &polygon.layer_name,
+            &polygon.features,
+            Profile::Connector(&polygon.geometry_family),
+        )
+        .unwrap_err();
         assert_eq!(err.code, Some("CAD_GEOMETRY_UNSUPPORTED"));
         let point = layer("dxf", json!({"type":"Point","coordinates":[1000000001,0]}));
-        let err = dxf::write(&point, &mut Vec::new()).unwrap_err();
+        let err = cad_dxf::write(
+            &mut Vec::new(),
+            &point.layer_name,
+            &point.features,
+            Profile::Connector(&point.geometry_family),
+        )
+        .unwrap_err();
         assert_eq!(err.code, Some("CAD_COORDINATE_LIMIT"));
     }
 
@@ -101,7 +113,12 @@ impl Export {
         match self.format.as_str() {
             "geojson" => self.geojson(&mut out)?,
             "postgis_sql" => sql::write(&self, &mut out)?,
-            "dxf" => dxf::write(&self, &mut out)?,
+            "dxf" => cad_dxf::write(
+                &mut out,
+                &self.layer_name,
+                &self.features,
+                Profile::Connector(&self.geometry_family),
+            )?,
             _ => return Err(invalid("Unsupported connector export format.")),
         }
         out.flush()?;

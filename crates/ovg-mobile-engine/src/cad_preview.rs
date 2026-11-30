@@ -93,21 +93,31 @@ fn render(kind:&str,f:&[Pair<'_>],blocks:&HashMap<String,Block<'_>>,stack:&mut H
   if path.iter().flatten().any(|v|!v.is_finite()||v.abs()>1e12){return Err("INVALID_COORDINATE")}
  }Ok(paths)
 }
-pub fn open(path:&Path)->R<Vec<Stroke>>{open_profile(path,false)}
-pub fn open_linked(path:&Path)->R<Vec<Stroke>>{open_profile(path,true)}
-fn open_profile(path:&Path,linked:bool)->R<Vec<Stroke>>{
+pub struct DrawingPreview {
+    pub strokes: Vec<Stroke>,
+    pub unit_code: Option<u16>,
+}
+pub fn open_with_units(path: &Path) -> R<DrawingPreview> { open_profile(path, false) }
+pub fn open(path:&Path)->R<Vec<Stroke>>{Ok(open_with_units(path)?.strokes)}
+pub fn open_linked(path:&Path)->R<Vec<Stroke>>{Ok(open_profile(path,true)?.strokes)}
+fn open_profile(path:&Path,linked:bool)->R<DrawingPreview>{
  let mut bytes=Vec::new();std::fs::File::open(path).map_err(|_|"FILE_UNAVAILABLE")?.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|_|"FILE_UNAVAILABLE")?;
  parse_profile(&bytes,linked)
 }
-pub fn preview_bytes(bytes:&[u8])->R<Vec<Stroke>>{parse_profile(bytes,false)}
-fn parse_profile(bytes:&[u8],linked:bool)->R<Vec<Stroke>>{
+pub fn preview_bytes(bytes:&[u8])->R<Vec<Stroke>>{Ok(parse_profile(bytes,false)?.strokes)}
+fn parse_profile(bytes:&[u8],linked:bool)->R<DrawingPreview>{
  if bytes.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}
  let s=std::str::from_utf8(bytes).map_err(|_|"UNSUPPORTED_DXF")?;
  let lines:Vec<_>=s.lines().collect();if lines.len()%2!=0||lines.len()>200000{return Err("INVALID_DXF")}
  let pairs:Vec<Pair<'_>>=lines.chunks_exact(2).map(|p|Ok((p[0].trim().parse().map_err(|_|"INVALID_DXF")?,p[1].trim()))).collect::<R<_>>()?;
  let mut section="";let mut found_entities=false;let mut block:Option<(String,Block<'_>)>=None;let mut blocks=HashMap::new();let mut entities=Vec::new();let mut i=0;
+ let mut unit_code = None;
  while i<pairs.len(){
-  let(code,k)=pairs[i];if code!=0{i+=1;continue}
+  let(code,k)=pairs[i];
+  if section=="HEADER" && code==9 && k=="$INSUNITS" {
+   if let Some((70,raw))=pairs.get(i+1) { unit_code=raw.parse::<u16>().ok(); }
+  }
+  if code!=0{i+=1;continue}
   if k=="SECTION"{if !section.is_empty()||pairs.get(i+1).map(|p|p.0)!=Some(2){return Err("INVALID_SECTION")}section=pairs[i+1].1;if section=="ENTITIES"{if linked&&found_entities{return Err("INVALID_SECTION")}found_entities=true}i+=2;continue}
   if k=="ENDSEC"{if block.is_some(){return Err("INVALID_BLOCK")}section="";i+=1;continue}
   let start=i+1;i=start;while i<pairs.len()&&pairs[i].0!=0{i+=1}
@@ -129,7 +139,7 @@ fn parse_profile(bytes:&[u8],linked:bool)->R<Vec<Stroke>>{
   if (linked&&handle.starts_with('0'))||handle.is_empty()||handle.len()>16||!handle.bytes().all(|v|v.is_ascii_hexdigit())||!seen.insert(handle.clone())||layer.len()>256||layer.is_empty()||layer.chars().any(char::is_control){return Err("INVALID_DXF_IDENTITY")}
   let paths=render(k,&f,&blocks,&mut HashSet::new(),&mut budget)?;
   out.push(Stroke{handle,layer:layer.into(),kind:k.into(),paths,fill:k=="HATCH"});
- }Ok(out)
+ }Ok(DrawingPreview { strokes:out, unit_code })
 }
 /// Authoritative edits operate on native DXF group records, never on sampled
 /// curves. Only the selected supported top-level entity is changed.

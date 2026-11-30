@@ -501,6 +501,59 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
  }
 
  #[test]
+ #[ignore = "requires OVG_TEST_API_BINARY, QGIS Processing and the OGR DXF provider"]
+ fn native_api_export_reopens_as_edited_project_asset() {
+     let dir = tempfile::tempdir().unwrap();
+     let at = |name: &str| dir.path().join(name);
+     let binary = std::env::var_os("OVG_TEST_API_BINARY").expect("set to the matching API build");
+     let request = include_bytes!("../../../../../fixtures/community-qa/cad-r2010-mm-export.json");
+     fs::write(at("request.json"), request).unwrap();
+     let result = std::process::Command::new(binary)
+         .arg("--connector-transfer").arg(dir.path()).output().unwrap();
+     assert!(result.status.success());
+     assert_eq!(serde_json::from_slice::<Value>(&result.stdout).unwrap()["ok"], true);
+     let original = at("original.dxf");
+     fs::rename(at("result"), &original).unwrap();
+     let mut preview = crate::cad_preview::open_with_units(&original).unwrap();
+     assert_eq!(preview.unit_code, Some(4));
+     let stroke = preview.strokes.remove(0);
+     assert_eq!(stroke.layer, "Đường_đo");
+     assert_eq!(stroke.paths[0][0], [11872000000., 1204000000.]);
+     let hash = digest(&original, MAX).unwrap().1;
+     let parent = Uuid::new_v4();
+     let child = Uuid::new_v4();
+     let cancel = AtomicBool::new(false);
+     let database = at("project.sqlite");
+     let expected = [11872100025., 1204100050.];
+     {
+         let store = ovg_project_store::Store::create(&database).unwrap();
+         store.attach_cad_version(parent, "cad-native-dxf", &original, 0, &hash, None, &cancel).unwrap();
+         store.materialize_asset(parent, &at("source.dxf"), &cancel).unwrap();
+         let edit = crate::cad_preview::CadEdit::Vertex { path:0, vertex:1, x:expected[0], y:expected[1] };
+         let edited = at("edited.dxf");
+         crate::cad_preview::edit(&at("source.dxf"), &edited, &stroke.handle, &edit).unwrap();
+         let child_hash = digest(&edited, MAX).unwrap().1;
+         store.attach_cad_version(child, "cad-native-dxf", &edited, 1, &child_hash, Some((parent,&hash)), &cancel).unwrap();
+     }
+     let reopened = ovg_project_store::Store::reopen(&database).unwrap();
+     let output = at("reopened.dxf");
+     reopened.materialize_asset(child, &output, &cancel).unwrap();
+     reopened.materialize_asset(parent, &at("previous.dxf"), &cancel).unwrap();
+     assert_eq!(fs::read(at("previous.dxf")).unwrap(), fs::read(original).unwrap());
+     let revised = crate::cad_preview::open(&output).unwrap().remove(0);
+     assert_eq!(revised.handle, stroke.handle);
+     assert_eq!(revised.paths[0], vec![stroke.paths[0][0], expected]);
+     let json = at("line.geojson");
+     crate::recovery_tests::qgis_save_features(&format!("{}|geometrytype=LineString",output.display()), &json);
+     let collection: Value = serde_json::from_slice(&fs::read(json).unwrap()).unwrap();
+     let feature = &collection["features"][0];
+     assert_eq!(feature["properties"]["Layer"], stroke.layer);
+     assert_eq!(feature["properties"]["EntityHandle"], stroke.handle);
+     let end = &feature["geometry"]["coordinates"][1];
+     assert_eq!([end[0].as_f64().unwrap(), end[1].as_f64().unwrap()], expected);
+ }
+
+ #[test]
  #[ignore = "requires QGIS Processing and the OGR DXF provider"]
  fn qgis_reads_reopened_snapped_coordinate() {
      let dir = tempfile::tempdir().unwrap();
@@ -566,8 +619,8 @@ pub async fn native_cad_preview(window:WebviewWindow,u:State<'_,Unified>,handle:
   if a.kind!="cad-native-dxf"||a.bytes>4*1024*1024{return Err("DXF_PROFILE_REQUIRED")}
   let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("preview.dxf");
   store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
-  let strokes=crate::cad_preview::open(&p)?;
-  let v=serde_json::json!({"sha256":a.sha256,"strokes":strokes,"coordinate_system":"native-unassigned"});
+  let drawing=crate::cad_preview::open_with_units(&p)?;
+  let v=serde_json::json!({"sha256":a.sha256,"strokes":drawing.strokes,"unit_code":drawing.unit_code,"coordinate_system":"native-unassigned"});
   if serde_json::to_vec(&v).map_err(|_|"INVALID_DXF")?.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}Ok(v)
  })).await
 }

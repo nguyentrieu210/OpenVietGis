@@ -88,9 +88,60 @@ def _norm_native(body):
     return out
 
 
+def _check_export(oracle, rust, base, headers):
+    """A legacy project must export from the Rust route without a CAD interpreter."""
+    points = [(100.25, 200.75), (110.5, 210.5), (120.0, 201.25)]
+    for family in ("Point", "LineString", "Polygon"):
+        drawing = ezdxf.new("R2010")
+        drawing.units = 6
+        if family == "Point":
+            drawing.modelspace().add_point(points[0])
+        else:
+            drawing.modelspace().add_lwpolyline(points, close=family == "Polygon")
+        stream = io.StringIO()
+        drawing.write(stream)
+        payload = stream.getvalue().encode("utf-8")
+        files = {"file": ("survey.dxf", payload, "application/dxf")}
+        data = {"units": "meter", "crs_code": "3857"}
+        inspection = oracle.post(f"{base}/cad/inspect", headers=headers, files=files, data=data)
+        require(inspection.status_code == 200, f"fixture inspect failed {inspection.text}")
+        imported = oracle.post(f"{base}/cad/import", headers=headers, files=files, data={
+            **data, "layer_name": f"Đo đạc {family}", "acknowledge_loss": "true",
+            "expected_sha256": inspection.json()["sha256"],
+            "expected_inspection_fingerprint": inspection.json()["inspection_fingerprint"],
+        })
+        require(imported.status_code == 201, f"fixture import failed {imported.text}")
+        body = {"layer_id": imported.json()["layer_id"], "units": "meter",
+                "expected_content_revision": imported.json()["content_revision"], "acknowledge_attribute_loss": True}
+        route = f"{base}/cad/export"
+        for change in ({"expected_content_revision": "0" * 64}, {"acknowledge_attribute_loss": False}):
+            ref = oracle.post(route, headers=headers, json={**body, **change})
+            got = rust.post(route, headers=headers, json={**body, **change})
+            require(ref.status_code == got.status_code and ref.status_code in (409, 422), "export guard mismatch")
+        for unit, code, scale in (("meter", 6, 1), ("centimeter", 5, 100), ("millimeter", 4, 1000)):
+            results = []
+            for client in (oracle, rust):
+                response = client.post(route, headers=headers, json={**body, "units": unit})
+                require(response.status_code == 200, f"{family}/{unit} export failed: {response.text[:180]}")
+                require(response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest(), "wrong DXF checksum")
+                doc = ezdxf.read(io.StringIO(response.content.decode("utf-8")))
+                require(doc.dxfversion == "AC1024" and doc.units == code, "wrong DXF version/units")
+                audit = doc.audit()
+                require(not audit.errors and not audit.fixes, f"CAD reader had to repair {family}/{unit}: {audit.errors + audit.fixes}")
+                entity, = doc.modelspace()
+                require(entity.dxf.owner == doc.modelspace().block_record_handle and doc.layers.has_entry(entity.dxf.layer), "missing model-space owner or layer")
+                coords = [tuple(entity.dxf.location)[:2]] if family == "Point" else entity.get_points("xy")
+                results.append((entity.dxftype(), entity.dxf.layer, list(coords), bool(getattr(entity, "closed", False))))
+            require(results[0] == results[1], f"reference mismatch {family}/{unit}")
+            expected = points[:1] if family == "Point" else points + (points[:1] if family == "Polygon" else [])
+            require(results[1][2] == [(x * scale, y * scale) for x, y in expected], "DXF coordinate scaling mismatch")
+            print(f"PASS E10 native DXF {family}/{unit}, opens without repairs, layer and coordinates preserved")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument("--export-only", action="store_true", help="Exercise only the native CAD export route against a legacy project")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     require(binary.is_file(), f"candidate binary not found: {binary}")
@@ -134,6 +185,9 @@ def main() -> int:
                     TestClient(app, raise_server_exceptions=False) as oracle,
                     parity.rust_client(binary, runtime_url, work) as rust,
                 ):
+                    _check_export(oracle, rust, base_o, csrf_a)
+                    if args.export_only:
+                        return 0
                     # 1. /cad/inspect negative + valid
                     offline_helpers.compare(
                         "E10 inspect 4326 rejected 422",

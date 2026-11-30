@@ -22,9 +22,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-use crate::cad_worker::{
-    run_export_georef_draft, run_parse_dxf, run_preview_native_import, run_write_dxf,
-};
+use crate::cad_worker::{run_export_georef_draft, run_parse_dxf, run_preview_native_import};
 use crate::catalog::{project_read, CatalogError};
 use crate::edit_auth::{
     self, authenticate_actor, authenticate_json, require_csrf as actor_csrf, Failure,
@@ -963,12 +961,9 @@ async fn export_cad_dxf(
     )
     .await?;
 
-    let (dxf_bytes, dxf_sha, dxf_size) = run_write_dxf(json!({
-        "features": src.features,
-        "layer_name": src.layer_name,
-        "units": body.units,
-    }))
-    .await?;
+    let feature_count = src.features.len();
+    let (dxf_bytes, dxf_sha, dxf_size) =
+        crate::cad_dxf::export(src.features, src.layer_name, &body.units).await?;
 
     let conv_id = Uuid::new_v4();
     let fname = format!("export-{conv_id}.dxf");
@@ -994,7 +989,7 @@ async fn export_cad_dxf(
         src.source_id,
         body.layer_id,
         &src.content_revision,
-        src.features.len(),
+        feature_count,
     )
     .await?;
     scope.commit().await?;
