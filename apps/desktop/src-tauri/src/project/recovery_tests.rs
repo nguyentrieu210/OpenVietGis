@@ -5,6 +5,68 @@ use serde_json::json;
 use uuid::Uuid;
 use std::path::PathBuf;
 fn point(x:f64,y:f64)->Vec<u8>{ovg_mobile_engine::edit::draft("point",&[x,y]).unwrap()}
+
+pub(crate) fn qgis_save_features(input: &str, output: &std::path::Path) {
+    let qgis = std::env::var_os("QGIS_PROCESS").unwrap_or_else(|| "qgis_process".into());
+    let result = std::process::Command::new(qgis)
+        .args(["run", "native:savefeatures", "--"])
+        .arg(format!("INPUT={input}"))
+        .arg(format!("OUTPUT={}", output.display()))
+        .output().unwrap();
+    assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+#[ignore = "requires QGIS Processing with GeoPackage and GeoJSON providers"]
+fn qgis_geopackage_edit_reopen_and_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = dir.path().join("survey.geojson");
+    let gpkg = dir.path().join("survey.gpkg");
+    let source = json!({"type":"FeatureCollection","features":[{"type":"Feature",
+        "geometry":{"type":"Point","coordinates":[106.0,11.0]},
+        "properties":{"name":"Đo đạc","rank":3,"area":2.5}}]});
+    std::fs::write(&seed, source.to_string()).unwrap();
+    qgis_save_features(seed.to_str().unwrap(), &gpkg);
+    let host = Host::new(dir.path().join("projects")).unwrap();
+    let project = host.create().unwrap();
+    let open = host.open(project.id).unwrap();
+    assert_eq!(host.import_gpkg(open.handle, &gpkg).unwrap(), 1);
+    let page = host.attributes(open.handle, "0".into(), 10, String::new()).unwrap();
+    let row = &page["rows"][0];
+    assert_eq!(row["attributes"]["name"], "Đo đạc");
+    let id = Uuid::parse_str(row["id"].as_str().unwrap()).unwrap();
+    let revised = json!({"type":"Point","coordinates":[106.5,11.25]});
+    host.reshape(open.handle, id, "1".into(), revised.clone()).unwrap();
+    assert!(host.reshape(open.handle, id, "1".into(), source["features"][0]["geometry"].clone()).is_err());
+    host.close(open.handle).unwrap();
+    drop(host);
+
+    let host = Host::new(dir.path().join("projects")).unwrap();
+    let reopened = host.open(project.id).unwrap();
+    let saved = host.feature(reopened.handle, id).unwrap();
+    assert_eq!(saved["geometry"], revised);
+    assert_eq!(saved["revision"], "2");
+    let snapshot = dir.path().join("edited.gpkg");
+    host.snapshot(reopened.handle, &snapshot).unwrap();
+    host.close(reopened.handle).unwrap();
+    let output = dir.path().join("independent.geojson");
+    qgis_save_features(&format!("{}|layername=features", snapshot.display()), &output);
+    let oracle: serde_json::Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    let rows = oracle["features"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["geometry"], revised);
+    let properties = &rows[0]["properties"];
+    assert_eq!(properties["stable_id"], id.to_string());
+    assert_eq!(properties["revision"], 2);
+    // GeoPackage stores arbitrary source attributes as one JSON column.
+    let attrs: serde_json::Value = match &properties["attributes"] {
+        serde_json::Value::String(raw) => serde_json::from_str(raw).unwrap(),
+        value => value.clone(),
+    };
+    assert_eq!(attrs, row["attributes"]);
+    assert_eq!(attrs["rank"], 3);
+    assert_eq!(attrs["area"], 2.5);
+}
 #[test]
 fn child_commits_then_exits_without_drop(){
  let Some(root)=std::env::var_os("OVG_CRASH_TEST_ROOT")else{return};

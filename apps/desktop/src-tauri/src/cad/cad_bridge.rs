@@ -493,6 +493,69 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
   patch_dxf(&src,&dst,&cad,"AB",&g).unwrap();
   let edited=fs::read_to_string(dst).unwrap();assert_eq!(edited,original.replace("106\r\n","106.5\r\n").replace("20\r\n11\r\n","20\r\n11.5\r\n"));assert_eq!(fs::read_to_string(src).unwrap(),original);
  }
+
+ #[test]
+ fn snapped_coordinate_survives_project_reopen() {
+     let dir = tempfile::tempdir().unwrap();
+     verify_snapped_coordinate(dir.path());
+ }
+
+ #[test]
+ #[ignore = "requires QGIS Processing and the OGR DXF provider"]
+ fn qgis_reads_reopened_snapped_coordinate() {
+     let dir = tempfile::tempdir().unwrap();
+     let edited = verify_snapped_coordinate(dir.path());
+     let output = dir.path().join("point.geojson");
+     crate::recovery_tests::qgis_save_features(&format!("{}|geometrytype=Point", edited.display()), &output);
+     let collection: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+     let features = collection["features"].as_array().unwrap();
+     assert_eq!(features.len(), 1);
+     let feature = &features[0];
+     assert_eq!(feature["properties"]["EntityHandle"], "A");
+     assert_eq!(feature["properties"]["Layer"], "Survey");
+     assert_eq!(feature["geometry"]["type"], "Point");
+     let coords = feature["geometry"]["coordinates"].as_array().unwrap();
+     assert_eq!(coords[0].as_f64(), Some(106.5));
+     assert_eq!(coords[1].as_f64(), Some(11.0));
+ }
+
+ fn verify_snapped_coordinate(dir: &std::path::Path) -> PathBuf {
+     let database = dir.join("project.sqlite");
+     let input = dir.join("survey.dxf");
+     let drawing = concat!(
+         "0\nSECTION\n2\nENTITIES\n",
+         "0\nPOINT\n5\nA\n8\nSurvey\n62\n3\n10\n105\n20\n10\n",
+         "0\nLINE\n5\nB\n8\nReference\n10\n105\n20\n11\n11\n107\n21\n11\n",
+         "0\nLINE\n5\nC\n8\nReference\n10\n106.5\n20\n10\n11\n106.5\n21\n12\n",
+         "0\nENDSEC\n0\nEOF\n"
+     );
+     fs::write(&input, drawing).unwrap();
+     let parent = Uuid::new_v4();
+     let parent_hash = digest(&input, MAX).unwrap().1;
+     let point = serde_json::json!({"type":"Point","coordinates":[106.5,11.]});
+     let child = {
+         let store = ovg_project_store::Store::create(&database).unwrap();
+         store.attach_cad_version(parent, "cad-native-dxf", &input, 0, &parent_hash, None, &AtomicBool::new(false)).unwrap();
+         let child = adopt_entity(&store, parent, 1, &parent_hash, "A", &point).unwrap();
+         assert!(adopt_entity(&store, parent, 1, &parent_hash, "A", &point).is_err());
+         child
+     };
+     let reopened = ovg_project_store::Store::reopen(&database).unwrap();
+     assert_eq!(reopened.revision().unwrap(), 2);
+     let (_original_dir, original, original_meta, _) = load_dxf(&reopened, parent, 2).unwrap();
+     assert_eq!(original_meta.sha256, parent_hash);
+     assert_eq!(fs::read_to_string(original).unwrap(), drawing);
+     let (_edited_dir, edited, edited_meta, cad) = load_dxf(&reopened, child.id, 2).unwrap();
+     assert_eq!(edited_meta.sha256, child.sha256);
+     let expected = drawing.replacen("10\n105\n20\n10\n", "10\n106.5\n20\n11\n", 1);
+     assert_eq!(fs::read_to_string(&edited).unwrap(), expected);
+     let saved = cad.features().iter().find(|f| f["properties"]["handle"] == "A").unwrap();
+     assert_eq!(saved["geometry"], point);
+     assert!(reopened.integrity().unwrap());
+     let exported = dir.join("reopened.dxf");
+     fs::copy(edited, &exported).unwrap();
+     exported
+ }
 }
 
 #[tauri::command]
