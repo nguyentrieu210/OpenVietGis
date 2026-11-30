@@ -11,13 +11,19 @@ impl Store{
   lease.check(clock,&scope,lease.claims().permission_epoch,false)?;
   if !path.is_absolute()||key.iter().all(|b|*b==0)||std::fs::symlink_metadata(path).is_ok_and(|m|!m.file_type().is_file()){return Err(Error::Invalid);}
   let mut db=Connection::open(path)?;
-  // Raw key hex, zeroized on drop. Never interpolate caller text into a PRAGMA.
-  let mut raw=Zeroizing::new(String::with_capacity(67));raw.push_str("x'");
-  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push('\'');
-  db.pragma_update(None,"key",raw.as_str())?;
+  // Key must be the first SQL statement. rusqlite 0.41 pragma_update
+  // queries pragma_pragma_list before setting it, which cannot open an
+  // existing encrypted database. Only encode fixed-size key bytes as hex.
+  let mut raw=Zeroizing::new(String::with_capacity(84));raw.push_str("PRAGMA key = \"x'");
+  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push_str("'\";");
+  db.execute_batch(raw.as_str()).map_err(|_|Error::Locked)?;
+  drop(raw);
   let cipher:String=db.query_row("PRAGMA cipher_version",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
   if cipher.is_empty(){return Err(Error::Locked);}
-  db.pragma_update(None,"cipher_memory_security","ON")?;
+  // SQLCipher extension PRAGMAs are not all in SQLite's pragma_pragma_list.
+  // rusqlite 0.41 validates names against that list. Use fixed SQL only;
+  // keep memory wiping enabled and never interpolate user input here.
+  db.execute_batch("PRAGMA cipher_memory_security = ON;")?;
   db.pragma_update(None,"temp_store","MEMORY")?;
   db.pragma_update(None,"foreign_keys","ON")?;
   let count:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
