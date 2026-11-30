@@ -309,7 +309,7 @@ export function SpatialWorkspace(props:Props){
  </div>
  {props.mapHost===undefined&&<div ref={setFallbackHost} className="ovg-test-map-host"/>}
  {(props.mapHost??fallbackHost)&&createPortal(<><div className="ovg-map-3d-host" ref={map3dHost} data-ovg-alternate-active={active==="3d"?active:undefined} style={{visibility:active==="3d"&&props.canRead?"visible":"hidden",pointerEvents:active==="3d"&&props.canRead?"auto":"none"}}>
- {globeReady&&globeSearch&&<GlobePlaceSearch client={client} center={globeCenter} focusPlace={focusGlobePlace} close={closeGlobeSearch} importLayer={props.importNavigationLayer}/>}
+ {globeReady&&globeSearch&&<GlobePlaceSearch client={client} scope={scope} center={globeCenter} focusPlace={focusGlobePlace} close={closeGlobeSearch} importLayer={props.importNavigationLayer}/>}
  {active==="3d"&&props.canRead&&empty3d&&<small className="ovg-shared-3d-caption">GIS 3D · lớp vector đã tải · tối đa 5.000 đối tượng / 100.000 đỉnh</small>}{active==="3d"&&props.canRead&&!empty3d&&<><div className="ovg-3d-note">{tileset&&(tileset.provenance?.feature_picking===true||legacyTiles)?"3D Tiles · MapLibre (tương thích)":"CesiumJS · 3D"} · {sceneInfo}{picked&&" · Đối tượng: "+picked}</div>{!props.sceneDockHost&&sceneControls}</>}
  </div>{active!=="cad"&&mapSwitch}{surveyTerrain&&active==="gis"&&props.canRead&&!props.blocked&&terrainMap&&<SurveyTerrain map={terrainMap} onClose={()=>setSurveyTerrain(false)}/>}</>,(props.mapHost??fallbackHost)!)}</div></div>;
 }

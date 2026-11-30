@@ -1,4 +1,5 @@
 //! Read-only navigation gateway. Only operator configuration selects destinations.
+mod bookmarks;
 mod geoapify;
 mod place_query;
 use crate::{identity::HumanSession, ApiError, AppState};
@@ -391,6 +392,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/geocode", get(geocode))
         .route("/geocode/reverse", get(reverse))
         .route("/routing/route", get(route))
+        .merge(bookmarks::router())
 }
 #[cfg(test)]
 mod tests {

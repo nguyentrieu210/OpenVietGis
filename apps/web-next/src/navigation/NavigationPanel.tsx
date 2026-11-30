@@ -1,12 +1,15 @@
 import {useEffect,useRef,useState} from "react";
 import type {ApiClient} from "@openvietgis/client-sdk";
+import type {ProjectScope} from "@openvietgis/spatial-workspace/session";
+import {NavigationBookmarks} from "./NavigationBookmarks";
 import {parsePoint,validPoint,type Place,type Places,type Point,type RouteResult,type RouteTrip} from "./navigation";
 import {downloadNavigationFile,navigationFile,osmAttribution,placeGeoJson,routeChoices,routeGeoJson,type RouteChoice} from "./navigation-output";
 import {vietnameseManeuver} from "./navigation-instructions";
 import "./navigation.css";
 type ImportNavigation=(file:File)=>void;
 export type NavigationIntent={from?:Point;to?:Point;via?:Point;reverse?:Point};
-type Props={client:ApiClient;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
+type Props={client:ApiClient;scope:ProjectScope;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
+function bookmarkScopeKey({accountId,organizationId,projectId}:ProjectScope){return JSON.stringify([accountId,organizationId,projectId])}
 type Waypoint={id:number;text:string;point:Point|null};
 type RoutePreview={response:RouteResult;choices:RouteChoice[];active:number;profile:string;stops:Point[];checkedAlternatives:boolean};
 const maxWaypoints=8;
@@ -157,8 +160,9 @@ function RouteInstructions({trip}:{trip:RouteTrip}){
   </li>;
  })}</ol>;
 }
-export function GlobePlaceSearch({client,center,focusPlace,close,importLayer}:{
+export function GlobePlaceSearch({client,scope,center,focusPlace,close,importLayer}:{
  client: ApiClient;
+ scope: ProjectScope;
  center: () => Point | null;
  focusPlace: (place: Place) => boolean;
  close: () => void;
@@ -184,12 +188,14 @@ export function GlobePlaceSearch({client,center,focusPlace,close,importLayer}:{
    <button type="button" disabled={!point} onClick={()=>point&&focus(selected??manualPlace(point,text))}>Bay đến vị trí</button>
    {selected&&<small>{selected.source}</small>}
    {point&&<PlaceOutput key={point.join(",")+text} place={selected??manualPlace(point,text)} importLayer={importLayer}/>}
+   <NavigationBookmarks key={bookmarkScopeKey(scope)} client={client} scope={scope}
+    place={point?(selected??manualPlace(point,text)):null} onChoose={place=>{setText(place.label);setPoint(place.point);focus(place)}}/>
    {status&&<small role="status">{status}</small>}
    <small>© OpenStreetMap contributors</small>
   </div>
  </aside>;
 }
-export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,importLayer}:Props){
+export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,initial,importLayer}:Props){
  const [mode,setMode]=useState<"place"|"route">(initial?.from||initial?.to||initial?.via?"route":"place");
  const [term,setTerm]=useState(initial?.reverse?.join(", ")??"");
  const [place,setPlace]=useState<Point|null>(initial?.reverse??null);
@@ -384,6 +390,7 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
     <button key={index} type="button" className="live-search-result"
      onClick={()=>choosePlace({...item,attribution:reverse.attribution||osmAttribution})}>{item.label}</button>)}
    {currentPlace&&<PlaceOutput key={currentPlace.point.join(",")+currentPlace.label} place={currentPlace} importLayer={importLayer}/>}
+   <NavigationBookmarks key={bookmarkScopeKey(scope)} client={client} scope={scope} place={currentPlace} onChoose={choosePlace}/>
   </>:<>
    <Address client={client} label="A · Điểm xuất phát" value={fromText} setValue={setFromText} point={from}
     setPoint={point=>{changeRoute();setFrom(point)}} center={center}/>

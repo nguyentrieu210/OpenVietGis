@@ -4,12 +4,11 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use ovg_storage::editing::{Guard, Permission};
 use ovg_storage::workbench_layout as store;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::edit_auth::{open, Actor, Failure};
+use crate::edit_auth::{full_project_read, Actor, Failure};
 use crate::identity::{require_csrf, HumanSession};
 use crate::AppState;
 
@@ -30,33 +29,15 @@ fn private(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
 }
 
-async fn scope<'a>(
-    state: &'a AppState,
-    actor: &Actor,
-    org: &str,
-    project: &str,
-) -> Result<ovg_storage::editing::EditScope<'a>, Response> {
-    let mut scope = open(state, actor, org, project, Guard::Read)
-        .await
-        .map_err(IntoResponse::into_response)?
-        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid project scope"))?;
-    scope
-        .authorize(Permission::Read)
-        .await
-        .map_err(|e| Failure::Edit(e).into_response())?;
-    if scope.is_scoped() {
-        return Err(error(StatusCode::FORBIDDEN, "Full project read required"));
-    }
-    Ok(scope)
-}
-
 async fn read(
     State(state): State<AppState>,
     Path((org, project)): Path<(String, String)>,
     session: HumanSession,
 ) -> Result<Response, Response> {
     let actor = Actor::Human(session);
-    let mut scope = scope(&state, &actor, &org, &project).await?;
+    let mut scope = full_project_read(&state, &actor, &org, &project)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let result = store::read(&mut scope).await.map_err(|_| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -92,7 +73,9 @@ async fn write(
         ));
     }
     let actor = Actor::Human(session);
-    let mut scope = scope(&state, &actor, &org, &project).await?;
+    let mut scope = full_project_read(&state, &actor, &org, &project)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let revision = store::write(&mut scope, input.revision, input.layout)
         .await
         .map_err(|_| {

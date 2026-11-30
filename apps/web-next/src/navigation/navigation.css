@@ -25,6 +25,19 @@
   @apply grid gap-1;
 }
 
+.ovg-navigation-bookmarks,
+.ovg-navigation-bookmarks ul {
+  @apply m-0 grid gap-1;
+}
+
+.ovg-navigation-bookmarks ul {
+  @apply list-none p-0;
+}
+
+.ovg-navigation-bookmarks li {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] gap-1;
+}
+
 .ovg-navigation ol {
   @apply m-0 pl-6;
 }

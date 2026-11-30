@@ -19,6 +19,7 @@ try {
   const org = "fixture-org";
   const projectId = "fixture-project";
   const project = {id: projectId, organization_id: org, name: "Project fixture", status: "active"};
+  const anotherProject = {...project, id: "other-project", name: "Dự án khác"};
   const place = {label: "Điểm kiểm thử", point: [106.7, 11], source: "fixture", osm_id:42, osm_type:"node"};
   const area = {label: "Phạm vi kiểm thử", point: [106.72, 11.01], extent: [106.7, 11.2, 107, 11], source: "Photon fixture"};
   const places = {items: [place], crs: "EPSG:4326", attribution: "Fixture"};
@@ -36,6 +37,12 @@ try {
   let hostedRoute = false;
   let allowRoutes = false;
   let allowEdit = false;
+  let account = "fixture";
+  let bookmarkConflict = false;
+  let bookmarkDenied = false;
+  let bookmarkScopeMismatch = false;
+  const bookmarkWrites: unknown[] = [];
+  const bookmarksByScope = new Map<string, {revision: number; items: unknown[]}>();
   const uploads: Array<{assetId:string; filename:string; data:{features:Array<{geometry:{type:string};properties:unknown}>}}> = [];
   const confirmations: Array<{source_asset_id:string; inspection_fingerprint:string; selected_member:string; declared_source_crs:number;target_crs:number;layer_name:string}> = [];
   const scopePath = "/api/v1/organizations/" + org + "/projects/" + projectId;
@@ -52,6 +59,35 @@ try {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith("/auth/csrf")) return route.fulfill({json:{token:"fixture-csrf"}});
+    const bookmarkPath = /^\/api\/v1\/organizations\/([^/]+)\/projects\/([^/]+)\/me\/navigation-bookmarks$/.exec(path);
+    if (bookmarkPath) {
+      const scope = {account_id: account, organization_id: bookmarkPath[1], project_id: bookmarkPath[2]};
+      const key = JSON.stringify(scope);
+      const state = bookmarksByScope.get(key) ?? {revision: 0, items: []};
+      if (bookmarkDenied) return route.fulfill({status:403,json:{}});
+      if (route.request().method() === "PUT") {
+        expect(route.request().headers()["x-openvietgis-csrf"]).toBe("fixture-csrf");
+        const body = route.request().postDataJSON();
+        expect(body.scope).toEqual(scope);
+        expect(body.crs).toBe("EPSG:4326");
+        expect(body.revision).toBe(state.revision);
+        bookmarkWrites.push(body);
+        if (bookmarkConflict) {
+          bookmarkConflict = false;
+          bookmarksByScope.set(key, {...state, revision: state.revision + 1});
+          return route.fulfill({status:409,json:{}});
+        }
+        const saved = {revision: state.revision + 1, items: body.items};
+        bookmarksByScope.set(key, saved);
+        return route.fulfill({json:{scope,crs:"EPSG:4326",...saved}});
+      }
+      expect(route.request().method()).toBe("GET");
+      if (bookmarkScopeMismatch) {
+        const original = bookmarksByScope.get(JSON.stringify({account_id:"fixture",organization_id:org,project_id:projectId}));
+        return route.fulfill({json:{scope:{...scope,account_id:"fixture"},crs:"EPSG:4326",...original}});
+      }
+      return route.fulfill({json:{scope,crs:"EPSG:4326",...state}});
+    }
     if (path.endsWith("/imports/upload")) {
       expect(path).toBe(scopePath + "/imports/upload");
       expect(allowEdit).toBe(true);
@@ -106,10 +142,11 @@ try {
     if (path.endsWith("/search/suggest")) {
       return route.fulfill({json: url.searchParams.get("q") === "phạm vi" ? {...places, items:[area]} : places});
     }
-    if (path.endsWith("/me")) return route.fulfill({json: {id: "fixture", display_name: "Fixture", status: "active"}});
+    if (path.endsWith("/me")) return route.fulfill({json: {id: account, display_name: "Fixture", status: "active"}});
     if (path.endsWith("/me/organizations")) return route.fulfill({json: [{id: org, name: "Fixture", role: "owner", status: "active"}]});
-    if (path.endsWith("/projects")) return route.fulfill({json: [project]});
+    if (path.endsWith("/projects")) return route.fulfill({json: [project, anotherProject]});
     if (path.endsWith("/projects/" + projectId)) return route.fulfill({json: project});
+    if (path.endsWith("/projects/" + anotherProject.id)) return route.fulfill({json: anotherProject});
     if (path.endsWith("/map")) return route.fulfill({json: {configuration_revision: 1, configuration: {layers: [], basemap: "grid", default_viewpoint: null}}});
     if (path.endsWith("/access/mine")) return route.fulfill({json: {restricted: false, rules: []}});
     if (path.endsWith("/effective-permissions")) return route.fulfill({json: {permissions: allowEdit?["project.read","project.edit"]:["project.read"]}});
@@ -135,6 +172,20 @@ try {
   await search.press("ArrowDown");
   await expect(suggestion).toBeFocused();
   await suggestion.press("Enter");
+  const savedRegion = (root: typeof panel) => root.getByRole("region", {name:"Dấu trang địa điểm cá nhân"});
+  const saved2d = savedRegion(panel);
+  await saved2d.getByRole("button",{name:"Lưu địa điểm",exact:true}).click();
+  await expect(saved2d.getByText("Đã cập nhật địa điểm đã lưu.",{exact:true})).toBeVisible();
+  expect(bookmarkWrites).toHaveLength(1);
+  expect(bookmarkWrites[0]).toMatchObject({scope:{account_id:"fixture",organization_id:org,project_id:projectId},revision:0,
+    items:[{label:place.label,point:place.point,source:place.source,attribution:places.attribution,osm_id:42,osm_type:"node"}]});
+  await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  const savedList2d=saved2d.getByRole("list",{name:"Địa điểm đã lưu"});
+  await expect(savedList2d.getByRole("button",{name:place.label,exact:true})).toBeVisible();
+  bookmarkConflict=true;
+  await savedList2d.getByRole("button",{name:"Xóa địa điểm "+place.label,exact:true}).click();
+  await expect(saved2d.getByText("Danh sách đã thay đổi ở phiên khác. Đã tải bản mới nhất.")).toBeVisible();
+  await savedList2d.getByRole("button",{name:place.label,exact:true}).click();
   await expect(search).toHaveValue(place.label);
   await expect(page.locator(".ovg-navigation-pin")).toHaveCount(1);
   await expect(panel.getByRole("button",{name:"Tạo lớp từ địa điểm"})).toHaveCount(0);
@@ -296,8 +347,10 @@ try {
   await globeToggle.click();
   const globeSearch = page.getByRole("complementary", {name: "Tìm địa điểm trên địa cầu"});
   const globeInput = globeSearch.getByRole("textbox", {name: "Tìm địa chỉ, địa danh"});
-  await globeInput.fill("địa điểm");
-  await globeSearch.getByRole("button", {name: place.label, exact: true}).click();
+  const saved3d=savedRegion(globeSearch);
+  await saved3d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  await saved3d.getByRole("list",{name:"Địa điểm đã lưu"}).getByRole("button",{name:place.label,exact:true}).click();
+  await expect(globeInput).toHaveValue(place.label);
   await expect.poll(async () =>
     Math.abs(Number(await hud.getAttribute("data-longitude")) - 106.7)
     + Math.abs(Number(await hud.getAttribute("data-latitude")) - 11),
@@ -369,6 +422,39 @@ try {
   await expect(hud).toBeVisible();
   expect(confirmations).toHaveLength(2);
   console.log("PASS SPEC070 GeoJSON: point and route downloads, clipboard, read-only view, review and scoped layer confirmation");
+
+  await modes.getByRole("button",{name:"2D",exact:true}).click();
+  await expect(hud).toHaveCount(0);
+
+  async function openBookmarksFor(project: string) {
+    await page.goto(`${origin}/app/organizations/${org}/projects/${project}`,{waitUntil:"domcontentloaded"});
+    await toggle.click({timeout:25000});
+    await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  }
+  await openBookmarksFor(anotherProject.id);
+  await expect(saved2d.getByText("Chưa lưu địa điểm nào trong dự án này.")).toBeVisible();
+  await expect(savedList2d).toHaveCount(0);
+  account="another-reader";
+  await openBookmarksFor(projectId);
+  await expect(saved2d.getByText("Chưa lưu địa điểm nào trong dự án này.")).toBeVisible();
+  bookmarkScopeMismatch=true;
+  await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  await expect(saved2d.getByText("Không thể truy cập địa điểm đã lưu trong dự án.")).toBeVisible();
+  await expect(savedList2d).toHaveCount(0);
+  bookmarkScopeMismatch=false;
+  account="fixture";
+  bookmarkDenied=true;
+  await openBookmarksFor(projectId);
+  await expect(saved2d.getByText("Không thể truy cập địa điểm đã lưu trong dự án.")).toBeVisible();
+  await expect(savedList2d).toHaveCount(0);
+  bookmarkDenied=false;
+  await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  await saved2d.getByRole("button",{name:"Địa điểm đã lưu",exact:true}).click();
+  await savedList2d.getByRole("button",{name:"Xóa địa điểm "+place.label,exact:true}).click();
+  await expect(saved2d.getByText("Chưa lưu địa điểm nào trong dự án này.")).toBeVisible();
+  expect(bookmarkWrites).toHaveLength(3);
+  console.log("PASS SPEC070 bookmarks: viewer writes, 2D/3D reuse, scope and authorization checks, conflict recovery and deletion");
 } finally {
   await browser.close();
   server.httpServer.close();
