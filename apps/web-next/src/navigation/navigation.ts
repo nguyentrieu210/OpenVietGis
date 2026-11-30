@@ -1,7 +1,7 @@
 import type {GeographicTarget} from "@openvietgis/spatial-workspace/maplibre3d";
 
 export type Point = [number, number];
-export type Place = {label:string;point:Point;extent?:number[]|null;osm_id?:number;osm_type?:string;source:string};
+export type Place = {label:string;point:Point;extent?:number[]|null;osm_id?:number;osm_type?:string;source:string;attribution?:string};
 export type Places = {items:Place[];crs:string;attribution:string};
 export type Maneuver = {instruction:string;length:number;time:number};
 export type RouteResult = {source?:string;route:{trip:{summary:{length:number;time:number};legs:{shape:string;maneuvers:Maneuver[]}[]}};attribution:string};
