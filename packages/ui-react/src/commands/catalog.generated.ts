@@ -547,6 +547,44 @@ export const commandCatalog=[
     "shortcut": null
   },
   {
+    "id": "window.detach_overview",
+    "group": {
+      "vi": "Cửa sổ",
+      "en": "Window"
+    },
+    "labels": {
+      "vi": "Tách tổng quan dự án",
+      "en": "Detach project overview"
+    },
+    "icon": "window",
+    "platforms": [
+      "desktop"
+    ],
+    "capability": "native_window",
+    "documentTypes": [],
+    "permission": null,
+    "shortcut": null
+  },
+  {
+    "id": "window.close_detached",
+    "group": {
+      "vi": "Cửa sổ",
+      "en": "Window"
+    },
+    "labels": {
+      "vi": "Đóng cửa sổ phụ",
+      "en": "Close detached windows"
+    },
+    "icon": "window-close",
+    "platforms": [
+      "desktop"
+    ],
+    "capability": "native_window",
+    "documentTypes": [],
+    "permission": null,
+    "shortcut": null
+  },
+  {
     "id": "cloud.connect",
     "group": {
       "vi": "Kết nối",

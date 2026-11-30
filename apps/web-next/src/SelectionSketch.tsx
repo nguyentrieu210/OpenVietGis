@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type RefObject} from "react";
 import type * as ml from "./map-surface";
 import {selectionPolygon} from "./query-selection";
-import {validXY,type XY} from "./digitizing";
+import {validXY,type XY} from "./editing/digitizing";
 export function SelectionSketch({map,finish,cancel}:{map:RefObject<ml.Map|null>;finish:(points:XY[])=>void;cancel:()=>void}){
  const [points,setPoints]=useState<XY[]>([]),[error,setError]=useState("");const [,refresh]=useState(0);
  const current=useRef({points,finish,cancel});current.current={points,finish,cancel};const finished=useRef(false),press=useRef<{x:number;y:number}|null>(null);

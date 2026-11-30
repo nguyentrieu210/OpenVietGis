@@ -6,7 +6,7 @@ use uuid::Uuid;
 const MAX_INPUT:usize=16*1024*1024;
 const MAX_ROWS:usize=4096;
 
-fn strict_coords(v:&Value,depth:usize)->Result<(),Error>{
+pub(super) fn strict_coords(v:&Value,depth:usize)->Result<(),Error>{
     if depth>6{return Err(Error::Invalid);}
     let a=v.as_array().ok_or(Error::Invalid)?;
     if a.is_empty(){return Err(Error::Invalid);}
@@ -86,6 +86,60 @@ impl LocalStore{
 
 impl LocalStore{
     /// Small, viewport-scoped source only. Explicit truncation signal; not a large-layer LOD implementation.
+    /// Render only explicitly requested scalar fields. Category colors are stable
+    /// across viewports; no unrelated attributes are returned to the renderer.
+    pub fn viewport_styled(&self,bbox:[f64;4],filter:Option<(&str,&Value)>,label:Option<&str>,category:Option<&str>)->Result<String,Error>{
+        let valid=|s:&str|!s.is_empty()&&s.len()<=128&&!s.chars().any(char::is_control);
+        if label.is_some_and(|s|!valid(s))||category.is_some_and(|s|!valid(s))||
+           filter.is_some_and(|(s,v)|!valid(s)||!matches!(v,Value::String(_)|Value::Number(_)|Value::Bool(_)|Value::Null)||v.to_string().len()>4096){return Err(Error::Invalid);}
+        let mut db=self.lock()?;let tx=db.transaction()?;
+        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
+        let palette=["#1565c0","#2e7d32","#c62828","#ef6c00","#6a1b9a","#00838f","#455a64","#ad1457"];
+        let scalar=|v:&Value|matches!(v,Value::String(_)|Value::Number(_)|Value::Bool(_));
+        for (index,(fid,f)) in rows.into_iter().enumerate(){
+            if index>=512{break;}
+            if filter.is_some_and(|(field,value)|f.attributes.get(field)!=Some(value)){last=fid;continue;}
+            let g=parse_xy_wkb(&f.wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
+            let mut props=serde_json::Map::new();
+            if let Some(v)=label.and_then(|k|f.attributes.get(k)).filter(|v|scalar(v)){
+                let text=v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string());
+                let text:String=text.chars().filter(|c|!c.is_control()).take(80).collect();
+                if !text.is_empty(){props.insert("display_label".into(),json!(text));}
+            }
+            if let Some(v)=category.and_then(|k|f.attributes.get(k)).filter(|v|scalar(v)){
+                let hash=v.to_string().bytes().fold(2166136261u32,|h,b|(h^u32::from(b)).wrapping_mul(16777619));
+                props.insert("display_color".into(),json!(palette[(hash as usize)%palette.len()]));
+            }
+            let v=json!({"type":"Feature","id":f.feature_id.to_string(),"properties":props,"geometry":to_geojson(&g.geometry)});
+            let n=v.to_string().len();
+            if size+n>1024*1024{break;}
+            size+=n;last=fid;features.push(v);
+        }
+        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        tx.commit()?;
+        Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
+    }
+    /// Filter bounded viewport candidates without exporting unrelated attributes.
+    /// A truncated scan remains explicitly truncated even when few matches survive.
+    pub fn viewport_filtered(&self,bbox:[f64;4],field:&str,value:&Value)->Result<String,Error>{
+        if field.is_empty()||field.len()>128||field.chars().any(char::is_control)||!matches!(value,Value::String(_)|Value::Number(_)|Value::Bool(_)|Value::Null)||value.to_string().len()>4096{return Err(Error::Invalid);}
+        let mut db=self.lock()?;let tx=db.transaction()?;
+        let rows=Self::query_in(&tx,bbox,0,513)?;
+        let mut features=Vec::new();let mut size=0usize;let mut last=0i64;
+        for (index,(fid,f)) in rows.into_iter().enumerate(){
+            if index>=512{break;}
+            if f.attributes.get(field)!=Some(value){last=fid;continue;}
+            let g=parse_xy_wkb(&f.wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
+            let v=json!({"type":"Feature","id":f.feature_id.to_string(),"properties":{},"geometry":to_geojson(&g.geometry)});
+            let n=v.to_string().len();
+            if size+n>1024*1024{break;}
+            size+=n;last=fid;features.push(v);
+        }
+        let truncated=!Self::query_in(&tx,bbox,last,1)?.is_empty();
+        tx.commit()?;
+        Ok(json!({"data":{"type":"FeatureCollection","features":features},"truncated":truncated}).to_string())
+    }
     pub fn viewport_geojson(&self,bbox:[f64;4])->Result<String,Error>{
         let mut db=self.lock()?;let tx=db.transaction()?;
         let rows=Self::query_in(&tx,bbox,0,513)?;

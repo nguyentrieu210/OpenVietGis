@@ -28,6 +28,7 @@ final class MobileCredentials {
 final class ScopedMobileTransport implements HumanTransport {
   @override final Scope scope;
   final http.Client _client;
+  final bool dedicatedReadOnly;
   final Future<MobileCredentials> Function(String refresh) _rotate;
   final RefreshGate<MobileCredentials> _refresh = RefreshGate();
   MobileCredentials? _credentials;
@@ -35,7 +36,7 @@ final class ScopedMobileTransport implements HumanTransport {
 
   ScopedMobileTransport({required this.scope, required MobileCredentials credentials,
     required Future<MobileCredentials> Function(String refresh) rotate,
-    required http.Client client}) : _credentials=credentials, _rotate=rotate, _client=client {
+    required http.Client client,this.dedicatedReadOnly=false}) : _credentials=credentials, _rotate=rotate, _client=client {
     if (!scope.same(credentials.scope)) throw ArgumentError('Credential scope mismatch');
   }
 
@@ -43,8 +44,20 @@ final class ScopedMobileTransport implements HumanTransport {
     if (uri.scheme != 'https' || uri.origin != scope.origin.origin ||
         uri.userInfo.isNotEmpty || uri.hasFragment) return false;
     final p = uri.pathSegments;
+    if(p.length==6&&p[0]=='ai-copilot'&&p[1]=='agent'&&p[2]=='mobile'&&p[3]==scope.organization&&p[4]==scope.project&&['providers','run','status','cancel'].contains(p[5])&&!uri.hasQuery)return true;
     if (p.length < 3 || p[0] != 'api' || p[1] != 'v1' ||
         p.any((s) => s.isEmpty || s == '.' || s == '..' || s.contains('/') || s.contains('\\'))) return false;
+    if (p[2] == 'mobile') {
+      return p.length >= 8 && p[3]=='organizations' && p[4]==scope.organization &&
+        p[5]=='projects' && p[6]==scope.project &&
+        (p.length==8 && ['layers','plugins','offline-package','commits','tilesets'].contains(p[7]) ||
+         (p.length==9||p.length==10&&p[9]=='tile') && p[7]=='tilesets' && Scope.isUuid(p[8]) ||
+         p.length==10 && p[7]=='plugins' && Scope.isUuid(p[8]) && ['android','ios'].contains(p[9]) ||
+         p.length==9 && ['commits','signed-receipts'].contains(p[7]) && RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(p[8]) ||
+         (p.length==10||p.length==11) && p[7]=='layers' && Scope.isUuid(p[8]) && p[9]=='features' &&
+         (p.length==10||RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(p[10])));
+    }
+    if (dedicatedReadOnly) return false;
     if (p[2] == 'organizations') {
       if (p.length < 5 || p[3] != scope.organization) return false;
       if (p[4] == 'projects') return p.length >= 7 && p[5] == scope.project;
@@ -84,6 +97,8 @@ final class ScopedMobileTransport implements HumanTransport {
   @override Future<http.StreamedResponse> send(http.Request request) async {
     _active();
     if (!_allowed(request.url) ||
+        (request.url.pathSegments.first=='ai-copilot'&&request.method!='POST') ||
+        (request.url.pathSegments[2]=='mobile' && (request.url.pathSegments.length==10&&request.url.pathSegments[7]=='plugins' ? !['GET','POST'].contains(request.method) : ['offline-package','commits'].contains(request.url.pathSegments.last) ? request.method!='POST' : request.method!='GET')) ||
         !['GET','POST','PATCH','PUT','DELETE'].contains(request.method) ||
         request.headers.keys.any((k) => !['accept','content-type'].contains(k.toLowerCase()))) {
       throw StateError('REQUEST_SCOPE_DENIED');

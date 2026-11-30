@@ -70,6 +70,56 @@ final class ManagedClient {
   List<String> get _processing=>[..._project,'processing'];
   Future<Json> _post(List<String> p,Json body)=>_request('POST',_registry(p),utf8.encode(jsonEncode(body)));
   void _id(String id){if(!Scope.isUuid(id))throw ArgumentError('Invalid UUID');}
+  List<String> get _mobileProject=>['mobile',..._project];
+  /// Dedicated candidate endpoints. Never use browser or service credentials.
+  Future<Json> mobileProjectLayers({String? afterId,int limit=50}){
+    if(afterId!=null)_id(afterId);
+    if(limit<1||limit>100)throw ArgumentError('Invalid page size');
+    return _request('GET',_registry([..._mobileProject,'layers'],{'limit':'$limit',if(afterId!=null)'after_id':afterId}));
+  }
+  Future<Json> mobileOfflinePackage(List<String> layers,{required String challenge,required bool consent,bool requestEdit=false}){
+    if(!consent||layers.isEmpty||layers.length>8||layers.toSet().length!=layers.length||!layers.every(Scope.isUuid)||!RegExp(r'^[a-f0-9]{32}$').hasMatch(challenge))throw ArgumentError('Invalid offline enrollment');
+    return _post([..._mobileProject,'offline-package'],{'layers':layers,'challenge':challenge,'consent':true,'request_edit':requestEdit});
+  }
+  Future<Json> mobileCommit(Json body){
+    if(body['consent']!=true||body['operation_id'] is! String||!(body['operation_id'] as String).startsWith('mobile-${scope.session}-'))throw ArgumentError('Invalid mobile edit');
+    return _post([..._mobileProject,'commits'],body);
+  }
+  Future<Json> mobileSignedReceipt(String operationId){
+    if(!operationId.startsWith('mobile-${scope.session}-')||!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');
+    return _request('GET',_registry([..._mobileProject,'signed-receipts',operationId]));
+  }
+  Future<Json> mobileReceipt(String operationId){
+    if(!RegExp(r'^mobile-[0-9a-f-]{36}-[0-9a-f-]{36}$').hasMatch(operationId))throw ArgumentError('Invalid operation ID');
+    return _request('GET',_registry([..._mobileProject,'commits',operationId]));
+  }
+  Future<Json> mobileAi(String action,Json body){
+    if(!['providers','run','status','cancel'].contains(action))throw ArgumentError('Invalid AI action');
+    return _request('POST',scope.origin.replace(pathSegments:['ai-copilot','agent','mobile',scope.organization,scope.project,action]),utf8.encode(jsonEncode(body)));
+  }
+  Future<Json> mobileTilesets()=>_request('GET',_registry([..._mobileProject,'tilesets']));
+  Future<Json> mobileTile(String id,String uri){_id(id);if(uri.length>256||!uri.endsWith('.glb')||uri.split('/').any((p)=>!RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(p)||p=='.'||p=='..'))throw ArgumentError('Invalid tile URI');return _request('GET',_registry([..._mobileProject,'tilesets',id,'tile'],{'uri':uri}));}
+  Future<Json> mobileTilesetManifest(String id){_id(id);return _request('GET',_registry([..._mobileProject,'tilesets',id]));}
+  Future<Json> mobilePluginRuntime(String manifest,String host){
+    _id(manifest);if(!['android','ios'].contains(host))throw ArgumentError('Invalid host');
+    return _request('GET',_registry([..._mobileProject,'plugins',manifest,host]));
+  }
+  Future<Json> mobilePluginInvoke(String manifest,String host,Json input){
+    _id(manifest);if(!['android','ios'].contains(host))throw ArgumentError('Invalid host');
+    return _post([..._mobileProject,'plugins',manifest,host],input);
+  }
+  Future<Json> mobileProjectPlugins()=>_request('GET',_registry([..._mobileProject,'plugins']));
+  Future<Json> mobileCurrentFeature(String layer,String feature){
+    _id(layer);
+    if(!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(feature))throw ArgumentError('Invalid feature ID');
+    return _request('GET',_registry([..._mobileProject,'layers',layer,'features',feature]));
+  }
+  Future<Json> mobileProjectFeatures(String layer,{required String contentRevision,required String schemaRevision,String? afterFeatureId,int limit=50}){
+    _id(layer);
+    final pin=RegExp(r'^[a-f0-9]{64}$');
+    if(!pin.hasMatch(contentRevision)||!pin.hasMatch(schemaRevision)||limit<1||limit>100||afterFeatureId!=null&&!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(afterFeatureId))throw ArgumentError('Invalid feature read pins');
+    return _request('GET',_registry([..._mobileProject,'layers',layer,'features'],{'content_revision':contentRevision,'schema_revision':schemaRevision,'limit':'$limit',if(afterFeatureId!=null)'after_feature_id':afterFeatureId}));
+  }
   Future<Json> marketplaceCatalog()=>_request('GET',_registry(['marketplace','catalog']));
   Future<Json> installedManifests()=>_request('GET',_registry([..._org,'extensions','manifests']));
   Future<Json> projectActivations()=>_request('GET',_registry([..._extensions,'activations']));

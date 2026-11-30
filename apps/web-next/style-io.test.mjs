@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseStyle, toQML, toSLD } from "./src/style-io.ts";
+import { parseStyle, toQML, toSLD } from "./src/symbology/style-io.ts";
 
 const base = { family: "Polygon", color: "#3366cc", opacity: 0.5, width: 2, radius: 5 };
 

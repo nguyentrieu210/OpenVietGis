@@ -7,7 +7,7 @@ try {
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4186/",{waitUntil:"domcontentloaded"});
  const result=await page.evaluate(async()=>{
   const {Map,configureMapSurface}=await import("/src/map-surface.ts");
-  const {planGpuLabels,createGpuLabelRenderer}=await import("/src/gpu-labels.ts");
+  const {planGpuLabels,createGpuLabelRenderer}=await import("/src/symbology/gpu-labels.ts");
   configureMapSurface();
   const host=document.createElement("div");Object.assign(host.style,{position:"fixed",inset:"0",zIndex:"99999",background:"#fff"});document.body.append(host);
   const m=new Map({container:host,style:{version:8,sources:{},layers:[{id:"bg",type:"background",paint:{"background-color":"#ffffff"}}]},center:[106.6,10.6],zoom:13,fadeDuration:0,attributionControl:false});

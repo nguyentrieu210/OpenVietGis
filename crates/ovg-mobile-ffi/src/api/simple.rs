@@ -10,6 +10,76 @@ const MAX_LOCAL_WORKSPACES: usize = 128;
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() { flutter_rust_bridge::setup_default_user_utils(); }
 
+/// Read-only field measurement. Use the shared ellipsoidal kernel, not a UI approximation.
+pub fn measure_survey_wgs84(kind:String,mut xy:Vec<f64>)->Result<String,String>{
+    use ovg_mobile_engine::{edit,measure};
+    let value=match kind.as_str(){
+        "line"=>{
+            let segments=measure::segments(4326,&xy).map_err(|e|e.to_string())?;
+            let distance:f64=segments.iter().map(|s|s.metres).sum();
+            serde_json::json!({"distance_m":distance,"segments":segments})
+        },
+        "polygon"=>{
+            edit::draft("polygon",&xy).map_err(|e|e.to_string())?;
+            if xy[..2]!=xy[xy.len()-2..]{let first=[xy[0],xy[1]];xy.extend(first);}
+            serde_json::to_value(measure::ring(4326,&xy).map_err(|e|e.to_string())?).map_err(|_|"MEASURE_SERIALIZE".to_owned())?
+        },
+        _=>return Err("INVALID_MEASURE_KIND".into())
+    };
+    Ok(value.to_string())
+}
+/// Decode a manually supplied GGA sentence; caller-provided time is not a receiver date.
+pub fn inspect_survey_gga(line:String,utc_ms:String)->Result<String,String>{
+    let utc=utc_ms.parse::<i64>().map_err(|_|"INVALID_UTC".to_owned())?;
+    let fix=ovg_mobile_engine::survey::parse_gga(&line,utc).map_err(|e|e.to_string())?;
+    serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
+}
+pub fn read_live_survey_gga(line:String,received_ms:String)->Result<String,String>{
+    let utc=received_ms.parse::<i64>().map_err(|_|"INVALID_UTC".to_owned())?;
+    let fix=ovg_mobile_engine::survey::parse_live_gga(&line,utc).map_err(|e|e.to_string())?;
+    serde_json::to_string(&fix).map_err(|_|"FIX_SERIALIZE".to_owned())
+}
+pub fn survey_vn2000_catalog()->String{
+    ovg_mobile_engine::crs::native_vn2000_catalog().to_string()
+}
+pub fn project_survey_vn2000(source_epsg:u32,target_epsg:u32,x:f64,y:f64)->Result<Vec<f64>,String>{
+    ovg_mobile_engine::crs::vn2000_native(source_epsg,target_epsg,x,y).map(|p|p.to_vec()).map_err(|e|e.to_string())
+}
+pub fn survey_crs_profile(epsg:u32)->Result<String,String>{
+    ovg_mobile_engine::crs::profile(epsg).map(|v|v.to_string()).map_err(|e|e.to_string())
+}
+
+/// Read-only private raster PMTiles lease. Only uncompressed PNG/JPEG supported.
+pub struct NativeRasterArchive {
+    archive: Mutex<Option<ovg_mobile_engine::pmtiles::Archive>>,
+}
+pub fn open_raster_archive(root_path:String,archive_id:String)->Result<NativeRasterArchive,String>{
+    let path=root(&root_path)?.join(format!("{}.pmtiles",id(&archive_id)?));
+    let archive=ovg_mobile_engine::pmtiles::Archive::open(&path).map_err(|e|e.to_string())?;
+    if archive.tile_compression!=1||!matches!(archive.tile_type,2|3)||archive.max_zoom>22{return Err("UNSUPPORTED_RASTER_PROFILE".into());}
+    Ok(NativeRasterArchive{archive:Mutex::new(Some(archive))})
+}
+impl NativeRasterArchive{
+    pub fn metadata(&self)->Result<String,String>{
+        let guard=self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?;
+        let a=guard.as_ref().ok_or_else(||"ARCHIVE_CLOSED".to_owned())?;
+        Ok(serde_json::json!({"format":if a.tile_type==2{"png"}else{"jpeg"},"attribution":a.attribution,"min_zoom":a.min_zoom,"max_zoom":a.max_zoom}).to_string())
+    }
+    pub fn raster_tile(&self,z:u8,x:u32,y:u32)->Result<Vec<u8>,String>{
+        let mut guard=self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?;
+        let a=guard.as_mut().ok_or_else(||"ARCHIVE_CLOSED".to_owned())?;
+        let Some(bytes)=a.tile(z,x,y).map_err(|e|e.to_string())? else{return Ok(vec![])};
+        // Reject mismatched payload types before handing bytes to the renderer.
+        let valid=if a.tile_type==2{bytes.starts_with(b"\x89PNG\r\n\x1a\n")}else{bytes.starts_with(&[0xff,0xd8,0xff])};
+        if !valid{return Err("INVALID_RASTER_TILE".into())}
+        Ok(bytes)
+    }
+    pub fn close(&self)->Result<(),String>{
+        self.archive.lock().map_err(|_|"ARCHIVE_LOCK".to_owned())?.take();
+        Ok(())
+    }
+}
+
 fn root(path: &str)->Result<PathBuf,String>{
     let p=Path::new(path);
     if !p.is_absolute() {return Err("INVALID_PRIVATE_ROOT".into());}
@@ -114,11 +184,44 @@ impl NativeWorkspace {
             Ok(feature_id.to_string())
         })
     }
+    /// Replace a simple XY geometry with an optimistic revision, preserving attributes.
+    pub fn replace_drawing(&self,feature_id:String,expected_revision:String,kind:String,xy:Vec<f64>)->Result<(),String>{
+        self.with_state(|s|{
+            let feature_id=id(&feature_id)?;
+            let rev:u64=expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?;
+            let detail:serde_json::Value=serde_json::from_str(&s.store.feature_json(feature_id).map_err(|e|e.to_string())?).map_err(|_|"INVALID_FEATURE".to_owned())?;
+            let original_type=detail["geometry"]["type"].as_str().ok_or_else(||"INVALID_FEATURE".to_owned())?;
+            let expected_type=match kind.as_str(){"point"=>"Point","line"=>"LineString","polygon"=>"Polygon",_=>return Err("INVALID_KIND".into())};
+            if original_type!=expected_type{return Err("GEOMETRY_TYPE_MISMATCH".into())}
+            if kind=="polygon"&&detail["geometry"]["coordinates"].as_array().is_none_or(|rings|rings.len()!=1){return Err("MULTIRING_REQUIRES_UNIFIED_EDITOR".into())}
+            let wkb=ovg_mobile_engine::edit::draft(&kind,&xy).map_err(|e|e.to_string())?;
+            let e=ovg_local_storage::editing::Edit{feature_id,expected_revision:rev,wkb:Some(wkb),attributes:detail["attributes"].clone()};
+            s.store.commit_edit(Uuid::new_v4(),&[e]).map_err(|e|e.to_string())
+        })
+    }
+    pub fn replace_local_geometry(&self,feature_id:String,expected_revision:String,geometry_json:String)->Result<(),String>{
+        if geometry_json.len()>512*1024{return Err("RESOURCE_LIMIT".into())}
+        let geometry=serde_json::from_str(&geometry_json).map_err(|_|"INVALID_GEOMETRY".to_owned())?;
+        self.with_state(|s|s.store.replace_geometry_json(id(&feature_id)?,expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?,&geometry).map_err(|e|e.to_string()))
+    }
+    pub fn delete_local_feature(&self,feature_id:String,expected_revision:String)->Result<(),String>{
+        self.with_state(|s|{
+            let feature_id=id(&feature_id)?;
+            let rev:u64=expected_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?;
+            if rev==0{return Err("INVALID_REVISION".into())}
+            let detail:serde_json::Value=serde_json::from_str(&s.store.feature_json(feature_id).map_err(|e|e.to_string())?).map_err(|_|"INVALID_FEATURE".to_owned())?;
+            let e=ovg_local_storage::editing::Edit{feature_id,expected_revision:rev,wkb:None,attributes:detail["attributes"].clone()};
+            s.store.commit_edit(Uuid::new_v4(),&[e]).map_err(|e|e.to_string())
+        })
+    }
     pub fn undo_redo(&self,redo:bool)->Result<bool,String>{
         self.with_state(|s|s.store.history_step(redo).map_err(|e|e.to_string()))
     }
     pub fn snap_local(&self,x:f64,y:f64,tolerance_m:f64)->Result<String,String>{
         self.with_state(|s|s.store.snap_local(x,y,tolerance_m).map_err(|e|e.to_string()))
+    }
+    pub fn snap_excluding(&self,x:f64,y:f64,tolerance_m:f64,exclude_id:String)->Result<String,String>{
+        self.with_state(|s|s.store.snap_local_excluding(x,y,tolerance_m,Some(id(&exclude_id)?)).map_err(|e|e.to_string()))
     }
     pub fn attribute_page(&self,after:String,limit:u32,contains:String)->Result<String,String>{
         self.with_state(|s|s.store.attribute_page(after.parse().map_err(|_|"INVALID_CURSOR".to_owned())?,limit,&contains).map_err(|e|e.to_string()))
@@ -138,6 +241,9 @@ impl NativeWorkspace {
     }
     pub fn merge_features(&self,first_id:String,first_revision:String,second_id:String,second_revision:String)->Result<(),String>{
         self.with_state(|s|s.store.merge_features(id(&first_id)?,first_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?,id(&second_id)?,second_revision.parse().map_err(|_|"INVALID_REVISION".to_owned())?).map_err(|e|e.to_string()))
+    }
+    pub fn attribute_schema_json(&self)->Result<String,String>{
+        self.with_state(|s|s.store.attribute_schema_json().map_err(|e|e.to_string()))
     }
     pub fn set_attribute_schema(&self,fields_json:String)->Result<(),String>{
         if fields_json.len()>256*1024{return Err("RESOURCE_LIMIT".into());}
@@ -165,6 +271,19 @@ impl NativeWorkspace {
     }
     pub fn track_gpx(&self,track_id:String)->Result<String,String>{
         self.with_state(|s|s.store.track_gpx(id(&track_id)?).map_err(|e|e.to_string()))
+    }
+    pub fn viewport_styled(&self,west:f64,south:f64,east:f64,north:f64,filter_field:Option<String>,filter_json:Option<String>,label:Option<String>,category:Option<String>)->Result<String,String>{
+        let value:Option<serde_json::Value>=match filter_json{
+            Some(raw)=>{if raw.len()>4096{return Err("RESOURCE_LIMIT".into())}Some(serde_json::from_str(&raw).map_err(|_|"INVALID_FILTER".to_owned())?)},
+            None=>None,
+        };
+        let filter=match (filter_field.as_deref(),value.as_ref()){(Some(k),Some(v))=>Some((k,v)),(None,None)=>None,_=>return Err("INVALID_FILTER".into())};
+        self.with_state(|s|s.store.viewport_styled([west,south,east,north],filter,label.as_deref(),category.as_deref()).map_err(|e|e.to_string()))
+    }
+    pub fn viewport_filtered(&self,west:f64,south:f64,east:f64,north:f64,field:String,value_json:String)->Result<String,String>{
+        if value_json.len()>4096{return Err("RESOURCE_LIMIT".into())}
+        let value=serde_json::from_str(&value_json).map_err(|_|"INVALID_FILTER".to_owned())?;
+        self.with_state(|s|s.store.viewport_filtered([west,south,east,north],&field,&value).map_err(|e|e.to_string()))
     }
     pub fn viewport_geojson(&self,west:f64,south:f64,east:f64,north:f64)->Result<String,String>{
         self.with_state(|s|s.store.viewport_geojson([west,south,east,north]).map_err(|e|e.to_string()))
@@ -550,4 +669,136 @@ mod unified_tile_bridge_tests{
   let path=std::path::PathBuf::from(second["archive"]["path"].as_str().unwrap());assert!(path.exists());
   w.close().unwrap();assert!(!path.exists());drop(w);fs::remove_dir_all(dir).unwrap();
  }
+}
+
+
+/// Native managed cache status. The default build has no enrolled authority.
+/// This read-only bridge cannot accept credentials, keys, clocks or leases.
+pub fn managed_sync_status(scope_json:String,after:Option<String>,limit:u32)->Result<String,String>{
+    if scope_json.len()>4096||!(1..=100).contains(&limit)||after.as_ref().is_some_and(|s|s.is_empty()||s.len()>128){return Err("INVALID_QUEUE_PAGE".into());}
+    #[cfg(feature="managed-sync-candidate")]
+    {
+        let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+        scope.validate().map_err(|e|e.to_string())?;
+        return match crate::managed_host::with_active(|host|{
+            if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
+            let cursor=host.cursor()?;
+            let rows=host.status(after.as_deref(),limit as usize)?;
+            Ok(serde_json::json!({"state":"active","cursor":cursor.to_string(),"items":rows,"can_edit":host.edit_allowed()?}).to_string())
+        }) {
+            Ok(value)=>Ok(value),
+            Err(ovg_managed_mobile::Error::Locked|ovg_managed_mobile::Error::Reset|ovg_managed_mobile::Error::Scope)=>Ok(serde_json::json!({"state":"locked","items":[]}).to_string()),
+            Err(e)=>Err(e.to_string()),
+        };
+    }
+    #[cfg(not(feature="managed-sync-candidate"))]
+    Ok(serde_json::json!({"state":"unavailable","items":[]}).to_string())
+}
+
+/// Closing managed authority never affects a standalone local workspace.
+pub fn managed_sync_lock()->Result<(),String>{
+    #[cfg(feature="managed-sync-candidate")]
+    crate::managed_host::detach().map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+pub fn managed_offline_begin(scope_json:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  return crate::managed_host::begin_enrollment(scope).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_offline_install(root_path:String,scope_json:String,lease:Vec<u8>,signature:Vec<u8>,challenge_signature:Vec<u8>,package:Vec<u8>)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  return crate::managed_host::install_enrollment(Path::new(&root_path),&scope,&lease,&signature,&challenge_signature,&package).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(root_path,scope_json,lease,signature,challenge_signature,package);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+
+pub fn managed_offline_features(scope_json:String,layer_id:String,after:Option<String>)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  scope.validate().map_err(|e|e.to_string())?;
+  let layer=id(&layer_id)?;
+  return crate::managed_host::with_active(|host|{
+   if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
+   host.pinned_feature_page(layer,after.as_deref(),50).map(|v|v.to_string())
+  }).map_err(|e|e.to_string());
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,layer_id,after);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+
+pub fn preview_survey_dxf(bytes:Vec<u8>)->Result<String,String>{
+ let strokes=ovg_mobile_engine::cad_preview::preview_bytes(&bytes).map_err(str::to_owned)?;
+ serde_json::to_string(&strokes).map_err(|_|"CAD_SERIALIZE".to_owned())
+}
+pub fn preview_survey_point_cloud(bytes:Vec<u8>)->Result<String,String>{
+ ovg_mobile_engine::survey_assets::point_cloud(&bytes).map(|v|v.to_string()).map_err(str::to_owned)
+}
+
+pub fn edit_survey_dxf(bytes:Vec<u8>,handle:String,operation_json:String)->Result<Vec<u8>,String>{
+ if operation_json.len()>256*1024{return Err("CAD_EDIT_LIMIT".into());}
+ let operation=serde_json::from_str(&operation_json).map_err(|_|"CAD_EDIT_INVALID".to_owned())?;
+ ovg_mobile_engine::cad_preview::edit_bytes(&bytes,&handle,&operation).map_err(str::to_owned)
+}
+
+#[cfg(feature="managed-sync-candidate")]
+fn scoped_managed<T>(scope_json:&str,action:impl FnOnce(&crate::managed_host::ManagedHost)->Result<T,ovg_managed_mobile::Error>)->Result<T,String>{
+ if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+ let scope:ovg_managed_mobile::Scope=serde_json::from_str(scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+ scope.validate().map_err(|e|e.to_string())?;
+ crate::managed_host::with_active(|host|{if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}action(host)}).map_err(|e|e.to_string())
+}
+/// Offline candidate edit intent only; does not mutate canonical cache geometry.
+pub fn managed_stage_edit(scope_json:String,intent_json:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if intent_json.len()>8192{return Err("EDIT_LIMIT".into());}
+  let c:ovg_managed_mobile::sync::Commit=serde_json::from_str(&intent_json).map_err(|_|"INVALID_EDIT".to_owned())?;
+  if c.allow_deletes||c.operations.len()!=1||c.operations[0]["op_type"]!="update"||!c.operation_id.starts_with(&format!("mobile-{}-",c.session_id)){return Err("EDIT_PROFILE_DENIED".into());}
+  scoped_managed(&scope_json,|host|host.enqueue(intent_json.as_bytes()))
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,intent_json);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_outbox_intent(scope_json:String,operation_id:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.inspect_intent(&operation_id).map(|v|v.to_string()))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_begin_send(scope_json:String,operation_id:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|String::from_utf8(host.begin_send(&operation_id)?).map_err(|_|ovg_managed_mobile::Error::Invalid))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_mark_outcome(scope_json:String,operation_id:String,conflict:bool)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|if conflict{host.conflict(&operation_id)}else{host.unknown(&operation_id)})}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id,conflict);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_discard_edit(scope_json:String,operation_id:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.discard(&operation_id))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,operation_id);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_accept_signed_receipt(scope_json:String,payload:Vec<u8>,signature:Vec<u8>)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.signed_receipt(&payload,&signature))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,payload,signature);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }

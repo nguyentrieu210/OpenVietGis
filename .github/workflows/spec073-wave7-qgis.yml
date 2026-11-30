@@ -31,11 +31,13 @@ jobs:
             --mount "type=bind,source=$PWD/dist/w7-qgis/fixtures,target=/evidence/fixtures,readonly" \
             --mount "type=bind,source=$PWD/dist/w7-qgis,target=/evidence" \
             --entrypoint /usr/bin/python3 "$image" /oracle/qgis_oracle.py --fixtures /evidence/fixtures --out /evidence/reference
+      - name: Install native crate toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
       - name: Actual mobile adapter differential
         run: |
           set -euo pipefail
           digest=$(sha256sum dist/w7-qgis/fixtures/SHA256SUMS.txt | cut -d' ' -f1)
-          cargo run --manifest-path crates/ovg-mobile-engine/Cargo.toml --example qgis_oracle -- "$PWD/dist/w7-qgis/fixtures" "$digest" > dist/w7-rust/processing.json
+          cargo +1.89.0 run --manifest-path crates/ovg-mobile-engine/Cargo.toml --example qgis_oracle -- "$PWD/dist/w7-qgis/fixtures" "$digest" > dist/w7-rust/processing.json
           python3 fixtures/qgis-parity/compare_processing.py --qgis dist/w7-qgis --rust dist/w7-rust | tee dist/w7-rust/comparison.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

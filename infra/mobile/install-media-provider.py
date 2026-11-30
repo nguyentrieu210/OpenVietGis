@@ -46,10 +46,15 @@ if src.exists():
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import org.openvietgis.secure.MediaKeys
+import org.openvietgis.secure.GnssSerial
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {{
+    private var gnss: GnssSerial? = null
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
+        gnss?.dispose()
+        gnss = GnssSerial(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openvietgis/gnss_serial"))
         MediaKeys.attach(this)
         try {{
             System.loadLibrary("{name}")
@@ -61,8 +66,13 @@ class MainActivity : FlutterActivity() {{
         }}
     }}
     override fun onStop() {{
+        gnss?.close()
         MediaKeys.dismissPreview()
         super.onStop()
+    }}
+    override fun onDestroy() {{
+        gnss?.dispose()
+        super.onDestroy()
     }}
 }}
 """)
@@ -70,6 +80,7 @@ class MainActivity : FlutterActivity() {{
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(repo / "infra/mobile/native/media/MediaKeys.kt", dst)
     shutil.copyfile(repo / "infra/mobile/native/media/CameraCaptureActivity.kt", dst.parent / "CameraCaptureActivity.kt")
+    shutil.copyfile(repo / "infra/mobile/native/gnss/GnssSerial.kt", dst.parent / "GnssSerial.kt")
     import xml.etree.ElementTree as ET
     ns="http://schemas.android.com/apk/res/android"
     ET.register_namespace("android",ns)
@@ -80,6 +91,12 @@ class MainActivity : FlutterActivity() {{
     if not any(x.get(attr("name"))=="android.permission.CAMERA" for x in manifest.findall("uses-permission")):
         ET.SubElement(manifest,"uses-permission",{attr("name"):"android.permission.CAMERA"})
     ET.SubElement(manifest,"uses-feature",{attr("name"):"android.hardware.camera",attr("required"):"false"})
+    for permission in ("android.permission.BLUETOOTH", "android.permission.BLUETOOTH_CONNECT"):
+        if not any(x.get(attr("name"))==permission for x in manifest.findall("uses-permission")):
+            attrs={attr("name"):permission}
+            if permission.endswith(".BLUETOOTH"): attrs[attr("maxSdkVersion")]="30"
+            ET.SubElement(manifest,"uses-permission",attrs)
+    ET.SubElement(manifest,"uses-feature",{attr("name"):"android.hardware.usb.host",attr("required"):"false"})
     ET.SubElement(app,"activity",{attr("name"):"org.openvietgis.secure.CameraCaptureActivity",attr("exported"):"false",attr("screenOrientation"):"portrait"})
     tree.write(m,encoding="utf-8",xml_declaration=True)
     gradle=host/"android/app/build.gradle.kts"

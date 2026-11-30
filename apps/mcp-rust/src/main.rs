@@ -476,6 +476,7 @@ fn routes(app:App)->Router{
         .route("/mcp",post(mcp).get(mcp_get))
         .route("/ai-copilot/sessions",post(open))
         .route("/ai-copilot/sessions/{id}/{action}",post(browser_action))
+        .route("/ai-copilot/agent/mobile/{org}/{project}/{action}",post(mobile_agent_action))
         .route("/ai-copilot/agent/{id}/providers",post(provider_list))
         .route("/ai-copilot/agent/{id}/run",post(browser_agent))
         .route("/ai-copilot/agent/{id}/acp",post(browser_acp))
@@ -629,4 +630,85 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let report=report.unwrap();assert_eq!(report.stop,Stop::Complete);assert_eq!(report.calls,1);
         task.abort();core_task.abort();
     }
+}
+
+// Dedicated native bearer profile. No browser cookie or synthetic browser
+// workspace, no local file upload, no GIS writes. The Core rechecks identity
+// and unrestricted read access before every model request and tool dispatch.
+async fn native_ai_owner(app:&App,token:&str,org:Uuid,project:Uuid)->Result<(Owner,Uuid),Failure>{
+ let response=app.http.get(format!("{}/mobile/organizations/{org}/projects/{project}/ai-context",app.core)).bearer_auth(token).send().await.map_err(|_|Failure::new(503,"Mobile identity unavailable"))?;
+ if response.status()!=StatusCode::OK{return Err(Failure::new(403,"Mobile AI authorization unavailable"));}
+ let bytes=response.bytes().await.map_err(|_|Failure::new(503,"Mobile identity unavailable"))?;
+ if bytes.len()>8192{return Err(Failure::new(403,"Invalid mobile identity"));}
+ let v:Value=serde_json::from_slice(&bytes).map_err(|_|Failure::new(403,"Invalid mobile identity"))?;
+ if v["organization_id"]!=json!(org)||v["project_id"]!=json!(project)||v["profile"]!="mobile_metadata_only"{return Err(Failure::new(403,"Mobile identity mismatch"));}
+ let uid=uuid(&v["user_id"])?;let session=uuid(&v["session_id"])?;
+ Ok((Owner{user_id:uid,subject:format!("mobile:{uid}"),organization_id:org,project_id:project},session))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeAgentInput{provider:String,expected_model:String,user:String,consent:bool}
+async fn mobile_agent_action(State(app):State<App>,Path((org,project,action)):Path<(Uuid,Uuid,String)>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
+ use openvietgis_mcp_rust::{agent::{Agent,ToolOutcome,ProviderError},provider::{Provider,Config,Gateway}};
+ if std::env::var("OVG_MOBILE_AI_ENABLED").as_deref()!=Ok("1")||!trusted_host(&h)||h.contains_key(header::COOKIE)||h.contains_key(header::ORIGIN){return Err(Failure::new(403,"Mobile AI unavailable"));}
+ let token=hdr(&h,"authorization").strip_prefix("Bearer ").filter(|s|s.len()==50&&s.starts_with("ovg_ma_")&&s[7..].bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-')).ok_or(Failure::new(401,"Mobile bearer required"))?.to_owned();
+ let v=parse(&body,&h)?;
+ let (owner,session)=native_ai_owner(&app,&token,org,project).await?;
+ match action.as_str(){
+ "providers"=>{
+  if v!=json!({}){return Err(Failure::new(422,"Invalid provider request"));}
+  let providers=Provider::ALL.into_iter().filter_map(Config::from_env).map(|c|c.descriptor()).collect::<Vec<_>>();
+  Ok(respond(200,json!({"providers":providers,"profile":"mobile_metadata_only"})))
+ },
+ "status"|"cancel"=>{
+  if v.as_object().is_none_or(|o|o.len()!=1||!o.contains_key("run_id")){return Err(Failure::new(422,"Invalid job request"));}
+  let run=uuid(&v["run_id"])?;
+  let mut jobs=agent_jobs().lock().map_err(|_|Failure::new(503,"Agent unavailable"))?;
+  let job=jobs.get_mut(&run).filter(|j|j.owner==owner&&j.session==session).ok_or(Failure::new(404,"Job not found"))?;
+  if action=="cancel"{let _=job.cancel.send(true);return Ok(respond(200,json!({"state":"cancel_requested"})));}
+  Ok(respond(200,job.result.clone().map(|r|json!({"state":"done","report":r})).unwrap_or(json!({"state":"running"}))))
+ },
+ "run"=>{
+  let input:NativeAgentInput=serde_json::from_value(v).map_err(|_|Failure::new(422,"Invalid agent input"))?;
+  if !input.consent||input.user.trim().is_empty()||input.user.len()>4096{return Err(Failure::new(422,"Explicit consent and bounded task required"));}
+  let cfg=Config::from_env(Provider::parse(&input.provider).ok_or(Failure::new(422,"Unknown provider"))?).ok_or(Failure::new(503,"Provider unavailable"))?;
+  if cfg.descriptor()["model"]!=input.expected_model{return Err(Failure::new(409,"Model changed"));}
+  let gateway=Gateway::new(cfg).map_err(|_|Failure::new(503,"Provider unavailable"))?;
+  let slot=AgentSlot::acquire(&owner.subject)?;
+  let(run_id,(tx,cancel))=(Uuid::new_v4(),tokio::sync::watch::channel(false));
+  {let mut jobs=agent_jobs().lock().map_err(|_|Failure::new(503,"Agent unavailable"))?;prune_jobs(&mut jobs);if jobs.len()>=64{return Err(Failure::new(429,"Agent capacity reached"));}
+   jobs.insert(run_id,AgentJob{owner:owner.clone(),session,created:Instant::now(),cancel:tx,result:None});}
+  tokio::spawn(async move{
+   let _slot=slot;let _guard=AgentJobGuard(run_id);
+   let agent=Agent::new(&app.registry,session,["gis_layers".to_owned()],Duration::from_secs(120));
+   let model_app=&app;let model_token=&token;let model_owner=&owner;let gateway=&gateway;
+   let tool_app=&app;let tool_token=&token;let tool_owner=&owner;
+   let report=agent.run(input.user,cancel,|req|async move{
+    match native_ai_owner(model_app,model_token,org,project).await{
+     Ok((fresh,s)) if fresh==*model_owner&&s==session=>gateway.complete(req).await,
+     _=>Err(ProviderError::Fatal),
+    }
+   },|call|async move{
+    if call.name!="gis_layers"||call.arguments["session_id"]!=json!(session){return ToolOutcome::Failed;}
+    if !matches!(native_ai_owner(tool_app,tool_token,org,project).await,Ok((fresh,s)) if fresh==*tool_owner&&s==session){return ToolOutcome::Failed;}
+    let Ok((_,params))=tool_app.registry.call(&call.name,&call.arguments)else{return ToolOutcome::Failed;};
+    let mut req=tool_app.http.get(format!("{}/mobile/organizations/{org}/projects/{project}/layers",tool_app.core)).bearer_auth(tool_token).query(&[("limit",params["limit"].as_u64().unwrap_or(50).min(50).to_string())]);
+    if let Some(after)=params["after_id"].as_str(){req=req.query(&[("after_id",after)]);}
+    let Ok(response)=req.send().await else{return ToolOutcome::Failed;};
+    if response.status()!=StatusCode::OK{return ToolOutcome::Failed;}
+    let Ok(bytes)=response.bytes().await else{return ToolOutcome::Failed;};
+    if bytes.len()>2*1024*1024{return ToolOutcome::Failed;}
+    let Ok(value)=serde_json::from_slice::<Value>(&bytes)else{return ToolOutcome::Failed;};
+    let Some(items)=value["items"].as_array()else{return ToolOutcome::Failed;};
+    // Explicit consent covers these metadata fields, not feature data or source URLs.
+    let rows:Vec<_>=items.iter().map(|r|json!({"id":r["id"],"name":r["name"],"geometry_family":r["source"]["schema"]["geometry_family"],"layer_revision":r["layer_revision"]})).collect();
+    ToolOutcome::Completed(json!({"items":rows,"next_after_id":value["next_after_id"]}))
+   }).await;
+   let output=json!({"stop":report.stop,"answer":report.answer,"model_steps":report.model_steps,"calls":report.calls,"uncertain_call":report.uncertain_call});
+   if let Ok(mut jobs)=agent_jobs().lock(){if let Some(job)=jobs.get_mut(&run_id){job.result=Some(output);}}
+  });
+  Ok(respond(202,json!({"run_id":run_id,"state":"running"})))
+ },
+ _=>Err(Failure::new(404,"Unknown mobile AI action")),
+ }
 }

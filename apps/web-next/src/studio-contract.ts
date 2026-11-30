@@ -1,4 +1,4 @@
-import type {PluginAction} from "./plugin-ui-registry";
+import type {PluginAction} from "./plugins/plugin-ui-registry";
 import type {ReactNode} from "react";
 import type {Geometry,Feature,FeatureCollection,Position} from "geojson";
 export type StudioFeatureCollection=FeatureCollection;

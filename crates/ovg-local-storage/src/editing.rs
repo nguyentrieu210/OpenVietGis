@@ -25,6 +25,12 @@ impl LocalStore{
  pub(super) fn validate_attributes_in(tx:&Transaction<'_>,attrs:&Value)->Result<(),Error>{
     if let Some(fields)=schema(tx)?{attributes::validate(&fields,attrs).map_err(|_|Error::Invalid)?;}Ok(())
  }
+ pub fn attribute_schema_json(&self)->Result<String,Error>{
+    let mut db=self.lock()?;
+    let tx=db.transaction()?;
+    let fields=schema(&tx)?;
+    serde_json::to_string(&fields).map_err(|_|Error::Invalid)
+ }
  pub fn set_attribute_schema(&self,fields:&[attributes::Field])->Result<(),Error>{
     attributes::validate_schema(fields).map_err(|_|Error::Invalid)?;
     let mut db=self.lock()?;let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -72,6 +78,22 @@ impl LocalStore{
     tx.execute("INSERT INTO ovg_edit_history(command_id,before_json,after_json,applied) VALUES(?1,?2,?3,1)",params![command.to_string(),serde_json::to_string(&before).map_err(|_|Error::Invalid)?,serde_json::to_string(&after).map_err(|_|Error::Invalid)?])?;
     tx.execute("DELETE FROM ovg_edit_history WHERE seq NOT IN (SELECT seq FROM ovg_edit_history ORDER BY seq DESC LIMIT 64)",[])?;
     tx.commit()?;Ok(())
+ }
+ /// Replace geometry without changing attributes, geometry type or optimistic revision.
+ pub fn replace_geometry_json(&self,id:Uuid,expected:u64,geometry:&Value)->Result<(),Error>{
+    if geometry.to_string().len()>512*1024{return Err(Error::Limit);}
+    if geometry.as_object().ok_or(Error::Invalid)?.keys().any(|k|!matches!(k.as_str(),"type"|"coordinates")){return Err(Error::Invalid);}
+    super::vector::strict_coords(&geometry["coordinates"],0)?;
+    let (revision,image)={let mut db=self.lock()?;let tx=db.transaction()?;read(&tx,id)?};
+    if revision!=expected{return Err(Error::Conflict);}
+    let image=image.ok_or(Error::Conflict)?;
+    let limits=ovg_spatial::ValidationLimits{max_vertices:4096,max_rings_per_polygon:128,max_nesting_depth:4};
+    let before=ovg_spatial::parse_xy_wkb(&image.wkb,&limits).map_err(|_|Error::Invalid)?;
+    if ovg_spatial::to_geojson(&before.geometry)["type"]!=geometry["type"]{return Err(Error::Invalid);}
+    let after=ovg_spatial::parse_geojson(geometry,&limits).map_err(|_|Error::Invalid)?;
+    let wkb=ovg_spatial::encode_wkb(&after,None).map_err(|_|Error::Invalid)?;
+    edit::validate(&wkb).map_err(|_|Error::Invalid)?;
+    self.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:expected,wkb:Some(wkb),attributes:image.attributes}])
  }
  /// Update attributes only, preserving authoritative geometry and requiring the displayed revision.
  pub fn update_attributes(&self,id:Uuid,expected:u64,attrs:Value)->Result<(),Error>{
@@ -125,6 +147,9 @@ impl LocalStore{
     tx.commit()?;Ok(true)
  }
  pub fn snap_local(&self,x:f64,y:f64,tolerance_m:f64)->Result<String,Error>{
+    self.snap_local_excluding(x,y,tolerance_m,None)
+ }
+ pub fn snap_local_excluding(&self,x:f64,y:f64,tolerance_m:f64,exclude:Option<Uuid>)->Result<String,Error>{
     if !x.is_finite()||!y.is_finite()||x.abs()>180.||y.abs()>85.||!tolerance_m.is_finite()||tolerance_m<=0.||tolerance_m>100.{return Err(Error::Invalid);}
     let dx=tolerance_m/(110000.*y.to_radians().cos());let dy=tolerance_m/110000.;
     let bbox=[x-dx,y-dy,x+dx,y+dy];
@@ -134,6 +159,7 @@ impl LocalStore{
     if rows.len()>256||!Self::query_in(&tx,bbox,last,1)?.is_empty(){return Err(Error::Limit);}
     let mut best:Option<(Uuid,u64,edit::Snap)>=None;
     for (_,f) in rows{
+      if exclude==Some(f.feature_id){continue;}
       if let Some(hit)=edit::snap(&f.wkb,x,y,tolerance_m).map_err(|_|Error::Invalid)?{
         if best.as_ref().is_none_or(|(_,_,b)|hit.distance_m<b.distance_m-1e-9||((hit.distance_m-b.distance_m).abs()<=1e-9&&hit.vertex&&!b.vertex)){
           best=Some((f.feature_id,f.revision,hit));

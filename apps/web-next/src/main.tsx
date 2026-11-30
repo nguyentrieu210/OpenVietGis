@@ -8,13 +8,15 @@ const Workspace = lazy(() => import("./SessionEntry").then(m => ({default:m.Live
 const Offline = lazy(() => import("./offline-entry"));
 const Auth = lazy(() => import("./Landing").then(m => ({default: m.AuthComplete})));
 const Qgis = lazy(() => import("./QgisConnectPage").then(m => ({default: m.QgisConnectPage})));
-const Publisher = lazy(() => import("./PublisherPortal").then(m => ({default: m.PublisherPortal})));
-const routes = {public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
+const Publisher = lazy(() => import("./plugins/PublisherPortal").then(m => ({default: m.PublisherPortal})));
+const MobileConsent = lazy(() => import('./MobileConsentPage').then(m=>({default:m.MobileConsentPage})));
+const MobileCallback = lazy(() => import('./MobileConsentPage').then(m=>({default:m.MobileCallbackPage})));
+const routes = {mobileConsent:MobileConsent,mobileCallback:MobileCallback,public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
 const Desktop = desktopEntry(new URL(location.href),import.meta.env.VITE_OVG_DESKTOP === "1") ? lazy(() => import("./desktop/DesktopEntry")) : null;
 if (!Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
 const Page = Desktop ?? routes[route];
-if (!Desktop && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
+if (!Desktop && route !== "mobileConsent" && route !== "mobileCallback" && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
   const register = () => void navigator.serviceWorker.register("/offline-shell-sw.js").catch(error => console.warn("Offline shell unavailable", error));
   // Offline users explicitly need readiness; other routes should not contend with
   // their critical entry request. Registration remains automatic after page load.

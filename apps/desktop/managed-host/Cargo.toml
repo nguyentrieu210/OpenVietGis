@@ -2,7 +2,7 @@
 name = "ovg-desktop-managed-host"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85.1"
+rust-version = "1.89.0"
 publish = false
 license = "AGPL-3.0-or-later"
 
@@ -10,7 +10,7 @@ license = "AGPL-3.0-or-later"
 [workspace]
 
 [dependencies]
-ovg-managed-mobile = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "9559b4c46c339fb7b6675107986d3728cc320231" }
+ovg-managed-mobile = { path = "../../../crates/ovg-managed-mobile" }
 serde_json = "1"
 sha2 = "0.10"
 base64 = "0.22"

@@ -1,9 +1,9 @@
-import {draftError,validXY,type XY} from "./digitizing";
-import {parseExpression,evaluateExpression} from "./label-expr";
-import {tableTsv,tsvCell} from "./table-columns";
+import {draftError,validXY,type XY} from "./editing/digitizing";
+import {parseExpression,evaluateExpression} from "./symbology/label-expr";
+import {tableTsv,tsvCell} from "./attributes/table-columns";
 import type {LayerQueryResponse,SpatialLayer} from "@openvietgis/client-sdk";
 import type {FilterRow} from "./workbenches/features/platform/query-filters";
-import {tableQueryBody,verifyTableQuery,TABLE_QUERY_LIMIT} from "./table-query";
+import {tableQueryBody,verifyTableQuery,TABLE_QUERY_LIMIT} from "./attributes/table-query";
 export const QUERY_SELECTION_LIMIT=5000;
 export type QuerySelectionMode="replace"|"add"|"remove"|"intersect"|"invert";
 export const sameKeys=(a:ReadonlySet<string>,b:ReadonlySet<string>)=>a.size===b.size&&[...a].every(k=>b.has(k));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { derive } from "./src/geom-measure.ts";
+import { derive } from "./src/geometry/geom-measure.ts";
 
 test("1 km x 1 km square near the equator ≈ 1 000 000 m²", () => {
   const d = 1000 / 111195; // degrees per km on R = 6 371 008.8 m

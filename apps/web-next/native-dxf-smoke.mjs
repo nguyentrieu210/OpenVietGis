@@ -1,7 +1,7 @@
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {parseDxf,blankDxf} from "./src/native-dxf.ts";
+import {parseDxf,blankDxf} from "./src/cad/native-dxf.ts";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
  const context=await browser.newContext({viewport:{width:1280,height:850}}),errors=[],versions=[];

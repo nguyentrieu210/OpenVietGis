@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:openvietgis_sdk/openvietgis_sdk.dart';
-import 'package:openvietgis_mobile/cloud_session.dart';
+import 'package:openvietgis_mobile/features/cloud/cloud_session.dart';
 
 const uid='12345678-1234-1234-1234-123456789abc';
 const valid='{"status":"ok","runtime":"rust","service":"openvietgis-api-rust","version":"fixture","database":{"status":"ready"}}';

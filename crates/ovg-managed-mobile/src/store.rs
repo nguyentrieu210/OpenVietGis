@@ -11,13 +11,19 @@ impl Store{
   lease.check(clock,&scope,lease.claims().permission_epoch,false)?;
   if !path.is_absolute()||key.iter().all(|b|*b==0)||std::fs::symlink_metadata(path).is_ok_and(|m|!m.file_type().is_file()){return Err(Error::Invalid);}
   let mut db=Connection::open(path)?;
-  // Raw key hex, zeroized on drop. Never interpolate caller text into a PRAGMA.
-  let mut raw=Zeroizing::new(String::with_capacity(67));raw.push_str("x'");
-  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push('\'');
-  db.pragma_update(None,"key",raw.as_str())?;
+  // Key must be the first SQL statement. rusqlite 0.41 pragma_update
+  // queries pragma_pragma_list before setting it, which cannot open an
+  // existing encrypted database. Only encode fixed-size key bytes as hex.
+  let mut raw=Zeroizing::new(String::with_capacity(84));raw.push_str("PRAGMA key = \"x'");
+  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push_str("'\";");
+  db.execute_batch(raw.as_str()).map_err(|_|Error::Locked)?;
+  drop(raw);
   let cipher:String=db.query_row("PRAGMA cipher_version",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
   if cipher.is_empty(){return Err(Error::Locked);}
-  db.pragma_update(None,"cipher_memory_security","ON")?;
+  // SQLCipher extension PRAGMAs are not all in SQLite's pragma_pragma_list.
+  // rusqlite 0.41 validates names against that list. Use fixed SQL only;
+  // keep memory wiping enabled and never interpolate user input here.
+  db.execute_batch("PRAGMA cipher_memory_security = ON;")?;
   db.pragma_update(None,"temp_store","MEMORY")?;
   db.pragma_update(None,"foreign_keys","ON")?;
   let count:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
@@ -27,7 +33,16 @@ impl Store{
    tx.execute("INSERT INTO meta VALUES(1,?1,?2,0,?3,0)",params![scope.digest()?.as_slice(),lease.claims().permission_epoch,lease.claims().package_digest])?;tx.commit()?;
   }
   let (stored,epoch,digest):(Vec<u8>,i64,String)=db.query_row("SELECT scope,epoch,package_digest FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-  if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch||digest!=lease.claims().package_digest{return Err(Error::Scope);}
+  if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch{return Err(Error::Scope);}
+  if digest!=lease.claims().package_digest{
+   // A fresh signed read-only package may replace the same scoped cache.
+   // Invalidate the old view before staging; never erase an unsent intent.
+   let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+   let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
+   if pending!=0&&!lease.claims().can_edit{return Err(Error::Conflict);}
+   tx.execute("UPDATE meta SET package_digest=?1,ready=0 WHERE id=1",[&lease.claims().package_digest])?;
+   tx.commit()?;
+  }
   db.pragma_update(None,"journal_mode","WAL")?;db.pragma_update(None,"synchronous","FULL")?;
   db.pragma_update(None,"max_page_count",131072)?;
   db.execute("UPDATE outbox SET state='unknown' WHERE state='sending'",[])?;
@@ -49,21 +64,45 @@ impl Store{
   let cursor=pages[0].cursor;let epoch=self.lease.claims().permission_epoch;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let (ready,old_cursor):(bool,i64)=tx.query_row("SELECT ready,cursor FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-  if ready&&old_cursor!=cursor{return Err(Error::Conflict);}
-  let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state!='acknowledged'",[],|r|r.get(0))?;
-  if pending!=0{return Err(Error::Conflict);}
+  if cursor<old_cursor||ready&&old_cursor!=cursor{return Err(Error::Conflict);}
+  let pending:i64=tx.query_row("SELECT count(*) FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')",[],|r|r.get(0))?;
+  if pending!=0&&!self.lease.claims().can_edit{return Err(Error::Conflict);}
   tx.execute_batch("DELETE FROM features; DELETE FROM layers; DELETE FROM delta_pages;")?;
   for p in pages{
    if p.has_more||p.next_offset.is_some()||!p.cacheable||p.cursor!=cursor||cursor<0||p.permission_epoch!=epoch||!rev(&p.content_revision)||!rev(&p.schema_revision)||p.layer_id.is_nil()||p.source_id.is_nil()||p.features.len()>5000{return Err(Error::Invalid);}
    let l=p.layer_id.to_string();tx.execute("INSERT INTO layers VALUES(?1,?2,?3,?4)",params![l,p.source_id.to_string(),p.content_revision,p.schema_revision])?;
    for f in p.features{if !f.valid(){return Err(Error::Invalid);}tx.execute("INSERT INTO features VALUES(?1,?2,?3)",params![l,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
   }
+  // Preserve every unresolved intent. A new signed snapshot may invalidate
+  // its base revision, but cannot turn unknown/sending into a retry.
+  tx.execute("UPDATE outbox SET state='conflict' WHERE state='queued' AND NOT EXISTS(SELECT 1 FROM layers l WHERE l.source=outbox.source AND l.content=json_extract(CAST(outbox.payload AS TEXT),'$.base_content_revision') AND l.schema=json_extract(CAST(outbox.payload AS TEXT),'$.base_schema_revision'))",[])?;
   tx.execute("UPDATE meta SET cursor=?1,ready=1 WHERE id=1",[cursor])?;tx.commit()?;Ok(())
  }
  pub fn feature(&mut self,clock:&Clock,layer:Uuid,id:&str)->Result<Option<super::sync::Feature>,Error>{
   self.guard(clock,false)?;if !feature_id(id){return Err(Error::Invalid);}
   let b:Option<Vec<u8>>=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT body FROM features WHERE layer=?1 AND id=?2 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![layer.to_string(),id],|r|r.get(0)).optional()?;
   b.map(|b|serde_json::from_slice(&b).map_err(|_|Error::Invalid)).transpose()
+ }
+ /// Pins from the authenticated local snapshot, never from online UI metadata.
+ pub fn layer_pins(&mut self,clock:&Clock,layer:Uuid)->Result<serde_json::Value,Error>{
+  self.guard(clock,false)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let (source,content,schema):(String,String,String)=db.query_row("SELECT source,content,schema FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE id=1 AND ready=1)",[layer.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(Error::Reset)?;
+  if Uuid::parse_str(&source).is_err()||!rev(&content)||!rev(&schema){return Err(Error::Invalid);}
+  Ok(serde_json::json!({"source_id":source,"content_revision":content,"schema_revision":schema}))
+ }
+ pub fn feature_page(&mut self,clock:&Clock,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<super::sync::Feature>,Error>{
+  self.guard(clock,false)?;
+  if layer.is_nil()||!(1..=50).contains(&limit)||after.is_some_and(|s|!feature_id(s)){return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE ready=1))",[layer.to_string()],|r|r.get(0))?;
+  if !exists{return Err(Error::Scope);}
+  let mut stmt=db.prepare("SELECT body FROM features WHERE layer=?1 AND (?2 IS NULL OR id>?2) ORDER BY id LIMIT ?3")?;
+  let rows=stmt.query_map(params![layer.to_string(),after,limit as i64],|r|r.get::<_,Vec<u8>>(0))?;
+  let mut output=Vec::new();let mut bytes=0usize;
+  for row in rows{let raw=row?;bytes+=raw.len();if bytes>4*1024*1024{return Err(Error::Limit);}
+   let value:super::sync::Feature=serde_json::from_slice(&raw).map_err(|_|Error::Invalid)?;if !value.valid(){return Err(Error::Invalid);}output.push(value);}
+  Ok(output)
  }
  pub fn cursor(&mut self,clock:&Clock)->Result<i64,Error>{self.guard(clock,false)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT cursor FROM meta WHERE id=1 AND ready=1",[],|r|r.get(0)).map_err(|_|Error::Reset)?)}
  pub fn apply_delta(&mut self,clock:&Clock,start:i64,bytes:&[u8])->Result<(),Error>{
@@ -93,12 +132,20 @@ impl Store{
   if d.next_cursor>start{tx.execute("INSERT INTO delta_pages VALUES(?1,?2,?3)",params![start,d.next_cursor,hash(bytes).as_slice()])?;}
   tx.execute("UPDATE meta SET cursor=?1 WHERE id=1",[d.next_cursor])?;tx.commit()?;Ok(())
  }
+ pub fn edit_allowed(&mut self,clock:&Clock)->Result<bool,Error>{self.guard(clock,false)?;Ok(self.lease.claims().can_edit)}
+ pub fn inspect_intent(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
+  self.guard(clock,false)?;
+  let (payload,state):(Vec<u8>,String)=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT payload,state FROM outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  if payload.len()>65536{return Err(Error::Limit);}
+  let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
+  Ok(serde_json::json!({"intent":commit,"state":state}))
+ }
  pub fn enqueue(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
   self.guard(clock,true)?;commit.validate()?;
   if commit.session_id!=self.scope.session{return Err(Error::Scope);}
   let data=serde_json::to_vec(commit).map_err(|_|Error::Invalid)?;if data.len()>MAX{return Err(Error::Limit);}
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
-  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
+  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
   if valid==0{return Err(Error::Conflict);}
   let old:Option<Vec<u8>>=tx.query_row("SELECT digest FROM outbox WHERE id=?1",[&commit.operation_id],|r|r.get(0)).optional()?;
   if let Some(h)=old{if h==hash(&data){return Ok(());}return Err(Error::Conflict);}
@@ -108,7 +155,57 @@ impl Store{
  pub fn begin_send(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
   self.guard(clock,true)?;let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let data:Vec<u8>=tx.query_row("SELECT payload FROM outbox WHERE id=?1 AND state='queued'",[id],|r|r.get(0)).optional()?.ok_or(Error::Unknown)?;
+  let commit:Commit=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
+  commit.validate()?;
+  if commit.session_id!=self.scope.session{return Err(Error::Scope);}
+  let source=commit.source_id.to_string();
+  // Only one in-flight or uncertain operation per source. Never send a
+  // queued intent against a newer base revision or before cache readiness.
+  let blocked:i64=tx.query_row("SELECT count(*) FROM outbox WHERE source=?1 AND state IN ('sending','unknown')", [&source], |r|r.get(0))?;
+  if blocked!=0{return Err(Error::Unknown);}
+  let current:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![source,commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
+  if current==0{
+   tx.execute("UPDATE outbox SET state='conflict' WHERE id=?1",[id])?;
+   tx.commit()?;return Err(Error::Conflict);
+  }
   tx.execute("UPDATE outbox SET state='sending' WHERE id=?1",[id])?;tx.commit()?;Ok(data)
+ }
+ /// Bounded queue status for a conflict-resolution UI. No raw edit body,
+ /// geometry, credentials, or receipt contents leave the encrypted store.
+ pub fn outbox_status(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
+  self.guard(clock,false)?;
+  if !(1..=100).contains(&limit)||after.is_some_and(|v|v.is_empty()||v.len()>128){return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let mut stmt=db.prepare("SELECT id,source,state FROM outbox WHERE (?1 IS NULL OR id>?1) ORDER BY id LIMIT ?2")?;
+  let rows=stmt.query_map(params![after,limit as i64],|r|Ok(serde_json::json!({"operation_id":r.get::<_,String>(0)?,"source_id":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?})))?;
+  Ok(rows.collect::<Result<Vec<_>,_>>()?)
+ }
+ /// Explicit user discard. Unknown/sending edits must be reconciled by a
+ /// receipt; their outcome cannot be assumed. Keep operation IDs reserved.
+ pub fn discard(&mut self,clock:&Clock,id:&str)->Result<(),Error>{
+  self.guard(clock,true)?;
+  if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='discarded' WHERE id=?1 AND state IN ('queued','conflict')",[id])?!=1{return Err(Error::Conflict);}Ok(())
+ }
+ /// Replace a conflicted intent with an explicitly reviewed, newly identified
+ /// commit. The old operation and immutable payload are retained for audit.
+ pub fn replace_conflict(&mut self,clock:&Clock,old_id:&str,replacement:&Commit)->Result<(),Error>{
+  self.guard(clock,true)?;replacement.validate()?;
+  if replacement.session_id!=self.scope.session||old_id==replacement.operation_id{return Err(Error::Scope);}
+  let payload=serde_json::to_vec(replacement).map_err(|_|Error::Invalid)?;
+  if payload.len()>MAX{return Err(Error::Limit);}
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let old:Option<String>=tx.query_row("SELECT source FROM outbox WHERE id=?1 AND state='conflict'",[old_id],|r|r.get(0)).optional()?;
+  let source=replacement.source_id.to_string();
+  if old.as_deref()!=Some(source.as_str()){return Err(Error::Conflict);}
+  let blocked:i64=tx.query_row("SELECT count(*) FROM outbox WHERE source=?1 AND state IN ('sending','unknown')",[&source],|r|r.get(0))?;
+  if blocked!=0{return Err(Error::Unknown);}
+  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![source,replacement.base_content_revision,replacement.base_schema_revision],|r|r.get(0))?;
+  if valid==0{return Err(Error::Conflict);}
+  let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=?1)",[&replacement.operation_id],|r|r.get(0))?;
+  if exists{return Err(Error::Conflict);}
+  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![replacement.operation_id,source,payload,hash(&payload).as_slice()])?;
+  tx.execute("UPDATE outbox SET state='superseded' WHERE id=?1",[old_id])?;
+  tx.commit()?;Ok(())
  }
  pub fn revoke(&mut self){self.locked=true;drop(self.db.take());}
  pub fn state(&mut self,clock:&Clock,id:&str)->Result<String,Error>{

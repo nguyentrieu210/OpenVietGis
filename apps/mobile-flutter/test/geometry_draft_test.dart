@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:openvietgis_mobile/geometry_draft.dart';
+import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
 
 void main(){
  test('multipart edit preserves other polygons and holes',(){

@@ -39,7 +39,7 @@ final class UniversalRuntime {
  final Set<String> permissions;
  UniversalRuntime._(this.document,this.manifest,this.release,this.lock,this.grantRevision,this.activationRevision,this.catalogEpoch,this.granted,List<UniversalPin> pins,Set<String> permissions):
    pins=List.unmodifiable(pins),permissions=Set.unmodifiable(permissions);
- factory UniversalRuntime.parse(Object? value,{required String expectedManifest}){
+ factory UniversalRuntime.parse(Object? value,{required String expectedManifest,bool mobileCandidate=false}){
   final r=_object(value);
   _exact(r,{'document','release_digest','activation_revision','manifest_id','profile','granted','grant_revision','permissions','dependency_lock','lock_digest','catalog_epoch'});
   final manifest=_uuid(r['manifest_id']),release=_hex(r['release_digest']),lock=_hex(r['lock_digest']),grant=_grant(r['grant_revision']);
@@ -47,7 +47,7 @@ final class UniversalRuntime {
   final granted=r['granted'];
   // Only the server's existing qualified wire profile is parsed. This
   // deliberately does not introduce a new native authentication profile.
-  if(manifest!=expectedManifest||r['profile']!='web_read_only'||granted is! bool||(granted&&grant=='0'))_invalid();
+  if(manifest!=expectedManifest||r['profile']!=(mobileCandidate?'mobile_read_only_candidate':'web_read_only')||granted is! bool||(granted&&grant=='0'))_invalid();
   final rawPins=r['dependency_lock'];
   if(rawPins is! List||rawPins.isEmpty||rawPins.length>100)_invalid();
   final pins=rawPins.map(UniversalPin.parse).toList();
