@@ -1,4 +1,5 @@
 import {Button,Input,Actions} from "./ui/primitives";
+import {normalizeCommand} from "./command-search";
 import React,{useState} from "react";
 import type {ExtensionActivation} from "@openvietgis/client-sdk";
 import {compatibleActivation,type Manifest} from "./official-module-registry";
@@ -14,9 +15,15 @@ type Props={installed:Manifest[];activations:ExtensionActivation[];choice:string
 export function AppMarket({installed,activations,choice,busy,canManage,open,toggle,openIntegrations,children}:Props){
  const [q,setQ]=useState(""),[cat,setCat]=useState("Tất cả"),[view,setView]=useState<"list"|"cards">("list"),[selected,setSelected]=useState("");
  const cats=["Tất cả","Đã cài","Chưa cài",...new Set(installed.map(m=>meta(m).category)),"Kết nối"];
- const low=(s:string)=>s.toLocaleLowerCase("vi");
+ const words=normalizeCommand(q).split(/\s+/).filter(Boolean);
  const state=(m:Manifest)=>{const a=activations.find(x=>x.extension_key===m.extension_key&&x.status==="active");return a?(compatibleActivation(m,a)?"on":"bad"):"off"};
- const apps=installed.filter(m=>(cat==="Tất cả"||(cat==="Đã cài"?state(m)!=="off":cat==="Chưa cài"?state(m)==="off":meta(m).category===cat))&&low(m.display_name+" "+meta(m).tagline).includes(low(q)));
+ const apps=installed.filter(m=>{
+  const category=meta(m).category;
+  const inCategory=cat==="Tất cả"||(cat==="Đã cài"?state(m)!=="off":cat==="Chưa cài"?state(m)==="off":category===cat);
+  if(!inCategory)return false;
+  const text=normalizeCommand([m.display_name,m.extension_key,m.description,category,meta(m).tagline].join(" "));
+  return words.every(word=>text.includes(word));
+ });
  const detail=apps.find(m=>m.extension_key===selected)??apps[0];
  return <div className="ovg-market ovg:min-w-0 ovg:w-full">
   <div className="ovg-market-top"><div className="ovg-market-view"><b>Quản lý và cài đặt plugin</b><Button aria-pressed={view==="list"} onClick={()=>setView("list")}>Danh sách</Button><Button aria-pressed={view==="cards"} onClick={()=>setView("cards")}>Thẻ</Button></div><Input type="search" placeholder="Tìm ứng dụng…" value={q} onChange={e=>setQ(e.target.value)} aria-label="Tìm ứng dụng"/><div className="ovg-market-cats" role="tablist">{cats.map(c=><button type="button" key={c} role="tab" aria-selected={cat===c} onClick={()=>setCat(c)}>{c}</button>)}</div></div>

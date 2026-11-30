@@ -30,6 +30,7 @@
 - [x] **A3 · Bản đồ khảo sát Web khi mất mạng.** Hiển thị và chọn điểm mới lưu trên thiết bị. Đã kiểm tra mở lại Chromium khi mất mạng, giữ nguyên bản sửa thuộc tính và tọa độ đã ghi. Phạm vi và kết quả API đi kèm nằm trong [plan](plan.md).
 
 - [ ] **A1 · Một giao diện GIS cho Web và Desktop.** Đối chiếu cùng dự án, kích thước cửa sổ, lệnh, cách mở bảng thuộc tính và tỷ lệ trên bản đồ. Kiểm lại lưu, lưu bản sao và mở lại qua adapter dự án của từng host.
+- [x] **A1 · Menu và dòng lệnh GIS dùng chung.** Cả Web và Studio dùng `CoreRibbon` và `CoreCommandBar`. Mở **Lớp → Bảng thuộc tính**, tìm “bang thuoc tinh” hoặc nhấn **Ctrl+K** rồi nhập `ATTR`. Studio kiểm lại điều kiện tài liệu khi chạy lệnh. [Bằng chứng và phạm vi](plan.md#menu-và-dòng-lệnh-gis).
 - [ ] **A3 · Mobile và chợ ứng dụng.** Từ bản đồ ghi một lần đo GPS, tra cứu biên nhận khi gửi bị ngắt, kiểm tra bản chỉnh đã lưu. Theo một bản phát hành plugin từ danh mục đến cài đặt, kích hoạt, chạy lệnh và thu hồi trên từng host được hỗ trợ. Lưu bằng chứng của điện thoại và desktop đã cài.
 
 - [x] **A3 · Trao đổi một lớp điểm EPSG:4326 với QGIS trên Windows.** Từ bảng GeoPackage, tạo lớp với kiểu trường nguồn, sửa hình học và thứ hạng, khởi động lại backend Studio, xuất lớp, rồi lọc trong QGIS bằng hai cột số. Kết quả và các kiểu dữ liệu đã kiểm nằm trong [plan](plan.md). CQ-03 tổng thể còn các định dạng, CRS và profile khác.

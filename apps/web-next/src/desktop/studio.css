@@ -45,3 +45,16 @@
 .studio-map-status .ovg-local-status{border:0}
 .studio-map-status .ovg-map-scale{display:inline-flex;align-items:center;gap:4px;font-size:12px}
 .studio-map-status .ovg-map-scale input{width:8em;font:inherit;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius)}
+
+.studio-menubar>.core-ribbon{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow-x:auto}
+.studio-menubar .core-ribbon-group{flex:0 0 auto}
+.studio-menubar .core-ribbon-group>button{margin:0;white-space:nowrap;border-color:transparent;background:transparent}
+.studio-menubar .core-ribbon-group>button[aria-expanded=true]{background:var(--ovg-ui-surface);border-color:var(--ovg-ui-line)}
+
+.ovg-studio>.core-command{position:relative;flex:none;align-self:center;width:min(520px,calc(100% - 16px));padding:3px 5px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink);border:1px solid var(--ovg-ui-line);border-radius:6px;z-index:16}
+.ovg-studio>.core-command form{display:flex;align-items:center;gap:3px}
+.ovg-studio>.core-command input{min-width:0;flex:1}
+.ovg-studio>.core-command :is(.core-command-list,.core-command-history){position:absolute;bottom:100%;left:0;right:0;display:grid;max-height:38vh;overflow:auto;padding:4px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px}
+.ovg-studio>.core-command .core-command-list button{text-align:start;display:flex;gap:8px}
+.ovg-studio>.core-command .core-command-list small{display:block;color:var(--ovg-ui-muted)}
+.ovg-studio>.core-command [data-highlight=true]{outline:2px solid var(--ovg-ui-primary);outline-offset:-2px}

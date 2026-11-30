@@ -149,3 +149,26 @@ Web hiện cho xem tệp R2010 nhập vào và chỉnh sửa DXF R12 thuộc ph�
 Trên Windows với PostGIS riêng, chạy `tests/rust-parity/e10_cad_dxf.py --candidate <binary> --browser` bằng môi trường parity và Chromium của Playwright. Bộ kiểm gọi CLI Rust với DXF R2010, R2013 và R2018 rồi đối chiếu thứ tự và loại hình học, tọa độ, tên lớp, handle, báo cáo mất dữ liệu, dung sai đường cong và fingerprint với API tham chiếu. Qua HTTP, xem trước trả 200, nhập thiếu xác nhận trả 422, nhập sau xác nhận trả 201. Các ca định vị, xuất bản nháp và so sánh bản vẽ cũng chạy trong bộ E10.
 
 Từ dòng lệnh GIS trên Web, nhập `DXF`, chọn tệp có hai điểm và 26 chú thích, kiểm đơn vị và EPSG. Người dùng xem được handle và lớp CAD của cả 26 chú thích qua hai trang trước khi quyết định chấp nhận. Thay tệp làm mất hiệu lực xác nhận cũ. Sau khi xác nhận lại, API trả 201 và đọc lại được hai ID điểm từ lớp vừa tạo. Bài này dùng Chromium và API thật trên Windows. Việc mở cùng dự án trong Desktop đóng gói và trên điện thoại còn ở hàng nghiệm thu A1/A3.
+
+### Menu và dòng lệnh GIS
+
+Web và Studio dùng chung menu, bộ tìm công cụ, dòng lệnh và bảng ánh xạ mã nghiệp vụ. Ví dụ `ATTR` và `view.attributes` mở bảng thuộc tính. Nút nằm trong menu **Lớp** ở cả hai bản. Cụm từ tiếng Việt có thể tìm bằng chữ không dấu. Enter chỉ chạy trong ô tìm công cụ khi nhập đúng mã. Người dùng cũng có thể chọn kết quả bằng phím mũi tên. Mỗi host cung cấp danh sách lệnh và kiểm tra quyền, dự án và capability khi thực thi.
+
+Hai bản build Vite chạy trên Chromium của Windows. Với Web, dùng fixture loopback của `qgis-parity-keyboard-smoke.mjs` và đặt `OVG_RIBBON_ONLY=1`. Với Desktop, dùng `spec074-studio-edit-smoke.mjs`, `spec074-studio-layer-smoke.mts` và `spec082-studio-resize-smoke.mjs` với `OVG_STUDIO_DIST` trỏ tới bản build Desktop. Ca thử mở bảng, trả focus về nút menu, giữ đúng dự án đích sau khi đóng tab và kiểm ở sáu kích thước cửa sổ. Fixture Desktop ghi từng lời gọi IPC. Ở màn hình chưa mở dự án, lệnh ATTR cho biết chưa khả dụng.
+
+Với plugin Số nhà trên Web, chạy lại fixture với `OVG_PLUGIN071_ONLY=1 OVG_DIALOG072_ONLY=1`. Kiểm mở công cụ từ menu, di chuyển khung, đóng và mở lại, tìm theo “so nha” và `house_numbering`, chuyển giữa danh sách và thẻ, thu hồi kích hoạt. Dialog đã được kiểm từ rộng 360 đến 1920 px. Ca này dùng dữ liệu fixture, còn cài đặt plugin đã ký trên Desktop và điện thoại thuộc SPEC 075.
+
+Trên Windows, `spec083-studio-webview2-smoke.mjs` đã chạy với EXE Tauri và IPC Rust thật. Ca thử tạo dự án, tạo lớp “Mốc nghiệm thu”, bấm lên bản đồ để ghi một điểm, nhấn Ctrl+K rồi nhập ATTR để đọc UUID, revision và tọa độ. Sau khi lưu cấu hình và đóng dự án, ca thử khởi động tiến trình Studio thứ hai, mở lại từ đĩa và đọc đúng ba giá trị qua **Lớp → Bảng thuộc tính**. GDAL 3.13.3 đi kèm QGIS 3.44.15 đọc độc lập tệp GeoPackage của lớp và xác nhận EPSG:4326 cùng đối tượng vừa lưu. Phạm vi là ứng dụng standalone Windows dựng ở chế độ dev với giao diện production nhúng, chưa nghiệm thu bộ cài.
+
+Để tái lập ở thư mục gốc trên Windows, chuẩn bị icon và lockfile theo `spec074-wave1.yml`, dựng `apps/web-next/dist` với `VITE_OVG_DESKTOP=1`, rồi chạy PowerShell bên dưới. Mỗi lượt dùng mã ứng dụng QA riêng để bảo vệ kho dự án cá nhân. Có thể đặt `OVG_STUDIO_OGRINFO` tới `ogrinfo.exe` của QGIS để kiểm tệp độc lập.
+
+```powershell
+$env:OVG_STUDIO_QA_ID = "cloud.openvietgis.qa.ribbon." + [guid]::NewGuid().ToString("N")
+$env:TAURI_CONFIG = @{ identifier = $env:OVG_STUDIO_QA_ID } | ConvertTo-Json -Compress
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP "ovg-studio-qa-build"
+$env:CARGO_PROFILE_DEV_DEBUG = "0"
+cargo +stable build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
+if ($LASTEXITCODE) { throw "Dựng Studio thất bại" }
+$env:OVG_STUDIO_QA_EXE = (Resolve-Path "$env:CARGO_TARGET_DIR/debug/openvietgis-desktop.exe").Path
+node apps/web-next/spec083-studio-webview2-smoke.mjs
+```

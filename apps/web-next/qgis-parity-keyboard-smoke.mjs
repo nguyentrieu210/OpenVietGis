@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import {dirname} from "node:path";
 import {chromium,expect} from "@playwright/test";
 import assert from "node:assert/strict";
-const server=process.env.OVG_TEST_URL?null:await preview({root:dirname(fileURLToPath(import.meta.url)),preview:{host:"127.0.0.1",port:0,strictPort:true}});
+const server=process.env.OVG_TEST_URL?null:await preview({root:dirname(fileURLToPath(import.meta.url)),build:{outDir:process.env.OVG_TEST_DIST??"dist"},preview:{host:"127.0.0.1",port:0,strictPort:true}});
 const address=server?.httpServer.address();
 const testUrl=process.env.OVG_TEST_URL??"http://127.0.0.1:"+address.port+"/app";
 if(new URL(testUrl).hostname!=="127.0.0.1")throw Error("Synthetic fixture must stay on loopback");
@@ -23,6 +23,9 @@ try{
  let rasterPosts=0;const binaryRequests=[];const binaryBytes=Buffer.from("synthetic artifact, not GIS file");const binaryHash=createHash("sha256").update(binaryBytes).digest("hex");let binaryOp="";
  const saved=[],edits=[],processingRequests=[];let domainCalls=0;let restricted=false,pluginActive=process.env.OVG_PLUGIN071_ONLY==="1",pluginCompatible=true,holdSave=false,releaseSave;
  const ver=()=>({id,filename:"building.dxf",format:"dxf",version:saved.length+1,byte_size:40,sha256:"a".repeat(64),created_at:"2026-01-01T00:00:00Z"});
+ const lifecycle=[];
+ const activeManifest={id:"manifest",extension_key:"house_numbering",version:"2.0.0",api_compatibility:"1.x",enabled:true};
+ const activation=()=>({id:"activation",manifest_id:activeManifest.id,extension_key:activeManifest.extension_key,manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:pluginActive?"active":"disabled"});
  await page.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,m=route.request().method();let body;
@@ -33,7 +36,19 @@ try{
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Spatial project",status:"active"}];
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:process.env.OVG_SHELL_ONLY==="1"?{longitude:105,latitude:20,zoom:7,bearing:0,pitch:0,crs:4326}:null}};
-  else if(p.endsWith("/extensions/activations"))body={items:pluginActive?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:"active"}]:[]};
+  else if(p==="/api/v1/organizations/"+org+"/extensions/manifests"&&m==="GET")body={items:[activeManifest]};
+  else if(p==="/api/v1/organizations/"+org+"/projects/"+pid+"/extensions/house_numbering/disable"&&m==="POST"){
+    assert.equal(route.request().headers()["x-openvietgis-csrf"],"fixture-csrf");
+    pluginActive=false;lifecycle.push("disable");body=activation();
+  }
+  else if(p.endsWith("/extensions/activations")){
+    if(m==="POST"){
+      assert.equal(p,"/api/v1/organizations/"+org+"/projects/"+pid+"/extensions/activations");
+      assert.equal(route.request().headers()["x-openvietgis-csrf"],"fixture-csrf");
+      assert.equal(route.request().postDataJSON().manifest_id,activeManifest.id);
+      pluginActive=true;lifecycle.push("activate");body=activation();
+    }else body={items:pluginActive?[activation()]:[]};
+  }
   else if(p.includes("/modules/house-numbering/")){domainCalls++;body={items:[],next_after_id:null}}
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/raster/layers")){if(m==="POST"){rasterPosts++;return route.fulfill({status:503,json:{}})}body={items:[raster]};}
@@ -76,7 +91,28 @@ try{
 
  const first=page.locator('[data-layer-id="layer1"] .qgis-layer-name'), second=page.locator('[data-layer-id="layer2"] .qgis-layer-name');
  await first.waitFor();await second.waitFor();
- if(process.env.OVG_SELECTION_ONLY==="1"){
+ if(process.env.OVG_RIBBON_ONLY==="1"){
+  await first.click();
+  const ribbon=page.getByTestId("gis-ribbon");
+  const layers=ribbon.getByRole("button",{name:"Lớp",exact:true});
+  await layers.click();
+  const layerMenu=page.getByRole("region",{name:"Menu Lớp",exact:true});
+  await expect(layerMenu.getByRole("button",{name:/Bảng thuộc tính/})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(layers).toBeFocused();
+  await ribbon.getByRole("button",{name:/Tìm công cụ/}).click();
+  const menu=page.getByRole("region",{name:"Menu Tìm lệnh"});
+  const search=menu.getByRole("textbox",{name:"Tìm công cụ"});
+  await search.fill("bang thuoc tinh");
+  await expect(menu.getByRole("button",{name:/Bảng thuộc tính/}).first()).toBeVisible();
+  await search.press("Enter");
+  await expect(menu).toBeVisible();
+  await search.fill("view.attributes");
+  await search.press("Enter");
+  await expect(page.locator("section.qgis-table")).toBeVisible();
+  assert.deepEqual(errors,[]);
+  console.log("PASS Web ribbon: layer menu, keyboard focus, unaccented search and attribute table by command ID");
+ }else if(process.env.OVG_SELECTION_ONLY==="1"){
   const canvas=page.locator(".maplibregl-canvas").first();await canvas.waitFor();await page.locator('[data-testid="map-engine-ready"][data-ready="true"]').waitFor({state:"attached"});
   const box=page.locator(".ovg-select-box");const r=await canvas.boundingBox();assert.ok(r&&r.width>160&&r.height>160);
   const drag=async(end,escape=false)=>{await page.mouse.move(r.x+40,r.y+80);await page.mouse.down();await page.mouse.move(end[0],end[1],{steps:8});await box.waitFor({state:"visible"});if(escape)await page.keyboard.press("Escape");await page.mouse.up();await box.waitFor({state:"detached"});};
@@ -95,7 +131,7 @@ try{
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("top");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-top")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("bottom");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-bottom")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("float");
-  const dock=page.getByTestId("studio-dockview");if(await dock.count()){assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));const picker=dock.getByLabel("Khung làm việc",{exact:true});const pluginId=await picker.locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v.startsWith("plugin:")&&v.endsWith(":workspace")));assert.ok(pluginId);await picker.selectOption(pluginId);await dock.getByRole("button",{name:"Gắn trái",exact:true}).click();await expect.poll(async()=>{const p=await workspace.boundingBox(),m=await page.getByTestId("map-canvas").boundingBox();return p&&m&&p.x<m.x}).toBeTruthy()}else{await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")))}
+  const dock=page.getByTestId("studio-dockview");if(await dock.count()){assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));await page.getByRole("button",{name:"Bố cục",exact:true}).click();const controls=page.getByRole("toolbar",{name:"Bố cục không gian làm việc",exact:true});const picker=controls.getByLabel("Khung làm việc",{exact:true});const pluginId=await picker.locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v.startsWith("plugin:")&&v.endsWith(":workspace")));assert.ok(pluginId);await picker.selectOption(pluginId);await controls.getByRole("button",{name:"Gắn trái",exact:true}).click();await page.keyboard.press("Escape");await expect.poll(async()=>{const p=await workspace.boundingBox(),m=await page.getByTestId("map-canvas").boundingBox();return p&&m&&p.x<m.x}).toBeTruthy()}else{await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")))}
   await workspace.getByRole("button",{name:"Địa bàn",exact:true}).click();
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await workspace.waitFor({state:"detached"});assert.equal(await palette.count(),0);
@@ -107,9 +143,15 @@ try{
   await dialog.getByRole("button",{name:"Đóng",exact:true}).click();await dialog.waitFor({state:"detached"});
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
-  await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:"Quản lý plugin",exact:false}).click();
+  await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();
   const manager=page.getByRole("dialog",{name:"Chợ ứng dụng"});await manager.waitFor();
   await manager.getByRole("group",{name:"Danh sách plugin"}).waitFor();
+  const findApp=manager.getByRole("searchbox",{name:"Tìm ứng dụng"});
+  await findApp.fill("so nha");
+  await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
+  await findApp.fill("house_numbering");
+  await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
+  await findApp.fill("");
   await manager.getByRole("tab",{name:"Đã cài",exact:true}).click();
   assert.ok(await manager.getByRole("button",{name:"Ngừng sử dụng",exact:true}).isVisible());
   await manager.getByRole("button",{name:"Thẻ",exact:true}).click();assert.ok(await manager.locator(".ovg-market-grid").first().isVisible());
@@ -133,12 +175,41 @@ try{
     await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="dark");
     await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
     const menu=page.getByRole("region",{name:"Menu Plugin"});assert.equal(await menu.evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(32, 43, 52)");
-    await menu.getByRole("button",{name:"Quản lý plugin",exact:false}).click();await manager.waitFor();
+    await menu.getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();await manager.waitFor();
     const themeLayout=await manager.evaluate(el=>({bg:getComputedStyle(el).backgroundColor,body:getComputedStyle(el.querySelector(".live-modal-body")).backgroundColor,ink:getComputedStyle(el).color}));
     console.log("DARK072",JSON.stringify(themeLayout));assert.equal(themeLayout.bg,"rgb(32, 43, 52)");
     await manager.getByRole("button",{name:"Đóng",exact:true}).click();
     await account.click();await page.getByLabel("Giao diện sáng tối").selectOption("light");await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="light");await account.click();
   }
+  const openMarket=async()=>{
+    await page.getByTestId("gis-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
+    await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();
+    await manager.waitFor();
+  };
+  await openMarket();
+  await findApp.fill("house_numbering");
+  const remove=manager.getByRole("button",{name:"Gỡ khỏi dự án",exact:true});
+  await remove.click();
+  const confirm=page.getByRole("dialog",{name:"Xác nhận",exact:true});
+  await confirm.getByRole("button",{name:"Hủy",exact:true}).click();
+  assert.deepEqual(lifecycle,[]);
+  await remove.click();
+  await confirm.getByRole("button",{name:"Gỡ",exact:true}).click();
+  const install=manager.getByRole("button",{name:"Cài vào dự án",exact:true});
+  await expect(install).toBeEnabled();
+  assert.deepEqual(lifecycle,["disable"]);
+  await manager.getByRole("button",{name:"Đóng",exact:true}).click();
+  await page.getByTestId("gis-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Menu Plugin"}).locator(".ovg-plugin-sub-trigger")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openMarket();
+  await findApp.fill("house_numbering");
+  await install.click();
+  await expect(remove).toBeEnabled();
+  assert.deepEqual(lifecycle,["disable","activate"]);
+  await manager.getByRole("button",{name:"Đóng",exact:true}).click();
+  await command("Mở không gian");
+  await expect(workspace).toBeVisible();
   assert.deepEqual(errors,[]);
   console.log("PASS SPEC 071: hidden default, scoped lazy plugin, movable palette, workspace docking, native workbench, close and restore");
  }else if(process.env.OVG_LAYER070_ONLY==="1"){

@@ -1,0 +1,141 @@
+import { chromium, expect } from "@playwright/test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { access, mkdtemp, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+// Run a local acceptance build with a unique Tauri identifier and an empty
+// project store. The separately generated QA identifier keeps user projects apart.
+const exe = process.env.OVG_STUDIO_QA_EXE;
+const identifier = process.env.OVG_STUDIO_QA_ID ?? "";
+if (process.platform !== "win32" || !exe || !path.isAbsolute(exe) ||
+    !/^cloud\.openvietgis\.qa\.ribbon\.[a-z0-9-]+$/.test(identifier)) {
+  throw Error("Set OVG_STUDIO_QA_EXE and the isolated build's OVG_STUDIO_QA_ID");
+}
+const store = path.join(process.env.LOCALAPPDATA, identifier, "standalone");
+const existing=await readdir(store).catch(error=>{if(error.code==="ENOENT")return [];throw error});
+assert.equal(existing.length,0,"Use a QA build with an empty project store");
+const profile = await mkdtemp(path.join(tmpdir(), "ovg-webview2-"));
+const projectName = "Khảo sát Workbench";
+const layerName = "Mốc nghiệm thu";
+let savedPoint;
+
+async function withStudio(check) {
+  const app = spawn(exe, [], {
+    windowsHide: true,
+    stdio: "ignore",
+    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1" }
+  });
+  const exited = new Promise((resolve,reject) => {
+    app.once("exit", resolve);
+    app.once("error", reject);
+  });
+  let browser;
+  try {
+    await expect.poll(async () => {
+      if (app.exitCode !== null) throw Error("Studio exited before loading its WebView");
+      for (const root of [profile, path.join(profile,"EBWebView")]) {
+        try {
+          const [port, endpoint] = (await readFile(path.join(root,"DevToolsActivePort"),"utf8")).trim().split(/\r?\n/);
+          if (!/^\d+$/.test(port) || !endpoint?.startsWith("/devtools/browser/")) continue;
+          browser = await chromium.connectOverCDP("ws://127.0.0.1:" + port + endpoint,{timeout:1500});
+          return true;
+        } catch { /* The WebView writes the endpoint during startup. */ }
+      }
+      return false;
+    }, { timeout: 40000 }).toBe(true);
+    const context = browser.contexts()[0];
+    const isStudio = page => ["tauri.localhost","localhost"].includes(new URL(page.url()).hostname);
+    await expect.poll(() => context.pages().map(p=>p.url()), {timeout:15000}).toEqual(expect.arrayContaining([expect.stringMatching(/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/)]));
+    const page = context.pages().find(isStudio);
+    await page.locator(".studio-home").waitFor();
+    await access(store);
+    await check(page);
+  } finally {
+    if (browser) await browser.close().catch(()=>{});
+    if (app.exitCode === null) app.kill();
+    await exited;
+  }
+}
+
+async function command(page, value) {
+  await page.keyboard.press("Control+k");
+  const input = page.getByRole("textbox",{name:"Dòng lệnh GIS"});
+  await expect(input).toBeFocused();
+  await input.fill(value);
+  await expect(page.getByRole("listbox",{name:"Lệnh khả dụng"}).getByRole("button",{name:new RegExp("^"+value+" ")})).toBeEnabled();
+  await input.press("Enter");
+}
+
+async function readPoint(page) {
+  const table=page.locator(".studio-attributes");
+  const row=table.locator("tbody tr");
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button").click();
+  const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
+  await expect(geometry).not.toHaveValue("");
+  const label=await table.locator("label").filter({hasText:/^Thuộc tính /}).innerText();
+  const id=label.match(/^Thuộc tính ([0-9a-f-]{36})/i)?.[1];
+  assert.ok(id,"feature UUID");
+  const shape=JSON.parse(await geometry.inputValue());
+  assert.equal(shape.type,"Point");
+  assert.ok(shape.coordinates.length===2 && shape.coordinates.every(Number.isFinite));
+  return {id,revision:await row.getByRole("cell").nth(1).innerText(),geometry:shape};
+}
+
+await withStudio(async page => {
+  await expect(page.getByText("Không có dự án phù hợp.",{exact:true})).toBeVisible();
+  await page.getByLabel("Tên dự án",{exact:true}).fill(projectName);
+  await page.getByRole("button",{name:"Tạo dự án",exact:true}).click();
+  await page.getByLabel("Tên lớp mới",{exact:true}).fill(layerName);
+  await page.getByRole("button",{name:"Tạo lớp",exact:true}).click();
+  await expect(page.getByLabel("Quản lý lớp",{exact:true}).getByRole("button",{name:layerName,exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button",{name:"Vẽ điểm",exact:true}).click();
+  await page.locator("canvas.maplibregl-canvas:visible").click();
+  await page.getByRole("button",{name:"Ghi đối tượng",exact:true}).click();
+  await command(page,"ATTR");
+  await expect(page.locator(".studio-attribute-host")).toBeVisible();
+  savedPoint=await readPoint(page);
+  await command(page,"LAYERS");
+  await page.getByRole("button",{name:"Lưu cấu hình dự án",exact:true}).click();
+  // Close through the product menu to flush the project and release its handle.
+  await page.getByTestId("gis-ribbon").getByRole("button",{name:"Dự án",exact:true}).click();
+  await page.getByRole("region",{name:"Menu Dự án",exact:true}).getByText("Đóng dự án",{exact:true}).click();
+  await expect(page.locator(".studio-document-body")).toHaveCount(0);
+});
+await withStudio(async page => {
+  const recent = page.locator(".studio-recent button");
+  await expect(recent).toHaveCount(1);
+  await recent.click();
+  await expect(page.getByLabel("Quản lý lớp",{exact:true}).getByRole("button",{name:layerName,exact:true})).toBeVisible();
+  await page.getByLabel("Quản lý lớp",{exact:true}).getByRole("button",{name:layerName,exact:true}).click();
+  const ribbon = page.getByTestId("gis-ribbon");
+  await ribbon.getByRole("button",{name:"Lớp",exact:true}).click();
+  await page.getByRole("region",{name:"Menu Lớp",exact:true}).getByText("Bảng thuộc tính",{exact:true}).click();
+  await expect(page.locator(".studio-attribute-host")).toBeVisible();
+  assert.deepEqual(await readPoint(page),savedPoint);
+});
+console.log("PASS Windows WebView2 with native Rust IPC: point created on map, identical UUID, revision and coordinates after save, process restart and reopen via ATTR and ribbon");
+if (process.env.OVG_STUDIO_OGRINFO) {
+  const [project] = await readdir(store,{withFileTypes:true});
+  assert.ok(project?.isDirectory());
+  const layerRoot=path.join(store,project.name,"layers");
+  const layers=(await readdir(layerRoot,{withFileTypes:true})).filter(entry=>entry.isDirectory());
+  assert.equal(layers.length,1);
+  const folder=path.join(layerRoot,layers[0].name);
+  assert.equal(JSON.parse(await readFile(path.join(folder,"layer.json"),"utf8")).name,layerName);
+  const result=execFileSync(process.env.OVG_STUDIO_OGRINFO,
+    ["-ro","-json","-features",path.join(folder,"workspace.gpkg"),"features"],{encoding:"utf8",windowsHide:true});
+  const [layer]=JSON.parse(result).layers;
+  assert.match(layer.geometryFields[0].coordinateSystem.wkt,/ID\["EPSG",4326\]\s*\]$/);
+  assert.equal(layer.features.length,1);
+  const feature=layer.features[0];
+  assert.equal(feature.properties.stable_id,savedPoint.id);
+  assert.equal(String(feature.properties.revision),savedPoint.revision);
+  assert.equal(feature.geometry.type,"Point");
+  assert.equal(feature.geometry.coordinates.length,2);
+  feature.geometry.coordinates.forEach((v,i)=>assert.ok(Math.abs(v-savedPoint.geometry.coordinates[i])<1e-11));
+  console.log("PASS independent OGR read of native GeoPackage: EPSG:4326, feature UUID, revision and point coordinates");
+}
