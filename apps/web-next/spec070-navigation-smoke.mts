@@ -95,7 +95,11 @@ try {
   const bounds = await panel.boundingBox();
   expect(bounds).not.toBeNull();
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(600);
-  await panel.getByRole("button", {name: "Đóng tìm địa điểm và chỉ đường"}).click();
+  const close=panel.getByRole("button", {name: "Đóng tìm địa điểm và chỉ đường"});
+  const hitTarget=await close.boundingBox();
+  expect(hitTarget).not.toBeNull();
+  expect(Math.min(hitTarget!.width,hitTarget!.height)).toBeGreaterThanOrEqual(40);
+  await close.click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator(".ovg-navigation-pin")).toHaveCount(0);
   console.log("PASS SPEC070 map navigation: keyboard search, changed endpoint, route overlays and narrow close");
