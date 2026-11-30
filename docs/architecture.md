@@ -49,9 +49,12 @@ Source layout within applications:
   generated contracts and workspace boundaries. Do not rename stable paths merely for
   cosmetic symmetry. Existing Python migration and compatibility paths are preserved.
 
-Independent Rust workspaces and existing pinned Git dependencies are still present.
-Directory normalization does not establish a single resolved Rust dependency graph;
-that requires a separate dependency and platform qualification change. Do not remove
+The native hosts now declare in-repository path dependencies for the shared mobile,
+project-store and managed crates. Plain SQLite consumers pin the same rusqlite version;
+the managed SQLCipher host remains an independent linkage domain. Native candidates
+use Rust 1.89.0 or a compatible newer toolchain; the server workspace retains its own
+1.85.1 baseline. Independent workspaces remain intentional. A common checkout is not
+proof of a qualified resolved dependency graph; native build and runtime evidence is required. Do not remove
 legacy runtime or migration directories based solely on their names.
 
 ## Allowed dependency direction

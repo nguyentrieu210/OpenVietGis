@@ -2,6 +2,7 @@
 name = "openvietgis-desktop"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89.0"
 publish = false
 license = "AGPL-3.0-or-later"
 
@@ -25,12 +26,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-# Temporary exact source pin until PR 103 is merged; switch to local path deps at convergence.
-ovg-mobile-engine = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "b5b58ca7096735bb6460b21df925e86695e47184" }
-ovg-local-storage = { git = "https://github.com/nguyentrieu210/OpenVietGis", rev = "b5b58ca7096735bb6460b21df925e86695e47184" }
+ovg-mobile-engine = { path = "../../../crates/ovg-mobile-engine" }
+ovg-local-storage = { path = "../../../crates/ovg-local-storage" }
 ovg-spatial = { path = "../../../crates/ovg-spatial" }
 geo = { version = "=0.31.0", default-features = false }
-rusqlite = { version = "=0.32.1", features = ["bundled"] }
+rusqlite = { version = "=0.41.0", features = ["bundled"] }
 tempfile = "3"
 las = { version = "=0.9.5", features = ["laz"] }
 laz = "=0.9.2"
@@ -45,11 +45,3 @@ ovg-native-providers = { path = "../../../crates/ovg-native-providers" }
 sha2 = "0.10"
 
 ovg-processing = { path = "../../../crates/ovg-processing" }
-
-# Keep the mobile/storage source pin until its branch merges, but use exactly
-# one shared crate identity throughout the native desktop graph.
-[patch."https://github.com/nguyentrieu210/OpenVietGis"]
-ovg-core = { path = "../../../crates/ovg-core" }
-ovg-spatial = { path = "../../../crates/ovg-spatial" }
-ovg-processing = { path = "../../../crates/ovg-processing" }
-ovg-sync = { path = "../../../crates/ovg-sync" }
