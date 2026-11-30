@@ -68,3 +68,9 @@ Development checks on `c267d6fa3bad10425a8096bb14fa2af6a2fee873`:
 - `corepack pnpm --filter @openvietgis/web-next build` passed. Build ID `978eed14578732cb2141f1df`. Manifest SHA-256 `003c7119eb5ce5cfdcc0d8e4e6514258cc2e14f259ac9f260fd1f894381f731f`.
 - `node spec070-navigation-smoke.mts` passed in Chromium with synthetic routing and identity responses. It checked waypoint selection by keyboard, coordinate entry and paste, order in the request, numbered map markers, reversing the full itinerary, waypoint removal, context-menu selection without replacing A or B, and the eight-stop limit. It also checked the `motor_scooter` request profile and preserved the export and 3D coverage above.
 - Valhalla and Geoapify itinerary results against Vietnamese staging data, including motorcycle and truck constraints, still require verification for E08.
+
+## E17 browser fixtures on the default Dockview layout
+
+- The Copilot browser fixture now opens the Dockview panel through its toolbar action. It still verifies missing OAuth metadata, project restrictions, command approval and denial, map interaction, and consent for agent and image submission. It passed against `/app` and `/app?dockview=0` on `ac7eb842b16967be31b674fea161c27a79a4ff63`.
+- The Core fixture on `4989d1490eb995cd888231d31ff1505cbfbc3e7f` uses the Vite manifest to identify the house-numbering studio entry. It verified that Core did not load the domain entry or request domain endpoints. The standalone fixture passed.
+- `corepack pnpm validate:canonical-smoke` on `4989d1490eb995cd888231d31ff1505cbfbc3e7f` passed Copilot, spatial mode and Core toolkit. It then failed in `qgis-parity-keyboard-smoke.mjs` when the sticky attribute table header intercepted the first row click after closing server query. The remaining canonical cases and the measured E17 comparison still require qualification.
