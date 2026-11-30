@@ -11,7 +11,7 @@ export const Select=forwardRef<HTMLSelectElement,ComponentPropsWithoutRef<'selec
 export const Textarea=forwardRef<HTMLTextAreaElement,ComponentPropsWithoutRef<'textarea'>>(function Textarea({className,...props},ref){return <textarea ref={ref} className={cx('ovg-v2-input',className)} {...props}/>});
 export function Field({label,hint,error,children}:{label:string;hint?:string;error?:string;children:(attrs:{id:string;'aria-describedby'?:string;'aria-invalid'?:true})=>ReactNode}){
  const id=useId(),hintId=id+'-hint',errorId=id+'-error';const described=[hint?hintId:'',error?errorId:''].filter(Boolean).join(' ');
- return <div className="ovg-v2-field"><label htmlFor={id}>{label}</label>{children({id,'aria-describedby':described||undefined,'aria-invalid':error?true:undefined})}{hint&&<small id={hintId}>{hint}</small>}{error&&<span id={errorId} role="alert" className="ovg-v2-error">{error}</span>}</div>;
+ return <div className="ovg-v2-field"><label htmlFor={id}>{label}</label>{children({id,...(described?{'aria-describedby':described}:{}),...(error?{'aria-invalid':true}:{})})}{hint&&<small id={hintId}>{hint}</small>}{error&&<span id={errorId} role="alert" className="ovg-v2-error">{error}</span>}</div>;
 }
 export function Actions({className,...props}:ComponentPropsWithoutRef<'div'>){return <div className={cx('ovg-v2-actions',className)} {...props}/>}
 export function ScrollArea({className,...props}:ComponentPropsWithoutRef<'div'>){return <div className={cx('ovg-v2-scroll',className)} {...props}/>}

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
+import 'src/command_catalog.g.dart';
 export 'package:openvietgis_design_tokens/openvietgis_design_tokens.dart';
 export 'src/command_catalog.g.dart';
 
