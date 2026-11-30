@@ -7,6 +7,13 @@ use tokio::net::TcpListener;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--cad-adapter")) {
+        let interpreter = args.next().ok_or("missing CAD interpreter")?;
+        if args.next().is_some() {
+            return Err("unexpected CAD adapter argument".into());
+        }
+        return openvietgis_api_rust::cad_adapter_cli(std::path::Path::new(&interpreter));
+    }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--connector-transfer")) {
         let dir = args.next().ok_or("missing connector working directory")?;
         if args.next().is_some() {

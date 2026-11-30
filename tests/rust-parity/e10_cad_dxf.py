@@ -138,9 +138,163 @@ def _check_export(oracle, rust, base, headers):
             print(f"PASS E10 native DXF {family}/{unit}, opens without repairs, layer and coordinates preserved")
 
 
+def check_native_inspection(binary, directory):
+    """Compare the bounded Rust reader directly, including geometry it will publish."""
+    import json
+    import math
+    import re
+    import subprocess
+
+    from openvietgis_api.adapters.cad.dxf_codec import parse_dxf_2d
+    from openvietgis_api.domains.cad.domain import CadUnit
+    from openvietgis_api.domains.editing.domain import geometry_to_wkt
+    from openvietgis_api.domains.platform_errors import PlatformDomainError
+
+    work = directory / "native-inspect"
+    work.mkdir()
+
+    def inspect(doc, unit="meter", tolerance=None):
+        buf = io.StringIO()
+        doc.write(buf)
+        data = buf.getvalue().encode("utf-8")
+        request = {
+            "action": "inspect_cad",
+            "units": unit,
+            "crs_code": 3857,
+            "curve_tolerance_m": tolerance,
+        }
+        (work / "request.json").write_text(json.dumps(request), encoding="utf-8")
+        (work / "upload").write_bytes(data)
+        result = subprocess.run(
+            [str(binary), "--connector-transfer", str(work)],
+            capture_output=True,
+            check=True,
+        )
+        meta = json.loads(result.stdout)
+        try:
+            family, rows, summary, losses = parse_dxf_2d(
+                data, units=CadUnit(unit), curve_tolerance_m=tolerance
+            )
+        except PlatformDomainError as exc:
+            require(
+                not meta["ok"]
+                and meta["code"] == exc.code
+                and meta["message"] == exc.message,
+                f"native error mismatch {meta} / {exc}",
+            )
+            return
+        require(meta["ok"], f"native inspection failed {meta}")
+        report = json.loads((work / "result").read_bytes())
+        require(
+            report.get("ok") and report["family"] == family,
+            f"native decoder did not handle fixture {family}",
+        )
+        summary["spatial_mapping"] = (
+            "caller_asserted_projected_grid_xy_scaled_to_meters"
+        )
+        require(
+            report["entity_summary"] == summary, "entity mapping differs from reference"
+        )
+        actual_loss = report["loss_report"]
+        for actual, expected in zip(
+            actual_loss["curve_details"], losses["curve_details"], strict=True
+        ):
+            a = actual.pop("max_chord_deviation_grid_m")
+            b = expected.pop("max_chord_deviation_grid_m")
+            require(
+                math.isclose(a, b, rel_tol=1e-13, abs_tol=1e-15),
+                "curve deviation bound differs",
+            )
+        require(actual_loss == losses, "native loss report mismatch")
+        require(len(rows) == len(report["features"]), "native feature count mismatch")
+        for row, actual in zip(rows, report["features"], strict=True):
+            require(
+                row["feature_id"] == actual["feature_id"]
+                and row["attributes"] == actual["attributes"],
+                "feature identity changed",
+            )
+            number = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+            a, b = actual["wkt"], geometry_to_wkt(row["geometry"])
+            require(
+                re.sub(number, "#", a) == re.sub(number, "#", b),
+                "DXF coordinate order or nesting changed",
+            )
+            require(
+                all(
+                    abs(float(x) - float(y)) <= 1e-9
+                    for x, y in zip(
+                        re.findall(number, a), re.findall(number, b), strict=True
+                    )
+                ),
+                "DXF coordinates differ",
+            )
+        profile = [
+            "dxf-2d-bounded-v1",
+            hashlib.sha256(data).hexdigest(),
+            unit,
+            3857,
+            tolerance,
+        ]
+        require(
+            report["inspection_fingerprint"]
+            == hashlib.sha256(json.dumps(profile).encode()).hexdigest(),
+            "receipt drift",
+        )
+
+    for version in ("R2010", "R2013", "R2018"):
+        doc = ezdxf.new(version)
+        doc.units = 4
+        space = doc.modelspace()
+        space.add_point((1000, 2500), dxfattribs={"layer": "Đường_đo"})
+        space.add_line((10, 30), (20, 40))
+        space.add_text("ghi chú")
+        inspect(doc, "millimeter")
+        inspect(doc, "meter")
+        space.add_circle((100, 500), radius=500)
+        inspect(doc, "millimeter")
+        inspect(doc, "millimeter", 0.025)
+    for name in (
+        "arc",
+        "circle",
+        "bulge",
+        "closed",
+        "width",
+        "3d",
+        "extrusion",
+        "empty",
+        "degenerate",
+    ):
+        doc = ezdxf.new("R2010")
+        doc.units = 6
+        space = doc.modelspace()
+        if name == "arc":
+            space.add_arc((100, 100), 3, 351, 20)
+        if name == "circle":
+            space.add_circle((100, 100), 3)
+        if name == "bulge":
+            space.add_lwpolyline([(0, 0, -0.5), (10, 10, 0)], format="xyb")
+        if name == "closed":
+            space.add_lwpolyline(
+                [(0, 0, 0.6), (20, 0, 0), (0, 20, 0)], format="xyb", close=True
+            )
+        if name == "width":
+            space.add_lwpolyline([(0, 0), (1, 1)], dxfattribs={"const_width": 1})
+        if name == "3d":
+            space.add_line((0, 1, 1), (3, 2, 0))
+        if name == "extrusion":
+            space.add_point((0, 0), dxfattribs={"extrusion": (0, 1, 0)})
+        if name == "degenerate":
+            space.add_line((1, 1), (1, 1))
+        inspect(doc, tolerance=0.02)
+    print(
+        "PASS native DXF versions, units, mixed layers, stable receipt, curves, ring closure and rejection cases"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument("--browser", action="store_true", help="Exercise CAD import in the web Workbench against the candidate")
     ap.add_argument("--export-only", action="store_true", help="Exercise only the native CAD export route against a legacy project")
     args = ap.parse_args()
     binary = args.candidate.resolve()
@@ -154,6 +308,8 @@ def main() -> int:
             artifacts.mkdir()
             parity.configure_python(owner_url, runtime_url, artifacts)
             os.environ["OPENVIETGIS_CAD_PYTHON"] = sys.executable
+            if not args.export_only:
+                check_native_inspection(binary, work)
             baseline.run_alembic_upgrade(owner_url, runtime_url)
             f = baseline.seed_benchmark_database(
                 owner_url,
@@ -218,6 +374,7 @@ def main() -> int:
                         data={"units": "meter", "crs_code": "3857"},
                     )
                     offline_helpers.compare("E10 cad/inspect 200", ins_o, ins_r, norm=_norm_inspect, expect_status=200)
+                    require(ins_o.json()["inspection_fingerprint"] == ins_r.json()["inspection_fingerprint"], "cross-version preview fingerprint differs")
 
                     # 2. /cad/import loss-ack required 422 + valid 201 + dwg 422
                     offline_helpers.compare(
@@ -259,7 +416,7 @@ def main() -> int:
                             "layer_name": "CAD Survey",
                             "acknowledge_loss": "true",
                             "expected_sha256": ins_r.json()["sha256"],
-                            "expected_inspection_fingerprint": ins_r.json()["inspection_fingerprint"],
+                            "expected_inspection_fingerprint": ins_o.json()["inspection_fingerprint"],
                         },
                     )
                     offline_helpers.compare("E10 cad/import 201", imp_o, imp_r, norm=_norm_import, expect_status=201)
@@ -446,6 +603,35 @@ def main() -> int:
                     )
                     offline_helpers.compare("E10 preview-native-import 200", pn_o, pn_r, norm=_norm_native, expect_status=200)
                     require(len(pn_r.json()["operations"]) == 1, f"expected 1 native delta op, got {pn_r.json()}")
+                    if args.browser:
+                        import subprocess
+
+                        doc = ezdxf.new("R2010")
+                        doc.units = 6
+                        space = doc.modelspace()
+                        for x in (11872000, 11872050):
+                            space.add_point((x, 1204000), dxfattribs={"layer": "Mốc"})
+                        for i in range(26):
+                            space.add_text(
+                                f"Ghi chú {i}", dxfattribs={"layer": "Chú thích"}
+                            )
+                        file = work / "khao-sat.dxf"
+                        doc.saveas(file)
+                        env = {
+                            **os.environ,
+                            "OVG_IMPORT_ORG": org_id,
+                            "OVG_IMPORT_PROJECT": proj_r,
+                            "OVG_IMPORT_SESSION": f["session_a_token"],
+                            "OVG_CAD_INPUT": str(file),
+                            "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port),
+                        }
+                        subprocess.run(
+                            ["node", "spec083-cad-import-smoke.mjs"],
+                            cwd=ROOT / "apps/web-next",
+                            env=env,
+                            check=True,
+                            timeout=150,
+                        )
             finally:
                 get_engine().dispose()
 

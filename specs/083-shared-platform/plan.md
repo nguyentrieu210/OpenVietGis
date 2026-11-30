@@ -32,6 +32,8 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 
 ## Các bước triển khai
 
+Khi thay một đường chạy Python, lập hai danh sách ngay tại hàng nghiệm thu của chức năng. Danh sách thứ nhất ghi thao tác nào từ Workbench, Desktop, Mobile hoặc plugin đã gọi Rust và dữ liệu nào đọc lại được. Danh sách thứ hai ghi tình huống nào còn khởi chạy interpreter và cách tái hiện. Thử trực tiếp binary Rust với fixture thuộc phạm vi native để phát hiện trường hợp kiểm thử đi vòng qua adapter cũ. Chỉ gỡ adapter khi mọi caller của nó đã chuyển và đã chạy lại với dự án cũ.
+
 1. Đối chiếu component theo entry Web/Studio/Flutter và lập bản đồ command, token, trạng thái và callback nghiệp vụ. Tách phần hiển thị dùng chung, giữ riêng persistence và transport của host. Kiểm chứng tùy chọn cũ và trạng thái disabled/busy qua UI.
 2. Áp dụng kiểm kê trong docs/integration/rust-native-port.md. Với từng engine, chạy cả ca thành công và từ chối. Cổng E15 đầu tiên gồm so bytes, PostGIS phân quyền, xuất hai dự án, thông tin riêng tư và vòng đời artifact. Luồng native chỉ nhận bản ghi từ storage đã kiểm quyền.
 3. Chạy journey GIS, offline/reconnect, navigation, CAD/3D, plugins, AI/MCP và UAV ở từng host trong spec.md. Dùng shared golden cho CRS, revision và dữ liệu; ghi riêng frame, bộ nhớ, semantics và native IPC theo host.
@@ -141,3 +143,9 @@ Cùng một yêu cầu xuất đường khảo sát bằng milimét nằm trong 
 Trên Windows, ca `native_api_export_reopens_as_edited_project_asset` chạy bộ xuất API Rust, mở DXF bằng lõi CAD của Desktop, sửa đỉnh thứ hai, lưu thành phiên bản con rồi đóng và mở lại kho dự án. QGIS Processing đọc lại handle, tên lớp tiếng Việt và đỉnh cuối (11872100025, 1204100050) mm. Bản cha giữ nguyên từng byte. Cả hai luồng có thể chạy lại bằng cách đặt `OVG_TEST_API_BINARY` tới binary API đang nghiệm thu. Bài Desktop còn cần `QGIS_PROCESS`. Ca giao diện Studio trong `spec083-cad-snap-smoke.mjs` dùng Chromium và IPC mô phỏng để kiểm cách hiển thị đơn vị.
 
 Web hiện cho xem tệp R2010 nhập vào và chỉnh sửa DXF R12 thuộc phạm vi đã duyệt. Đường sửa đỉnh trên Desktop dùng kho dự án cục bộ. Hai phép thử trên không bao phủ toàn bộ giao diện Desktop đóng gói, thiết bị di động hoặc các lệnh định vị và nhập DXF của E10.
+
+### Nhập DXF từ Workbench
+
+Trên Windows với PostGIS riêng, chạy `tests/rust-parity/e10_cad_dxf.py --candidate <binary> --browser` bằng môi trường parity và Chromium của Playwright. Bộ kiểm gọi CLI Rust với DXF R2010, R2013 và R2018 rồi đối chiếu thứ tự và loại hình học, tọa độ, tên lớp, handle, báo cáo mất dữ liệu, dung sai đường cong và fingerprint với API tham chiếu. Qua HTTP, xem trước trả 200, nhập thiếu xác nhận trả 422, nhập sau xác nhận trả 201. Các ca định vị, xuất bản nháp và so sánh bản vẽ cũng chạy trong bộ E10.
+
+Từ dòng lệnh GIS trên Web, nhập `DXF`, chọn tệp có hai điểm và 26 chú thích, kiểm đơn vị và EPSG. Người dùng xem được handle và lớp CAD của cả 26 chú thích qua hai trang trước khi quyết định chấp nhận. Thay tệp làm mất hiệu lực xác nhận cũ. Sau khi xác nhận lại, API trả 201 và đọc lại được hai ID điểm từ lớp vừa tạo. Bài này dùng Chromium và API thật trên Windows. Việc mở cùng dự án trong Desktop đóng gói và trên điện thoại còn ở hàng nghiệm thu A1/A3.

@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::catalog::get_adapter;
-use super::transfer_worker::{run_export, run_sync_diff, WorkerError};
+use super::transfer_worker::{run_export, run_report, WorkerError};
 use crate::edit_auth::{self, authenticate_actor, require_csrf, Failure};
 use crate::transfers::store::multipart_parts;
 use crate::AppState;
@@ -594,7 +594,7 @@ async fn prepare_sync_plan(
         .collect();
     let server_features = load_sync_server_features(scope, layer_row.source_id).await?;
 
-    let diff = run_sync_diff(
+    let diff = run_report(
         parsed.file,
         json!({
             "action": "sync_diff",

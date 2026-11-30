@@ -2,7 +2,9 @@
 
 pub(crate) mod cad_bridge;
 mod cad_dxf;
+mod cad_import;
 mod cad_worker;
+pub use cad_worker::cad_adapter_cli;
 pub mod cartography;
 pub(crate) mod catalog;
 pub(crate) mod catalog_write;

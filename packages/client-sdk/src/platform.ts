@@ -871,6 +871,14 @@ export interface CadDxfInspection {
     layer_counts: Record<string, number>;
     published_family: string;
     published_feature_count: number;
+    entity_mapping?: Array<{
+      handle: string;
+      entity: string;
+      layer: string;
+      feature_id: string | null;
+      family?: string;
+      disposition: "mapped" | "unsupported" | "excluded_secondary_family" | "approximated";
+    }>;
     declared_insunits: number;
     crs_code: number;
     spatial_mapping: string;

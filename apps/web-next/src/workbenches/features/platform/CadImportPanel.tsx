@@ -23,6 +23,9 @@ const errors: Record<string, string> = {
   CAD_3D_UNSUPPORTED: "DXF có cao độ hoặc chiều dày; chỉ hỗ trợ 2D.",
   CAD_WIDTH_UNSUPPORTED: "Polyline có bề rộng, chưa hỗ trợ.",
   CAD_OCS_UNSUPPORTED: "Hệ tọa độ vật thể không được hỗ trợ.",
+  EMPTY_CAD_IMPORT: "Bản vẽ không có đối tượng 2D có thể nhập vào lớp GIS.",
+  CAD_ENTITY_LIMIT: "Bản vẽ vượt giới hạn 10.000 đối tượng trong model space.",
+  CAD_COORDINATE_LIMIT: "Có tọa độ vượt giới hạn sau khi quy đổi sang mét. Hãy kiểm tra lại đơn vị.",
   CAD_INSPECTION_STALE: "Tệp hoặc thông số đã thay đổi. Hãy kiểm tra lại.",
   CAD_LOSS_ACK_REQUIRED: "Cần xác nhận báo cáo mất mát hoặc xấp xỉ trước khi nhập.",
   INVALID_DXF: "DXF không hợp lệ hoặc có hình học không hỗ trợ.",
@@ -47,6 +50,30 @@ async function cadFailure(error: unknown): Promise<string> {
 
 function Counts({ label, values }: { label: string; values: Record<string, number> }) {
   return <p>{label}: {Object.entries(values).map(([kind, count]) => `${kind}: ${count}`).join(", ") || "Không có"}</p>;
+}
+
+function AffectedEntities({ inspection }: { inspection: CadDxfInspection }) {
+  const [page, setPage] = useState(0);
+  const affected = inspection.entity_summary.entity_mapping?.filter(row => row.disposition !== "mapped") ?? [];
+  if (!affected.length) return null;
+  const start = page * 25;
+  const end = Math.min(start + 25, affected.length);
+  return <details>
+    <summary>Đối tượng bị loại hoặc xấp xỉ ({affected.length})</summary>
+    <table><caption>Đối chiếu với bản vẽ nguồn</caption>
+      <thead><tr><th scope="col">Handle</th><th scope="col">Lớp CAD</th><th scope="col">Loại</th><th scope="col">Kết quả nhập</th></tr></thead>
+      <tbody>{affected.slice(start, end).map((row, index) => <tr key={start + index}>
+        <td>{row.handle}</td><td>{row.layer}</td><td>{row.entity}</td>
+        <td>{row.disposition === "approximated" ? "Xấp xỉ bằng đoạn thẳng" :
+          row.disposition === "excluded_secondary_family" ? "Loại do khác họ hình học" : "Loại do chưa hỗ trợ"}</td>
+      </tr>)}</tbody>
+    </table>
+    {affected.length > 25 && <nav aria-label="Trang đối tượng DXF">
+      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Trước</button>
+      <span aria-live="polite"> {start + 1}–{end} / {affected.length} </span>
+      <button type="button" disabled={end === affected.length} onClick={() => setPage(page + 1)}>Sau</button>
+    </nav>}
+  </details>;
 }
 
 export function CadImportPanel({ organizationId, projectId, onImported }: Props) {
@@ -129,7 +156,7 @@ export function CadImportPanel({ organizationId, projectId, onImported }: Props)
         <div className="ovg-form-row">
           <label>Tệp DXF (tối đa 25 MiB)
             <input type="file" accept=".dxf" onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null); resetInspection();
+              setFile(e.target.files?.[0] ?? null); setConfirmCrs(false); resetInspection();
             }} />
           </label>
           <label>Đơn vị bản vẽ
@@ -174,12 +201,13 @@ export function CadImportPanel({ organizationId, projectId, onImported }: Props)
       {success && <p role="status">{success}</p>}
       {inspection && <section aria-label="Báo cáo kiểm tra DXF">
         <h4>Báo cáo kiểm tra · chưa xuất bản</h4>
-        <p>EPSG:{inspection.entity_summary.crs_code} · {inspection.entity_summary.published_feature_count} đối tượng thuộc họ {inspection.entity_summary.published_family}. Đây là phép xấp xỉ theo mét lưới, không bảo đảm độ chính xác khảo sát.</p>
+        <p>EPSG:{inspection.entity_summary.crs_code} · {inspection.entity_summary.published_feature_count} đối tượng thuộc họ {inspection.entity_summary.published_family} sẽ được nhập.</p>
         <Counts label="Loại đối tượng" values={inspection.entity_summary.entity_counts} />
         <Counts label="Lớp CAD" values={inspection.entity_summary.layer_counts} />
         <Counts label="Không hỗ trợ" values={inspection.loss_report.unsupported_entities} />
         <Counts label="Họ hình học bị loại trừ" values={inspection.loss_report.dropped_secondary_families} />
-        <p>Đường cong xấp xỉ: {inspection.loss_report.curve_details.length}; sai lệch dây cung tối đa {Math.max(0, ...inspection.loss_report.curve_details.map((curve) => curve.max_chord_deviation_grid_m)).toPrecision(5)} m lưới.</p>
+        {inspection.loss_report.curve_details.length > 0 && <p>{inspection.loss_report.curve_details.length} đường cong được xấp xỉ. Sai lệch dây cung tối đa {Math.max(0, ...inspection.loss_report.curve_details.map((curve) => curve.max_chord_deviation_grid_m)).toPrecision(5)} m lưới trước khi chọn họ hình học để nhập.</p>}
+        <AffectedEntities inspection={inspection} />
         {inspection.loss_report.requires_acknowledgement && <label>
           <input type="checkbox" checked={ack} disabled={pending} onChange={(e) => setAck(e.target.checked)} /> Tôi chấp nhận các phần bị loại trừ và sai lệch xấp xỉ trong báo cáo.
         </label>}

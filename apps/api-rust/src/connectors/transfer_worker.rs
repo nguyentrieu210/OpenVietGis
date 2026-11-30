@@ -61,6 +61,7 @@ enum Request {
     Export(Export),
     SyncDiff(Sync),
     CadDxf(crate::cad_dxf::CadExport),
+    InspectCad(crate::cad_import::Inspect),
 }
 fn execute(dir: &Path) -> Result<(), WorkerError> {
     let input = File::open(dir.join("request.json"))?;
@@ -78,7 +79,13 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
             writer.flush()?;
         }
         Request::SyncDiff(sync) => {
-            let result = sync.plan(&dir.join("upload.gpkg"))?;
+            let result = sync.plan(&dir.join("upload"))?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::InspectCad(request) => {
+            let result = request.run(&std::fs::read(dir.join("upload"))?)?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;
             writer.flush()?;
@@ -96,15 +103,15 @@ pub fn connector_transfer_cli(dir: &Path) -> Result<(), Box<dyn std::error::Erro
     serde_json::to_writer(io::stdout().lock(), &reply)?;
     Ok(())
 }
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(pub(crate) PathBuf);
 impl Drop for WorkDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 impl WorkDir {
-    fn create() -> io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("ovg-e12-{}", Uuid::new_v4()));
+    pub(crate) fn create(prefix: &'static str) -> io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("ovg-{prefix}-{}", Uuid::new_v4()));
         let builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         let builder = {
@@ -123,9 +130,9 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
         .acquire()
         .await
         .map_err(|_| WorkerError::internal("Connector worker pool closed."))?;
-    let work = WorkDir::create()?;
+    let work = WorkDir::create("transfer")?;
     if let Some(bytes) = upload {
-        tokio::fs::write(work.0.join("upload.gpkg"), bytes).await?
+        tokio::fs::write(work.0.join("upload"), bytes).await?
     }
     let work = tokio::task::spawn_blocking(move || {
         let mut writer = BufWriter::new(File::create(work.0.join("request.json"))?);
@@ -173,6 +180,9 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
             Some("CAD_CURVE_LIMIT") => WorkerError::coded("CAD_CURVE_LIMIT", msg),
             Some("CAD_COORDINATE_LIMIT") => WorkerError::coded("CAD_COORDINATE_LIMIT", msg),
             Some("CAD_GEOMETRY_UNSUPPORTED") => WorkerError::coded("CAD_GEOMETRY_UNSUPPORTED", msg),
+            Some(code) if crate::cad_worker::cad_code(code) != "VALIDATION_ERROR" => {
+                WorkerError::coded(crate::cad_worker::cad_code(code), msg)
+            }
             _ => WorkerError::invalid(msg),
         });
     }
@@ -212,7 +222,7 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
         sha256,
     })
 }
-pub(crate) async fn run_sync_diff(upload_bytes: &[u8], req: Value) -> Result<Value, WorkerError> {
+pub(crate) async fn run_report(upload_bytes: &[u8], req: Value) -> Result<Value, WorkerError> {
     let bytes = invoke(req, Some(upload_bytes)).await?;
     tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
         .await
