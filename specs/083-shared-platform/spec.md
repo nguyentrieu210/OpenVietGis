@@ -12,6 +12,8 @@ Trên điện thoại, lấy quy trình hiện trường của vTools Pro làm t
 
 Chuyển toàn bộ Python do repo sở hữu sang Rust native, kể cả Python nhúng, migration, công cụ build và bộ thử. Ưu tiên luồng production mà người dùng đang gọi. Với mỗi lần chuyển, giữ mẫu đầu vào và kết quả tham chiếu, đổi caller thật, kiểm đầu ra, quyền, CRS, hiệu năng và phục hồi, rồi gỡ đường Python đã thay thế. Theo dõi cả số tệp và số luồng còn gọi interpreter. Bàn giao bằng commit, lệnh tái lập và kết quả theo từng host trong ma trận dưới đây.
 
+Nghiệm thu chợ ứng dụng bằng hai hành trình. Người quản trị tìm plugin theo tên tiếng Việt, xem quyền và lệnh, cài vào một dự án rồi chạy lệnh trên dữ liệu thật. Sau khi gỡ, kiểm tra quyền truy cập và mở lại cùng dữ liệu sau khi cài lại. Nhà phát triển ký phiên bản bằng Rust trên máy của mình, người duyệt dùng khóa riêng biệt, người dùng nhìn thấy đúng phiên bản đã duyệt trên từng host hỗ trợ. Chạy lại với tài khoản chỉ đọc, bản đã cài lệch phiên bản, cập nhật bị gián đoạn và thao tác bằng bàn phím hoặc cảm ứng. Ghi bằng chứng riêng cho Web, cửa sổ Desktop đã đóng gói và điện thoại thật.
+
 ## Hợp đồng dùng chung
 
 | Thành phần | Nguồn sở hữu | Hành vi cần nghiệm thu |

@@ -6,6 +6,10 @@
 
 /* App manager uses available container size, not viewport-based minimums. */
 .ovg-market{container-type:inline-size}
+.ovg-market .ovg-app footer{flex-wrap:wrap}
+.ovg-market-disclosures{min-width:0;overflow-wrap:anywhere}
+.ovg-market-disclosures summary{cursor:pointer}
+.ovg-market-disclosures ul{padding-inline-start:1.25rem}
 .ovg-market-top,.ovg-market-view,.ovg-market-cats,.ovg-plugin-manager,.ovg-plugin-list,.ovg-plugin-details{min-width:0;max-width:100%}
 .ovg-market-view{flex-wrap:wrap}.ovg-market-view b{flex:1 1 180px}
 .ovg-market-top input{width:100%;min-width:0}

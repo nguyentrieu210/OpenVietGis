@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -235,13 +236,23 @@ def test_cli_publisher_proof(tmp_path):
 def test_standalone_signing_and_safe_catalog_merge(tmp_path):
     root = Path(__file__).resolve().parents[5]
     cli = root / "tools/marketplace_release.py"
-    standalone = root / "packages/plugin-sdk/marketplace_sign.py"
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "-p", "plugin-key-rotation", "--bin",
+         "marketplace-sign", "--message-format=json"],
+        cwd=root, check=True, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    )
+    standalone = next(
+        event["executable"]
+        for event in map(json.loads, build.stdout.splitlines())
+        if event.get("executable") and event["target"]["name"] == "marketplace-sign"
+    )
     from uuid import uuid4
 
     from openvietgis_api.domains.extensions.marketplace import load_catalog, verify
 
     def run(tool, *args):
-        subprocess.run([sys.executable, str(tool), *args], cwd=tmp_path, check=True)
+        command = [sys.executable, str(cli)] if tool == cli else [tool]
+        subprocess.run([*command, *args], cwd=tmp_path, check=True)
 
     uid = uuid4()
     pid = "dev_" + uid.hex[:24]
@@ -258,7 +269,8 @@ def test_standalone_signing_and_safe_catalog_merge(tmp_path):
         },
         body["proof"],
     )
-    assert (tmp_path / "dev.pem").stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert (tmp_path / "dev.pem").stat().st_mode & 0o777 == 0o600
     for version in ("1.0.0", "1.0.1"):
         manifest = {
             **partner_manifest(),

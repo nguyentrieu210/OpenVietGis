@@ -36,13 +36,16 @@ fn decode<const N: usize>(encoded: &str) -> Result<[u8; N], String> {
     Ok(raw)
 }
 
-fn verify(key: &VerifyingKey, payload: &Value, signature: &Value) -> Result<(), String> {
+pub(super) fn verify(key: &VerifyingKey, payload: &Value, signature: &Value) -> Result<(), String> {
     let signature = Signature::from_bytes(&decode(signature.as_str().ok_or("missing signature")?)?);
     key.verify_strict(&canonical(payload)?, &signature)
         .map_err(|_| "invalid signature".into())
 }
 
-fn membership(catalog: &Value, operator: &VerifyingKey) -> Result<(u64, String), String> {
+pub(super) fn membership(
+    catalog: &Value,
+    operator: &VerifyingKey,
+) -> Result<(u64, String), String> {
     let epoch = catalog["epoch"]
         .as_u64()
         .filter(|value| (1..=MAX_EPOCH).contains(value))

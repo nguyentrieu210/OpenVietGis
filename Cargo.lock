@@ -1368,6 +1368,7 @@ dependencies = [
  "ovg-module-sdk",
  "pkcs8",
  "rand_core",
+ "serde",
  "serde_json",
  "sha2",
  "uuid",

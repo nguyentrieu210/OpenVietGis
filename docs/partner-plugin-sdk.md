@@ -140,6 +140,14 @@ The API routes are `GET /api/v1/developer/marketplace/me`, `POST /publisher`, `P
 
 ### Platform reviewer and release
 
+For a declarative v2 contribution, install the offline CLI from the checkout with `cargo install --locked --path tools/plugin-key-rotation-rust --bin marketplace-sign`. Run these commands on the machine holding the corresponding publisher or operator key. For an envelope with no assets, supply an existing empty directory. Replace the sample epoch with the intended catalog epoch.
+
+```sh
+marketplace-sign publisher envelope.json manifest.json contribution.json assets publisher-private.pem publisher-bundle.json
+marketplace-sign review publisher-bundle.json publisher-public.txt operator.pem 2 reviewed.json
+marketplace-sign assemble operator.pem 2 catalog.json reviewed.json
+```
+
 Set `OPENVIETGIS_MARKETPLACE_REVIEWER_USER_IDS` to a JSON array of explicit human UUIDs (default empty), not an organization role. The separate **Xét duyệt Marketplace** tab then appears. The platform reviewer can browse/paginate the queue, inspect exact signatures/manifests, approve/reject with a mandatory note, and export the approved record. Self-review, repeated decisions and changes to signed release fields are blocked. Review does not publish. **The operator private key remains outside the API and browser.**
 
 Export one or several approved records. To preserve all previously published releases, use the offline operator CLI:

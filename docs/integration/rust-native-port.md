@@ -19,6 +19,12 @@ Lệnh tái lập danh sách đầy đủ: `git ls-tree -r --name-only b7c448804
 
 Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả về để gán owner; không phân loại theo ngôn ngữ dựa trên số lượng dòng.
 
+## Ký gói plugin trên máy của nhà phát triển
+
+`marketplace-sign` thay hai CLI Python của SDK đối tác. Lệnh `publisher` đọc manifest, tài nguyên và tạo gói v2. Nhà kiểm duyệt dùng `review` với khóa riêng biệt. Lệnh `assemble` kiểm kỳ phát hành, chữ ký, nội dung và định danh phiên bản trước khi ghi catalog. Cổng nhà phát triển hiển thị lệnh theo vai trò. Công cụ vận hành catalog v1 trong `tools/marketplace_release.py` vẫn dùng Python.
+
+Chạy `cargo test --locked -p plugin-key-rotation --test contribution_cli` để dựng lại catalog bốn plugin và so từng chữ ký với fixture SPEC 075. Trên Windows, chạy lại cả hai CLI từ phiên bản Python trước đó và binary Rust với cùng bốn gói, khóa thử và kỳ phát hành 2 cho cùng nội dung catalog và mọi chữ ký. Bài tích hợp `test_standalone_signing_and_safe_catalog_merge` kiểm chữ ký v1 do binary tạo qua bộ xác minh API hiện có. Sau khi chuyển hai CLI, nhánh còn 763 tệp Python được Git theo dõi.
+
 ## Bước dựng Android đã chuyển sang Rust
 
 **Nghiệm thu gói Android.** Năm lệnh Rust trong `infra/mobile/release/tooling` thay các script Python đọc ELF, kiểm APK với Android SDK, so nội dung giữa hai bản dựng, lập danh mục Cargo/Pub và kiểm ma trận SPEC 073. Năm workflow đã chuyển caller. Sau khi bỏ tám tệp triển khai và kiểm thử Python, Git còn theo dõi 765 tệp `.py` trên nhánh này.

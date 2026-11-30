@@ -13,6 +13,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+#[path = "../contribution.rs"]
+mod contribution;
+#[path = "../strict_value.rs"]
+mod strict_value;
 #[path = "../trust_policy.rs"]
 mod trust_policy;
 
@@ -235,6 +239,11 @@ fn run() -> Result<(), String> {
         .and_then(|value| value.to_str())
         .ok_or(usage())?;
     match (mode, args.len()) {
+        ("--help" | "-h", 1) => {
+            println!("{}\n{}", usage(), contribution::USAGE);
+            Ok(())
+        }
+        ("publisher" | "review" | "assemble", _) => contribution::run(mode, &args[1..]),
         ("keygen", 3) => keygen(Path::new(&args[1]), Path::new(&args[2])),
         ("publisher-proof", 6) => publisher_proof(
             args[1].to_str().ok_or("user UUID is not UTF-8")?,

@@ -19,6 +19,8 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [x] **A2/A3/A4 · Chợ plugin.** Workbench hiển thị quyền và lệnh trước khi cài, cho gỡ bản không tương thích ở cả hai chế độ xem. Bài Chromium E15 mô phỏng phiên bản cũ trên phản hồi đọc, gỡ và cài lại qua API Rust thật rồi so toàn bộ lịch sử nhập trên PostGIS. Cổng nhà phát triển dùng CLI Rust cho ký v1/v2. [Phạm vi chuyển đổi](../../docs/integration/rust-native-port.md#ký-gói-plugin-trên-máy-của-nhà-phát-triển).
+
 - [x] **A3/A4 · Xuất DXF và mở lại dự án CAD.** E10 xuất điểm, đường và vùng qua Rust. Web và bảng xem CAD của Studio hiển thị cùng đơn vị và tên lớp tiếng Việt. Trên Windows, lõi Desktop lưu một đỉnh đã sửa thành phiên bản mới, mở lại kho cục bộ và kiểm bằng QGIS. [Phạm vi và phép thử](plan.md#cad--xuất-dxf-và-mở-lại-trên-web-và-desktop).
 - [x] **A3/A4 · Nhập DXF 2D đã biết CRS trên Web.** Rust đọc điểm, đường, polyline và đường cong trong model space theo phạm vi E10. Trên Windows, Chromium đã mở lệnh DXF, xem hai trang báo cáo, đổi tệp, xác nhận lại và nhập hai đối tượng. PostGIS trả lại đúng ID. [Ca kiểm và phạm vi](plan.md#nhập-dxf-từ-workbench).
 - [ ] **A4 · Hoàn tất E10 native.** Chuyển các cấu trúc DXF còn qua adapter, định vị bằng điểm khống chế, tạo bản nháp và so sánh hai bản vẽ. Đối chiếu bằng cùng bộ E10 và chạy lại trên các host phát hành.

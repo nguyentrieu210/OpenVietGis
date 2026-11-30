@@ -83,6 +83,72 @@ try {
   await expect(importer.getByText("Dòng 6 · Thiếu số nhà",{exact:true})).toBeVisible();
   await submit.click();
   await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
+
+  const projectApi = origin + "/api/v1/organizations/" + org + "/projects/" + project;
+  const batches = () => context.request.get(projectApi + "/modules/house-numbering/imports");
+  const initial = await batches();
+  expect(initial.ok()).toBe(true);
+  const before = (await initial.json()).items;
+  expect(before.length).toBeGreaterThanOrEqual(2);
+  await page.getByRole("dialog",{name:"Nghiệp vụ số nhà"}).getByRole("button",{name:"Đóng",exact:true}).click();
+  await page.getByRole("button",{name:"Đóng plugin",exact:true}).click();
+  const manager = page.getByRole("dialog",{name:"Chợ ứng dụng"});
+  async function openManager() {
+    await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
+    await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();
+    await expect(manager).toBeVisible();
+  }
+  await openManager();
+  await manager.getByRole("tab",{name:"Tất cả",exact:true}).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(manager.getByRole("tab",{name:"Đã cài",exact:true})).toHaveAttribute("aria-selected","true");
+  await manager.getByRole("button",{name:"Thẻ",exact:true}).click();
+  const core = manager.locator("article").filter({hasText:"GIS Core"});
+  await expect(core.locator(".ovg-app-badge")).toHaveText("Có sẵn");
+  await expect(manager.getByRole("button",{name:"Ngừng sử dụng"})).toBeVisible();
+
+  // Model an older installed version only in the read response. All mutations,
+  // access checks and persisted records below go through the disposable Rust API.
+  const activationRoute = "**/extensions/activations";
+  await page.route(activationRoute, async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const item of body.items) {
+      if (item.extension_key === "house_numbering" && item.status === "active") {
+        item.manifest_version = "1.0.0";
+        item.runtime_compatible = false;
+      }
+    }
+    await route.fulfill({response,json:body});
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await manager.getByRole("tab",{name:"Tất cả",exact:true}).click();
+  await manager.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("so nha");
+  for (const view of ["Danh sách","Thẻ"]) {
+    await manager.getByRole("button",{name:view,exact:true}).click();
+    await expect(manager.getByText(/Phiên bản trên dự án: v1\.0\.0/)).toBeVisible();
+    await expect(manager.getByRole("button",{name:"Mở",exact:true})).toHaveCount(0);
+    await expect(manager.getByRole("button",{name:"Gỡ khỏi dự án"})).toBeEnabled();
+  }
+  await manager.getByRole("button",{name:"Gỡ khỏi dự án"}).click();
+  await page.getByRole("button",{name:"Gỡ",exact:true}).click();
+  const install = manager.getByRole("button",{name:"Cài vào dự án"});
+  await expect(install).toBeEnabled();
+  expect([403,404]).toContain((await batches()).status());
+  await manager.getByText("Quyền khai báo (8)",{exact:true}).click();
+  await expect(manager.getByText("Xuất dữ liệu nhạy cảm",{exact:true})).toBeVisible();
+  await manager.getByText("Lệnh của plugin (5)",{exact:true}).click();
+  await expect(manager.getByText("Kiểm tra vị trí",{exact:true})).toBeVisible();
+  await page.unroute(activationRoute);
+  await install.click();
+  await expect(manager.getByRole("button",{name:"Ngừng sử dụng"})).toBeVisible();
+  const restored = await batches();
+  expect(restored.ok()).toBe(true);
+  expect((await restored.json()).items).toEqual(before);
+  await manager.getByRole("button",{name:"Mở",exact:true}).click();
+  await expect(manager).toHaveCount(0);
+  console.log("Official marketplace PASS: keyboard filters, Core status, incompatible version recovery, permissions and persisted import history");
 } finally {
   await browser?.close();
   await server.close();
