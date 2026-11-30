@@ -1,3 +1,4 @@
+import {observeMapSize,isLayoutResize} from "../map-resize";
 import {Button,Input,Textarea,TableScroll} from "@openvietgis/ui-react";
 import {GisIcon,type IconName} from "../GisIcon";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -134,7 +135,7 @@ export default function LocalWorkbench({projectId,handle,overlays=[],initialView
     const releaseProtocol=acquireLocalProtocol();
     let m:maplibregl.Map|undefined;
     try{
-      m=new maplibregl.Map({container:canvas.current,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#e8edf0"}}]},center:[viewAtStart.current?.lon??106.7,viewAtStart.current?.lat??11],zoom:viewAtStart.current?.zoom??5,bearing:viewAtStart.current?.bearing??0,pitch:viewAtStart.current?.pitch??0,renderWorldCopies:false,attributionControl:false});
+      m=new maplibregl.Map({container:canvas.current,trackResize:false,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#e8edf0"}}]},center:[viewAtStart.current?.lon??106.7,viewAtStart.current?.lat??11],zoom:viewAtStart.current?.zoom??5,bearing:viewAtStart.current?.bearing??0,pitch:viewAtStart.current?.pitch??0,renderWorldCopies:false,attributionControl:false});
       map.current=m;m.addControl(new maplibregl.NavigationControl(),"top-right");
       m.on("load",()=>{
         if(!m)return;
@@ -147,7 +148,7 @@ export default function LocalWorkbench({projectId,handle,overlays=[],initialView
         }
         styleReady.current=true;setReady(true);invalidate();
       });
-      m.on("moveend",()=>{invalidate();if(m){const p=m.getCenter(),zoom=m.getZoom(),lon=((p.lng+180)%360+360)%360-180;viewCallback.current?.({lon,lat:p.lat,zoom,bearing:m.getBearing(),pitch:m.getPitch()});const scale=156543.03392*Math.cos(p.lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon,lat:p.lat,zoom,scale})}});
+      m.on("moveend",e=>{if(isLayoutResize(e))return;invalidate();if(m){const p=m.getCenter(),zoom=m.getZoom(),lon=((p.lng+180)%360+360)%360-180;viewCallback.current?.({lon,lat:p.lat,zoom,bearing:m.getBearing(),pitch:m.getPitch()});const scale=156543.03392*Math.cos(p.lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon,lat:p.lat,zoom,scale})}});
       let statusStamp=0;const statusMap=m;if(statusMap)statusMap.on("mousemove",e=>{const now=performance.now();if(now-statusStamp<80)return;statusStamp=now;const zoom=statusMap.getZoom(),lat=e.lngLat.lat,scale=156543.03392*Math.cos(lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon:((e.lngLat.lng+180)%360+360)%360-180,lat,zoom,scale})});
       m.on("click",e=>{
         if(!m||!styleReady.current||working.current)return;
@@ -168,8 +169,8 @@ export default function LocalWorkbench({projectId,handle,overlays=[],initialView
       m.on("error",e=>{if(alive.current)setNotice(String(e.error))});
       void run(()=>page());
     }catch(e){setNotice(String(e))}
-    const resizeTarget=canvas.current;const observer=resizeTarget&&typeof ResizeObserver!=="undefined"?new ResizeObserver(()=>{if(map.current===m)m?.resize()}):undefined;if(resizeTarget)observer?.observe(resizeTarget);
-    return()=>{observer?.disconnect();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
+    const stopResize=canvas.current&&m?observeMapSize(canvas.current,m,()=>{if(map.current===m)invalidate()}):undefined;
+    return()=>{stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
   },[handle,invalidate,page,run,select]);
   useEffect(()=>{
     const m=map.current;

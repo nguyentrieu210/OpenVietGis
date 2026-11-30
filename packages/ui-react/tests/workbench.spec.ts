@@ -178,3 +178,10 @@ test('auto-hide moves a tool group to a persisted edge strip without remounting 
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');await page.getByRole('button',{name:'Pin from edge'}).click();
  await expect(page.locator('.dv-edge-group')).toHaveCount(0);await expect(page.getByTestId('layers-panel')).toBeVisible();
 });
+test('holding a sash does not persist or snap the layout until release',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();await page.waitForTimeout(400);
+ await page.evaluate(()=>{const original=Storage.prototype.setItem;const writes:string[]=[];(window as any).__layoutWrites=writes;Storage.prototype.setItem=function(key,value){if(key.startsWith('ovg:workbench:')&&!key.endsWith(':locked'))writes.push(key);return original.call(this,key,value)}});
+ const sash=page.locator('.dv-sash[aria-orientation="vertical"]').first();const b=(await sash.boundingBox())!;await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(800,b.y+b.height/2,{steps:10});await page.waitForTimeout(450);
+ expect(await page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBe(0);const held=(await map.boundingBox())!.width;await page.waitForTimeout(250);expect((await map.boundingBox())!.width).toBe(held);
+ await page.mouse.up();await expect.poll(async()=>((await map.boundingBox())!.width)/1280).toBeGreaterThanOrEqual(.65);await expect.poll(()=>page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBeGreaterThan(0);
+});
