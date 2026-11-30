@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
-import '../../src/rust/api/simple.dart';
+import 'package:openvietgis_mobile/src/rust/api/simple.dart';
 
 /// Foreground-only location recording. One write in flight; pause waits for its
 /// acknowledgement before changing segment state. No automatic resume.

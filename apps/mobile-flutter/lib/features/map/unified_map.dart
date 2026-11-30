@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
-import '../../src/rust/api/simple.dart';
-import 'geometry_draft.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:openvietgis_mobile/src/rust/api/simple.dart';
+import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
+import 'package:openvietgis_mobile/features/map/layer_tree_state.dart';
 
 const _empty=<String,dynamic>{'type':'FeatureCollection','features':[]};
 const _style=<String,Object>{
@@ -22,18 +24,28 @@ const _style=<String,Object>{
 class UnifiedMap extends StatefulWidget{
  final NativeUnifiedProject project;
  final String layer;
+ final String? projectId;
  final String revision;
  final List<Map<String,dynamic>> layers;
  final String Function() uuid;
  final String? initialFeature;
  final CameraPosition? initialCamera;
- const UnifiedMap({super.key,required this.project,required this.layer,required this.revision,required this.layers,required this.uuid,this.initialFeature,this.initialCamera});
+ const UnifiedMap({super.key,required this.project,required this.layer,required this.revision,required this.layers,required this.uuid,this.projectId,this.initialFeature,this.initialCamera});
  @override State<UnifiedMap> createState()=>_UnifiedMapState();
 }
 class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  MapLibreMapController? _map;
  late String _revision,_active;
  late Set<String> _visible;
+ late List<String> _order;
+ final Map<String,String> _layerColors={};
+ final Map<String,double> _layerOpacity={};
+ final Map<String,String> _layerGroups={};
+ static const _maxGroups=32;
+ int _styleEpoch=0;
+ CameraPosition? _restoreCamera;
+ String _layerName(String id)=>widget.layers.firstWhere((l)=>l['id'].toString()==id,orElse:()=>{'name':id})['name'].toString();
+ String _color(String id)=>_layerColors[id]??_colors[math.max(0,widget.layers.indexWhere((l)=>l['id'].toString()==id)).toInt()%_colors.length];
  bool _initialLoaded=false;
  bool _snap=true,_vertexMode=false,_insert=false;
  int _vertex=0,_part=0;
@@ -46,7 +58,34 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  String? _error,_kind,_selected,_featureRevision,_operation,_featureId;
  Map<String,dynamic> _attributes={};
  final _vertices=<LatLng>[];
- @override void initState(){super.initState();_revision=widget.revision;_active=widget.layer;_visible={widget.layer};WidgetsBinding.instance.addObserver(this);}
+ @override void initState(){super.initState();_revision=widget.revision;_active=widget.layer;_visible={widget.layer};_order=widget.layers.map((l)=>l['id'].toString()).toList();WidgetsBinding.instance.addObserver(this);if(widget.initialFeature==null)unawaited(_restoreLayerSettings());}
+ String? get _settingsKey{final id=widget.projectId;return id!=null&&RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)?'unified-map-style-v1:$id':null;}
+ Future<void> _restoreLayerSettings()async{
+  final key=_settingsKey;if(key==null)return;
+  try{
+   final prefs=await SharedPreferences.getInstance();final raw=prefs.getString(key);if(raw==null||raw.length>65536||!mounted||_kind!=null||_busy||_styleEpoch!=0)return;
+   final value=jsonDecode(raw) as Map<String,dynamic>;final valid=_order.toSet();
+   final restored=<String>{};final order=value['order'];if(order is List){for(final id in order){if(id is String&&valid.contains(id))restored.add(id);}}
+   restored.addAll(_order);
+   final visible=<String>{};final saved=value['visible'];if(saved is List){for(final id in saved){if(id is String&&valid.contains(id)&&visible.length<8)visible.add(id);}}
+   final active=value['active'];final next=active is String&&visible.contains(active)?active:widget.layer;
+   if(!visible.contains(next)){if(visible.length>=8)visible.remove(visible.last);visible.add(next);}
+   final colors=<String,String>{},opacity=<String,double>{};
+   final c=value['colors'],o=value['opacity'],g=value['groups'];
+   final groups=<String,String>{};
+   if(g is Map){for(final id in valid){final name=g[id];if(name is String&&name.trim().isNotEmpty&&name.length<=64&&!name.contains(RegExp(r'[\x00-\x1f\x7f]'))&&(groups.values.contains(name)||groups.values.toSet().length<_maxGroups))groups[id]=name;}}
+   for(final id in valid){if(c is Map&&c[id] is String&&_colors.contains(c[id]))colors[id]=c[id] as String;if(o is Map&&o[id] is num){final n=(o[id] as num).toDouble();if(n.isFinite&&n>=0&&n<=1)opacity[id]=n;}}
+   if(!mounted||_kind!=null||_busy||_styleEpoch!=0||_selected!=null)return;
+   _restoreCamera=_map?.cameraPosition??widget.initialCamera;_epoch++;_timer?.cancel();_map=null;
+   setState((){_order=restored.toList();_visible=visible;_active=next;_layerColors.addAll(colors);_layerOpacity.addAll(opacity);_layerGroups.addAll(groups);_loaded=false;_styleEpoch++;});
+  }catch(_){/* Invalid local presentation settings never affect project data. */}
+ }
+ Future<void> _persistLayerSettings()async{
+  final key=_settingsKey;if(key==null)return;
+  final raw=jsonEncode({'order':_order,'visible':_visible.toList(),'active':_active,'colors':_layerColors,'opacity':_layerOpacity,'groups':_layerGroups});
+  if(raw.length>65536)return;
+  try{final prefs=await SharedPreferences.getInstance();await prefs.setString(key,raw);}catch(_){}
+ }
  @override void dispose(){_epoch++;_timer?.cancel();WidgetsBinding.instance.removeObserver(this);super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){_foreground=state==AppLifecycleState.resumed;_epoch++;_timer?.cancel();if(_foreground)_schedule();}
  void _schedule(){
@@ -64,7 +103,8 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
       await map.setGeoJsonSource('unified',_empty);
       if(mounted&&epoch==_epoch)setState(()=>_truncated=true);continue;
      }
-     final layers=[_active,..._visible.where((l)=>l!=_active)];
+     final layers=_order.where(_visible.contains).toList();
+     if(layers.isEmpty)continue;
      final features=<Map<String,dynamic>>[];var truncated=false,bytes=0;
      final quota=1024~/layers.length;
      for(var i=0;i<layers.length;i++){
@@ -79,7 +119,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
        final id=f['id'].toString();
        f['id']='$l:$id';
        // Only display metadata crosses the map bridge; attributes loaded on pick.
-       f['properties']={'layer':l,'feature_id':id,'display_color':_colors[math.max(0,widget.layers.indexWhere((v)=>v['id']==l)).toInt()%_colors.length]};
+       f['properties']={'layer':l,'feature_id':id,'display_color':_color(l)};
        final n=utf8.encode(jsonEncode(f)).length+1;
        if(bytes+n>2*1024*1024-1024){truncated=true;break;}
        bytes+=n;features.add(f);
@@ -146,7 +186,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   final map=_map;if(map==null)return;
   final epoch=++_epoch;
   try{
-   final hits=await map.queryRenderedFeatures(point,['u-fill','u-line','u-point'],null);
+   final hits=await map.queryRenderedFeatures(point,[for(final id in _order.where(_visible.contains).toList().reversed)...['u-$id-point','u-$id-line','u-$id-fill']],null);
    if(!mounted||epoch!=_epoch)return;
    final props=hits.isEmpty?null:(hits.first as Map)['properties'] as Map?;
    final id=props?['feature_id']?.toString(),layer=props?['layer']?.toString();
@@ -159,15 +199,97 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  void _start(String kind,{bool replace=false}){
   setState((){_vertexMode=false;_insert=false;_structured=null;_part=0;_kind=kind;_vertices.clear();_operation=widget.uuid();_featureId=replace?_selected:widget.uuid();if(!replace){_featureRevision='0';_attributes={};_selected=null;}});
  }
+ String _renderStyle(){
+  final style=jsonDecode(jsonEncode(_style)) as Map<String,dynamic>;
+  final layers=style['layers'] as List;
+  layers.removeWhere((l)=>['u-fill','u-line','u-point'].contains(l['id']));
+  var at=1;
+  for(final id in _order.where(_visible.contains)){
+   final color=_color(id),opacity=_layerOpacity[id]??1.0;
+   for(final type in ['fill','line','point']){
+    final geometry=type=='fill'?['==',['geometry-type'],'Polygon']:type=='line'?['in',['geometry-type'],['literal',['Polygon','LineString']]]:['==',['geometry-type'],'Point'];
+    layers.insert(at++,{
+     'id':'u-$id-$type','source':'unified','type':type=='point'?'circle':type,
+     'filter':['all',['==',['get','layer'],id],geometry],
+     'paint':type=='fill'?{'fill-color':color,'fill-opacity':0.4*opacity}:type=='line'?{'line-color':color,'line-width':2,'line-opacity':opacity}:{'circle-color':color,'circle-radius':6,'circle-opacity':opacity},
+    });
+   }
+  }
+  return jsonEncode(style);
+ }
  Future<void> _chooseLayers()async{
-  final selected=Set<String>.from(_visible);var active=_active;
-  final ok=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(d,update)=>AlertDialog(title:const Text('Lớp hiển thị / lớp chỉnh sửa'),content:SizedBox(width:320,child:ListView(shrinkWrap:true,children:[
-   for(final l in widget.layers)CheckboxListTile(title:Text(l['name'].toString()),value:selected.contains(l['id'].toString()),onChanged:(v)=>update((){final id=l['id'].toString();if(v==true&&selected.length<8){selected.add(id);}else if(v==false&&id!=active){selected.remove(id);}})),
-   const Text('Lớp chỉnh sửa'),
-   DropdownButton<String>(isExpanded:true,value:active,items:[for(final l in widget.layers.where((l)=>selected.contains(l['id'].toString())))DropdownMenuItem(value:l['id'].toString(),child:Text(l['name'].toString()))],onChanged:(v)=>update((){if(v!=null)active=v;}))
-  ])),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Áp dụng'))])));
-  if(ok!=true||!mounted)return;
-  setState((){_active=active;_visible=selected;_selected=null;_featureRevision=null;_geometry=null;});_schedule();
+  if(_busy||_kind!=null)return;
+  final selected=Set<String>.from(_visible),order=List<String>.from(_order);
+  final colors=Map<String,String>.from(_layerColors),opacity=Map<String,double>.from(_layerOpacity);
+  final groups=Map<String,String>.from(_layerGroups);
+  String? warning;
+  Future<void> assignGroup(String id,StateSetter update)async{
+   final input=TextEditingController(text:groups[id]??'');
+   String? result;
+   try{result=await showDialog<String>(context:context,builder:(d)=>AlertDialog(title:const Text('Nhóm lớp'),content:TextField(controller:input,maxLength:64,decoration:const InputDecoration(labelText:'Tên nhóm (trống = bỏ nhóm)')),actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,input.text.trim()),child:const Text('Lưu'))]));}finally{input.dispose();}
+   if(result==null||!mounted)return;
+   final name=result;
+   update((){if(name.contains(RegExp(r'[\x00-\x1f\x7f]'))||name.length>64){warning='Tên nhóm không hợp lệ';return;}if(name.isEmpty){groups.remove(id);}else if(groups.values.contains(name)||groups.values.toSet().length<_maxGroups){groups[id]=name;}else{warning='Tối đa 32 nhóm';return;}warning=null;});
+  }
+  var active=_active;
+  final ok=await showDialog<bool>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
+   title:const Text('Quản lý lớp bản đồ'),
+   content:SizedBox(width:360,height:460,child:Column(children:[
+    const Text('Từ dưới lên trên · kéo tay nắm để đổi thứ tự. Tối đa 8 lớp hiển thị.'),
+    if(warning!=null)Text(warning!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
+    if(groups.isNotEmpty)ExpansionTile(title:const Text('Nhóm lớp'),children:[
+     SizedBox(height:140,child:ListView(children:[
+      for(final name in groups.values.toSet())ListTile(
+       title:Text(name),subtitle:Text('${order.where((id)=>groups[id]==name&&selected.contains(id)).length}/${order.where((id)=>groups[id]==name).length} lớp hiển thị'),
+       trailing:Wrap(children:[
+        IconButton(tooltip:'Bật toàn nhóm',icon:const Icon(Icons.visibility),onPressed:()=>update((){
+         final members=order.where((id)=>groups[id]==name).toSet();
+         final next=showLayerGroup(selected,members);
+         if(next==null){warning='Vượt giới hạn 8 lớp';return;}
+         selected..clear()..addAll(next);warning=null;
+        })),
+        IconButton(tooltip:'Ẩn nhóm (giữ lớp đang chỉnh sửa)',icon:const Icon(Icons.visibility_off),onPressed:()=>update((){
+         final next=hideLayerGroup(selected,order.where((id)=>groups[id]==name),active);
+         selected..clear()..addAll(next);warning=null;
+        })),
+       ]),
+      ),
+     ])),
+    ]),
+    Expanded(child:ReorderableListView(buildDefaultDragHandles:false,onReorder:(from,to)=>update((){
+     reorderLayer(order,from,to);
+    }),children:[
+    for(var i=0;i<order.length;i++)ExpansionTile(
+     key:ValueKey(order[i]),
+     leading:Checkbox(value:selected.contains(order[i]),onChanged:(v)=>update((){
+      final id=order[i];if(v==true){if(selected.length>=8&&!selected.contains(id)){warning='Vượt giới hạn 8 lớp';return;}selected.add(id);}else if(v==false&&id!=active){selected.remove(id);}else if(v==false){warning='Không thể ẩn lớp đang chỉnh sửa';return;}warning=null;
+     })),
+     title:Row(children:[Expanded(child:Text(_layerName(order[i]),maxLines:1,overflow:TextOverflow.ellipsis)),ReorderableDragStartListener(index:i,child:const Padding(padding:EdgeInsets.all(8),child:Icon(Icons.drag_handle)))]),
+     subtitle:Text('${order[i]==active?'Đang chỉnh sửa':'Lớp ${i+1}'}${groups[order[i]]==null?'':' · ${groups[order[i]]}'}'),
+     children:[
+      Wrap(spacing:6,children:[
+       TextButton(onPressed:selected.contains(order[i])?()=>update(()=>active=order[i]):null,child:const Text('Đặt lớp chỉnh sửa')),
+       TextButton(onPressed:()=>unawaited(assignGroup(order[i],update)),child:const Text('Gán nhóm')),
+       IconButton(tooltip:'Đưa xuống dưới',onPressed:i==0?null:()=>update((){final id=order.removeAt(i);order.insert(i-1,id);}),icon:const Icon(Icons.arrow_downward)),
+       IconButton(tooltip:'Đưa lên trên',onPressed:i==order.length-1?null:()=>update((){final id=order.removeAt(i);order.insert(i+1,id);}),icon:const Icon(Icons.arrow_upward)),
+      ]),
+      Wrap(spacing:4,children:[for(final c in _colors)ChoiceChip(label:Text(c),selected:(colors[order[i]]??_color(order[i]))==c,onSelected:(_)=>update(()=>colors[order[i]]=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
+      ListTile(title:const Text('Độ trong suốt'),subtitle:Slider(value:opacity[order[i]]??1,onChanged:(v)=>update(()=>opacity[order[i]]=v)),trailing:Text('${((opacity[order[i]]??1)*100).round()}%')),
+     ],
+    ),
+   ])),
+   ])),
+   actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Áp dụng'))],
+  )));
+  if(ok!=true||!mounted||_kind!=null||_busy)return;
+  _restoreCamera=_map?.cameraPosition??_restoreCamera??widget.initialCamera;
+  _epoch++;_timer?.cancel();_map=null;
+  setState((){
+   _active=active;_visible=selected;_order=order;
+   _layerColors..clear()..addAll(colors);_layerOpacity..clear()..addAll(opacity);_layerGroups..clear()..addAll(groups);
+   _selected=null;_featureRevision=null;_geometry=null;_loaded=false;_styleEpoch++;
+  });
+  unawaited(_persistLayerSettings());
  }
  void _savePart(){
   final d=_structured;if(d!=null)d.paths[_part]=_vertices.map((v)=>[v.longitude,v.latitude]).toList();
@@ -203,6 +325,24 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
   c.dispose();if(text==null||!mounted)return;
   await _run(()async{if(jsonDecode(text) is! Map)throw StateError('JSON_OBJECT_REQUIRED');final r=await widget.project.editAttributes(layerId:_active,featureId:id,operationId:widget.uuid(),expected:_revision,featureRevision:fr,attributesJson:text);if(mounted)setState((){_revision=r;_selected=null;_featureRevision=null;});});
  }
+ Future<void> _captureSelected()async{
+  final id=_selected,layer=_active,revision=_revision;
+  if(id==null||_busy||_kind!=null)return;
+  final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+    title:const Text('Chụp ảnh khảo sát'),
+    content:const Text('Ảnh JPEG sẽ gắn với đối tượng đã chọn, lưu mã hóa trong dự án bằng camera native. Không tự tải lên máy chủ.'),
+    actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Chụp'))],
+  ));
+  if(ok!=true||!mounted||_selected!=id||_active!=layer||_revision!=revision)return;
+  await _run(()async{
+    final status=jsonDecode(await widget.project.mediaKeyStatus(layerId:layer,expected:revision)) as Map;
+    if(status['native_camera']!=true||status['provider_available']!=true)throw StateError('Camera hoặc kho khóa native chưa khả dụng');
+    final receipt=jsonDecode(await widget.project.captureMediaPreview(layerId:layer,featureId:id,attachmentId:widget.uuid(),expected:revision)) as Map;
+    if(!mounted)return;
+    setState((){_revision=receipt['revision'].toString();_selected=null;_featureRevision=null;});
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Đã lưu ảnh mã hóa vào dự án')));
+  });
+ }
  Future<void> _delete()async{
   final id=_selected,fr=_featureRevision;if(id==null||fr==null)return;
   final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:const Text('Xóa đối tượng?'),content:Text(id),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Hủy')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Xóa'))]));
@@ -212,13 +352,13 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
  Future<void> _compensate()async{
   await _run(()async{final r=jsonDecode(await widget.project.compensate(operationId:widget.uuid(),expected:_revision)) as Map;if(mounted)setState((){_revision=r['revision'].toString();_selected=null;_featureRevision=null;});});
  }
- @override Widget build(BuildContext context)=>PopScope(canPop:!_busy&&_kind==null,child:Scaffold(
-  appBar:AppBar(title:const Text('Unified Map'),actions:[IconButton(tooltip:'Đọc lại revision',onPressed:_busy||_kind!=null?null:()=>unawaited(_run(_refreshRevision)),icon:const Icon(Icons.refresh))]),
+ @override Widget build(BuildContext context){final styleEpoch=_styleEpoch;return PopScope(canPop:!_busy&&_kind==null,child:Scaffold(
+  appBar:AppBar(title:const Text('Unified Map'),actions:[IconButton(tooltip:'Chụp ảnh đối tượng đã chọn',onPressed:_busy||_kind!=null||_selected==null?null:()=>unawaited(_captureSelected()),icon:const Icon(Icons.camera_alt_outlined)),IconButton(tooltip:'Đọc lại revision',onPressed:_busy||_kind!=null?null:()=>unawaited(_run(_refreshRevision)),icon:const Icon(Icons.refresh))]),
   body:Stack(children:[
-   Positioned.fill(child:MapLibreMap(styleString:jsonEncode(_style),initialCameraPosition:widget.initialCamera??const CameraPosition(target:LatLng(11,106.7),zoom:8),onMapCreated:(m)=>_map=m,onStyleLoadedCallback:(){_loaded=true;_schedule();unawaited(_loadInitial());},onCameraIdle:_schedule,trackCameraPosition:true,onMapClick:(p,c)=>unawaited(_tap(p,c)))),
+   Positioned.fill(child:MapLibreMap(key:ValueKey(styleEpoch),styleString:_renderStyle(),initialCameraPosition:_restoreCamera??widget.initialCamera??const CameraPosition(target:LatLng(11,106.7),zoom:8),onMapCreated:(m){if(mounted&&styleEpoch==_styleEpoch)_map=m;},onStyleLoadedCallback:(){if(!mounted||styleEpoch!=_styleEpoch)return;setState(()=>_loaded=true);_schedule();unawaited(_loadInitial());},onCameraIdle:(){if(styleEpoch==_styleEpoch)_schedule();},trackCameraPosition:true,onMapClick:(p,c){if(styleEpoch==_styleEpoch)unawaited(_tap(p,c));})),
    Positioned(top:8,right:8,child:Card(child:Column(mainAxisSize:MainAxisSize.min,children:[
     if(_kind==null)...[
-     IconButton(tooltip:'Quản lý lớp',icon:const Icon(Icons.layers),onPressed:_busy?null:()=>unawaited(_chooseLayers())),
+     IconButton(tooltip:'Quản lý lớp',icon:const Icon(Icons.layers),onPressed:_busy||!_loaded?null:()=>unawaited(_chooseLayers())),
      for(final k in ['point','line','polygon'])IconButton(tooltip:'Vẽ $k',icon:Icon(k=='point'?Icons.place:k=='line'?Icons.timeline:Icons.crop_square),onPressed:_busy?null:()=>_start(k)),
      IconButton(tooltip:'Bù trừ giao dịch cuối',icon:const Icon(Icons.undo),onPressed:_busy?null:()=>unawaited(_compensate())),
     ]else...[
@@ -243,5 +383,5 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
     ]
    ]))))
   ])
- ));
+ ));}
 }

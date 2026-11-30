@@ -6,11 +6,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../src/rust/api/simple.dart';
-import '../map/unified_map.dart';
-import '../map/unified_mvt_map.dart';
-import '../map/unified_ondemand_map.dart';
-import '../survey/unified_survey.dart';
+import 'package:openvietgis_mobile/src/rust/api/simple.dart';
+import 'package:openvietgis_mobile/features/map/unified_map.dart';
+import 'package:openvietgis_mobile/features/map/unified_mvt_map.dart';
+import 'package:openvietgis_mobile/features/map/unified_ondemand_map.dart';
+import 'package:openvietgis_mobile/features/survey/unified_survey.dart';
 
 String _uuid(){
   final r=Random.secure();
@@ -148,7 +148,7 @@ class _UnifiedPageState extends State<UnifiedPage>{
   Future<void> _openMap()async{
     final p=_project,l=_layer,r=_revision;
     if(p==null||l==null||r==null)return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UnifiedMap(project:p,layer:l,revision:r,layers:List.unmodifiable(_layers),uuid:_uuid)));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UnifiedMap(project:p,projectId:_selected,layer:l,revision:r,layers:List.unmodifiable(_layers),uuid:_uuid)));
     if(mounted)await _refresh();
   }
   Future<void> _draw()async{

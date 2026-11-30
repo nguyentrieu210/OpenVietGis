@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
-import '../../src/rust/api/simple.dart';
-import 'local_tile_server.dart';
-import 'geometry_draft.dart';
-import 'unified_map.dart';
+import 'package:openvietgis_mobile/src/rust/api/simple.dart';
+import 'package:openvietgis_mobile/features/map/local_tile_server.dart';
+import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
+import 'package:openvietgis_mobile/features/map/unified_map.dart';
 
 class UnifiedOnDemandMap extends StatefulWidget {
  final NativeUnifiedProject project;

@@ -57,3 +57,82 @@ fn deterministic_100_unknown_ack_restarts(){
  }
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn conflicts_require_explicit_new_intent_and_unknown_is_never_replayed(){
+ let (s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|id:&str,rev:&str|Commit{session_id:s.session,source_id:src,base_content_revision:rev.repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"reviewed"}})]};
+ let first=make("first","a");let second=make("second","a");
+ db.enqueue(&c,&first).unwrap();db.enqueue(&c,&second).unwrap();
+ db.begin_send(&c,"first").unwrap();db.unknown(&c,"first").unwrap();
+ assert!(matches!(db.begin_send(&c,"second"),Err(Error::Unknown)));
+ assert!(db.discard(&c,"first").is_err());
+ assert!(db.replace_conflict(&c,"first",&make("replacement","a")).is_err());
+ let delta=Delta{reset_required:false,next_cursor:11,permission_epoch:1,has_more:false,changes:vec![Change{cursor:11,layer_id:l,source_id:src,content_revision:"c".repeat(64),upserts:vec![],removals:vec![]}]};
+ db.apply_delta(&c,10,&serde_json::to_vec(&delta).unwrap()).unwrap();
+ assert_eq!(db.state(&c,"second").unwrap(),"conflict");
+ assert!(matches!(db.replace_conflict(&c,"second",&make("replacement","c")),Err(Error::Unknown)));
+ let receipt=Receipt{status:"accepted".into(),operation_id:"first".into(),source_id:src,resulting_content_revision:"c".repeat(64),event_cursor:11,changeset_id:Uuid::new_v4(),operation_count:1};
+ db.receipt(&c,&receipt).unwrap();
+ assert!(db.replace_conflict(&c,"second",&make("replacement","a")).is_err());
+ db.replace_conflict(&c,"second",&make("replacement","c")).unwrap();
+ assert_eq!(db.state(&c,"second").unwrap(),"superseded");
+ assert_eq!(db.state(&c,"replacement").unwrap(),"queued");
+ assert!(db.begin_send(&c,"second").is_err());
+ let rows=db.outbox_status(&c,None,2).unwrap();assert_eq!(rows.len(),2);
+ assert!(rows.iter().all(|r|r.as_object().unwrap().len()==3));
+ db.discard(&c,"replacement").unwrap();
+ assert_eq!(db.state(&c,"replacement").unwrap(),"discarded");
+ assert!(db.begin_send(&c,"replacement").is_err());
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn signed_read_only_refresh_preserves_cursor_floor_and_pending_intents(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let sign=|bytes:&[u8]|{
+  let key=SigningKey::from_bytes(&[7;32]);
+  let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(bytes),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false};
+  let payload=serde_json::to_vec(&claims).unwrap();
+  Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap()
+ };
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"pending".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"pending"}})]};
+ db.enqueue(&c,&op).unwrap();drop(db);
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=12;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);pages[0].features[0].properties=json!({"name":"remote"});
+ let newer=serde_json::to_vec(&pages).unwrap();
+ assert!(matches!(Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&newer),&c),Err(Error::Conflict)));
+ let mut db=open(&p,&s,&b);db.discard(&c,"pending").unwrap();drop(db);
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&newer),&c).unwrap();
+ assert!(db.feature(&c,l,"feature1").unwrap().is_none());
+ db.install_snapshot(&c,&newer).unwrap();assert_eq!(db.cursor(&c).unwrap(),12);
+ assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().properties["name"],"remote");drop(db);
+ let mut stale=Store::open(&p,Zeroizing::new([9;32]),s.clone(),sign(&b),&c).unwrap();
+ assert!(stale.install_snapshot(&c,&b).is_err());drop(stale);
+ std::fs::remove_dir_all(d).unwrap();
+}
+fn hex_digest(bytes:&[u8])->String{Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect()}
+
+#[test]
+fn editable_signed_refresh_retains_uncertain_and_conflicting_queue(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|id:&str|Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"pending"}})]};
+ db.enqueue(&c,&make("unknown")).unwrap();db.begin_send(&c,"unknown").unwrap();db.enqueue(&c,&make("queued")).unwrap();
+ drop(db);
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=15;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);
+ let bytes=serde_json::to_vec(&pages).unwrap();
+ let mut db=open(&p,&s,&bytes);
+ assert!(db.feature(&c,l,"feature1").unwrap().is_none());
+ db.install_snapshot(&c,&bytes).unwrap();
+ assert!(db.edit_allowed(&c).unwrap());
+ assert_eq!(db.cursor(&c).unwrap(),15);
+ assert_eq!(db.layer_pins(&c,l).unwrap()["content_revision"],"c".repeat(64));
+ assert_eq!(db.state(&c,"unknown").unwrap(),"unknown");
+ assert_eq!(db.state(&c,"queued").unwrap(),"conflict");
+ assert!(db.begin_send(&c,"unknown").is_err());
+ assert_eq!(db.inspect_intent(&c,"queued").unwrap()["intent"]["operations"][0]["properties"]["name"],"pending");
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}

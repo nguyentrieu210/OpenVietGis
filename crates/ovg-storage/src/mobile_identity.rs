@@ -221,6 +221,38 @@ pub async fn authenticate(pool: &DbPool, client: &Client, raw: &str) -> Result<M
         device_id: row.try_get("device_id")?,
     })
 }
+/// Recheck the exact mobile access credential inside the existing tenant
+/// transaction. Never substitute a browser session ID or a service actor.
+pub(crate) async fn current_in_transaction(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    client: &Client,
+    raw: &str,
+    actor_id: Uuid,
+    session_id: Uuid,
+) -> Result<bool, Error> {
+    let hash = parse(raw, "ovg_ma_")?;
+    let row = sqlx::query_scalar::<_, Uuid>(
+        "SELECT m.id FROM identity.mobile_sessions m
+         JOIN identity.web_sessions s ON s.id=m.web_session_id AND s.user_id=m.user_id
+         JOIN identity.users u ON u.id=m.user_id
+         JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id
+         WHERE m.id=$1 AND m.user_id=$2 AND m.access_hash=$3
+           AND m.issuer=$4 AND m.audience=$5
+           AND m.revoked_at IS NULL AND m.access_expires_at>clock_timestamp()
+           AND m.idle_expires_at>clock_timestamp() AND m.absolute_expires_at>clock_timestamp()
+           AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active'
+         FOR SHARE OF m",
+    )
+    .bind(session_id)
+    .bind(actor_id)
+    .bind(hash.as_slice())
+    .bind(&client.issuer)
+    .bind(&client.audience)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.is_some())
+}
+
 pub async fn revoke(pool: &DbPool, actor: &MobileActor) -> Result<(), Error> {
     sqlx::query("UPDATE identity.mobile_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND user_id=$2").bind(actor.session_id).bind(actor.user_id).execute(pool.inner()).await?;
     Ok(())

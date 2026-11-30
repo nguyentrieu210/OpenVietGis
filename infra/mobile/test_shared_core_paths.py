@@ -47,11 +47,27 @@ class SharedCorePathsTest(unittest.TestCase):
         for name in ('spec073-wave1-flutter.yml', 'spec073-wave7-ios.yml'):
             workflow = (ROOT / '.github/workflows' / name).read_text()
             self.assertIn('cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/', workflow)
-            self.assertIn('["ovg-mobile-engine","ovg-local-storage","ovg-project-store"]', workflow)
+            self.assertIn('infra/mobile/prepare-native-host.py', workflow)
             self.assertNotIn('git = "https://github.com/nguyentrieu210/OpenVietGis"', workflow)
 
+    def test_generated_host_preserves_canonical_manifest_and_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            host = Path(temp)
+            (host / 'rust').mkdir()
+            (host / 'rust/Cargo.toml').write_text('[package]\nname = "generated_host"\nversion = "0.1.0"\n')
+            subprocess.run([sys.executable, str(ROOT / 'infra/mobile/prepare-native-host.py'), str(ROOT), str(host)], check=True, capture_output=True)
+            generated = tomllib.loads((host / 'rust/Cargo.toml').read_text())
+            self.assertEqual(generated['package']['name'], 'generated_host')
+            canonical = manifest('crates/ovg-mobile-ffi')
+            self.assertEqual(generated['features'], canonical['features'])
+            for name in ('ovg-project-store', 'ovg-managed-mobile', 'ovg-mobile-engine', 'ovg-local-storage'):
+                self.assertEqual(Path(generated['dependencies'][name]['path']), ROOT / 'crates' / name)
+            self.assertEqual((host / 'rust/src/api/simple.rs').read_bytes(), (ROOT / 'crates/ovg-mobile-ffi/src/api/simple.rs').read_bytes())
+
     def test_metadata_guard_rejects_remote_and_duplicate_core(self):
-        packages = [{'name': n, 'id': n, 'source': None} for n in REQUIRED]
+        packages = [{'name': n, 'id': n, 'source': None} for n in REQUIRED] + [
+            {'name': 'rusqlite', 'id': 'rusqlite', 'version': '0.41.0'},
+            {'name': 'libsqlite3-sys', 'id': 'libsqlite3-sys'}]
         script = ROOT / 'infra/mobile/check-unified-graph.py'
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp) / 'metadata.json'

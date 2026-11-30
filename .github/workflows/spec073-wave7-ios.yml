@@ -43,26 +43,22 @@ jobs:
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/pubspec.yaml" .
           mkdir -p vendor
           cp -R "$GITHUB_WORKSPACE/packages/dart-sdk" vendor/openvietgis_sdk
+          cp -R "$GITHUB_WORKSPACE/packages/flutter-plugin-sdk" vendor/flutter-plugin-sdk
           cp -R "$GITHUB_WORKSPACE/packages/ui-flutter" vendor/openvietgis_ui
           cp -R "$GITHUB_WORKSPACE/packages/design-tokens" vendor/design-tokens
-          python3 -c 'from pathlib import Path; p=Path("pubspec.yaml"); p.write_text(p.read_text().replace("../../packages/dart-sdk","vendor/openvietgis_sdk").replace("../../packages/ui-flutter","vendor/openvietgis_ui"))'
+          python3 -c 'from pathlib import Path; p=Path("pubspec.yaml"); p.write_text(p.read_text().replace("../../packages/dart-sdk","vendor/openvietgis_sdk").replace("../../packages/ui-flutter","vendor/openvietgis_ui").replace("../../packages/flutter-plugin-sdk","vendor/flutter-plugin-sdk"))'
           cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/
-          cp "$GITHUB_WORKSPACE/crates/ovg-mobile-ffi/src/api/simple.rs" rust/src/api/simple.rs
           mkdir -p test
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/test/"*.dart test/
           python3 - <<'PY'
-          import os, plistlib
+          import plistlib
           from pathlib import Path
-          p=Path("rust/Cargo.toml")
-          root=os.environ["GITHUB_WORKSPACE"]
-          deps='\n'.join(f'{n} = {{ path = "{root}/crates/{n}" }}' for n in ["ovg-mobile-engine","ovg-local-storage","ovg-project-store"])
-          text=p.read_text().replace("[dependencies]", "[dependencies]\n"+deps+'\nuuid = { version = "1", features = ["v4"] }\nserde_json = "1"',1)
-          p.write_text(text)
           p=Path("ios/Runner/Info.plist")
           data=plistlib.loads(p.read_bytes())
           data["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey."
           p.write_bytes(plistlib.dumps(data))
           PY
+          python3 "$GITHUB_WORKSPACE/infra/mobile/prepare-native-host.py" "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
           flutter pub get

@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Arc, Mutex};
 use uuid::Uuid;
+pub mod cad_preview;
+pub mod survey_assets;
 pub mod batch;
 pub mod measure;
 pub mod viewport;

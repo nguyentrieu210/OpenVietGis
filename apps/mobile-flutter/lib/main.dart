@@ -4,19 +4,26 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'features/map/native_map.dart';
-import 'features/workspace/export_cache.dart';
-import 'features/survey/survey_page.dart';
-import 'features/attributes/attribute_page.dart';
-import 'features/processing/processing_page.dart';
-import 'features/search/search_page.dart';
+import 'package:openvietgis_mobile/features/map/native_map.dart';
+import 'package:openvietgis_mobile/features/map/offline_raster_page.dart';
+import 'package:openvietgis_mobile/features/map/offline_region_page.dart';
+import 'package:openvietgis_mobile/features/survey/survey_assets_page.dart';
+import 'package:openvietgis_mobile/features/workspace/export_cache.dart';
+import 'package:openvietgis_mobile/features/survey/survey_page.dart';
+import 'package:openvietgis_mobile/features/survey/vn2000_page.dart';
+import 'package:openvietgis_mobile/features/attributes/attribute_page.dart';
+import 'package:openvietgis_mobile/features/processing/processing_page.dart';
+import 'package:openvietgis_mobile/features/search/search_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'features/workspace/workspaces.dart';
-import 'features/workspace/unified_page.dart';
-import 'features/cloud/cloud_session.dart';
-import 'features/cloud/cloud_page.dart';
+import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
+import 'package:openvietgis_mobile/features/workspace/unified_page.dart';
+import 'package:openvietgis_mobile/features/cloud/cloud_session.dart';
+import 'package:openvietgis_mobile/features/cloud/cloud_page.dart';
+import 'package:openvietgis_mobile/features/plugins/marketplace_page.dart';
+import 'package:openvietgis_mobile/features/plugins/local_plugin_page.dart';
+import 'package:openvietgis_mobile/features/ai/ai_page.dart';
 
 const offlineStyle = <String,Object>{
   'version':8, 'sources': <String,Object>{},
@@ -32,10 +39,17 @@ final controllerProvider=ChangeNotifierProvider<WorkspaceController>((ref){
 });
 final cloudProvider=ChangeNotifierProvider<CloudSession>((ref)=>CloudSession());
 final router=GoRouter(routes:[
+  GoRoute(path:'/ai',builder:(context,state)=>const AiPage()),
+  GoRoute(path:'/local-plugin',builder:(context,state)=>Consumer(builder:(context,ref,_)=>LocalPluginPage(controller:ref.watch(controllerProvider)))),
+  GoRoute(path:'/marketplace',builder:(context,state)=>const MarketplaceRoute()),
   GoRoute(path:'/cloud',builder:(context,state)=>const CloudRoute()),
   GoRoute(path:'/',builder:(context,state)=>const MapPage()),
+  GoRoute(path:'/survey-assets',builder:(context,state)=>const SurveyAssetsPage()),
+  GoRoute(path:'/offline-region',builder:(context,state)=>const OfflineRegionPage()),
+  GoRoute(path:'/offline-raster',builder:(context,state)=>const OfflineRasterPage()),
   GoRoute(path:'/unified',builder:(context,state)=>const UnifiedPage()),
   GoRoute(path:'/workspaces',builder:(context,state)=>const WorkspacePage()),
+  GoRoute(path:'/vn2000',builder:(context,state)=>const Vn2000Page()),
   GoRoute(path:'/survey',builder:(context,state)=>const SurveyRoute()),
   GoRoute(path:'/attributes',builder:(context,state)=>const AttributesRoute()),
   GoRoute(path:'/processing',builder:(context,state)=>const ProcessingRoute()),
@@ -61,41 +75,81 @@ class OpenVietGis extends StatelessWidget {
     routerConfig:router,
   );
 }
-class MapPage extends ConsumerWidget{
+class MapPage extends ConsumerStatefulWidget {
   const MapPage({super.key});
   @override
-  Widget build(BuildContext context,WidgetRef ref){
-    final c=ref.watch(controllerProvider); final vi=c.vi;
-    return Scaffold(
-      appBar:AppBar(title:const Text('OpenVietGIS'),actions:[
-        IconButton(tooltip:tr(vi,'Tìm kiếm','Search'),onPressed:c.ready&&!c.busy?()=>context.push('/search'):null,icon:const Icon(Icons.search)),
-        IconButton(tooltip:tr(vi,'Không gian làm việc','Workspaces'),onPressed:()=>context.push('/workspaces'),icon:const Icon(Icons.folder_open)),
-        IconButton(tooltip:tr(vi,'Đổi ngôn ngữ','Change language'),onPressed:c.toggleLanguage,icon:const Icon(Icons.language)),
-      ]),
-      body:Stack(children:[
-        Positioned.fill(child:NativeLocalMap(key:ValueKey(c.selected),controller:c)),
-        SafeArea(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.all(12),child:Card(child:Padding(
-          padding:const EdgeInsets.all(12), child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-            Text(tr(vi,'Chế độ độc lập','Standalone'),style:Theme.of(context).textTheme.titleSmall),
-            Text(c.selected==null?tr(vi,'Chưa mở kho local','No local workspace open'):'Local • ${c.selected!.substring(0,8)}'),
-            if(c.busy)const LinearProgressIndicator(),
-            if(c.error!=null) Text(tr(vi,'Không mở được kho local','Local storage unavailable')),
-          ]),
-        ))))),
-      ]),
-      floatingActionButton:FloatingActionButton.extended(
-        onPressed:()=>showModalBottomSheet<void>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
-          ListTile(leading:const Icon(Icons.folder),title:Text(tr(vi,'Không gian làm việc local','Local workspaces')),onTap:(){Navigator.pop(sheet);context.push('/workspaces');}),
-          ListTile(leading:const Icon(Icons.storage),title:const Text('Unified Store · thử nghiệm'),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/unified');}),
-          ListTile(leading:const Icon(Icons.file_open),title:Text(tr(vi,'Nhập GeoJSON','Import GeoJSON')),subtitle:Text(tr(vi,'WGS84 XY · tối đa 16 MiB / 4096 đối tượng','WGS84 XY · max 16 MiB / 4096 features')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(importFile(context,c));}),
-          ListTile(leading:const Icon(Icons.share),title:Text(tr(vi,'Xuất GeoJSON','Export GeoJSON')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);unawaited(exportFile(context,c));}),
-          ListTile(leading:const Icon(Icons.table_chart),title:Text(tr(vi,'Bảng thuộc tính','Attribute table')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/attributes');}),
-          ListTile(leading:const Icon(Icons.gps_fixed),title:Text(tr(vi,'Khảo sát GPS','GPS survey')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/survey');}),
-          ListTile(leading:const Icon(Icons.account_tree),title:Text(tr(vi,'Xử lý không gian','Spatial processing')),enabled:c.ready&&!c.busy,onTap:(){Navigator.pop(sheet);context.push('/processing');}),
-          ListTile(leading:const Icon(Icons.cloud),title:Text(tr(vi,'Kết nối máy chủ','Connect server')),subtitle:Text(tr(vi,'Kiểm tra kết nối HTTPS','Check HTTPS connection')),onTap:(){Navigator.pop(sheet);context.push('/cloud');}),
-          ListTile(leading:const Icon(Icons.extension),title:Text(tr(vi,'Plugin','Plugins')),subtitle:Text(tr(vi,'Chưa có runtime đã nghiệm thu','Runtime not qualified')),enabled:false),
+  ConsumerState<MapPage> createState()=>_MapPageState();
+}
+class _MapPageState extends ConsumerState<MapPage> {
+  bool _draft=false;
+  var _mapKey=GlobalKey<NativeLocalMapState>();
+  String? _mapScope;
+
+  @override
+  Widget build(BuildContext context) {
+    final c=ref.watch(controllerProvider);
+    final vi=c.vi;
+    // New workspace gets a fresh platform view; never retain a prior scope's map frame.
+    if(_mapScope!=c.selected){_mapScope=c.selected;_mapKey=GlobalKey<NativeLocalMapState>();_draft=false;}
+    final ready=c.ready&&!c.busy&&!_draft;
+    Widget action(IconData icon,String label,VoidCallback? run)=>IconButton(
+      tooltip:label,onPressed:run,icon:Icon(icon),visualDensity:VisualDensity.compact,
+    );
+    Widget entry(IconData icon,String title,VoidCallback? run,{String? subtitle})=>ListTile(
+      leading:Icon(icon),title:Text(title),subtitle:subtitle==null?null:Text(subtitle),
+      enabled:run!=null,onTap:run==null?null:(){Navigator.of(context).pop();run();},
+    );
+    return PopScope(
+      canPop:!_draft,
+      child:Scaffold(
+        drawerEnableOpenDragGesture:false,
+        drawer:Drawer(child:SafeArea(child:ListView(padding:EdgeInsets.zero,children:[
+          ListTile(title:const Text('OpenVietGIS'),subtitle:Text(tr(vi,'Khảo sát hiện trường','Field survey'))),
+          const Divider(),
+          entry(Icons.folder_open,tr(vi,'Dự án cục bộ','Local projects'),_draft?null:()=>context.push('/workspaces')),
+          entry(Icons.map_outlined,tr(vi,'Kho bản đồ ngoại tuyến','Offline map library'),ready?()=>context.push('/offline-raster'):null),
+          entry(Icons.download,tr(vi,'Tải vùng bản đồ offline','Download offline map region'),ready?()=>context.push('/offline-region'):null),
+          entry(Icons.storage,tr(vi,'Kho dữ liệu Unified','Unified Store'),ready?()=>context.push('/unified'):null,subtitle:tr(vi,'Thử nghiệm','Experimental')),
+          entry(Icons.file_open,tr(vi,'Nhập GeoJSON','Import GeoJSON'),ready?()=>unawaited(importFile(context,c)):null),
+          entry(Icons.table_rows,tr(vi,'Nhập CSV tọa độ','Import CSV coordinates'),ready?()=>unawaited(importCsvFile(context,c)):null),
+          entry(Icons.share,tr(vi,'Xuất GeoJSON','Export GeoJSON'),ready?()=>unawaited(exportFile(context,c)):null),
+          entry(Icons.table_chart,tr(vi,'Bảng thuộc tính','Attributes'),ready?()=>context.push('/attributes'):null),
+          entry(Icons.gps_fixed,tr(vi,'Điểm mốc / Tracklog','Waypoints / Tracklog'),ready?()=>context.push('/survey'):null),
+          entry(Icons.public,tr(vi,'VN-2000 / chuyển múi chiếu','VN-2000 projection'),ready?()=>context.push('/vn2000'):null),
+          entry(Icons.view_in_ar,tr(vi,'CAD / Point Cloud 3D','CAD / Point Cloud 3D'),_draft?null:()=>context.push('/survey-assets')),
+          entry(Icons.account_tree,tr(vi,'Xử lý không gian','Spatial processing'),ready?()=>context.push('/processing'):null),
+          entry(Icons.cloud,tr(vi,'Kết nối máy chủ','Connect server'),_draft?null:()=>context.push('/cloud')),
+          entry(Icons.extension,tr(vi,'Plugin Marketplace','Plugin Marketplace'),_draft?null:()=>context.push('/marketplace'),subtitle:tr(vi,'Danh mục tương thích · chỉ đọc','Compatible catalog · read only')),
+          entry(Icons.extension_outlined,tr(vi,'Plugin local ký số','Signed local plugins'),ready?()=>context.push('/local-plugin'):null),
+          entry(Icons.auto_awesome,tr(vi,'AI Cloud','AI Cloud'),_draft?null:()=>context.push('/ai')),
+          const Divider(),
+          entry(Icons.language,tr(vi,'Đổi ngôn ngữ','Change language'),_draft?null:()=>unawaited(c.toggleLanguage())),
         ]))),
-        icon:const Icon(Icons.menu),label:Text(tr(vi,'Công cụ','Tools')),
+        body:Stack(children:[
+          Positioned.fill(child:NativeLocalMap(
+            key:_mapKey,controller:c,
+            onSurvey:()=>context.push('/survey'),
+            onDraftChanged:(value){if(mounted)setState(()=>_draft=value);},
+          )),
+          Positioned(top:8,left:8,right:8,child:SafeArea(bottom:false,child:Builder(builder:(shell)=>Align(
+            alignment:Alignment.topCenter,
+            child:Card(margin:EdgeInsets.zero,child:Row(mainAxisSize:MainAxisSize.min,children:[
+              action(Icons.menu,tr(vi,'Menu chính','Main menu'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
+              action(Icons.camera_alt_outlined,tr(vi,'Ảnh khảo sát trong Unified','Survey photos in Unified'),ready?()async{
+                final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+                  title:Text(tr(vi,'Ảnh khảo sát','Survey photos')),
+                  content:Text(tr(vi,'Camera mã hóa hiện hỗ trợ dự án Unified. Mở dự án, chọn lớp và đối tượng trên bản đồ để chụp ảnh. Dữ liệu GeoPackage hiện tại không tự chuyển đổi.','Encrypted camera currently supports Unified projects. Open a project, layer and feature on the map to capture a photo. Current GeoPackage data is not automatically converted.')),
+                  actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(tr(vi,'Hủy','Cancel'))),FilledButton(onPressed:()=>Navigator.pop(d,true),child:Text(tr(vi,'Mở Unified','Open Unified')))],
+                ));
+                if(ok==true&&context.mounted)context.push('/unified');
+              }:null),
+              action(Icons.search,tr(vi,'Tìm kiếm','Search'),ready?()=>context.push('/search'):null),
+              action(Icons.layers_outlined,tr(vi,'Lớp bản đồ','Map layers'),_draft?null:()=>_mapKey.currentState?.showLayers()),
+              action(Icons.more_vert,tr(vi,'Tùy chọn','Options'),_draft?null:()=>Scaffold.of(shell).openDrawer()),
+            ])),
+          )))),
+          if(c.busy)const Positioned(top:0,left:0,right:0,child:SafeArea(bottom:false,child:LinearProgressIndicator())),
+        ]),
       ),
     );
   }
@@ -144,6 +198,38 @@ Future<void> importFile(BuildContext context,WorkspaceController c)async{
     if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Đã nhập $n đối tượng','Imported $n features'))));
   }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Không thể nhập. Không ghi một phần dữ liệu.','Import failed. No partial writes.'))));}
 }
+Future<void> importCsvFile(BuildContext context,WorkspaceController c)async{
+  final vi=c.vi,scope=c.selected;
+  final x=TextEditingController(text:'longitude'),y=TextEditingController(text:'latitude'),epsg=TextEditingController(text:'4326');
+  var delimiter=44;
+  final form=GlobalKey<FormState>();
+  try{
+    final pick=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['csv','txt'],withData:false);
+    if(pick==null||!context.mounted)return;
+    final item=pick.files.single;
+    if(item.path==null||item.size>16*1024*1024)throw StateError('INPUT_LIMIT');
+    final confirmed=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(context,refresh)=>AlertDialog(
+      title:Text(tr(vi,'Nhập bảng tọa độ CSV','Import coordinate CSV')),
+      content:Form(key:form,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text(tr(vi,'Chọn đúng tên cột và CRS nguồn. Dữ liệu được nhập vào kho local bằng Rust.','Enter exact column names and source CRS. Native Rust imports into the local store.')),
+        TextFormField(controller:x,decoration:const InputDecoration(labelText:'X / longitude'),validator:(v)=>v==null||v.trim().isEmpty?tr(vi,'Bắt buộc','Required'):null),
+        TextFormField(controller:y,decoration:const InputDecoration(labelText:'Y / latitude'),validator:(v)=>v==null||v.trim().isEmpty||v.trim()==x.text.trim()?tr(vi,'Cột Y phải khác X','Y must differ from X'):null),
+        TextFormField(controller:epsg,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'EPSG nguồn / Source EPSG'),validator:(v){final n=int.tryParse(v??'');return n==null||n<1||n>2147483647?tr(vi,'EPSG không hợp lệ','Invalid EPSG'):null;}),
+        DropdownButton<int>(value:delimiter,isExpanded:true,items:const [DropdownMenuItem(value:44,child:Text('Comma (,)')),DropdownMenuItem(value:59,child:Text('Semicolon (;)')),DropdownMenuItem(value:9,child:Text('Tab'))],onChanged:(v){if(v!=null)refresh(()=>delimiter=v);}),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:Text(tr(vi,'Hủy','Cancel'))),FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(d,true);},child:Text(tr(vi,'Nhập','Import')))],
+    )));
+    if(confirmed!=true||!context.mounted)return;
+    final bytes=await File(item.path!).openRead().fold<List<int>>([], (all,chunk){
+      if(all.length+chunk.length>16*1024*1024)throw StateError('INPUT_LIMIT');
+      return all..addAll(chunk);
+    });
+    if(c.selected!=scope||c.busy)throw StateError('WORKSPACE_CHANGED');
+    final n=await c.importCsv(Uint8List.fromList(bytes),x:x.text.trim(),y:y.text.trim(),epsg:int.parse(epsg.text),delimiter:delimiter);
+    if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Đã nhập $n đối tượng','Imported $n features'))));
+  }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(tr(vi,'Nhập CSV thất bại. Kiểm tra cột, CRS và định dạng.','CSV import failed. Check columns, CRS and format.'))));}
+  finally{x.dispose();y.dispose();epsg.dispose();}
+}
 Future<void> exportFile(BuildContext context,WorkspaceController c)async{
   final vi=c.vi;final workspace=c.selected;
   try{
@@ -182,4 +268,9 @@ class SearchRoute extends ConsumerWidget{
 class CloudRoute extends ConsumerWidget{
  const CloudRoute({super.key});
  @override Widget build(BuildContext context,WidgetRef ref)=>CloudPage(session:ref.watch(cloudProvider),vi:ref.watch(controllerProvider).vi);
+}
+
+class MarketplaceRoute extends ConsumerWidget{
+ const MarketplaceRoute({super.key});
+ @override Widget build(BuildContext context,WidgetRef ref)=>MarketplacePage(session:ref.watch(cloudProvider));
 }

@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
-import '../workspace/workspaces.dart';
+import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 class SearchPage extends StatefulWidget{
  final WorkspaceController controller;
  const SearchPage({super.key,required this.controller});
