@@ -135,7 +135,7 @@ pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<
  if genuine!=1{return Err("UNSUPPORTED_TABLE")}
  let own:i64=sql(tx.query_row("SELECT count(*) FROM sqlite_master WHERE name='ovg_local_metadata' AND type='table'",[],|r|r.get(0)))?;
  let mut q=sql(tx.prepare(&format!("SELECT * FROM {} LIMIT 4097",ident(&table)?)))?;
- let names:Vec<String>=q.column_names().iter().map(|s|s.to_string()).collect();
+ let names:Vec<String>=q.column_names().map(|s|s.to_string()).collect();
  if names.len()>256{return Err("RESOURCE_LIMIT")}
  let gi=names.iter().position(|n|n==&column).ok_or("INVALID_GEOPACKAGE")?;
  let mut rows=sql(q.query([]))?;let mut mutations=Vec::new();let mut total=0usize;
