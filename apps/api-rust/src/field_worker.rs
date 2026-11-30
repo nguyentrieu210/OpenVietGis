@@ -1,5 +1,5 @@
 //! E13 runs native package construction and sync validation on bounded blocking tasks.
-//! E07 exports natively and inspects incoming GeoPackages in an isolated Rust process.
+//! E07 exports natively and inspects incoming GeoPackages and Shapefiles in an isolated Rust process.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -8,171 +8,6 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
-
-const MODULES: &[(&str, &str)] = &[
-    (
-        "openvietgis_api/domains/platform_errors.py",
-        include_str!("../../api/openvietgis_api/domains/platform_errors.py"),
-    ),
-    (
-        "openvietgis_api/domains/tenancy/domain.py",
-        include_str!("../../api/openvietgis_api/domains/tenancy/domain.py"),
-    ),
-    (
-        "openvietgis_api/domains/authorization/context.py",
-        include_str!("../../api/openvietgis_api/domains/authorization/context.py"),
-    ),
-    (
-        "openvietgis_api/domains/spatial/crs.py",
-        include_str!("../../api/openvietgis_api/domains/spatial/crs.py"),
-    ),
-    (
-        "openvietgis_api/domains/spatial/domain.py",
-        include_str!("../../api/openvietgis_api/domains/spatial/domain.py"),
-    ),
-    (
-        "openvietgis_api/domains/transfers/domain.py",
-        include_str!("../../api/openvietgis_api/domains/transfers/domain.py"),
-    ),
-    (
-        "openvietgis_api/domains/transfers/ports.py",
-        include_str!("../../api/openvietgis_api/domains/transfers/ports.py"),
-    ),
-    (
-        "openvietgis_api/adapters/formats/wkt_crs.py",
-        include_str!("../../api/openvietgis_api/adapters/formats/wkt_crs.py"),
-    ),
-    (
-        "openvietgis_api/adapters/formats/shapefile_zip.py",
-        include_str!("../../api/openvietgis_api/adapters/formats/shapefile_zip.py"),
-    ),
-];
-
-/// The production runtime intentionally uses Debian bookworm's system Python 3.11
-/// for the isolated format worker. Canonical Python sources are developed on a
-/// newer interpreter and may contain PEP 695 type aliases. The worker only
-/// needs those names for postponed annotations, so generate a syntax-compatible
-/// private copy without weakening the canonical source tree.
-fn worker_python_311_source(source: &str) -> String {
-    source
-        .lines()
-        .map(|line| {
-            let Some(alias) = line.strip_prefix("type ") else {
-                return line.to_owned();
-            };
-            let Some((name, rhs)) = alias.split_once(" = ") else {
-                return line.to_owned();
-            };
-            if name == "CoordinateTree" {
-                // Recursive alias syntax cannot be evaluated by Python 3.11;
-                // every use in the embedded domain module is annotation-only.
-                format!("{name} = tuple")
-            } else {
-                format!("{name} = {rhs}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-const PACKAGE_INITS: &[&str] = &[
-    "openvietgis_api/__init__.py",
-    "openvietgis_api/domains/__init__.py",
-    "openvietgis_api/domains/tenancy/__init__.py",
-    "openvietgis_api/domains/authorization/__init__.py",
-    "openvietgis_api/domains/spatial/__init__.py",
-    "openvietgis_api/domains/transfers/__init__.py",
-    "openvietgis_api/adapters/__init__.py",
-    "openvietgis_api/adapters/formats/__init__.py",
-];
-
-const DRIVER: &str = r####"
-import json
-import resource
-import sys
-from pathlib import Path
-
-resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
-resource.setrlimit(resource.RLIMIT_CPU, (15, 18))
-
-from openvietgis_api.domains.platform_errors import PlatformDomainError
-from openvietgis_api.domains.transfers.ports import TransferError
-
-try:
-    req = json.loads(Path(sys.argv[1]).read_text("utf-8"))
-    action = req["action"]
-    if action == "inspect_transfer":
-        resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
-        from openvietgis_api.adapters.formats.shapefile_zip import inspect_shapefile_zip, parse_shapefile_member
-        data = Path(req["payload_path"]).read_bytes()
-        encoding = req["declared_encoding"]
-        members = inspect_shapefile_zip(data, encoding=encoding)
-        eligible = [m for m in members if m.eligible]
-        selected = req["selected_member"]
-        if selected is None and len(eligible) == 1:
-            selected = eligible[0].name
-        parsed = None
-        if any(m.name == selected for m in eligible):
-            parsed = parse_shapefile_member(
-                data, member_name=selected, declared_crs=req["declared_source_crs"],
-                declared_encoding=encoding,
-            )
-        report = {"members": [m.to_wire() for m in members], "parsed": None}
-        if parsed is not None:
-            report["parsed"] = {
-                "member_name": parsed.member_name,
-                "geometry_family": parsed.geometry_family.value,
-                "dimensions": parsed.dimensions.value,
-                "detected_crs": parsed.detected_crs,
-                "detected_encoding": parsed.detected_encoding,
-                "requires_encoding_resolution": parsed.requires_encoding_resolution,
-                "fields": [f.to_wire() for f in parsed.fields],
-                "findings": [f.to_wire() for f in parsed.findings],
-                "extent": parsed.extent,
-                "features": [
-                    {
-                        "feature_id": feature.feature_id,
-                        "attributes": feature.attributes,
-                        "geometry": {
-                            "type": feature.geometry.type,
-                            "coordinates": feature.geometry.coordinates,
-                        },
-                    }
-                    for feature in parsed.features
-                ],
-            }
-        with Path(req["out_path"]).open("w", encoding="utf-8") as handle:
-            json.dump(report, handle, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
-        print(json.dumps({"ok": True}, allow_nan=False))
-    else:
-        raise ValueError("unsupported action")
-except PlatformDomainError as exc:
-    err = {
-        "ok": False,
-        "status": exc.status_code,
-        "code": exc.code,
-        "message": exc.message,
-    }
-    if exc.details:
-        err["details"] = exc.details
-    print(json.dumps(err, allow_nan=False))
-except TransferError as exc:
-    print(json.dumps({
-        "ok": False, "status": exc.status_code,
-        "code": exc.code, "message": exc.message,
-    }, allow_nan=False))
-except Exception:
-    print(
-        json.dumps(
-            {
-                "ok": False,
-                "status": 500,
-                "code": "WORKER_FAILED",
-                "message": "offline format worker failed",
-            }
-        )
-    )
-"####;
 
 use crate::field_snapshot::MAX_PACKAGE as MAX_PACKAGE_BYTES;
 use crate::vector_export::VectorError;
@@ -254,46 +89,11 @@ fn private_directory() -> Result<WorkerScratch, WorkerError> {
     Ok(WorkerScratch(path))
 }
 
-async fn create_scratch() -> Result<WorkerScratch, WorkerError> {
-    let scratch = private_directory()?;
-    for init in PACKAGE_INITS {
-        let file = scratch.0.join(init);
-        if let Some(parent) = file.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|_| unavailable("offline scratch init failed"))?;
-        }
-        tokio::fs::write(&file, b"")
-            .await
-            .map_err(|_| unavailable("offline scratch init failed"))?;
-    }
-    for (name, source) in MODULES {
-        let file = scratch.0.join(name);
-        if let Some(parent) = file.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|_| unavailable("offline scratch write failed"))?;
-        }
-        tokio::fs::write(&file, worker_python_311_source(source))
-            .await
-            .map_err(|_| unavailable("offline scratch write failed"))?;
-    }
-    tokio::fs::write(scratch.0.join("driver.py"), DRIVER)
-        .await
-        .map_err(|_| unavailable("offline driver write failed"))?;
-    Ok(scratch)
-}
-
 async fn run_driver(
     scratch: &WorkerScratch,
     req: &impl serde::Serialize,
-    native_gpkg: bool,
+    inspector: &str,
 ) -> Result<Value, WorkerError> {
-    if !native_gpkg && !crate::raster_compute::worker_nonroot() {
-        return Err(unavailable(
-            "offline format worker requires an unprivileged Linux runtime",
-        ));
-    }
     let _permit = SLOTS
         .acquire()
         .await
@@ -313,18 +113,10 @@ async fn run_driver(
         .await
         .map_err(|_| unavailable("offline worker request staging failed"))?;
 
-    let mut command = if native_gpkg {
-        let binary = crate::field_snapshot::reader_executable()
-            .map_err(|_| unavailable("GeoPackage inspector unavailable"))?;
-        let mut cmd = tokio::process::Command::new(binary);
-        cmd.arg("--inspect-geopackage");
-        cmd
-    } else {
-        let mut cmd = tokio::process::Command::new("/usr/bin/python3");
-        cmd.args(["-E", "-s", "-B"])
-            .arg(scratch.0.join("driver.py"));
-        cmd
-    };
+    let binary = crate::field_snapshot::reader_executable()
+        .map_err(|_| unavailable("binary format inspector unavailable"))?;
+    let mut command = tokio::process::Command::new(binary);
+    command.arg(inspector);
     command
         .arg(&req_path)
         .current_dir(&scratch.0)
@@ -461,27 +253,23 @@ pub(crate) async fn inspect_transfer_payload(
     declared_source_crs: Option<i64>,
     declared_encoding: Option<&str>,
 ) -> Result<Value, WorkerError> {
-    let native_gpkg = format == "geopackage";
-    let scratch = match format {
-        "geopackage" => private_directory()?,
-        "shapefile_zip" => create_scratch().await?,
+    let inspector = match format {
+        "geopackage" => "--inspect-geopackage",
+        "shapefile_zip" => "--inspect-shapefile",
         _ => return Err(unavailable("unsupported binary import format")),
     };
+    let scratch = private_directory()?;
     let input = scratch.0.join("source.bin");
     let output = scratch.0.join("inspection.json");
     tokio::fs::write(&input, payload)
         .await
         .map_err(|_| unavailable("transfer input staging failed"))?;
     let request = json!({
-        "action": "inspect_transfer",
-        "format": format,
-        "payload_path": input.to_string_lossy(),
-        "out_path": output.to_string_lossy(),
         "selected_member": selected_member,
         "declared_source_crs": declared_source_crs,
         "declared_encoding": declared_encoding,
     });
-    run_driver(&scratch, &request, native_gpkg).await?;
+    run_driver(&scratch, &request, inspector).await?;
     let metadata = tokio::fs::metadata(&output)
         .await
         .map_err(|_| unavailable("missing transfer inspection"))?;
@@ -715,19 +503,6 @@ mod tests {
             )
             .unwrap();
         assert!(!field_metadata);
-    }
-
-    #[test]
-    fn embedded_sources_are_python_311_syntax_compatible() {
-        for (_, source) in MODULES {
-            let compatible = worker_python_311_source(source);
-            assert!(!compatible.lines().any(|line| line.starts_with("type ")));
-            if source.contains("type CoordinateTree =") {
-                assert!(compatible
-                    .lines()
-                    .any(|line| line == "CoordinateTree = tuple"));
-            }
-        }
     }
 
     #[tokio::test]

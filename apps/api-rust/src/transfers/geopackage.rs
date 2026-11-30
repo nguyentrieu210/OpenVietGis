@@ -3,26 +3,27 @@ use super::codec::{
     extent_value, is_feature_id, sanitize_field_id, Field, Finding, MAX_TRANSFER_FEATURES,
     MAX_TRANSFER_FIELDS, MAX_UPLOAD_BYTES, SUPPORTED_CRS,
 };
+#[cfg(test)]
+use super::inspection_file::BoundedWriter;
+use super::inspection_file::Request;
 use rusqlite::{limits::Limit, types::ValueRef, Connection, OpenFlags, OptionalExtension};
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashSet,
     fs::File,
-    io::{self, BufWriter, Read, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 
 mod geometry;
-mod limits;
+
 #[cfg(test)]
 mod tests;
 mod values;
 
-const REPORT_LIMIT: usize = 64 * 1024 * 1024;
 const INVALID: &str = "Unreadable GeoPackage database.";
 #[derive(Debug)]
-enum FormatError {
+pub(super) enum FormatError {
     Input(&'static str),
     Output(io::Error),
 }
@@ -42,61 +43,6 @@ impl From<serde_json::Error> for FormatError {
     }
 }
 type Result<T> = std::result::Result<T, FormatError>;
-
-#[derive(Deserialize)]
-struct Request {
-    selected_member: Option<String>,
-    declared_source_crs: Option<i64>,
-}
-
-struct BoundedWriter<W> {
-    inner: W,
-    remaining: usize,
-}
-impl<W: Write> Write for BoundedWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.len() > self.remaining {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        let n = self.inner.write(buf)?;
-        self.remaining -= n;
-        Ok(n)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-/// Invoked before starting Tokio, logging, or connecting to any service. All file
-/// names are fixed under the private staging directory created by the parent.
-pub fn inspect_file_request(request: &Path) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let _limits = limits::apply()?;
-    let parent = request.parent().ok_or("missing scratch directory")?;
-    if request.metadata()?.len() > REPORT_LIMIT as u64 {
-        return Err("request too large".into());
-    }
-    let options: Request = serde_json::from_reader(File::open(request)?)?;
-    let input = parent.join("source.bin");
-    if input.metadata()?.len() > MAX_UPLOAD_BYTES as u64 {
-        return Err("oversized input".into());
-    }
-    let mut out = BoundedWriter {
-        inner: BufWriter::new(File::create(parent.join("inspection.json"))?),
-        remaining: REPORT_LIMIT,
-    };
-    let response = match inspect(&input, options, &mut out) {
-        Ok(()) => {
-            out.flush()?;
-            json!({"ok":true})
-        }
-        Err(FormatError::Output(e)) => return Err(e.into()),
-        Err(FormatError::Input(message)) => {
-            json!({"ok":false,"status":422,"code":"INVALID_GEOPACKAGE","message":message})
-        }
-    };
-    serde_json::to_writer(io::stdout().lock(), &response)?;
-    Ok(())
-}
 
 fn ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
@@ -306,7 +252,7 @@ fn inventory(c: &Connection) -> Result<Vec<Member>> {
     Ok(members)
 }
 
-fn inspect(path: &Path, options: Request, out: &mut impl Write) -> Result<()> {
+pub(super) fn inspect(path: &Path, options: Request, out: &mut impl Write) -> Result<()> {
     let mut magic = [0; 16];
     if File::open(path)
         .and_then(|mut f| f.read_exact(&mut magic))

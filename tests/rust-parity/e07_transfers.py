@@ -17,6 +17,7 @@ import os
 import tempfile
 import time
 import zipfile
+from contextlib import chdir
 from pathlib import Path
 from uuid import uuid4
 
@@ -314,9 +315,8 @@ def main():
         parser.error("build the Rust candidate first")
     admin = os.environ.get("OVG_PARITY_PG_ADMIN_URL", baseline.DEFAULT_ADMIN_PG_URL)
     failures = []
-    with tempfile.TemporaryDirectory(prefix="ovg-e07-parity-") as directory:
+    with tempfile.TemporaryDirectory(prefix="ovg-e07-parity-") as directory, chdir(directory):
         work = Path(directory)
-        os.chdir(work)
         with database(admin) as (owner_url, runtime_url):
             artifacts = work / "artifacts"
             artifacts.mkdir()

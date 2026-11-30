@@ -1038,9 +1038,16 @@ export function ImportPanel({org,pid,busy,action,refresh,file,hidePicker}:{org:s
        <option value="">Giữ hệ tọa độ nguồn</option>
        {importCrsOptions.map(([code,title])=><option key={code} value={code}>EPSG:{code} · {title}</option>)}
      </select></label></div>
-     {i.detected_format==="shapefile_zip"&&(i.requires_encoding_resolution||encoding)&&<label>Mã hóa<input disabled={busy} value={encoding} onChange={e=>{setEncoding(e.target.value);setDirty(true)}}/></label>}
+     {i.detected_format==="shapefile_zip"&&selectedMetadata?.eligible&&<label>Bảng mã thuộc tính DBF
+       {selectedMetadata.detected_encoding?<input readOnly value={selectedMetadata.detected_encoding}/>:
+         <select value={encoding} disabled={busy} onChange={e=>{setEncoding(e.target.value);setDirty(true)}}>
+           <option value="">Chọn bảng mã của dữ liệu nguồn</option>
+           <option value="utf-8">UTF-8</option><option value="windows-1258">Windows-1258 · Tiếng Việt</option>
+           <option value="cp1252">Windows-1252</option><option value="latin-1">ISO-8859-1 · Latin-1</option>
+         </select>}
+     </label>}
      <button disabled={busy||!member} onClick={()=>void action(async()=>update(await inspectImportAsset(client,org,pid,{source_asset_id:inspection.asset.id,...scope})))}>Kiểm tra lại tệp</button>
-     {!dirty&&i.findings.map((f,index)=><p key={index} className="live-note">{f.code==="MISSING_CRS"?"Tệp thiếu thông tin hệ tọa độ. Chọn CRS nguồn rồi kiểm tra lại tệp.":f.message}</p>)}
+     {!dirty&&i.findings.map((f,index)=><p key={index} className="live-note">{f.code==="MISSING_CRS"?"Tệp thiếu thông tin hệ tọa độ. Chọn CRS nguồn rồi kiểm tra lại tệp.":f.code==="AMBIGUOUS_ENCODING"?"Tệp thiếu bảng mã cho chữ có dấu. Chọn bảng mã DBF rồi kiểm tra lại tệp.":f.message}</p>)}
      {!dirty&&i.fields.length>0&&<details className="import-fields"><summary>Trường thuộc tính ({i.fields.length})</summary>
        <table><thead><tr><th scope="col">Trường nguồn</th><th scope="col">Mã trường khi nhập</th><th scope="col">Kiểu dữ liệu</th></tr></thead>
          <tbody>{i.fields.map(field=><tr key={field.field_id}><td>{field.source_name}</td><td>{field.field_id}</td><td>{importTypes[field.type]??field.type}</td></tr>)}</tbody>

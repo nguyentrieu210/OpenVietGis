@@ -121,3 +121,9 @@ Trên Windows, Chromium đã nhập hai điểm vào PostGIS bằng API Rust, t�
 Để tái lập phần giao diện, build `apps/web-next` rồi chạy `node spec083-geopackage-import-smoke.mjs` trong thư mục đó. Dùng một dự án thử có quyền ghi. Khai báo `OPENVIETGIS_API_PROXY_PORT` cho API loopback, `OVG_IMPORT_ORG`, `OVG_IMPORT_PROJECT` và cookie phiên thử qua `OVG_IMPORT_SESSION`. Nếu cần giữ ảnh chụp, đặt `OVG_IMPORT_EVIDENCE` tới thư mục kết quả. Script tự tạo GeoPackage từ cùng fixture SQL đã dùng để đối chiếu hai bộ đọc.
 
 Web và hai điểm nhập lớp cục bộ của Studio dùng cùng component **Lớp trong tệp**. Khi chỉ có một lớp phù hợp, ứng dụng chọn sẵn; với nhiều lớp phù hợp, người dùng chọn đích danh lớp cần nhập. Studio dùng thông tin chiều hình học và mã nguồn do native host trả về để khóa mục ngoài khả năng nhập. Bài Chromium `spec074-studio-edit-smoke.mjs` dùng bản build desktop và IPC fixture, kiểm cả bảng nguồn và dự án nhận lệnh tạo lớp. Việc khai báo CRS còn thiếu hiện chỉ được nghiệm thu trên Web. Native host cục bộ còn yêu cầu mã SRS đã đăng ký trùng với mã EPSG.
+
+### Nhập Shapefile có thuộc tính tiếng Việt
+
+Trong **Quản lý nguồn dữ liệu → Vector**, chọn ZIP rồi chọn lớp cần nhập. Khi tệp không khai báo bảng mã và DBF có chữ ngoài ASCII, Workbench yêu cầu chọn UTF-8, Windows-1258, Windows-1252 hoặc Latin-1. **Kiểm tra lại tệp** cập nhật báo cáo trước khi xác nhận. Bảng mã đã nhận diện từ CPG được hiển thị chỉ đọc.
+
+Cùng bài Chromium `spec083-geopackage-import-smoke.mjs` thực hiện thêm luồng Shapefile ZIP từ mẫu khảo sát của bộ đọc Rust. Bài thử đổi giữa hai lớp có và thiếu CPG, kiểm việc khóa xác nhận khi thay bảng mã, rồi đọc lại các thuộc tính tiếng Việt và tọa độ từ lớp mới trong PostGIS. Nghiệm thu ở đây bao phủ Web và API E07 trên Windows. Luồng nhập Shapefile vào dự án cục bộ của Studio và ứng dụng điện thoại vẫn cần kiểm tra trên host tương ứng.

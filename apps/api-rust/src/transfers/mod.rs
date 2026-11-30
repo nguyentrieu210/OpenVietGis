@@ -1,12 +1,14 @@
 //! E07 import/export and durable transfer job routes (R005), matching the FastAPI wire
 //! in `apps/api/openvietgis_api/adapters/http/transfers.py`.
 //!
-//! Rust reads GeoJSON and GeoPackage and writes both binary export formats. Incoming
+//! Rust reads and writes GeoJSON, GeoPackage and Shapefile ZIP. Incoming
 //! GeoPackage and Shapefile data are inspected in resource-limited child processes.
 //! The API owns authorization, selection, CRS policy, revision pins and publication.
 
 mod codec;
-pub(crate) mod geopackage;
+mod geopackage;
+pub(crate) mod inspection_file;
+mod shapefile;
 pub(crate) mod store;
 
 use std::collections::HashMap;

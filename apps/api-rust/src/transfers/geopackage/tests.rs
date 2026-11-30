@@ -17,6 +17,7 @@ impl Fixture {
             &self.0,
             Request {
                 selected_member: name.map(str::to_owned),
+                declared_encoding: None,
                 declared_source_crs: Some(4326),
             },
             &mut out,
@@ -85,6 +86,7 @@ fn honors_report_limit_and_requires_ordinary_feature_and_metadata_tables() {
     let f = Fixture::new();
     let options = || Request {
         selected_member: None,
+        declared_encoding: None,
         declared_source_crs: None,
     };
     let mut small = BoundedWriter {

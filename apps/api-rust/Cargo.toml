@@ -29,6 +29,7 @@ bigdecimal = "0.4"
 chrono.workspace = true
 crc32fast = "1.5"
 ed25519-dalek.workspace = true
+encoding_rs = "=0.8.35"
 futures-util = { version = "0.3", default-features = false }
 hex.workspace = true
 hmac.workspace = true
