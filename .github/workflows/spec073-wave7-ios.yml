@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   unsigned-ios:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "2"
