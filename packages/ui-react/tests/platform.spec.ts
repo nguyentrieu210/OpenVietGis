@@ -29,3 +29,8 @@ test('plugin host callback, command palette and theme preferences',async({page})
  await page.getByRole('button',{name:'Command palette'}).click();await page.getByRole('button',{name:/Zoom map/}).click();await expect(page.getByTestId('platform-status')).toHaveText('zoom');
  await page.getByLabel('Theme',{exact:true}).selectOption('dark');await expect(page.locator('html')).toHaveAttribute('data-ovg-theme','dark');await page.getByLabel('Contrast').selectOption('high');await expect(page.locator('html')).toHaveAttribute('data-ovg-contrast','high');
 });
+test('revoked plugin session discards private input and output before restoration',async({page})=>{
+ await page.goto('/?platform');await page.getByLabel('Notice').fill('private draft');await page.getByRole('button',{name:'Send notice'}).click();await expect(page.getByRole('region',{name:'Read-only plugin'})).toContainText('private draft');
+ await page.getByRole('button',{name:'Revoke plugin'}).click();await expect(page.getByRole('alert')).toHaveText('Plugin unavailable');await expect(page.getByLabel('Notice')).toHaveCount(0);await expect(page.getByText('private draft')).toHaveCount(0);
+ await page.getByRole('button',{name:'Restore plugin'}).click();await expect(page.getByLabel('Notice')).toHaveValue('');await expect(page.getByRole('region',{name:'Read-only plugin'})).not.toContainText('private draft');
+});

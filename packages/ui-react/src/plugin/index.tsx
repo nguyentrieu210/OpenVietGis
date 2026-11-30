@@ -3,7 +3,7 @@ import {PluginDocumentView,validateDocumentPresentation,type UniversalNode} from
 export {PluginDocumentView,validateDocumentPresentation,type UniversalNode,type DocumentPresentation} from './document-view';
 export type UniversalSession={scopeId:string;sessionId:string;nodes:readonly UniversalNode[];actions:ReadonlySet<string>;fields:ReadonlySet<string>;invoke:(action:string,values:Readonly<Record<string,string>>)=>Promise<unknown>;isCurrent:()=>boolean};
 export function validatePresentation(session:UniversalSession){return !!session.scopeId&&!!session.sessionId&&validateDocumentPresentation(session)}
-export function PluginPanel({session}:{session:UniversalSession}){return <SessionPanel key={JSON.stringify([session.scopeId,session.sessionId])} session={session}/>}
+export function PluginPanel({session}:{session:UniversalSession}){if(!validatePresentation(session)||!session.isCurrent())return <p role="alert">Plugin unavailable</p>;return <SessionPanel key={JSON.stringify([session.scopeId,session.sessionId])} session={session}/>}
 function SessionPanel({session}:{session:UniversalSession}){
  const [values,setValues]=useState<Record<string,string>>({}),[busy,setBusy]=useState(false),[output,setOutput]=useState('');const flight=useRef(false),alive=useRef(true),latest=useRef(session);latest.current=session;
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);

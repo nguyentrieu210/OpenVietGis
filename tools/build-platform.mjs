@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,readdirSync,statSync,writeFileSync} from 'node:fs';
-import {platform,arch} from 'node:os';
+import {cpSync,existsSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {platform,arch,tmpdir} from 'node:os';
 import {relative,resolve} from 'node:path';
 const root=resolve(import.meta.dirname,'..');
 const requested=process.argv[2];
@@ -12,20 +12,47 @@ const which=cmd=>spawnSync(process.platform==='win32'?'where':'which',[cmd],{enc
 run('node',['tools/generate-ui-commands.mjs','--check']);run('node',['packages/design-tokens/generate.mjs','--check']);
 const sha256=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 const digestPath=input=>{const abs=resolve(root,input);if(!existsSync(abs))throw Error(`Expected artifact missing: ${input}`);if(statSync(abs).isFile())return {path:input,sha256:sha256(abs)};const hash=createHash('sha256');const walk=dir=>{for(const name of readdirSync(dir).sort()){const path=resolve(dir,name),st=statSync(path),rel=relative(abs,path).replaceAll('\\','/');if(st.isDirectory())walk(path);else if(st.isFile()){hash.update(rel+'\0');hash.update(readFileSync(path))}}};walk(abs);return {path:input,sha256:hash.digest('hex')};};
-const hashPaths=(inputs,predicate=()=>true)=>{const files=[];const visit=abs=>{const st=statSync(abs);if(st.isDirectory())for(const name of readdirSync(abs).sort())visit(resolve(abs,name));else if(st.isFile()){const rel=relative(root,abs).replaceAll('\\','/');if(predicate(rel))files.push([rel,abs])}};for(const input of inputs){const abs=resolve(root,input);if(existsSync(abs))visit(abs)}const hash=createHash('sha256');for(const [rel,abs] of files.sort((a,b)=>a[0].localeCompare(b[0]))){hash.update(rel+'\0');hash.update(readFileSync(abs))}return hash.digest('hex')};
+const hashPaths=(inputs,predicate=()=>true)=>{const files=[];const visit=abs=>{const st=statSync(abs);if(st.isDirectory()){if(["target","node_modules",".git",".dart_tool","build"].includes(abs.split(/[\\/]/).at(-1)))return;for(const name of readdirSync(abs).sort())visit(resolve(abs,name));}else if(st.isFile()){const rel=relative(root,abs).replaceAll('\\','/');if(predicate(rel))files.push([rel,abs])}};for(const input of inputs){const abs=resolve(root,input);if(existsSync(abs))visit(abs)}const hash=createHash('sha256');for(const [rel,abs] of files.sort((a,b)=>a[0].localeCompare(b[0]))){hash.update(rel+'\0');hash.update(readFileSync(abs))}return hash.digest('hex')};
 const compatibility=()=>({
- coreSha256:hashPaths(['Cargo.lock','crates/ovg-core']),
+ coreSha256:hashPaths(['Cargo.toml','Cargo.lock','crates'],rel=>!/(^|\/)(target|\.git)(\/|$)/.test(rel)&&(/\.(rs|toml|sql|wasm)$/.test(rel)||rel==='Cargo.lock')),
  apiContractsSha256:hashPaths(['specs'],rel=>rel.includes('/contracts/')),
- desktopIpcSha256:hashPaths(['apps/web-next/src/desktop/transport.ts','apps/desktop/src-tauri/src/main.rs','apps/desktop/src-tauri/src/command_catalog.rs']),
- clientSdkSha256:hashPaths(['packages/client-sdk/package.json','packages/client-sdk/src/generated','packages/client-sdk/src/plugin-v2-contract.ts']),
+ desktopIpcSha256:hashPaths(['apps/web-next/src/desktop/transport.ts','apps/desktop/src-tauri/src','apps/desktop/src-tauri/capabilities']),
+ clientSdkSha256:hashPaths(['packages/client-sdk/package.json','packages/client-sdk/src']),
  dartSdkSha256:hashPaths(['packages/dart-sdk/pubspec.yaml','packages/dart-sdk/lib']),
  designTokensSha256:sha256(resolve(root,'packages/design-tokens/tokens.json')),
  commandCatalogSha256:sha256(resolve(root,'packages/spatial-workspace/commands.json'))
 });
 const identity=(target,artifacts,release)=>{const pkg=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8'));const commit=output('git',['rev-parse','HEAD']);const dirty=output('git',['status','--porcelain','--untracked-files=no']);const receipt={schema:4,product:'OpenVietGIS',target,release,host:{platform:platform(),arch:arch()},source:{commit,dirty:!!dirty},versions:{repository:pkg.version??'workspace',...compatibility()},artifacts:artifacts.map(digestPath),generatedAt:new Date().toISOString()};mkdirSync(resolve(root,'dist/artifact-identity'),{recursive:true});writeFileSync(resolve(root,`dist/artifact-identity/${target}.json`),JSON.stringify(receipt,null,2)+'\n');return receipt};
-const web=()=>{run('pnpm',['--filter','@openvietgis/web-next','build']);const version=JSON.parse(readFileSync(resolve(root,'apps/web-next/package.json'),'utf8')).version;return identity('web',['apps/web-next/dist'],{productVersion:version,releaseClass:'deployment-assets',signing:'not-applicable'})};
-const desktop=()=>{if(!which('cargo'))throw Error('Desktop build requires Cargo on the current host');if(spawnSync('cargo',['tauri','--version'],{encoding:'utf8'}).status!==0)throw Error('Desktop packaging requires cargo-tauri 2.x on the current host');const bundle=platform()==='win32'?'nsis':platform()==='darwin'?'dmg':platform()==='linux'?'deb':null;if(!bundle)throw Error(`Desktop packaging is unsupported on host ${platform()}`);run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1'});run('cargo',['tauri','build','--ci','--bundles',bundle,'--config','tauri.package.conf.json'],{},resolve(root,'apps/desktop/src-tauri'));const cargo=readFileSync(resolve(root,'apps/desktop/src-tauri/Cargo.toml'),'utf8'),version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';return identity(`desktop-${platform()}-${arch()}`,['apps/desktop/src-tauri/target/release/bundle'],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build'})};
-const flutterMobile=()=>{if(!which('flutter'))throw Error('Mobile build requires Flutter on the current host');const target=process.env.OVG_MOBILE_TARGET??(platform()==='darwin'?'ios':'android');if(target==='ios'&&platform()!=='darwin')throw Error('iOS artifacts require a macOS host');if(!['ios','android'].includes(target))throw Error('OVG_MOBILE_TARGET must be android or ios');const cwd=resolve(root,'apps/mobile-flutter');const fr=args=>run('flutter',args,{},cwd);fr(['pub','get']);fr(['build',target==='ios'?'ios':'apk','--debug',...(target==='ios'?['--no-codesign']:[])]);const artifact=target==='ios'?'apps/mobile-flutter/build/ios/iphoneos/Runner.app':'apps/mobile-flutter/build/app/outputs/flutter-apk/app-debug.apk';const pubspec=readFileSync(resolve(root,'apps/mobile-flutter/pubspec.yaml'),'utf8'),version=pubspec.match(/^version:\s*(\S+)/m)?.[1]??'unknown';return identity(`mobile-${target}-${arch()}`,[artifact],{productVersion:version,releaseClass:'debug',signing:target==='ios'?'disabled':'debug-key'})};
+const web=()=>{run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'0'});const version=JSON.parse(readFileSync(resolve(root,'apps/web-next/package.json'),'utf8')).version;const dest='dist/web';rmSync(resolve(root,dest),{recursive:true,force:true});cpSync(resolve(root,'apps/web-next/dist'),resolve(root,dest),{recursive:true});return identity('web',[dest],{productVersion:version,releaseClass:'deployment-assets',signing:'not-applicable'})};
+const desktop=()=>{if(!which('cargo'))throw Error('Desktop build requires Cargo on the current host');if(spawnSync('cargo',['tauri','--version'],{encoding:'utf8',env:{...process.env,RUSTUP_TOOLCHAIN:'1.89.0'}}).status!==0)throw Error('Desktop packaging requires cargo-tauri 2.x on the current host');const bundle=platform()==='win32'?'nsis':platform()==='darwin'?'dmg':platform()==='linux'?'deb':null;if(!bundle)throw Error(`Desktop packaging is unsupported on host ${platform()}`);run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1'});run('cargo',['run','--locked','--manifest-path','infra/desktop/tooling/Cargo.toml','--','generate-icons',root],{RUSTUP_TOOLCHAIN:'1.89.0'});run('cargo',['tauri','build','--ci','--bundles',bundle,'--config','tauri.package.conf.json'],{RUSTUP_TOOLCHAIN:'1.89.0'},resolve(root,'apps/desktop/src-tauri'));const cargo=readFileSync(resolve(root,'apps/desktop/src-tauri/Cargo.toml'),'utf8'),version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';return identity(`desktop-${platform()}-${arch()}`,['apps/desktop/src-tauri/target/release/bundle'],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build'})};
+const flutterMobile=()=>{
+ const target=process.env.OVG_MOBILE_TARGET??(platform()==='darwin'?'ios':'android');
+ if(!['ios','android'].includes(target))throw Error('OVG_MOBILE_TARGET must be android or ios');
+ if(target==='ios'&&platform()!=='darwin')throw Error('iOS artifacts require a macOS host');
+ for(const cmd of ['flutter','cargo','flutter_rust_bridge_codegen','cargo-expand','python3'])if(!which(cmd))throw Error(`Mobile build requires ${cmd} on the current host`);
+ if(!/\b2\.11\.1\b/.test(output('flutter_rust_bridge_codegen',['--version'])))throw Error('Mobile build requires flutter_rust_bridge_codegen 2.11.1');
+ if(!/Flutter 3\.50\.0\b/.test(output('flutter',['--version'])))throw Error('Mobile build requires Flutter 3.50.0');
+ const temp=mkdtempSync(resolve(tmpdir(),'ovg-mobile-build-'));const host=resolve(temp,'openvietgis_mobile');
+ const env={RUSTUP_TOOLCHAIN:'1.89.0'};const python=(script,args)=>run('python3',[resolve(root,'infra/mobile',script),...args],env,host);
+ try{
+  run('flutter_rust_bridge_codegen',['create','openvietgis_mobile','--org','org.openvietgis'],env,temp);
+  const source=resolve(root,'apps/mobile-flutter');const vendor=resolve(host,'vendor');mkdirSync(vendor,{recursive:true});
+  for(const [from,to] of [['dart-sdk','openvietgis_sdk'],['ui-flutter','openvietgis_ui'],['flutter-plugin-sdk','flutter-plugin-sdk'],['design-tokens','design-tokens']])cpSync(resolve(root,'packages',from),resolve(vendor,to),{recursive:true});
+  const spec=readFileSync(resolve(source,'pubspec.yaml'),'utf8').replaceAll('../../packages/dart-sdk','vendor/openvietgis_sdk').replaceAll('../../packages/ui-flutter','vendor/openvietgis_ui').replaceAll('../../packages/flutter-plugin-sdk','vendor/flutter-plugin-sdk');
+  writeFileSync(resolve(host,'pubspec.yaml'),spec);cpSync(resolve(source,'lib'),resolve(host,'lib'),{recursive:true});
+  // Replace only generated example tests, not checked-in product tests.
+  rmSync(resolve(host,'test'),{recursive:true,force:true});cpSync(resolve(source,'test'),resolve(host,'test'),{recursive:true});
+  python('prepare-native-host.py',[root,host]);python('install-media-provider.py',[root,host]);python('enable-local-tile-bridge.py',[host]);
+  const fr=args=>run('flutter',args,env,host);fr(['pub','get']);run('flutter_rust_bridge_codegen',['generate'],env,host);
+  if(target==='android'){
+   python('patch-frb-android-sdk.py',['rust_builder/android/build.gradle']);python('patch-arm64-packaging.py',['android/app/build.gradle.kts']);python('enable-survey-permissions.py',['android/app/src/main/AndroidManifest.xml']);python('patch-cargokit-gradle.py',['rust_builder/cargokit/gradle/plugin.gradle']);
+  }else run('python3',['-c','import plistlib;from pathlib import Path;p=Path("ios/Runner/Info.plist");d=plistlib.loads(p.read_bytes());d["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey.";p.write_bytes(plistlib.dumps(d))'],env,host);
+  fr(['analyze','lib','test']);fr(['test']);fr(['build',target==='ios'?'ios':'apk','--debug',...(target==='ios'?['--no-codesign']:['--target-platform','android-arm64'])]);
+  const artifact=target==='ios'?'Runner.app':'app-debug.apk';const from=resolve(host,target==='ios'?'build/ios/iphoneos/Runner.app':'build/app/outputs/flutter-apk/app-debug.apk');
+  const dest=`dist/mobile/${target}/${artifact}`;mkdirSync(resolve(root,`dist/mobile/${target}`),{recursive:true});rmSync(resolve(root,dest),{force:true,recursive:true});cpSync(from,resolve(root,dest),{recursive:true});
+  return identity(`mobile-${target}-arm64`,[dest],{productVersion:spec.match(/^version:\s*(\S+)/m)?.[1]??'unknown',releaseClass:'debug',signing:target==='ios'?'disabled':'debug-key'});
+ }finally{rmSync(temp,{recursive:true,force:true});}
+};
 const runners={web,desktop,mobile:flutterMobile};
 if(requested!=='all'){runners[requested]();}else{
  const results=[];let failed=false;

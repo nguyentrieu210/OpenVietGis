@@ -11,8 +11,9 @@ export function PlatformDemo(){
  const filtered=useMemo(()=>{const a=rows.filter(r=>String(r.values.name).includes(query.filter));if(query.sorting[0])a.sort((a,b)=>(Number(a.values.amount)-Number(b.values.amount))*(query.sorting[0].desc?-1:1));return a},[query.filter,query.sorting]);
  const registry=useMemo(()=>{const r=new CommandRegistry();r.register({id:'map.zoom',labels:{en:'Zoom map',vi:'Thu phóng'},group:'Map',shortcut:'ctrl+shift+z',capability:'map.read',run:()=>setStatus('zoom')});return r},[]);
  const context=():CommandContext=>({scope:'project-1',locale:pref.locale,capabilities:new Set(['map.read'])});
- const session=useMemo<UniversalSession>(()=>({scopeId:'p1',sessionId:'s1',nodes:[{id:'t',kind:'text',label:'Host read-only',children:[]},{id:'i',kind:'input',label:'Notice',binding:'text',children:[]},{id:'b',kind:'button',label:'Send notice',binding:'a',children:[]}],actions:new Set(['a']),fields:new Set(['text']),isCurrent:()=>true,invoke:async(id,values)=>({id,values})}),[]);
+ const [revoked,setRevoked]=useState(false);
+ const session=useMemo<UniversalSession>(()=>({scopeId:'p1',sessionId:'s1',nodes:[{id:'t',kind:'text',label:'Host read-only',children:[]},{id:'i',kind:'input',label:'Notice',binding:'text',children:[]},{id:'b',kind:'button',label:'Send notice',binding:'a',children:[]}],actions:new Set(['a']),fields:new Set(['text']),isCurrent:()=>!revoked,invoke:async(id,values)=>({id,values})}),[revoked]);
  return <main style={{padding:12,display:'grid',gap:12}}><button onClick={()=>setOpen(true)}>Command palette</button><CommandPalette registry={registry} context={context} open={open} onOpenChange={setOpen}/><output data-testid="platform-status">{status}</output>
  <DataGrid rows={filtered.slice(query.page*query.pageSize,(query.page+1)*query.pageSize)} columns={columns} total={filtered.length} query={query} onQuery={setQuery} selection={selection} onSelection={setSelection} onEdit={async e=>setStatus(JSON.stringify(e))}/>
- <PluginPanel session={session}/><PreferencesPanel value={pref} onChange={p=>{setPref(p);applyPreferences(document.documentElement,p)}}/></main>;
+ <button onClick={()=>setRevoked(v=>!v)}>{revoked?"Restore plugin":"Revoke plugin"}</button><PluginPanel session={session}/><PreferencesPanel value={pref} onChange={p=>{setPref(p);applyPreferences(document.documentElement,p)}}/></main>;
 }
