@@ -16,6 +16,8 @@ Chuyển toàn bộ Python do repo sở hữu sang Rust native, kể cả Python
 
 Nghiệm thu chợ ứng dụng bằng hai hành trình. Người quản trị tìm plugin theo tên tiếng Việt, xem quyền và lệnh, cài vào một dự án rồi chạy lệnh trên dữ liệu thật. Sau khi gỡ, kiểm tra quyền truy cập và mở lại cùng dữ liệu sau khi cài lại. Nhà phát triển ký phiên bản bằng Rust trên máy của mình, người duyệt dùng khóa riêng biệt, người dùng nhìn thấy đúng phiên bản đã duyệt trên từng host hỗ trợ. Chạy lại với tài khoản chỉ đọc, bản đã cài lệch phiên bản, cập nhật bị gián đoạn và thao tác bằng bàn phím hoặc cảm ứng. Ghi bằng chứng riêng cho Web, cửa sổ Desktop đã đóng gói và điện thoại thật.
 
+Với tem số nhà, bắt đầu từ phương án đã duyệt trong Workbench. Chọn lô cuối, tải PDF, quét một tem trên trang đó và xác nhận bản đồ chọn đúng công trình trong đúng dự án. Kiểm cả đường dẫn có tiếng Việt, tài khoản ngoài dự án và số đã bị thu hồi trước lúc in. Dùng cùng bộ hồ sơ khi nghiệm thu bằng Chromium, máy in và camera điện thoại. Ghi kết quả riêng cho mỗi thiết bị.
+
 ## Hợp đồng dùng chung
 
 | Thành phần | Nguồn sở hữu | Hành vi cần nghiệm thu |

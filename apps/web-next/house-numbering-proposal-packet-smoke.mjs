@@ -90,7 +90,11 @@ try{
   assert.match(await decision.getAttribute("href"),/packets\/decision$/);
   assert.match(await register.getAttribute("href"),/packets\/register$/);
   assert.match(await plates.getAttribute("href"),/packets\/plates\?offset=0&limit=24$/);
-  await dialog.getByLabel("Lô QR bắt đầu từ").fill("24");
+  const qrBatch=dialog.getByLabel("Lô tem QR");
+  await qrBatch.selectOption("96");
+  await dialog.getByText("5 tem · 1 trang A4",{exact:true}).waitFor();
+  assert.match(await plates.getAttribute("href"),/offset=96&limit=24/);
+  await qrBatch.selectOption("24");
   assert.match(await plates.getAttribute("href"),/offset=24&limit=24/);
   const batch=dialog.getByLabel("Phạm vi phụ lục");
   const appendix=dialog.getByRole("link",{name:/Tải phụ lục PDF/});

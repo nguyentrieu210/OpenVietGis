@@ -106,6 +106,8 @@ def _compare(
 def seed_source(
     owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None
 ) -> str:
+    from openvietgis_api.domains.spatial.domain import GeometryDimensions, GeometryFamily, schema_revision_digest
+    schema_revision = schema_revision_digest([],GeometryFamily(family),GeometryDimensions("XY"))
     source_id = uuid4()
     with psycopg.connect(owner_url) as conn:
         conn.execute(
@@ -136,7 +138,7 @@ def seed_source(
                     {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
                 ),
                 "a" * 64,
-                "b" * 64,
+                schema_revision,
             ),
         )
         for feature_id, wkt in features.items():
@@ -155,7 +157,7 @@ def seed_source(
                     json.dumps((attributes or {}).get(feature_id, {})),
                     wkt,
                     "a" * 64,
-                    "b" * 64,
+                    schema_revision,
                 ),
             )
     return str(source_id)
@@ -4279,9 +4281,113 @@ def check_packet_pdf_forms(binary: Path, work: Path):
     )
 
 
+def check_printed_plates(binary: Path, work: Path):
+    from PIL import Image
+    import zxingcpp
+    from modules.house_numbering.proposal_packet import qr_house_link
+
+    folder = work / "printed-plates"
+    folder.mkdir()
+    org, project, source = (uuid4() for _ in range(3))
+    proposal = {
+        "status": "approved",
+        "rule_status": "authoritative",
+        "authority_ref": "QD-01",
+    }
+    features = [f"Nhà {i:03} & ngõ +~*/%" for i in range(99)] + ["🏠" * 128]
+    rows = [
+        {
+            "linked_feature_id": feature,
+            "linked_source_id": str(source),
+            "number_kind": "approved",
+            "building_state": "active",
+            "number_text": f"{i:04}",
+            "proposed_number": f"{i:04}",
+            "route_name": "Đường Đỗ Quyên",
+        }
+        for i, feature in enumerate(features, 1)
+    ]
+    payload = {
+        "action": "packet",
+        "kind": "plates",
+        "proposal": proposal,
+        "org": str(org),
+        "project": str(project),
+        "rows": rows,
+    }
+    (folder / "request.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    result = subprocess.run(
+        [binary, "--house-numbering-export"],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    req(json.loads(result.stdout) == {"ok": True}, "100-plate native worker")
+    pdf = folder / "qr-plates.pdf"
+    (folder / "output.bin").rename(pdf)
+    pages = packet_pdf_pages(pdf.read_bytes())
+    req(len(pages) == 17, "100 plates must occupy 17 A4 sheets")
+    for page_no, page in enumerate(pages, 1):
+        prefix = folder / "scan"
+        subprocess.run(
+            [
+                "pdftoppm",
+                "-f",
+                str(page_no),
+                "-l",
+                str(page_no),
+                "-singlefile",
+                "-r",
+                "300",
+                "-png",
+                pdf,
+                prefix,
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        text = page.extract_text()
+        with Image.open(prefix.with_suffix(".png")) as rendered:
+            for cell in range(6):
+                index = (page_no - 1) * 6 + cell
+                x, y = 80 + (cell % 2) * 550, 234 + (cell // 2) * 472
+                tile = rendered.crop((2 * x, 2 * y, 2 * (x + 530), 2 * (y + 445)))
+                codes = zxingcpp.read_barcodes(
+                    tile, formats=zxingcpp.BarcodeFormat.QRCode
+                )
+                if index >= len(features):
+                    req(not codes, "unexpected code in unused plate position")
+                    continue
+                expected = qr_house_link(
+                    org=org, project=project, source=source, feature=features[index]
+                )
+                req(
+                    len(codes) == 1
+                    and codes[0].text == expected
+                    and rows[index]["number_text"] in text,
+                    f"printed QR or house number differs on sheet {page_no}, cell {cell + 1}",
+                )
+    print(
+        "E15 printed QR PASS (100 slots scanned in order, 17 pages, punctuation and 128-character Unicode ID)"
+    )
+
+
 def check_packet_downloads(ctx: Ctx, proposal: str, state: str):
     path = f"/proposals/{proposal}/packets/"
     foreign = parity.session_headers(ctx.fx["session_b_token"])
+    for side in SIDES:
+        plate = ctx.call(side, "GET", path + "plates")
+        if state == "approved":
+            req(plate.status_code == 200 and len(packet_pdf_pages(plate.content)) == 1, "approved QR sheet")
+            empty = ctx.call(side,"GET",path+"plates?offset=1&limit=24")
+            req(empty.status_code in (400,422) and empty.json()["code"]=="EMPTY_PLATE_BATCH","empty QR batch")
+        else:
+            req(plate.status_code == 409 and plate.json()["code"] == "APPROVAL_REQUIRED", "unapproved QR sheets")
+        req(ctx.call(side,"GET",path+"plates",headers=foreign).status_code in (403,404),"foreign QR access")
     for kind, filename in (
         ("decision", "decision-draft.pdf"),
         ("appendix", "numbering-appendix.pdf"),
@@ -4473,8 +4579,8 @@ def check_shape_scale(ctx: Ctx) -> None:
     # The native export fixture already contains one edited building.
     org, project, actor = (ctx.fx[k] for k in ("org_a_id", "project_a_id", "user_a_id"))
     with psycopg.connect(ctx.owner_url) as conn:
-        (source,) = conn.execute(
-            "SELECT linked_source_id FROM house_numbering.buildings WHERE organization_id=%s AND project_id=%s AND linked_feature_id='survey-1'",
+        source, schema_revision = conn.execute(
+            "SELECT s.id,s.schema_revision FROM house_numbering.buildings b JOIN spatial.data_sources s ON s.id=b.linked_source_id WHERE b.organization_id=%s AND b.project_id=%s AND b.linked_feature_id='survey-1'",
             (org, project),
         ).fetchone()
         conn.execute(
@@ -4485,7 +4591,7 @@ def check_shape_scale(ctx: Ctx) -> None:
             ) SELECT %s,%s,%s,i::text,'{}',ST_SetSRID(ST_MakePoint(i, i*0.25),3857),
                      'present',%s,%s FROM generate_series(1,29999) i
         """,
-            (org, project, source, "a" * 64, "b" * 64),
+            (org, project, source, "a" * 64, schema_revision),
         )
         conn.execute(
             """
@@ -4585,7 +4691,10 @@ def main() -> int:
     ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
     ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
     ap.add_argument("--packet-pdfs", action="store_true", help="Check native decision and appendix PDFs and their reference forms (test dependency: pypdf).")
+    ap.add_argument("--scan-qr", action="store_true", help="Scan a printed Workbench plate and open its GIS feature (Poppler, zxing-cpp).")
     args = ap.parse_args()
+    if args.scan_qr:
+        args.export_browser = args.packet_pdfs = True
     if args.packet_pdfs:
         args.native_exports_only = True
     binary = args.candidate.resolve()
@@ -4657,14 +4766,50 @@ def main() -> int:
                         check_register_scale(binary, work)
                         if args.packet_pdfs:
                             check_packet_pdf_forms(binary, work)
+                        if args.scan_qr:
+                            check_printed_plates(binary, work)
                         register_id, second_id, register = check_register(ctx, *check_native_exports(ctx), packet_pdfs=args.packet_pdfs)
                         if args.export_browser:
 
                             import ezdxf
 
+                            scanner = {}
+                            if args.scan_qr:
+                                org, project = fx["org_a_id"], fx["project_a_id"]
+                                with psycopg.connect(ctx.owner_url) as conn:
+                                    source = conn.execute(
+                                        """
+                                        SELECT linked_source_id FROM house_numbering.buildings
+                                        WHERE organization_id=%s AND project_id=%s AND linked_feature_id='survey-1'""",
+                                        (org, project),
+                                    ).fetchone()[0]
+                                layers_path = f"{API}/organizations/{org}/projects/{project}/layers"
+                                created = rust.post(
+                                    layers_path,
+                                    headers=ctx.csrf,
+                                    json={
+                                        "name": "Công trình QR",
+                                        "source_id": str(source),
+                                    },
+                                )
+                                req(
+                                    created.status_code == 201,
+                                    "publish GIS layer for scanned plates: "
+                                    + created.text[:250],
+                                )
+                                req(
+                                    rust.get(layers_path, headers=ctx.h).status_code
+                                    == 200,
+                                    "scan fixture layer catalog",
+                                )
+                                scanner = {
+                                    "OVG_HN_QR_SCANNER": sys.executable,
+                                    "OVG_HN_QR_SOURCE": str(source),
+                                }
+
                             subprocess.run(
                                 ["node", "spec083-house-export-smoke.mjs"], cwd=ROOT / "apps/web-next",
-                                env={**os.environ, "OVG_HN_ORG": str(fx["org_a_id"]),
+                                env={**os.environ, **scanner, "OVG_HN_ORG": str(fx["org_a_id"]),
                                      "OVG_HN_PROJECT": str(fx["project_a_id"]), "OVG_HN_SESSION": fx["session_a_token"],
                                      "OVG_HN_DOWNLOADS": str(work), "OVG_HN_PROPOSAL": register_id,
                                      "OVG_HN_OTHER_PROPOSAL": second_id, "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port)},
@@ -4673,7 +4818,7 @@ def main() -> int:
                             req(register_parts((work / "numbering-register.xlsx").read_bytes()) == register,
                                 "downloaded Workbench register differs from the approved proposal")
                             print("E15 native proposal register PASS (draft, submitted, approved, foreign scope, browser download)")
-                            for kind, filename in (("decision","decision-draft.pdf"),("appendix","numbering-appendix.pdf")):
+                            for kind, filename in (("decision","decision-draft.pdf"),("appendix","numbering-appendix.pdf"),("plates","qr-plates.pdf")):
                                 direct = ctx.call("r","GET",f"/proposals/{register_id}/packets/{kind}")
                                 req(direct.content == (work / filename).read_bytes(), f"{kind} browser download differs from API")
                             drawing = ezdxf.readfile(work / "browser.dxf")
@@ -4774,6 +4919,26 @@ def main() -> int:
                             check_shape_scale(ctx)
                         if args.packet_pdfs:
                             check_appendix_ranges(ctx, register_id)
+                            with psycopg.connect(ctx.owner_url) as conn:
+                                retired = conn.execute(
+                                    """
+                                    UPDATE house_numbering.address_numbers n SET retired_at=now()
+                                    FROM house_numbering.proposal_items i
+                                    WHERE i.proposal_id=%s AND n.id=i.source_number_id AND n.retired_at IS NULL
+                                    """,
+                                    (register_id,),
+                                ).rowcount
+                                req(
+                                    retired == 1,
+                                    "retire the approved number in the test project",
+                                )
+                            for side in SIDES:
+                                stale = ctx.call(
+                                    side,
+                                    "GET",
+                                    f"/proposals/{register_id}/packets/plates",
+                                )
+                                req(stale.status_code==409 and stale.json()["code"]=="STALE_APPROVAL","retired number on a QR plate")
                         return 0
                     batch_hierarchy(ctx)
                     batch_buildings(ctx)

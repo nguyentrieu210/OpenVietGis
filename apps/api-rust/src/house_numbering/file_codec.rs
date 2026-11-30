@@ -16,6 +16,7 @@ mod dxf_import;
 mod export;
 mod import;
 mod packet_pdf;
+pub(super) use packet_pdf::plates::{check_plate_approval, check_plate_numbers};
 mod register;
 mod shape_import;
 mod shapefile_zip;
@@ -37,6 +38,7 @@ fn native_encoder(req: &Value) -> Option<Encoder> {
             "register" => Some(register::encode),
             "decision" => Some(packet_pdf::decision),
             "appendix" => Some(packet_pdf::appendix),
+            "plates" => Some(packet_pdf::plates::encode),
             _ => None,
         };
     }
@@ -101,6 +103,9 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         Err(AppError::Validation { code, message, .. }) => {
             serde_json::json!({"ok":false,"code":code,"message":message})
         }
+        Err(AppError::Conflict { code, message, .. }) => {
+            serde_json::json!({"ok":false,"code":code,"message":message,"conflict":true})
+        }
         Err(e) => return Err(e.into()),
     };
     serde_json::to_writer(io::stdout().lock(), &reply)?;
@@ -125,6 +130,8 @@ fn error_code(code: &str) -> &'static str {
         "APPROVAL_REQUIRED" => "APPROVAL_REQUIRED",
         "STALE_APPROVAL" => "STALE_APPROVAL",
         "INVALID_FEATURE_ID" => "INVALID_FEATURE_ID",
+        "INVALID_PLATE_BATCH" => "INVALID_PLATE_BATCH",
+        "EMPTY_PLATE_BATCH" => "EMPTY_PLATE_BATCH",
         "INVALID_PACKET_KIND" => "INVALID_PACKET_KIND",
         _ => "FORMAT_ENGINE_FAILED",
     }
@@ -139,15 +146,19 @@ pub(super) async fn run(
         Some("--house-numbering-export")
     } else if req["action"] == "parse" {
         Some("--house-numbering-import")
-    } else {
+    } else if req["action"] == "document" {
         None
-    };
-    if req["action"] == "export" && native_mode.is_none() {
+    } else if req["action"] == "packet" {
+        return Err(AppError::validation(
+            "INVALID_PACKET_KIND",
+            "Unsupported output",
+        ));
+    } else {
         return Err(AppError::validation(
             "FORMAT_ENGINE_FAILED",
             "Unsupported export format",
         ));
-    }
+    };
     if native_mode.is_none() && !crate::raster_compute::worker_nonroot() {
         return Err(unavailable());
     }

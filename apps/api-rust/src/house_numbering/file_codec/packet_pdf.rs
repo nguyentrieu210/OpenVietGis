@@ -1,4 +1,5 @@
 //! Searchable proposal PDFs. Layout coordinates match the 150 dpi packet forms.
+pub(super) mod plates;
 use super::export::{invalid_record, too_large};
 use chrono::Local;
 use ovg_core::AppError;
@@ -177,7 +178,21 @@ impl Typesetter {
     }
 }
 
-fn finish(font: Typesetter, pages: Vec<Content>, limit: usize) -> Result<Vec<u8>, AppError> {
+struct PacketPage {
+    content: Content,
+    symbols: Vec<plates::QrBitmap>,
+}
+
+impl From<Content> for PacketPage {
+    fn from(content: Content) -> Self {
+        Self {
+            content,
+            symbols: Vec::new(),
+        }
+    }
+}
+
+fn finish(font: Typesetter, pages: Vec<PacketPage>, limit: usize) -> Result<Vec<u8>, AppError> {
     let mut pdf = Pdf::new();
     pdf.catalog(Ref::new(1)).pages(PAGES).lang(TextStr("vi"));
     let ids: Vec<_> = (0..pages.len())
@@ -186,16 +201,37 @@ fn finish(font: Typesetter, pages: Vec<Content>, limit: usize) -> Result<Vec<u8>
     pdf.pages(PAGES)
         .kids(ids.iter().copied())
         .count(ids.len() as i32);
+    let mut next_image = Ref::new(9 + pages.len() as i32 * 2);
     for (page, id) in pages.into_iter().zip(ids) {
         let content = Ref::new(id.get() + 1);
-        pdf.page(id)
+        let mut sheet = pdf.page(id);
+        sheet
             .parent(PAGES)
             .media_box(Rect::new(0., 0., 1240. * PT, HEIGHT * PT))
-            .contents(content)
-            .resources()
-            .fonts()
-            .pair(Name(b"Body"), FONT_REF);
-        pdf.stream(content, &page.finish());
+            .contents(content);
+        let mut resources = sheet.resources();
+        resources.fonts().pair(Name(b"Body"), FONT_REF);
+        let first_image = next_image;
+        if !page.symbols.is_empty() {
+            let mut images = resources.x_objects();
+            for symbol in &page.symbols {
+                images.pair(Name(symbol.name.as_bytes()), next_image.bump());
+            }
+        }
+        resources.finish();
+        sheet.finish();
+        for (i, symbol) in page.symbols.iter().enumerate() {
+            let mut image =
+                pdf.image_xobject(Ref::new(first_image.get() + i as i32), &symbol.pixels);
+            image
+                .width(symbol.size)
+                .height(symbol.size)
+                .bits_per_component(1)
+                .interpolate(false)
+                .color_space()
+                .device_gray();
+        }
+        pdf.stream(content, &page.content.finish());
     }
     font.write_font(&mut pdf);
     let bytes = pdf.finish();
@@ -250,7 +286,7 @@ pub(super) fn decision(request: &Value, limit: usize) -> Result<Vec<u8>, AppErro
             false,
         )?;
     }
-    finish(font, vec![p], limit)
+    finish(font, vec![p.into()], limit)
 }
 
 fn field<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
@@ -326,7 +362,7 @@ pub(super) fn appendix(request: &Value, limit: usize) -> Result<Vec<u8>, AppErro
             18.,
             false,
         )?;
-        pages.push(p);
+        pages.push(p.into());
     }
     finish(font, pages, limit)
 }

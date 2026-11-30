@@ -22,6 +22,19 @@ type Props = { organizationId: string; projectId: string };
 
 const statusNames = { draft: "Dự thảo", submitted: "Chờ duyệt", approved: "Đã duyệt nội bộ" } as const;
 const appendixBatchSize = 100;
+const qrBatchSize = 24;
+
+function BatchSelector({label, noun, count, size, offset, onSelect}: {
+  label: string; noun: string; count: number; size: number; offset: number; onSelect: (start: number) => void;
+}) {
+  if (count <= size) return null;
+  return <label>{label}<select value={offset} onChange={e => onSelect(Number(e.target.value))}>
+    {Array.from({length: Math.ceil(count / size)}, (_, batch) => {
+      const start = batch * size;
+      return <option key={start} value={start}>{noun} {start + 1}–{Math.min(start + size,count)} trong {count}</option>;
+    })}
+  </select></label>;
+}
 
 export function ProposalPanel(props: Props) {
   return <ProjectProposals key={props.organizationId+"/"+props.projectId} {...props}/>;
@@ -377,22 +390,17 @@ function ProjectProposals({ organizationId, projectId }: Props) {
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"register")}>Xuất danh sách số nhà Excel</a>
           </div>
           {itemCount > 0 && <div className="hn-form">
-            {itemCount > appendixBatchSize && <label>Phạm vi phụ lục
-              <select value={appendixOffset} onChange={e => setAppendixOffset(Number(e.target.value))}>
-                {Array.from({length: Math.ceil(itemCount / appendixBatchSize)}, (_, page) => {
-                  const start = page * appendixBatchSize;
-                  return <option key={start} value={start}>Hồ sơ {start + 1}–{Math.min(start + appendixBatchSize, itemCount)} trong {itemCount}</option>;
-                })}
-              </select>
-            </label>}
+            <BatchSelector label="Phạm vi phụ lục" noun="Hồ sơ" count={itemCount} size={appendixBatchSize} offset={appendixOffset} onSelect={setAppendixOffset}/>
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"appendix",{offset:appendixOffset,limit:appendixBatchSize})}>Tải phụ lục PDF · hồ sơ {appendixOffset + 1}–{Math.min(appendixOffset + appendixBatchSize, itemCount)}</a>
           </div>}
           {proposal.status==="approved" ? <>
             <p className="hn-muted">Mẫu biển QR chỉ lấy số nhà đã duyệt và còn hiệu lực. QR trỏ tới bản đồ GIS nội bộ, yêu cầu tài khoản có quyền truy cập.</p>
-            <div className="hn-form"><label>Trang in QR (24 biển/trang tải)<input aria-label="Lô QR bắt đầu từ" type="number" min={0} step={24} value={qrOffset} onChange={e=>setQrOffset(Math.max(0,Number(e.target.value)||0))}/></label>
-              <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"plates",{offset:qrOffset,limit:24})}>Tải tem QR PDF</a>
+            <div className="hn-form">
+              <BatchSelector label="Lô tem QR" noun="Tem" count={itemCount} size={qrBatchSize} offset={qrOffset} onSelect={setQrOffset}/>
+              <span>{Math.min(qrBatchSize,itemCount-qrOffset)} tem · {Math.ceil(Math.min(qrBatchSize,itemCount-qrOffset)/6)} trang A4</span>
+              <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"plates",{offset:qrOffset,limit:qrBatchSize})}>Tải tem QR PDF</a>
             </div>
-          </> : <p className="hn-warning">Chỉ mở chức năng tem QR sau khi phê duyệt phương án bằng quy tắc authoritative.</p>}
+          </> : <p className="hn-warning">Có thể in tem QR sau khi phương án được duyệt theo quy tắc có căn cứ ban hành.</p>}
         </div>}
       </section>
 

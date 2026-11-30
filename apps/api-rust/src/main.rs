@@ -11,13 +11,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if args.next().is_some() {
             return Err("unexpected import argument".into());
         }
+        #[cfg(feature = "house-numbering")]
         return openvietgis_api_rust::house_numbering_import_cli();
+        #[cfg(not(feature = "house-numbering"))]
+        return Err("house-numbering module is disabled".into());
     }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--house-numbering-export")) {
         if args.next().is_some() {
             return Err("unexpected export argument".into());
         }
+        #[cfg(feature = "house-numbering")]
         return openvietgis_api_rust::house_numbering_export_cli();
+        #[cfg(not(feature = "house-numbering"))]
+        return Err("house-numbering module is disabled".into());
     }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--cad-adapter")) {
         let interpreter = args.next().ok_or("missing CAD interpreter")?;

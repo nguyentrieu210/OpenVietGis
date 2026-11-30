@@ -626,16 +626,8 @@ async fn packet(
     if rows.is_empty() {
         return Err(invalid("EMPTY_PROPOSAL", "Proposal has no items"));
     }
-    if kind == "plates"
-        && (proposal["status"] != "approved"
-            || proposal["rule_status"] != "authoritative"
-            || proposal["authority_ref"].as_str().is_none_or(str::is_empty))
-    {
-        return Err(AppError::conflict(
-            "APPROVAL_REQUIRED",
-            "Approved proposal and authoritative rule are required",
-        )
-        .into());
+    if kind == "plates" {
+        super::file_codec::check_plate_approval(&proposal)?;
     }
     if matches!(kind, "appendix" | "plates") {
         let start = usize::try_from(offset)
@@ -653,19 +645,8 @@ async fn packet(
             });
         }
     }
-    if kind == "plates"
-        && rows.iter().any(|r| {
-            r["number_kind"] != "approved"
-                || !r["retired_at"].is_null()
-                || r["building_state"] != "active"
-                || r["number_text"] != r["proposed_number"]
-        })
-    {
-        return Err(AppError::conflict(
-            "STALE_APPROVAL",
-            "An approved number was changed or retired",
-        )
-        .into());
+    if kind == "plates" {
+        super::file_codec::check_plate_numbers(&rows)?;
     }
     let bytes=super::file_codec::run(&json!({"action":"packet","proposal":proposal,"rows":rows,"kind":kind,"org":org,"project":project}),None,false).await?;
     read.commit().await?;

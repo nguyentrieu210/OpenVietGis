@@ -1,6 +1,7 @@
 import {chromium, expect} from "@playwright/test";
 import {createServer} from "vite";
 import {join} from "node:path";
+import {execFileSync} from "node:child_process";
 
 const {OVG_HN_ORG:org, OVG_HN_PROJECT:project, OVG_HN_SESSION:session,
   OVG_HN_DOWNLOADS:downloads, OPENVIETGIS_API_PROXY_PORT:port} = process.env;
@@ -10,7 +11,7 @@ let browser;
 try {
   await server.listen();
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
-  browser = await chromium.launch();
+  browser = await chromium.launch({args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
   const context = await browser.newContext({viewport:{width:1440,height:900}, serviceWorkers:"block"});
   await context.addCookies([{name:"ovg_session", value:session, url:origin, httpOnly:true}]);
   const page = await context.newPage();
@@ -147,6 +148,7 @@ try {
   for (const [label, filename] of [
     ["In dự thảo quyết định PDF","decision-draft.pdf"],
     ["Tải phụ lục PDF · hồ sơ 1–1","numbering-appendix.pdf"],
+    ["Tải tem QR PDF","qr-plates.pdf"],
   ]) {
     const saved = page.waitForEvent("download");
     await workbench.getByRole("link",{name:label,exact:true}).click();
@@ -248,6 +250,34 @@ try {
   await manager.getByRole("button",{name:"Mở",exact:true}).click();
   await expect(manager).toHaveCount(0);
   console.log("Official marketplace PASS: keyboard filters, Core status, incompatible version recovery, permissions and persisted import history");
+  if (process.env.OVG_HN_QR_SCANNER) {
+    const output=join(downloads,"printed-qr");
+    execFileSync("pdftoppm",["-f","1","-l","1","-r","180","-singlefile","-png",join(downloads,"qr-plates.pdf"),output]);
+    const href=execFileSync(process.env.OVG_HN_QR_SCANNER,["-c",
+      "from PIL import Image; import sys,zxingcpp; r=zxingcpp.read_barcodes(Image.open(sys.argv[1])); assert len(r)==1; print(r[0].text)",
+      output+".png"],{encoding:"utf8"}).trim();
+    const printed=new URL(href);
+    expect(printed.origin+printed.pathname).toBe("https://openvietgis.cloud/app");
+    expect(Object.fromEntries(printed.searchParams)).toEqual({hn_org:org,hn_project:project,hn_source:process.env.OVG_HN_QR_SOURCE,hn_feature:"survey-1"});
+    // Use the local service with the decoded target; the scanner never contacts production.
+    const scanned=await context.newPage();
+    await page.close();
+    await scanned.goto(origin+printed.pathname+printed.search);
+    const outcome=scanned.getByText(/Đã mở công trình từ QR|Không tìm thấy lớp nhà|Không thể .*QR/);
+    await expect(outcome).toHaveText("Đã mở công trình từ QR theo quyền truy cập GIS.",{timeout:30000})
+      .catch(async error=>{
+        console.error("Scanned map state:",await scanned.evaluate(()=>({
+          path:location.pathname, pendingFocus:sessionStorage.getItem("ovg:house-qr-focus:v1"),
+          mapCanvas:!!document.querySelector(".maplibregl-canvas"),
+          status:document.querySelector(".qgis-footer-warning")?.parentElement?.innerText,
+        })));
+        throw error;
+      });
+    const inspector=scanned.getByTestId("map-inspector");
+    await expect(inspector.locator("header small")).toHaveText("Công trình QR");
+    await expect(inspector.locator(".insp-id td[title]")).toHaveAttribute("title","survey-1");
+    console.log("E15 printed QR PASS (decoded PDF, authenticated project, selected layer and feature ID)");
+  }
 } finally {
   await browser?.close();
   await server.close();

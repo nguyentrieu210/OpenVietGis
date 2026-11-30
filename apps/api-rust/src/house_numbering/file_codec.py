@@ -8,13 +8,10 @@ import zipfile
 from html import escape
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
-from uuid import UUID
 
 resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024,) * 2)
 resource.setrlimit(resource.RLIMIT_CPU, (25, 30))
 resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
-import qrcode
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -23,8 +20,6 @@ class PlatformValidationError(Exception):
         super().__init__(message)
         self.code = code
 
-class PlatformConflictError(PlatformValidationError):
-    pass
 
 def _font(size: int, *, bold: bool = False) -> ImageFont.ImageFont:
     candidates = [
@@ -272,127 +267,6 @@ def _plate_pdf(number: str, route_name: str) -> bytes:
     return out.getvalue()
 
 
-WIDTH, HEIGHT = 1240, 1754
-def put(
-    draw: ImageDraw.ImageDraw,
-    value: Any,
-    x: int,
-    y: int,
-    max_width: int,
-    size: int = 24,
-    bold: bool = False,
-):
-    font = _font(size, bold=bold)
-    s = str(value)
-    while s and draw.textbbox((0, 0), s, font=font)[2] > max_width:
-        s = s[:-1]
-    if s != str(value):
-        s = (s[:-1] + "…") if len(s) > 1 else "…"
-    draw.text((x, y), s, fill="black", font=font)
-
-
-def page(title: str, note: str) -> tuple[Image.Image, ImageDraw.ImageDraw]:
-    im = Image.new("RGB", (WIDTH, HEIGHT), "white")
-    draw = ImageDraw.Draw(im)
-    draw.rectangle((55, 55, 1185, 1700), outline="#94A3B8", width=2)
-    put(draw, note, 80, 82, 1070, 22, True)
-    put(draw, title, 80, 132, 1070, 32, True)
-    draw.line((80, 186, 1160, 186), fill="black", width=2)
-    return im, draw
-
-
-def pdf(pages: list[Image.Image]) -> bytes:
-    out = io.BytesIO()
-    pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=150)
-    return out.getvalue()
-
-
-def qr_house_link(*, org: UUID, project: UUID, source: UUID, feature: str) -> str:
-    """Canonical /app URL; never use the unsupported /app/projects/... path."""
-    if not feature or len(feature) > 128:
-        raise PlatformValidationError(
-            "Invalid GIS feature id", code="INVALID_FEATURE_ID"
-        )
-    return "https://openvietgis.cloud/app?" + urlencode(
-        {
-            "hn_org": str(org),
-            "hn_project": str(project),
-            "hn_source": str(source),
-            "hn_feature": feature,
-        }
-    )
-
-
-def plates_pdf(
-    p: dict[str, Any],
-    rows: list[dict[str, Any]],
-    org: UUID,
-    project: UUID,
-    offset: int = 0,
-    limit: int = 24,
-) -> bytes:
-    if (
-        p["status"] != "approved"
-        or p["rule_status"] != "authoritative"
-        or not p.get("authority_ref")
-    ):
-        raise PlatformConflictError(
-            "Approved proposal and authoritative rule are required",
-            code="APPROVAL_REQUIRED",
-        )
-    if offset < 0 or not 1 <= limit <= 100:
-        raise PlatformValidationError(
-            "Print at most 100 QR plates", code="INVALID_PLATE_BATCH"
-        )
-    chosen = rows[offset : offset + limit]
-    if not chosen:
-        raise PlatformValidationError(
-            "No houses in this page", code="EMPTY_PLATE_BATCH"
-        )
-    if any(
-        x.get("number_kind") != "approved"
-        or x.get("retired_at") is not None
-        or x.get("building_state") != "active"
-        or x.get("number_text") != x.get("proposed_number")
-        for x in chosen
-    ):
-        raise PlatformConflictError(
-            "An approved number was changed or retired", code="STALE_APPROVAL"
-        )
-    pages = []
-    for begin in range(0, len(chosen), 6):
-        im, d = page(
-            "MẪU BIỂN QR SỐ NHÀ", "TRA CỨU NỘI BỘ – KHÔNG THAY THẾ BIỂN CHÍNH THỨC"
-        )
-        for i, row in enumerate(chosen[begin : begin + 6]):
-            x = 80 + (i % 2) * 550
-            y = 234 + (i // 2) * 472
-            d.rounded_rectangle(
-                (x, y, x + 530, y + 445), radius=12, outline="#334155", width=3
-            )
-            put(d, row["number_text"], x + 28, y + 20, 450, 70, True)
-            put(d, row.get("route_name") or "", x + 28, y + 117, 460, 23, True)
-            href = qr_house_link(
-                org=org,
-                project=project,
-                source=row["linked_source_id"],
-                feature=str(row["linked_feature_id"]),
-            )
-            qr = qrcode.QRCode(
-                error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=6, border=2
-            )
-            qr.add_data(href)
-            qr.make(fit=True)
-            qr_img = qr.make_image(fill_color="black", back_color="white").convert(
-                "RGB"
-            )
-            qr_img.thumbnail((245, 245), Image.Resampling.NEAREST)
-            im.paste(qr_img, (x + 150, y + 155))
-            put(d, "Quét QR → đăng nhập để xem trên GIS", x + 25, y + 407, 490, 18)
-        pages.append(im)
-    return pdf(pages)
-
-
 def run(req):
     action = req["action"]
     if action == "document":
@@ -404,14 +278,6 @@ def run(req):
             maps = [_map_png(snapshot, mode=mode) for mode in ("overview", "detail", "comparison")]
             render = _docx_bytes if req["format"] == "docx" else _pdf_bytes
             data = render(req["title"], req["lines"], maps)
-    elif action == "packet":
-        p, rows = req["proposal"], req["rows"]
-        kind = req["kind"]
-        if kind == "plates":
-            data = plates_pdf(p, rows, UUID(req["org"]), UUID(req["project"]),
-                              0, len(rows))
-        else:
-            raise PlatformValidationError("Unsupported output", code="INVALID_PACKET_KIND")
     else:
         raise PlatformValidationError("unsupported action")
     if not data or len(data) > 64 * 1024 * 1024:
@@ -423,8 +289,7 @@ if __name__ == "__main__":
         run(json.loads(Path("request.json").read_text("utf-8")))
         print(json.dumps({"ok": True}))
     except PlatformValidationError as error:
-        print(json.dumps({"ok": False, "code": error.code, "message": str(error),
-                          "conflict": isinstance(error, PlatformConflictError)}))
+        print(json.dumps({"ok": False, "code": error.code, "message": str(error)}))
     except Exception:  # noqa: BLE001 - the worker must return a structured error to its caller
         print(json.dumps({"ok": False, "code": "FORMAT_ENGINE_FAILED",
                           "message": "Unable to process format payload"}))
