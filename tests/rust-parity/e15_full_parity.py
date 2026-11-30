@@ -3197,6 +3197,150 @@ def read_house_shape(data: bytes):
     return fields, records, parts["prj"].decode("utf-8")
 
 
+def check_geojson_import(ctx: Ctx) -> None:
+    import hashlib
+
+    mapping = {"source_reference": "_x", "raw_number": "số nhà"}
+    options = {
+        "source_format": "geojson",
+        "origin": "survey",
+        "mapping": mapping,
+        "source_crs": 3857,
+    }
+    form = {
+        "source_format": "geojson",
+        "origin": "survey",
+        "source_crs": "3857",
+        "mapping_json": json.dumps(mapping),
+        "default_source_reference": "Khảo sát",
+    }
+
+    def post(side, data, fields=form, **kwargs):
+        filename, mime = (
+            ("nguon.csv", "text/csv")
+            if fields.get("source_format") == "csv"
+            else ("nguon.geojson", "application/geo+json")
+        )
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=fields,
+            files={"file": (filename, data, mime)},
+            **kwargs,
+        )
+
+    for side, encoding in [("o", "utf-8-sig"), ("r", "cp1258")]:
+        # The escaped key is identical on both sides, while the unescaped
+        # parcel value exercises the actual decoder. Raw bytes define replay.
+        data = (
+            '{"type":"FeatureCollection","features":[{"type":"Feature",'
+            '"geometry":{"type":"Point","coordinates":[120.5,42.25]},'
+            '"properties":{"s\\u1ed1 nhà":"Sông 12"}},{"properties":null}]}'
+        ).encode(encoding)
+        response = post(side, data)
+        req(
+            response.status_code == 201,
+            f"{side} import: {response.status_code} {response.text[:300]}",
+        )
+        receipt = response.json()
+        batch = receipt["batch"]
+        digest = hashlib.sha256(
+            data
+            + b"\0"
+            + json.dumps(options, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        req(
+            not receipt["replayed"]
+            and batch["source_fingerprint"] == digest
+            and batch["source_crs"] == 3857
+            and batch["mapping"]["encoding"] == encoding,
+            "import provenance or fingerprint",
+        )
+        req(
+            (batch["read_count"], batch["accepted_count"], batch["rejected_count"])
+            == (2, 1, 1)
+            and receipt["rejections"] == [{"row": 3, "reasons": ["missing_number"]}],
+            "import row accounting",
+        )
+        for runtime in SIDES:
+            replay = post(runtime, data)
+            req(
+                replay.status_code == 201
+                and replay.json()["replayed"]
+                and replay.json()["batch"]["id"] == batch["id"],
+                f"{side} to {runtime} did not replay committed batch",
+            )
+        with psycopg.connect(ctx.owner_url) as db:
+            count = db.execute(
+                "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number=%s AND source_reference=%s",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], "Sông 12", "120.5"),
+            ).fetchone()[0]
+        req(
+            count == (1 if side == "o" else 2),
+            "import lost an attribute, derived coordinate, or duplicated evidence",
+        )
+    # A committed import must be replayable even when its old codec is offline.
+    csv_form = {
+        **form,
+        "source_format": "csv",
+        "mapping_json": '{"raw_number":"number"}',
+    }
+    csv_form.pop("source_crs")
+    old = post("o", b"number\nCSV-12\n", csv_form)
+    req(
+        old.status_code == 201 and not old.json()["replayed"],
+        "create reference CSV batch",
+    )
+    replay = post("r", b"number\nCSV-12\n", csv_form)
+    req(
+        replay.status_code == 201
+        and replay.json()["replayed"]
+        and replay.json()["batch"]["id"] == old.json()["batch"]["id"],
+        "native replay of legacy CSV",
+    )
+    for side in SIDES:
+        for data, code in [
+            (b"{}", "IMPORT_GEOJSON"),
+            (b"\x81", "IMPORT_ENCODING"),
+            (
+                b'{"type":"FeatureCollection","features":[{"properties":4}]}',
+                "IMPORT_GEOJSON",
+            ),
+            (
+                b'{"type":"FeatureCollection","features":['
+                + b"null," * 50000
+                + b"null]}",
+                "IMPORT_ROW_LIMIT",
+            ),
+        ]:
+            response = post(side, data)
+            req(
+                response.status_code == 422 and response.json().get("code") == code,
+                f"{side}: expected {code}",
+            )
+        missing = post(
+            side, b"{}", {k: v for k, v in form.items() if k != "source_crs"}
+        )
+        req(
+            missing.status_code == 422
+            and missing.json()["code"] == "IMPORT_CRS_REQUIRED",
+            "missing source CRS",
+        )
+        denied = post(
+            side,
+            b"{}",
+            headers=parity.session_headers(
+                ctx.fx["session_b_token"],
+                **{"x-openvietgis-csrf": ctx.fx["csrf_b_token"]},
+            ),
+        )
+        req(denied.status_code in (403, 404), "foreign tenant import")
+    print(
+        "E15 GeoJSON import PASS (two encodings, source CRS, point mapping, cross-runtime replay, rejected rows and foreign tenant)"
+    )
+
+
 def check_native_exports(ctx: Ctx) -> None:
     import csv
     import hashlib
@@ -3616,6 +3760,7 @@ def main() -> int:
         help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
     ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare GeoJSON imports on both APIs.")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -3660,6 +3805,10 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
+                    if args.native_imports_only:
+                        check_geojson_import(ctx)
+                        if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
+                            return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
                         check_native_exports(ctx)
                         if args.export_browser:
@@ -3736,6 +3885,13 @@ def main() -> int:
                                 "Workbench CSV differs from requested private field",
                             )
                             print("E15 Workbench downloads PASS (DXF and Shapefile reopened, private CSV bytes checked)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute(
+                                    "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number=%s",
+                                    (ctx.fx["org_a_id"], ctx.fx["project_a_id"], "Cổng 12B"),
+                                ).fetchone()[0]
+                            req(saved == 1, "Workbench import did not commit exactly one accepted row")
+                            print("E15 Workbench GeoJSON import PASS (CRS correction, accepted/rejected counts and safe replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
                         return 0

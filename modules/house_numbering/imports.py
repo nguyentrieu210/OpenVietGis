@@ -124,15 +124,28 @@ def _parse_geojson(data: bytes) -> ParsedImport:
         payload = json.loads(decoded)
     except json.JSONDecodeError as exc:
         raise PlatformValidationError("invalid GeoJSON", code="IMPORT_GEOJSON") from exc
-    if payload.get("type") != "FeatureCollection" or not isinstance(
-        payload.get("features"), list
+    if (
+        not isinstance(payload, dict)
+        or payload.get("type") != "FeatureCollection"
+        or not isinstance(payload.get("features"), list)
     ):
         raise PlatformValidationError(
             "GeoJSON FeatureCollection required", code="IMPORT_GEOJSON"
         )
     rows: list[dict[str, Any]] = []
+    if len(payload["features"]) > 50_000:
+        raise PlatformValidationError("too many import rows", code="IMPORT_ROW_LIMIT")
     for feature in payload["features"]:
-        properties = dict(feature.get("properties") or {})
+        if not isinstance(feature, dict):
+            raise PlatformValidationError(
+                "GeoJSON feature object required", code="IMPORT_GEOJSON"
+            )
+        attrs = feature.get("properties")
+        if attrs is not None and not isinstance(attrs, dict):
+            raise PlatformValidationError(
+                "GeoJSON feature properties must be an object", code="IMPORT_GEOJSON"
+            )
+        properties = dict(attrs or {})
         geometry = feature.get("geometry")
         properties["_geometry"] = geometry
         if isinstance(geometry, dict) and geometry.get("type") == "Point":

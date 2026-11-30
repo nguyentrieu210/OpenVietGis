@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
 mod export;
+mod import;
 mod shapefile_zip;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
@@ -39,16 +40,37 @@ fn native_export(req: &Value) -> Option<Encoder> {
 
 /// Single-threaded child, started in a private directory before initializing server state.
 pub fn export_cli() -> Result<(), Box<dyn std::error::Error>> {
+    codec_cli(false)
+}
+pub fn import_cli() -> Result<(), Box<dyn std::error::Error>> {
+    codec_cli(true)
+}
+
+fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
     let _limits = crate::transfers::inspection_file::limits::apply(25, LIMIT)?;
     let input = File::open("request.json")?;
     if input.metadata()?.len() > LIMIT as u64 {
         return Err("oversized request".into());
     }
     let req: Value = serde_json::from_reader(io::BufReader::new(input))?;
-    let encode = native_export(&req).ok_or("unsupported native export")?;
-    let reply = match encode(&req, LIMIT) {
+    let (output, result) = if importing {
+        if req["action"] != "parse" || req["format"] != "geojson" {
+            return Err("unsupported native import".into());
+        }
+        let data = File::open("input.bin")?;
+        if data.metadata()?.len() > super::files::MAX_IMPORT as u64 {
+            return Err("oversized import".into());
+        }
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut io::BufReader::new(data), &mut bytes)?;
+        ("result.json", import::geojson(&bytes, LIMIT))
+    } else {
+        let encode = native_export(&req).ok_or("unsupported native export")?;
+        ("output.bin", encode(&req, LIMIT))
+    };
+    let reply = match result {
         Ok(bytes) => {
-            std::fs::write("output.bin", bytes)?;
+            std::fs::write(output, bytes)?;
             serde_json::json!({"ok":true})
         }
         Err(AppError::Validation { code, message, .. }) => {
@@ -87,14 +109,20 @@ pub(super) async fn run(
     input: Option<&[u8]>,
     result_json: bool,
 ) -> Result<Vec<u8>, AppError> {
-    let native = native_export(req).is_some();
-    if req["action"] == "export" && !native {
+    let native_mode = if native_export(req).is_some() {
+        Some("--house-numbering-export")
+    } else if req["action"] == "parse" && req["format"] == "geojson" {
+        Some("--house-numbering-import")
+    } else {
+        None
+    };
+    if req["action"] == "export" && native_mode.is_none() {
         return Err(AppError::validation(
             "FORMAT_ENGINE_FAILED",
             "Unsupported export format",
         ));
     }
-    if !native && !crate::raster_compute::worker_nonroot() {
+    if native_mode.is_none() && !crate::raster_compute::worker_nonroot() {
         return Err(unavailable());
     }
     let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
@@ -117,11 +145,11 @@ pub(super) async fn run(
             .await
             .map_err(|_| unavailable())?;
     }
-    let mut command = if native {
+    let mut command = if let Some(mode) = native_mode {
         let mut cmd = tokio::process::Command::new(
             crate::field_snapshot::reader_executable().map_err(|_| unavailable())?,
         );
-        cmd.arg("--house-numbering-export");
+        cmd.arg(mode);
         cmd
     } else {
         tokio::fs::write(scratch.0.join("driver.py"), DRIVER)

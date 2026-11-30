@@ -4,29 +4,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::ops::Range;
 
-pub(super) fn decode(bytes: &[u8], enc: &str) -> Option<String> {
-    match enc {
-        "utf-8" => std::str::from_utf8(bytes).ok().map(str::to_string),
-        "latin-1" => Some(bytes.iter().map(|&b| char::from(b)).collect()),
-        "windows-1258" | "cp1252" => {
-            let viet = enc == "windows-1258";
-            if bytes.iter().any(|b| {
-                matches!(b, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d)
-                    || (viet && matches!(b, 0x8a | 0x8e | 0x9a | 0x9e))
-            }) {
-                return None;
-            }
-            let page = if viet {
-                encoding_rs::WINDOWS_1258
-            } else {
-                encoding_rs::WINDOWS_1252
-            };
-            page.decode_without_bom_handling_and_without_replacement(bytes)
-                .map(|s| s.into_owned())
-        }
-        _ => None,
-    }
-}
+pub(super) use super::super::codec::decode_text as decode;
 fn trim_pad(data: &[u8]) -> &[u8] {
     &data[..data
         .iter()

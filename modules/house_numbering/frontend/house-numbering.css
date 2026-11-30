@@ -185,6 +185,23 @@
 }
 .hn-form textarea { min-width: 320px; min-height: 76px; }
 
+.hn-form.hn-import-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  min-inline-size: 0;
+  margin-inline: 0;
+}
+.hn-import-fields label,
+.hn-import-fields input,
+.hn-import-fields textarea {
+  min-width: 0;
+}
+.hn-import-fields input,
+.hn-import-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .hn-btn {
   display: inline-flex;
   align-items: center;

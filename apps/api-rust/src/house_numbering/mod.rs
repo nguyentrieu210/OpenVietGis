@@ -4,7 +4,7 @@ mod assignment;
 mod buildings;
 mod field;
 mod file_codec;
-pub use file_codec::export_cli;
+pub use file_codec::{export_cli, import_cli};
 mod files;
 mod hierarchy;
 mod numbering;

@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use uuid::Uuid;
 
-const MAX_IMPORT: usize = 25 * 1024 * 1024;
+pub(super) const MAX_IMPORT: usize = 25 * 1024 * 1024;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
@@ -237,30 +237,34 @@ async fn import_evidence(
             ));
         }
     }
-    let result = super::file_codec::run(
-        &json!({"action":"parse","format":format,"fingerprint_options":
-        {"source_format":format,"origin":origin,"mapping":mapping,"source_crs":source_crs}}),
-        Some(data),
-        true,
-    )
-    .await?;
-    let parsed: Value = serde_json::from_slice(&result)
-        .map_err(|_| AppError::internal("invalid import codec output"))?;
-    let fp = parsed["fingerprint"]
-        .as_str()
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| AppError::internal("invalid import fingerprint"))?;
-    let rows = parsed["rows"]
-        .as_array()
-        .filter(|r| r.len() <= 50000)
-        .ok_or_else(|| AppError::internal("invalid import rows"))?;
-    if let Some(batch) = store::import_lock(&mut edit, fp).await? {
+    let options =
+        json!({"source_format":format,"origin":origin,"mapping":mapping,"source_crs":source_crs});
+    let mut canonical = String::new();
+    crate::transfers::codec::push_canonical(&mut canonical, &options);
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::new()
+            .chain_update(data)
+            .chain_update([0])
+            .chain_update(canonical.as_bytes())
+            .finalize()
+    );
+    if let Some(batch) = store::import_lock(&mut edit, &fingerprint).await? {
         edit.commit().await?;
         return Ok((
             StatusCode::CREATED,
             Json(json!({"batch":batch,"replayed":true,"rejections":[]})),
         ));
     }
+    let result =
+        super::file_codec::run(&json!({"action":"parse","format":format}), Some(data), true)
+            .await?;
+    let parsed: Value = serde_json::from_slice(&result)
+        .map_err(|_| AppError::internal("invalid import codec output"))?;
+    let rows = parsed["rows"]
+        .as_array()
+        .filter(|r| r.len() <= 50000)
+        .ok_or_else(|| AppError::internal("invalid import rows"))?;
     let artifact = PendingArtifact::create(
         &state.config.artifact_store_dir,
         &edit,
@@ -275,7 +279,7 @@ async fn import_evidence(
         audit_actor(&auth),
         store::ImportEvidence {
             filename,
-            fingerprint: fp,
+            fingerprint: &fingerprint,
             format,
             origin,
             source_crs,

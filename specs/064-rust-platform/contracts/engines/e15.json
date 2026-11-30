@@ -3201,7 +3201,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "retain",
-      "rust_note": "Multipart CSV/XLSX/DXF evidence parsing with the Python importer stack; Rust lists import batches."
+      "rust_note": "Rust verifies project edit permission and source CRS, computes the original import fingerprint and replays committed batches under a transaction lock. A bounded Rust subprocess parses new GeoJSON evidence in UTF-8 (optional BOM) or Windows-1258. New CSV, XLSX, DXF and Shapefile ZIP imports still require the Python parser."
     },
     {
       "methods": [

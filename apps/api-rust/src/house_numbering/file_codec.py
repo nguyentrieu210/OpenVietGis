@@ -8,7 +8,6 @@ import sys
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
-from hashlib import sha256
 from html import escape
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -32,7 +31,7 @@ class PlatformValidationError(Exception):
 class PlatformConflictError(PlatformValidationError):
     pass
 
-_ALLOWED_FORMATS = {"csv", "xlsx", "geojson", "dxf", "shapefile_zip"}
+_ALLOWED_FORMATS = {"csv", "xlsx", "dxf", "shapefile_zip"}
 _ALLOWED_ORIGINS = {"certificate", "cad", "survey", "legacy", "manual"}
 _ALLOWED_CONFIDENCE = {"authoritative", "observed", "estimated"}
 
@@ -126,32 +125,6 @@ def _parse_xlsx(data: bytes) -> ParsedImport:
     return ParsedImport(rows, None)
 
 
-def _parse_geojson(data: bytes) -> ParsedImport:
-    decoded, encoding = _decode_text(data)
-    try:
-        payload = json.loads(decoded)
-    except json.JSONDecodeError as exc:
-        raise PlatformValidationError("invalid GeoJSON", code="IMPORT_GEOJSON") from exc
-    if payload.get("type") != "FeatureCollection" or not isinstance(
-        payload.get("features"), list
-    ):
-        raise PlatformValidationError(
-            "GeoJSON FeatureCollection required", code="IMPORT_GEOJSON"
-        )
-    rows: list[dict[str, Any]] = []
-    for feature in payload["features"]:
-        properties = dict(feature.get("properties") or {})
-        geometry = feature.get("geometry")
-        properties["_geometry"] = geometry
-        if isinstance(geometry, dict) and geometry.get("type") == "Point":
-            coords = geometry.get("coordinates")
-            if isinstance(coords, list) and len(coords) >= 2:
-                properties["_x"] = coords[0]
-                properties["_y"] = coords[1]
-        rows.append(properties)
-    return ParsedImport(rows, encoding)
-
-
 def _parse_dxf(data: bytes) -> ParsedImport:
     decoded, encoding = _decode_text(data)
     try:
@@ -236,7 +209,6 @@ def parse_import(source_format: str, data: bytes) -> ParsedImport:
     parser = {
         "csv": _parse_csv,
         "xlsx": _parse_xlsx,
-        "geojson": _parse_geojson,
         "dxf": _parse_dxf,
         "shapefile_zip": _parse_shapefile_zip,
     }[source_format]
@@ -794,12 +766,7 @@ def run(req):
         parsed = parse_import(fmt, data)
         if len(parsed.rows) > 50000:
             raise PlatformValidationError("too many import rows", code="IMPORT_ROW_LIMIT")
-        # Use the original canonical bytes for legacy fingerprint replay. No auth or
-        # decisions are made by the format adapter.
-        canonical = json.dumps(req["fingerprint_options"], sort_keys=True,
-                               separators=(",", ":")).encode()
-        result = {"rows": parsed.rows, "encoding": parsed.encoding,
-                  "fingerprint": sha256(data + b"\0" + canonical).hexdigest()}
+        result = {"rows": parsed.rows, "encoding": parsed.encoding}
         Path("result.json").write_text(json.dumps(result, default=str, allow_nan=False), "utf-8")
         return
     if action == "document":

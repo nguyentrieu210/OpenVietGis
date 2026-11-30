@@ -184,3 +184,11 @@ Bộ thử kiểm tài khoản khác tổ chức, người chỉ có quyền xem
 Shapefile ZIP gồm SHP, SHX, DBF, PRJ và CPG UTF-8. Với lớp có điểm, các tọa độ phải cùng hệ quy chiếu và có WKT trong PostGIS. Tên cột DBF tối đa 10 byte và phải phân biệt được sau khi rút gọn. Giá trị văn bản tối đa 254 byte, giữ nguyên ranh giới ký tự tiếng Việt. Biên nhận phân biệt số bản ghi được chọn và số điểm có tọa độ được ghi. Dùng thêm `--shapefile-30k` để dựng 30.000 công trình, xuất qua cả hai API, đọc từng tọa độ, thuộc tính, thứ tự và mã định danh rồi đối chiếu. Đây là phép thử độ đúng trên Windows. Chỉ tiêu độ trễ, bộ nhớ và đồng thời của toàn module vẫn theo ma trận E15.
 
 Trên máy Windows thử nghiệm, đặt `OVG_OGRINFO` trỏ tới `ogrinfo.exe` của QGIS 3.44.15 để đọc trực tiếp ZIP do Chromium tải qua `/vsizip/`. GDAL đọc được EPSG:3857, tọa độ (120.5, 42.25) và giá trị “Thửa mới”. Một lượt POST xuất 30.000 điểm mất 6,29 giây với Rust debug và 2,02 giây với FastAPI trên cùng máy. Phép đo gồm truy vấn và ghi artifact, chưa xác định chi phí của từng bước.
+
+## Nhập chứng cứ GeoJSON
+
+Trong **Nghiệp vụ số nhà → Nhập & đối soát**, chọn tệp, khai báo mã EPSG của tọa độ nguồn và nhập tên cột chứa số nhà. Chọn **Nhập vào dự án** để ghi lô. Biểu mẫu hiển thị số dòng đã nhận, đã loại và lý do để người dùng tìm lại đối tượng trong tệp. Gửi lại cùng tệp, cùng ánh xạ, nguồn và CRS trả về biên nhận của lô cũ. Tệp gốc và quyền sửa dự án vẫn do API quản lý.
+
+Chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --export-browser` với PostGIS dùng riêng. Hai API lần lượt nhận GeoJSON UTF-8 có BOM và Windows-1258. Phép thử đối chiếu fingerprint, mã EPSG, thuộc tính tiếng Việt, ánh xạ tọa độ điểm, số chứng cứ trong PostgreSQL và kết quả gửi lại giữa hai API. Ca lỗi gồm mã hóa sai, thiếu EPSG, cấu trúc thuộc tính sai, hơn 50.000 đối tượng và tài khoản tổ chức khác. Kiểm thêm gửi lại lô CSV đã được API tham chiếu ghi.
+
+Chromium đi từ menu Plugin đến biểu mẫu Workbench, chọn cột **Số khảo sát**, sửa mã EPSG sai rồi gửi lại. Tệp chứa hai đối tượng. Máy chủ ghi một chứng cứ **Cổng 12B**, báo thiếu số nhà cho đối tượng thứ hai. Nghiệm thu này dùng Web trên Windows, API Rust và PostGIS. Bản cài Studio và thiết bị di động còn cần kết quả riêng trong ma trận.

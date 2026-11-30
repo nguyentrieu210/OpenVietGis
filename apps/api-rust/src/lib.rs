@@ -275,3 +275,4 @@ mod tests {
 
 pub use connectors::transfer_worker::connector_transfer_cli;
 pub use house_numbering::export_cli as house_numbering_export_cli;
+pub use house_numbering::import_cli as house_numbering_import_cli;

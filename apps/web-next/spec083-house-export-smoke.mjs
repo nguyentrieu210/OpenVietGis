@@ -43,6 +43,30 @@ try {
   await form.getByLabel("Thông tin liên hệ").check();
   await form.getByLabel("Mục đích xuất dữ liệu hạn chế").fill("Bàn giao thử nghiệm");
   await download("csv");
+  await page.getByRole("button",{name:"Nhập & đối soát",exact:true}).click();
+  const importer = page.getByRole("region",{name:"Nhập nguồn chứng cứ"});
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles({
+    name:"khao-sat.geojson", mimeType:"application/geo+json",
+    buffer:Buffer.from(JSON.stringify({type:"FeatureCollection",features:[
+      {type:"Feature",geometry:{type:"Point",coordinates:[120.5,42.25]},properties:{"Số khảo sát":"Cổng 12B"}},
+      {type:"Feature",geometry:null,properties:{}}
+    ]}))
+  });
+  const epsg = importer.getByLabel("Mã EPSG của tệp nguồn");
+  await importer.getByLabel("Cột số nhà",{exact:true}).fill("Số khảo sát");
+  const submit = importer.getByRole("button",{name:"Nhập vào dự án"});
+  await submit.click();
+  await expect(epsg).toBeFocused();
+  await epsg.fill("999999999");
+  await submit.click();
+  await expect(importer.getByRole("alert")).toContainText("Không tìm thấy mã EPSG");
+  await epsg.fill("3857");
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Đã nhập tệp. Đã đọc 2 dòng, nhận 1, loại 1.");
+  await importer.getByText("Dòng cần sửa (1)",{exact:true}).click();
+  await expect(importer.getByText("Đối tượng 2 · Thiếu số nhà",{exact:true})).toBeVisible();
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
 } finally {
   await browser?.close();
   await server.close();
