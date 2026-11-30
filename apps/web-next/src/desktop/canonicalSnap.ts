@@ -1,11 +1,12 @@
-import {findScreenSnap,type XY,type Segment,type SnapKind} from "@openvietgis/spatial-workspace/snap-math";
+import {findScreenSnap,type XY,type Segment,type SnapKind,type SnapMode} from "@openvietgis/spatial-workspace/snap-math";
 type SourceSegment={a:XY;b:XY;screen:Segment};
 const dist=(a:XY,b:XY)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const sub=(a:XY,b:XY):XY=>[a[0]-b[0],a[1]-b[1]];
 const cross=(a:XY,b:XY)=>a[0]*b[1]-a[1]*b[0];
 const at=(a:XY,b:XY,t:number):XY=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
 function parameter(s:Segment,p:XY){const v=sub(s.b,s.a),d=v[0]*v[0]+v[1]*v[1];return d?Math.max(0,Math.min(1,((p[0]-s.a[0])*v[0]+(p[1]-s.a[1])*v[1])/d)):0}
-export function canonicalSnap(geometries:GeoJSON.Geometry[],target:XY,project:(p:XY)=>XY,_unproject:(p:XY)=>XY):{point:XY;kind:SnapKind}|undefined{
+export function canonicalSnap(geometries:GeoJSON.Geometry[],target:XY,project:(p:XY)=>XY,_unproject:(p:XY)=>XY,mode:SnapMode="smart",tolerance=10):{point:XY;kind:SnapKind}|undefined{
+ if(!Number.isFinite(tolerance)||tolerance<4||tolerance>25)return;
  const vertices:XY[]=[],original:XY[]=[],segments:SourceSegment[]=[];
  const path=(coords:GeoJSON.Position[],connected:boolean)=>{
   let last:XY|undefined,lastXY:XY|undefined;
@@ -24,12 +25,12 @@ export function canonicalSnap(geometries:GeoJSON.Geometry[],target:XY,project:(p
  }}
  // Screen tolerance determines the candidate; coordinates returned are on the
  // canonical XY segment, not the inverse of a clipped/projected tile edge.
- const r=findScreenSnap(target,10,"smart",vertices,segments.map(s=>s.screen));if(!r)return;
+ const r=findScreenSnap(target,tolerance,mode,vertices,segments.map(s=>s.screen));if(!r)return;
  let best:{point:XY;kind:SnapKind;distance:number}|undefined;
- const consider=(p:XY,kind:SnapKind)=>{const d=dist(project(p),target);if(d<=10&&(!best||d<best.distance))best={point:p,kind,distance:d}};
+ const consider=(p:XY,kind:SnapKind)=>{const d=dist(project(p),target);if(d<=tolerance&&(!best||d<best.distance))best={point:p,kind,distance:d}};
  if(r.kind==="vertex"){for(let i=0;i<vertices.length;i++)if(dist(vertices[i]!,r.point)<1e-7)consider(original[i]!,"vertex")}
  else if(r.kind==="intersection"){
-  const local=segments.filter(s=>dist(at(s.screen.a,s.screen.b,parameter(s.screen,target)),target)<=10).slice(0,128);
+  const local=segments.filter(s=>dist(at(s.screen.a,s.screen.b,parameter(s.screen,target)),target)<=tolerance).slice(0,128);
   for(let i=0;i<local.length;i++)for(let j=i+1;j<local.length;j++){
    const a=local[i]!,b=local[j]!,v=sub(a.b,a.a),w=sub(b.b,b.a),den=cross(v,w);if(Math.abs(den)<1e-16)continue;
    const d=sub(b.a,a.a),t=cross(d,w)/den,u=cross(d,v)/den;if(t<0||t>1||u<0||u>1)continue;
