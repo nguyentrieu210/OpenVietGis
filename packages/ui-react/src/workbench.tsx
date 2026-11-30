@@ -1,13 +1,15 @@
-import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
+import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent,type ComponentProps} from 'react';
 import {DockviewReact,EdgeGroupModule,registerModules,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview,type EdgeGroupPosition} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
 import {Button,Select} from './primitives';
+import {Popover} from './overlays';
 registerModules([EdgeGroupModule]);
 import {createPortal} from 'react-dom';
 import type {KeyboardEvent as ReactKeyboardEvent} from 'react';
 
 export type PanelSpec={id:string;title:string;render:FunctionComponent<IDockviewPanelProps>;persistent?:boolean;placement?:'left'|'right'|'below'|'within';referencePanel?:string;initialWidth?:number;initialHeight?:number;readOnlyPopout?:boolean;document?:boolean};
+const workbenchTheme={name:'ovg',className:'dockview-theme-ovg'};
 const RegistryContext=createContext<ReadonlyMap<string,PanelSpec>>(new Map());
 type WorkbenchLocale='en'|'vi';
 const labels={
@@ -89,10 +91,13 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
  const documents=new Set(specs.filter(s=>s.document).map(s=>s.id));
  const tools=api.groups.filter(g=>g!==map.group&&g.api.location.type==='grid'&&g.api.isVisible&&!g.panels.some(p=>documents.has(p.id)));
  const side=tools.filter(g=>g.height>map.group.height*.6&&g.width<width-8);
- const budget=width*(side.length>1?.5:.35);
- for(const g of side){const mapReserve=Math.min(360,Math.max(0,width-120));const limit=Math.max(120,Math.min(420,Math.floor(budget/Math.max(1,side.length)),width-mapReserve));if(g.width>limit+2)g.api.setSize({width:limit});}
+ // Preserve the user's chosen size. Only recover an actually unusable viewport.
+ const minMapWidth=Math.min(360,Math.max(120,width-120)),minMapHeight=Math.min(240,Math.max(80,height-80));
+ let missing=Math.max(0,minMapWidth-map.group.width);
+ for(const g of side){if(missing<=2)break;const take=Math.min(missing,Math.max(0,g.width-120));if(take>0){g.api.setSize({width:g.width-take});missing=Math.max(0,minMapWidth-map.group.width)}}
  const bottom=tools.filter(g=>!side.includes(g));
- for(const g of bottom){const mapReserve=Math.min(240,Math.max(0,height-80));const limit=Math.max(80,Math.min(Math.floor(height*.35),height-mapReserve));if(g.height>limit+2)g.api.setSize({height:limit});}
+ let missingHeight=Math.max(0,minMapHeight-map.group.height);
+ for(const g of bottom){if(missingHeight<=2)break;const take=Math.min(missingHeight,Math.max(0,g.height-80));if(take>0){g.api.setSize({height:g.height-take});missingHeight=Math.max(0,minMapHeight-map.group.height)}}
  // At constrained viewports, preserve the active document by tabbing secondary
  // tool groups together instead of allowing a row of narrow docks to exhaust it.
  let normalized=false;
@@ -129,31 +134,34 @@ export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],pr
  map.api.setActive();
 }
 
-export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
+export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
  const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope);
  // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost} persistLayout={persistLayout}>{children}</ScopedWorkbench>
+ return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} onSettledLayout={onSettledLayout} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost} persistLayout={persistLayout}>{children}</ScopedWorkbench>
 }
-function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
+function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
  validateRegistry(panels);
  const bodyRef=useRef<HTMLDivElement>(null);
- const sizing=useRef(false);
+ const sizing=useRef(false),dragging=useRef(false);
  const [api,setApi]=useState<DockviewApi|null>(null),[selected,setSelected]=useState('map');const disposables=useRef<{dispose:()=>void}[]>([]),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [windowBusy,setWindowBusy]=useState(false),[windowNotice,setWindowNotice]=useState('');
  const [userLocked,setUserLocked]=useState(()=>{try{const current=localStorage.getItem(storageKey+':locked'),legacy=current===null?localStorage.getItem(legacyStorageKey+':locked'):null;const value=current??legacy;if(current===null&&legacy!==null){localStorage.setItem(storageKey+':locked',legacy);localStorage.removeItem(legacyStorageKey+':locked')}return value==='1'}catch{return false}});
  const windowFlight=useRef(false);
- const live=useRef({panels,onReady,onPersistence,onWindowBusy});live.current={panels,onReady,onPersistence,onWindowBusy};
+ const live=useRef({panels,onReady,onPersistence,onWindowBusy,onSettledLayout});live.current={panels,onReady,onPersistence,onWindowBusy,onSettledLayout};
  const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
  const effectiveLock=locked||windowBusy||userLocked;
  const toggleUserLock=()=>{if(locked||windowBusy)return;setUserLocked(v=>{const next=!v;try{localStorage.setItem(storageKey+':locked',next?'1':'0')}catch{/* optional presentation preference */}return next})};
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
  const specs=new Map(panels.map(s=>[s.id,s]));
- const persist=(a:DockviewApi)=>{if(!persistLayout||windowFlight.current||a.getPopouts().length||hidden.current.size)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ const persist=(a:DockviewApi)=>{if(windowFlight.current||a.getPopouts().length||hidden.current.size)return;live.current.onSettledLayout?.(a);if(!persistLayout)return;try{const saved=saveLayout(localStorage,storageKey,a.toJSON(),live.current.panels);live.current.onPersistence?.(saved)}catch{live.current.onPersistence?.(false)}};
+ // Constraints and persistence run after the gesture/host resize settles, never
+ // while Dockview is applying a pointer delta. A constraint cannot schedule itself.
+ const settle=(a:DockviewApi)=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(!host||dragging.current||sizing.current||!host.clientWidth||!host.clientHeight)return;sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels)}finally{sizing.current=false}persist(a)},180)};
  const ready=({api:a}:DockviewReadyEvent)=>{for(const d of disposables.current)d.dispose();disposables.current=[];
   let restored=false;try{let layout=readLayout(localStorage,storageKey,panels),migrated=false;if(!layout&&legacyStorageKey!==storageKey){layout=readLayout(localStorage,legacyStorageKey,panels);migrated=!!layout}if(layout){a.fromJSON(layout);restored=true;if(migrated&&saveLayout(localStorage,storageKey,a.toJSON(),panels))localStorage.removeItem(legacyStorageKey)}}catch{/* fallback */}
   if(!restored)initPreset(a,panels,preset,managed?visiblePanels:undefined);
-  disposables.current.push(a.onDidLayoutChange(()=>{clearTimeout(timer.current);timer.current=setTimeout(()=>{const host=bodyRef.current;if(host&&!sizing.current){sizing.current=true;try{constrainWorkbench(a,host.clientWidth,host.clientHeight,live.current.panels)}finally{sizing.current=false}}persist(a)},120)}));
+  disposables.current.push(a.onDidLayoutChange(()=>{if(!sizing.current&&!dragging.current)settle(a)}));
   disposables.current.push(a.onDidRemovePopoutGroup(()=>{if(!a.getPopouts().length){reportWindow(false);setWindowNotice('');clearTimeout(timer.current);timer.current=setTimeout(()=>persist(a),120)}}));
   setApi(a);live.current.onReady?.(a);persist(a);
  };
@@ -175,7 +183,13 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  },[api,panels,managed,visiblePanels]);
  useEffect(()=>()=>{clearTimeout(timer.current);for(const d of disposables.current)d.dispose();disposables.current=[]},[]);
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
- useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0;const resize=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{if(host.clientWidth>0&&host.clientHeight>0){api.layout(host.clientWidth,host.clientHeight,true);constrainWorkbench(api,host.clientWidth,host.clientHeight,live.current.panels)}})};const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect()}},[api]);
+ useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0,lastWidth=-1,lastHeight=-1;
+  const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
+  const start=(e:PointerEvent)=>{if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('.dv-sash'))return;dragging.current=true;clearTimeout(timer.current)};
+  const finish=()=>{if(!dragging.current)return;dragging.current=false;settle(api)};
+  host.addEventListener('pointerdown',start,true);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);window.addEventListener('blur',finish);
+  const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect();host.removeEventListener('pointerdown',start,true);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);window.removeEventListener('blur',finish);dragging.current=false}
+ },[api]);
  // Dockview 8.x sashes are pointer-only. Add separator semantics and route keyboard
  // resizing back through Dockview's own pointer primitive so constraints stay canonical.
  useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;const cleanups=new Map<HTMLElement,()=>void>();
@@ -220,9 +234,14 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  <Button disabled={effectiveLock} onClick={()=>{const p=find();if(p)p.api.isMaximized()?p.api.exitMaximized():p.api.maximize()}}>{t.maximize}</Button>
  <Button disabled={locked||windowBusy} aria-pressed={userLocked} onClick={toggleUserLock}>{locale==='vi'?(userLocked?'Mở khóa bố cục':'Khóa bố cục'):(userLocked?'Unlock layout':'Lock layout')}</Button><Button disabled={effectiveLock||!canReset} onClick={()=>{if(!effectiveLock&&api&&canReset?.()===true){revealAll();resetPresetInPlace(api,panels,preset,managed?visiblePanels:undefined)}}}>{t.reset}</Button><Button disabled={effectiveLock} onClick={collapseGroup}>{locale==='vi'?'Ẩn nhóm':'Hide group'}</Button>{hiddenGroups.length>0&&<Button disabled={effectiveLock} onClick={revealAll}>{locale==='vi'?'Hiện nhóm đã ẩn':'Show hidden groups'}</Button>}{browserPopoutUrl&&<Button disabled={effectiveLock||!selectedSpec?.readOnlyPopout} onClick={()=>void popout()}>{locale==='vi'?'Tách cửa sổ':'Detach window'}</Button>}{windowBusy&&<Button onClick={rejoin}>{locale==='vi'?'Gắn lại cửa sổ':'Rejoin window'}</Button>}</>;
  const keyHandler=(e:ReactKeyboardEvent)=>{if(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||!e.altKey||!e.shiftKey||effectiveLock)return;const actions:Record<string,()=>void>={ArrowLeft:()=>move("left"),ArrowRight:()=>move("right"),ArrowDown:()=>move("bottom"),ArrowUp:()=>move("center")};const action=actions[e.key];if(action){e.preventDefault();e.stopPropagation();action()}};
- const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed?<details className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
+ const toolbar=<div className="ovg-workbench-tools" role="toolbar" aria-label={locale==='vi'?'Bố cục không gian làm việc':'Workspace layout'} onKeyDown={keyHandler}>{managed&&!compact?<details className="ovg-workbench-window-menu"><summary>{locale==='vi'?'Cửa sổ':'Window'}</summary><div>{layoutControls}</div></details>:layoutControls}{windowNotice&&<small role='status'>{windowNotice}</small>}{children}</div>;
  const compactMenu=<details className="ovg-workbench-compact"><summary>{locale==='vi'?'Bố cục bảng':'Panel layout'}</summary>{toolbar}</details>;
- const controls=compact?(controlsHost?createPortal(compactMenu,controlsHost):compactMenu):toolbar;
+ const controls=compact?(controlsHost?createPortal(managed?<Popover label={locale==='vi'?'Bố cục':'Layout'} title={locale==='vi'?'Cấu hình bố cục':'Layout configuration'}>{toolbar}</Popover>:compactMenu,controlsHost):compactMenu):toolbar;
+ // Dockview updateOptions() performs a full layout, including restoring stale
+ // split proportions. Never change option identity merely because a map renders.
+ const tabMenuRef=useRef<NonNullable<ComponentProps<typeof DockviewReact>['getTabContextMenuItems']>>(()=>[]);
+ tabMenuRef.current=({panel})=>{if(effectiveLock)return[];const map=api?.getPanel('map'),spec=specs.get(panel.id),items:Array<{label:string;action:()=>void}>=[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}];if(map&&panel.id!=='map'){if(panel.group.api.location.type==='edge')items.push({label:t.pin,action:()=>{const edge=panel.group.api.location.type==='edge'?panel.group.api.location.position:'right';panel.api.moveTo({group:map.group,position:edge==='top'?'top':edge==='bottom'?'bottom':edge==='left'?'left':'right'})}});else items.push({label:t.left,action:()=>panel.api.moveTo({group:map.group,position:'left'})},{label:t.right,action:()=>panel.api.moveTo({group:map.group,position:'right'})},{label:t.bottom,action:()=>panel.api.moveTo({group:map.group,position:'bottom'})},{label:t.tab,action:()=>panel.api.moveTo({group:map.group,position:'center'})},{label:t.float,action:()=>api?.addFloatingGroup(panel,{width:300,height:220,x:24,y:24})},{label:t.autoHide,action:()=>{const edge=edgeFor(panel);api?.revealEdgeGroupWithData(edge,{groupId:panel.group.id},{autoHide:false});api?.getEdgeGroup(edge)?.collapse();queuePersist()}})};if(spec&&!spec.persistent)items.push({label:t.close+panel.title,action:()=>panel.api.close()});return items};
+ const stableTabMenu=useMemo<NonNullable<ComponentProps<typeof DockviewReact>['getTabContextMenuItems']>>(()=>args=>tabMenuRef.current(args),[]);
  return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench">{controls}
- <div ref={bodyRef} className="ovg-workbench-body"><DockviewReact components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={{name:'ovg',className:'dockview-theme-ovg'}} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={({panel})=>{if(effectiveLock)return[];const map=api?.getPanel('map'),spec=specs.get(panel.id),items:Array<{label:string;action:()=>void}>=[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}];if(map&&panel.id!=='map'){if(panel.group.api.location.type==='edge')items.push({label:t.pin,action:()=>{const edge=panel.group.api.location.type==='edge'?panel.group.api.location.position:'right';panel.api.moveTo({group:map.group,position:edge==='top'?'top':edge==='bottom'?'bottom':edge==='left'?'left':'right'})}});else items.push({label:t.left,action:()=>panel.api.moveTo({group:map.group,position:'left'})},{label:t.right,action:()=>panel.api.moveTo({group:map.group,position:'right'})},{label:t.bottom,action:()=>panel.api.moveTo({group:map.group,position:'bottom'})},{label:t.tab,action:()=>panel.api.moveTo({group:map.group,position:'center'})},{label:t.float,action:()=>api?.addFloatingGroup(panel,{width:300,height:220,x:24,y:24})},{label:t.autoHide,action:()=>{const edge=edgeFor(panel);api?.revealEdgeGroupWithData(edge,{groupId:panel.group.id},{autoHide:false});api?.getEdgeGroup(edge)?.collapse();queuePersist()}})};if(spec&&!spec.persistent)items.push({label:t.close+panel.title,action:()=>panel.api.close()});return items}} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
+ <div ref={bodyRef} className="ovg-workbench-body" data-layout-locked={effectiveLock}><DockviewReact disableAutoResizing components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={workbenchTheme} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={stableTabMenu} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }

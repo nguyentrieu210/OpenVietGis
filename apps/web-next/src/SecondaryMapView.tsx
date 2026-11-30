@@ -1,3 +1,4 @@
+import {observeMapSize,isLayoutResize} from "./map-resize";
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {RefObject,ReactNode} from "react";
 import type {FeatureCollection} from "geojson";
@@ -21,17 +22,16 @@ export function SecondaryMapView({storageKey,primary,collection,layers,templates
  const structural=JSON.stringify((data.error?[]:prefs.order).map(id=>{const l=layers.find(x=>x.id===id)!;return {id,min:l.min,max:l.max}}));
  useEffect(()=>{
   if(!host.current)return;let m:ml.Map;
-  try{m=new ml.Map({container:host.current,style:{version:8,sources:{core:{type:"geojson",data:empty}},layers:[{id:"comparison-bg",type:"background",paint:{"background-color":"#e9eff3"}}]},...initial.current,attributionControl:false,maxPitch:60})}
+  try{m=new ml.Map({container:host.current,trackResize:false,style:{version:8,sources:{core:{type:"geojson",data:empty}},layers:[{id:"comparison-bg",type:"background",paint:{"background-color":"#e9eff3"}}]},...initial.current,attributionControl:false,maxPitch:60})}
   catch{setError("Không đủ tài nguyên WebGL để mở khung bản đồ thứ hai.");return}
-  map.current=m;let live=true,frame=0;
+  map.current=m;let live=true;
   m.addControl(new ml.NavigationControl(),"top-right");m.addControl(new ml.ScaleControl({maxWidth:100,unit:"metric"}),"bottom-left");
   const loaded=()=>{if(live)setReady(true)};
   m.on("load",loaded);
-  const moved=()=>{if(!live)return;const camera=capture(m);if(camera)setRaw(old=>({...old,camera}))};
+  const moved=(event:unknown)=>{if(!live||isLayoutResize(event))return;const camera=capture(m);if(camera)setRaw(old=>({...old,camera}))};
   m.on("moveend",moved);
-  const ro=new ResizeObserver(()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(live&&host.current?.clientWidth&&host.current.clientHeight)m.resize()})});
-  ro.observe(host.current);
-  return()=>{live=false;ro.disconnect();if(frame)cancelAnimationFrame(frame);map.current=null;m.remove()};
+  const stopResize=observeMapSize(host.current,m);
+  return()=>{live=false;stopResize();map.current=null;m.remove()};
  },[]);
  useEffect(()=>{const m=map.current;if(!m||!ready)return;
   try{const order=JSON.parse(structural) as {id:string;min:number;max:number}[];const keep=new Set(order.flatMap(l=>templates.map(t=>idFor(l.id,t.id))));
