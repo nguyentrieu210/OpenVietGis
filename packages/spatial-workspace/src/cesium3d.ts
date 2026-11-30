@@ -2,7 +2,7 @@
 import {renderBudget} from "./render-budget";
 import type * as Cesium from "cesium";
 import type {FootprintView} from "./footprint3d";
-import type {GeographicCamera,NamedModel,SelectableFootprintEngine,SharedVector,CloudPoint} from "./maplibre3d";
+import type {GeographicCamera,GeographicTarget,NamedModel,SelectableFootprintEngine,SharedVector,CloudPoint} from "./maplibre3d";
 import type {Tile} from "./tileset";
 import type {SelectableTileEngine} from "./tiles3d";
 import type {PlacedModel} from "./mesh-layer";
@@ -48,6 +48,35 @@ function getCamera(c:C,widget:Cesium.CesiumWidget,maxPitch=75):GeographicCamera{
  const heading=Math.hypot(offset.x,offset.y)>.00001?Math.atan2(-offset.x,-offset.y):camera.heading;
  const pitch=range>0?Math.asin(clamp(-offset.z/range,-1,1)):camera.pitch;
  return {longitude:c.Math.toDegrees(ll.longitude),latitude,zoom:clamp(Math.log2(40075016.6856*Math.max(.08,Math.cos(ll.latitude))/Math.max(5,range)),0,22),bearing:c.Math.toDegrees(c.Math.negativePiToPi(heading)),pitch:clamp(90+c.Math.toDegrees(pitch),0,maxPitch)};
+}
+function createLocationFocus(c: C, widget: Cesium.CesiumWidget) {
+ let marker: Cesium.Entity | undefined;
+ return (target: GeographicTarget | null) => {
+  if (marker) widget.entities.remove(marker);
+  marker = undefined;
+  if (target) {
+   const [lon, lat] = target.point;
+   const position = c.Cartesian3.fromDegrees(lon, lat);
+   marker = widget.entities.add({
+    position,
+    point: {pixelSize: 12, color: c.Color.FIREBRICK, outlineColor: c.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: 1000},
+   });
+   widget.camera.cancelFlight();
+   const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : .5;
+   if (target.extent) {
+    widget.camera.flyTo({destination: c.Rectangle.fromDegrees(...target.extent), duration});
+   } else {
+    const view = getCamera(c, widget);
+    const offset = new c.HeadingPitchRange(
+     c.Math.toRadians(view.bearing),
+     c.Math.toRadians((view.pitch ?? 0) - 90),
+     rangeFor(Math.max(15, view.zoom), lat),
+    );
+    widget.camera.flyToBoundingSphere(new c.BoundingSphere(position, 1), {offset, duration});
+   }
+  }
+  widget.scene.requestRender();
+ };
 }
 function addNavigation(c:C,widget:Cesium.CesiumWidget,surface:HTMLElement,initial:GeographicCamera,imagery:readonly ProjectImagery[]=[],legacyImagery:readonly LegacyImagery[]=[],initialBasemap?:string,onBasemapChange?:(id:string)=>void,offlineOnly=false){
  const scene=widget.scene,controller=scene.screenSpaceCameraController,E=c.CameraEventType,M=c.KeyboardEventModifier;
@@ -385,7 +414,8 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   // Render once before the mode transaction can commit.
   widget.resize();widget.render();
   if(signal.aborted)throw abortError();
-  return {select,selectModel,setLayerVisible,replaceVectors,replacePointCloud,replaceModels,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
+  const focusLocation=createLocationFocus(c,widget);
+  return {select,selectModel,setLayerVisible,focusLocation(target){if(active&&!disposed)focusLocation(target)},replaceVectors,replacePointCloud,replaceModels,onCameraSettled(handler){if(!widget||disposed)return ()=>{};return widget.scene.camera.moveEnd.addEventListener(()=>{if(active&&!disposed&&widget)handler(getCamera(c,widget))})},setMeshFrame(index){if(active&&!disposed)updateMeshFrame?.(index)},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();render()},dispose};
  }catch(e){dispose();throw e}
 }
 
@@ -414,6 +444,7 @@ export async function prepareCesiumTiles3d(host:HTMLElement,root:Tile,manifestPa
   tiles.tileFailed.addEventListener((e:{message?:string})=>{failed++;console.warn("Cesium tile failed:",e.message?.slice(0,300)??"Unknown error");if(active&&!disposed)status("CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập")});
   tiles.allTilesLoaded.addEventListener(()=>{if(active&&!disposed&&!failed)status("CesiumJS · 3D Tiles sẵn sàng")});
   widget.resize();widget.render();if(signal.aborted)throw abortError();
-  return {select(){},selectModel(){},clearFeature(){},highlightFeature(){return false},async focusFeature(){return false},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},setLayerVisible(id,value){if(id==="tileset"&&tiles&&!disposed){tiles.show=value;widget?.scene.requestRender()}},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();status(loaded?"CesiumJS · đã tải nội dung tile":failed?"CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập":"CesiumJS · đang tải 3D Tiles…");widget.scene.requestRender()},dispose};
+  const focusLocation=createLocationFocus(c,widget);
+  return {select(){},selectModel(){},focusLocation(target){if(active&&!disposed)focusLocation(target)},clearFeature(){},highlightFeature(){return false},async focusFeature(){return false},getCamera(){if(!widget||disposed)throw Error("Disposed Cesium");return getCamera(c,widget)},setLayerVisible(id,value){if(id==="tileset"&&tiles&&!disposed){tiles.show=value;widget?.scene.requestRender()}},activate(){if(disposed||!widget)throw Error("Disposed Cesium");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";widget.resize();status(loaded?"CesiumJS · đã tải nội dung tile":failed?"CesiumJS · "+failed+" tile lỗi hoặc không có quyền truy cập":"CesiumJS · đang tải 3D Tiles…");widget.scene.requestRender()},dispose};
  }catch(e){dispose();throw e}
 }

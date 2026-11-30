@@ -87,7 +87,7 @@ const StudioDockview=lazy(()=>import("./StudioDockview"));
 import {preferenceKey} from "./workspace-preferences";
 import {parseLocator,locatorMatches} from "./navigation/locator";
 import {NavigationPanel} from "./navigation/NavigationPanel";
-import {validPoint,type Place,type Places,type Point} from "./navigation/navigation";
+import {placeTarget,validPoint,type Place,type Places,type Point} from "./navigation/navigation";
 import {selectionScopePin} from "./attributes/table-columns";
 type LocatorResult=StudioSearchResult&{kind?:"layer"|"coordinate"|"place";point?:[number,number];place?:Place};
 import {executeWorkspace} from "./ai-copilot/workspace-actions";
@@ -272,7 +272,17 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  useEffect(()=>{if(workspaceMode!=="gis"||!spatialRead)closeNavigation()},[workspaceMode,spatialRead]);
  useEffect(()=>{const m=map.current;if(!ready||!m)return;const pins:ml.Marker[]=[];const add=(point:Point,color:string,label:string)=>{const el=document.createElement("div");el.className="ovg-navigation-pin";el.style.background=color;el.textContent=label;el.setAttribute("aria-hidden","true");pins.push(new ml.Marker({element:el}).setLngLat(point).addTo(m))};if(routePoints.length>1){add(routePoints[0]!,"#176b43","A");add(routePoints[routePoints.length-1]!,"#b91c1c","B")}else if(navigationPin)add(navigationPin,"#b91c1c","●");return()=>{pins.forEach(p=>p.remove())}},[ready,routePoints,navigationPin]);
  const navigationCenter=()=>{const c=map.current?.getCenter();return c?[c.lng,c.lat] as Point:null};
- const navigationFly=(p:Place,mark=true)=>{const m=map.current;if(!m)return;fit.current="full";const b=p.extent;if(b?.length===4&&b.every(Number.isFinite)&&validPoint([b[0]!,b[1]!])&&validPoint([b[2]!,b[3]!])&&(b[0]!==b[2]||b[1]!==b[3]))m.fitBounds([[Math.min(b[0]!,b[2]!),Math.min(b[1]!,b[3]!)],[Math.max(b[0]!,b[2]!),Math.max(b[1]!,b[3]!)]],{padding:80,maxZoom:18,duration:500});else m.flyTo({center:p.point,zoom:Math.max(15,m.getZoom())});flashPoint(m,p.point);if(mark)setNavigationPin(p.point)};
+ const navigationFly=(p:Place,mark=true)=>{
+  const m=map.current,target=placeTarget(p);
+  if(!m||!target)return;
+  fit.current="full";
+  if(target.extent){
+   const [west,south,east,north]=target.extent;
+   m.fitBounds([[west,south],[east<west?east+360:east,north]],{padding:80,maxZoom:18,duration:500});
+  }else m.flyTo({center:target.point,zoom:Math.max(15,m.getZoom())});
+  flashPoint(m,target.point);
+  if(mark)setNavigationPin(target.point);
+ };
  useEffect(()=>{const m=map.current;if(!ready||!m)return;const id="ovg-navigation-route",sync=()=>{if(!m.isStyleLoaded())return;const fc:FeatureCollection={type:"FeatureCollection",features:routePoints.length>1?[{type:"Feature",properties:{},geometry:{type:"LineString",coordinates:routePoints}}]:[]};const source=m.getSource(id) as ml.GeoJSONSource|undefined;if(source)source.setData(fc);else if(routePoints.length>1){m.addSource(id,{type:"geojson",data:fc});m.addLayer({id,type:"line",source:id,paint:{"line-color":"#2563eb","line-width":5,"line-opacity":0.9}})}};sync();const restore=()=>{if(!m.getSource(id))sync()};m.on("styledata",restore);m.once("idle",sync);return()=>{m.off("styledata",restore);m.off("idle",sync)}},[ready,routePoints]);
  const navigationRoute=(points:Point[])=>{setRoutePoints(points);const m=map.current;if(m&&points.length>1){fit.current="full";const b=new ml.LngLatBounds();points.forEach(p=>b.extend(p));m.fitBounds(b,{padding:{left:m.getContainer().clientWidth>720?360:36,right:36,top:36,bottom:m.getContainer().clientWidth>720?36:Math.round(m.getContainer().clientHeight*.45)},maxZoom:17,duration:500})}};
  const [mapMenu,setMapMenu]=useState<{x:number;y:number;key:string;lng:number;lat:number}|null>(null);

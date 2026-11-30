@@ -1,4 +1,4 @@
-import {MercatorCoordinate,load3dMapRuntime,type Renderer3dMap as MLMap,type SelectableFootprintEngine} from "./renderer3d";
+import {MercatorCoordinate,createMapLocationFocus,load3dMapRuntime,type Renderer3dMap as MLMap,type SelectableFootprintEngine} from "./renderer3d";
 import {customMeshLayer,type InteractiveMeshLayer,type SceneMesh} from "./mesh-layer";
 import {parseStaticModel,MODEL_MAX_BYTES,type StaticModel} from "./gltf";
 import {selectTiles,tileVertex,TRIANGLE_LIMIT,type Tile} from "./tileset";
@@ -14,11 +14,12 @@ export async function prepareTiles3d(host:HTMLElement,root:Tile,signal:AbortSign
  const {Map,NavigationControl}=await load3dMapRuntime();if(signal.aborted)throw new DOMException("Aborted","AbortError");
  const surface=document.createElement("div");surface.className="ovg-footprint-3d";surface.style.cssText="position:absolute;inset:0;visibility:hidden;pointer-events:none;z-index:5";host.append(surface);
  let map:MLMap|null=null,disposed=false,active=false,visible=true,request:AbortController|null=null,serial=0;
+ let focusLocation:SelectableFootprintEngine["focusLocation"]|undefined;
  const layers=new globalThis.Map<string,{layer:InteractiveMeshLayer;triangles:number;mesh:SceneMesh}>();
  let picked:TileHit|null=null;
  const resetHighlight=()=>{for(const item of layers.values())item.layer.setSelectedRange(0,0);map?.triggerRepaint()};
  const clearFeature=()=>{picked=null;resetHighlight();onPick?.(null)};
- const dispose=()=>{if(disposed)return;disposed=true;active=false;request?.abort();map?.remove();surface.remove();layers.clear()};
+ const dispose=()=>{if(disposed)return;disposed=true;active=false;request?.abort();focusLocation?.(null);map?.remove();surface.remove();layers.clear()};
  const clear=(uri:string)=>{if(picked?.uri===uri)clearFeature();const item=layers.get(uri);if(item){if(map?.getLayer(item.layer.id))map.removeLayer(item.layer.id);layers.delete(uri)}};
  const update=async(priority?:Tile)=>{
   if(!map||!active||disposed)return;const m=map;request?.abort();const run=new AbortController();request=run;
@@ -62,6 +63,7 @@ export async function prepareTiles3d(host:HTMLElement,root:Tile,signal:AbortSign
    if(![l,r,b,t].every(Number.isFinite)||!item.layer.setSelectedRange(first,count))return false;
    picked=hit;const center=new MercatorCoordinate((l+r)/2,(b+t)/2,0).toLngLat();m.jumpTo({center,zoom:Math.max(0,Math.min(20,Math.log2(.5/Math.max(r-l,t-b,zmax-zmin,1e-7))))});m.triggerRepaint();return true;
   };
-  return {select(){},selectModel(){},focusFeature,highlightFeature(hit,first,count){if(!active||disposed||!visible||picked?.uri!==hit.uri||picked.triangle!==hit.triangle||hit.triangle<first||hit.triangle>=first+count)return false;const layer=layers.get(hit.uri)?.layer;if(!layer||!layer.setSelectedRange(first,count))return false;map?.triggerRepaint();return true},clearFeature,setLayerVisible(_id,value){visible=value;if(!value)clearFeature();for(const item of layers.values())item.layer.setVisible(value);map?.triggerRepaint()},getCamera(){if(!map||disposed)throw Error("Disposed");const c=map.getCenter().wrap();return {longitude:c.lng,latitude:c.lat,zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch()}},activate(){if(disposed)throw Error("Disposed");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";map?.resize();void update()},dispose};
+  focusLocation=createMapLocationFocus(map);
+  return {select(){},selectModel(){},focusFeature,focusLocation(target){if(active&&!disposed)focusLocation?.(target)},highlightFeature(hit,first,count){if(!active||disposed||!visible||picked?.uri!==hit.uri||picked.triangle!==hit.triangle||hit.triangle<first||hit.triangle>=first+count)return false;const layer=layers.get(hit.uri)?.layer;if(!layer||!layer.setSelectedRange(first,count))return false;map?.triggerRepaint();return true},clearFeature,setLayerVisible(_id,value){visible=value;if(!value)clearFeature();for(const item of layers.values())item.layer.setVisible(value);map?.triggerRepaint()},getCamera(){if(!map||disposed)throw Error("Disposed");const c=map.getCenter().wrap();return {longitude:c.lng,latitude:c.lat,zoom:map.getZoom(),bearing:map.getBearing(),pitch:map.getPitch()}},activate(){if(disposed)throw Error("Disposed");active=true;surface.style.visibility="visible";surface.style.pointerEvents="auto";map?.resize();void update()},dispose};
  }catch(e){dispose();throw e}
 }

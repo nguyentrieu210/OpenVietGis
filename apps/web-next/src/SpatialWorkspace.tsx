@@ -12,6 +12,8 @@ import type {NamedModel,SelectableFootprintEngine} from "@openvietgis/spatial-wo
 import {ModeCoordinator} from "@openvietgis/spatial-workspace/coordinator";
 import {createSession,type ProjectScope,type SpatialMode,type ModeCapability} from "@openvietgis/spatial-workspace/session";
 import type {GeographicCamera} from "@openvietgis/spatial-workspace/maplibre3d";
+import {GlobePlaceSearch} from "./navigation/NavigationPanel";
+import {placeTarget,validPoint,type Place,type Point} from "./navigation/navigation";
 import {footprint3d,type Footprint} from "@openvietgis/spatial-workspace/footprint3d";
 import "./spatial-workspace.css";
 import {CadEditorPanel} from "./cad/CadEditorPanel";
@@ -93,6 +95,7 @@ export function SpatialWorkspace(props:Props){
  const tilesPath="/organizations/"+encodeURIComponent(scope.organizationId)+"/projects/"+encodeURIComponent(scope.projectId)+"/3d/tilesets";
  const [tilesOpen,setTilesOpen]=useState(false),[tileset,setTileset]=useState<TilesetRecord|null>(null),[tilesBusy,setTilesBusy]=useState(false),[legacyTiles,setLegacyTiles]=useState(false);
  const [tileFeature,setTileFeature]=useState<TileFeature|null>(null),[tileMessage,setTileMessage]=useState(""),[tileNavigating,setTileNavigating]=useState(false);const tileAction=useRef<((target:"gis"|CadLink)=>void)|null>(null);
+ const [globeSearch,setGlobeSearch]=useState(false);
  const [sceneCatalog,setSceneCatalog]=useState(false),[catalogBusy,setCatalogBusy]=useState(false),[savedScene,setSavedScene]=useState<SceneRecord|null>(null),[savedView,setSavedView]=useState<SceneProfile|null>(null);
  const [session,setSession]=useState(()=>createSession(scope)),[field,setField]=useState(""),[docs,setDocs]=useState<CadVersion[]>([]),[cadBusy,setCadBusy]=useState(false),[cadPublished,setCadPublished]=useState(false),[picked,setPicked]=useState(""),[focus,setFocus]=useState<CadLink|null>(null),[sourceLinks,setSourceLinks]=useState<{key:string;items:CadLink[]}>({key:"",items:[]});
  const [meshFrame,setMeshFrame]=useState(0),[meshPlaying,setMeshPlaying]=useState(false);
@@ -184,6 +187,29 @@ export function SpatialWorkspace(props:Props){
  const terrainAvailable=!!terrainMap&&props.mapReady===true&&props.canRead&&!props.blocked&&!session.pending&&active==="gis";
  useEffect(()=>{if(active!=="gis"||!props.canRead||props.blocked)setSurveyTerrain(false)},[active,props.canRead,props.blocked]);
  const empty3d=active==="3d"&&sceneLayers.length===0&&!tileset;
+ const globeReady=active==="3d"&&props.canRead&&!session.pending;
+ useEffect(()=>{
+  if(globeReady)return;
+  engineRef.current?.focusLocation(null);
+  setGlobeSearch(false);
+ },[globeReady]);
+ const closeGlobeSearch=()=>{
+  engineRef.current?.focusLocation(null);
+  setGlobeSearch(false);
+ };
+ const globeCenter=():Point|null=>{
+  if(!latest.current.props.canRead||controller.current?.state.active!=="3d")return null;
+  const camera=engineRef.current?.getCamera();
+  const point=camera&&[camera.longitude,camera.latitude];
+  return validPoint(point)?point:null;
+ };
+ const focusGlobePlace=(place:Place):boolean=>{
+  if(!latest.current.props.canRead||controller.current?.state.active!=="3d"||controller.current.state.pending)return false;
+  const target=placeTarget(place),engine=engineRef.current;
+  if(!target||!engine)return false;
+  engine.focusLocation(target);
+  return true;
+ };
  useEffect(()=>{if(!empty3d||!props.canRead)return;const capture=()=>{if(!latest.current.props.canRead||controller.current?.state.active!=="3d")return;try{const camera=validGlobeCamera(engineRef.current?.getCamera());if(camera)writePreference(globeResumeKey,camera)}catch{}};const timer=window.setInterval(capture,2000);window.addEventListener("pagehide",capture);return()=>{clearInterval(timer);window.removeEventListener("pagehide",capture)}},[empty3d,props.canRead,globeResumeKey]);
 
  useEffect(()=>{
@@ -267,7 +293,7 @@ export function SpatialWorkspace(props:Props){
  const cadLinks=<section aria-label="Liên kết bản vẽ với GIS"><h3>Liên kết bản vẽ với GIS</h3><p>{props.canEdit?"Có quyền biên tập CAD":"Chỉ đọc"}</p>{cadPanelLinks.length?<>{cadPanelLinks.map(link=><article key={link.document_id+":"+link.version+":"+link.handle+":"+link.layer_id}><strong>{link.filename} · v{link.version}</strong><p>{link.layer_name} · {link.handle}</p><small>{link.original_revision?"Phiên bản nguồn":"GIS đã thay đổi từ lần nhập"}</small><div><button type="button" disabled={cadBusy||props.blocked||!!session.pending} onClick={()=>void pickLink(link,"gis")}>Xem trong GIS</button><button type="button" disabled={cadBusy||props.blocked||!!session.pending} onClick={()=>void pickLink(link,"3d")}>Xem trong 3D</button></div></article>)}</>:<p>Chọn hoặc tra cứu đối tượng liên kết trong bản vẽ để xem nguồn GIS.</p>}</section>;
  const topbar=document.getElementById("ovg-workspace-topbar");
  const workspaceSwitch=<div className="ovg-workspace-switch" role="group" aria-label="Không gian làm việc"><button aria-pressed={!restoringCad&&active!=="cad"} disabled={restoringCad} onClick={()=>{if(active==="cad")void go("gis")}}>GIS</button><button aria-pressed={restoringCad||active==="cad"} disabled={restoringCad} aria-disabled={!capability("cad").available} onClick={()=>void go("cad")}>CAD</button></div>;
- const mapSwitch=<div className="ovg-map-mode" role="group" aria-label="Chế độ bản đồ"><button aria-pressed={active==="gis"&&!surveyTerrain} onClick={()=>{setSurveyTerrain(false);void go("gis")}}>2D</button><button aria-pressed={active==="gis"&&surveyTerrain} disabled={!terrainAvailable} title="Địa hình thực tế trên bản đồ GIS (MapLibre)" onClick={()=>setSurveyTerrain(true)}>Địa hình 3D</button><button aria-pressed={active==="3d"} aria-disabled={!capability("3d").available} title="Địa cầu 3D nâng cao · Cesium" onClick={()=>void go("3d")}>Địa cầu</button><details className="ovg-map-3d-options"><summary aria-label="Thiết lập 3D" title="Dữ liệu và hiển thị 3D">⚙</summary><div className="ovg-map-3d-options-body">{props.onEngineering&&<button disabled={active!=="gis"||!props.canRead||props.blocked||!!session.pending} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setSurveyTerrain(false);props.onEngineering?.()}}>Địa hình kỹ thuật · DEM / TIN</button>}{active==="3d"&&<small>Chuyển 2D để thiết lập nguồn hoặc biên tập dữ liệu.</small>}<label>Chiều cao 3D (m) <select id="ovg-3d-height" disabled={!!tileset||tilesBusy||active!=="gis"||!props.canRead||!!session.pending} value={field} onChange={e=>setField(e.target.value)}><option value="">Chọn trường số</option>{props.canRead&&options.map(o=><option key={o.key} value={o.key}>{o.label}</option>)}</select></label><button disabled={!!tileset||tilesBusy||active!=="gis"||!props.canRead||!!session.pending} aria-expanded={settings&&active==="gis"} onClick={()=>setSettings(v=>!v)}>3D nâng cao</button><button disabled={!!tileset||tilesBusy||!props.canRead||!!session.pending||catalogBusy||sceneBusy} aria-expanded={sceneCatalog} onClick={()=>setSceneCatalog(v=>!v)}>Cảnh 3D</button><button disabled={active!=="gis"||!props.canRead||!!session.pending||tilesBusy||catalogBusy||sceneBusy} aria-expanded={tilesOpen&&active==="gis"} onClick={()=>setTilesOpen(v=>!v)}>3D Tiles{tileset?" · "+tileset.name:""}</button></div></details></div>;
+ const mapSwitch=<div className="ovg-map-mode" role="group" aria-label="Chế độ bản đồ"><button aria-pressed={active==="gis"&&!surveyTerrain} onClick={()=>{setSurveyTerrain(false);void go("gis")}}>2D</button><button aria-pressed={active==="gis"&&surveyTerrain} disabled={!terrainAvailable} title="Địa hình thực tế trên bản đồ GIS (MapLibre)" onClick={()=>setSurveyTerrain(true)}>Địa hình 3D</button><button aria-pressed={active==="3d"} aria-disabled={!capability("3d").available} title="Địa cầu 3D nâng cao · Cesium" onClick={()=>void go("3d")}>Địa cầu</button>{globeReady&&<button type="button" aria-pressed={globeSearch} onClick={()=>globeSearch?closeGlobeSearch():setGlobeSearch(true)}>Tìm địa điểm 3D</button>}<details className="ovg-map-3d-options"><summary aria-label="Thiết lập 3D" title="Dữ liệu và hiển thị 3D">⚙</summary><div className="ovg-map-3d-options-body">{props.onEngineering&&<button disabled={active!=="gis"||!props.canRead||props.blocked||!!session.pending} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setSurveyTerrain(false);props.onEngineering?.()}}>Địa hình kỹ thuật · DEM / TIN</button>}{active==="3d"&&<small>Chuyển 2D để thiết lập nguồn hoặc biên tập dữ liệu.</small>}<label>Chiều cao 3D (m) <select id="ovg-3d-height" disabled={!!tileset||tilesBusy||active!=="gis"||!props.canRead||!!session.pending} value={field} onChange={e=>setField(e.target.value)}><option value="">Chọn trường số</option>{props.canRead&&options.map(o=><option key={o.key} value={o.key}>{o.label}</option>)}</select></label><button disabled={!!tileset||tilesBusy||active!=="gis"||!props.canRead||!!session.pending} aria-expanded={settings&&active==="gis"} onClick={()=>setSettings(v=>!v)}>3D nâng cao</button><button disabled={!!tileset||tilesBusy||!props.canRead||!!session.pending||catalogBusy||sceneBusy} aria-expanded={sceneCatalog} onClick={()=>setSceneCatalog(v=>!v)}>Cảnh 3D</button><button disabled={active!=="gis"||!props.canRead||!!session.pending||tilesBusy||catalogBusy||sceneBusy} aria-expanded={tilesOpen&&active==="gis"} onClick={()=>setTilesOpen(v=>!v)}>3D Tiles{tileset?" · "+tileset.name:""}</button></div></details></div>;
  return <div className="ovg-spatial-workspace" data-workspace-mode={restoringCad?"cad-loading":active}>
  {topbar?createPortal(workspaceSwitch,topbar):workspaceSwitch}
  {props.sceneDockHost&&active==="3d"&&props.canRead&&createPortal(<>{empty3d?<p role="status">Chưa có lớp trong cảnh 3D.</p>:sceneControls}</>,props.sceneDockHost)}
@@ -283,6 +309,7 @@ export function SpatialWorkspace(props:Props){
  </div>
  {props.mapHost===undefined&&<div ref={setFallbackHost} className="ovg-test-map-host"/>}
  {(props.mapHost??fallbackHost)&&createPortal(<><div className="ovg-map-3d-host" ref={map3dHost} data-ovg-alternate-active={active==="3d"?active:undefined} style={{visibility:active==="3d"&&props.canRead?"visible":"hidden",pointerEvents:active==="3d"&&props.canRead?"auto":"none"}}>
+ {globeReady&&globeSearch&&<GlobePlaceSearch client={client} center={globeCenter} focusPlace={focusGlobePlace} close={closeGlobeSearch}/>}
  {active==="3d"&&props.canRead&&empty3d&&<small className="ovg-shared-3d-caption">GIS 3D · lớp vector đã tải · tối đa 5.000 đối tượng / 100.000 đỉnh</small>}{active==="3d"&&props.canRead&&!empty3d&&<><div className="ovg-3d-note">{tileset&&(tileset.provenance?.feature_picking===true||legacyTiles)?"3D Tiles · MapLibre (tương thích)":"CesiumJS · 3D"} · {sceneInfo}{picked&&" · Đối tượng: "+picked}</div>{!props.sceneDockHost&&sceneControls}</>}
  </div>{active!=="cad"&&mapSwitch}{surveyTerrain&&active==="gis"&&props.canRead&&!props.blocked&&terrainMap&&<SurveyTerrain map={terrainMap} onClose={()=>setSurveyTerrain(false)}/>}</>,(props.mapHost??fallbackHost)!)}</div></div>;
 }

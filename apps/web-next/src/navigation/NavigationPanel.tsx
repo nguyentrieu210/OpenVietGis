@@ -103,6 +103,36 @@ function Address({client,label,value,setValue,point,setPoint,center,onChoose}:Ad
     }}>Dùng tâm bản đồ</button>
   </div>;
 }
+export function GlobePlaceSearch({client,center,focusPlace,close}:{
+ client: ApiClient;
+ center: () => Point | null;
+ focusPlace: (place: Place) => boolean;
+ close: () => void;
+}){
+ const [text,setText]=useState("");
+ const [point,setPoint]=useState<Point|null>(null);
+ const [selected,setSelected]=useState<Place|null>(null);
+ const [status,setStatus]=useState("");
+ function focus(place:Place){
+  const ok=focusPlace(place);
+  setStatus(ok?"":"Địa cầu chưa sẵn sàng để đến vị trí này.");
+  if(ok)setSelected(place);
+ }
+ return <aside className="ovg-map-navigation panel" aria-label="Tìm địa điểm trên địa cầu">
+  <header>
+   <strong>Địa điểm trên địa cầu</strong>
+   <button type="button" aria-label="Đóng tìm địa điểm trên địa cầu" onClick={close}>✕</button>
+  </header>
+  <div className="ovg-navigation">
+   <Address client={client} label="Tìm địa chỉ, địa danh" value={text} setValue={setText} point={point}
+    setPoint={next=>{setPoint(next);setSelected(null);setStatus("")}} center={center} onChoose={focus}/>
+   <button type="button" disabled={!point} onClick={()=>point&&focus(selected??{label:text,point,source:"EPSG:4326"})}>Bay đến vị trí</button>
+   {selected&&<small>{selected.source}</small>}
+   {status&&<small role="status">{status}</small>}
+   <small>© OpenStreetMap contributors</small>
+  </div>
+ </aside>;
+}
 export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial}:Props){
  const [mode,setMode]=useState(initial?.from||initial?.to?"route":"place"),[term,setTerm]=useState(initial?.reverse?.join(", ")??""),[place,setPlace]=useState<Point|null>(initial?.reverse??null),[fromText,setFromText]=useState(initial?.from?.join(", ")??""),[toText,setToText]=useState(initial?.to?.join(", ")??""),[from,setFrom]=useState<Point|null>(initial?.from??null),[to,setTo]=useState<Point|null>(initial?.to??null),[profile,setProfile]=useState("auto"),[result,setResult]=useState<RouteResult|null>(null),[reverse,setReverse]=useState<Places|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [via,setVia]=useState("");
