@@ -179,7 +179,7 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      OutlinedButton.icon(onPressed:_busy||_recording?null:_inspectNmea,icon:const Icon(Icons.satellite_alt),label:Text(vi?'Kiểm tra câu GNSS NMEA':'Inspect GNSS NMEA')),
      OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GnssTcpPage(controller:widget.controller))),icon:const Icon(Icons.wifi),label:Text(vi?'GNSS ngoài qua Wi-Fi/LAN':'External GNSS over Wi-Fi/LAN')),
      const Divider(),
-     FilledButton(onPressed:_busy||_recording?null:()=>_start(null),child:Text(vi?'Bắt đầu track (màn hình mở)':'Start foreground track')),
+     OvgButton(label:vi?'Bắt đầu track (màn hình mở)':'Start foreground track',onPressed:_busy||_recording?null:()=>_start(null)),
      if(_recording)Row(children:[TextButton(onPressed:()=>_stop(false),child:Text(vi?'Tạm dừng':'Pause')),TextButton(onPressed:()=>_stop(true),child:Text(vi?'Kết thúc':'Finish'))]),
      for(final track in _tracks)ListTile(title:Text(track['name'].toString()),subtitle:Text(track['state'].toString()),trailing:track['state']=='paused'?TextButton(onPressed:_busy||_recording?null:()=>_start(track['id'].toString()),child:Text(vi?'Tiếp tục':'Resume')):track['state']=='finished'?IconButton(tooltip:'GPX',icon:const Icon(Icons.share),onPressed:()=>_exportTrack(track['id'].toString())):null),
      if(p!=null)...[

@@ -25,7 +25,12 @@ class OvgCommandRegistry {
 class OvgButton extends StatelessWidget {
  final String label; final VoidCallback? onPressed; final bool busy;
  const OvgButton({super.key,required this.label,this.onPressed,this.busy=false});
- @override Widget build(BuildContext context)=>FilledButton(onPressed:busy?null:onPressed,child:busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):Text(label));
+ @override Widget build(BuildContext context) => FilledButton(
+   onPressed: busy ? null : onPressed,
+   child: busy
+       ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: label))
+       : Text(label),
+ );
 }
 class OvgField extends StatelessWidget {
  final String label;final TextEditingController controller;final String? error;final bool readOnly;final TextInputType? keyboardType;
