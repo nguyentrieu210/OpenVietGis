@@ -16,33 +16,21 @@ fn invalid() -> InputError {
     )
 }
 
-// ZipArchive indexes by name and merges duplicate names. Count the original
-// central-directory entries before trusting its lookup table, including ZIP64.
-fn central_count(data: &[u8], start: usize) -> Result<usize, InputError> {
-    let mut rest = data.get(start..).ok_or_else(invalid)?;
-    let mut count = 0;
-    while rest.starts_with(b"PK\x01\x02") {
-        let head = rest.get(..46).ok_or_else(invalid)?;
-        let length = [28, 30, 32]
-            .into_iter()
-            .map(|i| u16::from_le_bytes([head[i], head[i + 1]]) as usize)
-            .sum::<usize>();
-        rest = rest.get(46 + length..).ok_or_else(invalid)?;
-        count += 1;
-        if count > ENTRIES {
-            return Err(InputError::limit(
-                "ARCHIVE_ENTRY_LIMIT_EXCEEDED",
-                "Archive entry count exceeds maximum of 64.",
-            ));
-        }
-    }
-    Ok(count)
-}
-
 pub(super) fn unpack(data: &[u8]) -> Result<Groups, InputError> {
     let mut zip = ZipArchive::new(Cursor::new(data))
         .map_err(|_| InputError::invalid("INVALID_ZIP", "Corrupt or invalid ZIP archive."))?;
-    let count = central_count(data, zip.central_directory_start() as usize)?;
+    let count = super::super::inspection_file::central_count(
+        data,
+        zip.central_directory_start() as usize,
+        ENTRIES,
+    )
+    .ok_or_else(invalid)?;
+    if count > ENTRIES {
+        return Err(InputError::limit(
+            "ARCHIVE_ENTRY_LIMIT_EXCEEDED",
+            "Archive entry count exceeds maximum of 64.",
+        ));
+    }
     let duplicate = || {
         InputError::invalid(
             "ARCHIVE_DUPLICATE_ENTRY",

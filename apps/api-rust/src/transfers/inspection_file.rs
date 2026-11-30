@@ -8,6 +8,26 @@ use std::{
     path::Path,
 };
 pub(crate) mod limits;
+// ZipArchive indexes by name and merges duplicate names. Count the original
+// central-directory entries before trusting its lookup table, including ZIP64.
+pub(crate) fn central_count(data: &[u8], start: usize, max: usize) -> Option<usize> {
+    let mut rest = data.get(start..)?;
+    let mut count = 0;
+    while rest.starts_with(b"PK\x01\x02") {
+        let head = rest.get(..46)?;
+        let length = [28, 30, 32]
+            .into_iter()
+            .map(|i| u16::from_le_bytes([head[i], head[i + 1]]) as usize)
+            .sum::<usize>();
+        rest = rest.get(46 + length..)?;
+        count += 1;
+        if count > max {
+            break;
+        }
+    }
+    Some(count)
+}
+
 const REPORT_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Debug)]
 pub(super) struct InputError {

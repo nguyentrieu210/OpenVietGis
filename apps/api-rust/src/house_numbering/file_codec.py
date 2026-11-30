@@ -13,7 +13,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
-from xml.etree import ElementTree as ET
 
 resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024,) * 2)
 resource.setrlimit(resource.RLIMIT_CPU, (25, 30))
@@ -31,7 +30,7 @@ class PlatformValidationError(Exception):
 class PlatformConflictError(PlatformValidationError):
     pass
 
-_ALLOWED_FORMATS = {"csv", "xlsx", "dxf", "shapefile_zip"}
+_ALLOWED_FORMATS = {"csv", "dxf", "shapefile_zip"}
 _ALLOWED_ORIGINS = {"certificate", "cad", "survey", "legacy", "manual"}
 _ALLOWED_CONFIDENCE = {"authoritative", "observed", "estimated"}
 
@@ -63,66 +62,6 @@ def _parse_csv(data: bytes) -> ParsedImport:
         raise PlatformValidationError("CSV has no header", code="IMPORT_HEADER")
     rows = [{str(k): v for k, v in row.items()} for row in reader]
     return ParsedImport(rows, encoding)
-
-
-def _xlsx_shared_strings(archive: zipfile.ZipFile) -> list[str]:
-    try:
-        xml = archive.read("xl/sharedStrings.xml")
-    except KeyError:
-        return []
-    root = ET.fromstring(xml)
-    ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-    result: list[str] = []
-    for si in root.findall("x:si", ns):
-        result.append("".join(t.text or "" for t in si.findall(".//x:t", ns)))
-    return result
-
-
-def _xlsx_cell_value(cell: ET.Element, shared: list[str], ns: dict[str, str]) -> str:
-    cell_type = cell.attrib.get("t")
-    if cell_type == "inlineStr":
-        return "".join(t.text or "" for t in cell.findall(".//x:t", ns))
-    value = cell.find("x:v", ns)
-    raw = "" if value is None or value.text is None else value.text
-    if cell_type == "s" and raw:
-        try:
-            return shared[int(raw)]
-        except (ValueError, IndexError):
-            return ""
-    return raw
-
-
-def _parse_xlsx(data: bytes) -> ParsedImport:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
-        raise PlatformValidationError(
-            "invalid XLSX archive", code="IMPORT_XLSX"
-        ) from exc
-    with archive:
-        try:
-            sheet_xml = archive.read("xl/worksheets/sheet1.xml")
-        except KeyError as exc:
-            raise PlatformValidationError(
-                "XLSX first sheet missing", code="IMPORT_XLSX"
-            ) from exc
-        shared = _xlsx_shared_strings(archive)
-        root = ET.fromstring(sheet_xml)
-        ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-        matrix: list[list[str]] = []
-        for row in root.findall(".//x:sheetData/x:row", ns):
-            values = [
-                _xlsx_cell_value(cell, shared, ns) for cell in row.findall("x:c", ns)
-            ]
-            matrix.append(values)
-    if not matrix or not any(str(v).strip() for v in matrix[0]):
-        raise PlatformValidationError("XLSX has no header", code="IMPORT_HEADER")
-    header = [str(v).strip() for v in matrix[0]]
-    rows: list[dict[str, Any]] = []
-    for values in matrix[1:]:
-        padded = values + [""] * (len(header) - len(values))
-        rows.append({header[i]: padded[i] for i in range(len(header)) if header[i]})
-    return ParsedImport(rows, None)
 
 
 def _parse_dxf(data: bytes) -> ParsedImport:
@@ -208,7 +147,6 @@ def parse_import(source_format: str, data: bytes) -> ParsedImport:
         raise PlatformValidationError("unsupported import format", code="IMPORT_FORMAT")
     parser = {
         "csv": _parse_csv,
-        "xlsx": _parse_xlsx,
         "dxf": _parse_dxf,
         "shapefile_zip": _parse_shapefile_zip,
     }[source_format]
@@ -761,7 +699,7 @@ def run(req):
     if action == "parse":
         data = Path("input.bin").read_bytes()
         fmt = req["format"]
-        if fmt in ("xlsx", "shapefile_zip"):
+        if fmt == "shapefile_zip":
             bounded_archive(data)
         parsed = parse_import(fmt, data)
         if len(parsed.rows) > 50000:

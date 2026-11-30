@@ -14,6 +14,7 @@ mod csv;
 mod export;
 mod import;
 mod shapefile_zip;
+mod xlsx;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -54,7 +55,7 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     let req: Value = serde_json::from_reader(io::BufReader::new(input))?;
     let (output, result) = if importing {
-        if req["action"] != "parse" || req["format"] != "geojson" {
+        if req["action"] != "parse" {
             return Err("unsupported native import".into());
         }
         let data = File::open("input.bin")?;
@@ -63,7 +64,12 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut bytes = Vec::new();
         io::Read::read_to_end(&mut io::BufReader::new(data), &mut bytes)?;
-        ("result.json", import::geojson(&bytes, LIMIT))
+        let decoded = match req["format"].as_str() {
+            Some("geojson") => import::geojson(&bytes, LIMIT),
+            Some("xlsx") => xlsx::decode(&bytes, LIMIT),
+            _ => return Err("unsupported native import".into()),
+        };
+        ("result.json", decoded)
     } else {
         let encode = native_export(&req).ok_or("unsupported native export")?;
         ("output.bin", encode(&req, LIMIT))
@@ -111,7 +117,8 @@ pub(super) async fn run(
 ) -> Result<Vec<u8>, AppError> {
     let native_mode = if native_export(req).is_some() {
         Some("--house-numbering-export")
-    } else if req["action"] == "parse" && req["format"] == "geojson" {
+    } else if req["action"] == "parse" && matches!(req["format"].as_str(), Some("geojson" | "xlsx"))
+    {
         Some("--house-numbering-import")
     } else {
         None

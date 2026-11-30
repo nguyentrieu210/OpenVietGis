@@ -3197,6 +3197,198 @@ def read_house_shape(data: bytes):
     return fields, records, parts["prj"].decode("utf-8")
 
 
+HOUSE_WORKBOOK = ROOT / "apps/api-rust/src/house_numbering/file_codec/fixtures/survey-sparse.xlsx"
+
+
+def check_xlsx_import(ctx: Ctx) -> None:
+    import hashlib
+    import io
+    import zipfile
+
+    mapping = {"raw_number": "Số khảo sát", "source_reference": "Nguồn"}
+    form = {
+        "source_format": "xlsx",
+        "origin": "survey",
+        "mapping_json": json.dumps(mapping),
+        "default_source_reference": "Sổ",
+    }
+
+    def submit(side, content):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={
+                "file": (
+                    "khao-sat.xlsx",
+                    content,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+
+    sample = HOUSE_WORKBOOK.read_bytes()
+    # A sheet part's filename is independent of its position in the workbook.
+    renamed = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(sample)) as original,
+        zipfile.ZipFile(renamed, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for name in original.namelist():
+            data = original.read(name)
+            if name in ("xl/_rels/workbook.xml.rels", "[Content_Types].xml"):
+                data = data.replace(
+                    b"worksheets/sheet1.xml", b"worksheets/sheet9.xml"
+                ).replace(b"sharedStrings.xml", b"survey-strings.xml")
+            target.writestr(
+                name.replace("worksheets/sheet1.xml", "worksheets/sheet9.xml").replace(
+                    "sharedStrings.xml", "survey-strings.xml"
+                ),
+                data,
+            )
+    for i, (side, data) in enumerate(zip(SIDES, (sample, renamed.getvalue())), start=1):
+        response = submit(side, data)
+        req(
+            response.status_code == 201,
+            f"{side} XLSX: {response.status_code} {response.text[:250]}",
+        )
+        receipt = response.json()
+        batch = receipt["batch"]
+        options = {
+            "source_format": "xlsx",
+            "origin": "survey",
+            "source_crs": None,
+            "mapping": mapping,
+        }
+        digest = hashlib.sha256(
+            data
+            + b"\0"
+            + json.dumps(options, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        req(
+            not receipt["replayed"]
+            and batch["source_fingerprint"] == digest
+            and [batch[k] for k in ("read_count", "accepted_count", "rejected_count")]
+            == [3, 2, 1]
+            and receipt["rejections"] == [{"row": 6, "reasons": ["missing_number"]}],
+            "XLSX row numbers or counts",
+        )
+        for runtime in SIDES:
+            replay = submit(runtime, data)
+            req(
+                replay.status_code == 201
+                and replay.json()["replayed"]
+                and replay.json()["batch"]["id"] == batch["id"],
+                "XLSX cross-runtime replay",
+            )
+        with psycopg.connect(ctx.owner_url) as db:
+            rows = db.execute(
+                "SELECT raw_number,source_reference,count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND origin='survey' AND raw_number IN ('0017','Số 12A') GROUP BY 1,2 ORDER BY 1",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"]),
+            ).fetchall()
+        req(
+            rows == [("0017", "Sổ địa chính", i), ("Số 12A", "Sổ 12", i)],
+            "XLSX text ID or cached formula changed",
+        )
+    duplicate = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(sample)) as original,
+        zipfile.ZipFile(duplicate, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/sharedStrings.xml":
+                data = data.replace("Nguồn".encode(), "Số khảo sát".encode())
+            target.writestr(name, data)
+    for side in SIDES:
+        invalid = submit(side, b"not a workbook")
+        req(
+            invalid.status_code == 422 and invalid.json()["code"] == "IMPORT_XLSX",
+            "malformed XLSX",
+        )
+        invalid = submit(side, duplicate.getvalue())
+        req(
+            invalid.status_code == 422 and invalid.json()["code"] == "IMPORT_HEADER",
+            "duplicate XLSX heading",
+        )
+    print(
+        "E15 XLSX PASS (Excel fixture, sparse cells, formula cache, workbook relationships, replay and rejected row 6)"
+    )
+
+
+def check_xlsx_scale(ctx: Ctx) -> None:
+    import io
+    import time
+    import zipfile
+
+    for side in SIDES:
+        reference = f"Khảo sát XLSX 30000 {side}"
+        data = io.BytesIO()
+        with (
+            zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as book,
+            book.open("xl/worksheets/sheet1.xml", "w") as sheet,
+        ):
+            sheet.write(
+                b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            )
+            sheet.write(b'<row><c t="inlineStr"><is><t>number</t></is></c></row>')
+            for i in range(1, 30001):
+                sheet.write(
+                    f'<row r="{i + 1}"><c t="inlineStr"><is><t>{i:06}</t></is></c></row>'.encode()
+                )
+            sheet.write(b"</sheetData></worksheet>")
+            # Distinct bytes let each engine create its own batch in the shared project.
+            book.comment = side.encode()
+        form = {
+            "source_format": "xlsx",
+            "origin": "survey",
+            "mapping_json": '{"raw_number":"number"}',
+            "default_source_reference": reference,
+        }
+        started = time.perf_counter()
+        for runtime in (side, "o" if side == "r" else "r"):
+            response = ctx.call(
+                runtime,
+                "POST",
+                "/imports",
+                data=form,
+                files={"file": ("30000.xlsx", data.getvalue())},
+                **({"timeout": 180} if runtime == "r" else {}),
+            )
+            req(
+                response.status_code == 201,
+                f"30k {runtime} XLSX HTTP {response.status_code}: {response.text[:220]}",
+            )
+            receipt = response.json()
+            req(
+                receipt["batch"]["accepted_count"]
+                == receipt["batch"]["read_count"]
+                == 30000
+                and receipt["batch"]["rejected_count"] == 0
+                and receipt["replayed"] == (runtime != side),
+                "30k XLSX import accounting",
+            )
+            if runtime == side:
+                elapsed = time.perf_counter() - started
+                batch_id = receipt["batch"]["id"]
+            else:
+                req(receipt["batch"]["id"] == batch_id, "30k XLSX replay batch ID")
+        with psycopg.connect(ctx.owner_url) as db:
+            rows = db.execute(
+                "SELECT raw_number FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND source_reference=%s ORDER BY raw_number",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], reference),
+            ).fetchall()
+        req(
+            rows == [(f"{i:06}",) for i in range(1, 30001)],
+            "30k XLSX committed evidence or duplicates",
+        )
+        print(
+            f"E15 XLSX 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
+            flush=True,
+        )
+
+
 def check_geojson_import(ctx: Ctx) -> None:
     import hashlib
 
@@ -3760,7 +3952,8 @@ def main() -> int:
         help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
     ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
-    ap.add_argument("--native-imports-only", action="store_true", help="Compare GeoJSON imports on both APIs.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare native GeoJSON and XLSX imports on both APIs.")
+    ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -3805,8 +3998,12 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
-                    if args.native_imports_only:
-                        check_geojson_import(ctx)
+                    if args.native_imports_only or args.xlsx_30k:
+                        if args.native_imports_only:
+                            check_geojson_import(ctx)
+                            check_xlsx_import(ctx)
+                        if args.xlsx_30k:
+                            check_xlsx_scale(ctx)
                         if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
                             return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
@@ -3892,6 +4089,11 @@ def main() -> int:
                                 ).fetchone()[0]
                             req(saved == 1, "Workbench import did not commit exactly one accepted row")
                             print("E15 Workbench GeoJSON import PASS (CRS correction, accepted/rejected counts and safe replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT raw_number,source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND origin='certificate' AND raw_number IN ('0017','Số 12A') ORDER BY 1",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("0017","Sổ địa chính"),("Số 12A","Sổ 12")], "Workbench XLSX values or duplicate evidence")
+                            print("E15 Workbench XLSX PASS (text 0017, stored formula and original row 6)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
                         return 0

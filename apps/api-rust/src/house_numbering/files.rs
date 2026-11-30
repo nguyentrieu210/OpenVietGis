@@ -265,6 +265,23 @@ async fn import_evidence(
         .as_array()
         .filter(|r| r.len() <= 50000)
         .ok_or_else(|| AppError::internal("invalid import rows"))?;
+    let row_numbers: Option<Vec<u32>> = if format == "xlsx" {
+        let numbers = parsed["row_numbers"]
+            .as_array()
+            .ok_or_else(|| AppError::internal("invalid worksheet rows"))?;
+        Some(
+            numbers
+                .iter()
+                .map(|n| {
+                    n.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| AppError::internal("invalid worksheet row number"))
+                })
+                .collect::<Result<_, _>>()?,
+        )
+    } else {
+        None
+    };
     let artifact = PendingArtifact::create(
         &state.config.artifact_store_dir,
         &edit,
@@ -288,6 +305,7 @@ async fn import_evidence(
             default_confidence,
             encoding: &parsed["encoding"],
             rows,
+            row_numbers: row_numbers.as_deref(),
             artifact_id: artifact.id,
         },
     )

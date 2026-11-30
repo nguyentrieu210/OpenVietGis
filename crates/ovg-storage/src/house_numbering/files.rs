@@ -48,6 +48,7 @@ pub struct ImportEvidence<'a> {
     pub default_confidence: &'a str,
     pub encoding: &'a Value,
     pub rows: &'a [Value],
+    pub row_numbers: Option<&'a [u32]>,
     pub artifact_id: Uuid,
 }
 
@@ -65,6 +66,12 @@ pub async fn stage_evidence(
     actor: AuditActor<'_>,
     input: ImportEvidence<'_>,
 ) -> Result<Value, AppError> {
+    if input
+        .row_numbers
+        .is_some_and(|numbers| numbers.len() != input.rows.len())
+    {
+        return Err(AppError::internal("invalid import row numbering"));
+    }
     let now = Utc::now();
     let mut rejected = Vec::new();
     let mut accepted = 0_i64;
@@ -122,7 +129,10 @@ pub async fn stage_evidence(
             reasons.push("invalid_route_id");
         }
         if !reasons.is_empty() {
-            rejected.push(json!({"row":index+2,"reasons":reasons}));
+            let number = input
+                .row_numbers
+                .map_or(index + 2, |numbers| numbers[index] as usize);
+            rejected.push(json!({"row":number,"reasons":reasons}));
             continue;
         }
         sqlx::query("INSERT INTO house_numbering.evidence

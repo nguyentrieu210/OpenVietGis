@@ -192,3 +192,11 @@ Trong **Nghiệp vụ số nhà → Nhập & đối soát**, chọn tệp, khai 
 Chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --export-browser` với PostGIS dùng riêng. Hai API lần lượt nhận GeoJSON UTF-8 có BOM và Windows-1258. Phép thử đối chiếu fingerprint, mã EPSG, thuộc tính tiếng Việt, ánh xạ tọa độ điểm, số chứng cứ trong PostgreSQL và kết quả gửi lại giữa hai API. Ca lỗi gồm mã hóa sai, thiếu EPSG, cấu trúc thuộc tính sai, hơn 50.000 đối tượng và tài khoản tổ chức khác. Kiểm thêm gửi lại lô CSV đã được API tham chiếu ghi.
 
 Chromium đi từ menu Plugin đến biểu mẫu Workbench, chọn cột **Số khảo sát**, sửa mã EPSG sai rồi gửi lại. Tệp chứa hai đối tượng. Máy chủ ghi một chứng cứ **Cổng 12B**, báo thiếu số nhà cho đối tượng thứ hai. Nghiệm thu này dùng Web trên Windows, API Rust và PostGIS. Bản cài Studio và thiết bị di động còn cần kết quả riêng trong ma trận.
+
+## Nhập bảng tính số nhà
+
+Từ **Nhập & đối soát**, chọn tệp XLSX và ghép tên cột trên trang tính đầu tiên. Workbook có nhiều trang được đọc theo thứ tự khai báo trong Excel. Ô văn bản giữ số 0 ở đầu và ô công thức trả về giá trị đã lưu. Rust giữ nguyên tọa độ cột khi XML bỏ qua ô trống. Trang tính có tiêu đề trùng tên được trả về để người dùng sửa.
+
+Mẫu [survey-sparse.xlsx](../../apps/api-rust/src/house_numbering/file_codec/fixtures/survey-sparse.xlsx) được tạo và mở lại bằng Microsoft Excel trên Windows. Mẫu có hai trang, tiêu đề tại B4 và D4. D6 chứa nguồn nhưng B6 trống. Trên Chromium, Workbench báo thiếu số nhà tại **dòng 6**, ghi **Số 12A** cùng nguồn **Sổ 12** từ công thức ở D8, và giữ nguyên **0017** cùng **Sổ địa chính** ở dòng 12. Kiểm trực tiếp bốn giá trị trong PostGIS sau khi gửi tệp lần hai.
+
+Chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --export-browser --xlsx-30k` với PostGIS riêng. Bài thử đổi tên XML của trang tính và bảng chuỗi trong gói, đối chiếu mã lô giữa hai API và kiểm từng số nhà trong lô 30.000 dòng sau khi gửi lại. Bài unit Rust kiểm giới hạn 50.000 dòng và tệp XLSX đời cũ chỉ chứa XML trang tính. Phạm vi hiện tại gồm API và Workbench Web trên Windows. Nghiệm thu Studio đóng gói và Mobile vẫn theo ma trận từng host.

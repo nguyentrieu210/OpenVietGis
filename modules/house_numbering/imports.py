@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -33,6 +34,7 @@ _ALLOWED_CONFIDENCE = {"authoritative", "observed", "estimated"}
 class ParsedImport:
     rows: list[dict[str, Any]]
     encoding: str | None
+    row_numbers: list[int] | None = None
 
 
 def _decode_text(data: bytes) -> tuple[str, str]:
@@ -58,64 +60,167 @@ def _parse_csv(data: bytes) -> ParsedImport:
     return ParsedImport(rows, encoding)
 
 
-def _xlsx_shared_strings(archive: zipfile.ZipFile) -> list[str]:
-    try:
-        xml = archive.read("xl/sharedStrings.xml")
-    except KeyError:
-        return []
-    root = ET.fromstring(xml)
-    ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-    result: list[str] = []
-    for si in root.findall("x:si", ns):
-        result.append("".join(t.text or "" for t in si.findall(".//x:t", ns)))
-    return result
+def _xlsx_part(archive: zipfile.ZipFile, name: str) -> ET.Element:
+    raw = archive.read(name)
+    if b"<!DOCTYPE" in raw.replace(b"\0", b""):
+        raise ValueError("DTD in worksheet")
+    return ET.fromstring(raw)
 
 
-def _xlsx_cell_value(cell: ET.Element, shared: list[str], ns: dict[str, str]) -> str:
-    cell_type = cell.attrib.get("t")
-    if cell_type == "inlineStr":
-        return "".join(t.text or "" for t in cell.findall(".//x:t", ns))
-    value = cell.find("x:v", ns)
-    raw = "" if value is None or value.text is None else value.text
-    if cell_type == "s" and raw:
-        try:
-            return shared[int(raw)]
-        except (ValueError, IndexError):
-            return ""
-    return raw
+def _xlsx_target(rel: ET.Element) -> str:
+    target = rel.attrib["Target"]
+    if (
+        rel.get("TargetMode") == "External"
+        or target.startswith("//")
+        or ":" in target
+        or "\\" in target
+        or ".." in target.split("/")
+    ):
+        raise PlatformValidationError("Unsafe XLSX archive", code="IMPORT_ARCHIVE")
+    return target[1:] if target.startswith("/") else "xl/" + target.removeprefix("./")
+
+
+def _xlsx_workbook_parts(archive: zipfile.ZipFile) -> tuple[str, str | None]:
+    strings = (
+        "xl/sharedStrings.xml" if "xl/sharedStrings.xml" in archive.namelist() else None
+    )
+    if "xl/workbook.xml" not in archive.namelist():
+        return "xl/worksheets/sheet1.xml", strings
+    book = _xlsx_part(archive, "xl/workbook.xml")
+    rels = {r.get("Id"): r for r in _xlsx_part(archive, "xl/_rels/workbook.xml.rels")}
+    for rel in rels.values():
+        if rel.get("Type", "").endswith("/sharedStrings"):
+            strings = _xlsx_target(rel)
+            break
+    for sheet in book.findall(".//{*}sheets/{*}sheet"):
+        rid = next(
+            (v for k, v in sheet.attrib.items() if k.endswith("/relationships}id")),
+            None,
+        )
+        rel = rels[rid]
+        if rel.get("Type", "").endswith("/worksheet"):
+            return _xlsx_target(rel), strings
+    raise ValueError("Missing worksheet")
+
+
+def _xlsx_text(node: ET.Element) -> str:
+    # Phonetic annotations are not part of the displayed text.
+    return "".join(
+        t.text or "" for t in node.findall("{*}t") + node.findall("{*}r/{*}t")
+    )
 
 
 def _parse_xlsx(data: bytes) -> ParsedImport:
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            names = [f.filename.replace("\\", "/") for f in entries]
+            if (
+                len(entries) > 1024
+                or len(set(names)) != len(names)
+                or sum(f.file_size for f in entries) > 64 * 1024 * 1024
+                or any(
+                    n.startswith("/") or ":" in n or ".." in n.split("/") for n in names
+                )
+                or any(
+                    f.flag_bits & 1 or (f.external_attr >> 16) & 0o170000 == 0o120000
+                    for f in entries
+                )
+            ):
+                raise PlatformValidationError(
+                    "Unsafe XLSX archive", code="IMPORT_ARCHIVE"
+                )
+            shared = []
+            sheet_path, strings_path = _xlsx_workbook_parts(archive)
+            if strings_path:
+                shared = [
+                    _xlsx_text(si)
+                    for si in _xlsx_part(archive, strings_path).findall("{*}si")
+                ]
+            sheet = _xlsx_part(archive, sheet_path)
+        header: dict[int, str] = {}
+        rows, row_numbers = [], []
+        previous = 0
+        output_size = len('{"rows":[],"encoding":null,"row_numbers":[]}')
+        empty_row_size = 0
+        for i, row in enumerate(sheet.findall("{*}sheetData/{*}row")):
+            if i > 50_000:
+                raise PlatformValidationError(
+                    "too many import rows", code="IMPORT_ROW_LIMIT"
+                )
+            number = int(row.get("r", previous + 1))
+            if not previous < number <= 1048576:
+                raise ValueError("Invalid row reference")
+            previous = number
+            values = {}
+            col = 0
+            for cell in row.findall("{*}c"):
+                next_col = col + 1
+                if (ref := cell.get("r")) is not None:
+                    match = re.fullmatch(r"([A-Za-z]{1,3})([0-9]+)", ref)
+                    if not match or int(match[2]) != number:
+                        raise ValueError("Invalid cell reference")
+                    next_col = 0
+                    for letter in match[1].upper():
+                        next_col = next_col * 26 + ord(letter) - ord("A") + 1
+                if not col < next_col <= 16384:
+                    raise ValueError("Invalid column")
+                col = next_col
+                if i and col not in header:
+                    continue
+                raw = cell.findtext("{*}v") or ""
+                if cell.get("t") == "inlineStr":
+                    inline = cell.find("{*}is")
+                    raw = "" if inline is None else _xlsx_text(inline)
+                elif cell.get("t") == "s" and raw:
+                    index = int(raw)
+                    if index < 0:
+                        raise ValueError("Invalid shared string")
+                    raw = shared[index]
+                values[col] = raw
+            if not i:
+                header = {c: v.strip() for c, v in values.items() if v.strip()}
+                if len(set(header.values())) != len(header):
+                    raise PlatformValidationError(
+                        "Duplicate XLSX headings", code="IMPORT_HEADER"
+                    )
+                empty_row_size = len(
+                    json.dumps(
+                        dict.fromkeys(header.values(), ""),
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ).encode()
+                )
+            else:
+                output_size += empty_row_size + len(str(number)) + (2 if rows else 0)
+                for value in values.values():
+                    output_size += (
+                        len(json.dumps(value, ensure_ascii=False).encode()) - 2
+                    )
+                    if output_size > 64 * 1024 * 1024:
+                        break
+                if output_size > 64 * 1024 * 1024:
+                    raise PlatformValidationError(
+                        "Format payload exceeds byte limit", code="REPORT_SIZE_EXCEEDED"
+                    )
+                rows.append({name: values.get(c, "") for c, name in header.items()})
+                row_numbers.append(number)
+            if not header:
+                break
+        if not header:
+            raise PlatformValidationError("XLSX has no header", code="IMPORT_HEADER")
+        return ParsedImport(rows, None, row_numbers)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        IndexError,
+        ValueError,
+        ET.ParseError,
+        NotImplementedError,
+    ) as exc:
         raise PlatformValidationError(
-            "invalid XLSX archive", code="IMPORT_XLSX"
+            "Invalid XLSX workbook", code="IMPORT_XLSX"
         ) from exc
-    with archive:
-        try:
-            sheet_xml = archive.read("xl/worksheets/sheet1.xml")
-        except KeyError as exc:
-            raise PlatformValidationError(
-                "XLSX first sheet missing", code="IMPORT_XLSX"
-            ) from exc
-        shared = _xlsx_shared_strings(archive)
-        root = ET.fromstring(sheet_xml)
-        ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-        matrix: list[list[str]] = []
-        for row in root.findall(".//x:sheetData/x:row", ns):
-            values = [
-                _xlsx_cell_value(cell, shared, ns) for cell in row.findall("x:c", ns)
-            ]
-            matrix.append(values)
-    if not matrix or not any(str(v).strip() for v in matrix[0]):
-        raise PlatformValidationError("XLSX has no header", code="IMPORT_HEADER")
-    header = [str(v).strip() for v in matrix[0]]
-    rows: list[dict[str, Any]] = []
-    for values in matrix[1:]:
-        padded = values + [""] * (len(header) - len(values))
-        rows.append({header[i]: padded[i] for i in range(len(header)) if header[i]})
-    return ParsedImport(rows, None)
 
 
 def _parse_geojson(data: bytes) -> ParsedImport:
@@ -400,7 +505,7 @@ class HouseNumberingImporter:
                 reasons.append("invalid_route_id")
             if reasons:
                 rejected += 1
-                rejections.append({"row": index, "reasons": reasons})
+                rejections.append({"row": parsed.row_numbers[index - 2] if parsed.row_numbers is not None else index, "reasons": reasons})
                 continue
             self.session.execute(
                 text("""
