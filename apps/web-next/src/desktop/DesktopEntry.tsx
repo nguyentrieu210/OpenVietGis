@@ -1,4 +1,5 @@
 import {DesktopAppearance} from "./DesktopAppearance";
+import {configureMapSurface} from "../map-surface";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
@@ -8,6 +9,7 @@ import "./studio.css";
 import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";
 import {CommandRegistry,commandSpec,type CatalogCommandId,type CommandContext} from "@openvietgis/ui-react/commands";
 
+configureMapSurface();
 const MAX_DOCUMENTS=3; // Host also enforces its shared eight-handle budget.
 type StudioDocument=Opened & {mode:StudioMode};
 export default function DesktopEntry(){
@@ -127,6 +129,9 @@ export default function DesktopEntry(){
   const restore=()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){remember(p.id);await refresh();await open(p.id)}});
   const switchAdvanced=(next:AdvancedMode)=>{
     if(unifiedMode){setAdvancedMode(next);return}
+    if(next==="layout"&&!home&&mode==="gis"&&opened){
+      dispatchStudio("workspace.layout");return;
+    }
     const proceed=()=>{if(!documents.length||window.confirm("Mở kho SQLite riêng cho CAD/3D/phân tích? Các dự án GeoPackage vẫn mở trong phiên. Dữ liệu không tự động chuyển đổi.")){setAdvancedMode(next);setUnifiedMode(true)}};
     requestTransition(active.current?.id,"chuyển không gian làm việc",proceed)
   };

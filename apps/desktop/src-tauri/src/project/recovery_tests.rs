@@ -24,6 +24,16 @@ fn qgis_process_layer(algorithm: &str, input: &str, output: &std::path::Path, op
 #[test]
 #[ignore = "requires QGIS Processing with GeoPackage and GeoJSON providers"]
 fn qgis_geopackage_edit_reopen_and_export() {
+    verify_qgis_geopackage(false);
+}
+
+#[test]
+#[ignore = "requires QGIS Processing, the built desktop web bundle and Playwright Chromium"]
+fn studio_prints_reopened_geopackage_as_a4() {
+    verify_qgis_geopackage(true);
+}
+
+fn verify_qgis_geopackage(print: bool) {
     let dir = tempfile::tempdir().unwrap();
     let seed = dir.path().join("survey.geojson");
     let gpkg = dir.path().join("survey.gpkg");
@@ -79,6 +89,15 @@ fn qgis_geopackage_edit_reopen_and_export() {
         let history:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name LIKE 'ovg_%')",[],|r|r.get(0)).unwrap();
         assert!(!history);
     }
+    if print {
+        let fixture = json!({
+            "root":root, "opened":reopened, "layer":layer,
+            "viewport":host.viewport(reopened.handle,[100.,5.,110.,16.]).unwrap(),
+            "attributes":host.attributes(reopened.handle,"0".into(),100,"".into()).unwrap()
+        });
+        std::fs::write(dir.path().join("print-source.json"), fixture.to_string()).unwrap();
+        verify_studio_print(&host, reopened.handle, dir.path());
+    }
     host.close(reopened.handle).unwrap();
     let output = dir.path().join("independent.geojson");
     qgis_save_features(&format!("{}|layername=features", snapshot.display()), &output);
@@ -106,6 +125,54 @@ fn qgis_geopackage_edit_reopen_and_export() {
     for (key, value) in edited_attrs.as_object().unwrap() {
         assert_eq!(&hits[0]["properties"][key], value);
     }
+}
+
+fn verify_studio_print(host: &Host, active: Uuid, dir: &std::path::Path) {
+    #[derive(serde::Deserialize)]
+    struct PrintRequest {
+        handle: Uuid,
+        layers: Vec<(Uuid, String)>,
+        jpeg: Vec<u8>,
+    }
+    let web = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web-next");
+    let result = std::process::Command::new("node").current_dir(web)
+        .arg("spec083-studio-print.mjs").arg(dir).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for (orientation, size) in [("landscape","841.889764 595.275591"),("portrait","595.275591 841.889764")] {
+        let bytes = std::fs::read(dir.join(format!("{orientation}.json"))).unwrap();
+        let request: PrintRequest = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(request.handle,active);
+        let pdf = crate::layout_pdf::encode(&request.jpeg).unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains(&format!("/MediaBox [0 0 {size}]")));
+        let file = dir.join(format!("{orientation}.pdf"));
+        host.with_layout_layers(active,&request.layers,||crate::layout_pdf::save_new(&file,&pdf)).unwrap();
+        assert!(crate::layout_pdf::save_new(&file,b"different").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(),pdf);
+        if let Some(dest) = std::env::var_os("OVG_STUDIO_PRINT_EVIDENCE") {
+            crate::layout_pdf::save_new(&PathBuf::from(dest).join(format!("map-{orientation}.pdf")),&pdf).unwrap();
+        }
+    }
+}
+
+#[test]
+fn layout_requires_live_generations_in_one_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::new(dir.path().to_owned()).unwrap();
+    let active = host.open(host.create().unwrap().id).unwrap().handle;
+    let layer = host.create_layer(active,"Survey".into(),None).unwrap();
+    let child = host.open_layer(active,layer.id).unwrap().handle;
+    let other = host.open(host.create().unwrap().id).unwrap().handle;
+    let pin = |handle| (handle,host.generation(handle).unwrap());
+    let pins = [pin(active),pin(child)];
+    host.with_layout_layers(active,&pins,||Ok(())).unwrap();
+    for invalid in [vec![pin(active),pin(other)],vec![pin(active),pin(active)],vec![pin(child)]] {
+        assert!(host.with_layout_layers::<()>(active,&invalid,||panic!("published invalid layer set")).is_err());
+    }
+    host.edit(child,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![106.,11.],json!({})).unwrap();
+    assert!(host.with_layout_layers::<()>(active,&pins,||panic!("published stale map")).is_err());
+    let closed = [pin(active),pin(child)];
+    host.close(child).unwrap();
+    assert!(host.with_layout_layers::<()>(active,&closed,||panic!("published closed layer")).is_err());
 }
 #[test]
 fn child_commits_then_exits_without_drop(){

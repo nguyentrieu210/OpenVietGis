@@ -157,6 +157,7 @@ export const desktop={
   compactLayer:(handle:string)=>host().core.invoke<boolean>("desktop_compact_layer",{handle}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
   exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
+  exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
   openAsset:(handle:string,kind:"cad"|"las"|"laz"|"copc"|"glb",epsg:number|null)=>host().core.invoke<AssetInfo|null>("desktop_open_asset",{handle,kind,epsg}),
   cadViewport:async(handle:string,id:string,bbox:[number,number,number,number]):Promise<GeoJSON.FeatureCollection>=>{
     const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_cad_viewport",{handle,id,bbox});

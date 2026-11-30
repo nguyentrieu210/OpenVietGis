@@ -297,6 +297,18 @@ impl Host {
         self.read(handle,|w|{let p=self.root.join(w.project.to_string());real_dir(&p)?;Ok(p)})
     }
     pub fn generation(&self,handle:Uuid)->Result<String>{self.read(handle,|w|Ok(w.generation.to_string()))}
+    pub fn with_layout_layers<T>(&self, active:Uuid, layers:&[(Uuid,String)], publish:impl FnOnce()->Result<T>)->Result<T>{
+        if layers.is_empty() || layers.len()>MAX_OPEN || !layers.iter().any(|(id,_)|*id==active){return Err("INVALID_LAYOUT_LAYERS")}
+        let state=self.lock()?;
+        let project=state.open.get(&active).ok_or("STALE_HANDLE")?.project;
+        let mut seen=std::collections::HashSet::new();
+        for (id,revision) in layers {
+            let layer=state.open.get(id).ok_or("STALE_HANDLE")?;
+            if layer.project!=project || !seen.insert(*id){return Err("INVALID_LAYOUT_LAYERS")}
+            if revision.parse::<u64>().ok()!=Some(layer.generation){return Err("REVISION_CONFLICT")}
+        }
+        publish()
+    }
     pub fn viewport(&self,handle:Uuid,bbox:[f64;4])->Result<Viewport>{
         if bbox.iter().any(|x|!x.is_finite())||bbox[0]< -180.||bbox[2]>180.||bbox[1]< -90.||bbox[3]>90.||bbox[0]>bbox[2]||bbox[1]>bbox[3]{return Err("INVALID_BBOX")}
         self.read(handle,|w|{
