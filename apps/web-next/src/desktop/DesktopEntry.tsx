@@ -72,7 +72,7 @@ export default function DesktopEntry(){
   },[selectDocumentNow]);
   const requestCloseDocument=useCallback((id:string)=>requestTransition(id,"đóng tài liệu",()=>void execute(()=>forceCloseDocument(id))),[requestTransition,execute,forceCloseDocument]);
   const close=useCallback(async()=>{const id=active.current?.id;if(id)requestCloseDocument(id)},[requestCloseDocument]);
-  const resolvePending=useCallback(async(save:boolean)=>{const req=pending;if(!req||pendingBusy)return;setPendingBusy(true);try{const api=lifecycles.current.get(req.sourceId);if(save){if(!api||!await api.save()){setMessage("Không thể lưu toàn bộ bản nháp. Tài liệu vẫn được giữ nguyên.");return}}else api?.discard();setPending(null);req.proceed()}finally{setPendingBusy(false)}},[pending,pendingBusy]);
+  const resolvePending=useCallback(async(save:boolean)=>{const req=pending;if(!req||pendingBusy)return;setPendingBusy(true);try{const api=lifecycles.current.get(req.sourceId);if(save){if(!api||!await api.save()){setMessage("Không thể lưu toàn bộ bản nháp. Tài liệu vẫn được giữ nguyên.");return}}else if(!api||await api.discard()===false){setMessage("Không thể bỏ bản nháp. Tài liệu vẫn được giữ nguyên.");return}setPending(null);req.proceed()}finally{setPendingBusy(false)}},[pending,pendingBusy]);
   const open=useCallback(async(id:string,requestedMode:StudioMode="gis")=>{
     if(documentsRef.current.some(d=>d.id===id)){selectDocument(id);return}
     if(documentsRef.current.length>=MAX_DOCUMENTS)throw Error("Tối đa ba dự án mở đồng thời. Hãy đóng một dự án.");
