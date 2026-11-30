@@ -1,1 +1,2 @@
 packages/plugin-sdk/examples/v2/host-*.json text eol=lf
+apps/api-rust/src/house_numbering/file_codec/fixtures/private-csv-expected.bin binary
