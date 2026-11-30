@@ -998,18 +998,38 @@ mod tests {
     }
 }
 
-#[cfg(feature="mobile-auth-candidate")]
-pub(crate) fn mobile_enabled(state:&AppState)->bool{
- state.config.marketplace_v2_runtime_enabled && std::env::var("OVG_MOBILE_PLUGIN_RUNTIME_ENABLED").as_deref()==Ok("1")
+#[cfg(feature = "mobile-auth-candidate")]
+pub(crate) fn mobile_enabled(state: &AppState) -> bool {
+    state.config.marketplace_v2_runtime_enabled
+        && std::env::var("OVG_MOBILE_PLUGIN_RUNTIME_ENABLED").as_deref() == Ok("1")
 }
-#[cfg(feature="mobile-auth-candidate")]
-async fn mobile_catalog(state:&AppState,host:&str)->Result<Vec<VerifiedRelease>,ExtensionError>{
- if !mobile_enabled(state)||!matches!(host,"android"|"ios"){return Err(ExtensionError::Domain(AppError::forbidden("mobile runtime unavailable")));}
- load_verified(state,Profile{host:host.into(),api:"1.0.0".into()}).await
+#[cfg(feature = "mobile-auth-candidate")]
+async fn mobile_catalog(
+    state: &AppState,
+    host: &str,
+) -> Result<Vec<VerifiedRelease>, ExtensionError> {
+    if !mobile_enabled(state) || !matches!(host, "android" | "ios") {
+        return Err(ExtensionError::Domain(AppError::forbidden(
+            "mobile runtime unavailable",
+        )));
+    }
+    load_verified(
+        state,
+        Profile {
+            host: host.into(),
+            api: "1.0.0".into(),
+        },
+    )
+    .await
 }
-#[cfg(feature="mobile-auth-candidate")]
-pub(crate) async fn mobile_document(state:&AppState,mut read:ProjectRead<'_>,manifest:Uuid,host:&str)->Result<Value,ExtensionError>{
- let catalog=mobile_catalog(state,host).await?;
+#[cfg(feature = "mobile-auth-candidate")]
+pub(crate) async fn mobile_document(
+    state: &AppState,
+    mut read: ProjectRead<'_>,
+    manifest: Uuid,
+    host: &str,
+) -> Result<Value, ExtensionError> {
+    let catalog = mobile_catalog(state, host).await?;
     let pin = active_pin(&mut read, manifest)
         .await
         .map_err(ExtensionError::Domain)?;
@@ -1026,18 +1046,40 @@ pub(crate) async fn mobile_document(state:&AppState,mut read:ProjectRead<'_>,man
     let result = json!({"granted":lock_matches(&grant,&lock),"dependency_lock":lock.pins,"lock_digest":lock.digest,"catalog_epoch":lock.epoch,"grant_revision":grant.sequence.to_string(),"permissions":ready.permissions,"document":ready.doc,"release_digest":ready.digest,"activation_revision":pin.revision,
         "manifest_id":pin.manifest_id,"profile":"mobile_read_only_candidate"});
 
- if ready.doc.actions.iter().any(|a|!matches!(a.command_id.as_str(),"host_context"|"host_notice"|"gis_layers"|"gis_layer")){
-  return Err(ExtensionError::Domain(AppError::forbidden("mobile command not qualified")));
- }
- read.commit().await.map_err(ExtensionError::Domain)?;
- Ok(result)
+    if ready.doc.actions.iter().any(|a| {
+        !matches!(
+            a.command_id.as_str(),
+            "host_context" | "host_notice" | "gis_layers" | "gis_layer"
+        )
+    }) {
+        return Err(ExtensionError::Domain(AppError::forbidden(
+            "mobile command not qualified",
+        )));
+    }
+    read.commit().await.map_err(ExtensionError::Domain)?;
+    Ok(result)
 }
-#[cfg(feature="mobile-auth-candidate")]
-pub(crate) async fn mobile_invoke(state:&AppState,mut read:ProjectRead<'_>,manifest:Uuid,host:&str,value:Value)->Result<Value,ExtensionError>{
- let body:InvokeBody=serde_json::from_value(value).map_err(|_|ExtensionError::InvalidRequest)?;
- if body.request_id.is_nil()||body.release_digest.len()!=64||body.action_id.len()>64||body.activation_revision<=0{return Err(ExtensionError::InvalidRequest);}
- let _slot=INVOCATIONS.try_acquire().map_err(|_|ExtensionError::Domain(AppError::rate_limited(Some(1))))?;
- let catalog=mobile_catalog(state,host).await?;
+#[cfg(feature = "mobile-auth-candidate")]
+pub(crate) async fn mobile_invoke(
+    state: &AppState,
+    mut read: ProjectRead<'_>,
+    manifest: Uuid,
+    host: &str,
+    value: Value,
+) -> Result<Value, ExtensionError> {
+    let body: InvokeBody =
+        serde_json::from_value(value).map_err(|_| ExtensionError::InvalidRequest)?;
+    if body.request_id.is_nil()
+        || body.release_digest.len() != 64
+        || body.action_id.len() > 64
+        || body.activation_revision <= 0
+    {
+        return Err(ExtensionError::InvalidRequest);
+    }
+    let _slot = INVOCATIONS
+        .try_acquire()
+        .map_err(|_| ExtensionError::Domain(AppError::rate_limited(Some(1))))?;
+    let catalog = mobile_catalog(state, host).await?;
     let pin = active_pin(&mut read, manifest)
         .await
         .map_err(ExtensionError::Domain)?;
@@ -1073,8 +1115,13 @@ pub(crate) async fn mobile_invoke(state:&AppState,mut read:ProjectRead<'_>,manif
     }
     let action = authorize_invocation(&read, &ready, &body).map_err(ExtensionError::Domain)?;
     let command = action.command_id.clone();
-    if !matches!(command.as_str(),"host_context"|"host_notice"|"gis_layers"|"gis_layer"){
-        return Err(ExtensionError::Domain(AppError::forbidden("mobile command not qualified")));
+    if !matches!(
+        command.as_str(),
+        "host_context" | "host_notice" | "gis_layers" | "gis_layer"
+    ) {
+        return Err(ExtensionError::Domain(AppError::forbidden(
+            "mobile command not qualified",
+        )));
     }
     let deadline = std::time::Duration::from_millis(u64::from(action.timeout_ms));
     let digest = invocation_digest(&body, &lock, grant.sequence).map_err(ExtensionError::Domain)?;
@@ -1102,6 +1149,6 @@ pub(crate) async fn mobile_invoke(state:&AppState,mut read:ProjectRead<'_>,manif
         })?
         .map_err(ExtensionError::Domain)?;
 
- read.commit().await.map_err(ExtensionError::Domain)?;
- Ok(json!({"receipt_id":id,"command_id":command,"output":output}))
+    read.commit().await.map_err(ExtensionError::Domain)?;
+    Ok(json!({"receipt_id":id,"command_id":command,"output":output}))
 }

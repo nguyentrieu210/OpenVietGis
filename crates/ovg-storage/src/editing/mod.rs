@@ -239,26 +239,57 @@ impl<'a> EditScope<'a> {
         session_id: Uuid,
         guard: Guard,
     ) -> Result<Self, EditError> {
-        Self::begin_human(pool,organization_id,project_id,actor_id,session_id,guard,None).await
+        Self::begin_human(
+            pool,
+            organization_id,
+            project_id,
+            actor_id,
+            session_id,
+            guard,
+            None,
+        )
+        .await
     }
 
     /// Dedicated mobile authentication; canonical editing authorization and
     /// project locks are unchanged. No cookie or service token fallback.
     pub async fn begin_mobile(
-        pool: &'a DbPool, organization_id:Uuid, project_id:Uuid,
-        client:&crate::mobile_identity::Client, raw:&str, guard:Guard,
-    )->Result<Self,EditError>{
-        let actor=crate::mobile_identity::authenticate(pool,client,raw).await.map_err(|e|match e {
-            crate::mobile_identity::Error::Unavailable=>EditError::detail(503,"mobile authentication unavailable"),
-            _=>EditError::detail(401,"authentication required"),
-        })?;
-        Self::begin_human(pool,organization_id,project_id,actor.user_id,actor.session_id,guard,Some((client,raw))).await
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
+        guard: Guard,
+    ) -> Result<Self, EditError> {
+        let actor = crate::mobile_identity::authenticate(pool, client, raw)
+            .await
+            .map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => {
+                    EditError::detail(503, "mobile authentication unavailable")
+                }
+                _ => EditError::detail(401, "authentication required"),
+            })?;
+        Self::begin_human(
+            pool,
+            organization_id,
+            project_id,
+            actor.user_id,
+            actor.session_id,
+            guard,
+            Some((client, raw)),
+        )
+        .await
     }
 
     async fn begin_human(
-        pool:&'a DbPool,organization_id:Uuid,project_id:Uuid,actor_id:Uuid,session_id:Uuid,
-        guard:Guard,mobile:Option<(&crate::mobile_identity::Client,&str)>,
-    )->Result<Self,EditError>{
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        actor_id: Uuid,
+        session_id: Uuid,
+        guard: Guard,
+        mobile: Option<(&crate::mobile_identity::Client, &str)>,
+    ) -> Result<Self, EditError> {
         if organization_id.is_nil() {
             return Err(EditError::detail(404, "organization not found"));
         }
@@ -299,28 +330,42 @@ impl<'a> EditScope<'a> {
             .await
             .map_err(|e| EditError::Internal(e.to_string()))?;
 
-        let display_name:String=if let Some((client,raw))=mobile{
-            let current=crate::mobile_identity::current_in_transaction(tx.tx_mut(),client,raw,actor_id,session_id)
-                .await.map_err(|_|EditError::detail(503,"mobile authentication unavailable"))?;
-            if !current{return Err(EditError::detail(401,"authentication required"));}
-            sqlx::query_scalar("SELECT display_name FROM identity.users WHERE id=$1 AND status='active'")
-                .bind(actor_id).fetch_optional(&mut **tx.tx_mut()).await.map_err(db_error)?
-                .ok_or_else(||EditError::detail(401,"authentication required"))?
-        }else{
+        let display_name: String = if let Some((client, raw)) = mobile {
+            let current = crate::mobile_identity::current_in_transaction(
+                tx.tx_mut(),
+                client,
+                raw,
+                actor_id,
+                session_id,
+            )
+            .await
+            .map_err(|_| EditError::detail(503, "mobile authentication unavailable"))?;
+            if !current {
+                return Err(EditError::detail(401, "authentication required"));
+            }
             sqlx::query_scalar(
-            "SELECT u.display_name
+                "SELECT display_name FROM identity.users WHERE id=$1 AND status='active'",
+            )
+            .bind(actor_id)
+            .fetch_optional(&mut **tx.tx_mut())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| EditError::detail(401, "authentication required"))?
+        } else {
+            sqlx::query_scalar(
+                "SELECT u.display_name
              FROM identity.web_sessions AS s
              JOIN identity.users AS u ON u.id = s.user_id
              JOIN identity.identity_links AS l ON l.id = s.identity_link_id AND l.user_id = u.id
              WHERE s.id = $1 AND u.id = $2 AND u.status = 'active'
                AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()",
-        )
-        .bind(session_id)
-        .bind(actor_id)
-        .fetch_optional(&mut **tx.tx_mut())
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| EditError::detail(401, "authentication required"))?
+            )
+            .bind(session_id)
+            .bind(actor_id)
+            .fetch_optional(&mut **tx.tx_mut())
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| EditError::detail(401, "authentication required"))?
         };
 
         let member: bool = sqlx::query_scalar(
@@ -706,12 +751,17 @@ impl<'a> EditScope<'a> {
     }
 
     /// Mobile geometry edits require native WGS84, not a transformed copy.
-    pub async fn require_mobile_wgs84(&mut self,source:Uuid)->Result<(),EditError>{
+    pub async fn require_mobile_wgs84(&mut self, source: Uuid) -> Result<(), EditError> {
         self.authorize(Permission::Edit).await?;
         let crs:Option<i32>=sqlx::query_scalar("SELECT stored_crs FROM spatial.data_sources WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active' FOR UPDATE")
             .bind(self.tx.organization_id()).bind(self.project_id).bind(source)
             .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?.flatten();
-        if crs!=Some(4326){return Err(EditError::validation("MOBILE_NATIVE_CRS_REQUIRED","Native WGS84 geometry required"));}
+        if crs != Some(4326) {
+            return Err(EditError::validation(
+                "MOBILE_NATIVE_CRS_REQUIRED",
+                "Native WGS84 geometry required",
+            ));
+        }
         Ok(())
     }
 

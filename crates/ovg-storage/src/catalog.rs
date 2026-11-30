@@ -126,39 +126,82 @@ impl<'a> ProjectRead<'a> {
         let actor = crate::mobile_identity::authenticate(pool, client, raw)
             .await
             .map_err(|e| match e {
-                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable(
+                    "MOBILE_AUTH_UNAVAILABLE",
+                    "mobile authentication unavailable",
+                ),
                 _ => AppError::unauthorized("authentication required"),
             })?;
-        Self::open(pool, organization_id, project_id, actor.user_id, actor.session_id,
-            ProjectReadPolicy::LayerAcl, Some((client, raw))).await
+        Self::open(
+            pool,
+            organization_id,
+            project_id,
+            actor.user_id,
+            actor.session_id,
+            ProjectReadPolicy::LayerAcl,
+            Some((client, raw)),
+        )
+        .await
     }
 
     /// Native human authority for unrestricted read-only engines.
     pub async fn begin_mobile_unrestricted(
-        pool: &'a DbPool, organization_id: Uuid, project_id: Uuid,
-        client: &crate::mobile_identity::Client, raw: &str,
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
     ) -> Result<Self, AppError> {
-        let actor = crate::mobile_identity::authenticate(pool, client, raw).await.map_err(|e| match e {
-            crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE","mobile authentication unavailable"),
-            _ => AppError::unauthorized("authentication required"),
-        })?;
-        Self::open(pool,organization_id,project_id,actor.user_id,actor.session_id,ProjectReadPolicy::Unrestricted,Some((client,raw))).await
+        let actor = crate::mobile_identity::authenticate(pool, client, raw)
+            .await
+            .map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable(
+                    "MOBILE_AUTH_UNAVAILABLE",
+                    "mobile authentication unavailable",
+                ),
+                _ => AppError::unauthorized("authentication required"),
+            })?;
+        Self::open(
+            pool,
+            organization_id,
+            project_id,
+            actor.user_id,
+            actor.session_id,
+            ProjectReadPolicy::Unrestricted,
+            Some((client, raw)),
+        )
+        .await
     }
 
     /// The mobile offline issuer uses the same unscoped edit authorization
     /// and transaction locks as the web editor. Caller must separately
     /// authorize the device and offline policy before issuing a lease.
     pub async fn begin_mobile_offline_edit(
-        pool: &'a DbPool, organization_id: Uuid, project_id: Uuid,
-        client: &crate::mobile_identity::Client, raw: &str,
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
     ) -> Result<Self, AppError> {
         let actor = crate::mobile_identity::authenticate(pool, client, raw)
-            .await.map_err(|e| match e {
-                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+            .await
+            .map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable(
+                    "MOBILE_AUTH_UNAVAILABLE",
+                    "mobile authentication unavailable",
+                ),
                 _ => AppError::unauthorized("authentication required"),
             })?;
-        Self::open(pool, organization_id, project_id, actor.user_id, actor.session_id,
-            ProjectReadPolicy::UnrestrictedEdit, Some((client, raw))).await
+        Self::open(
+            pool,
+            organization_id,
+            project_id,
+            actor.user_id,
+            actor.session_id,
+            ProjectReadPolicy::UnrestrictedEdit,
+            Some((client, raw)),
+        )
+        .await
     }
 
     /// Proof of project.edit on a writable (active) project. Organization and
@@ -393,7 +436,14 @@ impl<'a> ProjectRead<'a> {
         policy: ProjectReadPolicy,
         mobile: Option<(&crate::mobile_identity::Client, &str)>,
     ) -> Result<Self, AppError> {
-        if mobile.is_some() && !matches!(policy, ProjectReadPolicy::LayerAcl | ProjectReadPolicy::Unrestricted | ProjectReadPolicy::UnrestrictedEdit) {
+        if mobile.is_some()
+            && !matches!(
+                policy,
+                ProjectReadPolicy::LayerAcl
+                    | ProjectReadPolicy::Unrestricted
+                    | ProjectReadPolicy::UnrestrictedEdit
+            )
+        {
             return Err(AppError::forbidden("mobile read policy required"));
         }
         let edit = matches!(
@@ -443,14 +493,23 @@ impl<'a> ProjectRead<'a> {
 
         let current_session: bool = if let Some((client, raw)) = mobile {
             crate::mobile_identity::current_in_transaction(
-                tx.tx_mut(), client, raw, actor_id, session_id,
-            ).await.map_err(|e| match e {
-                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable("MOBILE_AUTH_UNAVAILABLE", "mobile authentication unavailable"),
+                tx.tx_mut(),
+                client,
+                raw,
+                actor_id,
+                session_id,
+            )
+            .await
+            .map_err(|e| match e {
+                crate::mobile_identity::Error::Unavailable => AppError::service_unavailable(
+                    "MOBILE_AUTH_UNAVAILABLE",
+                    "mobile authentication unavailable",
+                ),
                 _ => AppError::unauthorized("authentication required"),
             })?
         } else {
             sqlx::query_scalar(
-            "SELECT EXISTS (
+                "SELECT EXISTS (
                  SELECT 1
                  FROM identity.web_sessions AS s
                  JOIN identity.users AS u ON u.id = s.user_id
@@ -458,12 +517,12 @@ impl<'a> ProjectRead<'a> {
                  WHERE s.id = $1 AND u.id = $2 AND u.status = 'active'
                    AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
              )",
-        )
-        .bind(session_id)
-        .bind(actor_id)
-        .fetch_one(&mut **tx.tx_mut())
-        .await
-        .map_err(db_error)?
+            )
+            .bind(session_id)
+            .bind(actor_id)
+            .fetch_one(&mut **tx.tx_mut())
+            .await
+            .map_err(db_error)?
         };
         if !current_session {
             return Err(AppError::unauthorized("authentication required"));
@@ -620,9 +679,14 @@ impl<'a> ProjectRead<'a> {
         .fetch_optional(&mut **self.tx.tx_mut())
         .await
         .map_err(db_error)?
-        .ok_or_else(|| AppError::conflict("OFFLINE_NOT_READY", "Project sync counter is unavailable."))?;
+        .ok_or_else(|| {
+            AppError::conflict("OFFLINE_NOT_READY", "Project sync counter is unavailable.")
+        })?;
         if value.0 < 0 || value.1 < 1 {
-            return Err(AppError::conflict("OFFLINE_NOT_READY", "Project sync counter is invalid."));
+            return Err(AppError::conflict(
+                "OFFLINE_NOT_READY",
+                "Project sync counter is invalid.",
+            ));
         }
         Ok(value)
     }
