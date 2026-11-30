@@ -538,7 +538,12 @@ async fn create_export(
     )
     .await?;
     let count = rows.len();
-    let bytes=super::file_codec::run(&json!({"action":"export","rows":rows,"fields":request.fields,"format":request.output_format,"prj":prj}),None,false).await?;
+    let payload = json!({"action":"export","rows":rows,"fields":request.fields,"format":request.output_format,"prj":prj});
+    let bytes = if request.output_format == "csv" && !request.include_private {
+        super::file_codec::public_csv(payload).await?
+    } else {
+        super::file_codec::run(&payload, None, false).await?
+    };
     let namespace = if request.include_private {
         "house-numbering-private-exports"
     } else {

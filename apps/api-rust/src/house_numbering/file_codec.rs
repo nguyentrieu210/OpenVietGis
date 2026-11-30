@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const LIMIT: usize = 64 * 1024 * 1024;
+mod csv;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -25,6 +26,19 @@ fn unavailable() -> AppError {
         "FORMAT_ENGINE_UNAVAILABLE",
         "House-numbering format engine unavailable",
     )
+}
+
+pub(super) async fn public_csv(request: Value) -> Result<Vec<u8>, AppError> {
+    if !crate::raster_compute::worker_nonroot() {
+        return Err(unavailable());
+    }
+    let permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        csv::encode(&request, LIMIT)
+    })
+    .await
+    .map_err(|_| unavailable())?
 }
 
 fn error_code(code: &str) -> &'static str {
