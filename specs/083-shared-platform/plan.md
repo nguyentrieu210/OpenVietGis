@@ -200,3 +200,11 @@ Từ **Nhập & đối soát**, chọn tệp XLSX và ghép tên cột trên tra
 Mẫu [survey-sparse.xlsx](../../apps/api-rust/src/house_numbering/file_codec/fixtures/survey-sparse.xlsx) được tạo và mở lại bằng Microsoft Excel trên Windows. Mẫu có hai trang, tiêu đề tại B4 và D4. D6 chứa nguồn nhưng B6 trống. Trên Chromium, Workbench báo thiếu số nhà tại **dòng 6**, ghi **Số 12A** cùng nguồn **Sổ 12** từ công thức ở D8, và giữ nguyên **0017** cùng **Sổ địa chính** ở dòng 12. Kiểm trực tiếp bốn giá trị trong PostGIS sau khi gửi tệp lần hai.
 
 Chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --export-browser --xlsx-30k` với PostGIS riêng. Bài thử đổi tên XML của trang tính và bảng chuỗi trong gói, đối chiếu mã lô giữa hai API và kiểm từng số nhà trong lô 30.000 dòng sau khi gửi lại. Bài unit Rust kiểm giới hạn 50.000 dòng và tệp XLSX đời cũ chỉ chứa XML trang tính. Phạm vi hiện tại gồm API và Workbench Web trên Windows. Nghiệm thu Studio đóng gói và Mobile vẫn theo ma trận từng host.
+
+## Nhập CSV số nhà
+
+Từ **Nhập & đối soát**, chọn tệp CSV, ghép tên cột và nhập vào dự án. API Rust đọc trực tiếp UTF-8 và Windows-1258. Với tệp có nhiều dòng trong một ô, thông báo từ chối chỉ tới dòng bắt đầu bản ghi trong tệp nguồn. Dấu phân cách được nhận diện từ mẫu đầu tệp, tương thích với các tệp dùng dấu phẩy, chấm phẩy, tab và gạch đứng.
+
+Chromium trên Windows đã nhập số **0009** từ tệp có BOM, một dòng trống và tham chiếu có dấu chấm phẩy cùng dấu xuống dòng trong ngoặc kép. Workbench báo thiếu số nhà ở **dòng 5**. PostGIS lưu nguyên số nhà và nội dung tham chiếu. Gửi lại tệp trả về lô cũ, và gỡ/cài lại plugin giữ lịch sử nhập.
+
+Chạy `cargo test --locked -p openvietgis-api-rust --lib house_numbering::file_codec::csv_import` và `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --csv-30k --export-browser` với PostGIS thử nghiệm. Cả FastAPI và Rust đã tạo lô 30.000 số nhà trên cùng máy Windows rồi đọc lại lô của nhau. Đối chiếu từng giá trị sau khi gửi lại. Lần đo cục bộ gồm đọc tệp, ghi chứng cứ và trả biên nhận mất 6,12 giây với Rust debug và 15,28 giây với FastAPI. Bộ này chưa đo Desktop đóng gói hay Mobile.

@@ -1,6 +1,5 @@
 """Isolated E15 byte-format adapter. No database, HTTP, credentials or publication."""
 from __future__ import annotations
-import csv
 import io
 import json
 import resource
@@ -30,7 +29,7 @@ class PlatformValidationError(Exception):
 class PlatformConflictError(PlatformValidationError):
     pass
 
-_ALLOWED_FORMATS = {"csv", "dxf", "shapefile_zip"}
+_ALLOWED_FORMATS = {"dxf", "shapefile_zip"}
 _ALLOWED_ORIGINS = {"certificate", "cad", "survey", "legacy", "manual"}
 _ALLOWED_CONFIDENCE = {"authoritative", "observed", "estimated"}
 
@@ -48,20 +47,6 @@ def _decode_text(data: bytes) -> tuple[str, str]:
         except UnicodeDecodeError:
             continue
     raise PlatformValidationError("unsupported text encoding", code="IMPORT_ENCODING")
-
-
-def _parse_csv(data: bytes) -> ParsedImport:
-    decoded, encoding = _decode_text(data)
-    sample = decoded[:8192]
-    try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-    except csv.Error:
-        dialect = csv.excel
-    reader = csv.DictReader(io.StringIO(decoded), dialect=dialect)
-    if not reader.fieldnames:
-        raise PlatformValidationError("CSV has no header", code="IMPORT_HEADER")
-    rows = [{str(k): v for k, v in row.items()} for row in reader]
-    return ParsedImport(rows, encoding)
 
 
 def _parse_dxf(data: bytes) -> ParsedImport:
@@ -146,7 +131,6 @@ def parse_import(source_format: str, data: bytes) -> ParsedImport:
     if source_format not in _ALLOWED_FORMATS:
         raise PlatformValidationError("unsupported import format", code="IMPORT_FORMAT")
     parser = {
-        "csv": _parse_csv,
         "dxf": _parse_dxf,
         "shapefile_zip": _parse_shapefile_zip,
     }[source_format]

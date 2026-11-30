@@ -5,10 +5,10 @@ use serde_json::{Map, Value};
 
 use std::borrow::Cow;
 
-pub(super) fn geojson(data: &[u8], limit: usize) -> Result<Vec<u8>, AppError> {
+pub(super) fn text_input(data: &[u8]) -> Result<(Cow<'_, str>, &'static str), AppError> {
     // Python tries utf-8-sig first, even when the input has no BOM. On failure
     // it retries cp1258 on the original bytes. The encoding is stored in the batch.
-    let (text, encoding) =
+    Ok(
         match std::str::from_utf8(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)) {
             Ok(s) => (Cow::Borrowed(s), "utf-8-sig"),
             Err(_) => (
@@ -17,7 +17,12 @@ pub(super) fn geojson(data: &[u8], limit: usize) -> Result<Vec<u8>, AppError> {
                 })?),
                 "cp1258",
             ),
-        };
+        },
+    )
+}
+
+pub(super) fn geojson(data: &[u8], limit: usize) -> Result<Vec<u8>, AppError> {
+    let (text, encoding) = text_input(data)?;
     let invalid = |message| AppError::validation("IMPORT_GEOJSON", message);
     let mut collection: Value =
         serde_json::from_str(&text).map_err(|_| invalid("invalid GeoJSON"))?;

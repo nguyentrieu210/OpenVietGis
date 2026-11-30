@@ -53,11 +53,34 @@ def _parse_csv(data: bytes) -> ParsedImport:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    reader = csv.DictReader(io.StringIO(decoded), dialect=dialect)
-    if not reader.fieldnames:
-        raise PlatformValidationError("CSV has no header", code="IMPORT_HEADER")
-    rows = [{str(k): v for k, v in row.items()} for row in reader]
-    return ParsedImport(rows, encoding)
+    reader = csv.reader(io.StringIO(decoded, newline=""), dialect=dialect)
+    rows, numbers = [], []
+    try:
+        headers = next(reader, None)
+        if not headers:
+            raise PlatformValidationError("CSV has no header", code="IMPORT_HEADER")
+        while True:
+            first_line = reader.line_num + 1
+            fields = next(reader, None)
+            if fields is None:
+                break
+            if not fields:
+                continue
+            if len(rows) == 50_000:
+                raise PlatformValidationError(
+                    "too many import rows", code="IMPORT_ROW_LIMIT"
+                )
+            row = {
+                key: fields[i] if i < len(fields) else None
+                for i, key in enumerate(headers)
+            }
+            if len(fields) > len(headers):
+                row["None"] = fields[len(headers) :]
+            rows.append(row)
+            numbers.append(first_line)
+    except csv.Error as exc:
+        raise PlatformValidationError("Invalid CSV record", code="IMPORT_CSV") from exc
+    return ParsedImport(rows, encoding, numbers)
 
 
 def _xlsx_part(archive: zipfile.ZipFile, name: str) -> ET.Element:

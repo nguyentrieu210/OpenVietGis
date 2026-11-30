@@ -84,6 +84,18 @@ try {
   await submit.click();
   await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
 
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles({
+    name:"so-khao-sat.csv", mimeType:"text/csv",
+    buffer:Buffer.from('\uFEFFSố khảo sát;Nguồn\r\n\r\n0009;"Phiếu khảo sát; A\r\nTổ 3"\r\n;Thiếu số nhà\r\n')
+  });
+  await expect(epsg).toHaveCount(0);
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Đã nhập tệp. Đã đọc 2 dòng, nhận 1, loại 1.");
+  await importer.getByText("Dòng cần sửa (1)",{exact:true}).click();
+  await expect(importer.getByText("Dòng 5 · Thiếu số nhà",{exact:true})).toBeVisible();
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
+
   const projectApi = origin + "/api/v1/organizations/" + org + "/projects/" + project;
   const batches = () => context.request.get(projectApi + "/modules/house-numbering/imports");
   const initial = await batches();

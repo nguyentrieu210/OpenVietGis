@@ -93,6 +93,7 @@ function ProjectReconciliation({ organizationId, projectId }: Props) {
       <fieldset className="hn-form hn-import-fields" disabled={importing}>
         <label>Tệp chứng cứ<input type="file" accept=".csv,.xlsx,.geojson,.json,.dxf,.zip" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setSourceCrs(""); }} /></label>
         {file && !format && <p role="alert">Chọn tệp CSV, XLSX, GeoJSON, DXF hoặc Shapefile ZIP.</p>}
+        {format === "csv" && <p>Ghép cột theo tên ở dòng đầu của CSV. Khi một ô chứa nhiều dòng văn bản, số dòng báo lỗi là dòng bắt đầu bản ghi trong tệp.</p>}
         {format === "xlsx" && <p>Nhập trang tính đầu tiên theo thứ tự trong Excel. Dùng tên cột ở dòng tiêu đề. Ô công thức dùng kết quả đã lưu trong tệp.</p>}
         {spatial && <label>Mã EPSG của tệp nguồn<input type="number" min="1" max="2147483647" step="1" required value={sourceCrs}
           placeholder="Ví dụ 4326" onChange={(e) => setSourceCrs(e.target.value)} /></label>}

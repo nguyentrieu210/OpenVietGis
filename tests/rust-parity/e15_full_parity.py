@@ -3317,31 +3317,41 @@ def check_xlsx_import(ctx: Ctx) -> None:
     )
 
 
-def check_xlsx_scale(ctx: Ctx) -> None:
+def scale_import_data(fmt: str, side: str) -> bytes:
     import io
-    import time
     import zipfile
 
-    for side in SIDES:
-        reference = f"Khảo sát XLSX 30000 {side}"
-        data = io.BytesIO()
-        with (
-            zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as book,
-            book.open("xl/worksheets/sheet1.xml", "w") as sheet,
-        ):
+    if fmt == "csv":
+        header = "number;book\r\n"
+        return (header + "".join(f"{i:06};{side}\r\n" for i in range(1, 30001))).encode(
+            "utf-8-sig"
+        )
+    data = io.BytesIO()
+    with (
+        zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as book,
+        book.open("xl/worksheets/sheet1.xml", "w") as sheet,
+    ):
+        sheet.write(
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        )
+        sheet.write(b'<row><c t="inlineStr"><is><t>number</t></is></c></row>')
+        for i in range(1, 30001):
             sheet.write(
-                b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                f'<row r="{i + 1}"><c t="inlineStr"><is><t>{i:06}</t></is></c></row>'.encode()
             )
-            sheet.write(b'<row><c t="inlineStr"><is><t>number</t></is></c></row>')
-            for i in range(1, 30001):
-                sheet.write(
-                    f'<row r="{i + 1}"><c t="inlineStr"><is><t>{i:06}</t></is></c></row>'.encode()
-                )
-            sheet.write(b"</sheetData></worksheet>")
-            # Distinct bytes let each engine create its own batch in the shared project.
-            book.comment = side.encode()
+        sheet.write(b"</sheetData></worksheet>")
+        book.comment = side.encode()
+    return data.getvalue()
+
+
+def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
+    import time
+
+    for side in SIDES:
+        reference = f"Khảo sát {fmt.upper()} 30000 {side}"
+        data = scale_import_data(fmt, side)
         form = {
-            "source_format": "xlsx",
+            "source_format": fmt,
             "origin": "survey",
             "mapping_json": '{"raw_number":"number"}',
             "default_source_reference": reference,
@@ -3353,12 +3363,12 @@ def check_xlsx_scale(ctx: Ctx) -> None:
                 "POST",
                 "/imports",
                 data=form,
-                files={"file": ("30000.xlsx", data.getvalue())},
+                files={"file": (f"30000.{fmt}", data)},
                 **({"timeout": 180} if runtime == "r" else {}),
             )
             req(
                 response.status_code == 201,
-                f"30k {runtime} XLSX HTTP {response.status_code}: {response.text[:220]}",
+                f"30k {runtime} {fmt} HTTP {response.status_code}: {response.text[:220]}",
             )
             receipt = response.json()
             req(
@@ -3367,13 +3377,13 @@ def check_xlsx_scale(ctx: Ctx) -> None:
                 == 30000
                 and receipt["batch"]["rejected_count"] == 0
                 and receipt["replayed"] == (runtime != side),
-                "30k XLSX import accounting",
+                f"30k {fmt} import accounting",
             )
             if runtime == side:
                 elapsed = time.perf_counter() - started
                 batch_id = receipt["batch"]["id"]
             else:
-                req(receipt["batch"]["id"] == batch_id, "30k XLSX replay batch ID")
+                req(receipt["batch"]["id"] == batch_id, f"30k {fmt} replay batch ID")
         with psycopg.connect(ctx.owner_url) as db:
             rows = db.execute(
                 "SELECT raw_number FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND source_reference=%s ORDER BY raw_number",
@@ -3381,12 +3391,76 @@ def check_xlsx_scale(ctx: Ctx) -> None:
             ).fetchall()
         req(
             rows == [(f"{i:06}",) for i in range(1, 30001)],
-            "30k XLSX committed evidence or duplicates",
+            f"30k {fmt} committed evidence or duplicates",
         )
         print(
-            f"E15 XLSX 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
+            f"E15 {fmt.upper()} 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
             flush=True,
         )
+
+
+def check_csv_import(ctx: Ctx) -> None:
+    form = {
+        "source_format": "csv",
+        "origin": "survey",
+        "mapping_json": '{"raw_number":"number","source_reference":"book"}',
+        "default_source_reference": "CSV",
+    }
+
+    def post(side, content):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={"file": ("khao-sat.csv", content, "text/csv")},
+        )
+
+    for side, encoding in [("r", "cp1258"), ("o", "utf-8-sig")]:
+        text = f'number;book\r\n\r\n0007;"Sông; {side}\r\nTổ 8"\r\n;A\r\n'
+        if encoding == "cp1258":
+            text = text.replace("Tổ", "To")
+        data = text.encode(encoding)
+        created = post(side, data)
+        req(
+            created.status_code == 201,
+            f"{side} CSV HTTP {created.status_code}: {created.text[:160]}",
+        )
+        receipt = created.json()
+        batch = receipt["batch"]
+        req(
+            not receipt["replayed"]
+            and batch["mapping"]["encoding"] == encoding
+            and [batch["read_count"], batch["accepted_count"], batch["rejected_count"]]
+            == [2, 1, 1]
+            and receipt["rejections"] == [{"row": 5, "reasons": ["missing_number"]}],
+            "CSV source and physical lines",
+        )
+        other = post("o" if side == "r" else "r", data).json()
+        req(
+            other["replayed"] and other["batch"]["id"] == batch["id"],
+            "CSV cross-runtime replay",
+        )
+        with psycopg.connect(ctx.owner_url) as db:
+            count = db.execute(
+                "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='0007' AND source_reference=%s",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], text.split('"')[1]),
+            ).fetchone()[0]
+        req(count == 1, "CSV lost embedded delimiter, line ending, or leading zeros")
+        for content, code in [
+            (b"\n", "IMPORT_HEADER"),
+            (b"n\n\x81", "IMPORT_ENCODING"),
+            (b"n\n" + b"1" * 131073, "IMPORT_CSV"),
+            (b"n\n" + b"1\n" * 50001, "IMPORT_ROW_LIMIT"),
+        ]:
+            error = post(side, content)
+            req(
+                error.status_code == 422 and error.json()["code"] == code,
+                f"{side} expected {code}",
+            )
+    print(
+        "E15 native CSV PASS (two encodings, quoted multiline field, line 5, error codes and replay)"
+    )
 
 
 def check_geojson_import(ctx: Ctx) -> None:
@@ -3952,8 +4026,9 @@ def main() -> int:
         help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
     ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
-    ap.add_argument("--native-imports-only", action="store_true", help="Compare native GeoJSON and XLSX imports on both APIs.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON and XLSX imports on both APIs.")
     ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
+    ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -3998,12 +4073,15 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
-                    if args.native_imports_only or args.xlsx_30k:
+                    if args.native_imports_only or args.xlsx_30k or args.csv_30k:
                         if args.native_imports_only:
+                            check_csv_import(ctx)
                             check_geojson_import(ctx)
                             check_xlsx_import(ctx)
                         if args.xlsx_30k:
-                            check_xlsx_scale(ctx)
+                            check_tabular_scale(ctx, "xlsx")
+                        if args.csv_30k:
+                            check_tabular_scale(ctx, "csv")
                         if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
                             return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
@@ -4094,6 +4172,11 @@ def main() -> int:
                                     (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
                             req(saved == [("0017","Sổ địa chính"),("Số 12A","Sổ 12")], "Workbench XLSX values or duplicate evidence")
                             print("E15 Workbench XLSX PASS (text 0017, stored formula and original row 6)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='0009' AND origin='certificate'",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("Phiếu khảo sát; A\r\nTổ 3",)], "CSV multiline source, leading zeros or duplicate evidence")
+                            print("E15 Workbench CSV PASS (semicolon, multiline source, original row 5 and replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
                         return 0

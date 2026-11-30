@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
+mod csv_import;
 mod export;
 mod import;
 mod shapefile_zip;
@@ -66,6 +67,7 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         io::Read::read_to_end(&mut io::BufReader::new(data), &mut bytes)?;
         let decoded = match req["format"].as_str() {
             Some("geojson") => import::geojson(&bytes, LIMIT),
+            Some("csv") => csv_import::decode(&bytes, LIMIT),
             Some("xlsx") => xlsx::decode(&bytes, LIMIT),
             _ => return Err("unsupported native import".into()),
         };
@@ -92,6 +94,7 @@ fn error_code(code: &str) -> &'static str {
     match code {
         "IMPORT_FORMAT" => "IMPORT_FORMAT",
         "IMPORT_HEADER" => "IMPORT_HEADER",
+        "IMPORT_CSV" => "IMPORT_CSV",
         "IMPORT_ENCODING" => "IMPORT_ENCODING",
         "IMPORT_XLSX" => "IMPORT_XLSX",
         "IMPORT_GEOJSON" => "IMPORT_GEOJSON",
@@ -117,7 +120,8 @@ pub(super) async fn run(
 ) -> Result<Vec<u8>, AppError> {
     let native_mode = if native_export(req).is_some() {
         Some("--house-numbering-export")
-    } else if req["action"] == "parse" && matches!(req["format"].as_str(), Some("geojson" | "xlsx"))
+    } else if req["action"] == "parse"
+        && matches!(req["format"].as_str(), Some("csv" | "geojson" | "xlsx"))
     {
         Some("--house-numbering-import")
     } else {

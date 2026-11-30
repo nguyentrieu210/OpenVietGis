@@ -265,17 +265,18 @@ async fn import_evidence(
         .as_array()
         .filter(|r| r.len() <= 50000)
         .ok_or_else(|| AppError::internal("invalid import rows"))?;
-    let row_numbers: Option<Vec<u32>> = if format == "xlsx" {
+    let row_numbers: Option<Vec<u32>> = if matches!(format, "csv" | "xlsx") {
         let numbers = parsed["row_numbers"]
             .as_array()
-            .ok_or_else(|| AppError::internal("invalid worksheet rows"))?;
+            .filter(|numbers| numbers.len() == rows.len())
+            .ok_or_else(|| AppError::internal("invalid import row numbers"))?;
         Some(
             numbers
                 .iter()
                 .map(|n| {
                     n.as_u64()
                         .and_then(|n| u32::try_from(n).ok())
-                        .ok_or_else(|| AppError::internal("invalid worksheet row number"))
+                        .ok_or_else(|| AppError::internal("invalid import row number"))
                 })
                 .collect::<Result<_, _>>()?,
         )
