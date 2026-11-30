@@ -1,9 +1,19 @@
 """Host-only vector format screening. Synthetic XY points, no mobile claims."""
-import argparse,json,os,resource,sys,tempfile,time,subprocess
+import argparse
+import json
+import os
+import resource
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
+
 def worker(n,fmt,path):
- import numpy as np, geopandas as gpd, pyogrio
+ import geopandas as gpd
+ import numpy as np
+ import pyogrio
  x=106.0+(np.arange(n)%1000)*0.0001;y=10.0+(np.arange(n)//1000)*0.0001
  t=time.perf_counter();g=gpd.GeoDataFrame({'id':np.arange(n),'name':['sample']*n},geometry=gpd.points_from_xy(x,y),crs='EPSG:4326');gen=time.perf_counter()-t
  t=time.perf_counter();pyogrio.write_dataframe(g,path,driver=fmt);write=time.perf_counter()-t

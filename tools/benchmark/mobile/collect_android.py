@@ -2,7 +2,14 @@
 Requires installed candidate APK, USB debugging and a human-owned test device.
 No reset, app-data clearing, network changes, or access to unrelated app data.
 """
-import argparse,hashlib,json,pathlib,re,subprocess,time
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import time
+
 p=argparse.ArgumentParser()
 p.add_argument("--serial",required=True);p.add_argument("--apk",type=pathlib.Path,required=True)
 p.add_argument("--report",type=pathlib.Path,required=True);p.add_argument("--out",type=pathlib.Path,required=True)
