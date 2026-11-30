@@ -1,5 +1,6 @@
 import {CoreCommandBar,CoreRibbon,type CoreCommand} from "../CoreCommandBar";
 import {aliasBySemanticId} from "../workbench-command-aliases";
+import {ProjectOpenDialog} from "../ProjectOpenDialog";
 import {DesktopAppearance} from "./DesktopAppearance";
 import {configureMapSurface} from "../map-surface";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -33,6 +34,7 @@ export default function DesktopEntry(){
   const documentsRef=useRef<StudioDocument[]>([]);
   const [activeId,setActiveId]=useState<string>();
   const opened=documents.find(d=>d.id===activeId);
+  const [pickingProject,setPickingProject]=useState(false);
   const [home,setHome]=useState(true);
   const [busy,setBusy]=useState(false);
   const [activity,setActivity]=useState<Record<string,StudioDocumentActivity>>({});
@@ -149,7 +151,7 @@ export default function DesktopEntry(){
   const command=(id:CatalogCommandId,enabled:boolean,run:()=>void):Command=>{const spec=commandSpec(id);return {id,group:spec.group.vi,labels:spec.labels,icon:spec.icon||undefined,shortcut:spec.shortcut??undefined,capability:spec.capability??undefined,permission:spec.permission??undefined,platforms:spec.platforms,documentTypes:spec.documentTypes,enabled:()=>enabled,run}};
   const commands:Command[]=[
     command("project.new",ready&&!unifiedMode&&documents.length<MAX_DOCUMENTS,()=>{const name=window.prompt("Tên dự án","Dự án mới");if(name?.trim())requestTransition(active.current?.id,"tạo dự án mới",()=>createProject(name.trim().slice(0,128),mode))}),
-    command("project.open",ready&&!unifiedMode,requestHome),
+    command("project.open",ready&&!unifiedMode,()=>setPickingProject(true)),
     command("project.save",projectReady&&!!opened&&!unifiedMode,saveActive),
     command("project.restore",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục dự án",restore)),
     command("project.restore_gpkg",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục GeoPackage",()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}}))),
@@ -196,7 +198,7 @@ export default function DesktopEntry(){
   });
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(document.querySelector("dialog[open],.core-ribbon-menu-fixed"))return;
+      if(document.querySelector('[aria-modal="true"],dialog[open],.core-ribbon-menu-fixed'))return;
       void registry.keyboard(event,commandContext).catch(reportDenied);
     };
     window.addEventListener("keydown",key);
@@ -204,6 +206,13 @@ export default function DesktopEntry(){
   },[registry,commandContext]);
   useEffect(()=>{document.title=opened&&!home&&!unifiedMode?(recent[opened.id]?.name??"Dự án")+" — OpenVietGIS Studio":"OpenVietGIS Studio"},[opened,home,unifiedMode,recent]);
   return <div className="ovg-desktop ovg-studio">
+    {pickingProject&&<ProjectOpenDialog location="Dự án trên máy" activeId={home?undefined:activeId}
+      projects={projects.map(p=>({id:p.id,name:recent[p.id]?.name??"Dự án "+p.id.slice(0,8)}))}
+      onClose={()=>setPickingProject(false)} onOpen={id=>{
+        setPickingProject(false);
+        if(documentsRef.current.some(d=>d.id===id)){selectDocument(id);return}
+        requestTransition(active.current?.id,"mở dự án",()=>void execute(async()=>{await open(id,mode);remember(id)}));
+      }}/>}
     <dialog ref={pendingDialog} className="studio-close-dialog" aria-label="Thay đổi chưa lưu" onCancel={e=>{if(pendingBusy)e.preventDefault();else setPending(null)}} onClose={()=>{if(!pendingBusy)setPending(null)}}><h2>Thay đổi chưa lưu</h2><p>Dự án có bản nháp hoặc cấu hình trình bày chưa ghi trước khi {pending?.label}.</p><div><button disabled={pendingBusy} onClick={()=>void resolvePending(true)}>Lưu</button><button disabled={pendingBusy} onClick={()=>void resolvePending(false)}>Bỏ thay đổi</button><button disabled={pendingBusy} onClick={()=>setPending(null)}>Hủy</button></div></dialog>
     <div className="studio-menubar"><CoreRibbon commands={ribbonCommands} onCommand={c=>{void Promise.resolve(c.run("")).catch(reportDenied)}}/><span className="studio-spacer"/><details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details></div>
     <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>

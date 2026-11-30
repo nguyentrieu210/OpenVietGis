@@ -51,8 +51,30 @@ try{
  for(const [width,height] of [[1440,900],[780,500],[1100,650],[1680,900],[860,550],[1280,800]]){await page.setViewportSize({width,height});await page.waitForTimeout(500);const r=await measure();assert.ok(r.inside&&!r.overflow&&r.mapWidth>=300&&r.mapHeight>=150,JSON.stringify({width,height,...r}));const menu=page.getByTestId('gis-ribbon');assert.equal(await menu.count(),1);const trigger=menu.getByRole('button',{name:'Dự án',exact:true});await trigger.click();const popup=page.getByRole('region',{name:'Menu Dự án',exact:true});await popup.waitFor();const hit=await popup.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+8,r.top+8))});assert.equal(hit,true,'menu is clipped');await page.keyboard.press('Escape');assert.equal(await popup.count(),0);assert.ok(await trigger.evaluate(el=>el===document.activeElement));}
  const sash=active.locator('.dv-sash[role=separator][aria-orientation=vertical]').first();await sash.waitFor();const b=await sash.boundingBox();const before=(await map.boundingBox()).width;await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2-70,b.y+b.height/2,{steps:8});await page.mouse.up();await page.waitForTimeout(350);await page.waitForFunction(({before})=>Math.abs(document.querySelector('.studio-document-body:not([hidden]) .studio-dock-map').getBoundingClientRect().width-before)>10,{before},{timeout:4000});assert.ok((await measure()).inside);
  const canvas=active.locator('canvas.maplibregl-canvas');await page.getByRole('button',{name:'Snap',exact:true}).click();await page.getByLabel('Chế độ snapping').selectOption('vertex');await page.getByRole('button',{name:'Vẽ điểm',exact:true}).click();await page.waitForTimeout(700);const box=await canvas.boundingBox();await page.mouse.click(box.x+box.width/2+4,box.y+box.height/2+2);await page.getByRole('button',{name:'Ghi đối tượng',exact:true}).click();await page.waitForFunction(()=>window.__calls.some(c=>c.command==='desktop_edit'));const edit=await page.evaluate(()=>window.__calls.find(c=>c.command==='desktop_edit').args.edit);assert.deepEqual(edit.xy,[106.7,11]);
- await page.getByRole('button',{name:'Vẽ đường',exact:true}).click();await page.mouse.click(box.x+box.width/2+20,box.y+box.height/2+20);page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'Vẽ vùng',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Vẽ đường',exact:true}).getAttribute('aria-pressed'),'true');await page.getByRole('button',{name:'Hủy bản nháp',exact:true}).click();console.log('PASS canonical snapping in actual Studio renderer and draft discard guard');
- await page.getByRole('button',{name:'＋ Dự án',exact:true}).click();await page.locator('.studio-recent button').nth(1).click();await page.waitForTimeout(600);assert.equal(await page.locator('.studio-document-body').count(),2);await page.evaluate(()=>{window.__calls.length=0;window.dispatchEvent(new CustomEvent('ovg:studio-command',{detail:{id:'edit.undo',projectId:'p2'}}))});await page.waitForTimeout(300);const history=await page.evaluate(()=>window.__calls.filter(x=>x.command==='desktop_history'));assert.deepEqual(history.map(x=>x.args.handle),['h-p2']);assert.deepEqual(errors,[]);
+ await page.getByRole('button',{name:'Vẽ đường',exact:true}).click();await page.mouse.click(box.x+box.width/2+20,box.y+box.height/2+20);page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'Vẽ vùng',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Vẽ đường',exact:true}).getAttribute('aria-pressed'),'true');console.log('PASS canonical snapping in actual Studio renderer');
+ const openPicker=async()=>{
+   await page.getByTestId('gis-ribbon').getByRole('button',{name:'Dự án',exact:true}).click();
+   await page.getByRole('region',{name:'Menu Dự án'}).getByText('Mở dự án',{exact:true}).click();
+   return page.getByRole('dialog',{name:'Mở dự án'});
+ };
+ let picker=await openPicker();
+ await picker.getByRole('textbox',{name:'Tìm dự án'}).fill('p2');
+ await picker.getByRole('button',{name:/p2/}).waitFor();
+ assert.equal(await picker.getByRole('button',{name:/p1/}).count(),0);
+ await page.keyboard.press('Escape');
+ await picker.waitFor({state:'detached'});
+ assert.equal(await page.locator('.studio-document-body').count(),1);
+ assert.deepEqual(await page.evaluate(()=>window.__calls.filter(c=>c.command==='desktop_open').map(c=>c.args.id)),['p1']);
+ picker=await openPicker();
+ await picker.getByRole('button',{name:/p2/}).click();
+ const pending=page.getByRole('dialog',{name:'Thay đổi chưa lưu'});
+ await pending.getByRole('button',{name:'Hủy',exact:true}).click();
+ assert.equal(await page.locator('.studio-document-body').count(),1);
+ assert.equal(await page.getByRole('button',{name:'Vẽ đường',exact:true}).getAttribute('aria-pressed'),'true');
+ picker=await openPicker();
+ await picker.getByRole('button',{name:/p2/}).click();
+ await pending.getByRole('button',{name:'Bỏ thay đổi'}).click();
+ await page.waitForTimeout(600);assert.equal(await page.locator('.studio-document-body').count(),2);await page.evaluate(()=>{window.__calls.length=0;window.dispatchEvent(new CustomEvent('ovg:studio-command',{detail:{id:'edit.undo',projectId:'p2'}}))});await page.waitForTimeout(300);const history=await page.evaluate(()=>window.__calls.filter(x=>x.command==='desktop_history'));assert.deepEqual(history.map(x=>x.args.handle),['h-p2']);assert.deepEqual(errors,[]);
  await page.getByTestId('gis-ribbon').getByRole('button',{name:'Dự án',exact:true}).click();
  await page.getByRole('region',{name:'Menu Dự án',exact:true}).getByText('Đóng dự án',{exact:true}).click();
  await page.waitForFunction(()=>window.__calls.some(c=>c.command==='desktop_close'&&c.args.handle==='h-p2'));

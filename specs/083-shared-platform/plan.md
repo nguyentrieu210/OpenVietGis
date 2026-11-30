@@ -173,6 +173,12 @@ $env:OVG_STUDIO_QA_EXE = (Resolve-Path "$env:CARGO_TARGET_DIR/debug/openvietgis-
 node apps/web-next/spec083-studio-webview2-smoke.mjs
 ```
 
+## Mở dự án từ Workbench
+
+Trong menu **Dự án**, chọn **Mở dự án**, hoặc nhập `OPEN` vào dòng lệnh. Web và Studio GeoPackage dùng cùng hộp thoại tìm dự án và cùng ID `project.open`. Trên Web, chọn tên tổ chức để xem danh sách dự án được cấp quyền. Chọn một dự án để chuyển sang làm việc, hoặc nhấn Escape để quay lại bản đồ. Với tổ chức chưa có dự án, **Mở tổ chức** cho phép sang đó để tạo dự án. Studio đọc danh sách từ máy và dùng quy trình lưu, bỏ thay đổi hoặc hủy trước khi chuyển khỏi tài liệu có bản nháp.
+
+Chạy `OVG_RIBBON_ONLY=1` với `apps/web-next/qgis-parity-keyboard-smoke.mjs` trên bản Web. Bài thử giữ bảng thuộc tính đang mở và URL hiện tại khi người dùng xem một tổ chức khác rồi hủy, sau đó mở một dự án thuộc tổ chức đó. Với bản Studio, `spec074-studio-edit-smoke.mjs` kiểm tìm kiếm, hủy và giữ bản vẽ đường, rồi bỏ bản nháp và mở dự án thứ hai qua IPC fixture. Bài WebView2 Windows ở phần trên dùng `OPEN` để mở lại dự án từ đĩa sau khi khởi động lại.
+
 ## Bàn giao số nhà từ Workbench
 
 Trong menu **Plugin**, mở **Quản lý và đánh số nhà → Mở không gian → Nghiệp vụ số nhà → Tra cứu & bàn giao**. Các ô chọn xác định đúng trường gửi lên API. Danh sách trường công khai và trường hộ dân hạn chế được lưu riêng trong phiên mở hộp thoại. Khi đổi phạm vi, trường, định dạng hoặc mục đích, liên kết tải cũ biến mất. Có thể đối chiếu kích thước và SHA-256 ngay cạnh liên kết tải mới.

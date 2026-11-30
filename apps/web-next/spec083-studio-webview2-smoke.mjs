@@ -108,7 +108,10 @@ await withStudio(async page => {
 await withStudio(async page => {
   const recent = page.locator(".studio-recent button");
   await expect(recent).toHaveCount(1);
-  await recent.click();
+  await command(page,"OPEN");
+  const picker=page.getByRole("dialog",{name:"Mở dự án"});
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill(projectName);
+  await picker.getByRole("button",{name:new RegExp(projectName)}).click();
   await expect(page.getByLabel("Quản lý lớp",{exact:true}).getByRole("button",{name:layerName,exact:true})).toBeVisible();
   await page.getByLabel("Quản lý lớp",{exact:true}).getByRole("button",{name:layerName,exact:true}).click();
   const ribbon = page.getByTestId("gis-ribbon");

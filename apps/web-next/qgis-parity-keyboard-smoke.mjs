@@ -18,7 +18,7 @@ try{
  const org="fixture-org",pid="fixture-project",id="drawing-id",feature={feature_id:"building",geometry_state:"present",attributes:{height_m:25},geometry:{type:"Polygon",coordinates:[[[106.66,10.76],[106.662,10.76],[106.662,10.762],[106.66,10.762],[106.66,10.76]]],coordinate_reference:{code:4326}}};
  const layer={id:"layer1",source_id:"source1",name:"Buildings",lifecycle:"active",capabilities:[{name:"export",available:true,actor_authorized:true},{name:"feature_read",available:true,technical_supported:true,actor_authorized:true},{name:"query",available:true,technical_supported:true,actor_authorized:true},{name:"edit",available:true,technical_supported:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",feature_count:1,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Polygon",fields:[{field_id:"height_m",name:"Height",type:"integer",nullable:true}]}}};
  const secondLayer={...layer,id:"layer2",source_id:"source2",name:"Second layer",organization_id:org,project_id:pid,layer_revision:1,source:{...layer.source,feature_count:1001}};
- let locatorUnavailable=false;
+ let locatorUnavailable=false,otherOrgDenied=false;
  const raster={id:"12345678-1234-1234-1234-123456789abc",name:"QA DEM",method:"band",width:3,height:3,bands:1,output_bands:1,epsg:3857,bounds:[106.66,10.76,106.662,10.762],maxzoom:12,tile_count:1,byte_size:123,legend:[0,20],stats:{valid:8,nodata:1,min:0,max:20,mean:10,std:8}};
  let rasterPosts=0;const binaryRequests=[];const binaryBytes=Buffer.from("synthetic artifact, not GIS file");const binaryHash=createHash("sha256").update(binaryBytes).digest("hex");let binaryOp="";
  const saved=[],edits=[],processingRequests=[];let domainCalls=0;let restricted=false,pluginActive=process.env.OVG_PLUGIN071_ONLY==="1",pluginCompatible=true,holdSave=false,releaseSave;
@@ -32,7 +32,9 @@ try{
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Spatial Test",status:"active"};
   else if(p.endsWith("/auth/providers"))body=[];
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
-  else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",status:"active"}];
+  else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",status:"active"},...(process.env.OVG_RIBBON_ONLY==="1"?[{id:"other-org",name:"Second organization",status:"active"}]:[])];
+  else if(otherOrgDenied&&p.endsWith("/organizations/other-org/projects"))return route.fulfill({status:403,json:{detail:"Access denied"}});
+  else if(p.endsWith("/organizations/other-org/projects"))body=[{id:"other-project",organization_id:"other-org",name:"Other map",status:"active"}];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Spatial project",status:"active"}];
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:process.env.OVG_SHELL_ONLY==="1"?{longitude:105,latitude:20,zoom:7,bearing:0,pitch:0,crs:4326}:null}};
@@ -110,6 +112,38 @@ try{
   await search.fill("view.attributes");
   await search.press("Enter");
   await expect(page.locator("section.qgis-table")).toBeVisible();
+  assert.deepEqual(errors,[]);
+  const previousUrl=page.url();
+  const openPicker=async()=>{
+    await ribbon.getByRole("button",{name:"Dự án",exact:true}).click();
+    await page.getByRole("region",{name:"Menu Dự án"}).getByText("Mở dự án",{exact:true}).click();
+    return page.getByRole("dialog",{name:"Mở dự án"});
+  };
+  let picker=await openPicker();
+  await expect(picker.getByRole("textbox",{name:"Tìm dự án"})).toBeFocused();
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  await expect(picker.getByRole("button",{name:/Other map/})).toBeVisible();
+  await expect(picker.getByRole("button",{name:/Spatial project/})).toHaveCount(0);
+  assert.equal(page.url(),previousUrl);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(ribbon.getByRole("button",{name:"Dự án",exact:true})).toBeFocused();
+  await expect(page.locator("section.qgis-table")).toBeVisible();
+  picker=await openPicker();
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill("absent");
+  await expect(picker.getByText("Không tìm thấy dự án phù hợp.")).toBeVisible();
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill("");
+  otherOrgDenied=true;
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  await expect(picker.getByRole("alert")).toHaveText("Không tải được danh sách dự án.");
+  await expect(picker.getByRole("button",{name:/Other map|Spatial project/})).toHaveCount(0);
+  assert.equal(page.url(),previousUrl);
+  otherOrgDenied=false;
+  await picker.getByRole("button",{name:/Fixture/}).click();
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  await picker.getByRole("button",{name:/Other map/}).click();
+  await expect(page.locator(".ovg-ws-trigger")).toContainText("Other map");
+  assert.equal(new URL(page.url()).pathname,"/app/organizations/other-org/projects/other-project/spatial");
   assert.deepEqual(errors,[]);
   console.log("PASS Web ribbon: layer menu, keyboard focus, unaccented search and attribute table by command ID");
  }else if(process.env.OVG_SELECTION_ONLY==="1"){
