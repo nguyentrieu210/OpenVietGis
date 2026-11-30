@@ -20,6 +20,8 @@ Với tem số nhà, bắt đầu từ phương án đã duyệt trong Workbench
 
 ## Hợp đồng dùng chung
 
+Khi nghiệm thu bản in GIS, dùng một công trình đo bằng GPS và một tuyến lưu bằng hệ tọa độ phẳng. Mở bản in trong trình đọc PDF và trình soạn thảo DOCX. Đối chiếu vị trí công trình với tuyến trên cả sơ đồ tổng thể, chi tiết và lân cận. Trên Workbench, đổi công trình khi lịch sử đang tải, kiểm đúng tên và mã hồ sơ sau khi tải tệp, rồi thử cùng thao tác bằng tài khoản thiếu quyền.
+
 | Thành phần | Nguồn sở hữu | Hành vi cần nghiệm thu |
 |---|---|---|
 | Theme, tương phản, mật độ, chuyển động | packages/design-tokens; preferences trong packages/ui-react; packages/ui-flutter | Giá trị cũ tiếp tục đọc được. System theo OS. Kiểm tra light/dark, scale, focus và touch trên từng host. |

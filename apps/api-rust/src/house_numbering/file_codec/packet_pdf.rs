@@ -1,4 +1,5 @@
 //! Searchable proposal PDFs. Layout coordinates match the 150 dpi packet forms.
+pub(super) mod document;
 pub(super) mod plates;
 use super::export::{invalid_record, too_large};
 use chrono::Local;
@@ -181,6 +182,8 @@ impl Typesetter {
 struct PacketPage {
     content: Content,
     symbols: Vec<plates::QrBitmap>,
+    diagram: Option<Vec<u8>>,
+    size: (f32, f32),
 }
 
 impl From<Content> for PacketPage {
@@ -188,6 +191,8 @@ impl From<Content> for PacketPage {
         Self {
             content,
             symbols: Vec::new(),
+            diagram: None,
+            size: (1240., HEIGHT),
         }
     }
 }
@@ -207,15 +212,18 @@ fn finish(font: Typesetter, pages: Vec<PacketPage>, limit: usize) -> Result<Vec<
         let mut sheet = pdf.page(id);
         sheet
             .parent(PAGES)
-            .media_box(Rect::new(0., 0., 1240. * PT, HEIGHT * PT))
+            .media_box(Rect::new(0., 0., page.size.0 * PT, page.size.1 * PT))
             .contents(content);
         let mut resources = sheet.resources();
         resources.fonts().pair(Name(b"Body"), FONT_REF);
         let first_image = next_image;
-        if !page.symbols.is_empty() {
+        if !page.symbols.is_empty() || page.diagram.is_some() {
             let mut images = resources.x_objects();
             for symbol in &page.symbols {
                 images.pair(Name(symbol.name.as_bytes()), next_image.bump());
+            }
+            if page.diagram.is_some() {
+                images.pair(Name(b"Diagram"), next_image.bump());
             }
         }
         resources.finish();
@@ -230,6 +238,19 @@ fn finish(font: Typesetter, pages: Vec<PacketPage>, limit: usize) -> Result<Vec<
                 .interpolate(false)
                 .color_space()
                 .device_gray();
+        }
+        if let Some(rgb) = page.diagram {
+            let mut image = pdf.image_xobject(
+                Ref::new(first_image.get() + page.symbols.len() as i32),
+                &rgb,
+            );
+            image
+                .width(document::WIDTH as i32)
+                .height(document::MAP_HEIGHT as i32)
+                .bits_per_component(8)
+                .color_space()
+                .device_rgb();
+            image.filter(pdf_writer::Filter::FlateDecode);
         }
         pdf.stream(content, &page.content.finish());
     }

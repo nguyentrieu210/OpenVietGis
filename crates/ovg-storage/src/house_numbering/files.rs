@@ -177,12 +177,14 @@ pub async fn document_snapshot(
         'number_id',n.id,'number_text',n.number_text,'number_kind',n.kind,'rule_id',n.rule_id,
         'rule_version',rule.version,'rule_status',rule.status,'authority_ref',rule.authority_ref,
         'left_odd',rule.left_odd,'suffix_style',rule.suffix_style,'max_distance_m',rule.max_distance_m,
-        'crs_code',ST_SRID(rf.geometry),'route_geometry',ST_AsGeoJSON(rf.geometry)::jsonb,
-        'building_geometry',ST_AsGeoJSON(bf.geometry)::jsonb) AS wire
+        'crs_code',map.crs,'route_geometry',ST_AsGeoJSON(ST_Transform(rf.geometry,map.crs))::jsonb,
+        'building_geometry',CASE WHEN ST_SRID(bf.geometry)>0 THEN ST_AsGeoJSON(ST_Transform(bf.geometry,map.crs))::jsonb END) AS wire
         FROM house_numbering.buildings b
         LEFT JOIN house_numbering.routes r ON (r.organization_id,r.project_id,r.id)=(b.organization_id,b.project_id,b.route_id)
         LEFT JOIN house_numbering.route_lines rf ON (rf.organization_id,rf.project_id,rf.route_id)=(r.organization_id,r.project_id,r.id)
         LEFT JOIN spatial.reference_features bf ON (bf.organization_id,bf.project_id,bf.source_id,bf.feature_id)=(b.organization_id,b.project_id,b.linked_source_id,b.linked_feature_id)
+        CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(ST_SRID(rf.geometry),0),NULLIF(ST_SRID(bf.geometry),0)) AS srid) native
+        CROSS JOIN LATERAL (SELECT CASE WHEN native.srid=4326 THEN 3857 ELSE native.srid END AS crs) map
         LEFT JOIN LATERAL (SELECT * FROM house_numbering.address_numbers n
            WHERE (n.organization_id,n.project_id,n.building_id)=(b.organization_id,b.project_id,b.id) AND n.retired_at IS NULL
            ORDER BY CASE n.kind WHEN 'approved' THEN 1 WHEN 'submitted' THEN 2 ELSE 3 END,n.created_at DESC LIMIT 1) n ON true
@@ -196,7 +198,7 @@ pub async fn document_snapshot(
         .as_str()
         .and_then(|s| Uuid::parse_str(s).ok());
     let rows = sqlx::query("SELECT jsonb_build_object('id',b.id,'number_text',n.number_text,'kind',n.kind,
-        'geometry',ST_AsGeoJSON(ST_PointOnSurface(f.geometry))::jsonb) AS wire
+        'geometry',CASE WHEN ST_SRID(f.geometry)>0 THEN ST_AsGeoJSON(ST_Transform(ST_PointOnSurface(f.geometry),$4))::jsonb END) AS wire
         FROM house_numbering.buildings b
         JOIN spatial.reference_features f ON (f.organization_id,f.project_id,f.source_id,f.feature_id)=(b.organization_id,b.project_id,b.linked_source_id,b.linked_feature_id)
         LEFT JOIN LATERAL (SELECT number_text,kind FROM house_numbering.address_numbers n
@@ -204,6 +206,7 @@ pub async fn document_snapshot(
           ORDER BY CASE n.kind WHEN 'approved' THEN 1 WHEN 'submitted' THEN 2 ELSE 3 END,n.created_at DESC LIMIT 1) n ON true
         WHERE b.organization_id=$1 AND b.project_id=$2 AND b.route_id=$3 AND b.state='active' LIMIT 50001")
         .bind(edit.organization_id()).bind(edit.project_id()).bind(route)
+        .bind(snapshot["crs_code"].as_i64().and_then(|crs| i32::try_from(crs).ok()))
         .fetch_all(&mut **edit.transaction()).await.map_err(db_error)?;
     if rows.len() > 50000 {
         return Err(AppError::validation(

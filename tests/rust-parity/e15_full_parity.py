@@ -104,11 +104,13 @@ def _compare(
 
 
 def seed_source(
-    owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None
+    owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None, *, extent=None
 ) -> str:
     from openvietgis_api.domains.spatial.domain import GeometryDimensions, GeometryFamily, schema_revision_digest
     schema_revision = schema_revision_digest([],GeometryFamily(family),GeometryDimensions("XY"))
     source_id = uuid4()
+    extent = extent or {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
+    crs = extent["crs_code"]
     with psycopg.connect(owner_url) as conn:
         conn.execute(
             """
@@ -121,7 +123,7 @@ def seed_source(
                 created_at, updated_at, retired_at
             ) VALUES (
                 %s,%s,%s,%s,'reference_fixture',%s,'hn-parity-v1',%s,NULL,'active','ready',NULL,
-                3857,3857,'known',%s,'XY','known',%s,'available',%s::jsonb,
+                %s,%s,'known',%s,'XY','known',%s,'available',%s::jsonb,
                 1,%s,%s,now(),now(),NULL
             )
             """,
@@ -132,11 +134,10 @@ def seed_source(
                 f"HN parity {family}",
                 f"hn_parity_{source_id.hex[:12]}",
                 "c" * 64,
+                crs, crs,
                 family,
                 len(features),
-                json.dumps(
-                    {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
-                ),
+                json.dumps(extent),
                 "a" * 64,
                 schema_revision,
             ),
@@ -147,7 +148,7 @@ def seed_source(
                 INSERT INTO spatial.reference_features (
                     organization_id,project_id,source_id,feature_id,attributes,geometry,
                     geometry_state,content_revision,schema_revision
-                ) VALUES (%s,%s,%s,%s,%s::jsonb,ST_GeomFromText(%s,3857),'present',%s,%s)
+                ) VALUES (%s,%s,%s,%s,%s::jsonb,ST_GeomFromText(%s,%s),'present',%s,%s)
                 """,
                 (
                     fx["org_a_id"],
@@ -156,6 +157,7 @@ def seed_source(
                     feature_id,
                     json.dumps((attributes or {}).get(feature_id, {})),
                     wkt,
+                    crs,
                     "a" * 64,
                     schema_revision,
                 ),
@@ -3826,7 +3828,7 @@ def check_geojson_import(ctx: Ctx) -> None:
     )
 
 
-def check_native_exports(ctx: Ctx) -> tuple[str, str]:
+def check_native_exports(ctx: Ctx) -> tuple[str, str, str]:
     import csv
     import hashlib
     import io
@@ -3867,9 +3869,11 @@ def check_native_exports(ctx: Ctx) -> tuple[str, str]:
             "eligibility": "eligible",
         },
     )
-    seed_number(
-        ctx, {"b": building, "r": route, "rule": {"id": None}}, "b", "r", "Số 12A"
-    )
+    rule = ctx.call("r", "POST", "/rules", json={
+        "version":"register-v1", "status":"authoritative", "authority_ref":"=Quyết định & phụ lục",
+    })
+    req(rule.status_code==201, "create rule for the proposed number")
+    seed_number(ctx, {"b": building, "r": route, "rule": rule.json()}, "b", "r", "Số 12A")
     create(
         "/private-households",
         {
@@ -4131,7 +4135,7 @@ def check_native_exports(ctx: Ctx) -> tuple[str, str]:
         flush=True,
     )
 
-    return route["id"], building["id"]
+    return route["id"], building["id"], rule.json()["id"]
 
 
 def register_parts(data: bytes) -> dict[str, bytes]:
@@ -4436,7 +4440,7 @@ def check_packet_downloads(ctx: Ctx, proposal: str, state: str):
 
 
 def check_register(
-    ctx: Ctx, route: str, building: str, *, packet_pdfs: bool = False
+    ctx: Ctx, route: str, building: str, rule_id: str, *, packet_pdfs: bool = False
 ) -> tuple[str, str, dict[str, bytes]]:
     def post(path, **kwargs):
         response = ctx.call("r", "POST", path, **kwargs)
@@ -4446,18 +4450,10 @@ def check_register(
         )
         return response.json()
 
-    rule = post(
-        "/rules",
-        json={
-            "version": "register-v1",
-            "status": "authoritative",
-            "authority_ref": "=Quyết định & phụ lục",
-        },
-    )
     draft = {
         "scope_kind": "route",
         "scope_id": route,
-        "rule_id": rule["id"],
+        "rule_id": rule_id,
         "building_ids": [building],
     }
     proposal = post("/proposals", json=draft)["proposal"]
@@ -4671,6 +4667,137 @@ def check_shape_scale(ctx: Ctx) -> None:
         )
 
 
+def check_document_workbench(ctx, route, building, work):
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+    from PIL import Image
+    from pypdf import PdfReader
+
+    # The neighboring house shares the road, but was captured by GPS in degrees.
+    lon, lat = 0.00170679904, 0.00008983153
+    source = seed_source(ctx.owner_url, ctx.fx, "Point", {"unsigned": f"POINT({lon} {lat})"},
+        extent={"min_x":lon,"max_x":lon,"min_y":lat,"max_y":lat,"crs_code":4326})
+    other = ctx.call(
+        "r",
+        "POST",
+        "/buildings",
+        json={
+            "source_id": source,
+            "feature_id": "unsigned",
+            "route_id": route,
+            "parcel_ref": "Thửa chưa duyệt",
+            "eligibility": "eligible",
+        },
+    )
+    req(other.status_code == 201, f"second dossier: {other.text[:200]}")
+    subprocess.run(
+        ["node", "spec083-house-documents-smoke.mjs"],
+        cwd=ROOT / "apps/web-next",
+        env={
+            **os.environ,
+            "OVG_HN_ORG": str(ctx.fx["org_a_id"]),
+            "OVG_HN_PROJECT": str(ctx.fx["project_a_id"]),
+            "OVG_HN_SESSION": ctx.fx["session_a_token"],
+            "OVG_HN_BUILDING": building,
+            "OVG_HN_SECOND_BUILDING": other.json()["id"],
+            "OVG_HN_DOWNLOADS": str(work),
+            "OPENVIETGIS_API_PROXY_PORT": str(ctx.client["r"].base_url.port),
+        },
+        check=True,
+        timeout=150,
+    )
+    pages = packet_pdf_pages((work / "dossier.pdf").read_bytes())
+    req(len(pages) == 4, "cover and three diagram pages")
+    cover = pages[0].extract_text()
+    fields = [
+        building,
+        "Thửa mới",
+        "Đường thử",
+        "Quyết định & phụ lục",
+        "Nghiệm thu 01",
+    ]
+    req(all(value in cover for value in fields), "PDF fields and building identity")
+    plate = PdfReader(work / "plaque.pdf", strict=True).pages
+    req(
+        len(plate) == 1
+        and abs(float(plate[0].mediabox.width) - 672) < 0.01
+        and abs(float(plate[0].mediabox.height) - 432) < 0.01,
+        "plate stock size",
+    )
+    number = next(
+        line.removeprefix("Số nhà: ")
+        for line in cover.splitlines()
+        if line.startswith("Số nhà: ")
+    )
+    req(
+        number
+        and number in plate[0].extract_text()
+        and "Đường thử" in plate[0].extract_text(),
+        "plate number and route",
+    )
+
+    def paragraphs(archive):
+        root = ElementTree.fromstring(archive.read("word/document.xml"))
+        return [node.text for node in root.findall(".//{*}t")]
+
+    with zipfile.ZipFile(work / "dossier.docx") as archive:
+        text = paragraphs(archive)
+        req(
+            archive.testzip() is None
+            and all(any(v in line for line in text) for v in fields),
+            "DOCX fields and CRC",
+        )
+        for i, page in enumerate(pages[1:], 1):
+            with Image.open(
+                io.BytesIO(archive.read(f"word/media/map{i}.png"))
+            ) as diagram:
+                diagram.load()
+                req(
+                    diagram.size == (1200, 700)
+                    and page.images[0].image.convert("RGB").tobytes()
+                    == diagram.convert("RGB").tobytes(),
+                    "same diagram in both formats",
+                )
+                # Subject (120.5,42.25) on a route from (0,0) to (200,0).
+                # The detail extent extends 35 projected metres in each direction.
+                x, y = (322, 378) if i == 2 else (709, 406)
+                req(
+                    max(diagram.getpixel((x + 10, y))) < 100,
+                    f"projected subject on map {i}",
+                )
+                if i != 2:
+                    # EPSG:3857 (190,10) lands at (1077,577). Six pixels right is the ring.
+                    req(max(diagram.getpixel((1083,577)))<100, "GPS neighbor must align with the projected road")
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    items = ctx.call("r", "GET", f"/buildings/{building}/documents").json()["items"]
+    req(len(items) == 3, "three issued artifacts")
+    for item in items:
+        download = ctx.call(
+            "r", "GET", f"/documents/{item['id']}/download", headers=foreign
+        )
+        req(download.status_code in (403, 404), "foreign artifact read")
+    reference = ctx.call(
+        "o",
+        "POST",
+        "/documents",
+        json={
+            "building_id": building,
+            "doc_type": "house_form",
+            "output_format": "docx",
+            "template_revision": "Nghiệm thu 01",
+            "template_verified": True,
+        },
+    )
+    req(reference.status_code == 201, "reference DOCX")
+    source_doc = ctx.call("o", "GET", f"/documents/{reference.json()['id']}/download")
+    with zipfile.ZipFile(io.BytesIO(source_doc.content)) as archive:
+        req(paragraphs(archive) == text, "native and reference editable fields differ")
+    print(
+        "E15 native dossiers PASS (reference DOCX fields, subject positions in three diagrams, physical sign size, cross-tenant denial)"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
@@ -4692,7 +4819,10 @@ def main() -> int:
     ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
     ap.add_argument("--packet-pdfs", action="store_true", help="Check native decision and appendix PDFs and their reference forms (test dependency: pypdf).")
     ap.add_argument("--scan-qr", action="store_true", help="Scan a printed Workbench plate and open its GIS feature (Poppler, zxing-cpp).")
+    ap.add_argument("--documents", action="store_true", help="Issue and reopen native building DOCX/PDF documents through Chromium.")
     args = ap.parse_args()
+    if args.documents:
+        args.native_exports_only = True
     if args.scan_qr:
         args.export_browser = args.packet_pdfs = True
     if args.packet_pdfs:
@@ -4768,7 +4898,8 @@ def main() -> int:
                             check_packet_pdf_forms(binary, work)
                         if args.scan_qr:
                             check_printed_plates(binary, work)
-                        register_id, second_id, register = check_register(ctx, *check_native_exports(ctx), packet_pdfs=args.packet_pdfs)
+                        route, building, rule_id = check_native_exports(ctx)
+                        register_id, second_id, register = check_register(ctx, route, building, rule_id, packet_pdfs=args.packet_pdfs)
                         if args.export_browser:
 
                             import ezdxf
@@ -4917,6 +5048,8 @@ def main() -> int:
                             print("E15 Workbench DXF PASS (source EPSG, saved label, insertion X and replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
+                        if args.documents:
+                            check_document_workbench(ctx, route, building, work)
                         if args.packet_pdfs:
                             check_appendix_ranges(ctx, register_id)
                             with psycopg.connect(ctx.owner_url) as conn:

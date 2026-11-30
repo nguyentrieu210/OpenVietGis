@@ -4,7 +4,6 @@
 use crate::connectors::transfer_worker::WorkDir;
 use ovg_core::AppError;
 use serde_json::Value;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::{fs::File, io, time::Duration};
 use tokio::sync::Semaphore;
@@ -21,7 +20,6 @@ mod register;
 mod shape_import;
 mod shapefile_zip;
 mod xlsx;
-const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
 fn unavailable() -> AppError {
@@ -33,6 +31,9 @@ fn unavailable() -> AppError {
 
 type Encoder = fn(&Value, usize) -> Result<Vec<u8>, AppError>;
 fn native_encoder(req: &Value) -> Option<Encoder> {
+    if req["action"] == "document" {
+        return Some(packet_pdf::document::encode);
+    }
     if req["action"] == "packet" {
         return match req["kind"].as_str()? {
             "register" => Some(register::encode),
@@ -143,11 +144,9 @@ pub(super) async fn run(
     result_json: bool,
 ) -> Result<Vec<u8>, AppError> {
     let native_mode = if native_encoder(req).is_some() {
-        Some("--house-numbering-export")
+        "--house-numbering-export"
     } else if req["action"] == "parse" {
-        Some("--house-numbering-import")
-    } else if req["action"] == "document" {
-        None
+        "--house-numbering-import"
     } else if req["action"] == "packet" {
         return Err(AppError::validation(
             "INVALID_PACKET_KIND",
@@ -159,9 +158,6 @@ pub(super) async fn run(
             "Unsupported export format",
         ));
     };
-    if native_mode.is_none() && !crate::raster_compute::worker_nonroot() {
-        return Err(unavailable());
-    }
     let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
     if input.is_some_and(|v| v.len() > LIMIT) {
         return Err(AppError::validation(
@@ -182,26 +178,10 @@ pub(super) async fn run(
             .await
             .map_err(|_| unavailable())?;
     }
-    let mut command = if let Some(mode) = native_mode {
-        let mut cmd = tokio::process::Command::new(
-            crate::field_snapshot::reader_executable().map_err(|_| unavailable())?,
-        );
-        cmd.arg(mode);
-        cmd
-    } else {
-        tokio::fs::write(scratch.0.join("driver.py"), DRIVER)
-            .await
-            .map_err(|_| unavailable())?;
-        let python = std::env::var_os("OPENVIETGIS_CAD_PYTHON")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("VIRTUAL_ENV").map(|p| PathBuf::from(p).join("bin/python3"))
-            })
-            .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
-        let mut cmd = tokio::process::Command::new(python);
-        cmd.args(["-I", "-B", "driver.py"]);
-        cmd
-    };
+    let mut command = tokio::process::Command::new(
+        crate::field_snapshot::reader_executable().map_err(|_| unavailable())?,
+    );
+    command.arg(native_mode);
     let out = tokio::time::timeout(
         Duration::from_secs(35),
         command
