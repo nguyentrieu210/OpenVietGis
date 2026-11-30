@@ -85,7 +85,7 @@ class _MobileSyncPanelState extends State<MobileSyncPanel> with WidgetsBindingOb
     Text(switch(page.availability){SyncAvailability.unavailable=>t('Bản build chưa hỗ trợ kho quản lý offline.','Managed offline store unavailable in this build.'),SyncAvailability.locked=>t('Kho đang khóa hoặc chưa có quyền offline hợp lệ.','Store locked or missing valid offline lease.'),SyncAvailability.active=>'Cursor: ${page.cursor}'}),
     if(page.availability==SyncAvailability.active)...[
      Text(page.canEdit?t('Quyền ghi offline được cấp; gửi từng thao tác khi online. Không tự gửi lại giao dịch chưa rõ.','Offline edit lease granted. Submit individual intents online; never replay unknown outcomes.'):t('Quyền chỉ đọc.','Read-only lease.')),
-     Text('${page.items.where((e)=>e.needsReview).length} '+t('thao tác cần đối soát trên trang này','items to review on this page')),
+     Text('${page.items.where((e)=>e.needsReview).length} ${t('thao tác cần đối soát trên trang này','items to review on this page')}'),
      for(final item in page.items)Card(child:Column(children:[
       ListTile(dense:true,leading:Icon(item.needsReview?Icons.warning_amber:Icons.sync),title:Text(label(item.state)),subtitle:Text('${item.id}\n${item.source}',maxLines:3,overflow:TextOverflow.ellipsis)),
       Wrap(children:[

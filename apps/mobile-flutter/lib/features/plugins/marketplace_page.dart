@@ -10,7 +10,7 @@ import 'package:openvietgis_mobile/features/plugins/plugin_inventory.dart';
 Future<Map<String,dynamic>> fetchPluginPage(http.Client client,Uri origin,{required String host,required String query,int offset=0,String? snapshot})async{
  if(!['android','ios'].contains(host)||query.runes.length>200||offset<0||offset>1000)throw ArgumentError('INVALID_SEARCH');
  final uri=cloudOrigin(origin.toString()).replace(path:'/api/v1/marketplace/v2/search',queryParameters:{
-  'host':host,'api':'1.0.0','q':query,'offset':'$offset','limit':'25',if(snapshot!=null)'snapshot':snapshot,
+  'host':host,'api':'1.0.0','q':query,'offset':'$offset','limit':'25','snapshot':?snapshot,
  });
  final request=http.Request('GET',uri)..followRedirects=false..headers['accept']='application/json';
  final res=await client.send(request).timeout(const Duration(seconds:10));

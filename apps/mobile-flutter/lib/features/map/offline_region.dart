@@ -15,7 +15,11 @@ List<TileCell> regionTiles(double west,double south,double east,double north,int
  for(var z=minZoom;z<=maxZoom;z++){
   final x0=x(west,z),x1=x(east,z),y0=y(north,z),y1=y(south,z);
   if((x1-x0+1)*(y1-y0+1)+cells.length>1000)throw StateError('REGION_TILE_LIMIT');
-  for(var a=x0;a<=x1;a++)for(var b=y0;b<=y1;b++)cells.add((z:z,x:a,y:b));
+  for(var a=x0;a<=x1;a++){
+   for(var b=y0;b<=y1;b++){
+    cells.add((z:z,x:a,y:b));
+   }
+  }
  }
  return cells;
 }

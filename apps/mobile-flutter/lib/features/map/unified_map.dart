@@ -256,7 +256,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
       ),
      ])),
     ]),
-    Expanded(child:ReorderableListView(buildDefaultDragHandles:false,onReorder:(from,to)=>update((){
+    Expanded(child:ReorderableListView(buildDefaultDragHandles:false,onReorderItem:(from,to)=>update((){
      reorderLayer(order,from,to);
     }),children:[
     for(var i=0;i<order.length;i++)ExpansionTile(
@@ -273,7 +273,7 @@ class _UnifiedMapState extends State<UnifiedMap> with WidgetsBindingObserver{
        IconButton(tooltip:'Đưa xuống dưới',onPressed:i==0?null:()=>update((){final id=order.removeAt(i);order.insert(i-1,id);}),icon:const Icon(Icons.arrow_downward)),
        IconButton(tooltip:'Đưa lên trên',onPressed:i==order.length-1?null:()=>update((){final id=order.removeAt(i);order.insert(i+1,id);}),icon:const Icon(Icons.arrow_upward)),
       ]),
-      Wrap(spacing:4,children:[for(final c in _colors)ChoiceChip(label:Text(c),selected:(colors[order[i]]??_color(order[i]))==c,onSelected:(_)=>update(()=>colors[order[i]]=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
+      Wrap(spacing:4,children:[for(final c in _colors)ChoiceChip(label:Text(c),selected:(colors[order[i]]??_color(order[i]))==c,onSelected:(_)=>update(()=>colors[order[i]]=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF${c.substring(1)}',radix:16))))]),
       ListTile(title:const Text('Độ trong suốt'),subtitle:Slider(value:opacity[order[i]]??1,onChanged:(v)=>update(()=>opacity[order[i]]=v)),trailing:Text('${((opacity[order[i]]??1)*100).round()}%')),
      ],
     ),

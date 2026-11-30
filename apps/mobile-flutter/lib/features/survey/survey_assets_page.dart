@@ -71,7 +71,9 @@ class _SurveyAssetsPageState extends State<SurveyAssetsPage>{
    if(op=='line_endpoints'){v['start']=[v.remove('x1'),v.remove('y1')];v['end']=[v.remove('x2'),v.remove('y2')];}
    Navigator.pop(d,v);
   },child:const Text('Áp dụng'))])));
-  }finally{for(final c in fields.values)c.dispose();}
+  }finally{for(final c in fields.values) {
+    c.dispose();
+  }}
   if(!mounted||args==null||!identical(bytes,_dxf))return;
   setState(()=>_busy=true);
   try{
@@ -124,9 +126,17 @@ class _CadPainter extends CustomPainter{
  @override void paint(Canvas canvas,Size size){
   canvas.drawRect(Offset.zero&size,Paint()..color=const Color(0xffedf1f0));
   double? minX,minY,maxX,maxY;
-  for(final r in rows)for(final path in r['paths'] as List)for(final p in path as List){final x=(p[0] as num).toDouble(),y=(p[1] as num).toDouble();minX=minX==null?x:math.min(minX,x);maxX=maxX==null?x:math.max(maxX,x);minY=minY==null?y:math.min(minY,y);maxY=maxY==null?y:math.max(maxY,y);}
+  for(final r in rows){
+   for(final path in r['paths'] as List){
+    for(final p in path as List){
+     final x=(p[0] as num).toDouble(),y=(p[1] as num).toDouble();
+     minX=minX==null?x:math.min(minX,x);maxX=maxX==null?x:math.max(maxX,x);
+     minY=minY==null?y:math.min(minY,y);maxY=maxY==null?y:math.max(maxY,y);
+    }
+   }
+  }
   if(minX==null)return;
-  final cx=(minX+maxX!)/2,cy=(minY!+maxY!)/2,scale=math.min(size.width*0.9/math.max(maxX!-minX,1e-9),size.height*0.9/math.max(maxY!-minY!,1e-9));
+  final cx=(minX+maxX!)/2,cy=(minY!+maxY!)/2,scale=math.min(size.width*0.9/math.max(maxX-minX,1e-9),size.height*0.9/math.max(maxY-minY,1e-9));
   Offset pt(dynamic p)=>Offset(size.width/2+((p[0] as num).toDouble()-cx)*scale,size.height/2-((p[1] as num).toDouble()-cy)*scale);
   for(final r in rows){
    final color=r['handle']==selected?const Color(0xffe65100):const Color(0xff00695c);
@@ -134,7 +144,9 @@ class _CadPainter extends CustomPainter{
    final whole=Path()..fillType=PathFillType.evenOdd;
    for(final path in r['paths'] as List){final points=(path as List).map(pt).toList();if(points.isEmpty)continue;
     if(points.length==1){canvas.drawCircle(points.first,3,Paint()..color=color);continue;}
-    whole.moveTo(points.first.dx,points.first.dy);for(final p in points.skip(1))whole.lineTo(p.dx,p.dy);
+    whole.moveTo(points.first.dx,points.first.dy);for(final p in points.skip(1)) {
+      whole.lineTo(p.dx,p.dy);
+    }
     if(r['fill']==true)whole.close();
    }
    if(r['fill']==true)canvas.drawPath(whole,Paint()..color=color.withValues(alpha:0.18)..style=PaintingStyle.fill);

@@ -15,7 +15,9 @@ class _NtripPageState extends State<NtripPage> with WidgetsBindingObserver{
  HttpClient? _http;Socket? _socket;int _epoch=0,_frames=0,_bytes=0,_bad=0;
  bool _active=false,_consent=false,_foreground=true;String _status='Chưa kết nối';
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);_stop(false);for(final c in [_caster,_user,_password,_receiver,_port])c.dispose();super.dispose();}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);_stop(false);for(final c in [_caster,_user,_password,_receiver,_port]) {
+   c.dispose();
+ }super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState state){_foreground=state==AppLifecycleState.resumed;if(!_foreground)_stop();}
  void _stop([bool notify=true]){_password.clear();_epoch++;_http?.close(force:true);_socket?.destroy();_http=null;_socket=null;_active=false;if(notify&&mounted)setState(()=>_status='Đã ngắt');}
  InternetAddress? _private(String input){final a=InternetAddress.tryParse(input.trim());if(a==null||a.type!=InternetAddressType.IPv4)return null;final b=a.rawAddress;return b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31?a:null;}

@@ -11,9 +11,9 @@ void main(){
  test('hide group retains active layer',(){
   expect(hideLayerGroup({'a','b','c'},['a','b'],'a'),{'a','c'});
  });
- test('reorder uses Flutter insertion index and preserves membership',(){
+ test('reorder uses the final index from onReorderItem and preserves membership',(){
   final order=['a','b','c','d'];
-  reorderLayer(order,0,4);
+  reorderLayer(order,0,3);
   expect(order,['b','c','d','a']);
   reorderLayer(order,3,1);
   expect(order,['b','a','c','d']);

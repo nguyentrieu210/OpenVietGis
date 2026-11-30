@@ -449,7 +449,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       return '${(result['distance_m'] as num).toStringAsFixed(2)} m · WGS84';
     }
     final area=result['area_m2'] as num,perimeter=result['perimeter_m'] as num;
-    return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${perimeter.toStringAsFixed(2)} m · WGS84';
+    return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n${vi?'Chu vi':'Perimeter'}: ${perimeter.toStringAsFixed(2)} m · WGS84';
   }
   Future<void> _coordinateVertex()async{
     final c=widget.controller,vi=c.vi,scope=c.selected;
@@ -693,7 +693,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         SwitchListTile(title:Text(vi?'Điểm':'Points'),value:points,onChanged:(v)=>update(()=>points=v)),
         SwitchListTile(title:Text(vi?'Đường':'Lines'),value:lines,onChanged:(v)=>update(()=>lines=v)),
         SwitchListTile(title:Text(vi?'Vùng':'Polygons'),value:polygons,onChanged:(v)=>update(()=>polygons=v)),
-        Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
+        Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF${c.substring(1)}',radix:16))))]),
         ListTile(title:Text(vi?'Kích thước điểm':'Point size'),subtitle:Slider(value:pointSize,min:3,max:16,onChanged:(v)=>update(()=>pointSize=v)),trailing:Text(pointSize.toStringAsFixed(0))),
         ListTile(title:Text(vi?'Độ rộng nét':'Line width'),subtitle:Slider(value:lineWidth,min:1,max:8,onChanged:(v)=>update(()=>lineWidth=v)),trailing:Text(lineWidth.toStringAsFixed(1))),
       ]),

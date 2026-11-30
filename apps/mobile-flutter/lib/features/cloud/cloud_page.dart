@@ -73,10 +73,12 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   void _startExpiry(){
     _expiry?.cancel();
     _expiry=Timer.periodic(const Duration(seconds:5),(timer){
-      if(!_signin.signedIn&&!_working){timer.cancel();if(mounted)unawaited(_run(()async{
+      if(!_signin.signedIn&&!_working){timer.cancel();if(mounted) {
+        unawaited(_run(()async{
         _clearCatalog();await _signin.suspend();await _loadSaved();
         _message=t('Phiên đã khóa. Khôi phục online hoặc đăng nhập lại.','Session locked. Restore online or sign in again.');
-      }));}
+      }));
+      }}
     });
   }
   Future<void> _check()=>_run(()async{
@@ -184,7 +186,9 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
         }
         Navigator.pop(d,next);
       },child:Text(t('Xác nhận ghi','Confirm write')))]));
-    }finally{for(final c in controllers.values)c.dispose();}
+    }finally{for(final c in controllers.values) {
+      c.dispose();
+    }}
     if(properties==null||!mounted||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
     await _commitOperation(layer,scope,{'op_type':'update','feature_id':item['feature_id'],'properties':properties});
   }
@@ -221,7 +225,9 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           Navigator.pop(d,<String,dynamic>{'type':kind,'coordinates':kind=='Point'?parsed.single.single:kind=='LineString'?parsed.single:parsed});
         }catch(_){refresh(()=>error=t('Tọa độ không hợp lệ hoặc vòng chưa khép kín.','Invalid coordinates or unclosed ring.'));}
       },child:Text(t('Xác nhận ghi','Confirm write')))])));
-    }finally{for(final c in controllers)c.dispose();}
+    }finally{for(final c in controllers) {
+      c.dispose();
+    }}
     if(!mounted||result==null||!identical(layer,_featureLayer)||!_signin.catalogReady||!scope.same(_signin.identityScope!))return;
     await _commitOperation(layer,scope,{'op_type':'update','feature_id':item['feature_id'],'geometry':result});
   }
@@ -276,7 +282,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     final yes=await showDialog<bool>(context:context,builder:(d)=>StatefulBuilder(builder:(d,refresh)=>AlertDialog(title:Text(t('So sánh và xử lý xung đột','Review conflict')),content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
       Text(t('Mỗi thay đổi cần lựa chọn rõ ràng. Không tự ghi đè dữ liệu máy chủ.','Choose each change explicitly. No automatic overwrite.')),
       for(final f in fields)Card(child:Padding(padding:const EdgeInsets.all(8),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(f.key+(f.concurrent?' · '+t('Xung đột','Conflict'):'')),
+        Text(f.key+(f.concurrent?' · ${t('Xung đột','Conflict')}':'')),
         Text(t('Bản gốc: ','Base: ')+displayValue(f.base)),
         Text(t('Máy chủ: ','Server: ')+displayValue(f.remote)),
         Text(t('Bản chỉnh: ','Local: ')+displayValue(f.local)),
@@ -362,11 +368,11 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             Text(t('Danh mục dự án · Chỉ đọc','Project catalog · Read only'),style:Theme.of(context).textTheme.titleMedium),
             Text(t('Đọc đối tượng online hoặc xin cấp gói offline ký số.','Read online features or request a signed offline package.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false)),icon:const Icon(Icons.layers),label:Text(t('Đọc lớp bản đồ','Read layers'))),
-            if(_loadedLayers)Text('${_layers.length} '+t('lớp đã tải','layers loaded')),
+            if(_loadedLayers)Text('${_layers.length} ${t('lớp đã tải','layers loaded')}'),
             for(final row in _layers)ListTile(dense:true,leading:const Icon(Icons.layers_outlined),title:Text(row['name'].toString()),subtitle:Text('${row['geometry']??'—'} · rev ${row['revision']}'),trailing:Wrap(spacing:0,children:[IconButton(tooltip:t('Đọc đối tượng','Read features'),icon:const Icon(Icons.table_chart),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_loadFeatures(row))),IconButton(tooltip:_offlineLayer==row['id']?t('Làm mới bản sao offline','Refresh offline copy'):t('Cấp quyền offline','Enroll offline'),icon:const Icon(Icons.download),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row))),IconButton(tooltip:t('Xin quyền ghi offline thử nghiệm','Request candidate offline edit lease'),icon:const Icon(Icons.edit_calendar),onPressed:_working||!_signin.catalogReady||!MobileFeaturePage.canRead(row)?null:()=>unawaited(_enroll(row,edit:true))),if(_offlineLayer==row['id'])IconButton(tooltip:t('Đọc bản sao mã hóa','Read encrypted copy'),icon:const Icon(Icons.offline_pin),onPressed:_working?null:()=>unawaited(_readOffline(row)))])),
             if(_featureLayer!=null)...[
               const Divider(),
-              Text('${_featureLayer!['name']} · ${_features.length} '+t('đối tượng','features')),
+              Text('${_featureLayer!['name']} · ${_features.length} ${t('đối tượng','features')}'),
               Text(_offlineView?t('Bản sao mã hóa WGS84 · tối đa 50 đối tượng.','Encrypted WGS84 copy · up to 50 features.'):t('Dữ liệu online WGS84, không lưu offline.','Online WGS84 data, not cached offline.')),
               if(_features.isNotEmpty)OutlinedButton.icon(onPressed:_working?null:()=>setState((){_showMap=!_showMap;_selectedFeature=null;_mapRevision++;}),icon:const Icon(Icons.map_outlined),label:Text(_showMap?t('Ẩn bản đồ Cloud','Hide cloud map'):t('Xem bản đồ Cloud','View cloud map'))),
               if(_showMap&&_features.isNotEmpty&&!_working)CloudFeatureMap(key:ValueKey(_mapRevision),rows:List.unmodifiable(_features),vi:widget.vi,partial:_offlineView||_nextFeature!=null,onSelected:(id){if(mounted&&_signin.catalogReady)setState(()=>_selectedFeature=id);}),
@@ -385,7 +391,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             if(_nextLayer!=null&&_layers.length<500)TextButton(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:false,more:true)),child:Text(t('Tải thêm lớp','Load more layers'))),
             if(_nextLayer!=null&&_layers.length>=500)Text(t('Đã đạt giới hạn 500 lớp hiển thị.','500-layer display limit reached.')),
             OutlinedButton.icon(onPressed:_working||!_signin.catalogReady?null:()=>unawaited(_loadCatalog(plugins:true)),icon:const Icon(Icons.extension),label:Text(t('Đọc plugin dự án','Read project plugins'))),
-            if(_loadedPlugins)Text('${_plugins.length} '+t('plugin trong dự án','project plugins')),
+            if(_loadedPlugins)Text('${_plugins.length} ${t('plugin trong dự án','project plugins')}'),
             for(final row in _plugins)ListTile(dense:true,leading:const Icon(Icons.extension_outlined),title:Text(row['name'].toString()),subtitle:Text('v${row['version']} · ${row['status']} · rev ${row['revision']}'),onTap:_working||row['manifest_id'] is! String||!Scope.isUuid(row['manifest_id'] as String)?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CloudPluginPage(identity:_signin,manifest:row['manifest_id'] as String)))),
           ],
           if(_message!=null)Text(_message!),

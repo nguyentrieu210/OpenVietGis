@@ -50,12 +50,12 @@ class _LocalPluginPageState extends State<LocalPluginPage> with WidgetsBindingOb
     final wall=DateTime.now().millisecondsSinceEpoch~/1000,expected=anchor+clock.elapsed.inSeconds;
     return Activation(issuer:_issuer,organization:'local',project:project,subject:'local-operator',session:'local-$generation',manifestId:release.manifestId,releaseDigest:release.releaseDigest,permissions:const{'local.search.read'},capabilities:const{'data.read'},active:mounted&&_foreground&&generation==_generation&&widget.controller.selected==project&&widget.controller.ready,entitled:true,online:false,leaseValid:wall>=expected-2,now:wall>expected?wall:expected,epoch:release.epoch);
    }
-   final broker=Broker(runtime:runtime,current:current,consent:(_,__)async{
+   final broker=Broker(runtime:runtime,current:current,consent:(_,_)async{
     if(!mounted)return false;
     return await showDialog<bool>(context:context,builder:(d)=>AlertDialog(title:const Text('Cho phép đếm kết quả local?'),content:const Text('Plugin chỉ nhận số kết quả, không nhận đối tượng hay thuộc tính.'),actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('Không')),FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('Cho phép'))]))==true;
    },commands:{'local.search.count':Command(capability:'data.read',permission:'local.search.read',mode:'offline',consent:'explicit',input:{'query':'text'},output:{'count':'integer'},run:(input,scope,cancel)async{
     cancel.check();final query=(input['query'] as String).trim();if(query.isEmpty||query.length>128||widget.controller.busy)throw StateError('QUERY_DENIED');
-    final raw=await widget.controller.local.searchFeatures(query:query,after:null,limit:100);
+    final raw=await widget.controller.local.searchFeatures(query:query,after:'0',limit:100);
     cancel.check();if(widget.controller.selected!=project)throw StateError('SCOPE_CHANGED');
     final rows=jsonDecode(raw) as List;return {'count':rows.length};
    })});

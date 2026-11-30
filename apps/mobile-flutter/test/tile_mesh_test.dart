@@ -8,7 +8,9 @@ Uint8List fixture(){
  final b=Uint8List(28+json.length+36),d=ByteData.sublistView(b);
  void u(int i,int v)=>d.setUint32(i,v,Endian.little);
  u(0,0x46546c67);u(4,2);u(8,b.length);u(12,json.length);u(16,0x4e4f534a);b.setRange(20,20+json.length,json);u(20+json.length,36);u(24+json.length,0x004e4942);
- final coords=[0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0];for(var i=0;i<coords.length;i++)d.setFloat32(28+json.length+i*4,coords[i],Endian.little);
+ final coords=[0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0];for(var i=0;i<coords.length;i++) {
+   d.setFloat32(28+json.length+i*4,coords[i],Endian.little);
+ }
  return b;
 }
 void main(){
