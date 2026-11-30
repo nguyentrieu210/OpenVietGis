@@ -42,7 +42,7 @@ const flutterMobile=()=>{
   writeFileSync(resolve(host,'pubspec.yaml'),spec);cpSync(resolve(source,'lib'),resolve(host,'lib'),{recursive:true});
   // Replace only generated example tests, not checked-in product tests.
   rmSync(resolve(host,'test'),{recursive:true,force:true});cpSync(resolve(source,'test'),resolve(host,'test'),{recursive:true});
-  python('prepare-native-host.py',[root,host]);python('install-media-provider.py',[root,host]);python('enable-local-tile-bridge.py',[host]);
+  run('cargo',['run','--quiet','--locked','--manifest-path',resolve(root,'infra/mobile/build-tools/Cargo.toml'),'--','prepare',root,host],env,host);python('install-media-provider.py',[root,host]);python('enable-local-tile-bridge.py',[host]);
   const fr=args=>run('flutter',args,env,host);fr(['pub','get']);run('flutter_rust_bridge_codegen',['generate'],env,host);
   if(target==='android'){
    const patch=resolve(temp,platform()==='win32'?'android-template.exe':'android-template');

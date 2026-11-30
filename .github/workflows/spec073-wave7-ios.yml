@@ -58,7 +58,7 @@ jobs:
           data["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey."
           p.write_bytes(plistlib.dumps(data))
           PY
-          python3 "$GITHUB_WORKSPACE/infra/mobile/prepare-native-host.py" "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
           flutter pub get

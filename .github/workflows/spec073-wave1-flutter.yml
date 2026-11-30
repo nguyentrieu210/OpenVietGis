@@ -62,7 +62,8 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/
           mkdir -p test
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/test/"*.dart test/
-          python3 "$GITHUB_WORKSPACE/infra/mobile/prepare-native-host.py" "$GITHUB_WORKSPACE" "$PWD"
+          cargo test --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
           python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
           flutter pub get
@@ -81,7 +82,7 @@ jobs:
           set -euxo pipefail
           cd "$RUNNER_TEMP/openvietgis_mobile"
           cargo metadata --manifest-path rust/Cargo.toml --format-version 1 > "$RUNNER_TEMP/unified-graph.json"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/check-unified-graph.py" "$RUNNER_TEMP/unified-graph.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- check-graph "$RUNNER_TEMP/unified-graph.json"
           cargo test --manifest-path rust/Cargo.toml
           cargo build --release --manifest-path rust/Cargo.toml
           flutter analyze lib test
