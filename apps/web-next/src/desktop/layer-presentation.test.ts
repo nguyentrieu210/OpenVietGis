@@ -1,0 +1,7 @@
+import {describe,it,expect} from 'vitest';
+import {symbolFor,storedSymbol,attributeColumns,attributeText,presentationSignature} from './layer-presentation';
+describe('desktop layer presentation',()=>{
+ it('opens legacy style and validates shared symbol values',()=>{const legacy={color:'#1976a3',opacity:.25};expect(symbolFor(legacy)).toEqual({...legacy,stroke:legacy.color,size:5});expect(storedSymbol({...symbolFor(legacy),size:12,stroke:'#123456'})).toEqual({...legacy,size:12,stroke:'#123456'});expect(()=>storedSymbol({...symbolFor(legacy),size:99})).toThrow()});
+ it('shows bounded page columns, preserves null and false',()=>{const rows=[{id:'a',fid:'1',revision:'1',attributes:{name:'A',count:0}},{id:'b',fid:'2',revision:'1',attributes:{active:false,name:null}}];expect(attributeColumns(rows)).toEqual(['active','count','name']);expect([attributeText(null),attributeText(false),attributeText(0),attributeText(undefined)]).toEqual(['NULL','false','0','—'])});
+ it('tracks order, visibility, selection and explicit symbol changes',()=>{const a={id:'root',visible:true,style:{color:'#1976a3',opacity:.25}},b={...a,id:'b'};const sig=presentationSignature([a,b],'root');expect(presentationSignature([b,a],'root')).not.toBe(sig);expect(presentationSignature([a,{...b,visible:false}],'root')).not.toBe(sig);expect(presentationSignature([a,b],'b')).not.toBe(sig);expect(presentationSignature([{...a,style:{...a.style,size:5}},b],'root')).not.toBe(sig)});
+});

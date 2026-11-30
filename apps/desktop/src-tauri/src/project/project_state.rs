@@ -10,8 +10,11 @@ pub struct View{pub lon:f64,pub lat:f64,pub zoom:f64,pub bearing:f64,pub pitch:f
 impl Default for View{fn default()->Self{Self{lon:106.7,lat:11.,zoom:5.,bearing:0.,pitch:0.}}}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Style{pub color:String,pub opacity:f64}
-impl Default for Style{fn default()->Self{Self{color:"#1976a3".into(),opacity:0.25}}}
+pub struct Style{pub color:String,pub opacity:f64,
+ #[serde(default,skip_serializing_if="Option::is_none")]pub size:Option<f64>,
+ #[serde(default,skip_serializing_if="Option::is_none")]pub stroke:Option<String>}
+fn hex(s:&str)->bool{s.len()==7&&s.starts_with('#')&&s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)}
+impl Default for Style{fn default()->Self{Self{color:"#1976a3".into(),opacity:0.25,size:None,stroke:None}}}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LayerView{pub id:String,pub visible:bool,pub style:Style}
@@ -26,7 +29,7 @@ impl ProjectState{
   if [v.lon,v.lat,v.zoom,v.bearing,v.pitch].iter().any(|n|!n.is_finite())||v.lon.abs()>180.||v.lat.abs()>85.051129||!(0.0..=24.).contains(&v.zoom)||v.bearing.abs()>360.||!(0.0..=85.).contains(&v.pitch){return Err("INVALID_VIEW")}
   let mut seen=HashSet::new();
   for l in &self.layers{
-    if !known.contains(&l.id)||!seen.insert(l.id.as_str())||l.style.color.len()!=7||!l.style.color.starts_with('#')||!l.style.color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)||!l.style.opacity.is_finite()||!(0.0..=1.).contains(&l.style.opacity){return Err("INVALID_LAYER_VIEW")}
+    if !known.contains(&l.id)||!seen.insert(l.id.as_str())||!hex(&l.style.color)||l.style.stroke.as_ref().is_some_and(|s|!hex(s))||l.style.size.is_some_and(|n|!n.is_finite()||!(1.0..=32.).contains(&n))||!l.style.opacity.is_finite()||!(0.0..=1.).contains(&l.style.opacity){return Err("INVALID_LAYER_VIEW")}
   }
   if !seen.contains("root")||!self.layers.iter().any(|l|l.id==self.active&&l.visible){return Err("INVALID_ACTIVE_LAYER")}Ok(())
  }
@@ -76,6 +79,11 @@ pub fn write_exact(dir:&Path,s:&ProjectState)->Result<()>{
   let saved=save(d.path(),&[id],s.clone(),0).unwrap();assert_eq!(saved.revision,1);
   assert_eq!(read(d.path(),&[id]).unwrap(),saved);
   assert!(save(d.path(),&[id],s,0).is_err());
+ }
+ #[test]fn legacy_symbol_and_extended_style_roundtrip(){
+  let d=tempfile::tempdir().unwrap();let legacy:Style=serde_json::from_str(r##"{"color":"#1976a3","opacity":0.25}"##).unwrap();assert_eq!(legacy,Style::default());
+  let mut s=ProjectState::initial();s.layers[0].style.size=Some(12.);s.layers[0].style.stroke=Some("#112233".into());let saved=save(d.path(),&[],s,0).unwrap();assert_eq!(read(d.path(),&[]).unwrap(),saved);
+  let mut invalid=saved.clone();invalid.layers[0].style.size=Some(33.);assert!(save(d.path(),&[],invalid,1).is_err());let mut invalid=saved;invalid.layers[0].style.stroke=Some("url(x)".into());assert!(save(d.path(),&[],invalid,1).is_err());
  }
  #[test]fn rejects_unknown_layer_and_invalid_style(){
   let d=tempfile::tempdir().unwrap();let mut s=ProjectState::initial();
