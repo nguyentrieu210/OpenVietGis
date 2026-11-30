@@ -62,6 +62,15 @@ describe("desktop transport",()=>{
       ["desktop_photo_save_gcp_draft",{handle:"workspace",sparseId:"sparse",draft}]
     ]);
   });
+  it("uses scoped detached-window IPC without granting event subscriptions",async()=>{
+    const payload={title:"Overview",project:"Project",mode:"GIS",status:"Ready"};
+    const invoke=vi.fn().mockResolvedValueOnce("detached-0123456789abcdef0123456789abcdef").mockResolvedValueOnce(payload).mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
+    const listen=vi.fn();vi.stubGlobal("window",{__TAURI__:{core:{invoke},event:{listen}}});
+    const label=await desktop.openDetached(payload);expect(await desktop.detachedSnapshot()).toEqual(payload);
+    expect(await desktop.updateDetached(label,payload)).toBe(true);await desktop.closeDetached();
+    expect(invoke.mock.calls).toEqual([["desktop_open_detached",{payload}],["desktop_detached_snapshot"],["desktop_update_detached",{label,payload}],["desktop_close_detached"]]);
+    expect(listen).not.toHaveBeenCalled();
+  });
   it("fails closed without the desktop host",()=>{
     vi.stubGlobal("window",{});
     expect(()=>desktop.capabilities()).toThrow("DESKTOP_HOST_REQUIRED");

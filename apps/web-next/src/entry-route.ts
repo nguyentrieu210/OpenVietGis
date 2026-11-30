@@ -24,3 +24,8 @@ export function desktopEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"us
   return (location.protocol==="tauri:"&&location.hostname==="localhost")||
     ((location.protocol==="http:"||location.protocol==="https:")&&location.hostname==="tauri.localhost");
 }
+
+// Only the packaged host may select the detached read-only entry.
+export function detachedEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"username"|"password">,nativeMarker:boolean):boolean {
+  return nativeMarker&&desktopEntry(location);
+}

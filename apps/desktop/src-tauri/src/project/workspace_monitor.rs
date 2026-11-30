@@ -16,7 +16,7 @@ pub struct DetachedPayload{pub title:String,pub project:String,pub mode:String,p
 pub struct DetachedWindows(Mutex<HashMap<String,DetachedPayload>>);
 fn key(m:&tauri::Monitor)->DisplayKey{DisplayKey{x:m.position().x,y:m.position().y,width:m.size().width,height:m.size().height}}
 fn bounded_text(value:&str,max:usize)->bool{!value.is_empty()&&value.len()<=max&&!value.chars().any(char::is_control)}
-fn valid_payload(p:&DetachedPayload)->bool{bounded_text(&p.title,160)&&bounded_text(&p.project,160)&&bounded_text(&p.mode,64)&&bounded_text(&p.status,240)}
+fn valid_payload(p:&DetachedPayload)->bool{bounded_text(&p.title,512)&&bounded_text(&p.project,512)&&bounded_text(&p.mode,128)&&bounded_text(&p.status,1024)}
 fn detached_trusted(window:&WebviewWindow)->Reply<()>{
  let u=window.url().map_err(|_|"UNTRUSTED_WINDOW".to_owned())?;
  if desktop_authority::trusted_detached(window.label(),u.scheme(),u.host_str(),u.port(),u.username(),u.password()){Ok(())}else{Err("UNTRUSTED_WINDOW".into())}
@@ -55,8 +55,10 @@ pub async fn desktop_open_detached(window:WebviewWindow,state:State<'_,DetachedW
  let built=tauri::WebviewWindowBuilder::new(&app,&label,tauri::WebviewUrl::App("index.html".into()))
   .title(payload.title.clone()).inner_size(520.0,420.0).min_inner_size(320.0,240.0)
   .initialization_script("window.__OVG_NATIVE_DETACHED__=true;").build();
- if built.is_err(){if let Ok(mut items)=state.0.lock(){items.remove(&label);}return Err("DETACHED_WINDOW_FAILED".into())}
- Ok(label)
+ match built {
+  Ok(child)=>{if !state.0.lock().map_err(|_|"SESSION_FAILED".to_owned())?.contains_key(&label){let _=child.close();return Err("DETACHED_WINDOW_STALE".into())}Ok(label)},
+  Err(_)=>{if let Ok(mut items)=state.0.lock(){items.remove(&label);}Err("DETACHED_WINDOW_FAILED".into())}
+ }
 }
 #[tauri::command]
 pub fn desktop_detached_snapshot(window:WebviewWindow,state:State<'_,DetachedWindows>)->Reply<DetachedPayload>{
@@ -67,27 +69,23 @@ pub fn desktop_detached_snapshot(window:WebviewWindow,state:State<'_,DetachedWin
 pub fn desktop_update_detached(window:WebviewWindow,state:State<'_,DetachedWindows>,label:String,payload:DetachedPayload)->Reply<bool>{
  trusted(&window)?;
  if !desktop_authority::trusted_detached(&label,"tauri",Some("localhost"),None,"",None)||!valid_payload(&payload){return Err("INVALID_DETACHED_PAYLOAD".into())}
- if let Some(child)=window.app_handle().get_webview_window(&label){
-  state.0.lock().map_err(|_|"SESSION_FAILED".to_owned())?.insert(label,payload.clone());
-  child.emit("desktop-detached-state",payload).map_err(|_|"DETACHED_WINDOW_FAILED".to_owned())?;Ok(true)
- }else{state.0.lock().map_err(|_|"SESSION_FAILED".to_owned())?.remove(&label);Ok(false)}
+ let mut items=state.0.lock().map_err(|_|"SESSION_FAILED".to_owned())?;
+ if !items.contains_key(&label){return Ok(false)}
+ if window.app_handle().get_webview_window(&label).is_some(){items.insert(label,payload);Ok(true)}else{items.remove(&label);Ok(false)}
 }
 #[tauri::command]
 pub fn desktop_close_detached(window:WebviewWindow,state:State<'_,DetachedWindows>)->Reply<()>{
- trusted(&window)?;close_all(&window,state.inner());Ok(())
+ trusted(&window)?;close_all(window.app_handle(),state.inner());Ok(())
 }
-fn close_all(window:&WebviewWindow,state:&DetachedWindows){
+fn close_all(app:&tauri::AppHandle,state:&DetachedWindows){
  let labels=state.0.lock().map(|mut items|{let labels=items.keys().cloned().collect::<Vec<_>>();items.clear();labels}).unwrap_or_default();
- for label in labels{if let Some(child)=window.app_handle().get_webview_window(&label){let _=child.close();}}
+ for label in labels{if let Some(child)=app.get_webview_window(&label){let _=child.close();}}
 }
-pub fn cleanup_window(window:&WebviewWindow){
+pub fn cleanup_window(window:&tauri::Window){
  let Some(state)=window.try_state::<DetachedWindows>() else{return};
- if window.label()=="main"{close_all(window,state.inner());return}
- if let Ok(u)=window.url(){
-  if desktop_authority::trusted_detached(window.label(),u.scheme(),u.host_str(),u.port(),u.username(),u.password()){
-   if let Ok(mut items)=state.0.lock(){items.remove(window.label());}
-  }
- }
+ if window.label()=="main"{close_all(window.app_handle(),state.inner());return}
+ // Only remove labels registered by the trusted owner, even if the WebView is gone.
+ if let Ok(mut items)=state.0.lock(){items.remove(window.label());};
 }
 fn placement(x:i32,y:i32,width:u32,height:u32,inner_w:u32,inner_h:u32)->Result<(i32,i32,u32,u32),&'static str>{
  if width<480||height<360||width>65536||height>65536||inner_w==0||inner_h==0{return Err("DISPLAY_SIZE_UNSUPPORTED")}

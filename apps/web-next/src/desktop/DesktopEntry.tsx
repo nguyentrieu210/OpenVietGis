@@ -2,7 +2,7 @@ import {DesktopAppearance} from "./DesktopAppearance";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
-import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "./transport";
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";
@@ -20,6 +20,7 @@ export default function DesktopEntry(){
   const [diagnostics,setDiagnostics]=useState(false);
   const [displays,setDisplays]=useState<WorkspaceDisplay[]>([]);
   const [displayPicker,setDisplayPicker]=useState(false);
+  const detached=useRef(new Set<string>());const [detachedCount,setDetachedCount]=useState(0);
   const [palette,setPalette]=useState(false);
   const [caps,setCaps]=useState<Capabilities>();
   const [connection,setConnection]=useState<ConnectedStatus>();
@@ -90,7 +91,7 @@ export default function DesktopEntry(){
     let unlisten:(()=>void)|undefined;let disposed=false;
     void desktop.menu(id=>nativeCommandRef.current(id))
       .then(fn=>{if(disposed)fn();else unlisten=fn}).catch(e=>setMessage(String(e)));
-    return()=>{disposed=true;mounted.current=false;unlisten?.();for(const w of documentsRef.current)void desktop.close(w.handle).catch(()=>{})};
+    return()=>{disposed=true;mounted.current=false;unlisten?.();void desktop.closeDetached().catch(()=>{});detached.current.clear();for(const w of documentsRef.current)void desktop.close(w.handle).catch(()=>{})};
   },[execute,refresh,create,close]);
   const transform=()=>execute(async()=>{
     const w=active.current;if(!w)return;setResult("");
@@ -113,6 +114,15 @@ export default function DesktopEntry(){
   };
   const ready=!!caps&&!busy;
   const projectReady=ready&&!projectBusy;
+  const safeDetached=(value:string,max:number)=>value.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,max)||"—";
+  const detachedPayload:DetachedPayload={title:"Tổng quan · OpenVietGIS Studio",project:safeDetached(opened?(recent[opened.id]?.name??"Dự án "+opened.id.slice(0,8)):"Chưa mở dự án",160),mode:safeDetached(unifiedMode?advancedMode.toUpperCase():mode==="photo"?"Flycam":"GIS",64),status:safeDetached(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened&&!home?"Sẵn sàng":"Trang dự án",240)};
+  const detachOverview=()=>void execute(async()=>{const label=await desktop.openDetached(detachedPayload);if(!mounted.current){await desktop.closeDetached();return}detached.current.add(label);setDetachedCount(detached.current.size);setMessage("Đã tách cửa sổ tổng quan chỉ đọc")});
+  const closeDetached=()=>void execute(async()=>{await desktop.closeDetached();detached.current.clear();setDetachedCount(0);setMessage("Đã đóng các cửa sổ phụ")});
+  const detachedState=useRef(detachedPayload);detachedState.current=detachedPayload;
+  useEffect(()=>{if(!caps?.native_window||!detachedCount)return;let disposed=false;let timer:ReturnType<typeof setTimeout>|undefined;
+    const sync=async()=>{for(const label of [...detached.current]){if(disposed)return;try{const ok=await desktop.updateDetached(label,detachedState.current);if(!disposed&&!ok&&detached.current.delete(label))setDetachedCount(detached.current.size)}catch(_){/* transient errors do not discard a registered window */}}if(!disposed)timer=setTimeout(sync,1000)};
+    void sync();return()=>{disposed=true;if(timer!==undefined)clearTimeout(timer)};
+  },[caps?.native_window,detachedCount]);
   const createProject=(name:string,workspace:StudioMode)=>{void execute(()=>create(name,workspace))};
   const restore=()=>void execute(async()=>{const p=await desktop.restoreProject();if(p){remember(p.id);await refresh();await open(p.id)}});
   const switchAdvanced=(next:AdvancedMode)=>{
@@ -154,6 +164,8 @@ export default function DesktopEntry(){
     command("workspace.plugins",projectReady,()=>switchAdvanced("analysis")),
     command("workspace.layout",projectReady,()=>switchAdvanced("layout")),
     command("window.move_display",ready,()=>void execute(async()=>{setDisplays(await desktop.displays());setDisplayPicker(true)})),
+    command("window.detach_overview",ready&&!!caps?.native_window,detachOverview),
+    command("window.close_detached",ready&&!!caps?.native_window&&detachedCount>0,closeDetached),
     command("help.diagnostics",true,()=>setDiagnostics(v=>!v)),
     command("command.palette",true,()=>setPalette(v=>!v)),
   ];
@@ -165,7 +177,7 @@ export default function DesktopEntry(){
     <dialog ref={pendingDialog} className="studio-close-dialog" aria-label="Thay đổi chưa lưu" onCancel={e=>{if(pendingBusy)e.preventDefault();else setPending(null)}} onClose={()=>{if(!pendingBusy)setPending(null)}}><h2>Thay đổi chưa lưu</h2><p>Dự án có bản nháp hoặc cấu hình trình bày chưa ghi trước khi {pending?.label}.</p><div><button disabled={pendingBusy} onClick={()=>void resolvePending(true)}>Lưu</button><button disabled={pendingBusy} onClick={()=>void resolvePending(false)}>Bỏ thay đổi</button><button disabled={pendingBusy} onClick={()=>setPending(null)}>Hủy</button></div></dialog>
     <div className="studio-menubar"><StudioCommands commands={commands} palette={palette} onClose={()=>setPalette(false)} onError={setMessage} context={commandContext}/><span className="studio-spacer"/><button className="studio-search" title="Tìm lệnh (Ctrl+K)" onClick={()=>setPalette(true)}>Tìm lệnh <kbd>Ctrl K</kbd></button><details className="studio-appearance-menu"><summary title="Giao diện">Giao diện</summary><div><DesktopAppearance/></div></details></div>
     <nav className="studio-workspaces" aria-label="Không gian làm việc"><button aria-pressed={!unifiedMode&&mode==="gis"} disabled={!ready} onClick={()=>returnLocal("gis")}>GIS</button>{advancedTabs.map(t=><button key={t.id} aria-pressed={unifiedMode&&advancedMode===t.id} disabled={!projectReady} onClick={()=>switchAdvanced(t.id)}>{t.label}</button>)}<button aria-pressed={!unifiedMode&&mode==="photo"} disabled={!ready} onClick={()=>returnLocal("photo")}>Xử lý ảnh Flycam</button><span className="studio-spacer"/><span>{connection?.cloud&&connection.managed?"Kết nối khả dụng":"Cục bộ · Offline"}</span></nav>
-    {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ hiện tại; chưa hỗ trợ cửa sổ tài liệu độc lập.</small></section>}
+    {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ chính. Cửa sổ phụ chỉ đọc dùng cùng owner; không tạo project session thứ hai.</small></section>}
     {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={requestHome}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?.dirty?" •":activity[d.id]?.busy?" …":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]?.busy} onClick={()=>requestCloseDocument(d.id)}>×</button></div>)}</nav>}
     <main className="studio-main">
       {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle} reportStatus={(id,status)=>setMapStatus(old=>({...old,[id]:status}))}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
