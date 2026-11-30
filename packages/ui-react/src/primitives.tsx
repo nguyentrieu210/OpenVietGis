@@ -15,7 +15,7 @@ export function Field({label,hint,error,children}:{label:string;hint?:string;err
 }
 export function Actions({className,...props}:ComponentPropsWithoutRef<'div'>){return <div className={cx('ovg-v2-actions',className)} {...props}/>}
 export function ScrollArea({className,...props}:ComponentPropsWithoutRef<'div'>){return <div className={cx('ovg-v2-scroll',className)} {...props}/>}
-export function TableScroll({className,...props}:ComponentPropsWithoutRef<'div'>){return <div className={cx('ovg-v2-table-scroll',className)} {...props}/>}
+export const TableScroll=forwardRef<HTMLDivElement,ComponentPropsWithoutRef<'div'>>(function TableScroll({className,...props},ref){return <div ref={ref} className={cx('ovg-v2-table-scroll',className)} {...props}/>});
 export function Checkbox({label,checked,onChange,disabled}:{label:string;checked:boolean;onChange:(value:boolean)=>void;disabled?:boolean}){
  return <label className="ovg-v2-check-label"><BaseCheckbox.Root className="ovg-v2-checkbox" checked={checked} onCheckedChange={onChange} disabled={disabled}><BaseCheckbox.Indicator>✓</BaseCheckbox.Indicator></BaseCheckbox.Root>{label}</label>;
 }
@@ -24,4 +24,9 @@ export function Switch({label,checked,onChange,disabled}:{label:string;checked:b
 }
 export function Tabs({label,items,value,onChange}:{label:string;items:readonly {id:string;label:string;content:ReactNode;disabled?:boolean}[];value:string;onChange:(value:string)=>void}){
  return <BaseTabs.Root value={value} onValueChange={v=>{if(typeof v==='string')onChange(v)}}><BaseTabs.List aria-label={label} className="ovg-v2-tabs">{items.map(i=><BaseTabs.Tab className="ovg-v2-tab" key={i.id} value={i.id} disabled={i.disabled}>{i.label}</BaseTabs.Tab>)}</BaseTabs.List>{items.map(i=><BaseTabs.Panel className="ovg-v2-tabpanel" key={i.id} value={i.id}>{i.content}</BaseTabs.Panel>)}</BaseTabs.Root>;
+}
+
+/** A controlled tab strip for existing hosts that own panel content and lifecycle. */
+export function TabStrip<T extends string>({label,items,value,onChange,className,tabClassName}:{label:string;items:readonly {id:T;label:string;disabled?:boolean}[];value:T;onChange:(value:T)=>void;className?:string;tabClassName?:string}){
+ return <BaseTabs.Root value={value} onValueChange={v=>{const item=items.find(i=>i.id===v);if(item&&!item.disabled)onChange(item.id)}}><BaseTabs.List activateOnFocus aria-label={label} className={cx('ovg-v2-tabs',className)}>{items.map(i=><BaseTabs.Tab className={cx('ovg-v2-tab',tabClassName,i.id===value&&'active')} key={i.id} value={i.id} disabled={i.disabled}>{i.label}</BaseTabs.Tab>)}</BaseTabs.List></BaseTabs.Root>;
 }

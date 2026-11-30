@@ -26,3 +26,11 @@ test('dark portal tokens and actual disabled menu protection',async({page})=>{
  await page.goto('/');await page.getByRole('button',{name:'Dark'}).click();await page.getByRole('button',{name:'Open dialog'}).click();const d=page.getByRole('dialog');await expect(d).toHaveCSS('background-color','rgb(32, 43, 52)');await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'Actions menu'}).click();const denied=page.getByRole('menuitem',{name:'Forbidden command'});await denied.focus();await page.keyboard.press('Enter');await expect(page.getByLabel('Last action')).toHaveText('none');
 });
+test('compat adapters delegate to canonical primitives and preserve form, tab and scroll ref contracts',async({page})=>{
+ await page.goto('/?compat');await page.getByLabel('Name',{exact:true}).fill('Layer');
+ const ordinary=page.getByRole('button',{name:'Ordinary'});await expect(ordinary).toHaveClass(/ovg-v2-button/);await ordinary.click();await expect(page.getByLabel('Submissions')).toHaveText('0');
+ await page.getByRole('button',{name:'Save'}).click();await expect(page.getByLabel('Submissions')).toHaveText('1');
+ await page.getByRole('tab',{name:'Map'}).focus();await page.keyboard.press('ArrowRight');await expect(page.getByRole('tab',{name:'Attributes'})).toHaveAttribute('aria-selected','true');await expect(page.getByLabel('Active tab')).toHaveText('b');
+ await page.keyboard.press('Home');await expect(page.getByLabel('Active tab')).toHaveText('a');
+ await page.getByRole('button',{name:'Scroll table'}).click();expect(await page.locator('.ovg-ui-table-scroll').evaluate(el=>el.scrollLeft)).toBe(100);
+});
