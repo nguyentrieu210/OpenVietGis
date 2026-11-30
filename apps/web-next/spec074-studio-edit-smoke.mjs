@@ -5,10 +5,14 @@ const server=await preview({preview:{host:'127.0.0.1',port:0,strictPort:true}});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{const calls=[];window.__calls=calls;const ids=['p1','p2'];window.__TAURI__={core:{invoke:async(command,args={})=>{calls.push({command,args});switch(command){
+ await page.addInitScript(()=>{const calls=[],layers=[];window.__calls=calls;const ids=['p1','p2'];window.__TAURI__={core:{invoke:async(command,args={})=>{calls.push({command,args});switch(command){
  case 'desktop_capabilities':return {protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:false,native_window:false};
  case 'desktop_list':return ids.map(id=>({id}));case 'desktop_connected_status':return {managed:false,cloud:false,standalone_fallback:true,reason:'offline',plugin_catalog:'local'};
- case 'desktop_open':return {id:args.id,handle:'h-'+args.id};case 'desktop_close':return null;case 'desktop_list_layers':return [];
+ case 'desktop_open':return {id:args.id,handle:'h-'+args.id};case 'desktop_close':return null;case 'desktop_list_layers':return layers;
+ case 'desktop_inspect_gpkg':return {id:'source',layers:[{table:'survey',column:'geom',epsg:4326,z:0,m:0}]};
+ case 'desktop_create_layer':{const layer={id:'layer1',name:args.name,source_table:args.table,source_epsg:4326};layers.push(layer);return layer;}
+ case 'desktop_open_layer':return {id:'p1',handle:'h-'+args.layer};
+ case 'desktop_export':return true;
  case 'desktop_project_state':return {version:1,revision:1,view:{lon:106.7,lat:11,zoom:5,bearing:0,pitch:0},active:'root',layers:[{id:'root',visible:true,style:{color:'#1976a3',opacity:.25}}]};
  case 'desktop_attributes':return {generation:'0',rows:[],next:null};case 'desktop_viewport':return Array.from(new TextEncoder().encode(JSON.stringify({generation:'0',data:{type:'FeatureCollection',features:[{type:"Feature",id:"snap-fixture",geometry:{type:"Point",coordinates:[106.7,11]},properties:{}}]},truncated:false})));
  case 'desktop_photo_previews':return [];case 'desktop_photo_dataset':return null;case 'desktop_edit':return null;case 'desktop_history':return true;case 'desktop_generation':return '0';default:throw Error('Unexpected mock '+command);}}}}});
@@ -25,6 +29,16 @@ try{
  await page.waitForFunction(()=>window.__calls.some(c=>c.command==='desktop_close'&&c.args.handle==='h-p2'));
  assert.deepEqual(await page.evaluate(()=>window.__calls.filter(c=>c.command==='desktop_close').map(c=>c.args.handle)),['h-p2']);
  await page.waitForFunction(()=>document.querySelectorAll('.studio-document-body').length===1);
+ await page.getByRole('button',{name:'Nhập lớp từ GPKG',exact:true}).click();
+ assert.ok(await page.getByLabel('Giữ kiểu trường nguồn').isChecked());
+ await page.getByRole('button',{name:'Tạo lớp từ bảng',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('.ovg-layer-chip button[aria-pressed="true"]')?.textContent==='survey');
+ const imported=await page.evaluate(()=>window.__calls.find(c=>c.command==='desktop_create_layer').args);
+ assert.deepEqual(imported,{handle:'h-p1',name:'survey',grant:'source',table:'survey',preserveSchema:true});
+ await page.getByRole('button',{name:'Công cụ khác',exact:true}).click();
+ await page.getByRole('button',{name:'Xuất lớp GeoPackage',exact:true}).click();
+ await page.waitForFunction(()=>window.__calls.some(c=>c.command==='desktop_export'));
+ assert.deepEqual(await page.evaluate(()=>window.__calls.find(c=>c.command==='desktop_export').args),{handle:'h-layer1',format:'gpkg_layer'});
  assert.deepEqual(errors,[]);
  console.log('PASS desktop application: six window sizes, menu visibility, pointer sash resize, two-project command isolation and close');
 }finally{await browser.close();server.httpServer.close();server.httpServer.closeAllConnections?.();server.httpServer.unref();}

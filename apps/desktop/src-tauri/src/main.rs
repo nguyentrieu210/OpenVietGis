@@ -201,11 +201,15 @@ async fn desktop_export(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,for
     let app=window.app_handle().clone();
     run(window,host.inner().clone(),move|h|{
         h.generation(handle)?;
-        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
+        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
         let Some(file)=app.dialog().file().add_filter(label,&[ext]).set_file_name(format!("workspace.{ext}")).blocking_save_file() else{return Ok(false)};
         let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
         if path.extension().and_then(|x|x.to_str())!=Some(ext){return Err("UNSUPPORTED_FORMAT")}
-        if ext=="gpkg"{h.snapshot(handle,&path)?}else{h.export_geojson(handle,&path)?}
+        match format.as_str(){
+            "gpkg_layer"=>h.export_feature_layer(handle,&path)?,
+            "gpkg"=>h.snapshot(handle,&path)?,
+            _=>h.export_geojson(handle,&path)?,
+        }
         Ok(true)
     }).await
 }
@@ -327,8 +331,8 @@ async fn desktop_list_layers(window:WebviewWindow,host:State<'_,Host>,handle:Uui
     run(window,host.inner().clone(),move|h|h.list_layers(handle)).await
 }
 #[tauri::command]
-async fn desktop_create_layer(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,name:String,grant:Option<Uuid>,table:Option<String>)->Reply<LayerInfo>{
-    let catalog=match(grant,table){(Some(g),Some(t)) if t.len()<=128=>Some((g,t)),(None,None)=>None,_=>return Err("INVALID_LAYER".into())};
+async fn desktop_create_layer(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,name:String,grant:Option<Uuid>,table:Option<String>,preserve_schema:Option<bool>)->Reply<LayerInfo>{
+    let catalog=match(grant,table){(Some(g),Some(t)) if t.len()<=128=>Some((g,t,preserve_schema.unwrap_or(false))),(None,None)=>None,_=>return Err("INVALID_LAYER".into())};
     run(window,host.inner().clone(),move|h|h.create_layer(handle,name,catalog)).await
 }
 #[tauri::command]

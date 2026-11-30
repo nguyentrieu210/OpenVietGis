@@ -7,10 +7,15 @@ use std::path::PathBuf;
 fn point(x:f64,y:f64)->Vec<u8>{ovg_mobile_engine::edit::draft("point",&[x,y]).unwrap()}
 
 pub(crate) fn qgis_save_features(input: &str, output: &std::path::Path) {
+    qgis_process_layer("native:savefeatures", input, output, &[]);
+}
+
+fn qgis_process_layer(algorithm: &str, input: &str, output: &std::path::Path, options: &[&str]) {
     let qgis = std::env::var_os("QGIS_PROCESS").unwrap_or_else(|| "qgis_process".into());
     let result = std::process::Command::new(qgis)
-        .args(["run", "native:savefeatures", "--"])
+        .args(["run", algorithm, "--"])
         .arg(format!("INPUT={input}"))
+        .args(options)
         .arg(format!("OUTPUT={}", output.display()))
         .output().unwrap();
     assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
@@ -24,48 +29,83 @@ fn qgis_geopackage_edit_reopen_and_export() {
     let gpkg = dir.path().join("survey.gpkg");
     let source = json!({"type":"FeatureCollection","features":[{"type":"Feature",
         "geometry":{"type":"Point","coordinates":[106.0,11.0]},
-        "properties":{"name":"Đo đạc","rank":3,"area":2.5}}]});
+        "properties":{"name":"Đo đạc","rank":3,"area":2.5}},
+        {"type":"Feature","geometry":{"type":"Point","coordinates":[105.0,10.0]},
+         "properties":{"name":"Đối chứng","rank":3,"area":2.5}}]});
     std::fs::write(&seed, source.to_string()).unwrap();
     qgis_save_features(seed.to_str().unwrap(), &gpkg);
+    {
+        let db=rusqlite::Connection::open(&gpkg).unwrap();
+        db.execute_batch("ALTER TABLE survey ADD COLUMN accuracy REAL; ALTER TABLE survey ADD COLUMN checked BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE survey ADD COLUMN note TEXT(40)").unwrap();
+    }
     let host = Host::new(dir.path().join("projects")).unwrap();
     let project = host.create().unwrap();
-    let open = host.open(project.id).unwrap();
-    assert_eq!(host.import_gpkg(open.handle, &gpkg).unwrap(), 1);
-    let page = host.attributes(open.handle, "0".into(), 10, String::new()).unwrap();
+    let root = host.open(project.id).unwrap();
+    let catalog = host.inspect_gpkg(root.handle, &gpkg).unwrap();
+    let grant = Uuid::parse_str(catalog["id"].as_str().unwrap()).unwrap();
+    let layer = host.create_layer(root.handle, "Survey".into(), Some((grant, "survey".into(), true))).unwrap();
+    let open = host.open_layer(root.handle, layer.id).unwrap();
+    let page = host.attributes(open.handle, "0".into(), 10, "Đo đạc".into()).unwrap();
     let row = &page["rows"][0];
     assert_eq!(row["attributes"]["name"], "Đo đạc");
     let id = Uuid::parse_str(row["id"].as_str().unwrap()).unwrap();
     let revised = json!({"type":"Point","coordinates":[106.5,11.25]});
     host.reshape(open.handle, id, "1".into(), revised.clone()).unwrap();
     assert!(host.reshape(open.handle, id, "1".into(), source["features"][0]["geometry"].clone()).is_err());
+    let mut edited_attrs = row["attributes"].clone();
+    edited_attrs["rank"] = json!(7);
+    host.update_attributes(open.handle, id, "2".into(), edited_attrs.clone()).unwrap();
     host.close(open.handle).unwrap();
+    host.close(root.handle).unwrap();
     drop(host);
 
     let host = Host::new(dir.path().join("projects")).unwrap();
-    let reopened = host.open(project.id).unwrap();
+    let root = host.open(project.id).unwrap();
+    let reopened = host.open_layer(root.handle, layer.id).unwrap();
     let saved = host.feature(reopened.handle, id).unwrap();
     assert_eq!(saved["geometry"], revised);
-    assert_eq!(saved["revision"], "2");
+    assert_eq!(saved["revision"], "3");
     let snapshot = dir.path().join("edited.gpkg");
     host.snapshot(reopened.handle, &snapshot).unwrap();
+    let exchange = dir.path().join("exchange.gpkg");
+    host.export_feature_layer(reopened.handle, &exchange).unwrap();
+    assert!(host.export_feature_layer(reopened.handle, &exchange).is_err());
+    {
+        let db=rusqlite::Connection::open(&exchange).unwrap();
+        for (name,ty,required) in [("accuracy","REAL",false),("note","TEXT(40)",false),("checked","BOOLEAN",true)] {
+            let definition:(String,bool)=db.query_row("SELECT type,\"notnull\" FROM pragma_table_info('features') WHERE name=?1",[name],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(definition,(ty.to_owned(),required));
+        }
+        let history:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name LIKE 'ovg_%')",[],|r|r.get(0)).unwrap();
+        assert!(!history);
+    }
     host.close(reopened.handle).unwrap();
     let output = dir.path().join("independent.geojson");
     qgis_save_features(&format!("{}|layername=features", snapshot.display()), &output);
     let oracle: serde_json::Value = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
     let rows = oracle["features"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["geometry"], revised);
-    let properties = &rows[0]["properties"];
+    assert_eq!(rows.len(), 2);
+    let matched = rows.iter().find(|r| r["properties"]["stable_id"] == id.to_string()).unwrap();
+    assert_eq!(matched["geometry"], revised);
+    let properties = &matched["properties"];
     assert_eq!(properties["stable_id"], id.to_string());
-    assert_eq!(properties["revision"], 2);
+    assert_eq!(properties["revision"], 3);
     // GeoPackage stores arbitrary source attributes as one JSON column.
     let attrs: serde_json::Value = match &properties["attributes"] {
         serde_json::Value::String(raw) => serde_json::from_str(raw).unwrap(),
         value => value.clone(),
     };
-    assert_eq!(attrs, row["attributes"]);
-    assert_eq!(attrs["rank"], 3);
-    assert_eq!(attrs["area"], 2.5);
+    assert_eq!(attrs, edited_attrs);
+    let filtered = dir.path().join("filtered.geojson");
+    qgis_process_layer("native:extractbyexpression", exchange.to_str().unwrap(), &filtered,
+        &["EXPRESSION=rank = 7 AND area = 2.5"]);
+    let result: serde_json::Value = serde_json::from_slice(&std::fs::read(filtered).unwrap()).unwrap();
+    let hits = result["features"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["geometry"], revised);
+    for (key, value) in edited_attrs.as_object().unwrap() {
+        assert_eq!(&hits[0]["properties"][key], value);
+    }
 }
 #[test]
 fn child_commits_then_exits_without_drop(){
@@ -180,7 +220,7 @@ fn multi_table_catalog_imports_only_selected_layer_and_reprojects(){
  let h=Host::new(d.path().join("projects")).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();
  let c=h.inspect_gpkg(w.handle,&src).unwrap();assert_eq!(c["layers"].as_array().unwrap().len(),2);
  let grant=Uuid::parse_str(c["id"].as_str().unwrap()).unwrap();
- let layer=h.create_layer(w.handle,"B".into(),Some((grant,"b".into()))).unwrap();
+ let layer=h.create_layer(w.handle,"B".into(),Some((grant,"b".into(),false))).unwrap();
  assert_eq!(layer.source_epsg,Some(3857));
  let child=h.open_layer(w.handle,layer.id).unwrap();
  let v=h.viewport(child.handle,[0.9,-0.1,1.1,0.1]).unwrap();assert_eq!(v.data["features"].as_array().unwrap().len(),1);

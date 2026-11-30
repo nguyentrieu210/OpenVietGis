@@ -17,7 +17,7 @@ fn read(tx:&Transaction<'_>,id:Uuid)->Result<(u64,Option<Image>),Error>{
  let img=row.map(|(g,a)|->Result<Image,Error>{Ok(Image{wkb:unpack(&g)?.to_vec(),attributes:serde_json::from_str(&a).map_err(|_|Error::Invalid)?})}).transpose()?;
  Ok((rev,img))
 }
-fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
+pub(super) fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
  let s:Option<String>=tx.query_row("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1",[],|r|r.get(0)).optional()?;
  s.map(|s|serde_json::from_str(&s).map_err(|_|Error::Invalid)).transpose()
 }

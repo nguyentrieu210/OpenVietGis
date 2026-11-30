@@ -458,6 +458,13 @@ export default function LocalWorkbench({projectId,handle,overlays=[],layerOrder=
       <button disabled={busy||!ready} onClick={()=>void openRaster()}>Mở MBTiles PNG</button>
       <button disabled={busy||!raster} onClick={()=>void closeRaster()}>Đóng raster</button>
       <button disabled={busy} onClick={()=>void run(async()=>{await desktop.exportFile(handle,"gpkg")})}>Lưu bản sao GPKG</button>
+      <button disabled={busy} onClick={()=>void run(async()=>{
+        try{if(await desktop.exportFile(handle,"gpkg_layer"))setNotice("Đã xuất lớp GeoPackage");}
+        catch(error){
+          if(String(error)==="UNSUPPORTED_GPKG_ATTRIBUTE_TYPE_OR_NAME")throw Error("Hãy khai báo kiểu cho cột chỉ có NULL và kiểm tra các cột trùng tên, khác kiểu, chứa giá trị phức hợp hoặc vượt độ chính xác.");
+          throw error;
+        }
+      })}>Xuất lớp GeoPackage</button>
       <button disabled={busy} onClick={()=>void run(async()=>{await desktop.exportFile(handle,"geojson")})}>Xuất GeoJSON</button>
       <button disabled={busy} aria-expanded={schemaOpen} onClick={()=>setSchemaOpen(!schemaOpen)}>Trường thuộc tính</button>
     </div>

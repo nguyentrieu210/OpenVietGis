@@ -194,7 +194,7 @@ impl Host {
             out.sort_by(|a,b|a.name.cmp(&b.name));Ok(out)
     }
     pub fn list_layers(&self,handle:Uuid)->Result<Vec<LayerInfo>>{self.read(handle,|w|self.list_layers_for(w.project))}
-    pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String)>)->Result<LayerInfo>{
+    pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
         if name.trim().is_empty()||name.len()>256{return Err("INVALID_LAYER_NAME")}
         let mut s=self.lock()?;let w=s.open.get_mut(&handle).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -202,7 +202,7 @@ impl Host {
         let dir=self.layers_dir(project);fs::create_dir_all(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;real_dir(&dir)?;
         let n=fs::read_dir(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?.take(33).count();
         if n>=32{return Err("RESOURCE_LIMIT")}
-        let (source_epsg,source_table)=if let Some((grant,table))=&catalog{
+        let (source_epsg,source_table)=if let Some((grant,table,_))=&catalog{
             let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
             let l=c.layers.iter().find(|l|&l.table==table).ok_or("LAYER_NOT_FOUND")?;
             (Some(l.epsg),Some(l.table.clone()))
@@ -212,9 +212,9 @@ impl Host {
         let p=stage.path().join("workspace.gpkg");
         {
             let store=LocalStore::open(&p,QUOTA).map_err(store_err)?;
-            if let Some((grant,table))=&catalog{
+            if let Some((grant,table,preserve_schema))=&catalog{
                 let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
-                c.import(&store,table)?;
+                if *preserve_schema{c.import_with_schema(&store,table)?;}else{c.import(&store,table)?;}
             }
             store.checkpoint().map_err(store_err)?;
         }
@@ -404,6 +404,13 @@ impl Host {
     pub fn snapshot(&self,handle:Uuid,path:&Path)->Result<()>{
         if path.exists(){return Err("DESTINATION_EXISTS")}
         self.read(handle,|w|w._store.export_snapshot(path).map_err(store_err))
+    }
+    pub fn export_feature_layer(&self,handle:Uuid,path:&Path)->Result<()>{
+        if path.exists(){return Err("DESTINATION_EXISTS")}
+        self.read(handle,|w|w._store.export_feature_layer(path).map_err(|e|match e{
+            StoreError::Unsupported=>"UNSUPPORTED_GPKG_ATTRIBUTE_TYPE_OR_NAME",
+            other=>store_err(other),
+        }))
     }
     pub fn export_geojson(&self,handle:Uuid,path:&Path)->Result<()>{
         self.read(handle,|w|{

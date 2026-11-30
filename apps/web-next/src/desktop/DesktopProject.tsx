@@ -26,6 +26,7 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const [layers,setLayers]=useState<LayerInfo[]>([]),[active,setActive]=useState("root"),[handles,setHandles]=useState<Record<string,string>>({root:rootHandle});
  const [visible,setVisible]=useState<string[]>(["root"]),[name,setName]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
+ const [preserveSchema,setPreserveSchema]=useState(true);
  const [presentation,setPresentation]=useState<ProjectState>();const [savedPresentation,setSavedPresentation]=useState<ProjectState>();const [layerQuery,setLayerQuery]=useState("");
  const [photoPreview,setPhotoPreview]=useState<string>();
  const view=useRef<ViewState>({lon:106.7,lat:11,zoom:5,bearing:0,pitch:0});
@@ -80,7 +81,12 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  };
  const importSelected=async()=>{
    if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi nhập lớp.");if(!catalog||!table)return;
-   const x=await desktop.createLayer(rootHandle,table,catalog.id,table);
+   const x=await desktop.createLayer(rootHandle,table,catalog.id,table,preserveSchema).catch(error=>{
+    if(["UNSUPPORTED_SOURCE_FIELD_TYPE","UNSUPPORTED_SOURCE_SCHEMA"].includes(String(error))){
+     throw Error("Studio giữ được trường văn bản, số và boolean. Bỏ chọn “Giữ kiểu trường nguồn” để nhập các giá trị tương thích.");
+    }
+    throw error;
+   });
    await reload();await select(x.id);
  };
  const order=presentation?.layers.map(l=>l.id)??[];
@@ -134,7 +140,9 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
      </span>)}
      <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>
      <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</Button>
-     {catalog&&<><Select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</Select><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
+     {catalog&&<><Select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</Select>
+      <label><input type="checkbox" checked={preserveSchema} onChange={e=>setPreserveSchema(e.target.checked)}/> Giữ kiểu trường nguồn</label>
+      <Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
      <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
      <p>CRS lưu trữ: EPSG:4326 · WGS 84. {layers.find(l=>l.id===active)?.source_epsg?`CRS nguồn: EPSG:${layers.find(l=>l.id===active)?.source_epsg}`:'CRS nguồn: không có thông tin.'}</p>
      <Button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</Button>{configurationDirty&&<span role="status">Cấu hình lớp chưa lưu</span>}

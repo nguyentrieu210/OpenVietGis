@@ -43,7 +43,9 @@ pub mod mbtiles;
 pub mod editing;
 pub mod survey;
 pub mod media;
-const SCHEMA: &str = include_str!("schema.sql");
+mod exchange;
+const GPKG_CORE: &str = include_str!("geopackage_core.sql");
+const SCHEMA: &str = concat!(include_str!("geopackage_core.sql"), include_str!("schema.sql"));
 fn parse_geometry(blob: &[u8]) -> Result<(Vec<u8>,BBox),Error> {
     if blob.len()>MAX_GEOMETRY {return Err(Error::Limit);}
     let geom=parse_xy_wkb(blob,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
@@ -225,16 +227,21 @@ impl LocalStore {
     }
     /// Durable snapshot. Never replaces an existing destination. Caller owns destination policy.
     pub fn export_snapshot(&self,destination:&Path)->Result<(),Error>{
+        Self::publish_gpkg(destination, |temp| {
+            let db=self.lock()?;
+            let mut copy=Connection::open(temp)?;
+            {let backup=rusqlite::backup::Backup::new(&db,&mut copy)?;
+             backup.run_to_completion(128,Duration::from_millis(5),None)?;}
+            copy.pragma_update(None,"journal_mode","DELETE")?;
+            Ok(())
+        })
+    }
+    fn publish_gpkg(destination:&Path, write:impl FnOnce(&Path)->Result<(),Error>)->Result<(),Error>{
         let parent=destination.parent().ok_or(Error::Invalid)?;
         let temp=parent.join(format!(".ovg-export-{}.tmp",Uuid::new_v4()));
         fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
         let result=(||->Result<(),Error>{
-            let db=self.lock()?;
-            let mut copy=Connection::open(&temp)?;
-            {let backup=rusqlite::backup::Backup::new(&db,&mut copy)?;
-             backup.run_to_completion(128,Duration::from_millis(5),None)?;}
-            copy.pragma_update(None,"journal_mode","DELETE")?;
-            drop(copy);
+            write(&temp)?;
             fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
             fs::hard_link(&temp,destination)?; // same directory, atomic no-clobber publication
             // Directory fsync is supported on Unix; Windows FlushFileBuffers
