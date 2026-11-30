@@ -38,7 +38,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @openvietgis/web-next build
       - run: cargo install tauri-cli --version 2.8.4 --locked
-      - run: cargo tauri icon ../../../infra/desktop/candidate-icon.svg
+      - run: cargo tauri icon ../../web-next/public/brand/ovg-icon-512.png
         working-directory: apps/desktop/src-tauri
       - run: cargo tauri build --bundles ${{ matrix.bundle }} --config tauri.package.conf.json
         working-directory: apps/desktop/src-tauri
