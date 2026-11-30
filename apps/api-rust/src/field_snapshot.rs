@@ -69,17 +69,21 @@ pub(crate) fn encode(snapshot: &Value) -> Result<Vec<u8>, VectorError> {
 }
 
 /// Only receives a private, freshly generated vector database before publication.
-pub(crate) fn writable(path: &Path, flags: OpenFlags) -> Result<Connection, VectorError> {
+pub(crate) fn writable_with_limit(
+    path: &Path,
+    flags: OpenFlags,
+    limit: usize,
+) -> Result<Connection, VectorError> {
     let db = connect(path, flags)?;
     // A vector export may contain a larger row than the private E13 snapshot.
-    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_PACKAGE as i32)?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, limit as i32)?;
     let page_size: usize = db
         .query_row("PRAGMA page_size", [], |r| r.get(0))
         .map_err(|_| VectorError::Storage)?;
     if !(512..=65536).contains(&page_size) {
         return Err(VectorError::Storage);
     }
-    db.pragma_update(None, "max_page_count", MAX_PACKAGE / page_size)
+    db.pragma_update(None, "max_page_count", limit / page_size)
         .map_err(|_| VectorError::Storage)?;
     Ok(db)
 }
@@ -128,7 +132,7 @@ mod tests {
     use serde_json::json;
 
     fn embed(path: &Path, snapshot: &Value) -> Result<String, VectorError> {
-        let mut db = writable(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut db = writable_with_limit(path, OpenFlags::SQLITE_OPEN_READ_WRITE, MAX_PACKAGE)?;
         let tx = db.transaction()?;
         let digest = insert(&tx, &encode(snapshot)?)?;
         tx.commit()?;

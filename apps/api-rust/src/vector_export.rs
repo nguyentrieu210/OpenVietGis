@@ -106,7 +106,7 @@ pub(crate) fn write(
         ovg_sync::field::validate_offline_ops(snapshot, &updates)
             .map_err(VectorError::InvalidAttributes)?;
     }
-    let mut db = create_database(path)?;
+    let mut db = create_database(path, field_snapshot::MAX_PACKAGE)?;
     let tx = db.transaction()?;
     let layer = Layer {
         deadline: None,
@@ -154,10 +154,11 @@ fn table_name(name: &str) -> String {
     prefixed.chars().take(60).collect()
 }
 
-fn create_database(path: &Path) -> Result<Connection, VectorError> {
-    let db = field_snapshot::writable(
+fn create_database(path: &Path, limit: usize) -> Result<Connection, VectorError> {
+    let db = field_snapshot::writable_with_limit(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        limit,
     )?;
     db.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA application_id=1196444487; PRAGMA user_version=10300;",
@@ -176,7 +177,15 @@ impl Layer<'_> {
         Ok(())
     }
     pub(crate) fn geopackage(&self, path: &Path, mappings: &[Value]) -> Result<(), VectorError> {
-        let mut db = create_database(path)?;
+        self.geopackage_with_limit(path, mappings, field_snapshot::MAX_PACKAGE)
+    }
+    pub(crate) fn geopackage_with_limit(
+        &self,
+        path: &Path,
+        mappings: &[Value],
+        limit: usize,
+    ) -> Result<(), VectorError> {
+        let mut db = create_database(path, limit)?;
         let tx = db.transaction()?;
         self.write(&tx, mappings, "output_name")?;
         tx.commit()?;

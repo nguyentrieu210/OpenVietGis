@@ -252,7 +252,7 @@ fn inventory(c: &Connection) -> Result<Vec<Member>> {
     Ok(members)
 }
 
-pub(super) fn inspect(path: &Path, options: Request, out: &mut impl Write) -> Result<()> {
+fn open_source(path: &Path) -> Result<Connection> {
     let mut magic = [0; 16];
     if File::open(path)
         .and_then(|mut f| f.read_exact(&mut magic))
@@ -269,6 +269,11 @@ pub(super) fn inspect(path: &Path, options: Request, out: &mut impl Write) -> Re
     c.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     c.set_limit(Limit::SQLITE_LIMIT_LENGTH, (MAX_UPLOAD_BYTES + 1024) as i32)?;
     c.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    Ok(c)
+}
+
+pub(super) fn inspect(path: &Path, options: Request, out: &mut impl Write) -> Result<()> {
+    let c = open_source(path)?;
     let catalog = inventory(&c)?;
     let mut eligible = catalog.iter().filter(|m| m.reason.is_none());
     let selected = if let Some(name) = options.selected_member {
@@ -431,4 +436,65 @@ fn parse(c: &Connection, m: &Member, declared: Option<i64>, out: &mut impl Write
     }
     out.write_all(b"}")?;
     Ok(())
+}
+
+#[derive(Debug)]
+pub(crate) enum SyncReadError {
+    InvalidFormat(&'static str),
+    InvalidLayer(String),
+    Output(io::Error),
+}
+impl From<FormatError> for SyncReadError {
+    fn from(error: FormatError) -> Self {
+        match error {
+            FormatError::Input(msg) => Self::InvalidFormat(msg),
+            FormatError::Output(err) => Self::Output(err),
+        }
+    }
+}
+
+/// E12 operates on one vector layer. Check persisted IDs before the normal
+/// import parser generates replacement IDs for duplicate or unlabelled rows.
+pub(crate) fn sync_records(path: &Path, crs: i32) -> std::result::Result<Value, SyncReadError> {
+    let db = open_source(path)?;
+    let mut layers = inventory(&db)?.into_iter().filter(|m| m.kind != "unknown");
+    let layer = layers.next().ok_or_else(|| {
+        SyncReadError::InvalidLayer("Uploaded GeoPackage contains no vector feature layers.".into())
+    })?;
+    if layers.next().is_some() {
+        return Err(SyncReadError::InvalidLayer(
+            "Uploaded GeoPackage must contain exactly one vector layer for sync.".into(),
+        ));
+    }
+    if let Some(reason) = layer.reason.as_ref() {
+        return Err(SyncReadError::InvalidLayer(reason.clone()));
+    }
+    match layer.epsg {
+        None => {
+            return Err(SyncReadError::InvalidLayer(
+                "Uploaded GeoPackage is missing an explicit supported EPSG CRS.".into(),
+            ))
+        }
+        Some(code) if code != crs => {
+            return Err(SyncReadError::InvalidLayer(format!(
+                "Uploaded GeoPackage CRS EPSG:{code} does not match layer CRS EPSG:{crs}."
+            )))
+        }
+        _ => {}
+    }
+    if layer.has_id {
+        let sql=format!("SELECT CAST(ovg_feature_id AS TEXT) FROM {} WHERE ovg_feature_id IS NOT NULL GROUP BY ovg_feature_id HAVING COUNT(*)>1 LIMIT 1",ident(&layer.name));
+        let duplicate = db
+            .query_row(&sql, [], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(FormatError::from)?;
+        if let Some(id) = duplicate {
+            return Err(SyncReadError::InvalidLayer(format!(
+                "Duplicate ovg_feature_id in uploaded GeoPackage: {id}"
+            )));
+        }
+    }
+    let mut out = Vec::new();
+    parse(&db, &layer, Some(i64::from(crs)), &mut out)?;
+    serde_json::from_slice(&out).map_err(|err| SyncReadError::Output(err.into()))
 }

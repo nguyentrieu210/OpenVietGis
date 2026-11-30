@@ -127,3 +127,9 @@ Web và hai điểm nhập lớp cục bộ của Studio dùng cùng component *
 Trong **Quản lý nguồn dữ liệu → Vector**, chọn ZIP rồi chọn lớp cần nhập. Khi tệp không khai báo bảng mã và DBF có chữ ngoài ASCII, Workbench yêu cầu chọn UTF-8, Windows-1258, Windows-1252 hoặc Latin-1. **Kiểm tra lại tệp** cập nhật báo cáo trước khi xác nhận. Bảng mã đã nhận diện từ CPG được hiển thị chỉ đọc.
 
 Cùng bài Chromium `spec083-geopackage-import-smoke.mjs` thực hiện thêm luồng Shapefile ZIP từ mẫu khảo sát của bộ đọc Rust. Bài thử đổi giữa hai lớp có và thiếu CPG, kiểm việc khóa xác nhận khi thay bảng mã, rồi đọc lại các thuộc tính tiếng Việt và tọa độ từ lớp mới trong PostGIS. Nghiệm thu ở đây bao phủ Web và API E07 trên Windows. Luồng nhập Shapefile vào dự án cục bộ của Studio và ứng dụng điện thoại vẫn cần kiểm tra trên host tương ứng.
+
+### QGIS · Tải và mở bản chỉ xem
+
+Nút **Mở bản chỉ xem** tải GeoPackage trong một QgsTask. QGIS tiếp tục xử lý sự kiện trong khi tải và kiểm tra checksum. Mỗi lần mở nhận một tệp riêng trong thư mục đã chọn. Khi người dùng đóng hộp thoại hoặc đổi kết nối, kết quả cũ bị hủy trước khi thêm vào bản đồ. Plugin chỉ ghi nhận revision sau khi QGIS mở được lớp bằng OGR. Adapter lấy danh sách lớp và xuất lớp qua cùng cơ chế xác thực cho khóa dịch vụ, đồng thời kiểm quyền dự án và phạm vi GIS ở máy chủ.
+
+Trên Windows, đã chạy gói ZIP của plugin bằng Qt/QGIS 3.44.15 ở chế độ offscreen, với API Rust và PostGIS riêng. Dùng credential viewer, chọn lớp có hai điểm và bấm nút hai lần. Cả hai lớp mở ở chế độ chỉ đọc, đúng EPSG:4326 và đúng thuộc tính. Tệp thứ nhất giữ nguyên checksum. Kiểm thử native `tools/smoke_qgis_native.py` còn hủy lượt tải đang chạy và kiểm tra việc dọn tệp tạm cùng revision của dự án cũ. Kết quả này bao phủ QGIS trên Windows; các host khác và phát hành plugin vẫn cần nghiệm thu theo SPEC.

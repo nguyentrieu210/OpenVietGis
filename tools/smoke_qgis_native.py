@@ -15,6 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from threading import Event
+    from tempfile import TemporaryDirectory
     from time import perf_counter, sleep
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -64,6 +65,38 @@ def main() -> None:
         dialog._set_connection_state(False)
         assert not dialog.browser_login_button.isHidden()
         assert dialog.logout_session_button.isHidden()
+        # Cancelling a transfer while the transport is still reading must discard
+        # its verified file before the previous project's layer reaches the map.
+        entered, resume = Event(), Event()
+        def pending_download(config, layer_id, folder):
+            path = Path(folder) / "old-project.gpkg"
+            path.write_bytes(b"staged")
+            entered.set()
+            resume.wait(timeout=10)
+            return SimpleNamespace(path=path)
+
+        with TemporaryDirectory() as destination, patch.object(
+            dialog, "_selected_layer", return_value=SimpleNamespace(layer_id="old", name="Cũ", export_permitted=True)
+        ), patch.object(dialog, "_build_config", return_value=object()), patch(
+            "integrations.qgis_plugin.openvietgis_connector.plugin.download_layer_geopackage", pending_download
+        ):
+            dialog.download_dir_input.setText(destination)
+            dialog._on_download_and_open()
+            deadline = perf_counter() + 8
+            while not entered.is_set() and perf_counter() < deadline:
+                app.processEvents()
+                sleep(.005)
+            try:
+                assert entered.is_set() and not dialog.download_open_button.isEnabled()
+                dialog._cancel_download()
+            finally:
+                resume.set()
+            while list(Path(destination).iterdir()) and perf_counter() < deadline:
+                app.processEvents()
+                sleep(.005)
+            assert not list(Path(destination).iterdir())
+            assert not dialog._pinned_revisions
+        print("PASS cancelled connector download discards staged file and revision pins")
         layer = QgsVectorLayer("Point?crs=EPSG:3857", "benchmark", "memory")
         provider = layer.dataProvider()
         assert provider.addAttributes([QgsField("ovg_feature_id", QVariant.String),
@@ -95,7 +128,6 @@ def main() -> None:
             assert dialog._managed_is_dirty(layer, info)
         print(f"Native 8000 points build + snapshot + native edit: {perf_counter()-started:.2f}s")
         # Actual OGR GeoPackage provider: persistent native edits, no provider FID leakage.
-        from tempfile import TemporaryDirectory
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             disk = dialog._persistent_layer(layer, Path(folder))
             original = dialog._managed_snapshot(disk, ["fld_name"])

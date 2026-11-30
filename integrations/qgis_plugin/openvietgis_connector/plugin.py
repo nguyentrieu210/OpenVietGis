@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -344,6 +345,7 @@ class OpenVietGisConnectorDialog(QDialog):
         self._host_window = parent.window() if parent is not None else self
         self._layers: list[QgisLayerInfo] = []
         self._sync_push_enabled: bool = False
+        self._download_task = None
         self._pinned_revisions: dict[str, tuple[str, str]] = {}
         self._pending_preview: SyncPreviewResult | None = None
         self._pending_preview_context: tuple[str, str, str, str] | None = None
@@ -1009,7 +1011,7 @@ class OpenVietGisConnectorDialog(QDialog):
 
     def _update_action_button_states(self) -> None:
         layer = self._selected_layer()
-        self.download_open_button.setEnabled(layer is not None and layer.export_permitted)
+        self.download_open_button.setEnabled(self._download_task is None and layer is not None and layer.export_permitted)
         has_gpkg = bool(self.sync_gpkg_input.text().strip())
         self.preview_sync_button.setEnabled(
             layer is not None and layer.crs_explicit and has_gpkg
@@ -1561,68 +1563,92 @@ class OpenVietGisConnectorDialog(QDialog):
             except (WorkspaceConflict, OSError):
                 pass
 
+    def _cancel_download(self) -> None:
+        task, self._download_task = self._download_task, None
+        if task is not None:
+            task.cancel()
+
     def _on_download_and_open(self) -> None:
         layer = self._selected_layer()
-        if layer is None:
+        if layer is None or self._download_task is not None:
             return
         if not layer.export_permitted:
-            QMessageBox.warning(
-                self,
-                "OpenVietGIS Connector",
-                "Selected layer is not permitted for read-only GeoPackage export.",
-            )
+            QMessageBox.warning(self, "Mở bản chỉ xem", "Bạn chưa có quyền xuất lớp này.")
             return
-
-        destination_dir = self.download_dir_input.text().strip()
-        if not destination_dir:
-            QMessageBox.warning(
-                self,
-                "OpenVietGIS Connector",
-                "Please choose a local folder for downloaded GeoPackage files.",
-            )
+        directory = self.download_dir_input.text().strip()
+        if not directory:
+            QMessageBox.warning(self, "Mở bản chỉ xem", "Chọn thư mục lưu tệp GeoPackage.")
             return
-
         try:
             config = self._build_config()
-            self.status_label.setText(
-                f"Downloading and verifying SHA-256 for '{layer.name}'..."
-            )
-            downloaded = download_layer_geopackage(
-                config,
-                layer.layer_id,
-                destination_dir,
-            )
-        except OpenVietGisError as exc:
-            self.status_label.setText(f"Download failed: {exc}")
-            QMessageBox.critical(self, "OpenVietGIS Export Error", str(exc))
+            folder = Path(directory).expanduser().resolve()
+            folder.mkdir(parents=True, exist_ok=True)
+            staging = tempfile.TemporaryDirectory(prefix=".ovg-download-", dir=folder)
+        except (OpenVietGisError, OSError) as exc:
+            QMessageBox.warning(self, "Mở bản chỉ xem", str(exc))
             return
 
-        if downloaded.content_revision and downloaded.schema_revision:
-            self._pinned_revisions[layer.layer_id] = (
-                downloaded.content_revision,
-                downloaded.schema_revision,
-            )
-            self._update_action_button_states()
+        def fetch(task):
+            if not task.isCanceled():
+                return download_layer_geopackage(config, layer.layer_id, staging.name)
+            return None
 
-        vector_layer = QgsVectorLayer(str(downloaded.path), layer.name, "ogr")
-        if not vector_layer.isValid():
-            msg = (
-                f"GeoPackage downloaded and SHA-256 verified at '{downloaded.path}', "
-                "but QGIS could not open it as a valid OGR vector layer."
-            )
-            self.status_label.setText(msg)
-            QMessageBox.critical(self, "QGIS Layer Load Error", msg)
-            return
+        def finished(error, result=None):
+            try:
+                if self._download_task is not task:
+                    return
+                self._download_task = None
+                self._update_action_button_states()
+                if config != self._build_config():
+                    return
+                if error is not None:
+                    raise error
+                if result is None:
+                    self.status_label.setText("Đã hủy tải lớp.")
+                    return
 
-        vector_layer.setReadOnly(True)
-        QgsProject.instance().addMapLayer(vector_layer)
+                # Reserve a new filename before publication. An existing file
+                # may be an open map layer or contain a surveyor's local edits.
+                target = folder / result.path.name
+                try:
+                    target.touch(exist_ok=False)
+                except FileExistsError:
+                    fd, name = tempfile.mkstemp(prefix=target.stem + "-", suffix=".gpkg", dir=folder)
+                    os.close(fd)
+                    target = Path(name)
+                try:
+                    os.replace(result.path, target)
+                except OSError:
+                    target.unlink(missing_ok=True)
+                    raise
 
-        crs_note = downloaded.crs or layer.crs_display
-        self.status_label.setText(
-            f"Opened read-only layer '{layer.name}' ({crs_note}, "
-            f"{downloaded.feature_count} features, SHA-256 {downloaded.sha256[:12]}...) "
-            f"from {downloaded.path}"
-        )
+                vector = QgsVectorLayer(str(target), layer.name, "ogr")
+                if not vector.isValid():
+                    raise ValueError(f"Đã xác minh tệp {target}, nhưng QGIS không mở được lớp.")
+                vector.setReadOnly(True)
+                QgsProject.instance().addMapLayer(vector)
+                pins = (result.content_revision, result.schema_revision)
+                if all(pins):
+                    preview = self._pending_preview_context
+                    if preview and preview[0] == layer.layer_id and preview[2:] != pins:
+                        self._invalidate_sync_preview("Phiên bản lớp đã đổi. Hãy xem lại thay đổi trước khi đồng bộ.")
+                    self._pinned_revisions[layer.layer_id] = pins
+                    self._update_action_button_states()
+                self.status_label.setText(
+                    f"Đã mở bản chỉ xem “{layer.name}” · {result.crs or layer.crs_display} · "
+                    f"{result.feature_count} đối tượng. Tệp đã xác minh: {target}"
+                )
+            except (OpenVietGisError, OSError, ValueError) as exc:
+                self.status_label.setText(f"Không thể mở lớp: {exc}")
+                QMessageBox.warning(self, "Mở bản chỉ xem", str(exc))
+            finally:
+                staging.cleanup()
+
+        task = QgsTask.fromFunction("OpenVietGIS — tải bản chỉ xem", fetch, on_finished=finished)
+        self._download_task = task
+        self.download_open_button.setEnabled(False)
+        self.status_label.setText(f"Đang tải và xác minh lớp “{layer.name}”…")
+        QgsApplication.taskManager().addTask(task)
 
     def _on_preview_sync(self) -> None:
         self._invalidate_sync_preview()
@@ -1823,6 +1849,7 @@ class OpenVietGisConnectorDialog(QDialog):
                 settings.remove("protected_token")
 
     def _disconnect_managed(self) -> None:
+        self._cancel_download()
         self._cancel_managed_bootstrap()
         self._cancel_managed_delta()
         self._cancel_managed_commit()
@@ -2908,6 +2935,7 @@ class OpenVietGisConnectorDialog(QDialog):
 
     def closeEvent(self, event: Any) -> None:
         """Clear sensitive bearer token and stop realtime & auto-sync timers when closing."""
+        self._cancel_download()
         self._cancel_managed_bootstrap()
         self._cancel_managed_delta()
         self._cancel_managed_commit()

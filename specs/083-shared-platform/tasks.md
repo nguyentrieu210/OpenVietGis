@@ -19,6 +19,8 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [x] **A4 · Xuất lớp và xem trước đồng bộ QGIS bằng Rust.** E12 đã đối chiếu bốn định dạng tải xuống, quyền đọc và revision trên PostGIS. Trong QGIS 3.44.15 trên Windows, dùng khóa chỉ đọc để chọn lớp và mở hai bản riêng bằng nút **Mở bản chỉ xem**. OGR đọc đúng đối tượng và CRS. Có kiểm thử hủy tải và bảo toàn tệp cũ. Xem [bằng chứng trên host](plan.md#qgis--tải-và-mở-bản-chỉ-xem) và [phạm vi port E12](../../docs/integration/rust-native-port.md).
+
 - [x] **A3 · Đồng bộ khảo sát từ Web qua API Rust.** Phát hành gói, sửa và thêm điểm sau khi ngắt mạng, khởi động lại trình duyệt rồi kết nối. Đối chiếu biên nhận và kiểm gửi lại giữa Rust và phiên bản cũ. Bằng chứng nằm trong [plan](plan.md).
 
 - [x] **A3 · Bản đồ khảo sát Web khi mất mạng.** Hiển thị và chọn điểm mới lưu trên thiết bị. Đã kiểm tra mở lại Chromium khi mất mạng, giữ nguyên bản sửa thuộc tính và tọa độ đã ghi. Phạm vi và kết quả API đi kèm nằm trong [plan](plan.md).

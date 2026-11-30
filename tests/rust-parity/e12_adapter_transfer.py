@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import ezdxf
+import psycopg
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "rust-parity"))
@@ -22,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tools" / "benchmark" / "rust-platform"))
 import benchmark_runner as baseline
 import e13_field_offline as offline_helpers
 import run as parity
+from e11.check_realtime import service_bearers
 
 API = "/api/v1"
 
@@ -107,7 +109,7 @@ def _seed_layer(client, base_url: str, csrf: dict[str, str], name: str) -> tuple
     return lid, sid, detail
 
 
-def _mutate_gpkg_for_sync(raw_gpkg: bytes) -> bytes:
+def _mutate_gpkg_for_sync(raw_gpkg: bytes, *, new_feature_id="pt_3") -> bytes:
     """Modify pt_1 fld_name to AlphaEdited and insert pt_3 Create Point using GeoPackage GPB."""
     with tempfile.NamedTemporaryFile(suffix=".gpkg", delete=False) as tf:
         tf.write(raw_gpkg)
@@ -134,7 +136,7 @@ def _mutate_gpkg_for_sync(raw_gpkg: bytes) -> bytes:
             )
             conn.execute(
                 f"INSERT INTO {quoted} (geom, ovg_feature_id, fld_name) VALUES (?, ?, ?)",
-                (gpb, "pt_3", "Gamma"),
+                (gpb, new_feature_id, "Gamma"),
             )
             conn.commit()
         finally:
@@ -188,6 +190,13 @@ def main() -> int:
                 ):
                     lid_o, _sid_o, src_o = _seed_layer(oracle, base_o, csrf_a, "Điểm Khảo Sát 1")
                     lid_r, _sid_r, src_r = _seed_layer(rust, base_r, csrf_a, "Điểm Khảo Sát 1")
+                    reader, ungranted = service_bearers(oracle, dict(f, project_a_id=proj_r), csrf_a)
+                    for suffix in ("catalog", "adapters/qgis"):
+                        profile_path = f"{base_r}/integration-hub/{suffix}"
+                        for who, headers, status in (("reader", reader, 200), ("ungranted", ungranted, 403),
+                                                     ("invalid", dict(h_a, authorization="Bearer invalid"), 401)):
+                            offline_helpers.compare(f"E12 {suffix} {who}", oracle.get(profile_path, headers=headers),
+                                                    rust.get(profile_path, headers=headers), expect_status=status)
 
                     # 1. Error checks on export
                     offline_helpers.compare(
@@ -229,6 +238,7 @@ def main() -> int:
                     gj_o = oracle.get(f"{base_o}/integration-hub/adapters/qgis/layers/{lid_o}/export?format=geojson", headers=h_a)
                     gj_r = rust.get(f"{base_r}/integration-hub/adapters/qgis/layers/{lid_r}/export?format=geojson", headers=h_a)
                     offline_helpers.compare("E12 geojson export 200", gj_o, gj_r, expect_status=200)
+                    require(gj_o.content == gj_r.content, "GeoJSON serialization differs")
                     require(gj_r.headers["x-openvietgis-crs"] == "EPSG:4326", "bad geojson crs header")
 
                     # 4. PostGIS SQL export
@@ -236,6 +246,17 @@ def main() -> int:
                     sql_r = rust.get(f"{base_r}/integration-hub/adapters/postgis/layers/{lid_r}/export?format=postgis_sql", headers=h_a)
                     require(sql_o.status_code == 200 and sql_r.status_code == 200, "postgis_sql export failed")
                     require(b"CREATE TABLE" in sql_r.content and b"ST_GeomFromText" in sql_r.content, "invalid postgis SQL")
+                    require(sql_o.content == sql_r.content, "PostGIS SQL serialization differs")
+                    with psycopg.connect(owner_url, autocommit=True) as external:
+                        external.execute("CREATE TEMP TABLE initialize_export_schema (id integer)")
+                        external.execute("SET search_path TO pg_temp, public")
+                        external.execute(sql_r.text)
+                        stored = external.execute(
+                            'SELECT ovg_feature_id, fld_name, ST_SRID(geom), ST_X(geom), ST_Y(geom) '
+                            'FROM pg_temp.diem_khao_sat_1 ORDER BY ovg_feature_id'
+                        ).fetchall()
+                        require(stored == [("pt_1", "Alpha", 4326, 106.65, 10.75),
+                                           ("pt_2", "Beta", 4326, 106.66, 10.76)], "PostGIS SQL import differs")
 
                     # 5. AutoCAD DXF export (4326 -> UTM 32648) + ezdxf roundtrip check
                     dxf_o = oracle.get(f"{base_o}/integration-hub/adapters/autocad/layers/{lid_o}/export?format=dxf", headers=h_a)
@@ -246,10 +267,24 @@ def main() -> int:
                     doc_r = ezdxf.read(io.StringIO(dxf_r.content.decode("utf-8")))
                     pts_r = [e for e in doc_r.modelspace() if e.dxftype() == "POINT"]
                     require(len(pts_r) == 2, f"expected 2 DXF POINT entities, got {len(pts_r)}")
+                    doc_o = ezdxf.read(io.StringIO(dxf_o.content.decode("utf-8")))
+                    pts_o = [e for e in doc_o.modelspace() if e.dxftype() == "POINT"]
+                    require([tuple(e.dxf.location) for e in pts_o] == [tuple(e.dxf.location) for e in pts_r],
+                            "DXF point coordinates differ from the reference")
 
                     # 6. sync-preview (create pt_3 + update pt_1 + omit pt_2 with deletions_blocked=True)
                     edited_o = _mutate_gpkg_for_sync(gpkg_o.content)
                     edited_r = _mutate_gpkg_for_sync(gpkg_r.content)
+                    duplicate = _mutate_gpkg_for_sync(gpkg_r.content, new_feature_id="pt_1")
+                    duplicate_previews = [
+                        client.post(f"{base}/integration-hub/adapters/qgis/layers/{lid}/sync-preview",
+                                    headers=csrf_a, files={"file": ("duplicate.gpkg", duplicate)},
+                                    data={"base_content_revision": src["content_revision"],
+                                          "base_schema_revision": src["schema_revision"]})
+                        for client, base, lid, src in [(oracle, base_o, lid_o, src_o), (rust, base_r, lid_r, src_r)]
+                    ]
+                    require(all(res.status_code == 422 and "Duplicate ovg_feature_id" in res.text
+                                for res in duplicate_previews), "Ambiguous persisted feature IDs were accepted")
                     prev_o = oracle.post(
                         f"{base_o}/integration-hub/adapters/qgis/layers/{lid_o}/sync-preview",
                         headers=csrf_a,
@@ -271,6 +306,29 @@ def main() -> int:
                     offline_helpers.compare("E12 sync-preview 200", prev_o, prev_r, norm=_norm_preview, expect_status=200)
                     require(prev_r.json()["create_count"] == 1 and prev_r.json()["update_count"] == 1, "bad preview counts")
                     require(prev_r.json()["omitted_server_feature_ids"] == ["pt_2"], "expected pt_2 omitted")
+                    # Hash the same upload with the same revision strings in both planners.
+                    # The fixture projects have independent revision IDs.
+                    same_base = oracle.post(
+                        f"{base_o}/integration-hub/adapters/qgis/layers/{lid_o}/sync-preview",
+                        headers=csrf_a,
+                        files={"file": ("sync.gpkg", edited_r, "application/geopackage+sqlite3")},
+                        data={"base_content_revision": src_r["content_revision"],
+                              "base_schema_revision": src_r["schema_revision"]},
+                    )
+                    require(same_base.status_code == 200 and
+                            same_base.json()["diff_sha256"] == prev_r.json()["diff_sha256"],
+                            "Revision-pinned sync digest differs from the reference")
+                    delete_previews = [
+                        client.post(f"{base}/integration-hub/adapters/qgis/layers/{lid}/sync-preview",
+                                    headers=csrf_a, files={"file": ("edited.gpkg", edited_r)},
+                                    data={"allow_deletes": "true", "base_content_revision": src_r["content_revision"],
+                                          "base_schema_revision": src_r["schema_revision"]})
+                        for client, base, lid in [(oracle, base_o, lid_o), (rust, base_r, lid_r)]
+                    ]
+                    require(all(res.status_code == 200 for res in delete_previews), "Explicit delete preview failed")
+                    ref, native = (res.json() for res in delete_previews)
+                    require(native["delete_count"] == 1 and native["omitted_server_feature_ids"] == [] and
+                            ref["diff_sha256"] == native["diff_sha256"], "Explicit delete intent differs")
 
                     # 7. sync-push error cases: field-sync- prefix 422 & wrong diff sha 409
                     offline_helpers.compare(

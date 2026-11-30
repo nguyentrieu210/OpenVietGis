@@ -7,7 +7,7 @@ use std::{
     io::{self, BufWriter, Write},
     path::Path,
 };
-mod limits;
+pub(crate) mod limits;
 const REPORT_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Debug)]
 pub(super) struct InputError {
@@ -107,7 +107,7 @@ fn run(
     request: &Path,
     reader: impl FnOnce(&Path, Request, &mut BoundedWriter<BufWriter<File>>) -> Result<(), Error>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let _limits = limits::apply()?;
+    let _limits = limits::apply(15, REPORT_LIMIT)?;
     let parent = request.parent().ok_or("missing scratch directory")?;
     if request.metadata()?.len() > REPORT_LIMIT as u64 {
         return Err("request too large".into());

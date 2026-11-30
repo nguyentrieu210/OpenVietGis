@@ -3,7 +3,7 @@ use std::io;
 const MEMORY: usize = 512 * 1024 * 1024;
 
 #[cfg(unix)]
-pub(super) fn apply() -> io::Result<()> {
+pub(crate) fn apply(cpu: u64, file_size: usize) -> io::Result<()> {
     // SAFETY: this is the child CLI, before the database or an async runtime is opened.
     unsafe {
         if libc::geteuid() == 0 {
@@ -11,8 +11,8 @@ pub(super) fn apply() -> io::Result<()> {
         }
         for (resource, soft, hard) in [
             (libc::RLIMIT_AS, MEMORY, MEMORY),
-            (libc::RLIMIT_CPU, 15, 18),
-            (libc::RLIMIT_FSIZE, super::REPORT_LIMIT, super::REPORT_LIMIT),
+            (libc::RLIMIT_CPU, cpu as usize, (cpu + cpu / 5) as usize),
+            (libc::RLIMIT_FSIZE, file_size, file_size),
         ] {
             let limit = libc::rlimit {
                 rlim_cur: soft as libc::rlim_t,
@@ -27,7 +27,8 @@ pub(super) fn apply() -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(super) fn apply() -> io::Result<std::os::windows::io::OwnedHandle> {
+pub(crate) fn apply(cpu: u64, file_size: usize) -> io::Result<std::os::windows::io::OwnedHandle> {
+    let _ = file_size;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     // SAFETY: the owned job outlives decoding. All Win32 pointers reference initialized
@@ -42,7 +43,7 @@ pub(super) fn apply() -> io::Result<std::os::windows::io::OwnedHandle> {
         info.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
         info.ProcessMemoryLimit = MEMORY;
-        info.BasicLimitInformation.PerProcessUserTimeLimit = 15 * 10_000_000;
+        info.BasicLimitInformation.PerProcessUserTimeLimit = cpu as i64 * 10_000_000;
         if SetInformationJobObject(
             raw,
             JobObjectExtendedLimitInformation,

@@ -5,8 +5,8 @@
 //! GeoPackage and Shapefile data are inspected in resource-limited child processes.
 //! The API owns authorization, selection, CRS policy, revision pins and publication.
 
-mod codec;
-mod geopackage;
+pub(crate) mod codec;
+pub(crate) mod geopackage;
 pub(crate) mod inspection_file;
 mod shapefile;
 pub(crate) mod store;

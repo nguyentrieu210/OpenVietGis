@@ -353,7 +353,7 @@ impl<'de> Visitor<'de> for JVisitor {
 
 // ----- geometry -----
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "coordinates")]
 pub enum Geom {
     Point([f64; 2]),
@@ -2061,6 +2061,7 @@ pub fn content_digest(
 
 // ----- export planning and GeoJSON writer -----
 
+#[derive(serde::Deserialize)]
 pub struct Mapping {
     pub field_id: String,
     pub source_name: String,
@@ -2292,6 +2293,17 @@ pub fn push_geojson_feature(
     mappings: &[Mapping],
     attributes: &Value,
 ) -> Result<()> {
+    push_mapped_feature(out, feature_id, geom, mappings, attributes, false)
+}
+
+pub(crate) fn push_mapped_feature(
+    out: &mut String,
+    feature_id: &str,
+    geom: &Geom,
+    mappings: &[Mapping],
+    attributes: &Value,
+    wide_numbers: bool,
+) -> Result<()> {
     let string = |s: &str| serde_json::to_string(s).unwrap_or_default();
     out.push_str("{\"type\": \"Feature\", \"id\": ");
     out.push_str(&string(feature_id));
@@ -2312,6 +2324,13 @@ pub fn push_geojson_feature(
             Some(Value::String(s)) => out.push_str(&string(s)),
             Some(Value::Number(n)) if n.as_i64().is_some_and(|i| i32::try_from(i).is_ok()) => {
                 let _ = write!(out, "{n}");
+            }
+            Some(Value::Number(n)) if wide_numbers => {
+                if n.is_f64() {
+                    push_float(out, n.as_f64().unwrap())
+                } else {
+                    let _ = write!(out, "{n}");
+                }
             }
             Some(_) => {
                 return Err(TransferError::internal(

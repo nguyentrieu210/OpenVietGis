@@ -269,3 +269,5 @@ mod tests {
         assert_eq!(body["request_id"], "req-404");
     }
 }
+
+pub use connectors::transfer_worker::connector_transfer_cli;
