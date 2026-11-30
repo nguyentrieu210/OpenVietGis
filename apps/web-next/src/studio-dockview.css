@@ -28,3 +28,6 @@
 .ovg-studio-dock-slot>.qgis-dock,.ovg-studio-dock-slot>.live-inspector,.ovg-studio-dock-slot>.qgis-table{color:var(--ovg-ui-ink);background:var(--ovg-ui-surface)}
 
 @media(max-width:600px){.ovg-workspace-presets[open]{flex-basis:100%}.ovg-workspace-presets-body{position:static;width:100%;box-sizing:border-box;max-height:none}}
+
+/* One trigger in the existing GIS toolbar; the shared popover escapes dock clipping. */
+.ovg-layout-controls-host{flex:0 0 auto;min-width:0}.ovg-v2-popover:has(>.ovg-workbench-tools){width:min(360px,85vw);max-height:65vh;overflow:auto;box-sizing:border-box}.ovg-v2-popover>.ovg-workbench-tools{max-height:none;overflow:visible;border:0}.ovg-v2-popover .ovg-workspace-presets{flex-basis:100%;width:100%}.ovg-v2-popover .ovg-workspace-presets-body{position:static;width:100%;box-sizing:border-box;max-height:none;box-shadow:none}.ovg-v2-popover .ovg-workbench-tools>.ovg-v2-input{width:100%;max-width:100%}

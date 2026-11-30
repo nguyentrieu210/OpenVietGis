@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const url=process.env.OVG_TEST_URL||"http://127.0.0.1:4176/rewrite/?live=1";
 try{
- const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ const page=await browser.newPage({serviceWorkers:"block",viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:100,content_revision:i===2?revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=false,pluginCalls=0,chunkCalls=0,manual,commits=[],revision="a".repeat(64),history=[],reverts=[];
@@ -41,6 +41,15 @@ try{
  });
  await page.goto(url,{waitUntil:"domcontentloaded"});
  await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000});
+ if(new URL(url).searchParams.get("dockview")==="1"){
+  const workbench=page.getByTestId("studio-dockview"),config=page.locator(".ovg-layout-controls-host").getByRole("button",{name:"Bố cục",exact:true});await config.waitFor({timeout:10000});
+  assert.equal(await workbench.locator(".ovg-workbench-tools").count(),0,"Configuration must not consume a second workbench row");
+  const map=workbench.locator('[data-slot="map"]');const before=await map.boundingBox();await config.click();
+  const controls=page.locator('.ovg-v2-popover').getByRole('button',{name:'Thêm bản đồ',exact:true});await controls.waitFor();
+  assert.ok(await controls.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('.ovg-workbench-tools')!==null}),"Layout dropdown must not be clipped");
+  assert.equal((await map.boundingBox()).height,before.height);await page.keyboard.press('Escape');await controls.waitFor({state:'hidden'});
+  console.log("PASS compact layout controls outside map, no second configuration row");
+ }
  assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
  assert.equal(await page.locator(".live-left label.live-layer").count(),2);
