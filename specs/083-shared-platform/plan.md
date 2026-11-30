@@ -23,4 +23,17 @@ Code head 20c8891aa7f05db87f103be98bc34db71f578847. Commit UI ef4c794d, native A
 
 ## Truy vết gate còn mở
 
+[Bảng nghiệm thu theo quy trình](tasks.md) nối các track của SPEC 030 với điểm vào sản phẩm, engine 064, nền tảng và phép đối chiếu.
+
 A1 còn kiểm tra trên host native, các component ngoài tùy chọn giao diện, khả năng tiếp cận và visual regression theo SPEC 077/082. A3 còn chạy host Flutter được generate, thiết bị thật, profile Web và Desktop cho từng họ tính năng. A2/A4 còn đối chiếu oracle độc lập, thực thi DB/object store và port tiếp các đường Python. A5 đợi các gate nguồn trước khi chạy nghiệm thu toàn hệ thống.
+
+## Kết quả phát triển ngày 30/11/2026
+
+Nguồn ứng dụng đến commit `ab7990ee`. Các kết quả sau ghi phạm vi đã chạy trên Windows x64. Tiêu chí phát hành của từng host tiếp tục theo SPEC nguồn.
+
+| Quy trình | Cách chạy lại | Kết quả quan sát |
+|---|---|---|
+| GeoPackage QGIS → Studio → QGIS | Trong manifest `apps/desktop/src-tauri/Cargo.toml`, chạy `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml qgis_ -- --ignored --nocapture`. Chuẩn bị lockfile và icon theo spec074-wave1.yml. Đặt `QGIS_PROCESS` thành đường dẫn tuyệt đối tới launcher QGIS Processing trên Windows. | Hai bài dùng QGIS 3.44.15 đạt. QGIS tạo GeoPackage từ điểm có tên tiếng Việt và trường số. Host nhập, sửa, từ chối ghi với revision cũ, đóng, mở lại và xuất snapshot. QGIS đọc lại đúng một điểm [106.5, 11.25], stable ID, revision 2 và giá trị thuộc tính. Snapshot giữ thuộc tính nguồn trong một cột JSON. Còn kiểm schema dạng cột dùng để trao đổi, CRS chiếu, dữ liệu nhiều lớp, in bản đồ và đồng bộ Web/Mobile. |
+| Chỉnh tọa độ DXF | Lệnh QGIS phía trên chạy cả `qgis_reads_reopened_snapped_coordinate`. Tại `apps/web-next`, chạy `node spec083-cad-snap-smoke.mjs` với Chromium của Playwright. | Chromium xác nhận bốn chế độ bắt điểm, khoảng cách theo pixel, selection, revision và phản hồi đọc đến muộn. SQLite thật lưu bản mới và giữ nguyên bytes bản gốc. QGIS đọc đúng POINT handle A, layer Survey, XY [106.5, 11]. Ca trình duyệt dùng IPC fixture, ca QGIS gọi backend Rust. Còn native WebView, hệ CAD độc lập, đơn vị và các entity ngoài POINT/LINE. |
+| Lệnh trong Studio | Build `@openvietgis/web-next` với `VITE_OVG_DESKTOP=1`, rồi chạy `node spec074-studio-edit-smoke.mjs` trong package. | Chromium thực thi lệnh đóng qua menu Tệp trong dự án thứ hai. IPC chỉ nhận đúng handle thứ hai, dự án đầu vẫn mở. Bộ Playwright `@openvietgis/ui-react` đạt 40/40; E17 đạt 5/5. |
+| Flutter và Rust FFI | Host được tạo bằng Flutter 3.50.0, FRB 2.11.1 và Rust 1.89.0 theo spec073-wave1-flutter.yml, với lib/test thật của repository. Build thư viện Rust release trước `flutter test`. | `flutter analyze --no-pub lib test` sạch. Rust host đạt 7/7. Flutter đạt 34 bài; một bài symlink có điều kiện bỏ qua trên Windows. Bài native tạo dự án, sửa hình học và mở lại qua DLL thật. Còn Android APK/thiết bị và iOS. |
