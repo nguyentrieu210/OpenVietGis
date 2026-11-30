@@ -71,7 +71,7 @@ export default function DesktopEntry(){
     if(active.current?.id===id){const other=next.at(-1);if(other)selectDocumentNow(other.id);else{active.current=undefined;setActiveId(undefined);setHome(true);setResult("")}}
   },[selectDocumentNow]);
   const requestCloseDocument=useCallback((id:string)=>requestTransition(id,"đóng tài liệu",()=>void execute(()=>forceCloseDocument(id))),[requestTransition,execute,forceCloseDocument]);
-  const close=useCallback(async()=>{const id=active.current?.id;if(id)requestCloseDocument(id)},[requestCloseDocument]);
+  const close=useCallback(()=>{const id=active.current?.id;if(id)requestCloseDocument(id)},[requestCloseDocument]);
   const resolvePending=useCallback(async(save:boolean)=>{const req=pending;if(!req||pendingBusy)return;setPendingBusy(true);try{const api=lifecycles.current.get(req.sourceId);if(save){if(!api||!await api.save()){setMessage("Không thể lưu toàn bộ bản nháp. Tài liệu vẫn được giữ nguyên.");return}}else if(!api||await api.discard()===false){setMessage("Không thể bỏ bản nháp. Tài liệu vẫn được giữ nguyên.");return}setPending(null);req.proceed()}finally{setPendingBusy(false)}},[pending,pendingBusy]);
   const open=useCallback(async(id:string,requestedMode:StudioMode="gis")=>{
     if(documentsRef.current.some(d=>d.id===id)){selectDocument(id);return}
@@ -147,7 +147,7 @@ export default function DesktopEntry(){
     command("project.restore",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục dự án",restore)),
     command("project.restore_gpkg",projectReady&&!unifiedMode,()=>requestTransition(active.current?.id,"khôi phục GeoPackage",()=>void execute(async()=>{const p=await desktop.restoreSnapshot();if(p){remember(p.id);await refresh();await open(p.id)}}))),
     command("project.backup",projectReady&&!!opened&&!unifiedMode,()=>void execute(async()=>{if(opened)await desktop.backupProject(opened.handle)})),
-    command("project.close",projectReady&&!!opened&&!unifiedMode&&!home,()=>void execute(close)),
+    command("project.close",projectReady&&!!opened&&!unifiedMode&&!home,close),
     command("edit.undo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("edit.undo")),
     command("edit.redo",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("edit.redo")),
     command("view.layers",projectReady&&!!opened&&!unifiedMode&&!home,()=>dispatchStudio("view.layers")),
