@@ -21,6 +21,10 @@ Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả v
 
 ## Bước dựng Android đã chuyển sang Rust
 
+**Nghiệm thu gói Android.** Năm lệnh Rust trong `infra/mobile/release/tooling` thay các script Python đọc ELF, kiểm APK với Android SDK, so nội dung giữa hai bản dựng, lập danh mục Cargo/Pub và kiểm ma trận SPEC 073. Năm workflow đã chuyển caller. Sau khi bỏ tám tệp triển khai và kiểm thử Python, Git còn theo dõi 765 tệp `.py` trên nhánh này.
+
+Đối chứng trên Windows dùng Android Build Tools 36.0.0 và APK debug 126.454.576 byte từ commit `2ae9b0a5b89b57686075964d1b596611469b6c39`, SHA-256 `e9b7480f6717c3141f112328e1c645717b93a23aaa5771c876cfc8ecae61a979`. Toàn bộ JSON khớp với báo cáo CI lưu trữ, gồm 592 mục nội dung, 8 thư viện ARM64 với 25 đoạn PT_LOAD và 363 thành phần Cargo/Pub. Bộ so payload trả lần lượt 0, 1 và 2 khi hai báo cáo giống nhau, có mục đổi và thiếu dữ liệu bắt buộc. Cùng APK bị từ chối ở chế độ release kể cả khi cung cấp đúng fingerprint của chữ ký debug. Báo cáo ma trận rỗng và báo cáo có dòng sai khớp bản Python. Cần nghiệm thu riêng việc cài và chạy bản dựng mới trên thiết bị 4/16 KiB. [Artifact CI dùng để đối chứng](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46462233033)
+
 `infra/mobile/android_template.rs` xử lý SDK của flutter_rust_bridge, bộ lọc ABI ARM64, CargoKit cho Gradle 9 và quyền định vị foreground trong manifest. Workflow Android và lệnh build mobile dùng cùng CLI. Trên Windows, bốn đầu ra từ mẫu Flutter/FRB khớp byte với công cụ Python cũ. CLI trả mã lỗi và giữ nguyên tệp khi gặp phiên bản compile SDK ngoài mẫu. Bốn bài Rust chạy bằng rustc 1.89.0. Một lần chạy có thể kiểm lại bằng `rustc --edition=2021 --test infra/mobile/android_template.rs -o android-template-tests` rồi chạy binary vừa tạo.
 
 Đợt này gỡ bốn script cùng hai tệp kiểm thử Python đã chuyển sang Rust. Kiểm kê bằng `git ls-files '*.py'` còn 777 đường dẫn. Các bước tạo native host, media provider, cấu hình kết nối tile cục bộ, đóng gói và kiểm chứng artifact vẫn có caller Python. Số tệp đã gỡ không đo được tỷ lệ hoàn thành các đường production.
