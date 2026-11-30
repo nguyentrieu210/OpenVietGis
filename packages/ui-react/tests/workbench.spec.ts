@@ -108,7 +108,7 @@ test('revoking a hidden plugin group resumes layout persistence',async({page})=>
 });
 
 
-test('studio preset preserves at least 65 percent central document width at 1280px and clamps an oversized tool dock',async({page})=>{
+test('studio preset starts map-first and preserves user resize after release',async({page})=>{
  await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench&studioPreset');
  const map=page.getByTestId('map-panel');await expect(map).toBeVisible();const mount=await map.getAttribute('data-mount');
  const body=page.locator('.ovg-workbench-body');
@@ -118,7 +118,7 @@ test('studio preset preserves at least 65 percent central document width at 1280
  for(let i=0;i<n;i++){const b=await sashes.nth(i).boundingBox();if(b&&b.height>200&&b.width<20){target=b;break}}
  expect(target).not.toBeNull();
  await page.mouse.move(target!.x+target!.width/2,target!.y+target!.height/2);await page.mouse.down();await page.mouse.move(900,target!.y+target!.height/2,{steps:12});await page.mouse.up();
- await expect.poll(ratio).toBeGreaterThanOrEqual(.65);await expect(map).toHaveAttribute('data-mount',mount!);
+ await page.waitForTimeout(500);expect((await map.boundingBox())!.width).toBeGreaterThanOrEqual(359);expect(await ratio()).toBeLessThan(.65);await expect(map).toHaveAttribute('data-mount',mount!);
 });
 
 
@@ -183,5 +183,5 @@ test('holding a sash does not persist or snap the layout until release',async({p
  await page.evaluate(()=>{const original=Storage.prototype.setItem;const writes:string[]=[];(window as any).__layoutWrites=writes;Storage.prototype.setItem=function(key,value){if(key.startsWith('ovg:workbench:')&&!key.endsWith(':locked'))writes.push(key);return original.call(this,key,value)}});
  const sash=page.locator('.dv-sash[aria-orientation="vertical"]').first();const b=(await sash.boundingBox())!;await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();await page.mouse.move(800,b.y+b.height/2,{steps:10});await page.waitForTimeout(450);
  expect(await page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBe(0);const held=(await map.boundingBox())!.width;await page.waitForTimeout(250);expect((await map.boundingBox())!.width).toBe(held);
- await page.mouse.up();await expect.poll(async()=>((await map.boundingBox())!.width)/1280).toBeGreaterThanOrEqual(.65);await expect.poll(()=>page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBeGreaterThan(0);
+ await page.mouse.up();await page.waitForTimeout(500);expect(Math.abs((await map.boundingBox())!.width-held)).toBeLessThanOrEqual(2);await expect.poll(()=>page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBeGreaterThan(0);
 });

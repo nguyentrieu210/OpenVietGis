@@ -48,7 +48,9 @@ try{
   const controls=page.locator('.ovg-v2-popover').getByRole('button',{name:'Thêm bản đồ',exact:true});await controls.waitFor();
   assert.ok(await controls.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('.ovg-workbench-tools')!==null}),"Layout dropdown must not be clipped");
   assert.equal((await map.boundingBox()).height,before.height);await page.keyboard.press('Escape');await controls.waitFor({state:'hidden'});
-  console.log("PASS compact layout controls outside map, no second configuration row");
+  const sash=workbench.locator('.dv-sash[aria-orientation="vertical"]').first();await sash.waitFor();const r=await sash.boundingBox();const w=(await map.boundingBox()).width;
+  await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();for(let step=1;step<=7;step++){await page.mouse.move(r.x+r.width/2+step*30,r.y+r.height/2);await page.waitForTimeout(100);assert.ok(Math.abs((await map.boundingBox()).width-(w-step*30))<=3,`Web splitter reset at drag step ${step}`)}const held=(await map.boundingBox()).width;assert.ok(Math.abs(held-w)>100,'Web splitter must follow pointer');await page.mouse.up();await page.waitForTimeout(550);assert.ok(Math.abs((await map.boundingBox()).width-held)<=2,'Web splitter must preserve released size');
+  console.log("PASS compact configuration and Web pointer resize without snap-back");
  }
  assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
