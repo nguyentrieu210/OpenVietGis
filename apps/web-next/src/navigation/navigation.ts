@@ -3,7 +3,7 @@ export type Place = {label:string;point:Point;extent?:number[]|null;osm_id?:numb
 export type Places = {items:Place[];crs:string;attribution:string};
 export type Maneuver = {instruction:string;length:number;time:number};
 export type RouteResult = {source?:string;route:{trip:{summary:{length:number;time:number};legs:{shape:string;maneuvers:Maneuver[]}[]}};attribution:string};
-export function validPoint(p:Point){return p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=85.05112878}
+export function validPoint(p:unknown):p is Point{return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=85.05112878}
 export function parsePoint(text:string):Point|null{
  const m=/^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*[,;]\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text);
  if(!m)return null;const p:Point=[Number(m[1]),Number(m[2])];return validPoint(p)?p:null;
