@@ -4,8 +4,26 @@ use openvietgis_api_rust::{build_router, init_tracing, AppConfig, AppState};
 use ovg_storage::DbPool;
 use tokio::net::TcpListener;
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--read-field-snapshot")) {
+        let path = args.next().ok_or("missing GeoPackage")?;
+        let digest = args.next().ok_or("missing digest")?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return openvietgis_api_rust::field_snapshot::write_verified(
+            std::path::Path::new(&path),
+            digest.to_str().ok_or("invalid digest")?,
+            std::io::stdout().lock(),
+        );
+    }
+    openvietgis_api_rust::field_snapshot::register_current_server()?;
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env();
     init_tracing(config.log_json);
 

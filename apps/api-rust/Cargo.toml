@@ -57,3 +57,9 @@ tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
 url = "2.5"
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "=0.37.0", features = ["bundled", "limits"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { version = "=0.37.0", features = ["limits"] }

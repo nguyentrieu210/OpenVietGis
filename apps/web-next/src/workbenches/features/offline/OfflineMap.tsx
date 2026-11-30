@@ -1,11 +1,13 @@
 import { useState } from "react";
-import type { Bounds, Feature, Geometry, Point } from "./offline-store";
+import type { Bounds, Draft, Feature, Geometry, Point } from "./offline-store";
 
-export function OfflineMap({ bounds, features, selection, select }: {
-  bounds: Bounds; features: Feature[]; selection: string; select: (id: string) => void;
+export function OfflineMap({ bounds, features, drafts, selection, select }: {
+  bounds: Bounds; features: Feature[]; drafts: Draft[]; selection: string; select: (id: string) => void;
 }) {
   const [view, setView] = useState(bounds);
   const [visible, setVisible] = useState(true);
+  const [draftsVisible, setDraftsVisible] = useState(true);
+  const points = drafts.filter(d => d.op_type === "create" && d.geometry);
   const width = view.max_x - view.min_x, height = view.max_y - view.min_y;
   function move(dx: number, dy: number) {
     setView(v => ({ min_x: v.min_x + dx * width, max_x: v.max_x + dx * width,
@@ -27,22 +29,32 @@ export function OfflineMap({ bounds, features, selection, select }: {
       stroke={color} strokeWidth="1.5" fill={color} fillOpacity=".25" fillRule="evenodd" vectorEffect="non-scaling-stroke"/>;
   }
   return <section>
-    <h3>Bản đồ gói đã tải (CRS gốc, không nền trực tuyến)</h3>
+    <h3>Bản đồ khảo sát</h3>
     <div className="offline-controls">
       <button type="button" onClick={() => zoom(.5)}>Phóng to +</button>
       <button type="button" onClick={() => zoom(2)}>Thu nhỏ −</button>
-      <button type="button" onClick={() => move(-.25, 0)}>←</button>
-      <button type="button" onClick={() => move(.25, 0)}>→</button>
-      <button type="button" onClick={() => move(0, .25)}>↑</button>
-      <button type="button" onClick={() => move(0, -.25)}>↓</button>
+      <button type="button" aria-label="Dịch sang trái" onClick={() => move(-.25, 0)}>←</button>
+      <button type="button" aria-label="Dịch sang phải" onClick={() => move(.25, 0)}>→</button>
+      <button type="button" aria-label="Dịch lên trên" onClick={() => move(0, .25)}>↑</button>
+      <button type="button" aria-label="Dịch xuống dưới" onClick={() => move(0, -.25)}>↓</button>
       <button type="button" onClick={() => setView(bounds)}>Toàn vùng</button>
       <label><input type="checkbox" checked={visible} onChange={e => setVisible(e.target.checked)}/> Lớp đã tải</label>
+      {points.length > 0 && <label><input type="checkbox" checked={draftsVisible} onChange={e=>setDraftsVisible(e.target.checked)}/> Điểm thêm trên thiết bị ({points.length})</label>}
     </div>
     <svg role="img" aria-label="Bản đồ đối tượng gói ngoại tuyến" data-testid="offline-map"
       viewBox={`${view.min_x} ${-view.max_y} ${width} ${height}`} className="offline-map">
       {visible && features.map(f => <g key={f.feature_id} onClick={() => select(f.feature_id)} style={{ cursor: "pointer" }}>
         <title>{f.feature_id}</title>{shape(f.geometry, selection === f.feature_id ? "#c2410c" : "#166534")}
       </g>)}
+      {draftsVisible && points.map(d => {
+        const [x,y] = d.geometry!.coordinates;
+        const r = Math.min(width, height) / 64;
+        return <g key={d.feature_id} onClick={()=>select(d.feature_id)} style={{cursor:"pointer"}}>
+          <title>{`Điểm thêm trên thiết bị · ${d.feature_id}`}</title>
+          <path d={`M ${x} ${-y-r} l ${r} ${r} l ${-r} ${r} l ${-r} ${-r} Z`}
+            fill={selection===d.feature_id?"#c2410c":"#155080"} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>
+        </g>;
+      })}
     </svg>
   </section>;
 }

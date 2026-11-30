@@ -4,7 +4,7 @@
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -112,7 +112,6 @@ resource.setrlimit(resource.RLIMIT_CPU, (15, 18))
 from openvietgis_api.adapters.formats.geopackage import write_geopackage
 from openvietgis_api.adapters.formats.offline_snapshot import (
     canonical_json,
-    embed_snapshot,
     validate_offline_ops,
 )
 from openvietgis_api.domains.platform_errors import (
@@ -160,7 +159,6 @@ try:
                     for fid, attrs, _ in gpkg_rows[offset : offset + 2000]
                 ],
             )
-        gpkg_bytes, snapshot_sha = embed_snapshot(gpkg_bytes, snap)
         if len(gpkg_bytes) > 75 * 1024 * 1024:
             raise PlatformValidationError("offline package byte limit exceeded; narrow AOI")
         Path(req["out_path"]).write_bytes(gpkg_bytes)
@@ -168,7 +166,6 @@ try:
             json.dumps(
                 {
                     "ok": True,
-                    "snapshot_sha256": snapshot_sha,
                     "byte_size": len(gpkg_bytes),
                 },
                 allow_nan=False,
@@ -316,7 +313,7 @@ except Exception:
     )
 "####;
 
-const MAX_PACKAGE_BYTES: usize = 75 * 1024 * 1024;
+use crate::field_snapshot::{self, EmbedError, MAX_PACKAGE as MAX_PACKAGE_BYTES};
 const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -514,7 +511,7 @@ pub(crate) async fn build_package(
 ) -> Result<BuiltPackage, WorkerError> {
     let scratch = create_scratch().await?;
     let out_path = scratch.0.join("package.gpkg");
-    let req = json!({
+    let mut req = json!({
         "action": "build_package",
         "srid": srid,
         "geometry_family": geometry_family,
@@ -522,13 +519,34 @@ pub(crate) async fn build_package(
         "snapshot": snapshot,
         "out_path": out_path.to_string_lossy(),
     });
-    let res = run_driver(&scratch, &req).await?;
-    let snapshot_sha256 = res
-        .get("snapshot_sha256")
-        .and_then(Value::as_str)
-        .filter(|s| s.len() == 64)
-        .ok_or_else(|| unavailable("missing snapshot digest"))?
-        .to_owned();
+    run_driver(&scratch, &req).await?;
+
+    let projection = req["snapshot"].take();
+    drop(req);
+    let permit = SLOTS
+        .acquire()
+        .await
+        .map_err(|_| unavailable("offline worker pool closed"))?;
+    let (scratch, out_path, snapshot_sha256) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let digest = field_snapshot::embed(&out_path, &projection)?;
+        Ok::<_, EmbedError>((scratch, out_path, digest))
+    })
+    .await
+    .map_err(|_| unavailable("offline snapshot task failed"))?
+    .map_err(|error| match error {
+        EmbedError::Database => unavailable("could not store the offline snapshot"),
+        EmbedError::PackageTooLarge | EmbedError::SnapshotTooLarge => WorkerError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "VALIDATION_ERROR",
+            message: match error {
+                EmbedError::SnapshotTooLarge => "offline snapshot size exceeded; narrow AOI",
+                _ => "offline package byte limit exceeded; narrow AOI",
+            }
+            .to_owned(),
+            details: None,
+        },
+    })?;
     let gpkg_bytes = tokio::fs::read(&out_path)
         .await
         .map_err(|_| unavailable("failed to read built offline package"))?;
@@ -540,7 +558,7 @@ pub(crate) async fn build_package(
             details: None,
         });
     }
-    let _ = Path::new(&out_path);
+    drop(scratch);
     Ok(BuiltPackage {
         gpkg_bytes,
         snapshot_sha256,

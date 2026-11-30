@@ -27,6 +27,8 @@ Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả v
 
 ## Đường production cần xử lý trước
 
+E13 đã chuyển việc ghi và đọc snapshot khảo sát trong GeoPackage sang Rust. Binary API đọc bảng SQLite ở chế độ chỉ đọc trong tiến trình riêng, kiểm giới hạn kích thước và SHA-256 trước khi gửi dữ liệu. Tệp do phiên bản Python cũ phát hành vẫn mở được. Bài kiểm CLI chạy bằng `cargo test --locked -p openvietgis-api-rust --test field_snapshot_cli`. Bài kiểm thư viện `field_snapshot` dùng cả fixture GeoPackage có hình học và dữ liệu tiếng Việt. Phần tạo bảng vector và kiểm tra thao tác gửi về còn dùng worker Python.
+
 1. **E15 xuất tệp số nhà.** Handler `apps/api-rust/src/house_numbering/files.rs` lấy dữ liệu qua `crates/ovg-storage/src/house_numbering/files.rs`. CSV public, CSV private và GeoJSON dùng bộ ghi native. Mẫu `private-csv-expected.bin` là đầu ra UTF-8 BOM/CRLF của hàm `_encode` từ worker cũ ở `d04f18f9`, chạy với CPython 3.11 và yêu cầu cùng tên trong thư mục fixtures. Bài Rust so từng byte cho danh sách, object, ký tự Unicode, trường ẩn, công thức và số. Gate tiếp theo là so qua API/PostGIS, kiểm quyền tải artifact và audit theo vai trò. DXF, Shapefile, import và hồ sơ in còn dùng worker.
 2. **E08–E10.** Theo caller từ `apps/api-rust/src/cad_worker.rs` và adapter raster/processing tới implementation thật. Thu fixture, lỗi provider, timeout, hủy, giới hạn tài nguyên, CRS và hình học. Engine chuyên dụng chạy với adapter tối thiểu.
 3. **E01–E07, E11–E14, E16–E18.** Mỗi hợp đồng engine gắn route/CLI thực, service Rust, role PostGIS, owner release và bài parity liên quan. Đưa UI/SDK sang đường native đã kiểm chứng. Bao gồm migration runner, connector, mobile bridge, đóng gói, test và rollback.

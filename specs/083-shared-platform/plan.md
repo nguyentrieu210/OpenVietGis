@@ -91,3 +91,11 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml studio_pri
 Đặt `OVG_STUDIO_PRINT_EVIDENCE` tới một thư mục trống nếu cần giữ các PDF để chạy `pdfinfo -box` và `pdftoppm`. Các kiểm tra lớp đóng, lớp khác dự án, pin trùng và revision cũ chạy trong bộ Rust mặc định. Bài Chromium Studio cũng đã kiểm lại sáu kích thước cửa sổ, thao tác biên tập và đóng đúng dự án. Trên cùng mã nguồn, Web qua 445 bài Vitest và 87 bài Node, SDK qua 103 bài, spatial-workspace qua 54 bài, E17 qua 5 bài.
 
 Android ARM64 debug đã tạo typed bindings, chạy analyzer và native bridge tests, build và upload APK cho `7ffdefe1` trong [CI 46443053624](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46443053624). Phạm vi của kết quả này là commit Android đã ghi.
+
+### Khảo sát ngoại tuyến trên Web và API Rust
+
+Trên Windows với PostGIS thật, cùng tài khoản và gói do API Python phát hành, hai API trả về cùng 942 byte snapshot. Người chưa đăng nhập nhận 401, người ở tổ chức khác nhận 404 và chủ gói nhận 403 sau khi thu hồi. SQLite CLI đã được thay bằng chế độ đọc riêng của binary Rust.
+
+Trong Chromium, người khảo sát mở khóa gói, ngắt mạng, sửa thuộc tính và thêm một điểm. Sau khi đóng hẳn trình duyệt và mở lại khi vẫn mất mạng, cả hai bản nháp còn nguyên. Có thể ẩn, hiện và chọn điểm mới ngay trên bản đồ. Đã kiểm tra bố cục Web ở chiều rộng 1024 và 390 CSS pixel. Nghiệm thu ứng dụng điện thoại cài thật, desktop đóng gói và đồng bộ toàn tuyến vẫn mở.
+
+Tại commit `a9ec4549`, [Flutter ARM64](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46452290816) và [FRB Android probe](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46452289187) đều qua.

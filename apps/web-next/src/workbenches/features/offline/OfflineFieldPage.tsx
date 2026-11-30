@@ -12,6 +12,7 @@ import { activeOfflineActor, installRecord, listLocalPackages, lockLocalScope, l
 import "./offline.css";
 
 const errorText = (err: unknown) => err instanceof Error ? err.message : "Thao tác thất bại.";
+const displayTime = new Intl.DateTimeFormat("vi-VN", {dateStyle:"short",timeStyle:"short"});
 const path = (org: string, prj: string, pkg: string) =>
   `/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(prj)}/field/packages/${encodeURIComponent(pkg)}`;
 
@@ -93,8 +94,11 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
   }
   return <>
     <h2>{record.name} · {snapshot.layer_name}</h2>
-    <p>Đã chụp: {snapshot.created_at} | Hết hạn: {snapshot.expires_at} | EPSG:{snapshot.crs_code}<br/>Phiên bản dữ liệu: <code>{snapshot.content_revision}</code></p>
-    <OfflineMap bounds={snapshot.aoi_bbox} features={snapshot.features} selection={selection} select={id => {setSelection(id); setCompare(null);}}/>
+    <p>EPSG:{snapshot.crs_code} · Hết hạn <time dateTime={snapshot.expires_at}>{displayTime.format(new Date(snapshot.expires_at))}</time></p>
+    <details><summary>Phiên bản gói khảo sát</summary>
+      <p>Thời điểm tạo <time dateTime={snapshot.created_at}>{snapshot.created_at}</time><br/>Phiên bản dữ liệu <code>{snapshot.content_revision}</code></p>
+    </details>
+    <OfflineMap bounds={snapshot.aoi_bbox} features={snapshot.features} drafts={record.drafts} selection={selection} select={id => {setSelection(id); setCompare(null);}}/>
     <label>Chọn đối tượng
       <select value={selection} onChange={e => {setSelection(e.target.value); setCompare(null);}}>
         <option value="">Chọn đối tượng</option>
@@ -323,11 +327,17 @@ function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
   }
 
   return <main className="offline-page" data-testid="offline-field-page">
-    <h1>R013 Hiện trường ngoại tuyến</h1>
-    <p>Trạng thái: <strong data-testid="offline-connectivity">{online ? "Trực tuyến" : "Mất kết nối"}</strong> · {actor ? "Tài khoản đã xác minh/mở khóa" : "Đang khóa dữ liệu"} · Shell ngoại tuyến: <strong data-testid="offline-shell">{shellReady ? "đã sẵn sàng" : "chưa sẵn sàng"}</strong></p>
-    <p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p>
+    <h1>Khảo sát ngoại tuyến</h1>
+    <p><strong data-testid="offline-connectivity">{online ? "Trực tuyến" : "Mất kết nối"}</strong> · {actor ? (online ? "Đã xác minh tài khoản" : "Đã mở khóa dữ liệu trên máy") : "Dữ liệu đang khóa"} · Ứng dụng ngoại tuyến <strong data-testid="offline-shell">{shellReady ? "đã sẵn sàng" : "chưa sẵn sàng"}</strong></p>
+    <details><summary>Điều kiện lưu trên thiết bị</summary><p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p></details>
     {online && <p><Link to={`/app/organizations/${org}/projects/${prj}/platform-hub`}>Về dự án</Link> · <button onClick={() => setRefresh(n => n+1)}>Kiểm tra lại quyền và gói</button></p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {record && snapshot && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
+      <OpenPackage key={record.id} record={record} snapshot={snapshot} online={online} disabled={busy}
+        save={async next => {
+          if(Date.parse(next.expiresAt)<=Date.now()) throw new Error("Gói hết hạn.");
+          try{await persist(next);}catch(err){setError(errorText(err));throw err;}
+        }} sync={sync}/>}
     {online && actor && <section className="offline-form">
       <h2>Chuẩn bị gói</h2>
       <p>Tối đa 5000 đối tượng, 14 ngày, dữ liệu nội bộ có quyền sửa; chỉ thuộc tính và điểm mới. Hệ tọa độ gốc, không tự chuyển đổi.</p>
@@ -365,11 +375,5 @@ function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
       </li>)}</ul>
       <button type="button" onClick={()=>{++generation.current;currentActor.current=null;lockOfflineActor();setActor(null);setSnapshot(null);setRecords([]);}}>Khóa thiết bị ngoại tuyến</button>
     </section>}
-    {record && snapshot && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
-      <OpenPackage key={record.id} record={record} snapshot={snapshot} online={online} disabled={busy}
-        save={async next => {
-          if(Date.parse(next.expiresAt)<=Date.now()) throw new Error("Gói hết hạn.");
-          try{await persist(next);}catch(err){setError(errorText(err));throw err;}
-        }} sync={sync}/>}
   </main>;
 }

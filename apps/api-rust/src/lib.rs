@@ -14,6 +14,7 @@ pub mod error;
 pub(crate) mod extensions;
 pub(crate) mod external_sources;
 pub(crate) mod field_offline;
+pub mod field_snapshot;
 mod field_worker;
 pub(crate) mod gis_access;
 #[cfg(feature = "house-numbering")]
@@ -27,6 +28,7 @@ pub(crate) mod house_numbering {
 }
 pub(crate) mod identity;
 mod invitation_mail;
+mod legacy_json;
 pub(crate) mod managed_sync;
 pub(crate) mod map_render;
 pub mod metrics;
