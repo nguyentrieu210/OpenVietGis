@@ -138,6 +138,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [cmd, repo, host] if cmd == "prepare" => prepare(Path::new(repo), Path::new(host)),
+        [cmd, host] if cmd == "ios" => prepare_ios(Path::new(host)),
         [cmd, file] if cmd == "check-graph" => {
             let metadata = serde_json::from_reader(fs::File::open(file)?)?;
             let managed = check_graph(&metadata)?;
@@ -147,6 +148,59 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => Err("usage: ovg-mobile-build prepare REPO HOST | check-graph METADATA".into()),
+        _ => Err(
+            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | check-graph METADATA".into(),
+        ),
     }
+}
+
+fn prepare_ios(host: &Path) -> Result<()> {
+    let ios = host.join("ios");
+    let project = ios.join("Runner.xcodeproj/project.pbxproj");
+    let original = fs::read_to_string(&project)?;
+    let mut patched = String::with_capacity(original.len());
+    let mut targets = 0;
+    for line in original.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if let Some(setting) = trimmed.strip_prefix("IPHONEOS_DEPLOYMENT_TARGET = ") {
+            let version = setting
+                .strip_suffix(';')
+                .ok_or("invalid deployment setting")?;
+            let mut numbers = version.split('.').map(str::parse::<u32>);
+            let major = numbers.next().ok_or("empty deployment version")??;
+            let minor = numbers.next().transpose()?.unwrap_or(0);
+            numbers.next().transpose()?;
+            if numbers.next().is_some() {
+                return Err("invalid iOS deployment version".into());
+            }
+            targets += 1;
+            if (major, minor) < (15, 5) {
+                patched.push_str(&line.replace(trimmed, "IPHONEOS_DEPLOYMENT_TARGET = 15.5;"));
+                continue;
+            }
+        }
+        patched.push_str(line);
+    }
+    if targets == 0 {
+        return Err("missing Xcode deployment target".into());
+    }
+    let info = ios.join("Runner/Info.plist");
+    let mut plist = plist::Value::from_file(&info)?;
+    let dict = plist
+        .as_dictionary_mut()
+        .ok_or("invalid Runner Info.plist")?;
+    const GPS_KEY: &str = "NSLocationWhenInUseUsageDescription";
+    if !dict.contains_key(GPS_KEY) {
+        dict.insert(
+            GPS_KEY.into(),
+            plist::Value::String(
+                "OpenVietGIS dùng vị trí khi bạn chọn ghi điểm GPS trong khảo sát.".into(),
+            ),
+        );
+        plist.to_file_xml(info)?;
+    }
+    if patched != original {
+        fs::write(project, patched)?;
+    }
+    Ok(())
 }

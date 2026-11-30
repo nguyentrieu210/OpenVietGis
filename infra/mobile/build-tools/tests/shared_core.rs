@@ -107,6 +107,49 @@ fn workflows_package_the_checked_out_features() {
 }
 
 #[test]
+fn ios_host_meets_maplibre_floor_and_preserves_higher_targets() {
+    let host = Scratch::new();
+    let ios = host.0.join("ios");
+    fs::create_dir_all(ios.join("Runner.xcodeproj")).unwrap();
+    fs::create_dir_all(ios.join("Runner")).unwrap();
+    let project = ios.join("Runner.xcodeproj/project.pbxproj");
+    fs::write(
+        &project,
+        "\tIPHONEOS_DEPLOYMENT_TARGET = 15.0;\r\n\tIPHONEOS_DEPLOYMENT_TARGET = 16.2;\r\n",
+    )
+    .unwrap();
+    let info = ios.join("Runner/Info.plist");
+    let mut dict = plist::Dictionary::new();
+    dict.insert("CFBundleName".into(), "OpenVietGIS".into());
+    plist::Value::Dictionary(dict).to_file_xml(&info).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_ovg-mobile-build"))
+            .arg("ios")
+            .arg(&host.0)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(run());
+    let result = fs::read_to_string(&project).unwrap();
+    assert_eq!(
+        result,
+        "\tIPHONEOS_DEPLOYMENT_TARGET = 15.5;\r\n\tIPHONEOS_DEPLOYMENT_TARGET = 16.2;\r\n"
+    );
+    let settings = plist::Value::from_file(&info).unwrap();
+    let settings = settings.as_dictionary().unwrap();
+    assert_eq!(settings["CFBundleName"].as_string(), Some("OpenVietGIS"));
+    assert!(settings["NSLocationWhenInUseUsageDescription"]
+        .as_string()
+        .unwrap()
+        .contains("GPS"));
+    assert!(!settings.contains_key("NSLocationAlwaysUsageDescription"));
+    assert!(run());
+    assert_eq!(result, fs::read_to_string(&project).unwrap());
+}
+
+#[test]
 fn generated_host_preserves_source_features_and_crate_identity() {
     let repo = root();
     let temp = Scratch::new();

@@ -43,6 +43,7 @@ const flutterMobile=()=>{
   // Replace only generated example tests, not checked-in product tests.
   rmSync(resolve(host,'test'),{recursive:true,force:true});cpSync(resolve(source,'test'),resolve(host,'test'),{recursive:true});
   run('cargo',['run','--quiet','--locked','--manifest-path',resolve(root,'infra/mobile/build-tools/Cargo.toml'),'--','prepare',root,host],env,host);python('install-media-provider.py',[root,host]);python('enable-local-tile-bridge.py',[host]);
+  if(target==='ios')run('cargo',['run','--quiet','--locked','--manifest-path',resolve(root,'infra/mobile/build-tools/Cargo.toml'),'--','ios',host],env,host);
   const fr=args=>run('flutter',args,env,host);fr(['pub','get']);run('flutter_rust_bridge_codegen',['generate'],env,host);
   if(target==='android'){
    const patch=resolve(temp,platform()==='win32'?'android-template.exe':'android-template');
@@ -51,7 +52,7 @@ const flutterMobile=()=>{
    run(patch,['arm64','android/app/build.gradle.kts'],env,host);
    run(patch,['survey-permissions','android/app/src/main/AndroidManifest.xml'],env,host);
    run(patch,['cargokit','rust_builder/cargokit/gradle/plugin.gradle'],env,host);
-  }else run('python3',['-c','import plistlib;from pathlib import Path;p=Path("ios/Runner/Info.plist");d=plistlib.loads(p.read_bytes());d["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey.";p.write_bytes(plistlib.dumps(d))'],env,host);
+  }
   fr(['analyze','lib','test']);fr(['test']);fr(['build',target==='ios'?'ios':'apk','--debug',...(target==='ios'?['--no-codesign']:['--target-platform','android-arm64'])]);
   const artifact=target==='ios'?'Runner.app':'app-debug.apk';const from=resolve(host,target==='ios'?'build/ios/iphoneos/Runner.app':'build/app/outputs/flutter-apk/app-debug.apk');
   const dest=`dist/mobile/${target}/${artifact}`;mkdirSync(resolve(root,`dist/mobile/${target}`),{recursive:true});rmSync(resolve(root,dest),{force:true,recursive:true});cpSync(from,resolve(root,dest),{recursive:true});
