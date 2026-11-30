@@ -1,0 +1,37 @@
+# Integrated development evidence — 2026-11-30
+
+Base `5a677fc4875a9af96c8fc98509fce617fa3a05dd`. Input PR heads were #151 `ca609fd8`, #150 `7a12a52a` and #139 `572bde59`. The local validation below applies to application code at `a4d29aa8aa2324ce8fa7b378b54649f68acf2bbb`. Commit `3e81066e` changes only the generated-catalog comparison and has its own check below. The two build manifests identify development artifacts.
+
+## Integration decisions
+
+- SPEC 070 keeps the map panel behind existing project read access. Suggestions support keyboard selection. Changing endpoints invalidates the previous request, and panel closure removes transient overlays without changing basemap preferences.
+- SPEC 074 / R006 uses the canonical snapping and layer presentation changes from #150. Studio now includes pending layer configuration in its document confirmation and restores the saved configuration on discard.
+- SPEC 081 uses the current SPEC 082 Studio shell for shared commands, Dockview, window lifecycle, project scoping and GCP draft handling. The merge resolution keeps those implementations and the normalized native module paths from main. It brings the SPEC 081 requirements, roadmap entry and official package icon source into the integrated tree.
+
+## Passed development checks
+
+All commands in this section returned exit code 0. JavaScript checks used Node 26.13.1 and pnpm 12.21.0. Native checks used Windows x64 and Rust 1.89.0. Flutter checks used Flutter 3.50.0 / Dart 3.14.0.
+
+| Command | Result and evidence |
+| --- | --- |
+| `corepack pnpm -r typecheck` | Web and all workspace TypeScript packages, including the strict house numbering consumer. |
+| `corepack pnpm --filter @openvietgis/web-next exec vitest run src/navigation src/desktop src/entry-route.test.ts` | 78 tests across 14 files. Includes malformed provider coordinates, legacy layer styles, snap tolerance and self exclusion, transport, and packaged entry selection. |
+| `corepack pnpm --filter @openvietgis/web-next build` | Web build `e3f0de99b84ddf73738cb7d7`. `dist/.vite/manifest.json` SHA-256 `701c124fe62b3d9c77102ea63c8576fa71b384c92228929528beddfd9c32bf1c`. |
+| Same build command with `VITE_OVG_DESKTOP=1` | Desktop frontend build `c68e5816e2ecacbc4c348bf4`. Manifest SHA-256 `d719dc7715d1f91533036ba91986747349a84d7968a4841fdf3b1838b804ec21`. |
+| `node spec070-navigation-smoke.mts` from `apps/web-next` | Chromium with synthetic session/provider responses. Keyboard place selection, obsolete route response cancellation, changed endpoint, route markers, and narrow-screen close. |
+| `node spec074-studio-layer-smoke.mts` and `node spec074-studio-edit-smoke.mjs` from `apps/web-next` | Chromium with mock IPC. Six viewport sizes, splitter resize, two-project command scope, exact snapped edit, draft cancel, revisioned symbol save, presentation discard and typed attribute display. |
+| `cargo +1.89.0 generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml` and `cargo +1.89.0 run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons <checkout>` | Generated the local standalone lockfile and development icons as required by the desktop workflow. |
+| `cargo +1.89.0 test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --bin openvietgis-desktop` | 82 passed, 5 ignored. Includes `project_state::tests::{persists_and_rejects_stale_state,legacy_symbol_and_extended_style_roundtrip,rejects_unknown_layer_and_invalid_style}` and real local SQLite/GeoPackage backup, recovery and revision tests. No independent PostGIS fixture was supplied. |
+| `flutter pub get`, `flutter analyze lib test` and `flutter test` from `packages/ui-flutter` | Analyzer clean. Four tests passed, including command registry enforcement and layout changes. |
+| `node tools/generate-ui-commands.mjs --check` on `3e81066e` | Checks committed React, Flutter and Rust catalogs in the Windows checkout. |
+
+## Open requirements and blocked qualification
+
+| Scope | Remaining evidence and work |
+| --- | --- |
+| SPEC 070 E01–E17 | Vietnamese real-data staging with an authenticated session, service-outage and tenant-isolation checks, provider update/rollback, and P95 measurements are still open. The 2D navigation candidate does not resolve 3D, bookmarks, provider registry and authorized server-side layer search, translated alternatives, network analysis or MCP work. See the [task list](../070-geospatial-search-navigation/tasks.md). |
+| SPEC 074 A1–A8 / SPEC 082 R006 | Native installed WebView behavior and CAD/GPU, independent PostGIS and connected storage/sync, approved dependency/license qualification, installer signing/rollback, and cross-platform acceptance remain open. Backward reading by older binaries after extended symbol settings are saved requires rollback qualification. See the [desktop acceptance ledger](../074-cross-platform-native-desktop/evidence/consolidated-acceptance.md). |
+| SPEC 081 | SPEC 076 still requires the complete real flight and independent accuracy, qualified CPU/GPU providers, scope-complete export/quality workflows and signed installers. See the [provider closure ledger](../076-tile-native-photogrammetry/closure-status.md). |
+| Repository CI | The base [main CI run](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46365752813) failed workflow-policy and legacy backend checks. The candidate fixes the observed strict TypeScript errors and Flutter catalog import error. Full integration CI and release signoff remain open. |
+
+The candidate remains Draft. No SPEC acceptance checkbox is changed. No migration, live staging change or release is included.
