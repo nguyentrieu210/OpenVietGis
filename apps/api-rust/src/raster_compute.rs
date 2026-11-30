@@ -38,7 +38,6 @@ const PERSISTENT: &str =
     include_str!("../../api/openvietgis_api/adapters/formats/persistent_raster_worker.py");
 const GEOREF: &str =
     include_str!("../../api/openvietgis_api/adapters/formats/georeference_worker.py");
-const TERRAIN: &str = include_str!("../../api/openvietgis_api/adapters/formats/terrain_worker.py");
 static GATE: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -185,7 +184,6 @@ async fn worker(
     for (name, source) in [
         ("raster_worker.py", WORKER),
         ("persistent_raster_worker.py", PERSISTENT),
-        ("terrain_worker.py", TERRAIN),
         ("georeference_worker.py", GEOREF),
     ] {
         tokio::fs::write(scratch.path(name), source)
@@ -205,14 +203,50 @@ async fn worker(
         .env("GDAL_NUM_THREADS", "1")
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-        .env("GDAL_PAM_ENABLED", "NO")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .env("GDAL_PAM_ENABLED", "NO");
     if persistent {
         cmd.env("OVG_RASTER_PERSIST", "1");
     }
+    run_worker(cmd, scratch, seconds, output_limit).await
+}
+
+async fn terrain_grid(scratch: &Scratch, source: &FsPath) -> Result<Value> {
+    let worker = std::env::current_exe()
+        .map_err(|_| invalid("Raster worker unavailable"))?
+        .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
+    let mut cmd = tokio::process::Command::new(worker);
+    cmd.arg(source)
+        .current_dir(&scratch.0)
+        .env_clear()
+        .env("HOME", &scratch.0)
+        .env("LANG", "C.UTF-8")
+        .env("OPENBLAS_NUM_THREADS", "1")
+        .env("OMP_NUM_THREADS", "1");
+    // Deployment-owned paths locate the native GDAL/PROJ resources. No request fields become environment variables.
+    for key in ["GDAL_DATA", "PROJ_DATA", "PROJ_LIB"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    run_worker(cmd, scratch, 28, 1_000_000).await
+}
+
+async fn run_worker(
+    mut cmd: tokio::process::Command,
+    scratch: &Scratch,
+    seconds: u64,
+    output_limit: usize,
+) -> Result<Value> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     let mut child = cmd
         .spawn()
         .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?;
@@ -983,15 +1017,7 @@ async fn terrain(
     read.commit().await?;
     let scratch = Scratch::create()?;
     let source = scratch.stage("source.tif", &data, MAX_INPUT).await?;
-    let mut result = worker(
-        &scratch,
-        "terrain_worker.py",
-        &[source.to_string_lossy().into_owned()],
-        false,
-        28,
-        1_000_000,
-    )
-    .await?;
+    let mut result = terrain_grid(&scratch, &source).await?;
     let mut read = authorize(&state, &auth, (org, project), false).await?;
     if raster::file_size(&mut read, layer).await?.is_none() {
         return Err(detail(

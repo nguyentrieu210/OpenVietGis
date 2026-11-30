@@ -25,6 +25,22 @@ Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả v
 
 Trên Windows, so sánh CLI Rust với hai script ở commit `00c57557` trên 10 mẫu Android và 9 mẫu iOS. So cây XML gồm namespace, thuộc tính và thứ tự node, nội dung Kotlin, Swift và các giá trị plist kể cả đầu vào dạng binary. Kiểm tra tệp trước và sau khi từ chối tên miền, chế độ khởi chạy, liên kết đã xác minh, cấu hình ký, template không phù hợp và lần cài thứ hai. Chạy hồi quy bằng `cargo test --locked --manifest-path infra/mobile/build-tools/Cargo.toml`. Kiểm liên kết đã ký trên thiết bị thật thuộc nghiệm thu SPEC 073.
 
+## Lưới cao độ trong Workbench
+
+**Địa hình kỹ thuật → DEM đã nhập → Tạo lưới phân tích** gọi API Rust để đọc GeoTIFF đã lưu trong PostGIS. API kiểm quyền và khai báo mốc cao độ, ghi tệp vào thư mục tạm riêng, rồi gọi `ovg-raster-worker` cùng thư mục với executable của API. Worker Rust dùng GDAL và PROJ trên máy để chiếu sang EPSG:3857 và lấy mẫu tại tâm pixel. Các ô NoData trả về `null`. Kết quả chỉ có lưới vẽ được nếu tồn tại một ô có đủ bốn đỉnh hợp lệ. API kiểm lại quyền và sự tồn tại của lớp trước khi trả dữ liệu.
+
+Khi dựng trực tiếp, cài bộ phát triển GDAL, đặt cùng `CARGO_TARGET_DIR` cho hai lệnh dưới đây và dùng cùng profile. Image API Rust đã có bước đóng gói cả hai executable.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --locked -p openvietgis-api-rust
+cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
+```
+
+Trên Windows, 19 GeoTIFF tổng hợp được so trực tiếp với hàm lấy mẫu của FastAPI trên cùng GDAL. Kiểm toàn bộ mảng giá trị, giới hạn lưới tại tâm ô, min/max, mã EPSG, số ô thiếu và thông báo từ chối. Bộ mẫu gồm WGS84, Web Mercator, UTM ở hai bán cầu, lưới hẹp, raster 1.080.000 pixel cần thu nhỏ, mask riêng và dải cao độ sai quy ước. Phép so trên Windows chỉ đối chiếu thuật toán của bản Python. Worker Rust chạy trong một Windows Job Object giới hạn tài nguyên. Linux dùng process không phải root với giới hạn CPU và bộ nhớ.
+
+Với PostGIS thử, đăng nhập dự án và mở DEM 12 × 14 trong Chromium trả đúng 166 mẫu hợp lệ và 2 ô NoData. Kiểm thêm CSRF, quyền khác dự án và khai báo đơn vị. Chạy bộ kiểm CLI bằng `cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml`. Job PostGIS Parity trên Linux bật thêm phép so với worker Python. Bài `apps/web-next/spec083-terrain-native-smoke.mjs` dùng một API loopback đang chạy, project có DEM và phiên test được cấp quyền qua các biến `OVG_TERRAIN_*`. API FastAPI tiếp tục làm đối chứng; các đường tạo raster, nắn ảnh, zonal và contour có kế hoạch chuyển riêng.
+
 ## Kiểm kê và nghiệm thu giao diện QGIS
 
 `qgis-parity` thay hai CLI Python của SPEC 065. Đã sửa 96 đường dẫn nguồn bị cũ sau khi tách các thư mục Web. Trên cùng cây nguồn ở Windows, hai bản sinh tệp JSON trùng từng byte, gồm 105 lần khai báo alias, 157 lần khai báo route và 71 tiêu chí. Chế độ kiểm kê xác nhận đủ ánh xạ. Chế độ nghiệm thu vẫn trả mã lỗi 1 và cùng danh sách 71 tiêu chí thiếu bằng chứng. Sau khi chuyển hai CLI, Git còn theo dõi 760 tệp Python. [Lệnh tái lập](../../specs/065-qgis-ux-parity/quickstart.md).

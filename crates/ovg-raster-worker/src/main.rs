@@ -1,0 +1,289 @@
+use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
+use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
+use serde_json::{json, Value};
+use std::{error::Error, ffi::CString, path::Path, ptr};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const MEMORY: usize = 1024 * 1024 * 1024;
+const WORLD: f64 = 20_037_508.342_789_244;
+const MAX_SIDE: usize = 128;
+
+#[cfg(unix)]
+fn limits() -> Result<()> {
+    // This child only decodes local staged data; mirror the existing unprivileged worker limits.
+    if unsafe { libc::geteuid() } == 0 {
+        return Err("Unprivileged raster worker required".into());
+    }
+    for (which, soft, hard) in [
+        (libc::RLIMIT_AS, MEMORY, MEMORY),
+        (libc::RLIMIT_CPU, 22, 24),
+    ] {
+        let limit = libc::rlimit {
+            rlim_cur: soft as _,
+            rlim_max: hard as _,
+        };
+        if unsafe { libc::setrlimit(which, &limit) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn limits() -> Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
+    // Keep the job alive throughout GDAL decoding. The handles belong to this child process.
+    unsafe {
+        let raw = CreateJobObjectW(ptr::null(), ptr::null());
+        if raw.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
+        info.ProcessMemoryLimit = MEMORY;
+        info.BasicLimitInformation.PerProcessUserTimeLimit = 24 * 10_000_000;
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&info) as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, GetCurrentProcess()) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(job)
+    }
+}
+
+fn source(path: &Path) -> Result<(Dataset, i32)> {
+    let info = std::fs::symlink_metadata(path)?;
+    if !info.is_file() || info.len() > 64 * 1024 * 1024 {
+        return Err("Invalid staged GeoTIFF".into());
+    }
+    let ds = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_RASTER,
+            allowed_drivers: Some(&["GTiff"]),
+            ..Default::default()
+        },
+    )?;
+    let (w, h) = ds.raster_size();
+    if w.saturating_mul(h) > 20_000_000 || !(1..=16).contains(&ds.raster_count()) {
+        return Err("GeoTIFF must have 1–16 bands and at most 20,000,000 pixels".into());
+    }
+    let affine = ds.geo_transform().ok().filter(|a| {
+        a.iter().all(|v| v.is_finite()) && a[1] > 0. && a[5] < 0. && a[2] == 0. && a[4] == 0.
+    });
+    if affine.is_none() {
+        return Err("North-up GeoTIFF with valid affine georeferencing required".into());
+    }
+    let mut srs = ds.spatial_ref().map_err(|_| "CRS is missing")?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    let _ = srs.auto_identify_epsg();
+    let code = srs.auth_code().unwrap_or(0);
+    if !matches!(code,4326|3857|32601..=32660|32701..=32760) {
+        return Err("Only WGS84 geographic, Web Mercator and WGS84 UTM are supported".into());
+    }
+    let mut expected = SpatialRef::from_epsg(code as u32)?;
+    expected.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    if srs != expected {
+        return Err("CRS definition does not match its EPSG code".into());
+    }
+    let band = ds.rasterband(1)?;
+    // The safe wrapper maps complex data types to Unknown. Query the original GDAL type.
+    let complex = unsafe {
+        gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband())) != 0
+    };
+    if ds.raster_count() != 1 || complex {
+        return Err("DEM must have one real-valued elevation band".into());
+    }
+    if w.min(h) < 2 {
+        return Err("DEM needs at least 2 by 2 pixels".into());
+    }
+    Ok((ds, code))
+}
+
+fn grid(source: &Dataset) -> Result<([f64; 4], usize, usize)> {
+    // GDAL owns the virtual dataset. Its source outlives this local VRT.
+    let raw = unsafe {
+        gdal_sys::GDALAutoCreateWarpedVRT(
+            source.c_dataset(),
+            ptr::null(),
+            c"EPSG:3857".as_ptr(),
+            gdal_sys::GDALResampleAlg::GRA_NearestNeighbour,
+            0.,
+            ptr::null(),
+        )
+    };
+    if raw.is_null() {
+        return Err("Cannot project DEM".into());
+    }
+    let vrt = unsafe { Dataset::from_c_dataset(raw) };
+    let geo = vrt.geo_transform()?;
+    let (w, h) = vrt.raster_size();
+    let left = geo[0];
+    let top = geo[3];
+    let right = left + w as f64 * geo[1];
+    let bottom = top + h as f64 * geo[5];
+    let bounds = [left, bottom, right, top];
+    if !bounds.iter().all(|v| v.is_finite() && v.abs() <= WORLD) {
+        return Err("DEM outside Web Mercator domain".into());
+    }
+    let dx = right - left;
+    let dy = top - bottom;
+    if dx <= 0. || dy <= 0. || dx > 100_000. || dy > 100_000. {
+        return Err("Local terrain coverage limited to 100 km Web Mercator grid per side".into());
+    }
+    let side = |size: usize, span: f64| {
+        2.max(
+            size.min(MAX_SIDE)
+                .min((MAX_SIDE as f64 * span / dx.max(dy)).ceil() as usize),
+        )
+    };
+    Ok((bounds, side(w, dx), side(h, dy)))
+}
+
+fn sample_grid(source: &Dataset, bounds: [f64; 4], cols: usize, rows: usize) -> Result<Dataset> {
+    let mut args = vec![
+        "-of".into(),
+        "MEM".into(),
+        "-t_srs".into(),
+        "EPSG:3857".into(),
+        "-te".into(),
+    ];
+    args.extend(bounds.map(|v| v.to_string()));
+    args.extend([
+        "-ts".into(),
+        cols.to_string(),
+        rows.to_string(),
+        "-r".into(),
+        "near".into(),
+        "-dstnodata".into(),
+        "nan".into(),
+        "-ot".into(),
+        "Float64".into(),
+    ]);
+    let args = args
+        .into_iter()
+        .map(CString::new)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut argv = args
+        .iter()
+        .map(|s| s.as_ptr().cast_mut())
+        .collect::<Vec<_>>();
+    argv.push(ptr::null_mut());
+    // Arguments and the source remain live for the synchronous GDAL utility call.
+    unsafe {
+        let options = gdal_sys::GDALWarpAppOptionsNew(argv.as_mut_ptr(), ptr::null_mut());
+        if options.is_null() {
+            return Err("Cannot sample DEM".into());
+        }
+        let mut input = source.c_dataset();
+        let mut usage_error = 0;
+        let raw = gdal_sys::GDALWarp(
+            c"".as_ptr(),
+            ptr::null_mut(),
+            1,
+            &mut input,
+            options,
+            &mut usage_error,
+        );
+        gdal_sys::GDALWarpAppOptionsFree(options);
+        if raw.is_null() {
+            return Err("Cannot sample DEM".into());
+        }
+        let ds = Dataset::from_c_dataset(raw);
+        if usage_error != 0 || ds.raster_size() != (cols, rows) {
+            return Err("Cannot sample DEM".into());
+        }
+        Ok(ds)
+    }
+}
+
+fn terrain(path: &Path) -> Result<Value> {
+    let (source, code) = source(path)?;
+    let (bounds, cols, rows) = grid(&source)?;
+    let sampled = sample_grid(&source, bounds, cols, rows)?;
+    let band = sampled.rasterband(1)?;
+    let heights = band.read_band_as::<f64>()?;
+    let mask = band.open_mask_band()?.read_band_as::<u8>()?;
+    let mut values = Vec::with_capacity(cols * rows);
+    let mut valid = 0;
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    for (&v, &m) in heights.data().iter().zip(mask.data()) {
+        if m == 0 || !v.is_finite() {
+            values.push(None);
+            continue;
+        }
+        if !(-12_000.0..=10_000.0).contains(&v) {
+            return Err("Declared elevation metres outside supported range".into());
+        }
+        values.push(Some(v));
+        min = min.min(v);
+        max = max.max(v);
+        valid += 1;
+    }
+    if valid == 0 {
+        return Err("DEM contains no valid elevations".into());
+    }
+    let cell = (0..rows - 1).any(|y| {
+        (0..cols - 1).any(|x| {
+            let i = y * cols + x;
+            [i, i + 1, i + cols, i + cols + 1]
+                .iter()
+                .all(|k| values[*k].is_some())
+        })
+    });
+    if !cell {
+        return Err("No complete DEM mesh cell".into());
+    }
+    let [left, bottom, right, top] = bounds;
+    let hx = (right - left) / cols as f64 / 2.;
+    let hy = (top - bottom) / rows as f64 / 2.;
+    Ok(
+        json!({"crs_code":3857,"source_crs_code":code,"width":cols,"height":rows,"extent":[left+hx,bottom+hy,right-hx,top-hy],
+        "values":values,"min_m":min,"max_m":max,"valid_count":valid,"nodata_count":values.len()-valid,
+        "resampling":"nearest-cell-centre","sampled":true,"survey_grade":false}),
+    )
+}
+
+fn run() -> Result<Value> {
+    let _limits = limits()?;
+    let mut args = std::env::args_os().skip(1);
+    let path = args.next().ok_or("Expected a staged GeoTIFF")?;
+    if args.next().is_some() {
+        return Err("Expected one staged GeoTIFF".into());
+    }
+    for (key, value) in [
+        ("PROJ_NETWORK", "OFF"),
+        ("GDAL_NUM_THREADS", "1"),
+        ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
+        ("GDAL_PAM_ENABLED", "NO"),
+    ] {
+        gdal::config::set_config_option(key, value)?;
+    }
+    unsafe {
+        gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
+        gdal_sys::OSRSetPROJEnableNetwork(0);
+    }
+    terrain(Path::new(&path))
+}
+
+fn main() {
+    match run() {
+        Ok(value) => println!("{value}"),
+        Err(error) => {
+            println!(
+                "{}",
+                json!({"error":error.to_string().chars().take(250).collect::<String>()})
+            );
+            std::process::exit(1);
+        }
+    }
+}
