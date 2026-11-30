@@ -8,7 +8,7 @@
 pub(crate) mod codec;
 pub(crate) mod geopackage;
 pub(crate) mod inspection_file;
-mod shapefile;
+pub(crate) mod shapefile;
 pub(crate) mod store;
 
 use std::collections::HashMap;

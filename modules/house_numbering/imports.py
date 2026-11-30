@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+import struct
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -324,43 +325,136 @@ def _parse_dxf(data: bytes) -> ParsedImport:
 
 def _parse_shapefile_zip(data: bytes) -> ParsedImport:
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            names = [info.filename.replace("\\", "/") for info in entries]
+            if (
+                len(entries) > 1024
+                or sum(info.file_size for info in entries) > 64 * 1024 * 1024
+                or len({n.lower() for n in names}) != len(names)
+                or any(
+                    n.startswith("/") or ":" in n or ".." in n.split("/") for n in names
+                )
+                or any(
+                    i.flag_bits & 1 or (i.external_attr >> 16) & 0o170000 == 0o120000
+                    for i in entries
+                )
+            ):
+                raise PlatformValidationError(
+                    "unsafe shapefile archive", code="IMPORT_ARCHIVE"
+                )
+            parts = {
+                PurePosixPath(name): info
+                for name, info in zip(names, entries, strict=True)
+                if not info.is_dir()
+                and not name.startswith("__MACOSX/")
+                and not PurePosixPath(name).name.startswith("._")
+            }
+            layers = [p for p in parts if p.suffix.lower() == ".shp"]
+            if len(layers) != 1:
+                raise ValueError("one layer required")
+            members = {
+                p.suffix.lower(): info
+                for p, info in parts.items()
+                if p.with_suffix("") == layers[0].with_suffix("")
+            }
+            if ".dbf" not in members:
+                raise ValueError("DBF missing")
+            encoding = None
+            if ".cpg" in members:
+                label = (
+                    archive.read(members[".cpg"])
+                    .decode("utf-8-sig")
+                    .lower()
+                    .strip()
+                    .replace("_", "-")
+                )
+                encoding = {
+                    "utf-8": "utf-8",
+                    "utf-8-sig": "utf-8",
+                    "utf8": "utf-8",
+                    "65001": "utf-8",
+                    "1258": "windows-1258",
+                    "cp1258": "windows-1258",
+                    "windows-1258": "windows-1258",
+                    "1252": "cp1252",
+                    "windows-1252": "cp1252",
+                    "cp1252": "cp1252",
+                    "latin1": "latin-1",
+                    "latin-1": "latin-1",
+                    "iso-8859-1": "latin-1",
+                }.get(label)
+                if not encoding:
+                    raise UnicodeError("unsupported CPG")
+            shp = archive.read(members[".shp"])
+            dbf = archive.read(members[".dbf"])
+            shx = archive.read(members[".shx"]) if ".shx" in members else None
+            count = int.from_bytes(dbf[4:8], "little")
+            if len(shp) < 100 or int.from_bytes(shp[24:28], "big") * 2 != len(shp):
+                raise ValueError("invalid SHP length")
+            if shx is not None and (
+                len(shx) != 100 + 8 * count or shx[32:36] != shp[32:36]
+            ):
+                raise ValueError("invalid SHX")
+            rows, numbers = [], []
+            with shapefile.Reader(
+                shp=io.BytesIO(shp),
+                shx=io.BytesIO(shx) if shx is not None else None,
+                dbf=io.BytesIO(dbf),
+                encoding=encoding or "utf-8",
+            ) as reader:
+                fields = [field[0] for field in reader.fields[1:]]
+                # A deleted DBF record still occupies its original SHP position.
+                offset = 100
+                for i, (shape, record) in enumerate(
+                    zip(
+                        reader.iterShapes(),
+                        reader.iterRecords(deleted_as_None=True),
+                        strict=True,
+                    )
+                ):
+                    header = shp[offset : offset + 8]
+                    if len(header) != 8:
+                        raise ValueError("truncated geometry")
+                    if shx is not None:
+                        index = shx[100 + 8 * i : 108 + 8 * i]
+                        if (
+                            int.from_bytes(index[:4], "big") * 2 != offset
+                            or index[4:] != header[4:]
+                        ):
+                            raise ValueError("mismatched SHX entry")
+                    offset += 8 + 2 * int.from_bytes(header[4:], "big")
+                    if record is None:
+                        continue
+                    if len(rows) == 50_000:
+                        raise PlatformValidationError(
+                            "too many import rows", code="IMPORT_ROW_LIMIT"
+                        )
+                    row = dict(zip(fields, record, strict=True))
+                    if shape.shapeType in {1, 11, 21}:
+                        row["_x"], row["_y"] = shape.points[0][:2]
+                    row["_shape_type"] = int(shape.shapeType)
+                    rows.append(row)
+                    numbers.append(i + 2)
+                if offset != len(shp):
+                    raise ValueError("unmatched geometry")
+            return ParsedImport(rows, encoding, numbers)
+    except UnicodeError as exc:
         raise PlatformValidationError(
-            "invalid shapefile zip", code="IMPORT_SHP"
+            "unsupported Shapefile encoding", code="IMPORT_ENCODING"
         ) from exc
-    with archive:
-        names = archive.namelist()
-        shp_names = [n for n in names if PurePosixPath(n).suffix.lower() == ".shp"]
-        if len(shp_names) != 1:
-            raise PlatformValidationError(
-                "zip must contain exactly one .shp", code="IMPORT_SHP"
-            )
-        base = str(PurePosixPath(shp_names[0]).with_suffix(""))
-        members = {
-            PurePosixPath(n).suffix.lower(): n
-            for n in names
-            if str(PurePosixPath(n).with_suffix("")) == base
-        }
-        if ".dbf" not in members:
-            raise PlatformValidationError("shapefile DBF missing", code="IMPORT_SHP")
-        reader = shapefile.Reader(
-            shp=io.BytesIO(archive.read(members[".shp"])),
-            shx=io.BytesIO(archive.read(members[".shx"]))
-            if ".shx" in members
-            else None,
-            dbf=io.BytesIO(archive.read(members[".dbf"])),
-        )
-        fields = [field[0] for field in reader.fields[1:]]
-        rows: list[dict[str, Any]] = []
-        for sr in reader.iterShapeRecords():
-            row = dict(zip(fields, list(sr.record), strict=False))
-            if sr.shape.shapeType in {1, 11, 21} and sr.shape.points:
-                row["_x"], row["_y"] = sr.shape.points[0][:2]
-            row["_shape_type"] = int(sr.shape.shapeType)
-            rows.append(row)
-        reader.close()
-    return ParsedImport(rows, None)
+    except (
+        zipfile.BadZipFile,
+        shapefile.ShapefileException,
+        struct.error,
+        EOFError,
+        ValueError,
+        IndexError,
+        OSError,
+    ) as exc:
+        raise PlatformValidationError(
+            "Invalid or mismatched Shapefile components", code="IMPORT_SHP"
+        ) from exc
 
 
 def parse_import(source_format: str, data: bytes) -> ParsedImport:

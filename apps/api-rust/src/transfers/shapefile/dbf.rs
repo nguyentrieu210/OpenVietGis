@@ -16,6 +16,21 @@ struct Column {
     kind: u8,
     scale: u8,
 }
+pub(crate) struct RawColumn {
+    pub name: String,
+    pub span: Range<usize>,
+    pub kind: u8,
+    pub scale: u8,
+}
+
+/// Original DBF column names and record positions, before GIS transfer fields
+/// are normalized and their internal feature-ID column is separated.
+pub(crate) struct RawTable {
+    pub count: usize,
+    pub columns: Vec<RawColumn>,
+    start: usize,
+    stride: usize,
+}
 pub(super) struct Table {
     pub(super) count: usize,
     pub(super) fields: Vec<Field>,
@@ -25,8 +40,8 @@ pub(super) struct Table {
     columns: Vec<Column>,
     fid: Option<Range<usize>>,
 }
-impl Table {
-    pub(super) fn open(data: &[u8], enc: &str) -> Option<Self> {
+impl RawTable {
+    pub(crate) fn open(data: &[u8], enc: &str) -> Option<Self> {
         let h = data.get(..32)?;
         let count = u32::from_le_bytes(h[4..8].try_into().ok()?) as usize;
         let start = u16::from_le_bytes(h[8..10].try_into().ok()?) as usize;
@@ -38,17 +53,8 @@ impl Table {
         {
             return None;
         }
-        let mut table = Self {
-            count,
-            start,
-            stride,
-            fields: vec![],
-            columns: vec![],
-            fid: None,
-            excess: false,
-        };
         let mut pos = 1;
-        let mut used = Vec::new();
+        let mut columns = Vec::new();
         for desc in data[32..start - 1].chunks_exact(32) {
             let name = decode(trim_pad(&desc[..11]), enc)?;
             let kind = desc[11];
@@ -56,6 +62,46 @@ impl Table {
             let end = pos + usize::from(desc[16]);
             let span = pos..end;
             pos = end;
+            columns.push(RawColumn {
+                name,
+                span,
+                kind,
+                scale,
+            });
+        }
+        (pos == stride).then_some(Self {
+            count,
+            start,
+            stride,
+            columns,
+        })
+    }
+    pub(crate) fn records<'a>(&self, data: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+        data[self.start..]
+            .chunks_exact(self.stride)
+            .take(self.count)
+    }
+}
+impl Table {
+    pub(super) fn open(data: &[u8], enc: &str) -> Option<Self> {
+        let raw = RawTable::open(data, enc)?;
+        let mut table = Self {
+            count: raw.count,
+            start: raw.start,
+            stride: raw.stride,
+            fields: vec![],
+            columns: vec![],
+            fid: None,
+            excess: false,
+        };
+        let mut used = Vec::new();
+        for RawColumn {
+            name,
+            kind,
+            scale,
+            span,
+        } in raw.columns
+        {
             if name.eq_ignore_ascii_case("OVG_FID") {
                 table.fid = Some(span);
                 continue;
@@ -82,7 +128,7 @@ impl Table {
             });
             table.columns.push(Column { span, kind, scale });
         }
-        (pos == stride).then_some(table)
+        Some(table)
     }
     pub(super) fn row<'a>(&self, data: &'a [u8], i: usize) -> &'a [u8] {
         let start = self.start + self.stride * i;

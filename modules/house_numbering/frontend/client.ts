@@ -13,7 +13,9 @@ export async function uiError(error: unknown): Promise<string> {
       const payload = (await error.response.json()) as { message?: string; detail?: string; code?: string };
       if (payload.code === "IMPORT_CRS_UNKNOWN") return "Không tìm thấy mã EPSG trong danh mục. Kiểm tra hệ tọa độ của tệp nguồn.";
       if (payload.code === "IMPORT_GEOJSON") return "Kiểm tra cấu trúc GeoJSON. Tệp cần chứa một FeatureCollection với các đối tượng và bảng thuộc tính hợp lệ.";
-      if (payload.code === "IMPORT_ENCODING") return "Hãy lưu tệp văn bản bằng UTF-8 hoặc Windows-1258 rồi nhập lại.";
+      if (payload.code === "IMPORT_ENCODING") return "Kiểm tra bảng mã của tệp. Với Shapefile, tệp CPG phải khai báo đúng bảng mã của DBF. Có thể xuất lại bằng UTF-8.";
+      if (payload.code === "IMPORT_ARCHIVE") return "Kiểm tra gói ZIP rồi đóng gói lại. Loại mục trùng tên, liên kết và tệp mã hóa. Nếu gói quá lớn, hãy chia nhỏ dữ liệu.";
+      if (payload.code === "IMPORT_SHP") return "Kiểm tra gói ZIP. Gói cần một lớp có tệp SHP và DBF cùng tên, cùng số đối tượng. Nếu có SHX, chỉ mục phải khớp với SHP.";
       if (payload.code === "IMPORT_CSV") return "Kiểm tra dấu ngoặc kép và độ dài của ô CSV. Mỗi ô chứa tối đa 131.072 ký tự.";
       if (payload.code === "IMPORT_XLSX") return "Không đọc được bảng tính. Hãy mở tệp trong Excel hoặc LibreOffice, lưu lại dưới dạng XLSX rồi thử lại.";
       if (payload.code === "IMPORT_HEADER") return "Kiểm tra dòng tiêu đề. Các cột cần nhập phải có tên và phân biệt được với nhau.";

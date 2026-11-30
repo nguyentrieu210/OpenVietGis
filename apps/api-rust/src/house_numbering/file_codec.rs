@@ -14,6 +14,7 @@ mod csv;
 mod csv_import;
 mod export;
 mod import;
+mod shape_import;
 mod shapefile_zip;
 mod xlsx;
 const DRIVER: &str = include_str!("file_codec.py");
@@ -68,6 +69,7 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         let decoded = match req["format"].as_str() {
             Some("geojson") => import::geojson(&bytes, LIMIT),
             Some("csv") => csv_import::decode(&bytes, LIMIT),
+            Some("shapefile_zip") => shape_import::decode(&bytes, LIMIT),
             Some("xlsx") => xlsx::decode(&bytes, LIMIT),
             _ => return Err("unsupported native import".into()),
         };
@@ -121,7 +123,10 @@ pub(super) async fn run(
     let native_mode = if native_export(req).is_some() {
         Some("--house-numbering-export")
     } else if req["action"] == "parse"
-        && matches!(req["format"].as_str(), Some("csv" | "geojson" | "xlsx"))
+        && matches!(
+            req["format"].as_str(),
+            Some("csv" | "geojson" | "xlsx" | "shapefile_zip")
+        )
     {
         Some("--house-numbering-import")
     } else {

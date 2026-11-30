@@ -8,6 +8,9 @@ use std::{collections::HashSet, io::Write, path::Path};
 mod archive;
 mod dbf;
 mod geometry;
+pub(crate) use archive::unpack_with_limits;
+pub(crate) use dbf::RawTable;
+pub(crate) use geometry::{header as shape_header, next_record};
 #[cfg(test)]
 mod tests;
 

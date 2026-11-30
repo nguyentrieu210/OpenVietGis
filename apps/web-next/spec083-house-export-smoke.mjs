@@ -96,6 +96,24 @@ try {
   await submit.click();
   await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
 
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles({
+    name:"goi-loi.zip", mimeType:"application/zip", buffer:Buffer.from("invalid ZIP")
+  });
+  await epsg.fill("3857");
+  await submit.click();
+  await expect(importer.getByRole("alert")).toContainText("Kiểm tra gói ZIP");
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles(join(downloads,"browser.zip"));
+  await importer.getByLabel("Nguồn",{exact:true}).selectOption("survey");
+  await importer.getByLabel("Cột số nhà",{exact:true}).fill("HOUSE_NUMB");
+  await importer.getByLabel("Cột tham chiếu nguồn",{exact:true}).fill("PARCEL_NUM");
+  await submit.click();
+  await expect(epsg).toBeFocused();
+  await epsg.fill("3857");
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Đã nhập tệp. Đã đọc 1 dòng, nhận 1, loại 0.");
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
+
   const projectApi = origin + "/api/v1/organizations/" + org + "/projects/" + project;
   const batches = () => context.request.get(projectApi + "/modules/house-numbering/imports");
   const initial = await batches();

@@ -1415,7 +1415,7 @@ pub struct Inspection {
 }
 
 /// `normalize_encoding`.
-pub(super) fn normalize_encoding(raw: &str) -> Option<&'static str> {
+pub(crate) fn normalize_encoding(raw: &str) -> Option<&'static str> {
     match raw.trim().to_lowercase().replace('_', "-").as_str() {
         "utf8" | "utf-8" | "utf-8-sig" => Some("utf-8"),
         "windows-1258" | "cp1258" | "1258" => Some("windows-1258"),

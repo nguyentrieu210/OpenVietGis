@@ -3317,10 +3317,50 @@ def check_xlsx_import(ctx: Ctx) -> None:
     )
 
 
+def survey_shape_parts(count, encoding, *, mark_deleted=False):
+    import io
+
+    import shapefile
+
+    streams = {ext: io.BytesIO() for ext in ("shp", "shx", "dbf")}
+    with shapefile.Writer(
+        **streams, shapeType=shapefile.POINTZ, encoding=encoding
+    ) as writer:
+        writer.field("number", "C", size=32)
+        for i in range(1, count + 1):
+            writer.pointz(i + 0.25, 500 + i, 100 + i)
+            value = "" if mark_deleted and i == 3 else f"{i:06}"
+            if mark_deleted and i == 4:
+                value = "Sông 004"
+            writer.record(value)
+    parts = {ext: s.getvalue() for ext, s in streams.items()}
+    if mark_deleted:
+        dbf = bytearray(parts["dbf"])
+        start = int.from_bytes(dbf[8:10], "little")
+        stride = int.from_bytes(dbf[10:12], "little")
+        dbf[start + stride] = ord("*")
+        parts["dbf"] = bytes(dbf)
+    return parts
+
+
+def survey_shape_zip(parts, comment=b""):
+    import io
+    import zipfile
+
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
+        for ext, data in parts.items():
+            archive.writestr("survey/SoNha." + ext.upper(), data)
+        archive.comment = comment
+    return raw.getvalue()
+
+
 def scale_import_data(fmt: str, side: str) -> bytes:
     import io
     import zipfile
 
+    if fmt == "shapefile_zip":
+        return survey_shape_zip(survey_shape_parts(30000, "utf-8"), side.encode())
     if fmt == "csv":
         header = "number;book\r\n"
         return (header + "".join(f"{i:06};{side}\r\n" for i in range(1, 30001))).encode(
@@ -3357,6 +3397,8 @@ def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
             "default_source_reference": reference,
         }
         started = time.perf_counter()
+        if fmt == "shapefile_zip":
+            form["source_crs"] = "3857"
         for runtime in (side, "o" if side == "r" else "r"):
             response = ctx.call(
                 runtime,
@@ -3397,6 +3439,80 @@ def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
             f"E15 {fmt.upper()} 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
             flush=True,
         )
+
+
+def check_shape_import(ctx: Ctx) -> None:
+    form = {
+        "source_format": "shapefile_zip",
+        "origin": "survey",
+        "source_crs": "3857",
+        "mapping_json": '{"raw_number":"number","source_reference":"_x"}',
+        "default_source_reference": "SHP",
+    }
+
+    def post(side, raw):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={"file": ("survey.zip", raw, "application/zip")},
+        )
+
+    for side, encoding in [("o", "utf-8"), ("r", "windows-1258")]:
+        parts = survey_shape_parts(4, encoding, mark_deleted=True)
+        bad_index = bytearray(parts["shx"])
+        bad_index[100:104] = (51).to_bytes(4, "big")
+        if side == "r":
+            del parts["shx"]
+        parts["cpg"] = encoding.encode()
+        raw = survey_shape_zip(parts)
+        result = post(side, raw)
+        req(
+            result.status_code == 201,
+            f"{side} shape import HTTP {result.status_code}: {result.text[:220]}",
+        )
+        receipt = result.json()
+        batch = receipt["batch"]
+        req(
+            not receipt["replayed"]
+            and batch["source_crs"] == 3857
+            and batch["mapping"]["encoding"] == encoding
+            and [batch["read_count"], batch["accepted_count"], batch["rejected_count"]]
+            == [3, 2, 1]
+            and receipt["rejections"] == [{"row": 4, "reasons": ["missing_number"]}],
+            "deleted record ordinals or source metadata",
+        )
+        replay = post("r" if side == "o" else "o", raw).json()
+        req(
+            replay["replayed"] and replay["batch"]["id"] == batch["id"],
+            "shape cross-runtime replay",
+        )
+        with psycopg.connect(ctx.owner_url) as db:
+            data = db.execute(
+                """SELECT e.raw_number,e.source_reference FROM house_numbering.evidence e
+                JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                WHERE b.id=%s ORDER BY e.raw_number""",
+                (batch["id"],),
+            ).fetchall()
+        req(
+            data == [("000001", "1.25"), ("Sông 004", "4.25")],
+            "DBF values or geometry positions changed",
+        )
+        for broken, code in [
+            (dict(parts, cpg=b"unknown"), "IMPORT_ENCODING"),
+            ({"shp": parts["shp"]}, "IMPORT_SHP"),
+            (dict(parts, shx=bad_index), "IMPORT_SHP"),
+            (dict(parts, shp=parts["shp"][:-4]), "IMPORT_SHP"),
+        ]:
+            response = post(side, survey_shape_zip(broken))
+            req(
+                response.status_code == 422 and response.json()["code"] == code,
+                f"{side} expected {code}",
+            )
+    print(
+        "E15 native Shapefile import PASS (PointZ, UTF-8/CP1258, optional SHX, deleted ordinal, coordinates and replay)"
+    )
 
 
 def check_csv_import(ctx: Ctx) -> None:
@@ -4026,9 +4142,10 @@ def main() -> int:
         help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
     ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
-    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON and XLSX imports on both APIs.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON, XLSX and Shapefile ZIP imports on both APIs.")
     ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
     ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
+    ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -4073,8 +4190,9 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
-                    if args.native_imports_only or args.xlsx_30k or args.csv_30k:
+                    if args.native_imports_only or args.xlsx_30k or args.csv_30k or args.shape_import_30k:
                         if args.native_imports_only:
+                            check_shape_import(ctx)
                             check_csv_import(ctx)
                             check_geojson_import(ctx)
                             check_xlsx_import(ctx)
@@ -4082,6 +4200,8 @@ def main() -> int:
                             check_tabular_scale(ctx, "xlsx")
                         if args.csv_30k:
                             check_tabular_scale(ctx, "csv")
+                        if args.shape_import_30k:
+                            check_tabular_scale(ctx, "shapefile_zip")
                         if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
                             return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
@@ -4177,6 +4297,11 @@ def main() -> int:
                                     (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
                             req(saved == [("Phiếu khảo sát; A\r\nTổ 3",)], "CSV multiline source, leading zeros or duplicate evidence")
                             print("E15 Workbench CSV PASS (semicolon, multiline source, original row 5 and replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='Số 12A' AND origin='survey' AND source_reference='Thửa mới'",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("Thửa mới",)], "Workbench Shapefile round-trip lost DBF data or duplicated evidence")
+                            print("E15 Workbench Shapefile import PASS (exported ZIP, explicit source CRS, DBF names and replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
                         return 0

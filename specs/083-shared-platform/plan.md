@@ -208,3 +208,11 @@ Từ **Nhập & đối soát**, chọn tệp CSV, ghép tên cột và nhập v�
 Chromium trên Windows đã nhập số **0009** từ tệp có BOM, một dòng trống và tham chiếu có dấu chấm phẩy cùng dấu xuống dòng trong ngoặc kép. Workbench báo thiếu số nhà ở **dòng 5**. PostGIS lưu nguyên số nhà và nội dung tham chiếu. Gửi lại tệp trả về lô cũ, và gỡ/cài lại plugin giữ lịch sử nhập.
 
 Chạy `cargo test --locked -p openvietgis-api-rust --lib house_numbering::file_codec::csv_import` và `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --csv-30k --export-browser` với PostGIS thử nghiệm. Cả FastAPI và Rust đã tạo lô 30.000 số nhà trên cùng máy Windows rồi đọc lại lô của nhau. Đối chiếu từng giá trị sau khi gửi lại. Lần đo cục bộ gồm đọc tệp, ghi chứng cứ và trả biên nhận mất 6,12 giây với Rust debug và 15,28 giây với FastAPI. Bộ này chưa đo Desktop đóng gói hay Mobile.
+
+## Nhập Shapefile số nhà
+
+Từ **Nhập & đối soát**, chọn gói ZIP có một lớp, khai báo EPSG của tọa độ nguồn và ghép cột số nhà với trường DBF. Hệ thống kiểm tra mã EPSG trong PostGIS. Tọa độ điểm giữ nguyên đơn vị nguồn. Người dùng đối chiếu mã EPSG với hồ sơ đo hoặc PRJ đi kèm. CPG khai báo bảng mã của DBF. Khi thiếu CPG, bộ đọc dùng UTF-8.
+
+SHP và DBF ghép theo vị trí vật lý. Nếu dòng thứ hai đã đánh dấu xóa, thuộc tính dòng thứ tư vẫn đi với điểm thứ tư. Có SHX thì kiểm từng vị trí và độ dài. Mỗi gói nhận tối đa 1.024 mục và 64 MiB sau giải nén. Mỗi lần nhập tối đa 50.000 bản ghi còn hiệu lực. Mẫu [ogr-survey.zip](../../apps/api-rust/src/house_numbering/file_codec/fixtures/ogr-survey.zip) được tạo bằng GDAL trên Windows, gồm một PointZ, một hình học rỗng, mã có số 0 đầu, chữ tiếng Việt và thuộc tính số, logic.
+
+Chạy `cargo test --locked -p openvietgis-api-rust --lib house_numbering::file_codec::shape_import` và `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --shape-import-30k --export-browser` trên PostGIS thử nghiệm. Bài HTTP kiểm UTF-8 và Windows-1258, chỉ mục hỏng, hai lô 30.000 số nhà và gửi lại giữa hai API. Chromium xuất Shapefile từ plugin số nhà, thử một ZIP lỗi, nhập lại gói vừa xuất và đối chiếu **Số 12A** cùng **Thửa mới** trong PostGIS. Phạm vi kiểm tra là Web và API trên Windows. Desktop đóng gói và Mobile có cổng nghiệm thu riêng.

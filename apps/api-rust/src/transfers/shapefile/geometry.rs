@@ -1,6 +1,6 @@
 use crate::transfers::codec::Geom;
 
-pub(super) fn header(bytes: &[u8]) -> Option<i32> {
+pub(crate) fn header(bytes: &[u8]) -> Option<i32> {
     let h = bytes.get(..100)?;
     let length = u32::from_be_bytes(h[24..28].try_into().ok()?);
     if h[..4] != 9994u32.to_be_bytes()
@@ -18,19 +18,26 @@ pub(super) fn record<'a>(
     idx: usize,
     expected: &mut usize,
 ) -> Option<&'a [u8]> {
-    let pos = 100 + idx * 8;
-    let entry = shx.get(pos..pos + 8)?;
-    let offset = usize::try_from(u32::from_be_bytes(entry[..4].try_into().ok()?))
-        .ok()?
-        .checked_mul(2)?;
-    if offset != *expected {
-        return None;
-    }
+    next_record(shp, Some(shx), idx, expected)
+}
+
+pub(crate) fn next_record<'a>(
+    shp: &'a [u8],
+    shx: Option<&[u8]>,
+    idx: usize,
+    expected: &mut usize,
+) -> Option<&'a [u8]> {
+    let offset = *expected;
     let head = shp.get(offset..offset + 8)?;
-    if head[4..] != entry[4..] {
-        return None;
+    if let Some(shx) = shx {
+        let pos = 100 + idx * 8;
+        let entry = shx.get(pos..pos + 8)?;
+        let words = u32::from_be_bytes(entry[..4].try_into().ok()?);
+        if u64::from(words) * 2 != offset as u64 || head[4..] != entry[4..] {
+            return None;
+        }
     }
-    let length = u32::from_be_bytes(entry[4..].try_into().ok()?) as usize;
+    let length = u32::from_be_bytes(head[4..].try_into().ok()?) as usize;
     let end = offset.checked_add(8)?.checked_add(length.checked_mul(2)?)?;
     let content = shp.get(offset + 8..end)?;
     *expected = end;

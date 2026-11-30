@@ -94,10 +94,11 @@ function ProjectReconciliation({ organizationId, projectId }: Props) {
         <label>Tệp chứng cứ<input type="file" accept=".csv,.xlsx,.geojson,.json,.dxf,.zip" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setSourceCrs(""); }} /></label>
         {file && !format && <p role="alert">Chọn tệp CSV, XLSX, GeoJSON, DXF hoặc Shapefile ZIP.</p>}
         {format === "csv" && <p>Ghép cột theo tên ở dòng đầu của CSV. Khi một ô chứa nhiều dòng văn bản, số dòng báo lỗi là dòng bắt đầu bản ghi trong tệp.</p>}
+        {format === "shapefile_zip" && <p>Ghép theo tên cột trong bảng DBF, ví dụ HOUSE_NUMB cho số nhà trong gói xuất từ Workbench. Với lớp điểm, có thể ghép _x hoặc _y để lấy tọa độ nguồn. Gửi kèm tệp CPG khi bảng thuộc tính dùng Windows-1258.</p>}
         {format === "xlsx" && <p>Nhập trang tính đầu tiên theo thứ tự trong Excel. Dùng tên cột ở dòng tiêu đề. Ô công thức dùng kết quả đã lưu trong tệp.</p>}
         {spatial && <label>Mã EPSG của tệp nguồn<input type="number" min="1" max="2147483647" step="1" required value={sourceCrs}
           placeholder="Ví dụ 4326" onChange={(e) => setSourceCrs(e.target.value)} /></label>}
-        <label>Nguồn<select value={origin} onChange={(e) => setOrigin(e.target.value)}><option value="certificate">Giấy chứng nhận</option><option value="cad">CAD</option><option value="survey">Khảo sát</option><option value="legacy">Dữ liệu cũ</option></select></label>
+        <label>Nguồn<select aria-label="Nguồn" value={origin} onChange={(e) => setOrigin(e.target.value)}><option value="certificate">Giấy chứng nhận</option><option value="cad">CAD</option><option value="survey">Khảo sát</option><option value="legacy">Dữ liệu cũ</option></select></label>
         <label>Tham chiếu nguồn<input value={sourceRef} onChange={(e) => setSourceRef(e.target.value)} /></label>
         {typeof mapping === "string"
           ? <label>Ghép cột nguồn (JSON)<textarea value={mapping} onChange={e => setMapping(e.target.value)} /></label>

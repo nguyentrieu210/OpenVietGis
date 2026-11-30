@@ -7,8 +7,8 @@ use zip::ZipArchive;
 
 const BYTES: usize = 50 * 1024 * 1024;
 const ENTRIES: usize = 64;
-pub(super) type Parts = BTreeMap<String, Vec<u8>>;
-pub(super) type Groups = BTreeMap<String, Parts>;
+pub(crate) type Parts = BTreeMap<String, Vec<u8>>;
+pub(crate) type Groups = BTreeMap<String, Parts>;
 fn invalid() -> InputError {
     InputError::invalid(
         "INVALID_ZIP",
@@ -17,18 +17,30 @@ fn invalid() -> InputError {
 }
 
 pub(super) fn unpack(data: &[u8]) -> Result<Groups, InputError> {
+    unpack_with_limits(data, ENTRIES, BYTES)
+}
+
+pub(crate) fn unpack_with_limits(
+    data: &[u8],
+    max_entries: usize,
+    max_bytes: usize,
+) -> Result<Groups, InputError> {
     let mut zip = ZipArchive::new(Cursor::new(data))
         .map_err(|_| InputError::invalid("INVALID_ZIP", "Corrupt or invalid ZIP archive."))?;
     let count = super::super::inspection_file::central_count(
         data,
         zip.central_directory_start() as usize,
-        ENTRIES,
+        max_entries,
     )
     .ok_or_else(invalid)?;
-    if count > ENTRIES {
+    if count > max_entries {
         return Err(InputError::limit(
             "ARCHIVE_ENTRY_LIMIT_EXCEEDED",
-            "Archive entry count exceeds maximum of 64.",
+            if max_entries == ENTRIES {
+                "Archive entry count exceeds maximum of 64."
+            } else {
+                "Archive entry count exceeds the allowed limit."
+            },
         ));
     }
     let duplicate = || {
@@ -42,7 +54,7 @@ pub(super) fn unpack(data: &[u8]) -> Result<Groups, InputError> {
     }
     let mut groups = Groups::new();
     let mut seen = HashSet::new();
-    let mut remaining = BYTES;
+    let mut remaining = max_bytes;
     for i in 0..count {
         let raw = zip.by_index_raw(i).map_err(|_| invalid())?;
         let name = raw.name().replace('\\', "/");
@@ -79,7 +91,7 @@ pub(super) fn unpack(data: &[u8]) -> Result<Groups, InputError> {
             }
             continue;
         }
-        if size > BYTES as u64 {
+        if size > max_bytes as u64 {
             return Err(InputError::limit(
                 "ARCHIVE_SIZE_EXCEEDED",
                 "Archive entry exceeds expanded size limit.",

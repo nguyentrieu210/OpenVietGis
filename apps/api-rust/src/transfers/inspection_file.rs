@@ -30,10 +30,10 @@ pub(crate) fn central_count(data: &[u8], start: usize, max: usize) -> Option<usi
 
 const REPORT_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Debug)]
-pub(super) struct InputError {
+pub(crate) struct InputError {
     status: u16,
-    code: &'static str,
-    message: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) message: &'static str,
 }
 impl InputError {
     pub(super) fn invalid(code: &'static str, message: &'static str) -> Self {

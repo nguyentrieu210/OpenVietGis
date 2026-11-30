@@ -1,14 +1,14 @@
 """Isolated E15 byte-format adapter. No database, HTTP, credentials or publication."""
 from __future__ import annotations
+
 import io
 import json
 import resource
-import sys
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from html import escape
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
@@ -17,9 +17,9 @@ resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024,) * 2)
 resource.setrlimit(resource.RLIMIT_CPU, (25, 30))
 resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
 import ezdxf
-import shapefile
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
+
 
 class PlatformValidationError(Exception):
     def __init__(self, message, code="VALIDATION_ERROR"):
@@ -28,11 +28,6 @@ class PlatformValidationError(Exception):
 
 class PlatformConflictError(PlatformValidationError):
     pass
-
-_ALLOWED_FORMATS = {"dxf", "shapefile_zip"}
-_ALLOWED_ORIGINS = {"certificate", "cad", "survey", "legacy", "manual"}
-_ALLOWED_CONFIDENCE = {"authoritative", "observed", "estimated"}
-
 
 @dataclass(frozen=True, slots=True)
 class ParsedImport:
@@ -84,57 +79,6 @@ def _parse_dxf(data: bytes) -> ParsedImport:
             attrs.update({"_x": float(point.x), "_y": float(point.y), "_entity": kind})
             rows.append(attrs)
     return ParsedImport(rows, encoding)
-
-
-def _parse_shapefile_zip(data: bytes) -> ParsedImport:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
-        raise PlatformValidationError(
-            "invalid shapefile zip", code="IMPORT_SHP"
-        ) from exc
-    with archive:
-        names = archive.namelist()
-        shp_names = [n for n in names if PurePosixPath(n).suffix.lower() == ".shp"]
-        if len(shp_names) != 1:
-            raise PlatformValidationError(
-                "zip must contain exactly one .shp", code="IMPORT_SHP"
-            )
-        base = str(PurePosixPath(shp_names[0]).with_suffix(""))
-        members = {
-            PurePosixPath(n).suffix.lower(): n
-            for n in names
-            if str(PurePosixPath(n).with_suffix("")) == base
-        }
-        if ".dbf" not in members:
-            raise PlatformValidationError("shapefile DBF missing", code="IMPORT_SHP")
-        reader = shapefile.Reader(
-            shp=io.BytesIO(archive.read(members[".shp"])),
-            shx=io.BytesIO(archive.read(members[".shx"]))
-            if ".shx" in members
-            else None,
-            dbf=io.BytesIO(archive.read(members[".dbf"])),
-        )
-        fields = [field[0] for field in reader.fields[1:]]
-        rows: list[dict[str, Any]] = []
-        for sr in reader.iterShapeRecords():
-            row = dict(zip(fields, list(sr.record), strict=False))
-            if sr.shape.shapeType in {1, 11, 21} and sr.shape.points:
-                row["_x"], row["_y"] = sr.shape.points[0][:2]
-            row["_shape_type"] = int(sr.shape.shapeType)
-            rows.append(row)
-        reader.close()
-    return ParsedImport(rows, None)
-
-
-def parse_import(source_format: str, data: bytes) -> ParsedImport:
-    if source_format not in _ALLOWED_FORMATS:
-        raise PlatformValidationError("unsupported import format", code="IMPORT_FORMAT")
-    parser = {
-        "dxf": _parse_dxf,
-        "shapefile_zip": _parse_shapefile_zip,
-    }[source_format]
-    return parser(data)
 
 
 def _font(size: int, *, bold: bool = False) -> ImageFont.ImageFont:
@@ -666,26 +610,14 @@ def plates_pdf(
     return pdf(pages)
 
 
-def bounded_archive(data):
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        entries = archive.infolist()
-        names = [i.filename.replace("\\", "/") for i in entries]
-        if (len(entries) > 1024 or sum(i.file_size for i in entries) > 64 * 1024 * 1024
-                or len(set(names)) != len(names)
-                or any(n.startswith("/") or ".." in n.split("/") or ":" in n
-                       for n in names)
-                or any(i.flag_bits & 1 or (i.external_attr >> 16) & 0o170000 == 0o120000
-                       for i in entries)):
-            raise PlatformValidationError("unsafe archive", code="IMPORT_ARCHIVE")
-
 def run(req):
     action = req["action"]
     if action == "parse":
         data = Path("input.bin").read_bytes()
         fmt = req["format"]
-        if fmt == "shapefile_zip":
-            bounded_archive(data)
-        parsed = parse_import(fmt, data)
+        if fmt != "dxf":
+            raise PlatformValidationError("unsupported import format", code="IMPORT_FORMAT")
+        parsed = _parse_dxf(data)
         if len(parsed.rows) > 50000:
             raise PlatformValidationError("too many import rows", code="IMPORT_ROW_LIMIT")
         result = {"rows": parsed.rows, "encoding": parsed.encoding}
@@ -727,6 +659,6 @@ if __name__ == "__main__":
     except PlatformValidationError as error:
         print(json.dumps({"ok": False, "code": error.code, "message": str(error),
                           "conflict": isinstance(error, PlatformConflictError)}))
-    except Exception:
+    except Exception:  # noqa: BLE001 - the worker must return a structured error to its caller
         print(json.dumps({"ok": False, "code": "FORMAT_ENGINE_FAILED",
                           "message": "Unable to process format payload"}))

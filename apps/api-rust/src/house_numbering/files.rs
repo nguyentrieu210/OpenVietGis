@@ -265,7 +265,7 @@ async fn import_evidence(
         .as_array()
         .filter(|r| r.len() <= 50000)
         .ok_or_else(|| AppError::internal("invalid import rows"))?;
-    let row_numbers: Option<Vec<u32>> = if matches!(format, "csv" | "xlsx") {
+    let row_numbers: Option<Vec<u32>> = if matches!(format, "csv" | "xlsx" | "shapefile_zip") {
         let numbers = parsed["row_numbers"]
             .as_array()
             .filter(|numbers| numbers.len() == rows.len())
