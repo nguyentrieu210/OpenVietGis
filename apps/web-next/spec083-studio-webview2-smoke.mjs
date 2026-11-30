@@ -121,6 +121,46 @@ await withStudio(async page => {
   assert.deepEqual(await readPoint(page),savedPoint);
 });
 console.log("PASS Windows WebView2 with native Rust IPC: point created on map, identical UUID, revision and coordinates after save, process restart and reopen via ATTR and ribbon");
+await withStudio(async page => {
+  const {first, second, occupied}=await page.evaluate(async()=>{
+    const invoke=window.__TAURI__.core.invoke;
+    const first=(await invoke("unified_create")).id;
+    const second=(await invoke("unified_create")).id;
+    const occupied=(await invoke("unified_open",{id:second})).handle;
+    return {first,second,occupied};
+  });
+  const modes=page.getByRole("navigation",{name:"Không gian làm việc"});
+  await modes.getByRole("button",{name:"CAD",exact:true}).click();
+  const picker=page.getByRole("dialog",{name:"Mở dự án"});
+  const search=picker.getByRole("textbox",{name:"Tìm dự án"});
+  async function choose(id){
+    await search.fill(id);
+    await expect(picker.locator(".ovg-ws-card")).toHaveCount(1);
+    await search.press("Enter");
+  }
+  await command(page,"OPEN");await choose(first);
+  await expect(picker).toHaveCount(0);
+  await expect(page.getByTitle(first,{exact:true})).toBeVisible();
+  await command(page,"OPEN");await choose(second);
+  await expect(picker.getByRole("alert")).toContainText("RESOURCE_LIMIT");
+  await search.press("Escape");
+  await expect(page.getByTitle(first,{exact:true})).toBeVisible();
+  await page.evaluate(handle=>window.__TAURI__.core.invoke("unified_close",{handle}),occupied);
+  await command(page,"OPEN");await choose(second);
+  await expect(page.getByTitle(second,{exact:true})).toBeVisible();
+  // Opening the former project again must succeed once its UI session has closed.
+  await modes.getByRole("button",{name:"Plugin",exact:true}).click();
+  await command(page,"OPEN");await choose(first);
+  await expect(picker).toHaveCount(0);
+  const free=await page.evaluate(async id=>{
+    const invoke=window.__TAURI__.core.invoke;
+    const opened=await invoke("unified_open",{id});
+    await invoke("unified_close",{handle:opened.handle});
+    return opened.id;
+  },second);
+  assert.equal(free,second);
+});
+console.log("PASS Windows WebView2 SQLite project switch via CAD and Plugin, including occupied target and handle release");
 if (process.env.OVG_STUDIO_OGRINFO) {
   const [project] = await readdir(store,{withFileTypes:true});
   assert.ok(project?.isDirectory());

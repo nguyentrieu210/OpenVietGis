@@ -34,7 +34,7 @@ try{
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
   else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",status:"active"},...(process.env.OVG_RIBBON_ONLY==="1"?[{id:"other-org",name:"Second organization",status:"active"}]:[])];
   else if(otherOrgDenied&&p.endsWith("/organizations/other-org/projects"))return route.fulfill({status:403,json:{detail:"Access denied"}});
-  else if(p.endsWith("/organizations/other-org/projects"))body=[{id:"other-project",organization_id:"other-org",name:"Other map",status:"active"}];
+  else if(p.endsWith("/organizations/other-org/projects"))body=[{id:"other-project",organization_id:"other-org",name:"Bản đồ Đường tỉnh",status:"active"}];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Spatial project",status:"active"}];
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:process.env.OVG_SHELL_ONLY==="1"?{longitude:105,latitude:20,zoom:7,bearing:0,pitch:0,crs:4326}:null}};
@@ -122,7 +122,7 @@ try{
   let picker=await openPicker();
   await expect(picker.getByRole("textbox",{name:"Tìm dự án"})).toBeFocused();
   await picker.getByRole("button",{name:/Second organization/}).click();
-  await expect(picker.getByRole("button",{name:/Other map/})).toBeVisible();
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh/})).toBeVisible();
   await expect(picker.getByRole("button",{name:/Spatial project/})).toHaveCount(0);
   assert.equal(page.url(),previousUrl);
   await page.keyboard.press("Escape");
@@ -136,13 +136,17 @@ try{
   otherOrgDenied=true;
   await picker.getByRole("button",{name:/Second organization/}).click();
   await expect(picker.getByRole("alert")).toHaveText("Không tải được danh sách dự án.");
-  await expect(picker.getByRole("button",{name:/Other map|Spatial project/})).toHaveCount(0);
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh|Spatial project/})).toHaveCount(0);
   assert.equal(page.url(),previousUrl);
   otherOrgDenied=false;
   await picker.getByRole("button",{name:/Fixture/}).click();
   await picker.getByRole("button",{name:/Second organization/}).click();
-  await picker.getByRole("button",{name:/Other map/}).click();
-  await expect(page.locator(".ovg-ws-trigger")).toContainText("Other map");
+  const projectSearch=picker.getByRole("textbox",{name:"Tìm dự án"});
+  await projectSearch.fill("ban do duong tinh");
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh/})).toBeVisible();
+  await projectSearch.fill("other-project");
+  await projectSearch.press("Enter");
+  await expect(page.locator(".ovg-ws-trigger")).toContainText("Bản đồ Đường tỉnh");
   assert.equal(new URL(page.url()).pathname,"/app/organizations/other-org/projects/other-project/spatial");
   assert.deepEqual(errors,[]);
   console.log("PASS Web ribbon: layer menu, keyboard focus, unaccented search and attribute table by command ID");

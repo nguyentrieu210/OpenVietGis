@@ -268,3 +268,10 @@ Trong **Hồ sơ & biển số**, chọn công trình, loại hồ sơ và phiê
 Chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --documents` với PostGIS thử, Chromium và pypdf. Chromium phát hành ba hiện vật, đối chiếu SHA-256 khi tải, chuyển sang công trình thứ hai, thử in biển chưa duyệt rồi tạo phiếu kiểm tra dự thảo. Bài thử đọc lại phần chữ trong DOCX bằng XML, so với FastAPI, kiểm kích thước vật lý của biển và kiểm tài khoản ngoài dự án. Với đường trong EPSG:3857 và điểm GPS trong EPSG:4326, kiểm tra vị trí vòng tròn trên ảnh từng sơ đồ. Ảnh trong DOCX và PDF của cùng hồ sơ phải có cùng pixel.
 
 PDF hồ sơ gồm phần thông tin có thể tìm kiếm và ba sơ đồ. DOCX giữ phần thông tin có thể chỉnh sửa, chèn ba ảnh PNG trong khổ giấy A4. Trên Windows, một bộ mẫu tiếng Việt đã mở lại bằng Microsoft Word và xuất ra bốn trang. Bản in vật lý và các host khác tiếp tục được kiểm theo ma trận phát hành.
+
+
+## Đổi dự án SQLite trong Studio
+
+Từ CAD, 3D, Phân tích, Plugin và In & xuất bản, mở hộp **Mở dự án** bằng menu hoặc `OPEN`. Tìm theo mã đầy đủ rồi nhấn Enter khi còn một kết quả. Studio đọc danh mục lớp và tài nguyên của kho đích trước khi đóng phiên hiện tại. Hủy thao tác hoặc bị trình CAD từ chối đóng phiên phải giữ bản nháp tại dự án nguồn.
+
+Bài `apps/web-next/spec074-studio-edit-smoke.mjs` chạy Chromium với IPC fixture, kiểm bản nháp khi hủy, khi bị từ chối và sau khi chuyển thành công. Bài `apps/web-next/spec083-studio-webview2-smoke.mjs` chạy EXE Windows với hai kho SQLite thật. Giữ một handle trên kho đích, kiểm lỗi trong hộp chọn, mở lại khi handle được trả và chuyển về kho đầu từ Plugin. Bài Web `qgis-parity-keyboard-smoke.mjs` ở chế độ `OVG_RIBBON_ONLY=1` kiểm đổi tổ chức, lọc dấu tiếng Việt và mở bằng mã.

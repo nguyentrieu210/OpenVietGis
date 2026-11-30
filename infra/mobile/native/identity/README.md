@@ -4,7 +4,7 @@ This Android bridge requires Android 12/API 31 or later and a verified HTTPS App
 
 After the generated Flutter host's media-provider installer, run:
 ```sh
-python3 infra/mobile/install-identity-links.py /absolute/repo /absolute/generated-host REVIEWED_DNS_HOST
+cargo run --quiet --locked --manifest-path infra/mobile/build-tools/Cargo.toml -- android-identity-links /absolute/generated-host REVIEWED_DNS_HOST
 ```
 
 The release operator must provision the actual Android application ID and signing certificate SHA-256 in the host's Digital Asset Links association at /.well-known/assetlinks.json. Never use example fingerprints or debug certificates for a production host. The application checks DomainVerificationManager for DOMAIN_STATE_VERIFIED, not merely user-selected link handling. No arbitrary self-host origin, HTTP, custom scheme or manual token paste is supported. The browser grant returns to /mobile/callback using a fragment; the Android Activity clears the received URI, keeps the callback in memory only and requires a pending attempt. Dart validates exact origin, state and one-time consumption. Cold starts intentionally discard the attempt.
@@ -18,7 +18,7 @@ The iOS adapter accepts an OS-delivered browsing-web NSUserActivity while a sing
 For a reviewed legacy AppDelegate host, after installing the media provider, configure the Runner target's real associated-domains entitlement and signing profile, and publish matching AASA for the actual team/bundle identifier and /mobile/callback path. Then run:
 
 ```sh
-python3 infra/mobile/install-ios-identity-links.py /absolute/repo /absolute/generated-host REVIEWED_DNS_HOST /absolute/generated-host/ios/Runner/Runner.entitlements
+cargo run --quiet --locked --manifest-path infra/mobile/build-tools/Cargo.toml -- ios-identity-links /absolute/generated-host REVIEWED_DNS_HOST /absolute/generated-host/ios/Runner/Runner.entitlements
 ```
 
 The installer refuses unconfigured signing entitlements or scene-based templates. Xcode signing, the AASA association, OS delivery of a fragment callback, and background/foreground behavior must be verified on a real iOS device. The opt-in installer is not part of the default build, and no authentication UI or persisted token store is enabled.

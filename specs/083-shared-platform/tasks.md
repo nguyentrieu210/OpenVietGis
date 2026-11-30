@@ -56,3 +56,7 @@
 - [ ] **A2/A4 · Rust.** Chuyển các caller còn lại trong [kiểm kê chuyển đổi](../../docs/integration/rust-native-port.md). Chạy tiếp trên các host phát hành với dữ liệu 30.000 bản ghi theo ma trận E15.
 - [x] **A3/A5 · In lớp điểm GeoPackage cục bộ.** Mở lại lớp đã sửa, chọn **In & xuất bản** và xuất PDF A4 ngang/dọc. So vị trí điểm trên ảnh bản in với phép chiếu Web Mercator độc lập, kiểm kích thước trang và việc từ chối lớp đã đổi. Profile Windows, Chromium và backend Rust được mô tả trong [plan](plan.md).
 - [ ] **A5 · Liên nền tảng.** Phần Studio, QGIS và bản in của lớp điểm đã có bằng chứng. Tiếp tục đưa cùng dữ liệu qua Web/PostGIS và Mobile, sửa offline, reconnect, giải quyết xung đột và restore. Đối chiếu kết quả với fixture ban đầu cộng các thay đổi đã được duyệt.
+
+
+- [x] **A1/A3 · Đổi dự án SQLite từ Workbench.** Đã kiểm lệnh OPEN trên Web và đường vào CAD, Plugin trên Studio Windows. Chromium kiểm bản nháp và trường hợp CAD từ chối đóng. WebView2 dùng IPC Rust thật để giữ, trả và mở lại kho đích. [Ca kiểm](plan.md#đổi-dự-án-sqlite-trong-studio).
+- [x] **A4 · Cài liên kết đăng nhập vào host Flutter.** Hai lệnh Rust thay trình cài Python cho Android App Links và iOS Universal Links. Đã đối chiếu 19 trường hợp với bản trước. Nghiệm thu đăng nhập trên điện thoại có cấu hình ký thật vẫn mở. [Phạm vi](../../docs/integration/rust-native-port.md#liên-kết-đăng-nhập-android-và-ios).

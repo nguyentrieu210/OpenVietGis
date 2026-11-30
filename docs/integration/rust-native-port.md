@@ -19,6 +19,12 @@ Lệnh tái lập danh sách đầy đủ: `git ls-tree -r --name-only b7c448804
 
 Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả về để gán owner; không phân loại theo ngôn ngữ dựa trên số lượng dòng.
 
+## Liên kết đăng nhập Android và iOS
+
+`ovg-mobile-build android-identity-links` và `ios-identity-links` thay hai trình cài Python trong `infra/mobile`. Chúng nối callback HTTPS và kho credential của hệ điều hành vào host Flutter đã tạo. Các lệnh và cấu hình ký tương ứng nằm trong [hướng dẫn tích hợp](../../infra/mobile/native/identity/README.md).
+
+Trên Windows, so sánh CLI Rust với hai script ở commit `00c57557` trên 10 mẫu Android và 9 mẫu iOS. So cây XML gồm namespace, thuộc tính và thứ tự node, nội dung Kotlin, Swift và các giá trị plist kể cả đầu vào dạng binary. Kiểm tra tệp trước và sau khi từ chối tên miền, chế độ khởi chạy, liên kết đã xác minh, cấu hình ký, template không phù hợp và lần cài thứ hai. Chạy hồi quy bằng `cargo test --locked --manifest-path infra/mobile/build-tools/Cargo.toml`. Kiểm liên kết đã ký trên thiết bị thật thuộc nghiệm thu SPEC 073.
+
 ## Kiểm kê và nghiệm thu giao diện QGIS
 
 `qgis-parity` thay hai CLI Python của SPEC 065. Đã sửa 96 đường dẫn nguồn bị cũ sau khi tách các thư mục Web. Trên cùng cây nguồn ở Windows, hai bản sinh tệp JSON trùng từng byte, gồm 105 lần khai báo alias, 157 lần khai báo route và 71 tiêu chí. Chế độ kiểm kê xác nhận đủ ánh xạ. Chế độ nghiệm thu vẫn trả mã lỗi 1 và cùng danh sách 71 tiêu chí thiếu bằng chứng. Sau khi chuyển hai CLI, Git còn theo dõi 760 tệp Python. [Lệnh tái lập](../../specs/065-qgis-ux-parity/quickstart.md).

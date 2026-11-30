@@ -1,3 +1,5 @@
+mod android_identity;
+mod ios_identity;
 mod local_tiles;
 
 use serde_json::Value;
@@ -5,6 +7,19 @@ use std::{env, error::Error, fs, path::Path};
 use toml_edit::{value, DocumentMut};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn valid_link_domain(domain: &str) -> bool {
+    domain.len() <= 253
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
 
 fn copy_sources(source: &Path, destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
@@ -141,6 +156,14 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [cmd, repo, host] if cmd == "prepare" => prepare(Path::new(repo), Path::new(host)),
         [cmd, host] if cmd == "ios" => prepare_ios(Path::new(host)),
+        [cmd, host, domain] if cmd == "android-identity-links" => android_identity::install(
+            Path::new(host), domain.to_str().ok_or("Expected reviewed HTTPS DNS host")?,
+        ),
+        [cmd, host, domain, entitlements] if cmd == "ios-identity-links" => ios_identity::install(
+            Path::new(host),
+            domain.to_str().ok_or("Expected reviewed DNS host")?,
+            Path::new(entitlements),
+        ),
         [cmd, host] if cmd == "local-tiles" => local_tiles::configure(Path::new(host)),
         [cmd, file] if cmd == "check-graph" => {
             let metadata = serde_json::from_reader(fs::File::open(file)?)?;
@@ -152,7 +175,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => Err(
-            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | local-tiles HOST | check-graph METADATA".into(),
+            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | android-identity-links HOST DOMAIN | ios-identity-links HOST DOMAIN ENTITLEMENTS | local-tiles HOST | check-graph METADATA".into(),
         ),
     }
 }

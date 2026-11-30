@@ -60,3 +60,6 @@ Bao phủ toàn bộ Python do dự án sở hữu, gồm service, module, codec
 | A5 | A1–A4 và gate module | QGIS, PostGIS, object storage, bộ cài | Một SHA tích hợp, lệnh/exit/artifact, dữ liệu đối chiếu, thiết bị và reviewer độc lập |
 
 Constitution check: giữ module dọc ngoài core, dữ liệu có CRS, tenant isolation, revision/audit, adapter theo capability. Thay đổi có thể triển khai riêng theo dependency. Evidence cũ dùng làm baseline. Trạng thái hoàn thành dựa trên kết quả của chính commit ứng viên.
+
+
+Khi đổi dự án bằng menu hoặc lệnh `OPEN`, người dùng có thể tìm bằng tên tiếng Việt không dấu hoặc mã dự án đầy đủ. Chỉ kết thúc phiên hiện tại khi dự án đích đã đọc được và người dùng đã xác nhận xử lý bản nháp. Nếu kho đích đang bận, giữ khung làm việc, dữ liệu đang nhập và kết quả tìm để người dùng có thể thử lại.

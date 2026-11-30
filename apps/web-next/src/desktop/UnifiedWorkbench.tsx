@@ -1,4 +1,5 @@
 import {observeMapSize} from "../map-resize";
+import {ProjectOpenDialog} from "../ProjectOpenDialog";
 import {RenderScheduler,parseTile} from "./resourceScheduler";
 import FrameProbePanel from "./FrameProbePanel";
 import {exportMapLayout} from "./mapLayout";
@@ -19,23 +20,70 @@ import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 export type AdvancedMode="cad"|"scene"|"analysis"|"layout"|"plugins";
-export default function UnifiedWorkbench({docked=true,mode="cad"}:{docked?:boolean;mode?:AdvancedMode}){
+type Props={docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void};
+type Session={opened:Opened;catalog:UnifiedCatalog;assets:PersistentAsset[]};
+
+export default function UnifiedWorkbench(props:Props){
+ const [session,setSession]=useState<Session>();
+ const owner=useRef<Opened|undefined>(undefined);
+ const mounted=useRef(true);
+ useEffect(()=>{
+   mounted.current=true;
+   return ()=>{
+     mounted.current=false;
+     const previous=owner.current;
+     owner.current=undefined;
+     if(previous)void unified.close(previous.handle).catch(()=>{});
+   };
+ },[]);
+ async function activate(id:string){
+   const candidate=await unified.open(id);
+   let committed=false;
+   try{
+     const [catalog,assets]=await Promise.all([unified.catalog(candidate.handle),unifiedAssets.list(candidate.handle)]);
+     if(!mounted.current)return;
+     const previous=owner.current;
+     if(previous){
+       // The native editor may veto closing its project. Keep the old panel and draft until it succeeds.
+       owner.current=undefined;
+       try{await unified.close(previous.handle)}catch(error){
+         if(mounted.current)owner.current=previous;
+         else await unified.close(previous.handle).catch(()=>{});
+         throw error;
+       }
+     }
+     if(!mounted.current)return;
+     owner.current=candidate;
+     committed=true;
+     setSession({opened:candidate,catalog,assets});
+     props.onPick(false);
+   }finally{
+     if(!committed)await unified.close(candidate.handle);
+   }
+ }
+ return <UnifiedProject key={session?.opened.handle??"home"} {...props} session={session} activate={activate}/>;
+}
+
+function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,session,activate}:Props & {session?:Session;activate:(id:string)=>Promise<void>}){
  const [mapHost,setMapHost]=useState<HTMLDivElement|null>(null);
- const [projects,setProjects]=useState<Project[]>([]),[opened,setOpened]=useState<Opened>(),[catalog,setCatalog]=useState<UnifiedCatalog>();
- const [layer,setLayer]=useState(""),[name,setName]=useState(""),[source,setSource]=useState(""),[target,setTarget]=useState(""),[kind,setKind]=useState("one_many");
+ const opened=session?.opened;
+ const [catalog,setCatalog]=useState(session?.catalog);
+ const [projects,setProjects]=useState<Project[]>([]),[listing,setListing]=useState(false),[pickerError,setPickerError]=useState("");
+ const [layer,setLayer]=useState(session?.catalog.layers[0]?.id??""),[name,setName]=useState(""),[source,setSource]=useState(""),[target,setTarget]=useState(""),[kind,setKind]=useState("one_many");
  const [batch,setBatch]=useState('{"edits":[],"links":[]}'),[filter,setFilter]=useState("[]"),[relation,setRelation]=useState(""),[sourceId,setSourceId]=useState("");
  const queryLayer=useRef("");
  const [schema,setSchema]=useState("[]"),[cursor,setCursor]=useState<UnifiedCursor|null>(null),[rows,setRows]=useState<GeoJSON.Feature[]>([]);
- const [tileMode,setTileMode]=useState(true),[visibleLayers,setVisibleLayers]=useState<string[]>([]);
+ const [tileMode,setTileMode]=useState(true),[visibleLayers,setVisibleLayers]=useState<string[]>(()=>session?.catalog.layers.slice(0,1).map(l=>l.id)??[]);
  const [native,setNative]=useState<NativeProviderStatus>(),[nativeOutput,setNativeOutput]=useState("");
  const [ogrBulkName,setOgrBulkName]=useState("Import OGR"),[ogrRequest,setOgrRequest]=useState<string>(),[tiffMap,setTiffMap]=useState(false),[tiffStyle,setTiffStyle]=useState<{band:number;min:number;max:number}>({band:1,min:0,max:255}),[stretchMin,setStretchMin]=useState("0"),[stretchMax,setStretchMax]=useState("255");
  const [ogrIndex,setOgrIndex]=useState("0"),[fromCrs,setFromCrs]=useState("4326"),[toCrs,setToCrs]=useState("3857"),[xyText,setXyText]=useState("[[106.7,11]]"),[band,setBand]=useState("1");
- const [persisted,setPersisted]=useState<PersistentAsset[]>([]),[bulkName,setBulkName]=useState("Import NDJSON");
+ const [persisted,setPersisted]=useState<PersistentAsset[]>(session?.assets??[]),[bulkName,setBulkName]=useState("Import NDJSON");
  const [asset,setAsset]=useState<UnifiedAsset>(),[assetKind,setAssetKind]=useState<UnifiedAssetKind>("cad"),[assetEpsg,setAssetEpsg]=useState("4326"),[assetChunk,setAssetChunk]=useState("0"),[assetWindow,setAssetWindow]=useState("0,0,256,256"),[assetBounds,setAssetBounds]=useState(""),[assetLod,setAssetLod]=useState("0"),[assetPreview,setAssetPreview]=useState(""),[rasterImage,setRasterImage]=useState("");
  const [displays,setDisplays]=useState<WorkspaceDisplay[]>([]);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
+ useEffect(()=>{onBusy(busy);return ()=>onBusy(false)},[busy,onBusy]);
  useEffect(()=>{if(mode==="cad")setAssetKind("cad");else if(mode==="scene")setAssetKind("glb")},[mode]);
- const active=useRef<Opened|undefined>(undefined),locked=useRef(false),alive=useRef(true),map=useRef<maplibregl.Map|undefined>(undefined);
+ const active=useRef(opened),locked=useRef(false),alive=useRef(true),map=useRef<maplibregl.Map|undefined>(undefined);
  const refreshEpoch=useRef(0);
  const scheduler=useRef(new RenderScheduler()).current;
  const renderScope=useRef("");const allowed=useRef<{handle:string;revision:string;layers:Set<string>;asset?:UnifiedAsset;style:typeof tiffStyle}|undefined>(undefined);
@@ -46,8 +94,29 @@ export default function UnifiedWorkbench({docked=true,mode="cad"}:{docked?:boole
 
  const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;scheduler.activate("");allowed.current=undefined;renderScope.current="";const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>{const a=v.filter(id=>c.layers.some(l=>l.id===id));return a.length?a:c.layers.slice(0,1).map(l=>l.id)});setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);queryLayer.current="";setBatch('{"edits":[],"links":[]}');for(const id of ["edit-preview","processing-preview"])(map.current?.getSource(id) as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
  const run=async(f:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setMessage("");try{await f()}catch(e){if(alive.current)setMessage(String(e))}finally{locked.current=false;if(alive.current)setBusy(false)}};
- const open=async(id:string)=>{if(active.current?.id===id)return;if(active.current){if((vertexEdit||batch!=='{"edits":[],"links":[]}'&&batch.trim()!=='')&&!window.confirm("Chuyển dự án và bỏ nháp chưa ghi?"))return;setGlobe(false);setVertexEdit(false);setPicked(undefined);setSnap(undefined);await unified.close(active.current.handle);active.current=undefined;setOpened(undefined);setCatalog(undefined);setAsset(undefined);setAssetPreview("");setRasterImage("");setPersisted([])}const w=await unified.open(id);if(!alive.current){await unified.close(w.handle);return}active.current=w;setOpened(w);setVisibleLayers([]);await refresh(w.handle)};
- useEffect(()=>{alive.current=true;void run(async()=>{setProjects(await unified.list());setNative(await nativeProviders.status())});return()=>{alive.current=false;if(active.current)void unified.close(active.current.handle).catch(()=>{})}},[]);
+ const open=async(id:string)=>{
+   if(opened?.id===id){onPick(false);return;}
+   if(opened&&(vertexEdit||batch.trim()!==''&&batch!=='{"edits":[],"links":[]}')&&!window.confirm("Chuyển dự án và bỏ nháp chưa ghi?"))return;
+   await activate(id);
+ };
+ useEffect(()=>{
+   alive.current=true;
+   void nativeProviders.status().then(value=>{if(alive.current)setNative(value)}).catch(error=>{if(alive.current)setMessage(String(error))});
+   return()=>{alive.current=false};
+ },[]);
+ useEffect(()=>{
+   if(!pickingProject)return;
+   let current=true;
+   setProjects([]);setPickerError("");setListing(true);
+   void unified.list().then(items=>{if(current)setProjects(items)})
+     .catch(error=>{if(current)setPickerError("Không đọc được danh sách dự án. "+String(error))})
+     .finally(()=>{if(current)setListing(false)});
+   return()=>{current=false};
+ },[pickingProject]);
+ const pickProject=(id:string)=>void run(async()=>{
+   setPickerError("");
+   try{await open(id)}catch(error){if(alive.current)setPickerError("Không mở được dự án. "+String(error))}
+ });
  useEffect(()=>{if(!mapHost)return;setReady(false);
  maplibregl.addProtocol("ovgwork",async(params,abort)=>{
   const t=parseTile(params.url),a=allowed.current,scope=renderScope.current;
@@ -214,8 +283,9 @@ export default function UnifiedWorkbench({docked=true,mode="cad"}:{docked?:boole
  const option=(id:string)=>catalog?.layers.find(l=>l.id===id)?.name??id;
  const controls=<div className="ovg-local-tools"><strong>Kho thống nhất · thử nghiệm (dự án mới)</strong>
  <button disabled={busy} onClick={()=>void run(async()=>setDisplays(await desktop.displays()))}>Màn hình</button>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void run(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays())})}>{d.name} · {d.key.width}×{d.key.height}{d.current?" (hiện tại)":""}</button>)}
- <button disabled={busy} onClick={()=>void run(async()=>{const p=await unified.create();setProjects(await unified.list());await open(p.id)})}>Tạo dự án ACID</button><button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Khôi phục hoặc nhập bản SQLite thống nhất vào dự án mới? Không ghi đè nguồn."))return;const p=await unified.restore();if(p){setProjects(await unified.list());await open(p.id)}})}>Khôi phục / nhập kho thống nhất</button>
- <select aria-label="Dự án ACID" value={opened?.id??""} disabled={busy} onChange={e=>{if(e.target.value)void run(()=>open(e.target.value))}}><option value="">Chọn dự án</option>{projects.map(p=><option key={p.id} value={p.id}>{p.id.slice(0,8)}</option>)}</select>
+ <button disabled={busy} onClick={()=>void run(async()=>{const p=await unified.create();await open(p.id)})}>Tạo dự án ACID</button><button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Khôi phục hoặc nhập bản SQLite thống nhất vào dự án mới? Không ghi đè nguồn."))return;const p=await unified.restore();if(p)await open(p.id)})}>Khôi phục / nhập kho thống nhất</button>
+ <button type="button" disabled={busy} onClick={()=>onPick(true)}>Mở dự án</button>
+ {opened&&<span title={opened.id}>Dự án {opened.id.slice(0,8)}</span>}
  {opened&&catalog&&<><span>Revision {catalog.revision}</span><button disabled={busy} onClick={()=>void run(async()=>{if(await unified.backup(opened.handle,catalog.revision))setMessage("Đã sao lưu kho thống nhất")})}>Sao lưu SQLite</button><button disabled={!ready||busy} aria-pressed={tileMode} onClick={()=>{if(!visibleLayers.length&&layer)setVisibleLayers([layer]);setTileMode(v=>!v)}}>MVT nhiều lớp</button>{tileMode&&catalog.layers.map(l=><label key={l.id}><input type="checkbox" checked={visibleLayers.includes(l.id)} onChange={()=>setVisibleLayers(v=>v.includes(l.id)?v.filter(x=>x!==l.id):v.length<8?[...v,l.id]:v)}/>{l.name}</label>)}<button disabled={busy} onClick={()=>void run(()=>refresh(opened.handle))}>Đọc lại</button>
  <input aria-label="Tên lớp" value={name} onChange={e=>setName(e.target.value)}/><button disabled={busy||!name.trim()} onClick={()=>void run(async()=>{await unified.addLayer(opened.handle,name,catalog.revision);setName("");await refresh(opened.handle)})}>Tạo lớp</button>
  <select aria-label="Lớp truy vấn" value={layer} onChange={e=>{setLayer(e.target.value);setCursor(null)}}>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select>
@@ -281,5 +351,9 @@ export default function UnifiedWorkbench({docked=true,mode="cad"}:{docked?:boole
  const processingPanel=opened&&catalog&&<><ProcessingPanel key={opened.handle+":"+catalog.revision} handle={opened.handle} revision={catalog.revision} picked={picked?{layer:pickedLayer,feature:String(picked.id)}:undefined} onPreview={data=>{(map.current?.getSource("processing-preview") as GeoJSONSource|undefined)?.setData(data)}} onCommit={async id=>{await refresh(opened.handle);setLayer(id);setVisibleLayers([id])}}/><LocalPluginPanel expanded={mode==="plugins"} key={"plugin:"+opened.handle+":"+catalog.revision} handle={opened.handle} revision={catalog.revision}/></>;
  const cadPanel=opened&&catalog&&<NativeCadBridgePanel key={"cad-"+opened.handle} handle={opened.handle} revision={catalog.revision} assets={persisted} layer={layer} onChanged={()=>refresh(opened.handle)}/>;
  const attributesPanel=opened&&catalog&&<table><thead><tr><th>Feature ID</th><th>Revision / thuộc tính</th><th>Chỉnh sửa</th></tr></thead><tbody>{rows.map(r=><tr key={String(r.id)}><td>{String(r.id)}</td><td>{JSON.stringify(r.properties)}</td><td><button onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:r.id,expected:r.properties?.revision,geometry:r.geometry,attributes:r.properties?.attributes}],links:[]},null,2))}>Đưa vào batch</button>{r.properties?.attributes?.cad_asset&&<button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Tạo phiên bản DXF từ hình học GIS hiện tại? Chỉ POINT/LINE WGS84, không sửa bản cha."))return;await nativeCad.gisToDxf(opened.handle,layer,String(r.id),catalog.revision);await refresh(opened.handle)})}>GIS → CAD phiên bản mới</button>}</td></tr>)}</tbody></table>;
- return <section className="ovg-local-workbench">{docked?<Suspense fallback={<p role="status">Đang mở Workbench…</p>}><UnifiedDockview focusPanel={mode==="plugins"?(opened&&catalog?"processing":"controls"):undefined} map={mapPanel} controls={controls} tools={tools} data={dataPanel} processing={processingPanel} cad={cadPanel} scene={scene} attributes={attributesPanel} locked={busy||vertexEdit||batch!=='{"edits":[],"links":[]}'&&batch.trim()!==''}/></Suspense>:<>{controls}{mapPanel}{tools}{scene}{opened&&catalog&&<div className="ovg-local-table">{processingPanel}{dataPanel}{cadPanel}{attributesPanel}</div>}</>}<div role="status">{message}</div></section>
+ return <section className="ovg-local-workbench">
+ {pickingProject&&<ProjectOpenDialog location="Dự án SQLite trên máy" activeId={opened?.id}
+   projects={projects.map(p=>({id:p.id,name:"Dự án "+p.id.slice(0,8)}))}
+   loading={listing} opening={busy} error={pickerError} onClose={()=>onPick(false)} onOpen={pickProject}/>}
+ {docked?<Suspense fallback={<p role="status">Đang mở Workbench…</p>}><UnifiedDockview focusPanel={mode==="plugins"?(opened&&catalog?"processing":"controls"):undefined} map={mapPanel} controls={controls} tools={tools} data={dataPanel} processing={processingPanel} cad={cadPanel} scene={scene} attributes={attributesPanel} locked={busy||vertexEdit||batch!=='{"edits":[],"links":[]}'&&batch.trim()!==''}/></Suspense>:<>{controls}{mapPanel}{tools}{scene}{opened&&catalog&&<div className="ovg-local-table">{processingPanel}{dataPanel}{cadPanel}{attributesPanel}</div>}</>}<div role="status">{message}</div></section>
 }

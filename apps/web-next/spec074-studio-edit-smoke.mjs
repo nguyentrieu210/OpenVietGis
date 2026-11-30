@@ -1,4 +1,4 @@
-import {chromium} from '@playwright/test';
+import {chromium,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {preview} from 'vite';
 const server=await preview({build:{outDir:process.env.OVG_STUDIO_DIST??'dist'},preview:{host:'127.0.0.1',port:0,strictPort:true}});
@@ -99,4 +99,64 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.__calls.find(c=>c.command==='desktop_export').args),{handle:'h-layer1',format:'gpkg_layer'});
  assert.deepEqual(errors,[]);
  console.log('PASS desktop application: six window sizes, menu visibility, pointer sash resize, two-project command isolation and close');
+ await page.reload();
+ await page.evaluate(()=>{
+   const original=window.__TAURI__.core.invoke;
+   const ids=['a0000000-0000-0000-0000-000000000001','b0000000-0000-0000-0000-000000000002'];
+   const leases=new Set();
+   window.__switchFixture={ids,leases,denyClose:true};
+   window.__TAURI__.core.invoke=async(command,args)=>{
+     switch(command){
+       case 'unified_list':return ids.map(id=>({id}));
+       case 'unified_open':
+         if(leases.has(args.id))throw Error('RESOURCE_LIMIT');
+         leases.add(args.id);return {id:args.id,handle:args.id};
+       case 'unified_catalog':return {revision:'0',layers:[],relations:[]};
+       case 'unified_asset_list':return [];
+       case 'unified_close':
+         if(args.handle===ids[0]&&window.__switchFixture.denyClose)throw Error('CAD_EDITOR_ACTIVE');
+         leases.delete(args.handle);return;
+       default:return original(command,args);
+     }
+   };
+ });
+ await page.getByRole('navigation',{name:'Không gian làm việc'}).getByRole('button',{name:'CAD',exact:true}).click();
+ const sqlitePicker=page.getByRole('dialog',{name:'Mở dự án'});
+ const projectSearch=sqlitePicker.getByRole('textbox',{name:'Tìm dự án'});
+ const ids=await page.evaluate(()=>window.__switchFixture.ids);
+ async function browse(){
+   await page.keyboard.press('Control+k');
+   const input=page.getByRole('textbox',{name:'Dòng lệnh GIS'});
+   await input.fill('OPEN');await input.press('Enter');
+   await expect(projectSearch).toBeFocused();
+ }
+ async function selectProject(id){
+   await projectSearch.fill(id);
+   await expect(sqlitePicker.locator('.ovg-ws-card')).toHaveCount(1);
+   await projectSearch.press('Enter');
+ }
+ await browse();await selectProject(ids[0]);
+ await expect(sqlitePicker).toHaveCount(0);
+ async function openBatch(){
+   await page.locator('.dv-tab').filter({hasText:'Dữ liệu và tài nguyên'}).click();
+   const section=page.getByTestId('unified-dock-data').locator('details').filter({has:page.getByText('Giao dịch nhiều lớp',{exact:true})});
+   if(await section.getAttribute('open')===null)await section.locator('summary').click();
+   return section.getByRole('textbox',{name:'Batch edits links'});
+ }
+ const draft='{ "edits": [], "links": [] }';
+ const batch=await openBatch();await batch.fill(draft);
+ await browse();await projectSearch.press('Escape');await expect(batch).toHaveValue(draft);
+ await browse();page.once('dialog',dialog=>dialog.dismiss());await selectProject(ids[1]);
+ await expect(sqlitePicker).toBeVisible();
+ page.once('dialog',dialog=>dialog.accept());await selectProject(ids[1]);
+ await expect(sqlitePicker.getByRole('alert')).toContainText('CAD_EDITOR_ACTIVE');
+ assert.deepEqual(await page.evaluate(()=>[...window.__switchFixture.leases]),[ids[0]]);
+ await projectSearch.press('Escape');await expect(batch).toHaveValue(draft);
+ await page.evaluate(()=>{window.__switchFixture.denyClose=false});
+ await browse();page.once('dialog',dialog=>dialog.accept());await selectProject(ids[1]);
+ await expect(sqlitePicker).toHaveCount(0);
+ await expect(await openBatch()).toHaveValue('{"edits":[],"links":[]}');
+ assert.deepEqual(await page.evaluate(()=>[...window.__switchFixture.leases]),[ids[1]]);
+ assert.deepEqual(errors,[]);
+ console.log('PASS SQLite picker in Studio Chromium: keyboard OPEN, full ID, canceled switch, CAD close veto, draft isolation and handle cleanup');
 }finally{await browser.close();server.httpServer.close();server.httpServer.closeAllConnections?.();server.httpServer.unref();}
