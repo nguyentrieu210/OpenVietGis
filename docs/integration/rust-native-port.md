@@ -19,6 +19,10 @@ Lệnh tái lập danh sách đầy đủ: `git ls-tree -r --name-only b7c448804
 
 Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả về để gán owner; không phân loại theo ngôn ngữ dựa trên số lượng dòng.
 
+## Kiểm kê và nghiệm thu giao diện QGIS
+
+`qgis-parity` thay hai CLI Python của SPEC 065. Đã sửa 96 đường dẫn nguồn bị cũ sau khi tách các thư mục Web. Trên cùng cây nguồn ở Windows, hai bản sinh tệp JSON trùng từng byte, gồm 105 lần khai báo alias, 157 lần khai báo route và 71 tiêu chí. Chế độ kiểm kê xác nhận đủ ánh xạ. Chế độ nghiệm thu vẫn trả mã lỗi 1 và cùng danh sách 71 tiêu chí thiếu bằng chứng. Sau khi chuyển hai CLI, Git còn theo dõi 760 tệp Python. [Lệnh tái lập](../../specs/065-qgis-ux-parity/quickstart.md).
+
 ## Ký gói plugin trên máy của nhà phát triển
 
 `marketplace-sign` thay hai CLI Python của SDK đối tác. Lệnh `publisher` đọc manifest, tài nguyên và tạo gói v2. Nhà kiểm duyệt dùng `review` với khóa riêng biệt. Lệnh `assemble` kiểm kỳ phát hành, chữ ký, nội dung và định danh phiên bản trước khi ghi catalog. Cổng nhà phát triển hiển thị lệnh theo vai trò. Với danh mục v1, cùng binary chạy `merge-reviewed` để gộp các bản ghi đã duyệt và `publish-reviewed` để ký bằng khóa vận hành. SDK và API Rust dùng chung hợp đồng kiểm manifest và chữ ký.
