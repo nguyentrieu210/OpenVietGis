@@ -273,33 +273,6 @@ def _plate_pdf(number: str, route_name: str) -> bytes:
     return out.getvalue()
 
 
-def _safe_text(value: Any) -> str:
-    text = "" if value is None else str(value)
-    if text.startswith(("=", "+", "-", "@")):
-        text = "'" + text
-    return text[:32767]
-
-
-def _cell(ref: str, value: Any) -> str:
-    if isinstance(value, bool):
-        return f'<c r="{ref}" t="b"><v>{1 if value else 0}</v></c>'
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return f'<c r="{ref}"><v>{value}</v></c>'
-    return (
-        f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">'
-        f"{escape(_safe_text(value))}</t></is></c>"
-    )
-
-
-def _col_name(index: int) -> str:
-    result = ""
-    n = index
-    while n:
-        n, rem = divmod(n - 1, 26)
-        result = chr(65 + rem) + result
-    return result
-
-
 WIDTH, HEIGHT = 1240, 1754
 def put(
     draw: ImageDraw.ImageDraw,
@@ -401,73 +374,6 @@ def decision_draft(p: dict[str, Any], rows: list[dict[str, Any]]) -> bytes:
     for i, v in enumerate(lines):
         put(d, v, 92, 235 + i * 78, 1020, 23)
     return pdf([im])
-
-
-def xlsx(rows: list[list[Any]]) -> bytes:
-    sheet = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
-    for i, values in enumerate(rows, 1):
-        sheet += (
-            f'<row r="{i}">'
-            + "".join(_cell(f"{_col_name(j)}{i}", v) for j, v in enumerate(values, 1))
-            + "</row>"
-        )
-    sheet += "</sheetData></worksheet>"
-    content_types = """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"""
-    rels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"""
-    book = """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Danh sach so nha" sheetId="1" r:id="rId1"/></sheets></workbook>"""
-    bookrels = """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, data in (
-            ("[Content_Types].xml", content_types),
-            ("_rels/.rels", rels),
-            ("xl/workbook.xml", book),
-            ("xl/_rels/workbook.xml.rels", bookrels),
-            ("xl/worksheets/sheet1.xml", sheet),
-        ):
-            z.writestr(name, '<?xml version="1.0" encoding="UTF-8"?>' + data)
-    return out.getvalue()
-
-
-def register_xlsx(p: dict[str, Any], items: list[dict[str, Any]]) -> bytes:
-    title = (
-        "DANH SÁCH SỐ NHÀ ĐÃ DUYỆT NỘI BỘ"
-        if p["status"] == "approved"
-        else "DANH SÁCH SỐ NHÀ DỰ THẢO"
-    )
-    matrix = [
-        [title],
-        ["Mã phương án", str(p["id"])],
-        ["Trạng thái", p["status"]],
-        ["Căn cứ", p.get("authority_ref") or "Chưa xác định"],
-        [],
-        [
-            "STT",
-            "Building ID",
-            "Số nhà",
-            "Tên tuyến/hẻm",
-            "Tiền tố",
-            "Thửa",
-            "Khu vực",
-            "Trạng thái số",
-            "Đã nghỉ hiệu lực?",
-        ],
-    ]
-    for i, r in enumerate(items, 1):
-        matrix.append(
-            [
-                i,
-                str(r["building_id"]),
-                r.get("number_text") or r["proposed_number"],
-                r.get("route_name") or "",
-                r.get("prefix") or "",
-                r.get("parcel_ref") or "",
-                r.get("area_name") or "",
-                r.get("number_kind") or "",
-                bool(r.get("retired_at")),
-            ]
-        )
-    return xlsx(matrix)
 
 
 def qr_house_link(*, org: UUID, project: UUID, source: UUID, feature: str) -> str:
@@ -572,8 +478,6 @@ def run(req):
         kind = req["kind"]
         if kind == "decision":
             data = decision_draft(p, rows)
-        elif kind == "register":
-            data = register_xlsx(p, rows)
         elif kind == "appendix":
             data = pdf(appendix_pages(p, rows))
         elif kind == "plates":

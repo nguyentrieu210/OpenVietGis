@@ -129,6 +129,50 @@ try {
   await submit.click();
   await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
 
+  const proposalId = process.env.OVG_HN_PROPOSAL;
+  const otherId = process.env.OVG_HN_OTHER_PROPOSAL;
+  if (!proposalId || !otherId) throw Error("Missing proposal fixture");
+  const workbench = page.getByRole("dialog",{name:"Nghiệp vụ số nhà"});
+  await workbench.getByRole("button",{name:"Phương án",exact:true}).click();
+  const queueRow=workbench.getByRole("row").filter({hasText:proposalId.slice(0,8)});
+  const openProposal=queueRow.getByRole("button",{name:"Mở để xử lý"});
+  await openProposal.click();
+  const register=workbench.getByRole("link",{name:"Xuất danh sách số nhà Excel"});
+  await expect(register).toHaveAttribute("href",new RegExp(proposalId+"/packets/register$"));
+  const received=page.waitForEvent("download");
+  await register.click();
+  const workbook=await received;
+  expect(workbook.suggestedFilename()).toBe("numbering-register.xlsx");
+  await workbook.saveAs(join(downloads,workbook.suggestedFilename()));
+
+  // A delayed, denied read must not expose the previous proposal's packet links.
+  const detail="**/proposals/"+proposalId;
+  let releaseDenied;
+  const denied=new Promise(resolve=>{releaseDenied=resolve});
+  await page.route(detail,async route=>{
+    await denied;
+    await route.fulfill({status:403,json:{code:"FORBIDDEN",message:"Không có quyền đọc phương án"}});
+  },{times:1});
+  const firstRead=page.waitForRequest(req=>req.url().endsWith("/proposals/"+proposalId));
+  await openProposal.click();
+  await firstRead;
+  await expect(workbench.getByText("Đang mở phương án…")).toBeVisible();
+  await expect(register).toHaveCount(0);
+  const otherRow = workbench.getByRole("row").filter({hasText:otherId.slice(0,8)});
+  await otherRow.getByRole("button",{name:"Mở để xử lý"}).click();
+  const otherRegister = new RegExp(otherId+"/packets/register$");
+  await expect(register).toHaveAttribute("href",otherRegister);
+  const oldReply=page.waitForResponse(r=>r.url().endsWith("/proposals/"+proposalId)&&r.status()===403);
+  releaseDenied();
+  await oldReply;
+  await expect(workbench.getByRole("alert")).toHaveCount(0);
+  await expect(register).toHaveAttribute("href",otherRegister);
+
+  await page.route(detail, route => route.fulfill({status:403,json:{code:"FORBIDDEN"}}), {times:1});
+  await openProposal.click();
+  await expect(workbench.getByRole("alert")).toBeVisible();
+  await expect(register).toHaveCount(0);
+
   const projectApi = origin + "/api/v1/organizations/" + org + "/projects/" + project;
   const batches = () => context.request.get(projectApi + "/modules/house-numbering/imports");
   const initial = await batches();

@@ -3824,7 +3824,7 @@ def check_geojson_import(ctx: Ctx) -> None:
     )
 
 
-def check_native_exports(ctx: Ctx) -> None:
+def check_native_exports(ctx: Ctx) -> tuple[str, str]:
     import csv
     import hashlib
     import io
@@ -4129,6 +4129,133 @@ def check_native_exports(ctx: Ctx) -> None:
         flush=True,
     )
 
+    return route["id"], building["id"]
+
+
+def register_parts(data: bytes) -> dict[str, bytes]:
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        req(
+            archive.testzip() is None and len(archive.namelist()) == 5,
+            "invalid register workbook",
+        )
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def check_register_scale(binary: Path, work: Path) -> None:
+    from modules.house_numbering.proposal_packet import register_xlsx
+
+    folder = work / "register-5000"
+    folder.mkdir()
+    proposal = {"id": str(uuid4()), "status": "draft", "authority_ref": None}
+    rows = [
+        {
+            "building_id": str(uuid4()),
+            "number_text": None if i % 2 else f"{i:05}",
+            "proposed_number": f"T{i:05}",
+            "route_name": "Đường A & B",
+            "prefix": "@01",
+            "area_name": "Ấp <1>",
+            "parcel_ref": "=A1",
+            "number_kind": "proposed",
+            "retired_at": None if i % 2 else "2026-11-30T08:00:00Z",
+        }
+        for i in range(1, 5001)
+    ]
+    (folder / "request.json").write_text(
+        json.dumps(
+            {
+                "action": "packet",
+                "kind": "register",
+                "proposal": proposal,
+                "rows": rows,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [binary, "--house-numbering-export"],
+        cwd=folder,
+        capture_output=True,
+        check=True,
+        timeout=35,
+    )
+    req(json.loads(result.stdout) == {"ok": True}, "5,000-row native register CLI")
+    req(
+        register_parts((folder / "output.bin").read_bytes())
+        == register_parts(register_xlsx(proposal, rows)),
+        "5,000-row register cells or package metadata changed",
+    )
+    print(
+        "E15 native register PASS (5,000 rows, typed booleans, formula neutralization, fallback numbers)"
+    )
+
+
+def check_register(
+    ctx: Ctx, route: str, building: str
+) -> tuple[str, str, dict[str, bytes]]:
+    def post(path, **kwargs):
+        response = ctx.call("r", "POST", path, **kwargs)
+        req(
+            response.status_code in (200, 201),
+            f"register fixture {path}: {response.status_code} {response.text[:250]}",
+        )
+        return response.json()
+
+    rule = post(
+        "/rules",
+        json={
+            "version": "register-v1",
+            "status": "authoritative",
+            "authority_ref": "=Quyết định & phụ lục",
+        },
+    )
+    draft = {
+        "scope_kind": "route",
+        "scope_id": route,
+        "rule_id": rule["id"],
+        "building_ids": [building],
+    }
+    proposal = post("/proposals", json=draft)["proposal"]
+    second = post("/proposals", json=draft)["proposal"]
+    req(second["id"] != proposal["id"], "expected distinct proposal rows in the queue")
+    base = "/proposals/" + proposal["id"]
+    path = base + "/packets/register"
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    for action in (None, "submit", "approve"):
+        if action:
+            proposal = post(
+                base + "/transition",
+                json={"action": action, "expected_revision": proposal["revision"]},
+            )
+        expected = ctx.call("o", "GET", path)
+        actual = ctx.call("r", "GET", path)
+        req(
+            actual.status_code == expected.status_code == 200,
+            "cannot download proposal register",
+        )
+        req(
+            actual.headers["content-type"].startswith(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+            and "numbering-register.xlsx" in actual.headers["content-disposition"]
+            and "no-store" in actual.headers["cache-control"],
+            "register download headers",
+        )
+        parts = register_parts(expected.content)
+        req(
+            register_parts(actual.content) == parts,
+            "register workbook differs from FastAPI",
+        )
+        req(
+            ctx.call("r", "GET", path, headers=foreign).status_code in (403, 404),
+            "foreign register download",
+        )
+    return proposal["id"], second["id"], parts
+
 
 def check_shape_scale(ctx: Ctx) -> None:
     import hashlib
@@ -4259,7 +4386,7 @@ def main() -> int:
             art = work / "artifacts"
             art.mkdir()
             parity.configure_python(owner_url, runtime_url, art)
-            if args.native_imports_only:
+            if args.native_imports_only or args.native_exports_only or args.export_browser:
                 # The oracle uses the test interpreter. Rust imports must succeed
                 # even if the legacy CAD worker executable cannot be started.
                 os.environ["OPENVIETGIS_CAD_PYTHON"] = str(work / "absent-cad-interpreter")
@@ -4315,7 +4442,8 @@ def main() -> int:
                         if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
                             return 0
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
-                        check_native_exports(ctx)
+                        check_register_scale(binary, work)
+                        register_id, second_id, register = check_register(ctx, *check_native_exports(ctx))
                         if args.export_browser:
 
                             import ezdxf
@@ -4324,9 +4452,13 @@ def main() -> int:
                                 ["node", "spec083-house-export-smoke.mjs"], cwd=ROOT / "apps/web-next",
                                 env={**os.environ, "OVG_HN_ORG": str(fx["org_a_id"]),
                                      "OVG_HN_PROJECT": str(fx["project_a_id"]), "OVG_HN_SESSION": fx["session_a_token"],
-                                     "OVG_HN_DOWNLOADS": str(work), "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port)},
+                                     "OVG_HN_DOWNLOADS": str(work), "OVG_HN_PROPOSAL": register_id,
+                                     "OVG_HN_OTHER_PROPOSAL": second_id, "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port)},
                                 check=True, timeout=150,
                             )
+                            req(register_parts((work / "numbering-register.xlsx").read_bytes()) == register,
+                                "downloaded Workbench register differs from the approved proposal")
+                            print("E15 native proposal register PASS (draft, submitted, approved, foreign scope, browser download)")
                             drawing = ezdxf.readfile(work / "browser.dxf")
                             audit = drawing.audit()
                             req(not audit.errors and not audit.fixes, "Workbench DXF needs repair")

@@ -22,7 +22,7 @@ try{
  assert.ok(Math.abs(Number(await page.getByLabel("Kinh độ",{exact:true}).inputValue())-(lng+0.000001))<0.0000001);
  if(process.env.CORE_ONLY!=="1"){await page.getByRole("button",{name:/Kích hoạt quản lý số nhà/}).click();await page.getByRole("button",{name:"Kích hoạt",exact:true}).click();await page.getByRole("button",{name:"＋ Địa bàn",exact:true}).waitFor({timeout:30000});
  await page.getByRole("button",{name:"＋ Địa bàn",exact:true}).click();await page.getByLabel("Tên địa bàn").fill("Xã UX020 test");await page.getByRole("button",{name:"Lưu vào dự án"}).click();await page.getByRole("button",{name:/Xã UX020 test/}).waitFor({timeout:30000});
- await page.getByRole("button",{name:"Phương án",exact:true}).click();await page.getByRole("button",{name:"Tạo draft"}).waitFor();await page.getByRole("button",{name:"Đóng",exact:true}).click();}await page.screenshot({path:"/tmp/ovg-next-live-map.png"});
+ await page.getByRole("button",{name:"Phương án",exact:true}).click();await page.getByRole("button",{name:"Tạo dự thảo"}).waitFor();await page.getByRole("button",{name:"Đóng",exact:true}).click();}await page.screenshot({path:"/tmp/ovg-next-live-map.png"});
  await page.getByRole("button",{name:"Đăng xuất",exact:true}).click();await page.getByRole("link",{name:/Đăng nhập với/}).waitFor();assert.equal(errors.length,0,errors.join("\n"));
  console.log("PASS: unauthenticated login, Keycloak, create org/project, import actual layer, server coordinate changeset verified, "+(process.env.CORE_ONLY==="1"?"":"activate HN, create area, proposal modal, ")+"logout; zero page errors");
 }finally{await browser.close()}

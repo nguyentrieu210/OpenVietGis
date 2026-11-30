@@ -14,13 +14,21 @@ import {
   type HouseNumberingBuildingLineage,
   type HouseNumberingProposal
 } from "./api";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { hnClient, uiError, withCsrf } from "./client";
 import { useReloadable } from "./hooks";
 
 type Props = { organizationId: string; projectId: string };
 
-export function ProposalPanel({ organizationId, projectId }: Props) {
+const statusNames = { draft: "Dự thảo", submitted: "Chờ duyệt", approved: "Đã duyệt nội bộ" } as const;
+
+export function ProposalPanel(props: Props) {
+  return <ProjectProposals key={props.organizationId+"/"+props.projectId} {...props}/>;
+}
+
+function ProjectProposals({ organizationId, projectId }: Props) {
+  const selection = useRef(0);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const rules = useReloadable(
     () => listHouseNumberingRules(hnClient, organizationId, projectId),
     [organizationId, projectId]
@@ -60,17 +68,19 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function guarded(action: () => Promise<void>) {
+  async function guarded(action: () => Promise<void>, selectedVersion?: number) {
     setError(null);
     try {
       await withCsrf(action);
     } catch (err) {
-      setError(await uiError(err));
+      const message = await uiError(err);
+      if (selectedVersion === undefined || selectedVersion === selection.current) setError(message);
     }
   }
 
   async function transition(action: "submit" | "withdraw" | "approve" | "reject") {
     if (!proposal) return;
+    const current = selection.current;
     await guarded(async () => {
       const updated = await transitionHouseNumberingProposal(
         hnClient,
@@ -83,20 +93,57 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
           comment: comment.trim() || null
         }
       );
-      setProposal(updated);
-      setQrOffset(0);
+      if (selection.current === current) {
+        setProposal(updated);
+        setQrOffset(0);
+        setNotice(`Phương án chuyển sang trạng thái: ${statusNames[updated.status]}.`);
+      }
       await queue.reload();
-      setNotice(`Phương án chuyển sang trạng thái: ${updated.status}.`);
-    });
+    }, current);
   }
 
-  async function openProposal(id:string){
+  function beginSelection(message: string) {
+    setPendingMessage(message);
+    setProposal(null);
+    setComment("");
     setError(null);
-    try{
-      const result=await getHouseNumberingProposal(hnClient,organizationId,projectId,id);
-      setProposal(result.proposal);setQrOffset(0);
+    setNotice(null);
+    return ++selection.current;
+  }
+
+  async function openProposal(id: string) {
+    const current = beginSelection("Đang mở phương án…");
+    try {
+      const result = await getHouseNumberingProposal(hnClient, organizationId, projectId, id);
+      if (selection.current !== current) return;
+      setProposal(result.proposal);
+      setQrOffset(0);
       setNotice(`Đã mở lại phương án ${id.slice(0,8)} · ${result.items.length} hồ sơ.`);
-    }catch(err){setError(await uiError(err));}
+    } catch (err) {
+      const message = await uiError(err);
+      if (selection.current === current) setError(message);
+    } finally {
+      if (selection.current === current) setPendingMessage(null);
+    }
+  }
+
+  async function createDraft() {
+    const current = beginSelection("Đang tạo dự thảo…");
+    try {
+      await guarded(async () => {
+        const result = await createHouseNumberingProposal(hnClient, organizationId, projectId, {
+          scope_kind: "route", scope_id: routeId, rule_id: ruleId, building_ids: selected
+        });
+        if (selection.current === current) {
+          setProposal(result.proposal);
+          setQrOffset(0);
+          setNotice("Đã tạo phương án dự thảo. Có thể trình duyệt hoặc tải tài liệu đối soát.");
+        }
+        await queue.reload();
+      }, current);
+    } finally {
+      if (selection.current === current) setPendingMessage(null);
+    }
   }
 
   async function updatePlaque() {
@@ -201,7 +248,7 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
         </div>
         {queue.error && <p className="hn-error">Không tải được hàng đợi: {String(queue.error)}</p>}
         <div style={{maxHeight:230,overflow:"auto"}}><table className="hn-table"><thead><tr><th>Phương án</th><th>Trạng thái</th><th>Hồ sơ</th><th>Quy tắc</th><th></th></tr></thead><tbody>{(queue.data?.items??[]).map(r=><tr key={r.id}>
-          <td><code>{r.id.slice(0,8)}</code></td><td>{r.status}</td><td>{r.item_count}</td><td>{r.rule_version}</td>
+          <td><code>{r.id.slice(0,8)}</code></td><td>{statusNames[r.status]}</td><td>{r.item_count}</td><td>{r.rule_version}</td>
           <td><button className="hn-btn secondary" type="button" onClick={()=>void openProposal(r.id)}>Mở để xử lý</button></td>
         </tr>)}</tbody></table></div>
         <div className="hn-actions"><button type="button" className="hn-btn secondary" disabled={queueOffset===0} onClick={()=>setQueueOffset(Math.max(0,queueOffset-100))}>Trước</button>
@@ -257,28 +304,10 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
           <button
             className="hn-btn"
             type="button"
-            disabled={!routeId || !ruleId || !selected.length}
-            onClick={() =>
-              void guarded(async () => {
-                const result = await createHouseNumberingProposal(
-                  hnClient,
-                  organizationId,
-                  projectId,
-                  {
-                    scope_kind: "route",
-                    scope_id: routeId,
-                    rule_id: ruleId,
-                    building_ids: selected
-                  }
-                );
-                setProposal(result.proposal);
-                setQrOffset(0);
-                await queue.reload();
-                setNotice("Đã tạo phương án dự thảo. Có thể trình duyệt hoặc tải tài liệu đối soát.");
-              })
-            }
+            disabled={pendingMessage !== null || !routeId || !ruleId || !selected.length}
+            onClick={() => void createDraft()}
           >
-            Tạo draft
+            Tạo dự thảo
           </button>
           <button
             className="hn-btn"
@@ -325,10 +354,11 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
             />
           </label>
         </div>
+        {pendingMessage && <p role="status">{pendingMessage}</p>}
         {proposal ? (
           <p>
-            Proposal <code>{proposal.id}</code> ·{" "}
-            <span className="hn-badge">{proposal.status}</span> · revision{" "}
+            Phương án <code>{proposal.id}</code> ·{" "}
+            <span className="hn-badge">{statusNames[proposal.status]}</span> · Lần cập nhật{" "}
             {proposal.revision}
           </p>
         ) : null}
@@ -509,8 +539,8 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
         </table>
       </section>
 
-      {notice ? <div className="hn-ok">{notice}</div> : null}
-      {error ? <div className="hn-error">{error}</div> : null}
+      {notice ? <div role="status" className="hn-ok">{notice}</div> : null}
+      {error ? <div role="alert" className="hn-error">{error}</div> : null}
     </>
   );
 }

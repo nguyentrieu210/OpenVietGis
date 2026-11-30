@@ -1,13 +1,13 @@
-use super::export::{checked_columns, invalid_record, too_large, Output};
+use super::export::{checked_columns, invalid_record, io_error, zip_error, Output};
 use crate::vector_export::{dbf_header, empty_shape_header, utf8_prefix};
 use ovg_core::AppError;
 use serde_json::Value;
 use shapefile::{Point, ShapeWriter};
 use std::{
     collections::HashSet,
-    io::{self, Cursor, Write},
+    io::{Cursor, Write},
 };
-use zip::{result::ZipError, write::SimpleFileOptions, CompressionMethod, ZipWriter};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 const WIDTH: usize = 254;
 
@@ -56,20 +56,6 @@ fn cell(value: &Value, limit: usize) -> Result<[u8; WIDTH], AppError> {
     let prefix = utf8_prefix(text, WIDTH).as_bytes();
     bytes[..prefix.len()].copy_from_slice(prefix);
     Ok(bytes)
-}
-
-fn io_error(e: io::Error) -> AppError {
-    if e.kind() == io::ErrorKind::FileTooLarge {
-        too_large()
-    } else {
-        invalid_record()
-    }
-}
-fn zip_error(e: ZipError) -> AppError {
-    match e {
-        ZipError::Io(e) => io_error(e),
-        _ => invalid_record(),
-    }
 }
 
 pub(super) fn encode(request: &Value, limit: usize) -> Result<Vec<u8>, AppError> {

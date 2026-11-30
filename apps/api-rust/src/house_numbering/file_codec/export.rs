@@ -3,6 +3,7 @@ use ovg_core::AppError;
 use serde::Serialize;
 use serde_json::Value;
 use std::io::{self, Write};
+use zip::result::ZipError;
 
 pub(super) fn too_large() -> AppError {
     AppError::validation("REPORT_SIZE_EXCEEDED", "Format payload exceeds byte limit")
@@ -10,6 +11,20 @@ pub(super) fn too_large() -> AppError {
 
 pub(super) fn invalid_record() -> AppError {
     AppError::validation("FORMAT_ENGINE_FAILED", "Invalid export record")
+}
+
+pub(super) fn io_error(e: io::Error) -> AppError {
+    if e.kind() == io::ErrorKind::FileTooLarge {
+        too_large()
+    } else {
+        invalid_record()
+    }
+}
+pub(super) fn zip_error(e: ZipError) -> AppError {
+    match e {
+        ZipError::Io(e) => io_error(e),
+        _ => invalid_record(),
+    }
 }
 
 struct Budget(usize);

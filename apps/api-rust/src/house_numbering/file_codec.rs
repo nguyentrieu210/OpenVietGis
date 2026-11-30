@@ -15,6 +15,7 @@ mod csv_import;
 mod dxf_import;
 mod export;
 mod import;
+mod register;
 mod shape_import;
 mod shapefile_zip;
 mod xlsx;
@@ -29,7 +30,10 @@ fn unavailable() -> AppError {
 }
 
 type Encoder = fn(&Value, usize) -> Result<Vec<u8>, AppError>;
-fn native_export(req: &Value) -> Option<Encoder> {
+fn native_encoder(req: &Value) -> Option<Encoder> {
+    if req["action"] == "packet" && req["kind"] == "register" {
+        return Some(register::encode);
+    }
     if req["action"] != "export" {
         return None;
     }
@@ -80,7 +84,7 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         };
         ("result.json", decoded)
     } else {
-        let encode = native_export(&req).ok_or("unsupported native export")?;
+        let encode = native_encoder(&req).ok_or("unsupported native export")?;
         ("output.bin", encode(&req, LIMIT))
     };
     let reply = match result {
@@ -125,7 +129,7 @@ pub(super) async fn run(
     input: Option<&[u8]>,
     result_json: bool,
 ) -> Result<Vec<u8>, AppError> {
-    let native_mode = if native_export(req).is_some() {
+    let native_mode = if native_encoder(req).is_some() {
         Some("--house-numbering-export")
     } else if req["action"] == "parse" {
         Some("--house-numbering-import")

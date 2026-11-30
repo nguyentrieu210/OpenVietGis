@@ -4,7 +4,7 @@ const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-a
 const url=process.env.OVG_TEST_URL||"http://127.0.0.1:4176/rewrite/?live=1";
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
- const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326}}});
+ const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Point",dimensions:"XY",fields:Object.keys(features(i)[0].attributes).map(name=>({field_id:name,name,type:"string"}))}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:"Point",coordinates:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=true,pluginCalls=0,chunkCalls=0,applied=false,bodySeen;
  const group={id:'recovery-group',name:'Đường A hẻm C19',root:'a',prefix:'C19',status:'connected',members:[{key:'source-route:child',code:'route-b',name:'Đường A hẻm C19',source_id:'source-route',feature_id:'child',parent_code:'route-a',prefix:'C19'},{key:'source-route:extra',code:'route-c',name:'Đường A hẻm C19',source_id:'source-route',feature_id:'extra',parent_code:'route-a',prefix:'C19'}]};
@@ -36,7 +36,12 @@ try{
   else if(p.endsWith("/proposals/p1")&&method==="GET")body={proposal:{id:"p1",scope_kind:"route",scope_id:"root",rule_id:"rule",status:"approved",revision:3,decision_comment:"TEST"},items:[{building_id:"b1"},{building_id:"b2"}]};
   else if(p.endsWith("/previews")&&method==="POST"){let data=route.request().postDataJSON();assert.deepEqual(data.building_ids,["b1","b2"]);assert.equal(data.rule_id,"rule");body={id:"p1",candidate_changes:[{building_id:"b1",route_id:"root",number:"2",side:"right",measure:10,reason:"empty_route_side"},{building_id:"b2",route_id:"child",number:"C19/2",side:"right",measure:10,reason:"empty_route_side"}],warnings:[],applied_at:null};}
   else if(p.endsWith("/previews/p1/apply")){applied=true;body={items:[]};}
-  else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{source_id:"source"+part,project_id:pid,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
+  else if(p.endsWith("/features")){
+    const part=p.includes("layer2")?2:1, selected=layer(part);
+    body={context:{organization_id:org,project_id:pid,layer_id:selected.id,source_id:selected.source_id,
+      content_revision:selected.source.content_revision,schema_revision:selected.source.schema_revision,
+      geometry_included:true,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};
+  }
   else if(p.endsWith("/route-import/preview")){bodySeen=route.request().postDataJSON();body={preview_token:"a".repeat(64),items:[root,child,bad],ready:2,existing:0,errors:1,merge_options:[group],missing_parents:bodySeen.parent_features?.length?[]:[missing]}}
   else if(p.endsWith("/route-import/apply")){let payload=route.request().postDataJSON();assert.deepEqual(new Set(payload.selected_keys),new Set([root.key,child.key]));applied=true;body={created:2,existing:0,remaining:1}}
   else if(p.includes("/modules/house-numbering/"))body={items:[],positions:0,completion:0,submitted_pending:0};
@@ -44,8 +49,11 @@ try{
   else return route.fulfill({status:404,json:{}});
   return route.fulfill({json:body});
  });
- await page.goto(url,{waitUntil:"domcontentloaded"});
+ await page.goto(new URL("/app/organizations/"+org+"/projects/"+pid+"/spatial",url).href,{waitUntil:"domcontentloaded"});
  await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000});
+ await page.getByRole("button",{name:"Plugin",exact:true}).click();
+ await page.getByRole("button",{name:/Quản lý.*đánh số nhà/}).click();
+ await page.getByRole("menuitemcheckbox",{name:"Mở không gian",exact:true}).click();
  await page.getByRole("button",{name:"Nghiệp vụ số nhà",exact:true}).click({timeout:20000});
  const dialog=page.getByRole("dialog",{name:"Nghiệp vụ số nhà"});
  await dialog.waitFor();
@@ -58,8 +66,11 @@ try{
  await dialog.getByRole("button",{name:"Lập phương án đánh số"}).click();
  await dialog.getByText("C19/2",{exact:true}).waitFor();
  assert.ok(!applied);
- page.once("dialog",d=>d.accept());
  await dialog.getByRole("button",{name:"Xác nhận lưu số đề xuất"}).click();
+ const confirm=page.getByRole("dialog",{name:"Xác nhận",exact:true});
+ await confirm.getByText(/Lưu 2 số đề xuất/).waitFor();
+ assert.ok(!applied);
+ await confirm.getByRole("button",{name:"Đồng ý"}).click();
  await dialog.getByText("Đã lưu số đề xuất. Tải lại cây tuyến để tiếp tục.",{exact:true}).waitFor();
  assert.ok(applied);
   await dialog.getByRole("button",{name:"Phương án",exact:true}).click();
