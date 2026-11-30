@@ -6,6 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::{json, Value};
 use std::path::Path;
 mod shapefile;
+pub(crate) use shapefile::{dbf_header, empty_shape_header, utf8_prefix};
 
 fn crs_definitions() -> impl Iterator<Item = (i32, &'static str, &'static str)> {
     include_str!("vector_export/crs.tsv").lines().map(|row| {

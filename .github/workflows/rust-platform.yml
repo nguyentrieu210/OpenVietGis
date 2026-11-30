@@ -281,7 +281,7 @@ jobs:
             --candidate target/debug/openvietgis-api-rust \
             2>&1 | tee dist/parity/e15-writes.log
           uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
-            --candidate target/debug/openvietgis-api-rust --native-exports-only \
+            --candidate target/debug/openvietgis-api-rust --native-exports-only --shapefile-30k \
             2>&1 | tee dist/parity/e15-native-exports.log
           uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
             --candidate target/debug/openvietgis-api-rust \

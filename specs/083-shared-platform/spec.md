@@ -2,6 +2,16 @@
 
 Parent: ROADMAP R004, R006, R008–R015, v1 thống nhất (030). Baseline b7c44880421a86da2a0650799af61d858e41df8a. Trạng thái đang triển khai. SPEC 064 chịu trách nhiệm parity engine, 070 tìm kiếm, 073–076 mobile/desktop/plugin/UAV, 077 và 080–082 UI. Yêu cầu chi tiết, fixture và gate của từng SPEC tiếp tục áp dụng.
 
+## Prompt triển khai từ hiện trạng
+
+Phát triển OpenVietGIS thành bộ công cụ GIS/CAD đa nền tảng. Dùng QGIS, MapInfo và AutoCAD làm mốc đối chiếu cho từng nghiệp vụ cụ thể. Bắt đầu mỗi đợt bằng một dự án mẫu, một thao tác của người dùng và kết quả có thể mở lại, đo hoặc so với phần mềm tham chiếu. Đọc SPEC, contract và caller đang chạy trước khi sửa. Ghi riêng thao tác đã chạy thành công, lỗi quan sát được và phần chưa có bằng chứng.
+
+Web và Desktop dùng một Workbench, cùng bố cục, cây lớp, bảng thuộc tính, hộp công cụ, phím tắt và lệnh plugin. Mở, lưu, lưu bản sao và phục hồi đi qua adapter của từng nền tảng. Với cùng dự án và kích thước cửa sổ, chụp hai giao diện trước và sau khi sửa. Kiểm tra bằng chuột và bàn phím việc chọn lớp, sửa đối tượng, hoàn tác, lưu, đóng và mở lại. Khi đổi panel, giữ vị trí bản đồ, đối tượng đang chọn và dữ liệu đang nhập.
+
+Trên điện thoại, lấy quy trình hiện trường của vTools Pro làm tham chiếu. Từ màn hình bản đồ, người đo có thể thu điểm GPS, ghi thuộc tính, lưu khi mất mạng, mở lại điểm và xem kết quả đồng bộ. Kiểm tra bằng thao tác chạm ngoài hiện trường, kể cả lúc mất quyền GPS hoặc mất mạng giữa chừng. Với chợ ứng dụng, đi từ tìm plugin, xem khả năng và quyền cần cấp, cài đặt, chạy lệnh trên dữ liệu dự án, cập nhật rồi thu hồi. Kiểm từng host đã khai báo hỗ trợ.
+
+Chuyển toàn bộ Python do repo sở hữu sang Rust native, kể cả Python nhúng, migration, công cụ build và bộ thử. Ưu tiên luồng production mà người dùng đang gọi. Với mỗi lần chuyển, giữ mẫu đầu vào và kết quả tham chiếu, đổi caller thật, kiểm đầu ra, quyền, CRS, hiệu năng và phục hồi, rồi gỡ đường Python đã thay thế. Theo dõi cả số tệp và số luồng còn gọi interpreter. Bàn giao bằng commit, lệnh tái lập và kết quả theo từng host trong ma trận dưới đây.
+
 ## Hợp đồng dùng chung
 
 | Thành phần | Nguồn sở hữu | Hành vi cần nghiệm thu |

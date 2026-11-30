@@ -2,7 +2,7 @@
 use super::export::{checked_columns, Output};
 use ovg_core::AppError;
 use serde_json::Value;
-fn representation(out: &mut Output, value: &Value) -> Result<(), AppError> {
+pub(super) fn representation(out: &mut Output, value: &Value) -> Result<(), AppError> {
     match value {
         Value::Null => out.append(b"None"),
         Value::Bool(true) => out.append(b"True"),

@@ -71,8 +71,10 @@ export function ExportForm({ organizationId, projectId }: { organizationId: stri
     </form>
     {restricted && format !== "csv" && <p className="hn-muted">Bản ghi hộ dân hạn chế không kèm tọa độ. Chọn CSV để bàn giao các trường đã chọn.</p>}
     {!restricted && format === "dxf" && <p className="hn-muted">DXF giữ tọa độ gốc. Chọn Số nhà hoặc Mã công trình để ghi nhãn bên cạnh điểm.</p>}
+    {!restricted && format === "shapefile_zip" && <p className="hn-muted">Shapefile giữ tọa độ gốc của điểm đại diện cho từng nhà. Bảng DBF lưu tên cột tối đa 10 byte và giá trị văn bản tối đa 254 byte theo UTF-8.</p>}
     {error && <p role="alert" className="hn-error">{error}</p>}
-    <div role="status">{result && <><p>Đã tạo gói {formats[format]} gồm {result.record_count} bản ghi.</p>
+    <div role="status">{result && <><p>Đã tạo gói {formats[format]} gồm {result.feature_count !== undefined
+      ? `${result.feature_count} điểm từ ${result.record_count} bản ghi` : `${result.record_count} bản ghi`}.</p>
       <a className="hn-btn secondary" href={houseNumberingExportDownloadUrl(organizationId, projectId, result.artifact_id)}>
         Tải {result.filename}</a>
       <details><summary>Kiểm tra tệp tải xuống</summary><p>{result.byte_size} byte · SHA-256 <code>{result.sha256}</code></p></details>

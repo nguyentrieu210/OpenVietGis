@@ -3168,6 +3168,35 @@ def batch_integration(ctx: Ctx) -> None:
         ctx.client["r"].get(path, headers=bearer, params={"query": "10"}),
     )
 
+def read_house_shape(data: bytes):
+    import io
+    import zipfile
+
+    import shapefile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        extensions = ("shp", "shx", "dbf", "prj", "cpg")
+        req(
+            sorted(archive.namelist())
+            == sorted(f"house_numbers.{ext}" for ext in extensions),
+            "Shapefile members",
+        )
+        req(archive.testzip() is None, "bad Shapefile ZIP CRC")
+        parts = {ext: archive.read(f"house_numbers.{ext}") for ext in extensions}
+    req(parts["cpg"] == b"UTF-8", "missing UTF-8 encoding declaration")
+    with shapefile.Reader(
+        **{k: io.BytesIO(parts[k]) for k in ("shp", "shx", "dbf")}
+    ) as reader:
+        req(reader.shapeType == shapefile.POINT, "expected 2D POINT layer")
+        fields = [(f[0], f[1], f[2]) for f in reader.fields[1:]]
+        records = [
+            (tuple(r.shape.points[0]), list(r.record))
+            for r in reader.iterShapeRecords()
+        ]
+        req(len(records) == len(reader), "shape and DBF counts disagree")
+    return fields, records, parts["prj"].decode("utf-8")
+
+
 def check_native_exports(ctx: Ctx) -> None:
     import csv
     import hashlib
@@ -3233,6 +3262,8 @@ def check_native_exports(ctx: Ctx) -> None:
         ("csv", False),
         ("geojson", False),
         ("dxf", False),
+        ("shapefile_zip", False),
+        ("shapefile_zip", True),
         ("csv", True),
     ]:
         fields = (
@@ -3305,7 +3336,35 @@ def check_native_exports(ctx: Ctx) -> None:
                 events["house_numbering.export.download"]["sha256"] == meta["sha256"],
                 "download audit checksum",
             )
-            if fmt == "dxf":
+            if fmt == "shapefile_zip":
+                shape = read_house_shape(data)
+                names = (
+                    ["CONTACT", "NAME", "DETAIL"]
+                    if private
+                    else ["HOUSE_NUMB", "PARCEL_NUM", "BUILDING_I"]
+                )
+                req(shape[0] == [(n, "C", 254) for n in names], "DBF fields or order")
+                req(
+                    meta["feature_count"] == len(shape[1]),
+                    "incorrect spatial feature count",
+                )
+                if private:
+                    req(
+                        shape[1:] == ([], ""),
+                        "household without location must yield an empty layer",
+                    )
+                else:
+                    req(
+                        shape[1]
+                        == [((120.5, 42.25), ["Số 12A", "=A12", building["id"]])],
+                        "geometry or DBF values",
+                    )
+                    req(
+                        'AUTHORITY["EPSG","3857"]' in shape[2],
+                        "projection missing from Shapefile",
+                    )
+                artifacts.append(shape)
+            elif fmt == "dxf":
                 doc = ezdxf.read(io.StringIO(data.decode("utf-8")))
                 audit = doc.audit()
                 req(not audit.errors and not audit.fixes, "invalid DXF structure")
@@ -3373,13 +3432,29 @@ def check_native_exports(ctx: Ctx) -> None:
             req(
                 response.status_code == 422, "private field or missing purpose accepted"
             )
+        collision = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            json={
+                "fields": ["building_id", "building_ident"],
+                "include_private": True,
+                "purpose": "Kiểm tra tên cột",
+                "output_format": "shapefile_zip",
+            },
+        )
+        req(
+            collision.status_code == 422
+            and collision.json().get("code") == "EXPORT_DBF_FIELDS",
+            f"{side} ambiguous DBF columns: {collision.status_code} {collision.text[:180]}",
+        )
     with psycopg.connect(ctx.owner_url) as conn:
         logs = conn.execute(
             "SELECT metadata FROM house_numbering.access_log WHERE organization_id=%s AND project_id=%s AND action='private.export'",
             (ctx.fx["org_a_id"], ctx.fx["project_a_id"]),
         ).fetchall()
     req(
-        len(logs) == 2
+        len(logs) == 4
         and all(
             row[0]["purpose"] == "Đối chiếu"
             and row[0]["fields"] == ["contact", "name", "detail"]
@@ -3423,9 +3498,108 @@ def check_native_exports(ctx: Ctx) -> None:
             "stale parcel after edit",
         )
     print(
-        "E15 native export parity PASS (public CSV/GeoJSON/DXF, private CSV, downloads and audit)",
+        "E15 native export parity PASS (public CSV/GeoJSON/DXF/Shapefile, private CSV/Shapefile, downloads and audit)",
         flush=True,
     )
+
+
+def check_shape_scale(ctx: Ctx) -> None:
+    import hashlib
+    import time
+
+    # The native export fixture already contains one edited building.
+    org, project, actor = (ctx.fx[k] for k in ("org_a_id", "project_a_id", "user_a_id"))
+    with psycopg.connect(ctx.owner_url) as conn:
+        (source,) = conn.execute(
+            "SELECT linked_source_id FROM house_numbering.buildings WHERE organization_id=%s AND project_id=%s AND linked_feature_id='survey-1'",
+            (org, project),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO spatial.reference_features (
+                organization_id,project_id,source_id,feature_id,attributes,geometry,
+                geometry_state,content_revision,schema_revision
+            ) SELECT %s,%s,%s,i::text,'{}',ST_SetSRID(ST_MakePoint(i, i*0.25),3857),
+                     'present',%s,%s FROM generate_series(1,29999) i
+        """,
+            (org, project, source, "a" * 64, "b" * 64),
+        )
+        conn.execute(
+            """
+            UPDATE spatial.data_sources SET feature_count=30000,extent=%s::jsonb WHERE id=%s
+        """,
+            (
+                json.dumps(
+                    {
+                        "min_x": 1,
+                        "min_y": 0.25,
+                        "max_x": 29999,
+                        "max_y": 7499.75,
+                        "crs_code": 3857,
+                    }
+                ),
+                source,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO house_numbering.buildings (
+                id,organization_id,project_id,parcel_ref,linked_source_id,linked_feature_id,
+                created_by_actor_id,updated_by_actor_id,created_at,updated_at
+            ) SELECT gen_random_uuid(),%s,%s,'Thửa ' || i,%s,i::text,%s,%s,now(),now()
+              FROM generate_series(1,29999) i
+        """,
+            (org, project, source, actor, actor),
+        )
+    expected = {
+        "Thửa mới": (120.5, 42.25),
+        **{f"Thửa {i}": (i, i * 0.25) for i in range(1, 30000)},
+    }
+    first = None
+    for side in SIDES:
+        start = time.perf_counter()
+        response = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            **({"timeout": 120} if side == "r" else {}),
+            json={
+                "fields": ["parcel_number", "building_id"],
+                "output_format": "shapefile_zip",
+            },
+        )
+        elapsed = time.perf_counter() - start
+        req(
+            response.status_code == 201,
+            f"30k {side} export HTTP {response.status_code}: {response.text[:200]}",
+        )
+        meta = response.json()
+        req(
+            meta["record_count"] == meta["feature_count"] == 30000,
+            "30k export metadata count",
+        )
+        download = ctx.call(side, "GET", f"/exports/{meta['artifact_id']}/download")
+        req(
+            download.status_code == 200
+            and hashlib.sha256(download.content).hexdigest() == meta["sha256"],
+            "30k artifact hash",
+        )
+        fields, rows, prj = read_house_shape(download.content)
+        req(
+            fields == [("PARCEL_NUM", "C", 254), ("BUILDING_I", "C", 254)]
+            and len(rows) == 30000
+            and {values[0]: xy for xy, values in rows} == expected
+            and len({values[1] for _, values in rows}) == 30000,
+            "30k DBF values or point coordinates",
+        )
+        if first is None:
+            first = (rows, prj)
+        else:
+            req((rows, prj) == first, "30k order, IDs or CRS differs from reference")
+        print(
+            f"E15 30000 Shapefile points {side}: {elapsed:.2f}s, {meta['byte_size']} ZIP bytes",
+            flush=True,
+        )
 
 
 def main() -> int:
@@ -3434,13 +3608,14 @@ def main() -> int:
     ap.add_argument(
         "--native-exports-only",
         action="store_true",
-        help="Compare Rust CSV, GeoJSON and labeled DXF on the same project.",
+        help="Compare all four Rust export formats on the same project.",
     )
     ap.add_argument(
         "--export-browser",
         action="store_true",
-        help="Also download DXF and private CSV from the live Workbench.",
+        help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
+    ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -3485,7 +3660,7 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
-                    if args.native_exports_only or args.export_browser:
+                    if args.native_exports_only or args.export_browser or args.shapefile_30k:
                         check_native_exports(ctx)
                         if args.export_browser:
                             import subprocess
@@ -3505,9 +3680,64 @@ def main() -> int:
                             point, label = list(drawing.modelspace())
                             req(tuple(point.dxf.location) == (120.5, 42.25, 0) and label.dxf.text == "Số 12A",
                                 "Workbench DXF lost location or number")
-                            req((work / "browser.csv").read_bytes() == b"\xef\xbb\xbfcontact\r\n'+123\r\n",
-                                "Workbench CSV differs from requested private field")
-                            print("E15 Workbench downloads PASS (DXF reopened, private CSV bytes checked)")
+                            fields, records, prj = read_house_shape(
+                                (work / "browser.zip").read_bytes()
+                            )
+                            req(
+                                [f[0] for f in fields]
+                                == ["BUILDING_I", "HOUSE_NUMB", "PARCEL_NUM"],
+                                "Workbench DBF selection",
+                            )
+                            req(
+                                len(records) == 1
+                                and records[0][0] == (120.5, 42.25)
+                                and records[0][1][1:] == ["Số 12A", "Thửa mới"]
+                                and 'AUTHORITY["EPSG","3857"]' in prj,
+                                "Workbench Shapefile data",
+                            )
+                            if ogrinfo := os.getenv("OVG_OGRINFO"):
+                                path = (
+                                    "/vsizip/"
+                                    + (work / "browser.zip").resolve().as_posix()
+                                )
+                                info = subprocess.run(
+                                    [
+                                        ogrinfo,
+                                        "-ro",
+                                        "-json",
+                                        "-features",
+                                        path,
+                                        "house_numbers",
+                                    ],
+                                    check=True,
+                                    capture_output=True,
+                                    encoding="utf-8",
+                                    timeout=30,
+                                )
+                                (layer,) = json.loads(info.stdout)["layers"]
+                                (feature,) = layer["features"]
+                                crs = layer["geometryFields"][0]["coordinateSystem"][
+                                    "wkt"
+                                ]
+                                req(
+                                    'ID["EPSG",3857]' in crs
+                                    and feature["geometry"]["coordinates"]
+                                    == [120.5, 42.25]
+                                    and feature["properties"]["PARCEL_NUM"]
+                                    == "Thửa mới",
+                                    "GDAL Shapefile round-trip",
+                                )
+                                print(
+                                    "GDAL reopened Workbench ZIP with EPSG:3857, native XY and Vietnamese text"
+                                )
+                            req(
+                                (work / "browser.csv").read_bytes()
+                                == b"\xef\xbb\xbfcontact\r\n'+123\r\n",
+                                "Workbench CSV differs from requested private field",
+                            )
+                            print("E15 Workbench downloads PASS (DXF and Shapefile reopened, private CSV bytes checked)")
+                        if args.shapefile_30k:
+                            check_shape_scale(ctx)
                         return 0
                     batch_hierarchy(ctx)
                     batch_buildings(ctx)

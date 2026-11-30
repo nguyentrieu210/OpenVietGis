@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
 mod export;
+mod shapefile_zip;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -31,6 +32,7 @@ fn native_export(req: &Value) -> Option<Encoder> {
         "csv" => Some(csv::encode),
         "geojson" => Some(export::geojson),
         "dxf" => Some(export::dxf),
+        "shapefile_zip" => Some(shapefile_zip::encode),
         _ => None,
     }
 }
@@ -70,6 +72,8 @@ fn error_code(code: &str) -> &'static str {
         "IMPORT_ARCHIVE" => "IMPORT_ARCHIVE",
         "IMPORT_ROW_LIMIT" => "IMPORT_ROW_LIMIT",
         "REPORT_SIZE_EXCEEDED" => "REPORT_SIZE_EXCEEDED",
+        "EXPORT_CRS" => "EXPORT_CRS",
+        "EXPORT_DBF_FIELDS" => "EXPORT_DBF_FIELDS",
         "APPROVAL_REQUIRED" => "APPROVAL_REQUIRED",
         "STALE_APPROVAL" => "STALE_APPROVAL",
         "INVALID_FEATURE_ID" => "INVALID_FEATURE_ID",
@@ -84,6 +88,12 @@ pub(super) async fn run(
     result_json: bool,
 ) -> Result<Vec<u8>, AppError> {
     let native = native_export(req).is_some();
+    if req["action"] == "export" && !native {
+        return Err(AppError::validation(
+            "FORMAT_ENGINE_FAILED",
+            "Unsupported export format",
+        ));
+    }
     if !native && !crate::raster_compute::worker_nonroot() {
         return Err(unavailable());
     }

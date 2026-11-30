@@ -161,17 +161,63 @@ impl<'a> DbfColumn<'a> {
                 }
                 _ => {
                     let s = value.as_str().ok_or(VectorError::InvalidData)?;
-                    let mut n = s.len().min(width);
-                    while !s.is_char_boundary(n) {
-                        n -= 1;
-                    }
-                    field[..n].copy_from_slice(&s.as_bytes()[..n]);
+                    let text = utf8_prefix(s, width).as_bytes();
+                    field[..text.len()].copy_from_slice(text);
                 }
             }
         }
         out.write_all(&field[..width])?;
         Ok(())
     }
+}
+
+pub(crate) fn utf8_prefix(text: &str, width: usize) -> &str {
+    let mut n = text.len().min(width);
+    while !text.is_char_boundary(n) {
+        n -= 1;
+    }
+    &text[..n]
+}
+
+pub(crate) fn dbf_header<'a>(
+    out: &mut impl Write,
+    columns: impl ExactSizeIterator<Item = (&'a str, u8, u8, u8)> + Clone,
+    count: usize,
+) -> io::Result<()> {
+    let header_len =
+        u16::try_from(33 + 32 * columns.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let record_len = u16::try_from(
+        1 + columns
+            .clone()
+            .map(|(_, _, width, _)| usize::from(width))
+            .sum::<usize>(),
+    )
+    .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let count = u32::try_from(count).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let now = Utc::now();
+    let mut header = [0; 32];
+    header[..4].copy_from_slice(&[
+        3,
+        (now.year() - 1900) as u8,
+        now.month() as u8,
+        now.day() as u8,
+    ]);
+    header[4..8].copy_from_slice(&count.to_le_bytes());
+    header[8..10].copy_from_slice(&header_len.to_le_bytes());
+    header[10..12].copy_from_slice(&record_len.to_le_bytes());
+    out.write_all(&header)?;
+    for (name, kind, width, scale) in columns {
+        let mut descriptor = [0; 32];
+        if name.len() > 10 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        descriptor[..name.len()].copy_from_slice(name.as_bytes());
+        descriptor[11] = kind;
+        descriptor[16] = width;
+        descriptor[17] = scale;
+        out.write_all(&descriptor)?;
+    }
+    out.write_all(&[0x0d])
 }
 
 fn dbf(out: &mut impl Write, layer: &Layer<'_>, mappings: &[Value]) -> Result<(), VectorError> {
@@ -185,31 +231,11 @@ fn dbf(out: &mut impl Write, layer: &Layer<'_>, mappings: &[Value]) -> Result<()
     for m in mappings {
         cols.push(DbfColumn::from_mapping(m)?);
     }
-    let header_len = u16::try_from(33 + 32 * cols.len()).map_err(|_| VectorError::InvalidData)?;
-    let record_len = u16::try_from(1 + cols.iter().map(|c| usize::from(c.width)).sum::<usize>())
-        .map_err(|_| VectorError::InvalidData)?;
-    let count = u32::try_from(layer.features.len()).map_err(|_| VectorError::InvalidData)?;
-    let now = Utc::now();
-    let mut header = [0; 32];
-    header[..4].copy_from_slice(&[
-        3,
-        (now.year() - 1900) as u8,
-        now.month() as u8,
-        now.day() as u8,
-    ]);
-    header[4..8].copy_from_slice(&count.to_le_bytes());
-    header[8..10].copy_from_slice(&header_len.to_le_bytes());
-    header[10..12].copy_from_slice(&record_len.to_le_bytes());
-    out.write_all(&header)?;
-    for c in &cols {
-        let mut descriptor = [0; 32];
-        descriptor[..c.name.len()].copy_from_slice(c.name.as_bytes());
-        descriptor[11] = c.kind;
-        descriptor[16] = c.width;
-        descriptor[17] = c.scale;
-        out.write_all(&descriptor)?;
-    }
-    out.write_all(&[0x0d])?;
+    dbf_header(
+        out,
+        cols.iter().map(|c| (c.name, c.kind, c.width, c.scale)),
+        layer.features.len(),
+    )?;
     for f in layer.features {
         layer.check_time()?;
         out.write_all(b" ")?;
@@ -219,6 +245,15 @@ fn dbf(out: &mut impl Write, layer: &Layer<'_>, mappings: &[Value]) -> Result<()
     }
     out.write_all(&[0x1a])?;
     Ok(())
+}
+
+pub(crate) fn empty_shape_header(type_code: i32) -> [u8; 100] {
+    let mut header = [0; 100];
+    header[..4].copy_from_slice(&9994i32.to_be_bytes());
+    header[24..28].copy_from_slice(&50i32.to_be_bytes());
+    header[28..32].copy_from_slice(&1000i32.to_le_bytes());
+    header[32..36].copy_from_slice(&type_code.to_le_bytes());
+    header
 }
 
 impl Layer<'_> {
@@ -236,11 +271,7 @@ impl Layer<'_> {
         let shx = path.with_extension("shx");
         if self.features.is_empty() {
             // A typed, empty layer still has a 100-byte SHP/SHX header.
-            let mut header = [0; 100];
-            header[..4].copy_from_slice(&9994i32.to_be_bytes());
-            header[24..28].copy_from_slice(&50i32.to_be_bytes());
-            header[28..32].copy_from_slice(&1000i32.to_le_bytes());
-            header[32..36].copy_from_slice(&type_code.to_le_bytes());
+            let header = empty_shape_header(type_code);
             std::fs::write(&shp, header)?;
             std::fs::write(&shx, header)?;
         } else {

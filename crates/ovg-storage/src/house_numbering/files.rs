@@ -382,6 +382,7 @@ pub async fn export_rows(
     } else {
         if let Some(srid) = base
             .iter()
+            .filter(|v| !v["_native_x"].is_null() && !v["_native_y"].is_null())
             .find_map(|v| v["_native_crs"].as_i64())
             .and_then(|n| i32::try_from(n).ok())
         {

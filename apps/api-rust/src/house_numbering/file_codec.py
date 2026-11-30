@@ -772,38 +772,6 @@ def plates_pdf(
     return pdf(pages)
 
 
-def _encode(
-    records: list[dict[str, Any]], output_format: str, prj: str
-) -> tuple[bytes, str, str]:
-    if output_format == "shapefile_zip":
-        shp, shx, dbf = io.BytesIO(), io.BytesIO(), io.BytesIO()
-        writer = shapefile.Writer(
-            shp=shp, shx=shx, dbf=dbf, shapeType=shapefile.POINT
-        )
-        visible = (
-            [key for key in records[0] if not key.startswith("_")]
-            if records
-            else []
-        )
-        for key in visible:
-            writer.field(key[:10].upper(), "C", size=254)
-        for record in records:
-            x, y = record.get("_native_x"), record.get("_native_y")
-            if x is None or y is None:
-                continue
-            writer.point(float(x), float(y))
-            writer.record(*[str(record.get(key) or "")[:254] for key in visible])
-        writer.close()
-        archive_data = io.BytesIO()
-        with zipfile.ZipFile(archive_data, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("house_numbers.shp", shp.getvalue())
-            archive.writestr("house_numbers.shx", shx.getvalue())
-            archive.writestr("house_numbers.dbf", dbf.getvalue())
-            archive.writestr("house_numbers.prj", prj)
-        return archive_data.getvalue(), "zip", "application/zip"
-    raise PlatformValidationError("unsupported export format")
-
-
 def bounded_archive(data):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
@@ -857,13 +825,6 @@ def run(req):
                               0, len(rows))
         else:
             raise PlatformValidationError("Unsupported output", code="INVALID_PACKET_KIND")
-    elif action == "export":
-        # JSON object keys are sorted by the Rust serializer, so restore explicit
-        # client field ordering before the format writer constructs CSV or DBF.
-        records = [{**{k: row.get(k) for k in req["fields"]},
-                    **{k: v for k, v in row.items() if k.startswith("_")}}
-                   for row in req["rows"]]
-        data, _, _ = _encode(records, req["format"], req["prj"])
     else:
         raise PlatformValidationError("unsupported action")
     if not data or len(data) > 64 * 1024 * 1024:

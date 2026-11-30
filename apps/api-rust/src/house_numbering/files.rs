@@ -538,6 +538,11 @@ async fn create_export(
     )
     .await?;
     let count = rows.len();
+    let point_count = (request.output_format == "shapefile_zip").then(|| {
+        rows.iter()
+            .filter(|r| !r["_native_x"].is_null() && !r["_native_y"].is_null())
+            .count()
+    });
     let payload = json!({"action":"export","rows":rows,"fields":request.fields,"format":request.output_format,"prj":prj});
     let bytes = super::file_codec::run(&payload, None, false).await?;
     let namespace = if request.include_private {
@@ -561,13 +566,12 @@ async fn create_export(
     store::audit_export(&mut read,audit_actor(&auth),artifact.id,json!({"format":request.output_format,"fields":request.fields,"include_private":request.include_private,"record_count":count,"sha256":artifact.sha})).await?;
     read.commit().await?;
     let meta = artifact.finish();
-    Ok((
-        StatusCode::CREATED,
-        Json(
-            json!({"artifact_id":meta["id"],"filename":meta["filename"],"content_type":meta["content_type"],
-        "byte_size":meta["byte_size"],"sha256":meta["sha256"],"record_count":count,"include_private":request.include_private}),
-        ),
-    ))
+    let mut receipt = json!({"artifact_id":meta["id"],"filename":meta["filename"],"content_type":meta["content_type"],
+        "byte_size":meta["byte_size"],"sha256":meta["sha256"],"record_count":count,"include_private":request.include_private});
+    if let Some(points) = point_count {
+        receipt["feature_count"] = json!(points);
+    }
+    Ok((StatusCode::CREATED, Json(receipt)))
 }
 
 async fn packet(

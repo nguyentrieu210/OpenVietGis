@@ -2447,7 +2447,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "retain",
-      "rust_note": "Rust authorizes exports and serves stored artifacts. A bounded native process writes CSV, GeoJSON and R2010 DXF with optional house-number labels at native XY. Shapefile ZIP still uses the pyshp worker."
+      "rust_note": "Rust authorizes exports and serves stored artifacts. A bounded native process writes CSV, GeoJSON and R2010 DXF with optional house-number labels at native XY. The same native process writes Shapefile ZIP with ordered UTF-8 DBF columns, native point coordinates and a projection taken from PostGIS. Ambiguous DBF names or spatial rows without one known CRS return 422. The Shapefile receipt reports the number of points written."
     },
     {
       "methods": [

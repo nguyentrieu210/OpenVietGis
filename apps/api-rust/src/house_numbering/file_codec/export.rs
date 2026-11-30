@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::io::{self, Write};
 
-fn too_large() -> AppError {
+pub(super) fn too_large() -> AppError {
     AppError::validation("REPORT_SIZE_EXCEEDED", "Format payload exceeds byte limit")
 }
 

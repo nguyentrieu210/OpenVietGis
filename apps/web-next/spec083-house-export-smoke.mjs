@@ -24,7 +24,7 @@ try {
   const form = page.getByRole("region",{name:"Xuất và bàn giao"});
   async function download(extension) {
     await form.getByRole("button",{name:"Tạo gói xuất"}).click();
-    await expect(form.getByRole("status")).toContainText("1 bản ghi");
+    await expect(form.getByRole("status")).toContainText(extension === "zip" ? "1 điểm từ 1 bản ghi" : "1 bản ghi");
     const receipt = page.waitForEvent("download");
     await form.getByRole("link",{name:/Tải house-numbering-/}).click();
     const file = await receipt;
@@ -33,6 +33,9 @@ try {
   }
   await form.getByLabel("Định dạng tệp").selectOption("dxf");
   await download("dxf");
+  await form.getByLabel("Định dạng tệp").selectOption("shapefile_zip");
+  await form.getByLabel("Tên tuyến").uncheck();
+  await download("zip");
   await form.getByLabel("Xuất dữ liệu hộ dân hạn chế").check();
   await expect(form.getByRole("link")).toHaveCount(0);
   await form.getByLabel("Định dạng tệp").selectOption("csv");

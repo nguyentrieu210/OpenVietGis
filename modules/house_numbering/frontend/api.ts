@@ -235,6 +235,7 @@ export type HouseNumberingExport = {
   byte_size: number;
   sha256: string;
   record_count: number;
+  feature_count?: number;
   include_private: boolean;
 };
 
