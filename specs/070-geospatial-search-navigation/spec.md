@@ -8,5 +8,12 @@ Status: implementation candidate, not accepted.
 - Export route and places to GIS; offer matrix, isochrone and route optimization and MCP tools.
 ## Contracts
 Authenticated API at /api/v1; fixed operator-configured Photon/Nominatim/Valhalla endpoints, no user-controlled upstream URL; bounded inputs, responses, timeouts and concurrency; fail closed if absent. EPSG:4326 longitude/latitude for geographic requests. No public OSM autocomplete service. Attribute © OpenStreetMap contributors; preserve provenance; no guaranteed street-number coverage or live traffic.
+
+Personal place bookmarks use the [account and project snapshot contract](bookmarks.md).
+
+Layer and feature lookup uses the [authorized project locator contract](project-locator.md).
 ## Acceptance
 Provider mock and real Vietnam data tests; no cross-tenant access; malformed inputs rejected; provider outages preserve internal locator; camera and route overlay tests; accessibility and keyboard tests; P95 suggest 300ms, geocode/reverse 500ms, route 2s under documented workload. Test import/update/rollback and attribution before live rollout.
+
+## Map-first navigation experience
+The GIS toolbar toggles an in-map, non-modal search and directions panel. The map remains interactive, and selecting a place immediately focuses it and displays a marker without closing the panel. Route results display an A/B endpoint pair and line with a summary and instructions retained alongside the map. The user can select A/B through the map context menu without losing the other endpoint, reverse them, or explicitly grant browser geolocation permission for the origin. Closing the panel or leaving authorized GIS mode clears transient route and place overlays. The layout must remain usable in narrow map viewports and must not imply live traffic or provider coverage beyond available data.

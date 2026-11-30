@@ -17,6 +17,8 @@ try{
  page.setDefaultTimeout(12000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.message)});
  const org="fixture-org",pid="fixture-project",id="drawing-id",feature={feature_id:"building",geometry_state:"present",attributes:{height_m:25},geometry:{type:"Polygon",coordinates:[[[106.66,10.76],[106.662,10.76],[106.662,10.762],[106.66,10.762],[106.66,10.76]]],coordinate_reference:{code:4326}}};
  const layer={id:"layer1",source_id:"source1",name:"Buildings",lifecycle:"active",capabilities:[{name:"export",available:true,actor_authorized:true},{name:"feature_read",available:true,technical_supported:true,actor_authorized:true},{name:"query",available:true,technical_supported:true,actor_authorized:true},{name:"edit",available:true,technical_supported:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",feature_count:1,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Polygon",fields:[{field_id:"height_m",name:"Height",type:"integer",nullable:true}]}}};
+ const secondLayer={...layer,id:"layer2",source_id:"source2",name:"Second layer",organization_id:org,project_id:pid,layer_revision:1,source:{...layer.source,feature_count:1001}};
+ let locatorUnavailable=false;
  const raster={id:"12345678-1234-1234-1234-123456789abc",name:"QA DEM",method:"band",width:3,height:3,bands:1,output_bands:1,epsg:3857,bounds:[106.66,10.76,106.662,10.762],maxzoom:12,tile_count:1,byte_size:123,legend:[0,20],stats:{valid:8,nodata:1,min:0,max:20,mean:10,std:8}};
  let rasterPosts=0;const binaryRequests=[];const binaryBytes=Buffer.from("synthetic artifact, not GIS file");const binaryHash=createHash("sha256").update(binaryBytes).digest("hex");let binaryOp="";
  const saved=[],edits=[],processingRequests=[];let domainCalls=0;let restricted=false,pluginActive=process.env.OVG_PLUGIN071_ONLY==="1",pluginCompatible=true,holdSave=false,releaseSave;
@@ -36,7 +38,19 @@ try{
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/raster/layers")){if(m==="POST"){rasterPosts++;return route.fulfill({status:503,json:{}})}body={items:[raster]};}
   else if(p.includes("/raster/layers/")&&p.endsWith(".png"))return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==","base64")});
-  else if(p.endsWith("/layers"))body={items:[layer,{...layer,id:"layer2",source_id:"source2",name:"Second layer",source:{...layer.source,feature_count:1001}}],next_after_id:null};
+  else if(p.endsWith("/navigation/locator")){
+    const params=new URL(route.request().url()).searchParams;
+    assert.equal(p,`/api/v1/organizations/${org}/projects/${pid}/navigation/locator`);
+    assert.equal(params.get("q"),"Second layer");assert.equal(params.get("kind"),"layer");
+    if(locatorUnavailable)return route.fulfill({status:503,json:{}});
+    body={account_id:"fixture",organization_id:org,project_id:pid,truncated:false,items:[{
+      kind:"layer",layer_id:secondLayer.id,layer_name:secondLayer.name,layer_revision:secondLayer.layer_revision,
+      source_id:secondLayer.source_id,content_revision:secondLayer.source.content_revision,
+      schema_revision:secondLayer.source.schema_revision,label:secondLayer.name,
+    }]};
+  }
+  else if(p.endsWith("/layers/layer2"))body=secondLayer;
+  else if(p.endsWith("/layers"))body={items:[layer,secondLayer],next_after_id:null};
   else if(p.endsWith("/pro/topology")&&m==="POST"){const q=route.request().postDataJSON();assert.equal(q.primary.layer_id,"layer1");body={source_id:"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,requested_count:1,scanned_count:0,skipped_count:1,truncated:false,complete:false,secondary_pin:null,items:[]}}
   else if(p.endsWith("/exports/preview")&&m==="POST"){const q=route.request().postDataJSON();body={...q,source_id:"source1",source_crs:4326,feature_count:1,geometry_family:"Polygon",confirmable:true,preview_fingerprint:"f".repeat(64),field_mappings:[],disclosures:[{code:"DBF_TEST",message:"Chuyển đổi QA cần xác nhận",requires_approval:true,affected_fields:["height_m"]}]}}
   else if(p.endsWith("/exports/confirm")&&m==="POST"){const q=route.request().postDataJSON();binaryRequests.push(q);binaryOp=q.operation_id;assert.deepEqual(q.approved_disclosures,["DBF_TEST"]);if(binaryRequests.length===1)return route.fulfill({status:503,json:{}});body={id:"export-job",operation_id:binaryOp,kind:"export",status:"succeeded",organization_id:org,project_id:pid,target_source_id:"source1",target_layer_id:"layer1",artifact_id:"artifact-test"}}
@@ -236,7 +250,7 @@ try{
   await command.press("Enter");
   const locator=page.getByRole("dialog",{name:"Kết quả tra cứu"});
   await locator.waitFor();
-  await locator.getByRole("button",{name:/Second layer · Layer/}).click();
+  await locator.getByRole("button",{name:"Second layer · Lớp · Máy chủ",exact:true}).click();
   await locator.waitFor({state:"detached"});
   assert.ok(await second.evaluate(e=>e.closest("[data-layer-id]").classList.contains("active")));
   console.log("PASS SHELL-CMD-001 synthetic command search selects the matching layer");
@@ -361,8 +375,12 @@ try{
  assert.equal(await page.evaluate(()=>document.body.dataset.ovgSpacePan??""),"");
  await command.fill("layer: Second layer");await command.press("Enter");
  const locator=page.getByRole("dialog",{name:"Kết quả tra cứu"});await locator.waitFor();
- await locator.getByRole("button",{name:/Second layer · Layer/}).click();await locator.waitFor({state:"detached"});
+ await locator.getByRole("button",{name:"Second layer · Lớp · Máy chủ",exact:true}).click();await locator.waitFor({state:"detached"});
  assert.ok(await second.evaluate(e=>e.closest("[data-layer-id]").classList.contains("active")));
+ locatorUnavailable=true;
+ await page.keyboard.press("Control+k");await command.fill("layer: Second layer");await command.press("Enter");
+ await expect(locator.getByRole("status")).toHaveText("Đang hiển thị kết quả từ dữ liệu đã tải trong dự án.");
+ await locator.getByRole("button",{name:"Second layer · Lớp đã tải",exact:true}).click();await locator.waitFor({state:"detached"});
  await page.keyboard.press("Control+k");await command.fill("xy: 106.5, 10.6");await command.press("Enter");
  await locator.getByRole("button",{name:/106.5, 10.6 · EPSG:4326/}).click();await locator.waitFor({state:"detached"});
  await page.keyboard.press("Control+k");await command.fill("xy: 10.6,106.5");await command.press("Enter");
@@ -399,18 +417,25 @@ try{
  assert.equal(await table.getByRole("columnheader").filter({hasText:"height_m"}).getAttribute("aria-sort"),"ascending");
  await table.getByRole("columnheader").filter({hasText:"height_m"}).getByRole("button",{name:/^height_m(?:\s+[↑↓])?$/}).click();
  assert.equal(await table.getByRole("columnheader").filter({hasText:"height_m"}).getAttribute("aria-sort"),"descending");
+ const sortedRow=table.getByRole("row").filter({has:page.getByRole("cell",{name:"building",exact:true})});
+ await sortedRow.click();
+ await expect(sortedRow).toHaveClass(/\bselected\b/);
  await table.getByRole("button",{name:"Biểu mẫu",exact:true}).click();
+ await expect(columnPicker).toHaveCount(0);
  await table.getByLabel("Thông tin đối tượng",{exact:true}).waitFor();
  await table.getByText(/chỉ đọc/).waitFor();
  await table.getByRole("button",{name:"Bảng",exact:true}).click();
  await table.locator("tbody tr").first().waitFor();
  console.log("PASS synthetic Chromium: sortable typed headers and read-only feature form");
+ await table.getByRole("button",{name:"Cột",exact:true}).click();
+ await expect(columnPicker).toBeVisible();
  await table.getByRole("button",{name:"Truy vấn máy chủ",exact:true}).click();
  await table.getByRole("button",{name:"Chạy truy vấn",exact:true}).click();
  await table.getByText("Thiếu hình học",{exact:true}).waitFor();
  assert.equal(await table.getByRole("button",{name:"missing",exact:true}).isEnabled(),false);
  assert.equal(await table.getByRole("button",{name:"building",exact:true}).isEnabled(),true);
  await table.getByRole("button",{name:"Truy vấn máy chủ",exact:true}).click();
+ await expect(columnPicker).toHaveCount(0);
  console.log("PASS synthetic Chromium: attribute-only result includes absent geometry");
 
  await table.locator("tbody tr").first().click();

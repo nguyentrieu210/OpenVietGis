@@ -58,11 +58,36 @@ try{
  await page.route("https://tile.openstreetmap.org/**",r=>r.fulfill({status:200,contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
  await page.route("https://mt0.google.com/**",r=>r.fulfill({status:200,contentType:"image/png",headers:{"access-control-allow-origin":origin},body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPYce0sEDFAKABBrglttPhhlgAAAABJRU5ErkJggg==","base64")}));
  const open=async()=>{await page.goto(url,{waitUntil:"domcontentloaded"});await page.getByRole("group",{name:"Không gian làm việc"}).waitFor({timeout:25000})};
+ const docked=new URL(url).searchParams.get("dockview")!=="0";
  const button=page.getByRole("button",{name:"AI Copilot",exact:true});
- await open();await page.waitForFunction(()=>document.querySelector(".ai-copilot-host")!==null,{}, {timeout:25000});
- await page.waitForTimeout(500);assert.equal(metadataChecks,1);assert.equal(await button.count(),0);assert.equal(sessionCalls,0);
+ const connect=page.getByRole("button",{name:"Kết nối AI",exact:true});
+ const unavailableMetadata=page.waitForResponse(response=>
+  new URL(response.url()).pathname==="/.well-known/oauth-protected-resource/mcp"&&response.status()===404,
+ );
+ await Promise.all([unavailableMetadata,(async()=>{
+  await open();
+  if(docked){
+   await button.waitFor({timeout:25000});
+   assert.equal(metadataChecks,0);
+   await button.click();
+   await page.getByText("AI chưa sẵn sàng hoặc dịch vụ MCP chưa được xác minh.",{exact:true}).waitFor();
+  }else{
+   await page.locator(".ai-copilot-host").waitFor({state:"attached",timeout:25000});
+  }
+ })()]);
+ assert.equal(metadataChecks,1);
+ assert.equal(await connect.count(),0);
+ if(!docked)assert.equal(await button.count(),0);
+ assert.equal(sessionCalls,0);
  available=true;restricted=true;await open();await page.waitForTimeout(1800);assert.equal(metadataChecks,1);assert.equal(await button.count(),0);
- restricted=false;await open();await button.waitFor({timeout:25000});assert.equal(metadataChecks,2);if(new URL(url).pathname.endsWith("/copilot.html"))assert.equal(new URL(page.url()).pathname,"/rewrite/copilot.html");const bounds=await button.boundingBox();assert.ok(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=page.viewportSize().width&&bounds.y+bounds.height<=page.viewportSize().height,"AI Copilot toggle must be within viewport");await button.click();await page.getByRole("button",{name:"Kết nối AI",exact:true}).click();await page.getByText(/Đã kết nối phiên này/).waitFor();
+ restricted=false;await open();await button.waitFor({timeout:25000});
+ const minimizeChat=page.getByRole("button",{name:"Thu nhỏ chat",exact:true});
+ if(await minimizeChat.isVisible())await minimizeChat.click();
+ if(new URL(url).pathname.endsWith("/copilot.html"))assert.equal(new URL(page.url()).pathname,"/rewrite/copilot.html");
+ const bounds=await button.boundingBox();
+ assert.ok(bounds&&bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=page.viewportSize().width&&bounds.y+bounds.height<=page.viewportSize().height,"AI Copilot toggle must be within viewport");
+ await button.click();await connect.waitFor({timeout:25000});assert.equal(metadataChecks,2);
+ await connect.click();await page.getByText(/Đã kết nối phiên này/).waitFor();
  const review=page.getByRole("region",{name:"Xác nhận lệnh AI"});
  command={id:"one",method:"map_navigate",params:{longitude:105.8,latitude:21,zoom:12},expires_in:40};await review.waitFor();await page.getByRole("button",{name:"Từ chối",exact:true}).click();await page.getByText("Đã từ chối",{exact:true}).waitFor();assert.deepEqual(acks[0],{ok:false,result:null,workspace_mode:"gis"});
  command={id:"two",method:"map_navigate",params:{longitude:105.8,latitude:21,zoom:12},expires_in:40};await review.waitFor();await page.getByRole("button",{name:"Cho phép lần này",exact:true}).click();await page.getByText(/Đã thực hiện lệnh AI/).waitFor();await page.waitForTimeout(650);assert.equal(acks[1].ok,true);

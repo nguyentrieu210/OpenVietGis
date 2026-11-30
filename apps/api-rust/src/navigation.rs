@@ -1,5 +1,8 @@
 //! Read-only navigation gateway. Only operator configuration selects destinations.
+mod bookmarks;
 mod geoapify;
+mod place_query;
+mod project_locator;
 use crate::{identity::HumanSession, ApiError, AppState};
 use axum::{extract::Query, routing::get, Json, Router};
 use ovg_core::AppError;
@@ -201,29 +204,25 @@ fn normalize_places(v: Value) -> Result<Json<Value>, ApiError> {
         json!({"items":items,"crs":"EPSG:4326","attribution":"© OpenStreetMap contributors"}),
     ))
 }
-async fn search(_auth: HumanSession, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    let term = q.q.trim();
-    if term.chars().count() < 3 || term.chars().count() > 200 || term.chars().any(char::is_control)
-    {
-        return Err(invalid("Suggestions must contain 3–200 characters."));
-    }
-    let bias = search_input(&q)?;
-    if geoapify::enabled()? {
-        return geoapify::places("geocode/autocomplete", Some(term), bias).await;
-    }
-    let mut url = endpoint("OVG_PHOTON_URL", "/api/")?;
+fn photon_forward_url(mut url: Url, term: &str, bias: Option<(f64, f64)>) -> Url {
     url.query_pairs_mut()
         .append_pair("q", term)
+        .append_pair("lang", "vi")
         .append_pair("limit", "10");
-    match (q.lon, q.lat) {
-        (Some(lon), Some(lat)) if point(lon, lat) => {
-            url.query_pairs_mut()
-                .append_pair("lon", &lon.to_string())
-                .append_pair("lat", &lat.to_string());
-        }
-        (None, None) => {}
-        _ => return Err(invalid("Invalid search bias coordinates.")),
+    if let Some((lon, lat)) = bias {
+        url.query_pairs_mut()
+            .append_pair("lon", &lon.to_string())
+            .append_pair("lat", &lat.to_string());
     }
+    url
+}
+async fn search(_auth: HumanSession, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+    let term = place_query::normalize(&q.q, 3)?;
+    let bias = search_input(&q)?;
+    if geoapify::enabled()? {
+        return geoapify::places("geocode/autocomplete", Some(&term), bias).await;
+    }
+    let url = photon_forward_url(endpoint("OVG_PHOTON_URL", "/api/")?, &term, bias);
     normalize_places(request(url).await?)
 }
 fn nominatim_place(v: &Value) -> Option<Value> {
@@ -255,30 +254,16 @@ fn nominatim_place(v: &Value) -> Option<Value> {
 fn place_response(items: Vec<Value>) -> Json<Value> {
     Json(json!({"items":items,"crs":"EPSG:4326","attribution":"© OpenStreetMap contributors"}))
 }
-async fn geocode(auth: HumanSession, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
-    let term = q.q.trim().to_owned();
-    if term.chars().count() < 2 || term.chars().count() > 200 || term.chars().any(char::is_control)
-    {
-        return Err(invalid("Search must contain 2–200 characters."));
-    }
+async fn geocode(_auth: HumanSession, Query(q): Query<Search>) -> Result<Json<Value>, ApiError> {
+    let term = place_query::normalize(&q.q, 2)?;
     let bias = search_input(&q)?;
     if geoapify::enabled()? {
         return geoapify::places("geocode/search", Some(&term), bias).await;
     }
-    let _ = auth;
-    let mut photon = endpoint("OVG_PHOTON_URL", "/api/");
-    if let Ok(url) = &mut photon {
-        url.query_pairs_mut()
-            .append_pair("q", &term)
-            .append_pair("limit", "10");
-        if let Some((lon, lat)) = bias {
-            url.query_pairs_mut()
-                .append_pair("lon", &lon.to_string())
-                .append_pair("lat", &lat.to_string());
-        }
-    }
-    let response = match photon {
-        Ok(url) => request(url).await.and_then(normalize_places),
+    let response = match endpoint("OVG_PHOTON_URL", "/api/") {
+        Ok(url) => request(photon_forward_url(url, &term, bias))
+            .await
+            .and_then(normalize_places),
         Err(e) => Err(e),
     };
     match response {
@@ -320,6 +305,7 @@ async fn reverse(_auth: HumanSession, Query(q): Query<Reverse>) -> Result<Json<V
         url.query_pairs_mut()
             .append_pair("lon", &q.lon.to_string())
             .append_pair("lat", &q.lat.to_string())
+            .append_pair("lang", "vi")
             .append_pair("limit", "5");
         if let Ok(v) = request(url).await {
             if let Ok(r) = normalize_places(v) {
@@ -382,16 +368,22 @@ async fn route(_auth: HumanSession, Query(q): Query<Route>) -> Result<Json<Value
     if geoapify::enabled()? {
         return geoapify::route(&locations, profile, alternates).await;
     }
+    let alternatives_supported = locations.len() == 2;
     let mut url = endpoint("OVG_VALHALLA_URL", "/route")?;
     let payload = json!({"locations":locations,"costing":profile,"units":"kilometers","language":"en-US","shape_format":"polyline6","alternates":alternates});
     url.query_pairs_mut()
         .append_pair("json", &payload.to_string());
-    let v = request(url).await?;
-    if !v.get("trip").is_some_and(Value::is_object) {
+    valhalla_route_response(request(url).await?, alternatives_supported)
+}
+fn valhalla_route_response(
+    route: Value,
+    alternatives_supported: bool,
+) -> Result<Json<Value>, ApiError> {
+    if !route.get("trip").is_some_and(Value::is_object) {
         return Err(unavailable());
     }
     Ok(Json(
-        json!({"route":v,"crs":"EPSG:4326","shape_format":"polyline6","attribution":"© OpenStreetMap contributors"}),
+        json!({"route":route,"alternatives_supported":alternatives_supported,"crs":"EPSG:4326","shape_format":"polyline6","attribution":"© OpenStreetMap contributors"}),
     ))
 }
 pub(crate) fn router() -> Router<AppState> {
@@ -401,15 +393,44 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/geocode", get(geocode))
         .route("/geocode/reverse", get(reverse))
         .route("/routing/route", get(route))
+        .merge(bookmarks::router())
+        .merge(project_locator::router())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn valhalla_response_preserves_alternate_trips_and_maneuvers() {
+        let route = json!({"trip":{"legs":[{"maneuvers":[{"type":10,"street_names":["Nguyễn Huệ"]}]}]},"alternates":[{"trip":{"summary":{"length":2.7,"time":75}}}]});
+        let Json(two_points) = valhalla_route_response(route.clone(), true).unwrap();
+        assert_eq!(two_points["alternatives_supported"], true);
+        assert_eq!(two_points["route"], route);
+        let Json(with_stops) = valhalla_route_response(json!({"trip":{}}), false).unwrap();
+        assert_eq!(with_stops["alternatives_supported"], false);
+        assert!(valhalla_route_response(json!({"trip":null}), true).is_err());
+    }
+    #[test]
     fn coordinate_bounds() {
         assert!(point(106.8, 10.9));
         assert!(!point(181.0, 0.0));
         assert!(!point(f64::NAN, 0.0));
+    }
+    #[test]
+    fn photon_forward_serializes_address_and_viewport_bias() {
+        let endpoint = Url::parse("http://provider.invalid/api/").unwrap();
+        let term = place_query::normalize("12 Nguyễn Huệ & A/B, TP.HCM", 3).unwrap();
+        let url = photon_forward_url(endpoint, &term, Some((106.7, 10.8)));
+        let expected = [
+            ("q", "12 Nguyễn Huệ & A/B, Hồ Chí Minh"),
+            ("lang", "vi"),
+            ("limit", "10"),
+            ("lon", "106.7"),
+            ("lat", "10.8"),
+        ];
+        assert_eq!(url.host_str(), Some("provider.invalid"));
+        assert_eq!(url.path(), "/api/");
+        let fields: Vec<_> = url.query_pairs().into_owned().collect();
+        assert_eq!(fields, expected.map(|(k, v)| (k.to_owned(), v.to_owned())));
     }
     #[test]
     fn nominatim_normalization() {

@@ -7,7 +7,9 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use ovg_storage::editing::domain::py_strip;
-use ovg_storage::editing::{authenticate_service, EditError, EditScope, Guard, ServiceAuth};
+use ovg_storage::editing::{
+    authenticate_service, EditError, EditScope, Guard, Permission, ServiceAuth,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -138,6 +140,22 @@ pub(crate) fn require_csrf(
     };
     identity::require_csrf(state, session, headers)
         .map_err(|error| Failure::Identity(Box::new(error)))
+}
+
+pub(crate) async fn full_project_read<'a>(
+    state: &'a AppState,
+    actor: &Actor,
+    organization: &str,
+    project: &str,
+) -> Result<EditScope<'a>, Failure> {
+    let mut scope = open(state, actor, organization, project, Guard::Read)
+        .await?
+        .ok_or_else(|| EditError::detail(400, "Invalid project scope"))?;
+    scope.authorize(Permission::Read).await?;
+    if scope.is_scoped() {
+        return Err(EditError::detail(403, "Full project read required").into());
+    }
+    Ok(scope)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(body: Option<Value>) -> Result<T, Failure> {

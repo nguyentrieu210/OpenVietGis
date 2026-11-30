@@ -1,4 +1,5 @@
 import {normalizeCommand} from "../command-search";
+import type {ProjectLocatorHit,SpatialLayer} from "@openvietgis/client-sdk";
 export type LocatorQuery={kind:"layer"|"feature"|"all";term:string}|{kind:"coordinate";point:[number,number]}|{kind:"invalid";reason:string};
 const decimal="[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
 const pair=new RegExp("^("+decimal+")\\s*[,;]\\s*("+decimal+")$");
@@ -16,6 +17,16 @@ export function parseLocator(raw:string):LocatorQuery{
  return {kind:"all",term:input};
 }
 export function locatorMatches(value:string,term:string){const haystack=normalizeCommand(value);return normalizeCommand(term).split(/\s+/).filter(Boolean).every(word=>haystack.includes(word))}
+
+export function locatorLayerAllowed(layer: SpatialLayer): boolean {
+ return layer.lifecycle==="active"&&layer.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized);
+}
+
+export function matchesLocatorPin(layer:SpatialLayer,hit:ProjectLocatorHit,org:string,pid:string):boolean{
+ return layer.organization_id===org&&layer.project_id===pid&&locatorLayerAllowed(layer)&&
+  layer.id===hit.layer_id&&layer.source_id===hit.source_id&&layer.layer_revision===hit.layer_revision&&
+  layer.source.content_revision===hit.content_revision&&layer.source.schema_revision===hit.schema_revision;
+}
 export function formatDms(value:number,pos:string,neg:string){
  if(!Number.isFinite(value))return "—";
  const total=Math.round(Math.abs(value)*360000),d=Math.floor(total/360000),m=Math.floor(total%360000/6000),s=(total%6000)/100;

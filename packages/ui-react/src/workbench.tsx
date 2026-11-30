@@ -105,9 +105,15 @@ export function constrainWorkbench(api:DockviewApi,width:number,height:number,sp
  if(height<500&&map.group.height>0&&map.group.height<240&&bottom.length){const target=side[0]??map.group;for(const source of bottom.slice().reverse()){for(const panel of [...source.panels])panel.api.moveTo({group:target,position:'center'});normalized=true;if(map.group.height>=240)break}}
  if(normalized)map.api.setActive();
 }
+function panelSize(initialWidth?:number,initialHeight?:number){
+ return {
+  ...(initialWidth!==undefined?{initialWidth}:{}),
+  ...(initialHeight!==undefined?{initialHeight}:{})
+ };
+}
 export function initPreset(api:DockviewApi,specs:readonly PanelSpec[],preset:Preset,visiblePanels?:readonly string[]){
  api.clear();
- const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position,initialWidth,initialHeight,minimumWidth:120,minimumHeight:80})};
+ const add=(id:string,position?:{referencePanel:string;direction:'left'|'right'|'below'|'within'},initialWidth?:number,initialHeight?:number)=>{const s=specs.find(x=>x.id===id);if(s)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',...(position?{position}:{}),...panelSize(initialWidth,initialHeight),minimumWidth:120,minimumHeight:80})};
  add('map');
  if(visiblePanels){for(const s of specs)if(s.id!=='map'&&visiblePanels.includes(s.id))add(s.id,{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},s.initialWidth,s.initialHeight)}
  else if(preset==='studio'){add('layers',{referencePanel:'map',direction:'left'},260);add('inspector',{referencePanel:'layers',direction:'within'},300);add('attributes',{referencePanel:'map',direction:'below'},undefined,220)}
@@ -125,7 +131,7 @@ export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],pr
  const map=api.getPanel('map');if(!map)throw Error('Required map panel missing');if(map.api.isMaximized())map.api.exitMaximized();
  // Close only optional presentation panels that are outside the target preset.
  for(const panel of [...api.panels]){const spec=specs.find(s=>s.id===panel.id);if(panel.id!=='map'&&!wanted.has(panel.id)&&!spec?.persistent)api.removePanel(panel)}
- const ensure=(id:string)=>{let panel=api.getPanel(id);const spec=specs.find(s=>s.id===id);if(!panel&&spec){api.addPanel({id:spec.id,component:spec.id,title:spec.title,renderer:'always',position:{referencePanel:spec.referencePanel&&api.getPanel(spec.referencePanel)?spec.referencePanel:'map',direction:spec.placement??'within'},initialWidth:spec.initialWidth,initialHeight:spec.initialHeight,minimumWidth:120,minimumHeight:80});panel=api.getPanel(id)}return panel};
+ const ensure=(id:string)=>{let panel=api.getPanel(id);const spec=specs.find(s=>s.id===id);if(!panel&&spec){api.addPanel({id:spec.id,component:spec.id,title:spec.title,renderer:'always',position:{referencePanel:spec.referencePanel&&api.getPanel(spec.referencePanel)?spec.referencePanel:'map',direction:spec.placement??'within'},...panelSize(spec.initialWidth,spec.initialHeight),minimumWidth:120,minimumHeight:80});panel=api.getPanel(id)}return panel};
  const move=(id:string,reference:string,position:'left'|'right'|'top'|'bottom'|'center',width?:number,height?:number)=>{const panel=ensure(id),ref=api.getPanel(reference);if(!panel||!ref||panel.id===ref.id)return;panel.api.moveTo({group:ref.group,position,skipSetActive:true});if(width||height)panel.group.api.setSize({...width?{width}:{},...height?{height}:{}})};
  if(visiblePanels){for(const spec of specs){if(spec.id==='map'||!wanted.has(spec.id))continue;const ref=spec.referencePanel&&wanted.has(spec.referencePanel)?spec.referencePanel:'map';const pos=spec.placement==='left'?'left':spec.placement==='right'?'right':spec.placement==='below'?'bottom':'center';move(spec.id,ref,pos,spec.initialWidth,spec.initialHeight)}}
  else if(preset==='studio'){move('layers','map','left',260);move('inspector','layers','center',300);move('attributes','map','bottom',undefined,220)}
@@ -134,10 +140,10 @@ export function resetPresetInPlace(api:DockviewApi,specs:readonly PanelSpec[],pr
  map.api.setActive();
 }
 
-export function Workbench({scope,panels,preset='qgis',children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
+export function Workbench({scope,panels,preset='qgis',children,...options}:{scope:Scope;panels:readonly PanelSpec[];preset?:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
  const key=layoutKey(scope),legacyKey=legacyLayoutKey(scope);
  // Changing the scoped presentation identity remounts the isolated engine; never share old layout.
- return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} onReady={onReady} onPersistence={onPersistence} onSettledLayout={onSettledLayout} canReset={canReset} locked={locked} managed={managed} visiblePanels={visiblePanels} locale={locale} browserPopoutUrl={browserPopoutUrl} onWindowBusy={onWindowBusy} compact={compact} controlsHost={controlsHost} persistLayout={persistLayout}>{children}</ScopedWorkbench>
+ return <ScopedWorkbench key={key} storageKey={key} legacyStorageKey={legacyKey} panels={panels} preset={preset} {...options}>{children}</ScopedWorkbench>
 }
 function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onReady,onPersistence,onSettledLayout,canReset,locked=false,managed=false,visiblePanels,locale='en',browserPopoutUrl,onWindowBusy,compact=false,controlsHost,persistLayout=true}:{storageKey:string;legacyStorageKey:string;panels:readonly PanelSpec[];preset:Preset;children?:ReactNode;onReady?:(api:DockviewApi)=>void;onPersistence?:(saved:boolean)=>void;onSettledLayout?:(api:DockviewApi)=>void;canReset?:()=>boolean;locked?:boolean;managed?:boolean;visiblePanels?:readonly string[];locale?:WorkbenchLocale;browserPopoutUrl?:string;onWindowBusy?:(busy:boolean)=>void;compact?:boolean;controlsHost?:HTMLElement|null;persistLayout?:boolean}){
  validateRegistry(panels);
@@ -177,7 +183,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
   }
   for(const s of panels){
    if(api.getPanel(s.id)||(!s.persistent&&!(managed&&visiblePanels?.includes(s.id))))continue;
-   api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80});
+   api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},...panelSize(s.initialWidth,s.initialHeight),minimumWidth:120,minimumHeight:80});
   }
   let pruned=false;for(const id of hidden.current)if(!api.getGroup(id)){hidden.current.delete(id);pruned=true}if(pruned){setHiddenGroups([...hidden.current]);clearTimeout(timer.current);timer.current=setTimeout(()=>persist(api),120)}
  },[api,panels,managed,visiblePanels]);
@@ -208,7 +214,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const collapseGroup=()=>{const p=find();if(!api||effectiveLock||!p||p.group.api.location.type!=='grid'||p.group.panels.some(x=>specs.get(x.id)?.persistent))return;const id=p.group.id;hidden.current.add(id);p.group.api.setVisible(false);setHiddenGroups([...hidden.current])};
  const revealGroup=(id:string)=>{if(!api||effectiveLock)return;api.getGroup(id)?.api.setVisible(true);hidden.current.delete(id);setHiddenGroups([...hidden.current])};
  const revealAll=()=>{if(!api)return;for(const id of hidden.current)api.getGroup(id)?.api.setVisible(true);hidden.current.clear();setHiddenGroups([])};
- const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){if(hidden.current.has(existing.group.id))revealGroup(existing.group.id);existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},initialWidth:s.initialWidth,initialHeight:s.initialHeight,minimumWidth:120,minimumHeight:80})};
+ const open=()=>{if(!api||effectiveLock)return;const existing=find(),s=panels.find(p=>p.id===activeSelection);if(existing){if(hidden.current.has(existing.group.id))revealGroup(existing.group.id);existing.api.setActive();return}if(s&&!managed)api.addPanel({id:s.id,component:s.id,title:s.title,renderer:'always',position:{referencePanel:s.referencePanel&&api.getPanel(s.referencePanel)?s.referencePanel:'map',direction:s.placement??'within'},...panelSize(s.initialWidth,s.initialHeight),minimumWidth:120,minimumHeight:80})};
  const move=(direction:'left'|'right'|'bottom'|'center')=>{const p=find(),map=api?.getPanel('map');if(!effectiveLock&&p&&map&&p.id!==map.id){if(hidden.current.has(p.group.id))revealGroup(p.group.id);p.api.moveTo({group:map.group,position:direction})}};
  const float=()=>{const p=find();if(!effectiveLock&&p&&api&&p.id!=='map'){if(hidden.current.has(p.group.id))revealGroup(p.group.id);api.addFloatingGroup(p,{width:300,height:220,x:24,y:24})}};
  const edgeFor=(p:NonNullable<ReturnType<typeof find>>):EdgeGroupPosition=>{const spec=specs.get(p.id);return spec?.placement==='left'?'left':spec?.placement==='below'?'bottom':spec?.placement==='right'?'right':'right'};

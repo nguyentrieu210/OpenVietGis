@@ -124,9 +124,10 @@ export function listSpatialLayers(
 }
 
 export function getSpatialLayer(
-  client: ApiClient, organizationId: string, projectId: string, layerId: string
+  client: ApiClient, organizationId: string, projectId: string, layerId: string, signal?: AbortSignal
 ): Promise<SpatialLayer> {
-  return spatialRequest(client, layerPath(organizationId, projectId, layerId));
+  return spatialRequest(client, layerPath(organizationId, projectId, layerId),
+    signal ? {signal, cache: "no-store"} : undefined);
 }
 
 export function createSpatialLayer(
@@ -204,10 +205,11 @@ export function readSpatialFeatures(
 
 export function getSpatialFeature(
   client: ApiClient, organizationId: string, projectId: string, layerId: string,
-  featureId: string, options: GetSpatialFeatureOptions
+  featureId: string, options: GetSpatialFeatureOptions, signal?: AbortSignal
 ): Promise<SpatialFeatureDetail> {
   return spatialRequest(client, layerPath(organizationId, projectId, layerId) +
-    "/features/" + encodeURIComponent(featureId) + "?" + featureReadParams(options).toString());
+    "/features/" + encodeURIComponent(featureId) + "?" + featureReadParams(options).toString(),
+    signal ? {signal, cache: "no-store"} : undefined);
 }
 
 export type SpatialCrsRegistry = components["schemas"]["CRSRegistry"];

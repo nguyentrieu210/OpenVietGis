@@ -1,3 +1,5 @@
+import {SymbolEditor,SymbolPreview} from "@openvietgis/ui-react/gis";
+import {symbolFor,storedSymbol,presentationSignature} from "./layer-presentation";
 import {Button,Input,Select} from "@openvietgis/ui-react";
 import {GisIcon} from "../GisIcon";
 import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
@@ -23,9 +25,8 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const mapLifecycle=useRef<StudioDocumentLifecycle|null>(null),photoLifecycle=useRef<StudioDocumentLifecycle|null>(null);
  const [layers,setLayers]=useState<LayerInfo[]>([]),[active,setActive]=useState("root"),[handles,setHandles]=useState<Record<string,string>>({root:rootHandle});
  const [visible,setVisible]=useState<string[]>(["root"]),[name,setName]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
- useEffect(()=>{onActivity?.({busy:mapActivity.busy||photoActivity.busy||busy,dirty:mapActivity.dirty||photoActivity.dirty});return()=>onActivity?.({busy:false,dirty:false})},[mapActivity,photoActivity,busy,onActivity]);
  const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
- const [presentation,setPresentation]=useState<ProjectState>();
+ const [presentation,setPresentation]=useState<ProjectState>();const [savedPresentation,setSavedPresentation]=useState<ProjectState>();const [layerQuery,setLayerQuery]=useState("");
  const [photoPreview,setPhotoPreview]=useState<string>();
  const view=useRef<ViewState>({lon:106.7,lat:11,zoom:5,bearing:0,pitch:0});
  const layerViews=useRef<Record<string,ViewState>>({});
@@ -48,14 +49,21 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
        opened[id]=w.handle;
      }
    }catch(e){for(const [id,h]of Object.entries(opened))if(id!=="root")await desktop.close(h).catch(()=>{});throw e}
-   current.current=opened;setHandles(opened);setVisible([...new Set([...ids.filter(id=>!!opened[id]),opened[s.active]?s.active:"root"])]);setActive(opened[s.active]?s.active:"root");setPresentation(s);
+   const activeId=opened[s.active]?s.active:"root";
+   const visibleIds=[...new Set([...ids.filter(id=>!!opened[id]),activeId])];
+   current.current=opened;
+   setHandles(opened);
+   setVisible(visibleIds);
+   setActive(activeId);
+   setPresentation(s);
+   setSavedPresentation({...s,active:activeId,layers:s.layers.map(layer=>({...layer,visible:visibleIds.includes(layer.id)}))});
  });return()=>{alive.current=false;for(const [id,h]of Object.entries(current.current))if(id!=="root")void desktop.close(h).catch(()=>{})}},[reload,run,rootHandle]);
- const ensure=async(id:string)=>{
+ const ensure=useCallback(async(id:string)=>{
    if(current.current[id])return current.current[id]!;
    const w=await desktop.openLayer(rootHandle,id);
    if(!alive.current){await desktop.close(w.handle).catch(()=>{});throw Error("WORKSPACE_CLOSED")}
    const next={...current.current,[id]:w.handle};current.current=next;setHandles(next);return w.handle;
- };
+ },[rootHandle]);
  const select=async(id:string)=>{if((mapActivity.busy||mapActivity.dirty)&&id!==active)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi đổi lớp.");await ensure(id);if(id!==active){layerViews.current[active]=view.current;view.current=layerViews.current[id]??view.current;setActive(id)}setVisible(v=>v.includes(id)?v:[...v,id])};
  const toggle=async(id:string)=>{
    if(id===active)return;if(mapActivity.busy||mapActivity.dirty)throw Error("Hãy hoàn tất, lưu hoặc hủy bản nháp trước khi đổi hiển thị lớp.");
@@ -80,25 +88,59 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  const styleFor=(id:string):LayerStyle=>presentation?.layers.find(l=>l.id===id)?.style??{color:"#1976a3",opacity:.25};
  const changeStyle=(id:string,style:LayerStyle)=>{setPresentation(p=>p?{...p,layers:ordered.map(k=>({id:k,visible:visible.includes(k),style:k===id?style:styleFor(k)}))}:p)};
  const move=(id:string,d:number)=>{setPresentation(p=>{if(!p)return p;const i=ordered.indexOf(id),j=i+d;if(j<0||j>=ordered.length)return p;const ids=[...ordered];[ids[i],ids[j]]=[ids[j]!,ids[i]!];return {...p,layers:ids.map(k=>({id:k,visible:visible.includes(k),style:styleFor(k)}))}})};
- const save=useCallback(async()=>{if(!presentation)return;const next:ProjectState={...presentation,view:view.current,active,layers:ordered.map(id=>({id,visible:visible.includes(id),style:styleFor(id)}))};setPresentation(await desktop.saveProjectState(rootHandle,next))},[presentation,active,ordered.join("|"),visible.join("|")]);
+ const save=useCallback(async()=>{if(!presentation)return;const next:ProjectState={...presentation,view:view.current,active,layers:ordered.map(id=>({id,visible:visible.includes(id),style:styleFor(id)}))};const saved=await desktop.saveProjectState(rootHandle,next);setPresentation(saved);setSavedPresentation(saved)},[presentation,active,ordered.join("|"),visible.join("|")]);
  const saveDocument=useCallback(async()=>{if(busy||mapActivity.busy||photoActivity.busy)return false;if(mapActivity.dirty&&mapLifecycle.current&&!await mapLifecycle.current.save())return false;if(photoActivity.dirty&&photoLifecycle.current&&!await photoLifecycle.current.save())return false;try{await save();return true}catch(e){if(alive.current)setError(String(e));return false}},[busy,mapActivity,photoActivity,save]);
- const discardDocument=useCallback(()=>{mapLifecycle.current?.discard();photoLifecycle.current?.discard()},[]);
+ const configurationDirty=!!savedPresentation&&presentationSignature(savedPresentation.layers,savedPresentation.active)!==
+   presentationSignature(ordered.map(id=>({id,visible:visible.includes(id),style:styleFor(id)})),active);
+ useEffect(()=>{
+   onActivity?.({busy:mapActivity.busy||photoActivity.busy||busy,dirty:mapActivity.dirty||photoActivity.dirty||configurationDirty});
+   return ()=>onActivity?.({busy:false,dirty:false});
+ },[mapActivity,photoActivity,busy,configurationDirty,onActivity]);
+ const discardDocument=useCallback(async()=>{
+   if(configurationDirty&&savedPresentation){
+     const savedVisible=savedPresentation.layers.filter(layer=>layer.visible).map(layer=>layer.id);
+     const previous=current.current;
+     try{
+       for(const id of savedVisible)await ensure(id);
+     }catch(error){
+       const added=Object.entries(current.current).filter(([id])=>!previous[id]);
+       for(const [,handle] of added)await desktop.close(handle).catch(()=>{});
+       current.current=previous;
+       if(alive.current){setHandles(previous);setError(String(error))}
+       return false;
+     }
+     const restored={...current.current};
+     for(const [id,handle] of Object.entries(restored)){
+       if(id==="root"||savedVisible.includes(id))continue;
+       try{await desktop.close(handle);delete restored[id]}catch{/* Retain the handle for project cleanup. */}
+     }
+     if(!alive.current)return false;
+     current.current=restored;
+     setHandles(restored);
+     setActive(savedPresentation.active);
+     setVisible(savedVisible);
+     setPresentation(savedPresentation);
+   }
+   return await mapLifecycle.current?.discard()!==false&&await photoLifecycle.current?.discard()!==false;
+ },[configurationDirty,savedPresentation,ensure]);
  useEffect(()=>{onLifecycle?.({save:saveDocument,discard:discardDocument});return()=>onLifecycle?.(null)},[onLifecycle,saveDocument,discardDocument]);
  const overlays=ordered.filter(id=>visible.includes(id)).filter(id=>id!==active&&!!handles[id]).map(id=>({id,handle:handles[id]!,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id,style:styleFor(id)}));
  const layerPanel=<div className="ovg-project-layers" aria-label="Quản lý lớp">
-     <strong>Lớp dự án</strong>
-     {ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).map(l=><span key={l.id} className="ovg-layer-chip">
+     <strong>Lớp dự án</strong><Input aria-label="Tìm lớp" placeholder="Tìm lớp" value={layerQuery} onChange={e=>setLayerQuery(e.target.value)}/>
+     {ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).filter(l=>l.name.toLocaleLowerCase("vi").includes(layerQuery.trim().toLocaleLowerCase("vi"))).map(l=><span key={l.id} className="ovg-layer-chip">
        <input aria-label={"Hiển thị "+l.name} type="checkbox" checked={visible.includes(l.id)} disabled={busy||active===l.id} onChange={()=>void run(()=>toggle(l.id))}/>
-       <Button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</Button>
+       <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/><Button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</Button>
        <Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button><Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
      </span>)}
      <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>
      <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(c.layers[0]?.table??"")}})}>Nhập lớp từ GPKG</Button>
      {catalog&&<><Select aria-label="Bảng nguồn GPKG" value={table} onChange={e=>setTable(e.target.value)}>{catalog.layers.map(l=><option key={l.table} value={l.table}>{l.table} · EPSG:{l.epsg}</option>)}</Select><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!table} onClick={()=>void run(importSelected)}>Tạo lớp từ bảng</Button></>}
-     <label>Màu lớp <input type="color" value={styleFor(active).color} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),color:e.target.value})}/></label><label>Độ mờ <input type="range" min="0" max="1" step=".05" value={styleFor(active).opacity} disabled={!presentation} onChange={e=>changeStyle(active,{...styleFor(active),opacity:Number(e.target.value)})}/></label><Button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</Button>
+     <details><summary>Ký hiệu đơn</summary><SymbolEditor key={active} family="polygon" value={symbolFor(styleFor(active))} disabled={busy||!presentation} onApply={symbol=>changeStyle(active,storedSymbol(symbol))}/></details>
+     <p>CRS lưu trữ: EPSG:4326 · WGS 84. {layers.find(l=>l.id===active)?.source_epsg?`CRS nguồn: EPSG:${layers.find(l=>l.id===active)?.source_epsg}`:'CRS nguồn: không có thông tin.'}</p>
+     <Button disabled={busy||!presentation} onClick={()=>void run(save)}>Lưu cấu hình dự án</Button>{configurationDirty&&<span role="status">Cấu hình lớp chưa lưu</span>}
      {error&&<span role="alert">{error}</span>}
    </div>;
  const photoPanel=presentation?<PhotoWorkspacePanel key={rootHandle} handle={rootHandle} selected={photoPreview} onSelect={setPhotoPreview} expanded={mode==="photo"} onActivity={setPhotoActivity} onLifecycle={api=>{photoLifecycle.current=api}}/>:null;
- const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} layerStyle={styleFor(active)}/></>:<p role="status">Đang mở bản đồ…</p>;
+ const mapPanel=presentation&&handles[active]?<><nav className="studio-layer-tabs" aria-label="Lớp đang mở">{ordered.filter(id=>!!handles[id]).map(id=><button key={id} aria-pressed={id===active} disabled={busy||(mapActivity.busy||mapActivity.dirty)&&id!==active} onClick={()=>void run(()=>select(id))}>{id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id}</button>)}</nav><LocalWorkbench key={handles[active]} projectId={projectId} handle={handles[active]!} overlays={overlays} photoPreview={photoPreview?{handle:rootHandle,id:photoPreview}:undefined} attributeHost={attributeHost} toolbarHost={toolbarHost} onActivity={setMapActivity} onLifecycle={api=>{mapLifecycle.current=api}} onStatus={onStatus} initialView={view.current} onView={v=>{view.current=v;layerViews.current[active]=v}} layerStyle={styleFor(active)} layerOrder={ordered.map(id=>id===active?"active":handles[id]).filter((id):id is string=>!!id)}/></>:<p role="status">Đang mở bản đồ…</p>;
  return <StudioPanels.Provider value={{layers:layerPanel,map:mapPanel,photo:photoPanel,attributeRef:setAttributeHost}}><div className="studio-project-frame"><div className="studio-toolstrip"><div className="studio-global-toolbar" ref={setToolbarHost}/><div className="studio-panel-shortcuts"><button onClick={()=>workbenchApi.current?.getPanel("layers")?.api.setActive()}>Lớp</button><button onClick={()=>workbenchApi.current?.getPanel("inspector")?.api.setActive()}>Flycam</button><button onClick={()=>{const a=workbenchApi.current,p=a?.getPanel("attributes"),map=a?.getPanel("map");if(p&&map){if(p.group===map.group||p.group===a?.getPanel("layers")?.group)p.api.moveTo({group:map.group,position:"bottom"});p.api.setActive()}}}>Bảng thuộc tính</button><div ref={setControlsHost}/></div></div><Workbench scope={{account:"local",project:projectId,workspace:"studio-qgis-v2"}} panels={panels} preset="studio" locale="vi" compact controlsHost={controlsHost} locked={mapActivity.busy||photoActivity.busy||busy} canReset={()=>!mapActivity.busy&&!photoActivity.busy&&!busy} onReady={api=>{workbenchApi.current=api;api.getPanel(mode==="photo"?"inspector":"layers")?.api.setActive()}}/></div></StudioPanels.Provider>;
 }
