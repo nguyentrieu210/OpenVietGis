@@ -7,8 +7,8 @@ try{
  const start=await page.evaluate(async()=>{
   const {Map,configureMapSurface}=await import("/src/map-surface.ts");
   const {attachVertexHandles}=await import("/src/gpu-vertex-handles.ts");
-  const {syncTaskPins,taskPinData}=await import("/src/gpu-task-pins.ts");
-  const {syncPointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/gpu-collaboration.ts");
+  const {syncTaskPins,taskPinData}=await import("/src/collaboration/gpu-task-pins.ts");
+  const {syncPointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/collaboration/gpu-collaboration.ts");
   configureMapSurface();
   const host=document.createElement("div");Object.assign(host.style,{position:"fixed",inset:"0",zIndex:"99999"});document.body.append(host);
   const m=new Map({container:host,style:{version:8,sources:{},layers:[]},center:[106.6,10.6],zoom:14,fadeDuration:0});
@@ -29,7 +29,7 @@ try{
   const {m,host,errors,dispose,commits,counts}=window.__ovgNativeSmoke;
   const {createSnapIndex,indexedSnapCandidates}=await import("/src/snap-spatial-index.ts");
   const {projectSnapRecords,queryPreparedSnapIndex,querySnapRecords}=await import("/src/snap-index-core.ts");
-  const {removePointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/gpu-collaboration.ts");
+  const {removePointLabels,COMMENT_SOURCE,PRESENCE_SOURCE}=await import("/src/collaboration/gpu-collaboration.ts");
   const request=(path,data)=>new Promise((resolve,reject)=>{const w=new Worker(path,{type:"module"});const timer=setTimeout(()=>{w.terminate();reject(Error("worker timeout"))},15000);w.onmessage=e=>{clearTimeout(timer);w.terminate();resolve(e.data)};w.onerror=e=>{clearTimeout(timer);w.terminate();reject(Error(e.message))};w.postMessage(data)});
   const g={type:"LineString",coordinates:Array.from({length:100000},(_,i)=>[i,0])};
   const start=performance.now(),index=createSnapIndex(g,p=>p,false),cold=performance.now()-start;
@@ -37,7 +37,7 @@ try{
   const records=projectSnapRecords(g,p=>p,false),worker=await request("/src/snap-index.worker.ts",records);
   const workerParity=worker.ok&&JSON.stringify(queryPreparedSnapIndex(worker.index,[50000,0],5))===JSON.stringify(querySnapRecords(records,[50000,0],5));
   const t=performance.now(),coldCandidates=indexedSnapCandidates(m,"synthetic",g,p=>p,false,[50000,0],5),asyncColdMs=performance.now()-t;
-  const metrics=await request("/src/geometry-metrics.worker.ts",{type:"LineString",coordinates:[[106,10],[106.001,10]]});
+  const metrics=await request("/src/geometry/geometry-metrics.worker.ts",{type:"LineString",coordinates:[[106,10],[106.001,10]]});
   const frames=[];let last=performance.now();m.on("render",()=>{const now=performance.now();frames.push(now-last);last=now});
   m.easeTo({center:[106.601,10.601],zoom:15,bearing:20,duration:600});await new Promise(r=>m.once("moveend",r));
   frames.sort((a,b)=>a-b);dispose();removePointLabels(m,COMMENT_SOURCE);removePointLabels(m,PRESENCE_SOURCE);const cleaned=!m.getSource("ovg-vertex-handles")&&!m.getSource(COMMENT_SOURCE)&&!m.getSource(PRESENCE_SOURCE);m.remove();host.remove();delete window.__ovgNativeSmoke;

@@ -56,6 +56,8 @@ Conceptual architecture; not a claim that every host has converged.
 
 [Architecture](docs/architecture.md) · [Rust platform](specs/064-rust-platform/) · [Design system](specs/077-universal-frontend-platform/)
 
+[Constitution](.specify/memory/constitution.md) · [Architecture decisions](docs/adr/README.md) · [Platform foundation](specs/001-platform-foundation/)
+
 ## Quick start
 
 [Rust-native quickstart](docs/QUICKSTART.md) · [Desktop](apps/desktop/README.md) · [Mobile](docs/mobile/README.en.md)

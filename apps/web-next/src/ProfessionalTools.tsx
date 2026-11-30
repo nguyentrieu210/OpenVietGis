@@ -1,7 +1,7 @@
-import {calculateExact,summarizeAttributes,type AttributeRecord} from "./precise-calculation";
-import {loadAttributePopulation} from "./attribute-population";
-import {topologyReadable,sameReadPin,verifyTopology,reviewGeometry,type TopologyPopulation} from "./topology-review";
-import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./edit-transaction";
+import {calculateExact,summarizeAttributes,type AttributeRecord} from "./editing/precise-calculation";
+import {loadAttributePopulation} from "./attributes/attribute-population";
+import {topologyReadable,sameReadPin,verifyTopology,reviewGeometry,type TopologyPopulation} from "./editing/topology-review";
+import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./editing/edit-transaction";
 import {uiConfirm} from "./ui-dialog";
 import React,{useEffect,useRef,useState,useMemo} from "react";
 import * as ml from "./map-surface";
@@ -10,12 +10,12 @@ import {ApiClient,ApiError,commitChangeset,executeLayerQuery,loadCsrfToken,type 
 import type {CoreCommand} from "./CoreCommandBar";
 import type {StudioData,StudioRow} from "./studio-contract";
 import {Modal} from "./studio-ui";
-import {fieldKey,attributeValue} from "./AdvancedEditor";
-import {PrintDesigner} from "./PrintDesigner";
+import {fieldKey,attributeValue} from "./editing/AdvancedEditor";
+import {PrintDesigner} from "./cartography/PrintDesigner";
 import type {LayerView} from "./LayerProperties";
-import {LayoutDesigner} from "./LayoutDesigner";
-import {readJoinTable} from "./ExcelJoin";
-import {joinKeyOf,joinLookup,stripTrailingNewlines} from "./join-contract";
+import {LayoutDesigner} from "./cartography/LayoutDesigner";
+import {readJoinTable} from "./attributes/ExcelJoin";
+import {joinKeyOf,joinLookup,stripTrailingNewlines} from "./attributes/join-contract";
 import "./professional.css";
 function ProDock({title,close,children}:{title:string;close:()=>void;children:React.ReactNode}){return <aside className="panel pro-dock" role="dialog" aria-label={title}><header><div><small>GIS CORE · CÔNG CỤ</small><b>{title}</b></div><button aria-label="Đóng công cụ" onClick={close}>✕</button></header><div className="pro-dock-body">{children}</div></aside>}
 type XY=[number,number];

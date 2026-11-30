@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {blankDxf,parseDxf,appendDxf,editDxf,visibleDxfShapes} from "./src/native-dxf.ts";
+import {blankDxf,parseDxf,appendDxf,editDxf,visibleDxfShapes} from "./src/cad/native-dxf.ts";
 test("create real R12 line, circle, point and edit coordinates without changing other groups",()=>{
  let t=blankDxf;
  for(const [k,v] of [["LINE",[0,0,10,10]],["CIRCLE",[5,5,2]],["POINT",[2,3]]])t=appendDxf(parseDxf(t),k,v);

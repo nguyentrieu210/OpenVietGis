@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {virtualTableRange} from "./virtual-table";
+import {virtualTableRange} from "./attributes/virtual-table";
 import {renderBudget} from "../../../packages/spatial-workspace/src/render-budget";
 import {createSnapIndex} from "./snap-spatial-index";
 it("limits rendered rows even when the logical table has one million rows",()=>{

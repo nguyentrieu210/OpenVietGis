@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from "react";
 import type {Map as SurfaceMap} from "./map-surface";
 import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
-import {rasterPath,type StoredRaster} from "./ProjectRaster";
+import {rasterPath,type StoredRaster} from "./raster/ProjectRaster";
 import {cleanSentinelScene,type SentinelScene} from "./Basemaps";
 type Scene=SentinelScene&{baseline:string};
 type Box=[number,number,number,number];

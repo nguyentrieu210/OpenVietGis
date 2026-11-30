@@ -1,10 +1,10 @@
 import {uiConfirm} from "./ui-dialog";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
-import type {CadFileVersion} from "./CadEditorPanel";
-import {appendDxf,editDxf,parseDxf,visibleDxfShapes,type Drawing,type Kind,type Shape} from "./native-dxf";
+import type {CadFileVersion} from "./cad/CadEditorPanel";
+import {appendDxf,editDxf,parseDxf,visibleDxfShapes,type Drawing,type Kind,type Shape} from "./cad/native-dxf";
 import type {ProjectScope} from "@openvietgis/spatial-workspace/session";
-import {deleteCadDraft,readCadDraft,writeCadDraft} from "./CadDraftStorage";
+import {deleteCadDraft,readCadDraft,writeCadDraft} from "./cad/CadDraftStorage";
 const sha256=async(bytes:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
 export function NativeDxfPanel({client,path,document,scope,writable,canEdit,close,expire,onBusy,onVerified,snapshot=false}:{client:ApiClient;path:string;document:CadFileVersion;scope:ProjectScope;writable:boolean;canEdit:boolean;close:()=>void;expire:()=>void;onBusy?:(busy:boolean)=>void;onVerified?:(doc:CadFileVersion)=>void;snapshot?:boolean}){
  const [drawing,setDrawing]=useState<Drawing|null>(null),[text,setText]=useState(""),[baseline,setBaseline]=useState(""),[version,setVersion]=useState(document.version),[baselineSha,setBaselineSha]=useState(document.sha256),[message,setMessage]=useState("Đang tải DXF…"),[saving,setSaving]=useState(false),[selected,setSelected]=useState<number|null>(null),[kind,setKind]=useState<Kind>("LINE"),[values,setValues]=useState(["0","0","10","10"]),[zoom,setZoom]=useState(1),[undo,setUndo]=useState<string[]>([]),[redo,setRedo]=useState<string[]>([]);

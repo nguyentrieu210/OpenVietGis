@@ -4,19 +4,19 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'native_map.dart';
-import 'export_cache.dart';
-import 'survey_page.dart';
-import 'attribute_page.dart';
-import 'processing_page.dart';
-import 'search_page.dart';
+import 'features/map/native_map.dart';
+import 'features/workspace/export_cache.dart';
+import 'features/survey/survey_page.dart';
+import 'features/attributes/attribute_page.dart';
+import 'features/processing/processing_page.dart';
+import 'features/search/search_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'workspaces.dart';
-import 'unified_page.dart';
-import 'cloud_session.dart';
-import 'cloud_page.dart';
+import 'features/workspace/workspaces.dart';
+import 'features/workspace/unified_page.dart';
+import 'features/cloud/cloud_session.dart';
+import 'features/cloud/cloud_page.dart';
 
 const offlineStyle = <String,Object>{
   'version':8, 'sources': <String,Object>{},

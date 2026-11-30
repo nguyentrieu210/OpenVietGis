@@ -8,7 +8,7 @@ const Workspace = lazy(() => import("./SessionEntry").then(m => ({default:m.Live
 const Offline = lazy(() => import("./offline-entry"));
 const Auth = lazy(() => import("./Landing").then(m => ({default: m.AuthComplete})));
 const Qgis = lazy(() => import("./QgisConnectPage").then(m => ({default: m.QgisConnectPage})));
-const Publisher = lazy(() => import("./PublisherPortal").then(m => ({default: m.PublisherPortal})));
+const Publisher = lazy(() => import("./plugins/PublisherPortal").then(m => ({default: m.PublisherPortal})));
 const routes = {public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
 const Desktop = import.meta.env.VITE_OVG_DESKTOP === "1" ? lazy(() => import("./desktop/DesktopEntry")) : null;

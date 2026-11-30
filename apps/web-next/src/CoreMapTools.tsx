@@ -1,5 +1,5 @@
-import type {JournalCallbacks} from "./transaction-journal";
-import {freshHistory,recordDraft,undoDraft,redoDraft,type DraftHistory} from "./sketch-history";
+import type {JournalCallbacks} from "./editing/transaction-journal";
+import {freshHistory,recordDraft,undoDraft,redoDraft,type DraftHistory} from "./editing/sketch-history";
 import {attachGestureCancellation} from "./gesture-cancellation";
 import React,{useEffect,useMemo,useRef,useState,type RefObject} from "react";
 import * as ml from "./map-surface";
@@ -8,17 +8,17 @@ import {ApiClient,ApiError,getMap,saveMap,listMapHistory,getMapDisplayExtent,ren
 import type {StudioData,StudioRow} from "./studio-contract";
 import type {CoreCommand} from "./CoreCommandBar";
 import {Modal} from "./studio-ui";
-import {EditHistoryDetails} from "./EditHistoryDetails";
+import {EditHistoryDetails} from "./editing/EditHistoryDetails";
 import {LayerProperties,WorkspaceSettings,emptyLayerView,cleanLayerView,snapCoordinate,snapLabel,type WorkspacePrefs,type LayerView} from "./LayerProperties";
 import type {WorkbenchId} from "./workbench-contract";
-import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./edit-transaction";
-import {attributeValue,fieldKey} from "./AdvancedEditor";
-import {useRelationRules} from "./RelationValuePicker";
-import {AttributeFormFields} from "./AttributeFormFields";
+import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./editing/edit-transaction";
+import {attributeValue,fieldKey} from "./editing/AdvancedEditor";
+import {useRelationRules} from "./attributes/RelationValuePicker";
+import {AttributeFormFields} from "./attributes/AttributeFormFields";
 type XY=[number,number];
 type SketchMode="distance"|"area"|"point"|"line"|"polygon";
 const defaultStyle=(color:string):MapStyle=>({color,opacity:.24,width:2,radius:5});
-import {validXY,parseXY,parseSketchPoints,orthoPoint,draftError,lockedSegment,hasSegmentLock,sphericalInverse,type SegmentLock} from "./digitizing";
+import {validXY,parseXY,parseSketchPoints,orthoPoint,draftError,lockedSegment,hasSegmentLock,sphericalInverse,type SegmentLock} from "./editing/digitizing";
 const geometryKind=(mode:SketchMode)=>mode==="point"?"Point":mode==="line"?"LineString":"Polygon";
 const isDrawing=(m:SketchMode|null)=>m==="point"||m==="line"||m==="polygon";
 function length(points:XY[]){return points.slice(1).reduce((sum,p,i)=>sum+new ml.LngLat(...points[i]).distanceTo(new ml.LngLat(...p)),0)}

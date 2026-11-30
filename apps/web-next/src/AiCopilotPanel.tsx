@@ -4,7 +4,7 @@ import {requestAi} from "@openvietgis/client-sdk";
 import {executeCadCopilot} from "./ai-copilot/cad-actions";
 import {mountAiCopilot} from "./ai-copilot/first-party.js";
 import "./ai-copilot/first-party.css";
-import type {PartnerMapBridge} from "./partner-map-bridge";
+import type {PartnerMapBridge} from "./plugins/partner-map-bridge";
 
 /**
  * The core is not coupled to the AI relay process. A deployment that has

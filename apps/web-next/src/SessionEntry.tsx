@@ -1,4 +1,4 @@
-import {clearAccountPointCheckpoints} from "./edit-recovery";
+import {clearAccountPointCheckpoints} from "./editing/edit-recovery";
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {ApiError,getCurrentUser,listIdentityProviders,loadCsrfToken,logout,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {Brand} from "./Brand";
@@ -9,7 +9,7 @@ import {captureHouseQrFocus} from "./HouseQrLink";
 import {initialWorkspaceRoute,workspaceEntryPath} from "./route-compat";
 import {observeOnlineActor} from "./workbenches/features/offline/offline-store";
 import {clearSpatialCache} from "./SpatialCache";
-import {clearCadDrafts} from "./CadDraftStorage";
+import {clearCadDrafts} from "./cad/CadDraftStorage";
 import {apiClient as client} from "./workbenches/app/api";
 import {msg} from "./api-error-message";
 import {invalidateProjectAccess} from "./project-access-flight";

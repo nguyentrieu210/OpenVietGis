@@ -1,9 +1,9 @@
-import {featureAction} from "./feature-diagram";
-import {formGroups,formStorageKey,readFormLayout} from "./attribute-form-layout";
+import {featureAction} from "./symbology/feature-diagram";
+import {formGroups,formStorageKey,readFormLayout} from "./attributes/attribute-form-layout";
 import {useState} from "react";
 import type {StudioRow} from "./studio-contract";
-import {useGeometryMetrics} from "./use-geometry-metrics";
-import {fmtArea,fmtLength} from "./geom-measure";
+import {useGeometryMetrics} from "./geometry/use-geometry-metrics";
+import {fmtArea,fmtLength} from "./geometry/geom-measure";
 import "./feature-info.css";
 const names:Record<string,string>={Point:"Điểm",MultiPoint:"Tập điểm",LineString:"Đường",MultiLineString:"Tập đường",Polygon:"Vùng",MultiPolygon:"Tập vùng",GeometryCollection:"Tập hình học"};
 const text=(v:unknown)=>v==null||v===""?"—":typeof v==="object"?JSON.stringify(v):String(v);
