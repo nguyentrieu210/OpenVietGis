@@ -82,3 +82,13 @@ Development checks on `c267d6fa3bad10425a8096bb14fa2af6a2fee873`:
 - The local E17 JS comparison on Windows and Node 26.13.1 used the same fixture for pinned baseline `3e78ac142acfc050ec22d30da5c44ad0e6b8459a` and candidate `f7d347856eeca0e56956964ef2dcf90a39b9692d`. Both passed 5 contract cases, 30 cold runs and 100 warm samples per operation with zero errors. This comparison measures route parsing and a 35,000-feature render diff. Browser/device performance, backend timings and hosted qualification are still open.
 - The SPEC 077 browser fixture on `1cfcc90330fe73be8aa3e80bc517db86500cc93e` passed on Dockview and the `dockview=0` recovery route. Dockview checks covered moving the primary and comparison panels, renderer retention during workspace duplication, layout persistence after reload, popout/rejoin, portable layout export and CAD roundtrip. Both routes passed account, CRS, table scroll and modal/CRUD checks with synthetic API responses.
 - The E17 consumer unit suites on `1cfcc90330fe73be8aa3e80bc517db86500cc93e` passed 103 client SDK tests, 54 spatial workspace tests and 527 Web tests (440 Vitest and 87 Node).
+
+## SPEC 070 alternate routes and Vietnamese maneuvers
+
+Development checks on `f6f69d4ed7079d6f08153b4693cfed34b0f5ed9d`:
+
+- `cargo test --locked -p openvietgis-api-rust --lib navigation::` passed 13 tests. Coverage includes forwarding Valhalla alternate trips, withholding the request capability for multi-stop routes and hosted mode, and stripping unrecognized Geoapify maneuver types. The changed Rust modules passed formatting checks. `cargo tree --locked -i openvietgis-api-rust -e normal` lists the API as a leaf.
+- `corepack pnpm --filter @openvietgis/web-next exec vitest run src/navigation` passed 13 tests, including rejection of malformed or duplicate alternate geometry, exact chosen-route export and Vietnamese maneuver labels. `node --test tests/e17/contract.mjs` passed 5 tests.
+- The Web build passed. Build ID `d1671edffd2b17b1318a5653`. Manifest SHA-256 `2526aca37153459f5bcc202d735db70176670af1d5af70a62271f3035b4cee6f`.
+- `node spec070-navigation-smoke.mts` passed in Chromium with synthetic provider and session responses. It verified the optional request for up to two alternatives, retained the primary route on provider failure, selected an alternate by keyboard, exported its separate geometry and summary, and handled an empty alternate response. It checked Valhalla and Geoapify direction types, original instruction text and the Valhalla roundabout exit number. Waypoint, 2D/3D and layer import regression coverage also passed.
+- Authenticated staging with real Vietnamese routes must verify provider coverage, alternatives, local wording and latency before E09 acceptance.
