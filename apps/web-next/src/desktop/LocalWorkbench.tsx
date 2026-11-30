@@ -4,7 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {desktop,type FeatureRecord,type FeatureRow,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
-import {STUDIO_COMMAND_EVENT,type StudioDocumentActivity,type StudioDocumentLifecycle} from "./StudioShell";
+import {STUDIO_COMMAND_EVENT,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
 
 import {vertices,moveVertex} from "./vertices";
 type Kind="point"|"line"|"polygon";
@@ -24,8 +24,10 @@ function acquireLocalProtocol(){
  return ()=>{if(--localProtocolUsers===0)maplibregl.removeProtocol("ovg")};
 }
 
-export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle}:{handle:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
+export default function LocalWorkbench({handle,overlays=[],initialView,onView,layerStyle,photoPreview,attributeHost,toolbarHost,onActivity,onLifecycle,onStatus}:{handle:string;toolbarHost?:HTMLDivElement|null;attributeHost?:HTMLDivElement|null;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void;photoPreview?:{handle:string;id:string};overlays?:Overlay[];initialView?:ViewState;onView?:(v:ViewState)=>void;layerStyle?:LayerStyle}){
   const viewAtStart=useRef(initialView);const viewCallback=useRef(onView);viewCallback.current=onView;
+  const statusCallback=useRef(onStatus);statusCallback.current=onStatus;const statusRef=useRef<StudioMapStatus>({crs:"EPSG:4326",selection:0,snap:"Tắt"});
+  const emitStatus=(partial:Partial<StudioMapStatus>)=>{statusRef.current={...statusRef.current,...partial};statusCallback.current?.({...statusRef.current})};
   const styleRef=useRef(layerStyle);styleRef.current=layerStyle;
   const [direct,setDirect]=useState<Awaited<ReturnType<typeof desktop.directOpen>>>(null),[directTable,setDirectTable]=useState("");
   const directRef=useRef<{id:string;table:string}|null>(null);
@@ -49,6 +51,7 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
   const [lasEpsg,setLasEpsg]=useState("4326");
   const [copcBounds,setCopcBounds]=useState("0,0,0,1,1,1"),[copcLevel,setCopcLevel]=useState("0"),[pointPage,setPointPage]=useState(0);
   const [kind,setKind]=useState<Kind>(),[count,setCount]=useState(0);
+  useEffect(()=>{emitStatus({selection:selected?1:0,snap:vertexMode?"Chỉnh đỉnh":"Tắt",job:busy?"Đang xử lý":undefined})},[selected,vertexMode,busy]);
   const draft=useRef<number[]>([]),mode=useRef<Kind|undefined>(undefined),alive=useRef(true);
   const sequence=useRef(0),pending=useRef(false),dirty=useRef(false),working=useRef(false);
   const dataSource=()=>map.current?.getSource("local") as GeoJSONSource|undefined;
@@ -142,7 +145,8 @@ export default function LocalWorkbench({handle,overlays=[],initialView,onView,la
         }
         styleReady.current=true;setReady(true);invalidate();
       });
-      m.on("moveend",()=>{invalidate();if(m){const p=m.getCenter();viewCallback.current?.({lon:((p.lng+180)%360+360)%360-180,lat:p.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()})}});
+      m.on("moveend",()=>{invalidate();if(m){const p=m.getCenter(),zoom=m.getZoom(),lon=((p.lng+180)%360+360)%360-180;viewCallback.current?.({lon,lat:p.lat,zoom,bearing:m.getBearing(),pitch:m.getPitch()});const scale=156543.03392*Math.cos(p.lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon,lat:p.lat,zoom,scale})}});
+      let statusStamp=0;const statusMap=m;if(statusMap)statusMap.on("mousemove",e=>{const now=performance.now();if(now-statusStamp<80)return;statusStamp=now;const zoom=statusMap.getZoom(),lat=e.lngLat.lat,scale=156543.03392*Math.cos(lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon:((e.lngLat.lng+180)%360+360)%360-180,lat,zoom,scale})});
       m.on("click",e=>{
         if(!m||!styleReady.current||working.current)return;
         const k=mode.current;

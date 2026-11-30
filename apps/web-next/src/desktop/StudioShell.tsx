@@ -5,6 +5,7 @@ export const STUDIO_COMMAND_EVENT="ovg:studio-command" as const;
 export type StudioMode="gis"|"photo";
 export type StudioDocumentActivity={busy:boolean;dirty:boolean};
 export type StudioDocumentLifecycle={save:()=>Promise<boolean>;discard:()=>void};
+export type StudioMapStatus={crs:string;lon?:number;lat?:number;zoom?:number;scale?:number;selection:number;snap:string;job?:string};
 export type Command=SemanticCommand;
 type Recent=Record<string,{name:string;lastOpened:number}>;
 const key="ovg:studio:local-recent:v1";

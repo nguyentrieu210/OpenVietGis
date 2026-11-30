@@ -5,7 +5,7 @@ import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
 import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay} from "./transport";
 import "./desktop.css";
 import "./studio.css";
-import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,readRecent,saveRecent} from "./StudioShell";
+import {StudioHome,StudioCommands,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";
 import {CommandRegistry,commandSpec,type CatalogCommandId,type CommandContext} from "@openvietgis/ui-react/commands";
 
 const MAX_DOCUMENTS=3; // Host also enforces its shared eight-handle budget.
@@ -33,6 +33,7 @@ export default function DesktopEntry(){
   const [activity,setActivity]=useState<Record<string,StudioDocumentActivity>>({});
   const activityRef=useRef<Record<string,StudioDocumentActivity>>({});
   const lifecycles=useRef(new Map<string,StudioDocumentLifecycle>());
+  const [mapStatus,setMapStatus]=useState<Record<string,StudioMapStatus>>({});
   const reportActivity=useCallback((id:string,value:StudioDocumentActivity)=>{
     activityRef.current={...activityRef.current,[id]:value};
     setActivity(old=>old[id]?.busy===value.busy&&old[id]?.dirty===value.dirty?old:{...old,[id]:value});
@@ -65,7 +66,7 @@ export default function DesktopEntry(){
   const selectDocument=useCallback((id:string)=>{if(id===active.current?.id){selectDocumentNow(id);return}requestTransition(active.current?.id,"chuyển tài liệu",()=>selectDocumentNow(id))},[requestTransition,selectDocumentNow]);
   const forceCloseDocument=useCallback(async(id:string)=>{
     const w=documentsRef.current.find(d=>d.id===id);if(!w)return;await desktop.close(w.handle);
-    const next=documentsRef.current.filter(d=>d.id!==id);documentsRef.current=next;setDocuments(next);lifecycles.current.delete(id);delete activityRef.current[id];setActivity(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));
+    const next=documentsRef.current.filter(d=>d.id!==id);documentsRef.current=next;setDocuments(next);lifecycles.current.delete(id);setMapStatus(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));delete activityRef.current[id];setActivity(old=>Object.fromEntries(Object.entries(old).filter(([key])=>key!==id)));
     if(active.current?.id===id){const other=next.at(-1);if(other)selectDocumentNow(other.id);else{active.current=undefined;setActiveId(undefined);setHome(true);setResult("")}}
   },[selectDocumentNow]);
   const requestCloseDocument=useCallback((id:string)=>requestTransition(id,"đóng tài liệu",()=>void execute(()=>forceCloseDocument(id))),[requestTransition,execute,forceCloseDocument]);
@@ -167,16 +168,17 @@ export default function DesktopEntry(){
     {displayPicker&&<section className="studio-display-picker" aria-label="Chọn màn hình"><strong>Di chuyển cửa sổ Studio</strong>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void execute(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays());setDisplayPicker(false)})}>{d.name} · {d.key.width} × {d.key.height}{d.current?" (hiện tại)":""}</button>)}<button onClick={()=>setDisplayPicker(false)}>Đóng</button><small>Di chuyển cửa sổ hiện tại; chưa hỗ trợ cửa sổ tài liệu độc lập.</small></section>}
     {!unifiedMode&&<nav className="studio-document-tabs" aria-label="Dự án đang mở"><button aria-pressed={home} disabled={!ready} onClick={requestHome}>＋ Dự án</button>{documents.map(d=><div key={d.id} className="studio-document-tab"><button aria-pressed={!home&&d.id===activeId} disabled={!ready} onClick={()=>selectDocument(d.id)}>{recent[d.id]?.name??"Dự án "+d.id.slice(0,8)}{activity[d.id]?.dirty?" •":activity[d.id]?.busy?" …":""}</button><button aria-label={"Đóng "+(recent[d.id]?.name??d.id)} disabled={!ready||activity[d.id]?.busy} onClick={()=>requestCloseDocument(d.id)}>×</button></div>)}</nav>}
     <main className="studio-main">
-      {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
+      {documents.map(d=><div key={d.handle} className="studio-document-body" hidden={unifiedMode||home||d.id!==activeId}>{caps?.local_edit&&caps.viewport?<StudioProjectDocument document={d} reportActivity={reportActivity} reportLifecycle={reportLifecycle} reportStatus={(id,status)=>setMapStatus(old=>({...old,[id]:status}))}/>:<p role="alert">Host chưa cung cấp bản đồ cục bộ.</p>}</div>)}
       {unifiedMode?<UnifiedWorkbench mode={advancedMode}/>:home?<StudioHome projects={projects} recent={recent} mode={mode} ready={ready} onCreate={createProject} onOpen={id=>void execute(async()=>{await open(id,mode);remember(id)})} onRestore={restore} onRefresh={()=>void execute(refresh)}/>:null}
     </main>
     {diagnostics&&<section className="studio-diagnostics"><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button></section>}
-    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span><span>OpenVietGIS Studio</span></footer>
+    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}{mapStatus[activeId]!.scale!==undefined&&<span>1:{Math.max(1,Math.round(mapStatus[activeId]!.scale!)).toLocaleString('vi-VN')}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{connection?.cloud&&connection.managed?"Online":"Offline"}</span><span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></footer>
   </div>;
 }
 
-function StudioProjectDocument({document,reportActivity,reportLifecycle}:{document:StudioDocument;reportActivity:(id:string,value:StudioDocumentActivity)=>void;reportLifecycle:(id:string,api:StudioDocumentLifecycle|null)=>void}){
+function StudioProjectDocument({document,reportActivity,reportLifecycle,reportStatus}:{document:StudioDocument;reportActivity:(id:string,value:StudioDocumentActivity)=>void;reportLifecycle:(id:string,api:StudioDocumentLifecycle|null)=>void;reportStatus:(id:string,status:StudioMapStatus)=>void}){
  const onActivity=useCallback((value:StudioDocumentActivity)=>reportActivity(document.id,value),[document.id,reportActivity]);
  const onLifecycle=useCallback((api:StudioDocumentLifecycle|null)=>reportLifecycle(document.id,api),[document.id,reportLifecycle]);
- return <DesktopProject rootHandle={document.handle} projectId={document.id} mode={document.mode} onActivity={onActivity} onLifecycle={onLifecycle}/>;
+ const onStatus=useCallback((status:StudioMapStatus)=>reportStatus(document.id,status),[document.id,reportStatus]);
+ return <DesktopProject rootHandle={document.handle} projectId={document.id} mode={document.mode} onActivity={onActivity} onLifecycle={onLifecycle} onStatus={onStatus}/>;
 }

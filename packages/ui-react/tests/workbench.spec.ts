@@ -82,7 +82,7 @@ test('hide and reveal a tool group without disposing map or tool content',async(
  await page.goto('/?workbench');const map=page.getByTestId('map-panel');await expect(map).toBeVisible();
  const mount=await map.getAttribute('data-mount');
  await page.getByLabel('Panel',{exact:true}).selectOption('layers');
- await page.getByRole('button',{name:'Auto-hide group',exact:true}).click();
+ await page.getByRole('button',{name:'Hide group',exact:true}).click();
  await expect(page.getByTestId('layers-panel')).not.toBeVisible();
  await page.getByRole('button',{name:'Show hidden groups',exact:true}).click();
  await expect(page.getByTestId('layers-panel')).toBeVisible();
@@ -101,7 +101,7 @@ test('switch workspace without page navigation and preserve each scoped layout',
 test('revoking a hidden plugin group resumes layout persistence',async({page})=>{
  await page.goto('/?workbench');await expect(page.getByTestId('map-panel')).toBeVisible();
  await page.getByRole('button',{name:'Toggle plugin'}).click();await page.getByLabel('Panel',{exact:true}).selectOption('plugin:survey:results');await page.getByRole('button',{name:'Open panel'}).click();
- await page.getByRole('button',{name:'Auto-hide group',exact:true}).click();await expect(page.getByRole('button',{name:'Show hidden groups'})).toBeVisible();
+ await page.getByRole('button',{name:'Hide group',exact:true}).click();await expect(page.getByRole('button',{name:'Show hidden groups'})).toBeVisible();
  await page.getByRole('button',{name:'Toggle plugin'}).click();await expect(page.getByRole('button',{name:'Show hidden groups'})).toHaveCount(0);
  await page.getByLabel('Panel',{exact:true}).selectOption('attributes');await page.getByRole('button',{name:'Open panel'}).click();
  await expect.poll(async()=>page.evaluate(k=>Boolean(JSON.parse(localStorage.getItem(k)||'{}').layout?.panels?.attributes),layoutKey({account:'a',project:'p1',workspace:'gis'}))).toBe(true);
@@ -165,4 +165,16 @@ test('Dockview fromJSON with reuseExistingPanels preserves renderer identity',as
  const mount=await map.getAttribute('data-mount');await map.getByRole('button',{name:'Edit 0'}).click();
  await page.getByRole('button',{name:'Roundtrip layout'}).click();
  await expect(map).toBeVisible();await expect(map).toHaveAttribute('data-mount',mount!);await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+});
+
+
+test('auto-hide moves a tool group to a persisted edge strip without remounting map',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await page.goto('/?workbench');const map=page.getByTestId('map-panel');const mount=await map.getAttribute('data-mount');
+ await page.getByLabel('Panel',{exact:true}).selectOption('layers');await page.getByRole('button',{name:'Auto-hide at edge'}).click();
+ await expect(page.locator('.dv-edge-group')).toHaveCount(1);await expect(map).toHaveAttribute('data-mount',mount!);
+ const key=layoutKey({account:'a',project:'p1',workspace:'gis'});
+ await expect.poll(async()=>page.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)||'{}').layout?.edgeGroups??{}).some((e:any)=>e?.group?.views?.includes('layers')),key)).toBe(true);
+ await page.reload();await expect(page.locator('.dv-edge-group')).toHaveCount(1);await expect(page.getByTestId('layers-panel')).toBeAttached();
+ await page.getByLabel('Panel',{exact:true}).selectOption('layers');await page.getByRole('button',{name:'Pin from edge'}).click();
+ await expect(page.locator('.dv-edge-group')).toHaveCount(0);await expect(page.getByTestId('layers-panel')).toBeVisible();
 });
