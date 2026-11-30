@@ -19,9 +19,15 @@ Lệnh tái lập danh sách đầy đủ: `git ls-tree -r --name-only b7c448804
 
 Tổng của các nhóm trên là 783. Dùng tên đường dẫn do Git trả về để gán owner; không phân loại theo ngôn ngữ dựa trên số lượng dòng.
 
+## Bước dựng Android đã chuyển sang Rust
+
+`infra/mobile/android_template.rs` xử lý SDK của flutter_rust_bridge, bộ lọc ABI ARM64, CargoKit cho Gradle 9 và quyền định vị foreground trong manifest. Workflow Android và lệnh build mobile dùng cùng CLI. Trên Windows, bốn đầu ra từ mẫu Flutter/FRB khớp byte với công cụ Python cũ. CLI trả mã lỗi và giữ nguyên tệp khi gặp phiên bản compile SDK ngoài mẫu. Bốn bài Rust chạy bằng rustc 1.89.0. Một lần chạy có thể kiểm lại bằng `rustc --edition=2021 --test infra/mobile/android_template.rs -o android-template-tests` rồi chạy binary vừa tạo.
+
+Đợt này gỡ bốn script cùng hai tệp kiểm thử Python đã chuyển sang Rust. Kiểm kê bằng `git ls-files '*.py'` còn 777 đường dẫn. Các bước tạo native host, media provider, cấu hình kết nối tile cục bộ, đóng gói và kiểm chứng artifact vẫn có caller Python. Số tệp đã gỡ không đo được tỷ lệ hoàn thành các đường production.
+
 ## Đường production cần xử lý trước
 
-1. **E15 xuất tệp số nhà.** Handler `apps/api-rust/src/house_numbering/files.rs` lấy dữ liệu qua `crates/ovg-storage/src/house_numbering/files.rs`. Chứng minh CSV public theo byte, rồi xử lý CSV private với giá trị cấu trúc, GeoJSON, Shapefile, DXF, import và hồ sơ in. Giữ thứ tự trường, escaping, BOM, miền quyền, audit, giới hạn input/output và slot.
+1. **E15 xuất tệp số nhà.** Handler `apps/api-rust/src/house_numbering/files.rs` lấy dữ liệu qua `crates/ovg-storage/src/house_numbering/files.rs`. CSV public, CSV private và GeoJSON dùng bộ ghi native. Mẫu `private-csv-expected.bin` là đầu ra UTF-8 BOM/CRLF của hàm `_encode` từ worker cũ ở `d04f18f9`, chạy với CPython 3.11 và yêu cầu cùng tên trong thư mục fixtures. Bài Rust so từng byte cho danh sách, object, ký tự Unicode, trường ẩn, công thức và số. Gate tiếp theo là so qua API/PostGIS, kiểm quyền tải artifact và audit theo vai trò. DXF, Shapefile, import và hồ sơ in còn dùng worker.
 2. **E08–E10.** Theo caller từ `apps/api-rust/src/cad_worker.rs` và adapter raster/processing tới implementation thật. Thu fixture, lỗi provider, timeout, hủy, giới hạn tài nguyên, CRS và hình học. Engine chuyên dụng chạy với adapter tối thiểu.
 3. **E01–E07, E11–E14, E16–E18.** Mỗi hợp đồng engine gắn route/CLI thực, service Rust, role PostGIS, owner release và bài parity liên quan. Đưa UI/SDK sang đường native đã kiểm chứng. Bao gồm migration runner, connector, mobile bridge, đóng gói, test và rollback.
 4. **Kết thúc.** Rà lại toàn bộ tệp và lời gọi interpreter trong source, generated code, image và CI. Chạy test DB/object storage, native host và profile phát hành trên cùng SHA. Ghi rõ dependency hệ thống nào là engine ngoài, ABI của nó và biên dữ liệu/quyền. Giữ bằng chứng tương đương trước khi retire implementation cũ.

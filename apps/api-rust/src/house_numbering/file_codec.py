@@ -772,52 +772,9 @@ def plates_pdf(
     return pdf(pages)
 
 
-def _safe_csv(value: Any) -> Any:
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@")):
-        return "'" + value
-    return value
-
-
 def _encode(
     records: list[dict[str, Any]], output_format: str, prj: str
 ) -> tuple[bytes, str, str]:
-    if output_format == "csv":
-        visible = (
-            [key for key in records[0] if not key.startswith("_")]
-            if records
-            else []
-        )
-        stream = io.StringIO(newline="")
-        writer = csv.DictWriter(stream, fieldnames=visible, extrasaction="ignore")
-        writer.writeheader()
-        for record in records:
-            writer.writerow({key: _safe_csv(record.get(key)) for key in visible})
-        return (
-            stream.getvalue().encode("utf-8-sig"),
-            "csv",
-            "text/csv; charset=utf-8",
-        )
-    if output_format == "geojson":
-        features = []
-        for record in records:
-            props = {
-                key: value
-                for key, value in record.items()
-                if not key.startswith("_")
-            }
-            features.append(
-                {
-                    "type": "Feature",
-                    "geometry": record.get("_geometry"),
-                    "properties": props,
-                }
-            )
-        data = json.dumps(
-            {"type": "FeatureCollection", "features": features},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return data, "geojson", "application/geo+json"
     if output_format == "dxf":
         doc = ezdxf.new("R2010")
         msp = doc.modelspace()

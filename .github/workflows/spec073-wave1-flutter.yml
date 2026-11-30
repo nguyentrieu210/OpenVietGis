@@ -67,10 +67,13 @@ jobs:
           python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
           flutter pub get
           flutter_rust_bridge_codegen generate
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-frb-android-sdk.py" rust_builder/android/build.gradle
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-arm64-packaging.py" android/app/build.gradle.kts
-          python3 "$GITHUB_WORKSPACE/infra/mobile/enable-survey-permissions.py" android/app/src/main/AndroidManifest.xml
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-cargokit-gradle.py" rust_builder/cargokit/gradle/plugin.gradle
+          rustc --edition=2021 "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template"
+          rustc --edition=2021 --test "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template" compile-sdk rust_builder/android/build.gradle
+          "$RUNNER_TEMP/android-template" arm64 android/app/build.gradle.kts
+          "$RUNNER_TEMP/android-template" survey-permissions android/app/src/main/AndroidManifest.xml
+          "$RUNNER_TEMP/android-template" cargokit rust_builder/cargokit/gradle/plugin.gradle
           # Remove only generated example tests; the checked-in real tests replace them.
           find integration_test -maxdepth 1 -type f -name '*_test.dart' -delete || true
       - name: Analyze and test Flutter shell and native bridge

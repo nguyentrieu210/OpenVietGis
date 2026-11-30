@@ -45,7 +45,12 @@ const flutterMobile=()=>{
   python('prepare-native-host.py',[root,host]);python('install-media-provider.py',[root,host]);python('enable-local-tile-bridge.py',[host]);
   const fr=args=>run('flutter',args,env,host);fr(['pub','get']);run('flutter_rust_bridge_codegen',['generate'],env,host);
   if(target==='android'){
-   python('patch-frb-android-sdk.py',['rust_builder/android/build.gradle']);python('patch-arm64-packaging.py',['android/app/build.gradle.kts']);python('enable-survey-permissions.py',['android/app/src/main/AndroidManifest.xml']);python('patch-cargokit-gradle.py',['rust_builder/cargokit/gradle/plugin.gradle']);
+   const patch=resolve(temp,platform()==='win32'?'android-template.exe':'android-template');
+   run('rustc',['--edition=2021',resolve(root,'infra/mobile/android_template.rs'),'-o',patch],env,host);
+   run(patch,['compile-sdk','rust_builder/android/build.gradle'],env,host);
+   run(patch,['arm64','android/app/build.gradle.kts'],env,host);
+   run(patch,['survey-permissions','android/app/src/main/AndroidManifest.xml'],env,host);
+   run(patch,['cargokit','rust_builder/cargokit/gradle/plugin.gradle'],env,host);
   }else run('python3',['-c','import plistlib;from pathlib import Path;p=Path("ios/Runner/Info.plist");d=plistlib.loads(p.read_bytes());d["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey.";p.write_bytes(plistlib.dumps(d))'],env,host);
   fr(['analyze','lib','test']);fr(['test']);fr(['build',target==='ios'?'ios':'apk','--debug',...(target==='ios'?['--no-codesign']:['--target-platform','android-arm64'])]);
   const artifact=target==='ios'?'Runner.app':'app-debug.apk';const from=resolve(host,target==='ios'?'build/ios/iphoneos/Runner.app':'build/app/outputs/flutter-apk/app-debug.apk');

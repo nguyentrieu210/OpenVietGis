@@ -53,7 +53,7 @@ impl Output {
     pub(super) fn append(&mut self, bytes: &[u8]) -> Result<(), AppError> {
         self.write_all(bytes).map_err(|_| too_large())
     }
-    fn json(&mut self, value: impl Serialize) -> Result<(), AppError> {
+    pub(super) fn json(&mut self, value: impl Serialize) -> Result<(), AppError> {
         value
             .serialize(&mut serde_json::Serializer::with_formatter(
                 self,

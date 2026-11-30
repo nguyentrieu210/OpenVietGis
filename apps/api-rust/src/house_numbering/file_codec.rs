@@ -29,9 +29,9 @@ fn unavailable() -> AppError {
     )
 }
 
-pub(super) async fn encode_export(request: Value, private: bool) -> Result<Vec<u8>, AppError> {
+pub(super) async fn encode_export(request: Value) -> Result<Vec<u8>, AppError> {
     let encoder = match request["format"].as_str() {
-        Some("csv") if !private => csv::encode,
+        Some("csv") => csv::encode,
         Some("geojson") => export::geojson,
         _ => return run(&request, None, false).await,
     };

@@ -2447,7 +2447,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "retain",
-      "rust_note": "Encodes CSV/GeoJSON/DXF/Shapefile ZIP with ezdxf and pyshp; Rust serves the stored artifact downloads."
+      "rust_note": "Rust encodes public and private CSV and GeoJSON. DXF and Shapefile ZIP retain the ezdxf and pyshp worker. Rust authorizes exports and serves stored artifacts."
     },
     {
       "methods": [
