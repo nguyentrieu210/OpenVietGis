@@ -19,6 +19,8 @@
 
 ## Theo dõi lát cắt đầu tiên
 
+- [x] **A3 · Trao đổi một lớp điểm EPSG:4326 với QGIS trên Windows.** Từ bảng GeoPackage, tạo lớp với kiểu trường nguồn, sửa hình học và thứ hạng, khởi động lại backend Studio, xuất lớp, rồi lọc trong QGIS bằng hai cột số. Kết quả và các kiểu dữ liệu đã kiểm nằm trong [plan](plan.md). CQ-03 tổng thể còn các định dạng, CRS và profile khác.
+
 - [ ] **A1/A3 · Studio CAD.** Bắt đầu mút, trung điểm, cạnh và giao điểm. Kiểm tra cả phản hồi đọc đến muộn khi revision đã đổi. Bài Chromium `apps/web-next/spec083-cad-snap-smoke.mjs` dùng component thật và IPC fixture. Rust có bài `snapped_coordinate_survives_project_reopen` cho SQLite thật. Gate đóng gói/native WebView và so với hệ CAD độc lập vẫn mở.
 - [ ] **A3 · Mobile.** Generate host và typed bindings theo `spec073-wave1-flutter.yml`. Chạy analyzer, native tests, Flutter tests, rồi build và chạy trên thiết bị. Lưu riêng kết quả host và thiết bị.
 - [ ] **A2/A4 · Rust.** Chạy E15 CSV/GeoJSON qua API, DB phân quyền và object store; đối chiếu dữ liệu, lỗi, revision và audit với oracle. Tiếp tục các caller còn lại trong [kiểm kê chuyển đổi](../../docs/integration/rust-native-port.md).
