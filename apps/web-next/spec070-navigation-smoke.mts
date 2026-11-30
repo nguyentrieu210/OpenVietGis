@@ -23,9 +23,17 @@ try {
   const area = {label: "Phạm vi kiểm thử", point: [106.72, 11.01], extent: [106.7, 11.2, 107, 11], source: "Photon fixture"};
   const places = {items: [place], crs: "EPSG:4326", attribution: "Fixture"};
   const routeBody = {
-    route: {trip: {summary: {length: 2, time: 120}, legs: [{shape: "??_ibE_ibE", maneuvers: []}]}},
+    route: {trip: {summary: {length: 2, time: 120}, legs: [{shape: "??_ibE_ibE", maneuvers: [
+      {type: 10, instruction: "Turn right onto Nguyễn Huệ.", street_names: ["Nguyễn Huệ"], length: 1.5, time: 90},
+      {type: 999, instruction: "Provider-specific instruction.", length: 0.5, time: 30},
+    ]}]}},
     attribution: "Fixture",
   };
+  const alternate = {trip: {summary: {length: 3, time: 240}, legs: [{shape: "??_ibE?", maneuvers: [
+    {type: 26, instruction: "Enter the roundabout and take the second exit.", roundabout_exit_count: 2, length: 3, time: 240},
+  ]}]}};
+  let alternateMode: "error" | "routes" | "empty" = "error";
+  let hostedRoute = false;
   let allowRoutes = false;
   let allowEdit = false;
   const uploads: Array<{assetId:string; filename:string; data:{features:Array<{geometry:{type:string};properties:unknown}>}}> = [];
@@ -79,8 +87,21 @@ try {
       const stale = !allowRoutes;
       if (stale) await delayedRoute;
       const trip = routeBody.route.trip;
-      await route.fulfill({json: stale ? {...routeBody, route: {trip: {...trip, summary: {length: 99, time: 60}}}} : routeBody});
-      return;
+      if (url.searchParams.has("alternatives")) {
+        expect(url.searchParams.get("alternatives")).toBe("2");
+        expect(url.searchParams.has("via")).toBe(false);
+        expect(hostedRoute).toBe(false);
+        if (alternateMode === "error") return route.fulfill({status: 503, json: {}});
+        return route.fulfill({json: {...routeBody, alternatives_supported: true,
+          route: {trip, alternates: alternateMode === "routes" ? [alternate] : []}}});
+      }
+      const responseTrip = stale ? {...trip, summary: {length: 99, time: 60}} : hostedRoute ? {
+        ...trip, legs: [{shape: trip.legs[0]!.shape, maneuvers: [
+          {type: "Left", instruction: "Turn left onto Lê Lợi.", length: 2, time: 120},
+        ]}],
+      } : trip;
+      return route.fulfill({json: {...routeBody, alternatives_supported: !hostedRoute && !url.searchParams.has("via"),
+        route: {trip: responseTrip}}});
     }
     if (path.endsWith("/search/suggest")) {
       return route.fulfill({json: url.searchParams.get("q") === "phạm vi" ? {...places, items:[area]} : places});
@@ -161,7 +182,44 @@ try {
     properties:{source:"OpenStreetMap / Valhalla",attribution:routeBody.attribution,profile:"auto",distance_km:2,duration_s:120},
   });
 
+  const instructions=panel.getByRole("list",{name:"Các bước chỉ đường"});
+  await expect(instructions.getByText("Rẽ phải · Nguyễn Huệ · 1.50 km",{exact:true})).toBeVisible();
+  await expect(instructions.getByText("Turn right onto Nguyễn Huệ.",{exact:true})).toBeVisible();
+  await expect(instructions.getByText("Provider-specific instruction.",{exact:true})).toBeVisible();
+  const alternatives=panel.getByRole("button",{name:"Tìm tuyến thay thế",exact:true});
+  await alternatives.press("Enter");
+  await expect(panel.getByRole("alert")).toHaveText("Không thể tải tuyến thay thế. Bạn vẫn có thể dùng tuyến đang xem.");
+  await expect(panel.getByText("2.0 km · 2 phút",{exact:true})).toBeVisible();
+  await expect(page.locator(".ovg-navigation-pin")).toHaveText(["A","B"]);
+  alternateMode="routes";
+  await alternatives.click();
+  const routePicker=panel.getByRole("combobox",{name:"Tuyến đường",exact:true});
+  await expect(routePicker).toBeVisible();
+  await routePicker.press("ArrowDown");
+  await expect(routePicker).toHaveValue("1");
+  await expect(panel.getByText("3.0 km · 4 phút",{exact:true})).toBeVisible();
+  await expect(instructions.getByText("Vào vòng xuyến, ra ở lối thứ 2 · 3.00 km",{exact:true})).toBeVisible();
+  const alternateDownload=page.waitForEvent("download");
+  await panel.getByRole("button",{name:"Xuất tuyến GeoJSON"}).click();
+  const alternateFile=await alternateDownload;
+  const alternateData=JSON.parse(await readFile(await alternateFile.path(),"utf8"));
+  expect(alternateData.features[0]).toMatchObject({
+    geometry:{type:"LineString",coordinates:[[0,0],[0,0.1]]},properties:{distance_km:3,duration_s:240},
+  });
+  alternateMode="empty";
+  await calculate.click();
+  await alternatives.click();
+  await expect(panel.getByText("Nhà cung cấp không trả về tuyến thay thế.")).toBeVisible();
+  await expect(routePicker).toHaveCount(0);
+  hostedRoute=true;
+  await calculate.click();
+  await expect(instructions.getByText("Rẽ trái · 2.00 km",{exact:true})).toBeVisible();
+  await expect(alternatives).toHaveCount(0);
+  hostedRoute=false;
+  console.log("PASS SPEC070 alternatives: capability, failure recovery, keyboard preview, localized steps and selected GeoJSON");
+
   const addStop=panel.getByRole("button",{name:"Thêm điểm dừng",exact:true});
+  const routesBeforeStops=delayedRequests.length;
   const stop=(index:number)=>panel.getByRole("textbox",{name:"Điểm dừng "+index,exact:true});
   await addStop.click();
   await expect(calculate).toBeDisabled();
@@ -178,11 +236,12 @@ try {
   await expect(stop(2)).toHaveValue(place.label);
   await panel.getByRole("combobox",{name:"Phương tiện"}).selectOption("motor_scooter");
   await calculate.click();
-  await expect.poll(()=>delayedRequests.length).toBe(3);
-  const withStops=new URL(delayedRequests[2]!).searchParams;
+  await expect.poll(()=>delayedRequests.length).toBe(routesBeforeStops+1);
+  const withStops=new URL(delayedRequests[routesBeforeStops]!).searchParams;
   expect(withStops.get("via")).toBe("106.65,10.95;106.7,11");
   expect(withStops.get("profile")).toBe("motor_scooter");
   await expect(page.locator(".ovg-navigation-pin")).toHaveText(["A","1","2","B"]);
+  await expect(alternatives).toHaveCount(0);
 
   await panel.getByRole("button",{name:"Đảo chiều A ↔ B"}).click();
   await expect(from).toHaveValue(place.label);

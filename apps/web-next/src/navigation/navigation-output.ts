@@ -1,5 +1,5 @@
 import type {FeatureCollection, LineString, Point as GeoJsonPoint} from "geojson";
-import {decodeRoute, validPoint, type Place, type Point, type RouteResult} from "./navigation";
+import {decodeRoute, validPoint, type Place, type Point, type RouteResult, type RouteTrip} from "./navigation";
 
 export const osmAttribution = "© OpenStreetMap contributors";
 const mimeType = "application/geo+json";
@@ -22,13 +22,15 @@ export function placeGeoJson(place: Place): FeatureCollection<GeoJsonPoint> {
   };
 }
 
-export function routeGeometry(result: RouteResult): Point[] {
-  const trip = result.route.trip;
+export type RouteChoice = {trip: RouteTrip; points: Point[]};
+
+function routeGeometry(trip: RouteTrip): Point[] {
   if (![trip.summary.length, trip.summary.time].every(value => Number.isFinite(value) && value >= 0)) {
     throw new Error("Thông tin tuyến đường không hợp lệ.");
   }
   const points: Point[] = [];
   for (const leg of trip.legs) {
+    if (typeof leg.shape !== "string") throw new Error("Hình học tuyến không hợp lệ.");
     for (const point of decodeRoute(leg.shape)) {
       const last = points.at(-1);
       if (!last || point[0] !== last[0] || point[1] !== last[1]) points.push(point);
@@ -38,18 +40,38 @@ export function routeGeometry(result: RouteResult): Point[] {
   return points;
 }
 
-export function routeGeoJson(result: RouteResult, coordinates: Point[], profile: string): FeatureCollection<LineString> {
+export function routeChoices(result: RouteResult): RouteChoice[] {
+  const main = result.route.trip;
+  const choices = [{trip: main, points: routeGeometry(main)}];
+  const alternates = result.route.alternates;
+  if (!Array.isArray(alternates)) return choices;
+
+  for (const alternate of alternates.slice(0, 2)) {
+    try {
+      const {trip} = alternate;
+      const points = routeGeometry(trip);
+      const duplicate = choices.some(choice => choice.points.length === points.length &&
+        choice.points.every(([lon, lat], index) => lon === points[index]?.[0] && lat === points[index]?.[1]));
+      if (!duplicate) choices.push({trip, points});
+    } catch {
+      // A malformed alternate cannot invalidate a usable primary route.
+    }
+  }
+  return choices;
+}
+
+export function routeGeoJson(choice: RouteChoice, provenance: Pick<RouteResult, "source" | "attribution">, profile: string): FeatureCollection<LineString> {
   return {
     type: "FeatureCollection",
     features: [{
       type: "Feature",
-      geometry: {type: "LineString", coordinates},
+      geometry: {type: "LineString", coordinates: choice.points},
       properties: {
-        source: result.source ?? "OpenStreetMap / Valhalla",
-        attribution: result.attribution || osmAttribution,
+        source: provenance.source ?? "OpenStreetMap / Valhalla",
+        attribution: provenance.attribution || osmAttribution,
         profile,
-        distance_km: result.route.trip.summary.length,
-        duration_s: result.route.trip.summary.time,
+        distance_km: choice.trip.summary.length,
+        duration_s: choice.trip.summary.time,
       },
     }],
   };

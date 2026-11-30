@@ -325,6 +325,42 @@ fn shape(line: &Value) -> Result<String, ApiError> {
     }
     Ok(result)
 }
+const MANEUVER_TYPES: &[&str] = &[
+    "None",
+    "StartAt",
+    "StartAtRight",
+    "StartAtLeft",
+    "DestinationReached",
+    "DestinationReachedRight",
+    "DestinationReachedLeft",
+    "Straight",
+    "SlightRight",
+    "Right",
+    "SharpRight",
+    "TurnAroundRight",
+    "TurnAroundLeft",
+    "SharpLeft",
+    "Left",
+    "SlightLeft",
+    "ExitRight",
+    "ExitLeft",
+    "StayRight",
+    "StayLeft",
+    "Merge",
+    "Roundabout",
+    "FerryEnter",
+    "FerryExit",
+    "Transit",
+    "TransitTransfer",
+    "TransitRemainOn",
+    "TransitConnectionStart",
+    "TransitConnectionTransfer",
+    "TransitConnectionDestination",
+    "PostTransitConnectionDestination",
+    "MergeRight",
+    "MergeLeft",
+];
+
 fn normalize_route(v: &Value) -> Result<Value, ApiError> {
     let features = v
         .get("features")
@@ -357,7 +393,15 @@ fn normalize_route(v: &Value) -> Result<Value, ApiError> {
                 let length = nonnegative(step, "distance")? / 1000.0;
                 let time = nonnegative(step, "time")?;
                 if let Some(text) = step.pointer("/instruction/text").and_then(Value::as_str) {
-                    maneuvers.push(json!({"instruction":text,"length":length,"time":time}));
+                    let mut maneuver = json!({"instruction":text,"length":length,"time":time});
+                    if let Some(kind) = step
+                        .pointer("/instruction/type")
+                        .and_then(Value::as_str)
+                        .filter(|kind| MANEUVER_TYPES.contains(kind))
+                    {
+                        maneuver["type"] = json!(kind);
+                    }
+                    maneuvers.push(maneuver);
                 }
             }
             legs.push(json!({"shape":shape(line)?,"maneuvers":maneuvers}));
@@ -368,7 +412,7 @@ fn normalize_route(v: &Value) -> Result<Value, ApiError> {
     let alternates: Vec<Value> = trips.into_iter().map(|trip| json!({"trip":trip})).collect();
     // Deliberately whitelist fields: the upstream root properties can echo apiKey.
     Ok(
-        json!({"route":{"trip":trip,"alternates":alternates},"crs":"EPSG:4326","shape_format":"polyline6","source":SOURCE,"attribution":ATTRIBUTION}),
+        json!({"route":{"trip":trip,"alternates":alternates},"alternatives_supported":false,"crs":"EPSG:4326","shape_format":"polyline6","source":SOURCE,"attribution":ATTRIBUTION}),
     )
 }
 #[cfg(test)]
@@ -423,7 +467,7 @@ mod tests {
     }
     fn route_fixture() -> Value {
         json!({"properties":{"apiKey":"private-sentinel"},"features":[{"geometry":{"type":"MultiLineString","coordinates":[[[0,0],[-0.000001,-0.000001]],[[106.8,10.9],[106.9,11.0]]]},
-        "properties":{"distance":1500,"time":180,"legs":[{"steps":[{"distance":500,"time":60,"instruction":{"text":"Turn right"}}]},{"steps":[{"distance":1000,"time":120,"instruction":{"text":"Arrive"}}]}]}}]})
+        "properties":{"distance":1500,"time":180,"legs":[{"steps":[{"distance":500,"time":60,"instruction":{"text":"Turn right","type":"Right"}}]},{"steps":[{"distance":1000,"time":120,"instruction":{"text":"Arrive","type":"privateSentinel"}}]}]}}]})
     }
     #[test]
     fn route_units_legs_polyline_and_no_raw_metadata() {
@@ -437,8 +481,17 @@ mod tests {
         );
         assert_eq!(v["route"]["trip"]["legs"][0]["shape"], "??@@");
         assert_eq!(v["route"]["trip"]["legs"][0]["maneuvers"][0]["length"], 0.5);
+        assert_eq!(
+            v["route"]["trip"]["legs"][0]["maneuvers"][0]["type"],
+            "Right"
+        );
+        assert!(v["route"]["trip"]["legs"][1]["maneuvers"][0]
+            .get("type")
+            .is_none());
+        assert_eq!(v["alternatives_supported"], false);
         assert_eq!(v["route"]["alternates"].as_array().unwrap().len(), 1);
         assert!(!v.to_string().contains("private-sentinel"));
+        assert!(!v.to_string().contains("privateSentinel"));
         fixture["features"][0]["geometry"]["coordinates"][0][0][0] = json!(999);
         assert!(normalize_route(&fixture).is_err());
         assert!(normalize_route(&json!({"features":[]})).is_err());

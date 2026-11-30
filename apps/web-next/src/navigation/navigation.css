@@ -29,6 +29,14 @@
   @apply m-0 pl-6;
 }
 
+.ovg-route-provider-instruction {
+  @apply block;
+}
+
+.ovg-navigation button[aria-disabled="true"] {
+  @apply cursor-default opacity-60;
+}
+
 .ovg-map-navigation {
   --spacing: 4px;
   @apply absolute top-3 left-3 z-35 flex flex-col overflow-hidden rounded-xl p-2;

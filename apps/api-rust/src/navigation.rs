@@ -366,16 +366,22 @@ async fn route(_auth: HumanSession, Query(q): Query<Route>) -> Result<Json<Value
     if geoapify::enabled()? {
         return geoapify::route(&locations, profile, alternates).await;
     }
+    let alternatives_supported = locations.len() == 2;
     let mut url = endpoint("OVG_VALHALLA_URL", "/route")?;
     let payload = json!({"locations":locations,"costing":profile,"units":"kilometers","language":"en-US","shape_format":"polyline6","alternates":alternates});
     url.query_pairs_mut()
         .append_pair("json", &payload.to_string());
-    let v = request(url).await?;
-    if !v.get("trip").is_some_and(Value::is_object) {
+    valhalla_route_response(request(url).await?, alternatives_supported)
+}
+fn valhalla_route_response(
+    route: Value,
+    alternatives_supported: bool,
+) -> Result<Json<Value>, ApiError> {
+    if !route.get("trip").is_some_and(Value::is_object) {
         return Err(unavailable());
     }
     Ok(Json(
-        json!({"route":v,"crs":"EPSG:4326","shape_format":"polyline6","attribution":"© OpenStreetMap contributors"}),
+        json!({"route":route,"alternatives_supported":alternatives_supported,"crs":"EPSG:4326","shape_format":"polyline6","attribution":"© OpenStreetMap contributors"}),
     ))
 }
 pub(crate) fn router() -> Router<AppState> {
@@ -389,6 +395,16 @@ pub(crate) fn router() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn valhalla_response_preserves_alternate_trips_and_maneuvers() {
+        let route = json!({"trip":{"legs":[{"maneuvers":[{"type":10,"street_names":["Nguyễn Huệ"]}]}]},"alternates":[{"trip":{"summary":{"length":2.7,"time":75}}}]});
+        let Json(two_points) = valhalla_route_response(route.clone(), true).unwrap();
+        assert_eq!(two_points["alternatives_supported"], true);
+        assert_eq!(two_points["route"], route);
+        let Json(with_stops) = valhalla_route_response(json!({"trip":{}}), false).unwrap();
+        assert_eq!(with_stops["alternatives_supported"], false);
+        assert!(valhalla_route_response(json!({"trip":null}), true).is_err());
+    }
     #[test]
     fn coordinate_bounds() {
         assert!(point(106.8, 10.9));

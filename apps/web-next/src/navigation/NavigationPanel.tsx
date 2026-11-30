@@ -1,12 +1,14 @@
 import {useEffect,useRef,useState} from "react";
 import type {ApiClient} from "@openvietgis/client-sdk";
-import {parsePoint,validPoint,type Place,type Places,type Point,type RouteResult} from "./navigation";
-import {downloadNavigationFile,navigationFile,osmAttribution,placeGeoJson,routeGeoJson,routeGeometry} from "./navigation-output";
+import {parsePoint,validPoint,type Place,type Places,type Point,type RouteResult,type RouteTrip} from "./navigation";
+import {downloadNavigationFile,navigationFile,osmAttribution,placeGeoJson,routeChoices,routeGeoJson,type RouteChoice} from "./navigation-output";
+import {vietnameseManeuver} from "./navigation-instructions";
 import "./navigation.css";
 type ImportNavigation=(file:File)=>void;
 export type NavigationIntent={from?:Point;to?:Point;via?:Point;reverse?:Point};
 type Props={client:ApiClient;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
 type Waypoint={id:number;text:string;point:Point|null};
+type RoutePreview={response:RouteResult;choices:RouteChoice[];active:number;profile:string;stops:Point[];checkedAlternatives:boolean};
 const maxWaypoints=8;
 type AddressProps={
   client:ApiClient;
@@ -137,6 +139,24 @@ function PlaceOutput({place,importLayer}:{place:Place;importLayer?:ImportNavigat
   <OutputActions label="địa điểm" file={()=>navigationFile(placeGeoJson(place),"openvietgis-place.geojson")} importLayer={importLayer}/>
  </>;
 }
+function routeSummary(trip:RouteTrip){
+ return `${trip.summary.length.toFixed(1)} km · ${Math.round(trip.summary.time/60)} phút`;
+}
+function RouteInstructions({trip}:{trip:RouteTrip}){
+ const steps=trip.legs.flatMap(leg=>Array.isArray(leg.maneuvers)?leg.maneuvers:[])
+  .filter(step=>typeof step?.instruction==="string"&&Number.isFinite(step.length)&&step.length>=0);
+ if(!steps.length)return null;
+ return <ol aria-label="Các bước chỉ đường">{steps.map((step,index)=>{
+  const localized=vietnameseManeuver(step);
+  const streets=localized&&Array.isArray(step.street_names)
+   ?step.street_names.filter(name=>typeof name==="string"&&name.trim()).slice(0,3).join(" / ")
+   :"";
+  return <li key={index}>
+   <span>{localized??<span lang="en">{step.instruction}</span>}{streets&&" · "+streets} · {step.length.toFixed(2)} km</span>
+   {localized&&step.instruction&&<small className="ovg-route-provider-instruction" lang="en">{step.instruction}</small>}
+  </li>;
+ })}</ol>;
+}
 export function GlobePlaceSearch({client,center,focusPlace,close,importLayer}:{
  client: ApiClient;
  center: () => Point | null;
@@ -180,7 +200,7 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
  const [to,setTo]=useState<Point|null>(initial?.to??null);
  const [profile,setProfile]=useState("auto");
  const [waypoints,setWaypoints]=useState<Waypoint[]>([]);
- const [result,setResult]=useState<{response:RouteResult;points:Point[];profile:string}|null>(null);
+ const [result,setResult]=useState<RoutePreview|null>(null);
  const [reverse,setReverse]=useState<Places|null>(null);
  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[locating,setLocating]=useState(false);
  const alive=useRef(true),locationRequest=useRef(0),request=useRef<AbortController|null>(null);
@@ -314,30 +334,39 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
   }
  },[initial]);
 
- async function calculate(){
+ async function calculate(withAlternatives=false){
   const stops=waypoints.map(waypoint=>waypoint.point).filter((point):point is Point=>point!==null);
-  if(!from||!to||stops.length!==waypoints.length)return;
+  if(!from||!to||busy||stops.length!==waypoints.length)return;
+  if(withAlternatives&&(stops.length||!result?.response.alternatives_supported||result.checkedAlternatives||result.choices.length>1))return;
   const controller=startRequest();
-  setResult(null);
-  clearRoute();
+  if(!withAlternatives){setResult(null);clearRoute()}
   const query=new URLSearchParams({
    from_lon:String(from[0]),from_lat:String(from[1]),to_lon:String(to[0]),to_lat:String(to[1]),profile,
   });
   if(stops.length)query.set("via",stops.map(point=>point.join(",")).join(";"));
+  if(withAlternatives)query.set("alternatives","2");
   try{
    const response=await client.request<RouteResult>("/routing/route?"+query,{signal:controller.signal,cache:"no-store"});
    if(controller.signal.aborted)return;
-   const points=routeGeometry(response);
-   setResult({response,points,profile});
-   showRoute(points,stops);
+   const choices=routeChoices(response);
+   setResult({response,choices,active:0,profile,stops,checkedAlternatives:withAlternatives});
+   showRoute(choices[0]!.points,stops);
   }catch{
-   if(!controller.signal.aborted)setError("Không tìm được tuyến đường hoặc dịch vụ chỉ đường chưa sẵn sàng.");
+   if(!controller.signal.aborted)setError(withAlternatives
+    ?"Không thể tải tuyến thay thế. Bạn vẫn có thể dùng tuyến đang xem."
+    :"Không tìm được tuyến đường hoặc dịch vụ chỉ đường chưa sẵn sàng.");
   }finally{
    if(!controller.signal.aborted)setBusy(false);
   }
  }
+ function selectRoute(index:number){
+  const choice=result?.choices[index];
+  if(!result||!choice)return;
+  setResult({...result,active:index});
+  showRoute(choice.points,result.stops);
+ }
  const currentPlace=place?(selectedPlace??manualPlace(place,term)):null;
- const trip=result?.response.route.trip;
+ const chosen=result?.choices[result.active];
  return <section className="ovg-navigation">
   <div className="live-actions">
    <button type="button" aria-pressed={mode==="place"} onClick={()=>changeMode("place")}>Địa điểm</button>
@@ -390,12 +419,17 @@ export function NavigationPanel({client,center,fly,showRoute,clearRoute,initial,
     <button type="button" className="primary" disabled={!from||!to||busy||waypoints.some(waypoint=>!waypoint.point)} onClick={()=>void calculate()}>Tìm đường</button>
     <button type="button" onClick={changeRoute}>Xóa tuyến</button>
    </div>
-   {trip&&result&&<>
-    <strong>{trip.summary.length.toFixed(1)} km · {Math.round(trip.summary.time/60)} phút</strong>
-    <OutputActions label="tuyến" file={()=>navigationFile(routeGeoJson(result.response,result.points,result.profile),"openvietgis-route.geojson")} importLayer={importLayer}/>
-    <ol>{trip.legs.flatMap(leg=>Array.isArray(leg.maneuvers)?leg.maneuvers:[])
-     .filter(step=>typeof step?.instruction==="string"&&Number.isFinite(step.length))
-     .map((step,index)=><li key={index}>{step.instruction} · {step.length.toFixed(2)} km</li>)}</ol>
+   {chosen&&result&&<>
+    <strong>{routeSummary(chosen.trip)}</strong>
+    {result.response.alternatives_supported===true&&!result.stops.length&&<button type="button"
+     aria-disabled={busy||result.checkedAlternatives||result.choices.length>1} onClick={()=>void calculate(true)}>Tìm tuyến thay thế</button>}
+    {result.choices.length>1?<label>Tuyến đường<select value={result.active} onChange={event=>selectRoute(Number(event.target.value))}>
+     {result.choices.map((choice,index)=><option key={index} value={index}>
+      {index===0?"Tuyến chính":"Tuyến thay thế "+index} · {routeSummary(choice.trip)}
+     </option>)}
+    </select></label>:result.checkedAlternatives&&<small role="status">Nhà cung cấp không trả về tuyến thay thế.</small>}
+    <OutputActions label="tuyến" file={()=>navigationFile(routeGeoJson(chosen,result.response,result.profile),"openvietgis-route.geojson")} importLayer={importLayer}/>
+    <RouteInstructions trip={chosen.trip}/>
    </>}
   </>}
   {busy&&<p role="status">Đang xử lý…</p>}

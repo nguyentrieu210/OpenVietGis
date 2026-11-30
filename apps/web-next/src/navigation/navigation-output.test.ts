@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import type {RouteResult} from "./navigation";
-import {navigationFile, placeGeoJson, routeGeoJson, routeGeometry} from "./navigation-output";
+import {navigationFile, placeGeoJson, routeChoices, routeGeoJson} from "./navigation-output";
 
 describe("navigation GeoJSON", () => {
   it("preserves point coordinates and provider provenance in RFC 7946 output", async () => {
@@ -35,13 +35,30 @@ describe("navigation GeoJSON", () => {
         legs: [{shape: "??_ibE_ibE", maneuvers: []}, {shape: "_ibE_ibE_ibE_ibE", maneuvers: []}],
       }},
     };
-    const points = routeGeometry(result);
-    expect(points).toEqual([[0, 0], [0.1, 0.1], [0.2, 0.2]]);
-    expect(routeGeoJson(result, points, "auto").features[0]).toEqual({
-      type: "Feature", geometry: {type: "LineString", coordinates: points},
+    const [choice] = routeChoices(result);
+    expect(choice!.points).toEqual([[0, 0], [0.1, 0.1], [0.2, 0.2]]);
+    expect(routeGeoJson(choice!, result, "auto").features[0]).toEqual({
+      type: "Feature", geometry: {type: "LineString", coordinates: choice!.points},
       properties: {source: "OpenStreetMap / Valhalla", attribution: result.attribution, profile: "auto", distance_km: 2.4, duration_s: 120},
     });
     result.route.trip.summary.time = -1;
-    expect(() => routeGeometry(result)).toThrow("Thông tin tuyến đường không hợp lệ.");
+    expect(() => routeChoices(result)).toThrow("Thông tin tuyến đường không hợp lệ.");
+  });
+
+  it("keeps distinct valid alternatives and exports the selected route's geometry and summary", () => {
+    const trip = {summary: {length: 2.4, time: 120}, legs: [{shape: "??_ibE_ibE"}]};
+    const alternate = {summary: {length: 3.1, time: 180}, legs: [{shape: "??_ibE?"}]};
+    const response: RouteResult = {
+      attribution: "Fixture",
+      route: {trip, alternates: [{trip: {...trip, legs: [{shape: "??"}]}}, {trip: alternate}]},
+    };
+    const choices = routeChoices(response);
+    expect(choices.map(choice => choice.trip)).toEqual([trip, alternate]);
+    expect(routeGeoJson(choices[1]!, response, "bicycle").features[0]).toMatchObject({
+      geometry: {type: "LineString", coordinates: [[0, 0], [0, 0.1]]},
+      properties: {profile: "bicycle", distance_km: 3.1, duration_s: 180, attribution: "Fixture"},
+    });
+    response.route.alternates = [{trip}, {trip: {...trip, legs: [{shape: "??_ibE_ibE??"}]}}];
+    expect(routeChoices(response)).toHaveLength(1);
   });
 });

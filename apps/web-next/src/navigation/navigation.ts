@@ -3,8 +3,14 @@ import type {GeographicTarget} from "@openvietgis/spatial-workspace/maplibre3d";
 export type Point = [number, number];
 export type Place = {label:string;point:Point;extent?:number[]|null;osm_id?:number;osm_type?:string;source:string;attribution?:string};
 export type Places = {items:Place[];crs:string;attribution:string};
-export type Maneuver = {instruction:string;length:number;time:number};
-export type RouteResult = {source?:string;route:{trip:{summary:{length:number;time:number};legs:{shape:string;maneuvers:Maneuver[]}[]}};attribution:string};
+export type Maneuver = {instruction:string;length:number;time:number;type?:number|string;street_names?:string[];roundabout_exit_count?:number};
+export type RouteTrip = {summary:{length:number;time:number};legs:{shape:string;maneuvers?:Maneuver[]}[]};
+export type RouteResult = {
+ source?:string;
+ route:{trip:RouteTrip;alternates?:{trip:RouteTrip}[]};
+ attribution:string;
+ alternatives_supported?:boolean;
+};
 export function validPoint(p:unknown):p is Point{return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=85.05112878}
 export function placeTarget(place: Place): GeographicTarget | null {
  if (!validPoint(place.point)) return null;
