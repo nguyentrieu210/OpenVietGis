@@ -61,7 +61,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   Future<void> _restore()=>_run(()async{
     final h=widget.session.health,saved=_saved;
     if(!_candidate||!_available||h==null||saved==null||saved.scope.origin.origin!=h.origin.origin)return;
-    await _signin.restore(h.origin);
+    try{await _signin.restore(h.origin);}finally{await _loadSaved();}
     if(!mounted){await _signin.suspend();return;}
     _organization.text=saved.scope.organization;_project.text=saved.scope.project;
     _startExpiry();
@@ -139,9 +139,12 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   Future<void> _readOffline(Map<String,dynamic> layer)=>_run(()async{
     final epoch=_catalogEpoch;
     try{
-      final rows=await _signin.offlineFeatures(layer['id'] as String);
+      final page=await _signin.offlineFeatures(layer['id'] as String);
       if(!mounted||epoch!=_catalogEpoch||!_signin.signedIn)return;
-      _features.clear();_features.addAll(rows);_featureLayer=layer;_offlineView=true;_nextFeature=null;_mapRevision++;_selectedFeature=null;_showMap=true;
+      if(page.pins['source_id']!=layer['source_id'])throw StateError('OFFLINE_SOURCE_CHANGED');
+      _features.clear();_features.addAll(page.rows);
+      _featureLayer=Map<String,dynamic>.unmodifiable({...layer,...page.pins,'crs':{'code':4326}});
+      _offlineView=true;_nextFeature=null;_mapRevision++;_selectedFeature=null;_showMap=true;
     }catch(_){_clearFeatures();_message=t('Kho offline đã khóa hoặc không có lớp này.','Offline store locked or layer unavailable.');}
   });
   void _watchOffline(){

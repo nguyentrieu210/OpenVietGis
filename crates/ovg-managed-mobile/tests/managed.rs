@@ -129,6 +129,7 @@ fn editable_signed_refresh_retains_uncertain_and_conflicting_queue(){
  db.install_snapshot(&c,&bytes).unwrap();
  assert!(db.edit_allowed(&c).unwrap());
  assert_eq!(db.cursor(&c).unwrap(),15);
+ assert_eq!(db.layer_pins(&c,l).unwrap()["content_revision"],"c".repeat(64));
  assert_eq!(db.state(&c,"unknown").unwrap(),"unknown");
  assert_eq!(db.state(&c,"queued").unwrap(),"conflict");
  assert!(db.begin_send(&c,"unknown").is_err());

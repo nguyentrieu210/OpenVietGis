@@ -77,6 +77,14 @@ impl Store{
   let b:Option<Vec<u8>>=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT body FROM features WHERE layer=?1 AND id=?2 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![layer.to_string(),id],|r|r.get(0)).optional()?;
   b.map(|b|serde_json::from_slice(&b).map_err(|_|Error::Invalid)).transpose()
  }
+ /// Pins from the authenticated local snapshot, never from online UI metadata.
+ pub fn layer_pins(&mut self,clock:&Clock,layer:Uuid)->Result<serde_json::Value,Error>{
+  self.guard(clock,false)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let (source,content,schema):(String,String,String)=db.query_row("SELECT source,content,schema FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE id=1 AND ready=1)",[layer.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(Error::Reset)?;
+  if Uuid::parse_str(&source).is_err()||!rev(&content)||!rev(&schema){return Err(Error::Invalid);}
+  Ok(serde_json::json!({"source_id":source,"content_revision":content,"schema_revision":schema}))
+ }
  pub fn feature_page(&mut self,clock:&Clock,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<super::sync::Feature>,Error>{
   self.guard(clock,false)?;
   if layer.is_nil()||!(1..=50).contains(&limit)||after.is_some_and(|s|!feature_id(s)){return Err(Error::Invalid);}

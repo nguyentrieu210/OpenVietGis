@@ -732,8 +732,7 @@ pub fn managed_offline_features(scope_json:String,layer_id:String,after:Option<S
   let layer=id(&layer_id)?;
   return crate::managed_host::with_active(|host|{
    if !host.matches_scope(&scope){return Err(ovg_managed_mobile::Error::Scope);}
-   let rows=host.feature_page(layer,after.as_deref(),50)?;
-   Ok(serde_json::json!({"layer_id":layer,"items":rows,"cursor":host.cursor()?.to_string(),"crs":4326}).to_string())
+   host.pinned_feature_page(layer,after.as_deref(),50).map(|v|v.to_string())
   }).map_err(|e|e.to_string());
  }
  #[cfg(not(feature="managed-sync-candidate"))]
