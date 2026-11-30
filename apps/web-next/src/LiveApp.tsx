@@ -27,6 +27,7 @@ import type {FeatureCollection,Geometry,Position} from "geojson";
 import {renameSpatialLayer,ApiError,projectApiPath,loadCsrfToken,listMyOrganizations,listProjects,createOrganization,createProject,updateProject,updateOrganization,listOrganizationMembers,listSpatialLayers,readSpatialFeatures,getSpatialFeature,executeLayerQuery,listSpatialSources,createSpatialLayer,retireSpatialLayer,listProjectActivations,registerOfficialExtension,listExtensionManifests,activateProjectExtension,commitChangeset,getEffectivePermissions,uploadImportAsset,inspectImportAsset,confirmImport,type ImportInspectionResponse,type CurrentUser,type MyOrganization,type Project,type SpatialLayer,type SpatialFeature,type SpatialFeatureDetail,type SpatialSource} from "@openvietgis/client-sdk";
 import "./live.css";
 import {CoreCommandBar,CoreRibbon} from "./CoreCommandBar";
+import {commandSpec,type CatalogCommandId} from "@openvietgis/ui-react/commands";
 import {SpatialWorkspace} from "./SpatialWorkspace";
 import type {SourceFeatureRef} from "./TileFeaturePanel";
 import {ProcessingToolbox} from "./ProcessingToolbox";
@@ -496,7 +497,8 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  // change until ProjectStudio remounts the workspace with a different plugin key.
  const useContribution=extension?.useStudio??useEmptyStudio;
  const contribution=useContribution({client,org,pid,uiScope:uiKey("plugin:"+ (extension?.id??"core")),data,row,selected,loading,busy,editing:!!draft||toolkit.editingTool||!!advanced.mode||!!pro.panel,revision:reload,action,refresh,fail,select:setSelected,goto,fit:()=>{fit.current="none"},resetLayers:()=>setHidden(new Set()),notify:setNotice});
- const commands=[...baseCommands,...pluginUICommands(extension?.id??"",contribution.actions??[],baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy,moduleName??extension?.id??"Plugin"),...partnerCommands(partnerTools,baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy)];
+ const semanticByAlias:Partial<Record<string,CatalogCommandId>>={UNDO:"edit.undo",REDO:"edit.redo",LAYERS:"view.layers",ATTR:"view.attributes",IMPORT:"layer.import_geojson",EXPORT:"layer.export_geojson",TOOLBOX:"workspace.processing",PLUGIN:"workspace.plugins",LAYOUT:"workspace.layout"};
+ const commands=[...baseCommands,...pluginUICommands(extension?.id??"",contribution.actions??[],baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy,moduleName??extension?.id??"Plugin"),...partnerCommands(partnerTools,baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy)].map(c=>{const semanticId=semanticByAlias[c.alias];if(!semanticId)return c;const spec=commandSpec(semanticId);return {...c,semanticId,label:spec.labels.vi,hint:c.hint??semanticId}});
  // QGIS display name: a meaningful attribute, else a short ordinal; never the internal UUID-like feature id.
  const label=(r:Row)=>contribution.label?.(r)??displayName(r,data.rows);
  const previewViews=useMemo(()=>toolkit.displayPreview?{...workspace.layerViews,[toolkit.displayPreview.id]:{...toolkit.displayPreview.view,selectable:workspace.layerViews[toolkit.displayPreview.id]?.selectable??true,locked:workspace.layerViews[toolkit.displayPreview.id]?.locked??false}}:workspace.layerViews,[workspace.layerViews,toolkit.displayPreview]);
