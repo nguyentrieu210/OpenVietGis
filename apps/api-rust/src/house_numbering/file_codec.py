@@ -775,22 +775,6 @@ def plates_pdf(
 def _encode(
     records: list[dict[str, Any]], output_format: str, prj: str
 ) -> tuple[bytes, str, str]:
-    if output_format == "dxf":
-        doc = ezdxf.new("R2010")
-        msp = doc.modelspace()
-        for record in records:
-            x, y = record.get("_native_x"), record.get("_native_y")
-            if x is None or y is None:
-                continue
-            msp.add_point((float(x), float(y)))
-            label = str(
-                record.get("house_number") or record.get("building_id") or ""
-            )
-            if label:
-                msp.add_text(label, height=2.5).set_placement((float(x), float(y)))
-        stream = io.StringIO()
-        doc.write(stream)
-        return stream.getvalue().encode("utf-8"), "dxf", "application/dxf"
     if output_format == "shapefile_zip":
         shp, shx, dbf = io.BytesIO(), io.BytesIO(), io.BytesIO()
         writer = shapefile.Writer(

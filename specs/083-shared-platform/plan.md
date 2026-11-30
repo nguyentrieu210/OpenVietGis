@@ -172,3 +172,11 @@ if ($LASTEXITCODE) { throw "Dựng Studio thất bại" }
 $env:OVG_STUDIO_QA_EXE = (Resolve-Path "$env:CARGO_TARGET_DIR/debug/openvietgis-desktop.exe").Path
 node apps/web-next/spec083-studio-webview2-smoke.mjs
 ```
+
+## Bàn giao số nhà từ Workbench
+
+Trong menu **Plugin**, mở **Quản lý và đánh số nhà → Mở không gian → Nghiệp vụ số nhà → Tra cứu & bàn giao**. Các ô chọn xác định đúng trường gửi lên API. Danh sách trường công khai và trường hộ dân hạn chế được lưu riêng trong phiên mở hộp thoại. Khi đổi phạm vi, trường, định dạng hoặc mục đích, liên kết tải cũ biến mất. Có thể đối chiếu kích thước và SHA-256 ngay cạnh liên kết tải mới.
+
+Trên Windows, chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --export-browser` với PostGIS thử riêng, API tham chiếu FastAPI, API Rust, kho artifact trên đĩa, Node 26 và Chromium. Hai API dùng cùng công trình tại (120.5, 42.25) trong EPSG:3857. Đối chiếu CSV công khai, GeoJSON và CSV hạn chế từng byte. Với DXF, ezdxf kiểm cấu trúc, tọa độ, đơn vị, nhãn tiếng Việt và chiều cao chữ 2.5. Cả hai API đọc lại được tệp do bên kia tạo. Sửa thửa đất tăng revision, lần tải cũ vẫn trả nguyên CSV, lần xuất tiếp theo chứa giá trị mới.
+
+Bộ thử kiểm tài khoản khác tổ chức, người chỉ có quyền xem, yêu cầu thiếu mục đích và trường hạn chế trong gói công khai. So SHA trong nhật ký xuất và tải, tra nhật ký truy cập hạn chế theo mục đích và trường. Trên trình duyệt thật, tải DXF rồi mở lại, sau đó chọn riêng trường liên hệ và tải CSV hạn chế. Trường đã chọn và nội dung tệp khớp. Có thể chạy riêng phần đối chiếu API bằng `--native-exports-only`. Profile này dùng máy chủ và kho tệp cục bộ. Bản desktop đóng gói, thiết bị di động, dung lượng 30.000 bản ghi và các worker E15 còn lại cần bằng chứng riêng.

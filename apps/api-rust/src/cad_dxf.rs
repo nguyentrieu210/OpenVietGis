@@ -1,4 +1,4 @@
-//! R2010 model-space exports shared by the E10 CAD and E12 connector routes.
+//! R2010 model-space exports for CAD, connectors and labeled points.
 use crate::connectors::transfer_worker::WorkerError;
 use crate::transfers::codec::{push_float, Geom};
 use ovg_storage::editing::{domain::geometry_wkt, EditError};
@@ -93,11 +93,28 @@ pub(crate) fn write(
     if name.is_empty() {
         name.push_str("GIS");
     }
-    let add_layer = name != "0" && !name.eq_ignore_ascii_case("Defpoints");
     let (code, scale) = unit.encoding();
+    write_document(out, &name, code, features.len(), |out| {
+        let mut total = 0;
+        for (index, feature) in features.iter().enumerate() {
+            let geom = geometry(&feature["geometry"], expected_family)?;
+            entity(out, &name, FIRST_ENTITY + index, geom, scale, &mut total)?;
+        }
+        Ok(())
+    })
+}
+
+fn write_document<W: Write, E: From<std::io::Error>>(
+    out: &mut W,
+    name: &str,
+    code: u8,
+    count: usize,
+    mut entities: impl FnMut(&mut W) -> Result<(), E>,
+) -> Result<(), E> {
+    let add_layer = name != "0" && !name.eq_ignore_ascii_case("Defpoints");
     for line in TEMPLATE.lines() {
         match line {
-            "@NEXT_HANDLE@" => writeln!(out, "{:X}", FIRST_ENTITY + features.len())?,
+            "@NEXT_HANDLE@" => writeln!(out, "{:X}", FIRST_ENTITY + count)?,
             "@UNITS@" => writeln!(out, "{code}")?,
             "@LAYER_COUNT@" => writeln!(out, "{}", if add_layer { 3 } else { 2 })?,
             "@LAYER_RECORD@" => {
@@ -112,17 +129,56 @@ pub(crate) fn write(
                     )?;
                 }
             }
-            "@ENTITIES@" => {
-                let mut total = 0;
-                for (index, feature) in features.iter().enumerate() {
-                    let geom = geometry(&feature["geometry"], expected_family)?;
-                    entity(out, &name, FIRST_ENTITY + index, geom, scale, &mut total)?;
-                }
-            }
+            "@ENTITIES@" => entities(out)?,
             _ => writeln!(out, "{line}")?,
         }
     }
     Ok(())
+}
+
+/// Layer zero, native XY, optional left-aligned TEXT colocated with each point.
+pub(crate) fn write_labeled_points(
+    out: &mut impl Write,
+    points: &[(f64, f64, &str)],
+) -> std::io::Result<()> {
+    let entities = points.len()
+        + points
+            .iter()
+            .filter(|(_, _, label)| !label.is_empty())
+            .count();
+    write_document(out, "0", Unit::Meter.encoding().0, entities, |out| {
+        let mut handle = FIRST_ENTITY;
+        for &(x, y, label) in points {
+            entity_header(out, "POINT", handle, "0", "AcDbPoint")?;
+            writeln!(out, " 10\n{x}\n 20\n{y}\n 30\n0")?;
+            handle += 1;
+            if !label.is_empty() {
+                entity_header(out, "TEXT", handle, "0", "AcDbText")?;
+                let text = label.replace(['\r', '\n'], "");
+                writeln!(
+                    out,
+                    " 10\n{x}\n 20\n{y}\n 30\n0\n 40\n2.5\n  1\n{}",
+                    text.trim_end_matches('^')
+                )?;
+                writeln!(out, " 11\n{x}\n 21\n{y}\n 31\n0\n100\nAcDbText")?;
+                handle += 1;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn entity_header(
+    out: &mut impl Write,
+    kind: &str,
+    handle: usize,
+    layer: &str,
+    subclass: &str,
+) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "  0\n{kind}\n  5\n{handle:X}\n330\n17\n100\nAcDbEntity\n  8\n{layer}\n100\n{subclass}"
+    )
 }
 fn geometry(raw: &Value, family: Option<&str>) -> Result<Geom, WorkerError> {
     let kind = raw["type"].as_str().unwrap_or("None");
@@ -208,10 +264,7 @@ fn entity(
     } else {
         ("LWPOLYLINE", "AcDbPolyline")
     };
-    writeln!(
-        out,
-        "  0\n{kind}\n  5\n{handle:X}\n330\n17\n100\nAcDbEntity\n  8\n{layer}\n100\n{subclass}"
-    )?;
+    entity_header(out, kind, handle, layer, subclass)?;
     if !is_point {
         writeln!(out, " 90\n{count}\n 70\n{}", u8::from(closed))?;
     }

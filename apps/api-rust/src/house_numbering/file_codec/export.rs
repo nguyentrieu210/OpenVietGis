@@ -44,6 +44,13 @@ pub(super) struct Output {
     pub(super) bytes: Vec<u8>,
     pub(super) limit: usize,
 }
+// The reference API reads nested values from Postgres jsonb, which orders keys
+// first by UTF-8 byte length and then by bytes. Preserve that order in artifacts.
+pub(super) fn jsonb_entries(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    entries
+}
 impl Output {
     pub(super) fn new(limit: usize) -> Self {
         Self {
@@ -61,6 +68,33 @@ impl Output {
                 PythonNumbers,
             ))
             .map_err(|_| too_large())
+    }
+    fn jsonb(&mut self, value: &Value) -> Result<(), AppError> {
+        match value {
+            Value::Object(map) => {
+                self.append(b"{")?;
+                for (index, (key, v)) in jsonb_entries(map).into_iter().enumerate() {
+                    if index > 0 {
+                        self.append(b",")?;
+                    }
+                    self.json(key)?;
+                    self.append(b":")?;
+                    self.jsonb(v)?;
+                }
+                self.append(b"}")
+            }
+            Value::Array(values) => {
+                self.append(b"[")?;
+                for (index, v) in values.iter().enumerate() {
+                    if index > 0 {
+                        self.append(b",")?;
+                    }
+                    self.jsonb(v)?;
+                }
+                self.append(b"]")
+            }
+            _ => self.json(value),
+        }
     }
 }
 impl Write for Output {
@@ -86,7 +120,7 @@ pub(super) fn geojson(request: &Value, limit: usize) -> Result<Vec<u8>, AppError
             out.append(b",")?;
         }
         out.append(br#"{"type":"Feature","geometry":"#)?;
-        out.json(&row["_geometry"])?;
+        out.jsonb(&row["_geometry"])?;
         out.append(br#","properties":{"#)?;
         for (index, key) in columns.iter().enumerate() {
             if index > 0 {
@@ -94,7 +128,7 @@ pub(super) fn geojson(request: &Value, limit: usize) -> Result<Vec<u8>, AppError
             }
             out.json(key)?;
             out.append(b":")?;
-            out.json(&row[*key])?;
+            out.jsonb(&row[*key])?;
         }
         out.append(b"}}")?;
     }
@@ -102,10 +136,54 @@ pub(super) fn geojson(request: &Value, limit: usize) -> Result<Vec<u8>, AppError
     Ok(out.bytes)
 }
 
+pub(super) fn dxf(request: &Value, limit: usize) -> Result<Vec<u8>, AppError> {
+    let (fields, rows) = checked_columns(request, limit)?;
+    let number = fields.contains(&"house_number");
+    let building = fields.contains(&"building_id");
+    let mut points = Vec::new();
+    for row in rows {
+        if row["_native_x"].is_null() || row["_native_y"].is_null() {
+            continue;
+        }
+        let x = row["_native_x"].as_f64().ok_or_else(invalid_record)?;
+        let y = row["_native_y"].as_f64().ok_or_else(invalid_record)?;
+        let label = row["house_number"]
+            .as_str()
+            .filter(|s| number && !s.is_empty())
+            .or_else(|| row["building_id"].as_str().filter(|_| building))
+            .unwrap_or("");
+        points.push((x, y, label));
+    }
+    let mut out = Output::new(limit);
+    crate::cad_dxf::write_labeled_points(&mut out, &points).map_err(|_| too_large())?;
+    Ok(out.bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn dxf_uses_requested_labels_and_native_coordinates_within_output_limit() {
+        let mut req = json!({"fields":["building_id","house_number"], "rows":[
+            {"_native_x":612345.5,"_native_y":1234567.25,"house_number":"Số 2\r\nA^","building_id":"hidden"},
+            {"_native_x":1,"_native_y":2,"house_number":null,"building_id":"fallback"},
+            {"_native_y":4,"house_number":"skipped"}
+        ]});
+        let bytes = dxf(&req, 1_000_000).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains(" 10\n612345.5\n 20\n1234567.25"));
+        assert!(text.contains("  1\nSố 2A\n"));
+        assert!(text.contains("  1\nfallback\n"));
+        assert!(!text.contains("hidden") && !text.contains("skipped"));
+        assert!(dxf(&req, bytes.len() - 1).is_err());
+        req["fields"] = json!(["area_name"]);
+        let bytes = dxf(&req, 1_000_000).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(text.matches("\nPOINT\n").count(), 2);
+        assert!(!text.contains("\nTEXT\n"));
+    }
 
     #[test]
     fn geojson_matches_python_artifact_bytes() {

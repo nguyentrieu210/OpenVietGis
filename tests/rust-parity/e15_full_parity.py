@@ -3168,9 +3168,279 @@ def batch_integration(ctx: Ctx) -> None:
         ctx.client["r"].get(path, headers=bearer, params={"query": "10"}),
     )
 
+def check_native_exports(ctx: Ctx) -> None:
+    import csv
+    import hashlib
+    import io
+
+    import ezdxf
+
+    def create(path, payload):
+        response = ctx.call("o", "POST", path, json=payload)
+        req(
+            response.status_code == 201,
+            f"seed {path}: {response.status_code} {response.text[:300]}",
+        )
+        return response.json()
+
+    points = seed_source(
+        ctx.owner_url, ctx.fx, "Point", {"survey-1": "POINT(120.5 42.25)"}
+    )
+    lines = seed_source(
+        ctx.owner_url, ctx.fx, "LineString", {"street": "LINESTRING(0 0,200 0)"}
+    )
+    route = create(
+        "/routes",
+        {
+            "name": "Đường thử",
+            "route_type": "street",
+            "status": "confirmed",
+            "source_id": lines,
+            "feature_id": "street",
+        },
+    )
+    building = create(
+        "/buildings",
+        {
+            "source_id": points,
+            "feature_id": "survey-1",
+            "route_id": route["id"],
+            "parcel_ref": "=A12",
+            "eligibility": "eligible",
+        },
+    )
+    seed_number(
+        ctx, {"b": building, "r": route, "rule": {"id": None}}, "b", "r", "Số 12A"
+    )
+    create(
+        "/private-households",
+        {
+            "building_id": building["id"],
+            "purpose": "Thử nghiệm",
+            "consent": True,
+            "lawful_basis_ref": "fixture",
+            "protected_data": {
+                "name": "Tên mẫu",
+                "contact": "+123",
+                "detail": {"long": 1, "z": 2},
+            },
+        },
+    )
+    viewer = make_member(ctx.owner_url, ctx.fx, "viewer", "Export Viewer")
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    original_csv = {}
+    for fmt, private in [
+        ("csv", False),
+        ("geojson", False),
+        ("dxf", False),
+        ("csv", True),
+    ]:
+        fields = (
+            ["house_number", "parcel_number", "building_id"]
+            if not private
+            else ["contact", "name", "detail"]
+        )
+        body = {
+            "fields": fields,
+            "output_format": fmt,
+            "include_private": private,
+            "purpose": "Đối chiếu" if private else None,
+        }
+        artifacts = []
+        for side in SIDES:
+            response = ctx.call(side, "POST", "/exports", json=body)
+            req(
+                response.status_code == 201,
+                f"{side}/{fmt}: {response.status_code} {response.text[:300]}",
+            )
+            meta = response.json()
+            req(
+                meta["record_count"] == 1 and meta["include_private"] == private,
+                "bad export metadata",
+            )
+            path = f"/exports/{meta['artifact_id']}/download"
+            download = ctx.call(side, "GET", path)
+            data = download.content
+            req(
+                download.status_code == 200
+                and len(data) == meta["byte_size"]
+                and hashlib.sha256(data).hexdigest() == meta["sha256"],
+                "artifact download integrity",
+            )
+            other = ctx.call("r" if side == "o" else "o", "GET", path)
+            req(
+                other.status_code == 200 and other.content == data,
+                "cross-runtime artifact compatibility",
+            )
+            if fmt == "csv" and not private:
+                original_csv[side] = (path, data)
+            req(
+                ctx.call(side, "GET", path, headers=foreign).status_code in (403, 404),
+                "foreign download",
+            )
+            expected = 403 if private else 200
+            req(
+                ctx.call(side, "GET", path, headers=viewer["h"]).status_code
+                == expected,
+                "viewer download",
+            )
+            with psycopg.connect(ctx.owner_url) as conn:
+                events = conn.execute(
+                    "SELECT action, metadata FROM audit.audit_events WHERE organization_id=%s AND resource_id=%s",
+                    (ctx.fx["org_a_id"], meta["artifact_id"]),
+                ).fetchall()
+            events = dict(events)
+            req(
+                events["house_numbering.export"]
+                == {
+                    "format": fmt,
+                    "fields": fields,
+                    "include_private": private,
+                    "record_count": 1,
+                    "sha256": meta["sha256"],
+                },
+                "export audit metadata",
+            )
+            req(
+                events["house_numbering.export.download"]["sha256"] == meta["sha256"],
+                "download audit checksum",
+            )
+            if fmt == "dxf":
+                doc = ezdxf.read(io.StringIO(data.decode("utf-8")))
+                audit = doc.audit()
+                req(not audit.errors and not audit.fixes, "invalid DXF structure")
+                point, label = list(doc.modelspace())
+                req(
+                    point.dxftype() == "POINT" and label.dxftype() == "TEXT",
+                    "missing DXF point or label",
+                )
+                result = (
+                    doc.dxfversion,
+                    doc.units,
+                    tuple(point.dxf.location),
+                    label.dxf.text,
+                    label.dxf.height,
+                    tuple(label.dxf.insert),
+                    tuple(label.dxf.align_point),
+                )
+                req(
+                    result
+                    == (
+                        "AC1024",
+                        6,
+                        (120.5, 42.25, 0),
+                        "Số 12A",
+                        2.5,
+                        (120.5, 42.25, 0),
+                        (120.5, 42.25, 0),
+                    ),
+                    "DXF lost native coordinates or label",
+                )
+                artifacts.append(result)
+            else:
+                if fmt == "csv":
+                    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+                    req(
+                        rows
+                        == [
+                            fields,
+                            ["'+123", "Tên mẫu", "{'z': 2, 'long': 1}"]
+                            if private
+                            else ["Số 12A", "'=A12", building["id"]],
+                        ],
+                        "unexpected CSV columns or values",
+                    )
+                else:
+                    (feature,) = json.loads(data)["features"]
+                    req(
+                        feature["properties"]["building_id"] == building["id"]
+                        and feature["geometry"]["type"] == "Point",
+                        "unexpected GeoJSON feature",
+                    )
+                artifacts.append(data)
+        req(
+            artifacts[0] == artifacts[1],
+            f"oracle mismatch for {fmt}, private={private}",
+        )
+    for side in SIDES:
+        for body in [
+            {"fields": ["name"]},
+            {"fields": ["name"], "include_private": True, "purpose": " "},
+        ]:
+            response = ctx.call(
+                side, "POST", "/exports", json={"output_format": "csv", **body}
+            )
+            req(
+                response.status_code == 422, "private field or missing purpose accepted"
+            )
+    with psycopg.connect(ctx.owner_url) as conn:
+        logs = conn.execute(
+            "SELECT metadata FROM house_numbering.access_log WHERE organization_id=%s AND project_id=%s AND action='private.export'",
+            (ctx.fx["org_a_id"], ctx.fx["project_a_id"]),
+        ).fetchall()
+    req(
+        len(logs) == 2
+        and all(
+            row[0]["purpose"] == "Đối chiếu"
+            and row[0]["fields"] == ["contact", "name", "detail"]
+            for row in logs
+        ),
+        "missing private export access log",
+    )
+    edit = ctx.call(
+        "r",
+        "PUT",
+        f"/buildings/{building['id']}",
+        json={
+            "expected_revision": building["revision"],
+            "parcel_ref": "Thửa mới",
+            "source_id": points,
+            "feature_id": "survey-1",
+            "route_id": route["id"],
+        },
+    )
+    req(
+        edit.status_code == 200 and edit.json()["revision"] == building["revision"] + 1,
+        "building revision did not advance",
+    )
+    for side, (old_path, old_csv) in original_csv.items():
+        req(
+            ctx.call(side, "GET", old_path).content == old_csv,
+            "old artifact changed after project edit",
+        )
+        result = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            json={"fields": ["parcel_number"], "output_format": "csv"},
+        )
+        req(result.status_code == 201, "export after edit failed")
+        updated = ctx.call(
+            side, "GET", f"/exports/{result.json()['artifact_id']}/download"
+        )
+        req(
+            updated.content == "parcel_number\r\nThửa mới\r\n".encode("utf-8-sig"),
+            "stale parcel after edit",
+        )
+    print(
+        "E15 native export parity PASS (public CSV/GeoJSON/DXF, private CSV, downloads and audit)",
+        flush=True,
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument(
+        "--native-exports-only",
+        action="store_true",
+        help="Compare Rust CSV, GeoJSON and labeled DXF on the same project.",
+    )
+    ap.add_argument(
+        "--export-browser",
+        action="store_true",
+        help="Also download DXF and private CSV from the live Workbench.",
+    )
     args = ap.parse_args()
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
@@ -3201,7 +3471,7 @@ def main() -> int:
             root = f"{project}/modules/house-numbering"
             try:
                 with (
-                    TestClient(app, raise_server_exceptions=False) as oracle,
+                    TestClient(app, raise_server_exceptions=args.native_exports_only or args.export_browser) as oracle,
                     parity.rust_client(binary, runtime_url, work) as rust,
                 ):
                     ctx = Ctx(oracle, rust, root, owner_url, fx)
@@ -3215,6 +3485,30 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
+                    if args.native_exports_only or args.export_browser:
+                        check_native_exports(ctx)
+                        if args.export_browser:
+                            import subprocess
+
+                            import ezdxf
+
+                            subprocess.run(
+                                ["node", "spec083-house-export-smoke.mjs"], cwd=ROOT / "apps/web-next",
+                                env={**os.environ, "OVG_HN_ORG": str(fx["org_a_id"]),
+                                     "OVG_HN_PROJECT": str(fx["project_a_id"]), "OVG_HN_SESSION": fx["session_a_token"],
+                                     "OVG_HN_DOWNLOADS": str(work), "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port)},
+                                check=True, timeout=150,
+                            )
+                            drawing = ezdxf.readfile(work / "browser.dxf")
+                            audit = drawing.audit()
+                            req(not audit.errors and not audit.fixes, "Workbench DXF needs repair")
+                            point, label = list(drawing.modelspace())
+                            req(tuple(point.dxf.location) == (120.5, 42.25, 0) and label.dxf.text == "Số 12A",
+                                "Workbench DXF lost location or number")
+                            req((work / "browser.csv").read_bytes() == b"\xef\xbb\xbfcontact\r\n'+123\r\n",
+                                "Workbench CSV differs from requested private field")
+                            print("E15 Workbench downloads PASS (DXF reopened, private CSV bytes checked)")
+                        return 0
                     batch_hierarchy(ctx)
                     batch_buildings(ctx)
                     batch_proposals(ctx)

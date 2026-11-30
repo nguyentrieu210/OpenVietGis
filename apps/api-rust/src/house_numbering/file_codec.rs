@@ -1,26 +1,19 @@
 //! Bounded E15 codec/render subprocess. Never pass database credentials or
 //! authorize an operation here; only Rust handlers can publish an artifact.
 
+use crate::connectors::transfer_worker::WorkDir;
 use ovg_core::AppError;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
+use std::{fs::File, io, time::Duration};
 use tokio::sync::Semaphore;
-use uuid::Uuid;
 
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
 mod export;
 const DRIVER: &str = include_str!("file_codec.py");
 static SLOTS: Semaphore = Semaphore::const_new(2);
-
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn unavailable() -> AppError {
     AppError::service_unavailable(
@@ -29,22 +22,40 @@ fn unavailable() -> AppError {
     )
 }
 
-pub(super) async fn encode_export(request: Value) -> Result<Vec<u8>, AppError> {
-    let encoder = match request["format"].as_str() {
-        Some("csv") => csv::encode,
-        Some("geojson") => export::geojson,
-        _ => return run(&request, None, false).await,
-    };
-    if !crate::raster_compute::worker_nonroot() {
-        return Err(unavailable());
+type Encoder = fn(&Value, usize) -> Result<Vec<u8>, AppError>;
+fn native_export(req: &Value) -> Option<Encoder> {
+    if req["action"] != "export" {
+        return None;
     }
-    let permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        encoder(&request, LIMIT)
-    })
-    .await
-    .map_err(|_| unavailable())?
+    match req["format"].as_str()? {
+        "csv" => Some(csv::encode),
+        "geojson" => Some(export::geojson),
+        "dxf" => Some(export::dxf),
+        _ => None,
+    }
+}
+
+/// Single-threaded child, started in a private directory before initializing server state.
+pub fn export_cli() -> Result<(), Box<dyn std::error::Error>> {
+    let _limits = crate::transfers::inspection_file::limits::apply(25, LIMIT)?;
+    let input = File::open("request.json")?;
+    if input.metadata()?.len() > LIMIT as u64 {
+        return Err("oversized request".into());
+    }
+    let req: Value = serde_json::from_reader(io::BufReader::new(input))?;
+    let encode = native_export(&req).ok_or("unsupported native export")?;
+    let reply = match encode(&req, LIMIT) {
+        Ok(bytes) => {
+            std::fs::write("output.bin", bytes)?;
+            serde_json::json!({"ok":true})
+        }
+        Err(AppError::Validation { code, message, .. }) => {
+            serde_json::json!({"ok":false,"code":code,"message":message})
+        }
+        Err(e) => return Err(e.into()),
+    };
+    serde_json::to_writer(io::stdout().lock(), &reply)?;
+    Ok(())
 }
 
 fn error_code(code: &str) -> &'static str {
@@ -72,30 +83,23 @@ pub(super) async fn run(
     input: Option<&[u8]>,
     result_json: bool,
 ) -> Result<Vec<u8>, AppError> {
-    if !crate::raster_compute::worker_nonroot() {
+    let native = native_export(req).is_some();
+    if !native && !crate::raster_compute::worker_nonroot() {
         return Err(unavailable());
     }
     let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
-    let request = serde_json::to_vec(req).map_err(|_| unavailable())?;
-    if request.len() > LIMIT || input.is_some_and(|v| v.len() > LIMIT) {
+    if input.is_some_and(|v| v.len() > LIMIT) {
         return Err(AppError::validation(
             "REPORT_SIZE_EXCEEDED",
             "Format payload exceeds byte limit",
         ));
     }
-    let path = std::env::temp_dir().join(format!("ovg-hn-{}", Uuid::new_v4()));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&path).map_err(|_| unavailable())?;
-    let scratch = Scratch(path);
-    tokio::fs::write(scratch.0.join("driver.py"), DRIVER)
-        .await
-        .map_err(|_| unavailable())?;
-    tokio::fs::write(scratch.0.join("request.json"), request)
+    let mut request = export::Output::new(LIMIT);
+    serde_json::to_writer(&mut request, req).map_err(|_| {
+        AppError::validation("REPORT_SIZE_EXCEEDED", "Format payload exceeds byte limit")
+    })?;
+    let scratch = WorkDir::create("hn").map_err(|_| unavailable())?;
+    tokio::fs::write(scratch.0.join("request.json"), request.bytes)
         .await
         .map_err(|_| unavailable())?;
     if let Some(input) = input {
@@ -103,14 +107,29 @@ pub(super) async fn run(
             .await
             .map_err(|_| unavailable())?;
     }
-    let python = std::env::var_os("OPENVIETGIS_CAD_PYTHON")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("VIRTUAL_ENV").map(|p| PathBuf::from(p).join("bin/python3")))
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
+    let mut command = if native {
+        let mut cmd = tokio::process::Command::new(
+            crate::field_snapshot::reader_executable().map_err(|_| unavailable())?,
+        );
+        cmd.arg("--house-numbering-export");
+        cmd
+    } else {
+        tokio::fs::write(scratch.0.join("driver.py"), DRIVER)
+            .await
+            .map_err(|_| unavailable())?;
+        let python = std::env::var_os("OPENVIETGIS_CAD_PYTHON")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("VIRTUAL_ENV").map(|p| PathBuf::from(p).join("bin/python3"))
+            })
+            .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
+        let mut cmd = tokio::process::Command::new(python);
+        cmd.args(["-I", "-B", "driver.py"]);
+        cmd
+    };
     let out = tokio::time::timeout(
         Duration::from_secs(35),
-        tokio::process::Command::new(python)
-            .args(["-I", "-B", "driver.py"])
+        command
             .current_dir(&scratch.0)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")

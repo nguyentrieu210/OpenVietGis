@@ -21,7 +21,9 @@ fn representation(out: &mut Output, value: &Value) -> Result<(), AppError> {
         }
         Value::Object(values) => {
             out.append(b"{")?;
-            for (index, (key, value)) in values.iter().enumerate() {
+            for (index, (key, value)) in
+                super::export::jsonb_entries(values).into_iter().enumerate()
+            {
                 if index > 0 {
                     out.append(b", ")?;
                 }
