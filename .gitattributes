@@ -1,2 +1,4 @@
 packages/plugin-sdk/examples/v2/host-*.json text eol=lf
+packages/design-tokens/generated/*.css text eol=lf
+packages/design-tokens/flutter/lib/openvietgis_design_tokens.dart text eol=lf
 apps/api-rust/src/house_numbering/file_codec/fixtures/private-csv-expected.bin binary

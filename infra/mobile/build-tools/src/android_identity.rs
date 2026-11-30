@@ -22,7 +22,7 @@ const LIFECYCLE: &str = r#"    override fun onNewIntent(intent: android.content.
 }
 "#;
 
-fn activities(dir: &Path, eligible: &mut Vec<PathBuf>) -> Result<()> {
+pub(super) fn activities(dir: &Path, eligible: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;

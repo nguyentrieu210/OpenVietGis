@@ -39,6 +39,12 @@ Công cụ v1 kế thừa danh mục đã xác minh, giữ thứ tự các phiê
 
 Trên Windows, dùng danh mục mẫu do Python ký gồm bốn bản phát hành rồi thêm một plugin với nhãn tiếng Việt. Với cùng khóa và nội dung, CLI cũ và Rust trả cùng bằng chứng đăng ký, chữ ký nhà phát hành, thứ tự của cả năm phiên bản và chữ ký vận hành. Bộ đọc FastAPI xác minh cả năm. Sau khi chuyển các caller của công cụ vận hành, Git còn theo dõi 762 tệp Python. [Các lệnh trên cổng xét duyệt](../../specs/083-shared-platform/plan.md#phát-hành-danh-mục-plugin-v1).
 
+## Bước dựng camera, GNSS và ảnh khảo sát
+
+`ovg-mobile-build media-provider` cài mã cầu nối Rust, Kotlin và Swift vào host Flutter đã tạo. `vendor-pubspec` điều chỉnh các đường dẫn package, kể cả renderer của plugin. Lệnh dựng mobile và hai workflow SPEC 073 gọi trực tiếp các lệnh Rust. Khi chạy lại, trình cài giữ nguyên nội dung đã cấu hình, gồm quyền camera, Bluetooth, USB, quy tắc ProGuard và khai báo callback iOS.
+
+So với `infra/mobile/install-media-provider.py` ở commit `3be39231` trên 11 trường hợp Android, iOS, host kết hợp, tên thư viện tùy chỉnh và lỗi template. Đối chiếu cây XML, plist, TOML và nội dung từng tệp nguồn. Kiểm cùng bộ đầu vào lần thứ hai và kiểm dữ liệu ban đầu khi một trong hai host sai cấu trúc. Bài `generated_host_installs_native_media_after_vendoring_and_shared_core` chạy các lệnh từ CLI với nguồn FFI của repo. Trên Windows, Rust 1.89.0 đã qua toàn bộ 11 bài kiểm của crate. Lần thử dựng APK tại máy này dừng ở bước kiểm tra công cụ vì thiếu `flutter_rust_bridge_codegen`. Camera, thiết bị GNSS thật và liên kết đăng nhập đã ký vẫn cần nghiệm thu trên máy đích.
+
 ## Bước dựng Android đã chuyển sang Rust
 
 **Nghiệm thu gói Android.** Năm lệnh Rust trong `infra/mobile/release/tooling` thay các script Python đọc ELF, kiểm APK với Android SDK, so nội dung giữa hai bản dựng, lập danh mục Cargo/Pub và kiểm ma trận SPEC 073. Năm workflow đã chuyển caller. Sau khi bỏ tám tệp triển khai và kiểm thử Python, Git còn theo dõi 765 tệp `.py` trên nhánh này.

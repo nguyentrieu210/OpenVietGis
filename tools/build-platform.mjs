@@ -29,22 +29,23 @@ const flutterMobile=()=>{
  const target=process.env.OVG_MOBILE_TARGET??(platform()==='darwin'?'ios':'android');
  if(!['ios','android'].includes(target))throw Error('OVG_MOBILE_TARGET must be android or ios');
  if(target==='ios'&&platform()!=='darwin')throw Error('iOS artifacts require a macOS host');
- for(const cmd of ['flutter','cargo','flutter_rust_bridge_codegen','cargo-expand','python3'])if(!which(cmd))throw Error(`Mobile build requires ${cmd} on the current host`);
+ for(const cmd of ['flutter','cargo','flutter_rust_bridge_codegen','cargo-expand'])if(!which(cmd))throw Error(`Mobile build requires ${cmd} on the current host`);
  if(!/\b2\.11\.1\b/.test(output('flutter_rust_bridge_codegen',['--version'])))throw Error('Mobile build requires flutter_rust_bridge_codegen 2.11.1');
  if(!/Flutter 3\.50\.0\b/.test(output('flutter',['--version'])))throw Error('Mobile build requires Flutter 3.50.0');
  const temp=mkdtempSync(resolve(tmpdir(),'ovg-mobile-build-'));const host=resolve(temp,'openvietgis_mobile');
- const env={RUSTUP_TOOLCHAIN:'1.89.0'};const python=(script,args)=>run('python3',[resolve(root,'infra/mobile',script),...args],env,host);
+ const env={RUSTUP_TOOLCHAIN:'1.89.0'};
  try{
   run('flutter_rust_bridge_codegen',['create','openvietgis_mobile','--org','org.openvietgis'],env,temp);
   const source=resolve(root,'apps/mobile-flutter');const vendor=resolve(host,'vendor');mkdirSync(vendor,{recursive:true});
   for(const [from,to] of [['dart-sdk','openvietgis_sdk'],['ui-flutter','openvietgis_ui'],['flutter-plugin-sdk','flutter-plugin-sdk'],['design-tokens','design-tokens']])cpSync(resolve(root,'packages',from),resolve(vendor,to),{recursive:true});
-  const spec=readFileSync(resolve(source,'pubspec.yaml'),'utf8').replaceAll('../../packages/dart-sdk','vendor/openvietgis_sdk').replaceAll('../../packages/ui-flutter','vendor/openvietgis_ui').replaceAll('../../packages/flutter-plugin-sdk','vendor/flutter-plugin-sdk');
+  const spec=readFileSync(resolve(source,'pubspec.yaml'),'utf8');
   writeFileSync(resolve(host,'pubspec.yaml'),spec);cpSync(resolve(source,'lib'),resolve(host,'lib'),{recursive:true});
   // Replace only generated example tests, not checked-in product tests.
   rmSync(resolve(host,'test'),{recursive:true,force:true});cpSync(resolve(source,'test'),resolve(host,'test'),{recursive:true});
   const mobileBuild=(...args)=>run('cargo',['run','--quiet','--locked','--manifest-path',resolve(root,'infra/mobile/build-tools/Cargo.toml'),'--',...args],env,host);
+  mobileBuild('vendor-pubspec',host);
   mobileBuild('prepare',root,host);
-  python('install-media-provider.py',[root,host]);
+  mobileBuild('media-provider',root,host);
   mobileBuild('local-tiles',host);
   if(target==='ios')mobileBuild('ios',host);
   const fr=args=>run('flutter',args,env,host);fr(['pub','get']);run('flutter_rust_bridge_codegen',['generate'],env,host);

@@ -46,13 +46,13 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/packages/flutter-plugin-sdk" vendor/flutter-plugin-sdk
           cp -R "$GITHUB_WORKSPACE/packages/ui-flutter" vendor/openvietgis_ui
           cp -R "$GITHUB_WORKSPACE/packages/design-tokens" vendor/design-tokens
-          python3 -c 'from pathlib import Path; p=Path("pubspec.yaml"); p.write_text(p.read_text().replace("../../packages/dart-sdk","vendor/openvietgis_sdk").replace("../../packages/ui-flutter","vendor/openvietgis_ui").replace("../../packages/flutter-plugin-sdk","vendor/flutter-plugin-sdk"))'
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- vendor-pubspec "$PWD"
           cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/
           mkdir -p test
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/test/"*.dart test/
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- ios "$PWD"
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- media-provider "$GITHUB_WORKSPACE" "$PWD"
           cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- local-tiles "$PWD"
           flutter pub get
           flutter_rust_bridge_codegen generate

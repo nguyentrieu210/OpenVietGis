@@ -1,6 +1,7 @@
 mod android_identity;
 mod ios_identity;
 mod local_tiles;
+mod media_provider;
 
 use serde_json::Value;
 use std::{env, error::Error, fs, path::Path};
@@ -155,6 +156,8 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [cmd, repo, host] if cmd == "prepare" => prepare(Path::new(repo), Path::new(host)),
+        [cmd, repo, host] if cmd == "media-provider" => media_provider::install(Path::new(repo), Path::new(host)),
+        [cmd, host] if cmd == "vendor-pubspec" => vendor_pubspec(Path::new(host)),
         [cmd, host] if cmd == "ios" => prepare_ios(Path::new(host)),
         [cmd, host, domain] if cmd == "android-identity-links" => android_identity::install(
             Path::new(host), domain.to_str().ok_or("Expected reviewed HTTPS DNS host")?,
@@ -175,9 +178,25 @@ fn main() -> Result<()> {
             Ok(())
         }
         _ => Err(
-            "usage: ovg-mobile-build prepare REPO HOST | ios HOST | android-identity-links HOST DOMAIN | ios-identity-links HOST DOMAIN ENTITLEMENTS | local-tiles HOST | check-graph METADATA".into(),
+            "usage: ovg-mobile-build prepare REPO HOST | media-provider REPO HOST | vendor-pubspec HOST | ios HOST | android-identity-links HOST DOMAIN | ios-identity-links HOST DOMAIN ENTITLEMENTS | local-tiles HOST | check-graph METADATA".into(),
         ),
     }
+}
+
+fn vendor_pubspec(host: &Path) -> Result<()> {
+    let path = host.join("pubspec.yaml");
+    let original = fs::read_to_string(&path)?;
+    let updated = original
+        .replace("../../packages/dart-sdk", "vendor/openvietgis_sdk")
+        .replace("../../packages/ui-flutter", "vendor/openvietgis_ui")
+        .replace(
+            "../../packages/flutter-plugin-sdk",
+            "vendor/flutter-plugin-sdk",
+        );
+    if updated != original {
+        local_tiles::replace(&path, updated.as_bytes())?;
+    }
+    Ok(())
 }
 
 fn prepare_ios(host: &Path) -> Result<()> {

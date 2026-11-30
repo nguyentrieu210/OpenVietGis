@@ -60,3 +60,4 @@
 
 - [x] **A1/A3 · Đổi dự án SQLite từ Workbench.** Đã kiểm lệnh OPEN trên Web và đường vào CAD, Plugin trên Studio Windows. Chromium kiểm bản nháp và trường hợp CAD từ chối đóng. WebView2 dùng IPC Rust thật để giữ, trả và mở lại kho đích. [Ca kiểm](plan.md#đổi-dự-án-sqlite-trong-studio).
 - [x] **A4 · Cài liên kết đăng nhập vào host Flutter.** Hai lệnh Rust thay trình cài Python cho Android App Links và iOS Universal Links. Đã đối chiếu 19 trường hợp với bản trước. Nghiệm thu đăng nhập trên điện thoại có cấu hình ký thật vẫn mở. [Phạm vi](../../docs/integration/rust-native-port.md#liên-kết-đăng-nhập-android-và-ios).
+- [x] **A4 · Chuẩn bị host camera, GNSS và ảnh khảo sát.** Hai workflow SPEC 073 và lệnh dựng mobile gọi Rust cho vendor package và cài provider. Đã so 11 trường hợp với trình cài trước. [Ca kiểm và giới hạn thiết bị](../../docs/integration/rust-native-port.md#bước-dựng-camera-gnss-và-ảnh-khảo-sát).
