@@ -5,7 +5,6 @@ import io
 import json
 import resource
 import zipfile
-from dataclasses import dataclass
 from datetime import date
 from html import escape
 from pathlib import Path
@@ -16,7 +15,6 @@ from uuid import UUID
 resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024,) * 2)
 resource.setrlimit(resource.RLIMIT_CPU, (25, 30))
 resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
-import ezdxf
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
 
@@ -28,58 +26,6 @@ class PlatformValidationError(Exception):
 
 class PlatformConflictError(PlatformValidationError):
     pass
-
-@dataclass(frozen=True, slots=True)
-class ParsedImport:
-    rows: list[dict[str, Any]]
-    encoding: str | None
-
-
-def _decode_text(data: bytes) -> tuple[str, str]:
-    for encoding in ("utf-8-sig", "utf-8", "cp1258"):
-        try:
-            return data.decode(encoding), encoding
-        except UnicodeDecodeError:
-            continue
-    raise PlatformValidationError("unsupported text encoding", code="IMPORT_ENCODING")
-
-
-def _parse_dxf(data: bytes) -> ParsedImport:
-    decoded, encoding = _decode_text(data)
-    try:
-        doc = ezdxf.read(io.StringIO(decoded))
-    except Exception as exc:
-        raise PlatformValidationError("invalid DXF", code="IMPORT_DXF") from exc
-    rows: list[dict[str, Any]] = []
-    for entity in doc.modelspace():
-        kind = entity.dxftype()
-        if kind == "TEXT":
-            point = entity.dxf.insert
-            rows.append(
-                {
-                    "raw_number": entity.dxf.text,
-                    "_x": float(point.x),
-                    "_y": float(point.y),
-                    "_entity": kind,
-                }
-            )
-        elif kind == "MTEXT":
-            point = entity.dxf.insert
-            rows.append(
-                {
-                    "raw_number": entity.plain_text(),
-                    "_x": float(point.x),
-                    "_y": float(point.y),
-                    "_entity": kind,
-                }
-            )
-        elif kind == "INSERT":
-            attrs = {attr.dxf.tag: attr.dxf.text for attr in entity.attribs}
-            point = entity.dxf.insert
-            attrs.update({"_x": float(point.x), "_y": float(point.y), "_entity": kind})
-            rows.append(attrs)
-    return ParsedImport(rows, encoding)
-
 
 def _font(size: int, *, bold: bool = False) -> ImageFont.ImageFont:
     candidates = [
@@ -612,17 +558,6 @@ def plates_pdf(
 
 def run(req):
     action = req["action"]
-    if action == "parse":
-        data = Path("input.bin").read_bytes()
-        fmt = req["format"]
-        if fmt != "dxf":
-            raise PlatformValidationError("unsupported import format", code="IMPORT_FORMAT")
-        parsed = _parse_dxf(data)
-        if len(parsed.rows) > 50000:
-            raise PlatformValidationError("too many import rows", code="IMPORT_ROW_LIMIT")
-        result = {"rows": parsed.rows, "encoding": parsed.encoding}
-        Path("result.json").write_text(json.dumps(result, default=str, allow_nan=False), "utf-8")
-        return
     if action == "document":
         snapshot = req["snapshot"]
         if req["doc_type"] == "plate":

@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 const LIMIT: usize = 64 * 1024 * 1024;
 mod csv;
 mod csv_import;
+mod dxf_import;
 mod export;
 mod import;
 mod shape_import;
@@ -69,9 +70,13 @@ fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
         let decoded = match req["format"].as_str() {
             Some("geojson") => import::geojson(&bytes, LIMIT),
             Some("csv") => csv_import::decode(&bytes, LIMIT),
+            Some("dxf") => dxf_import::decode(&bytes, LIMIT),
             Some("shapefile_zip") => shape_import::decode(&bytes, LIMIT),
             Some("xlsx") => xlsx::decode(&bytes, LIMIT),
-            _ => return Err("unsupported native import".into()),
+            _ => Err(AppError::validation(
+                "IMPORT_FORMAT",
+                "unsupported import format",
+            )),
         };
         ("result.json", decoded)
     } else {
@@ -122,12 +127,7 @@ pub(super) async fn run(
 ) -> Result<Vec<u8>, AppError> {
     let native_mode = if native_export(req).is_some() {
         Some("--house-numbering-export")
-    } else if req["action"] == "parse"
-        && matches!(
-            req["format"].as_str(),
-            Some("csv" | "geojson" | "xlsx" | "shapefile_zip")
-        )
-    {
+    } else if req["action"] == "parse" {
         Some("--house-numbering-import")
     } else {
         None

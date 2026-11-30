@@ -15,6 +15,7 @@ export async function uiError(error: unknown): Promise<string> {
       if (payload.code === "IMPORT_GEOJSON") return "Kiểm tra cấu trúc GeoJSON. Tệp cần chứa một FeatureCollection với các đối tượng và bảng thuộc tính hợp lệ.";
       if (payload.code === "IMPORT_ENCODING") return "Kiểm tra bảng mã của tệp. Với Shapefile, tệp CPG phải khai báo đúng bảng mã của DBF. Có thể xuất lại bằng UTF-8.";
       if (payload.code === "IMPORT_ARCHIVE") return "Kiểm tra gói ZIP rồi đóng gói lại. Loại mục trùng tên, liên kết và tệp mã hóa. Nếu gói quá lớn, hãy chia nhỏ dữ liệu.";
+      if (payload.code === "IMPORT_DXF") return "Không đọc được bản vẽ DXF. Kiểm tra tệp DXF dạng văn bản và các đối tượng TEXT, MTEXT hoặc INSERT trong không gian mô hình.";
       if (payload.code === "IMPORT_SHP") return "Kiểm tra gói ZIP. Gói cần một lớp có tệp SHP và DBF cùng tên, cùng số đối tượng. Nếu có SHX, chỉ mục phải khớp với SHP.";
       if (payload.code === "IMPORT_CSV") return "Kiểm tra dấu ngoặc kép và độ dài của ô CSV. Mỗi ô chứa tối đa 131.072 ký tự.";
       if (payload.code === "IMPORT_XLSX") return "Không đọc được bảng tính. Hãy mở tệp trong Excel hoặc LibreOffice, lưu lại dưới dạng XLSX rồi thử lại.";

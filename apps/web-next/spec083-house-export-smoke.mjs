@@ -114,6 +114,21 @@ try {
   await submit.click();
   await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
 
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles({name:"broken.dxf",mimeType:"application/dxf",buffer:Buffer.from("broken DXF")});
+  await epsg.fill("3857");
+  await submit.click();
+  await expect(importer.getByRole("alert")).toContainText("Không đọc được bản vẽ DXF");
+  await importer.getByLabel("Tệp chứng cứ").setInputFiles(join(downloads,"browser.dxf"));
+  await expect(importer.getByText(/Với TEXT và MTEXT/)).toBeVisible();
+  await epsg.fill("3857");
+  await importer.getByLabel("Nguồn",{exact:true}).selectOption("cad");
+  await importer.getByLabel("Cột số nhà",{exact:true}).fill("raw_number");
+  await importer.getByLabel("Cột tham chiếu nguồn",{exact:true}).fill("_x");
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Đã đọc 1 dòng, nhận 1, loại 0.");
+  await submit.click();
+  await expect(importer.getByRole("status")).toContainText("Tệp đã được nhập trước đó.");
+
   const projectApi = origin + "/api/v1/organizations/" + org + "/projects/" + project;
   const batches = () => context.request.get(projectApi + "/modules/house-numbering/imports");
   const initial = await batches();

@@ -232,3 +232,11 @@ Bài `test_developer_portal_real_browser` theo hai tài khoản thử trên Chro
 Bài E14 đổi khóa bằng hai chữ ký qua API Rust sau khi phê duyệt. Cả hai API phải trả revision mới cho hồ sơ hiện tại và khóa lúc ký cho bản đã duyệt. So cùng các mốc thời gian UTC trên PostGIS đặt múi giờ Việt Nam.
 
 Để chạy toàn bộ hành trình trên API Rust, đặt `OVG_DEVELOPER_BROWSER_URL` trỏ đến Web thử cục bộ rồi chạy `tests/rust-parity/e14_full_parity.py --candidate <api-binary> --review-browser <marketplace-sign>` với PostGIS thử nghiệm. Chromium tải bản ghi đã duyệt. CLI Rust gộp vào danh mục đang có, ký bằng khóa vận hành thử, rồi portal tải lại trạng thái. Bài thử so nội dung và thứ tự tất cả phiên bản cũ sau khi thêm phiên bản mới.
+
+## Nhập chứng cứ số nhà từ DXF
+
+Trong Workbench, mở plugin Số nhà, chọn **Nhập nguồn chứng cứ**, chọn tệp DXF và nhập EPSG nguồn. Với nhãn TEXT/MTEXT, cột số nhà mặc định là `raw_number`. Với block INSERT, người dùng có thể nhập tên thuộc tính của block. Các cột `_x` và `_y` là tọa độ chèn gốc. Điểm độc lập, nội dung định nghĩa block và nhãn của trang in không tạo chứng cứ. Hồ sơ vẫn giữ tệp gốc, cấu hình ghép cột và CRS của lô.
+
+Chạy `cargo test --locked -p openvietgis-api-rust --lib house_numbering::file_codec::dxf_import`, dựng binary API, rồi chạy `tests/rust-parity/e15_full_parity.py --candidate <binary> --native-imports-only --dxf-30k --export-browser` với PostGIS thử nghiệm, môi trường parity và Chromium. Trong ca này, cấu hình của API Rust trỏ tới đường dẫn worker CAD Python không tồn tại. FastAPI dùng interpreter riêng để đối chiếu. Các tệp do ezdxf sinh ở R12, R2000, R2004, R2007, R2010, R2013 và R2018 kiểm tra từng hàng đầu ra, thứ tự, định dạng MTEXT, thuộc tính block trùng tên và tọa độ. Hai API được đối chiếu với dữ liệu UTF-8 và Windows-1258, EPSG bị thiếu, tệp hỏng và lỗi từng dòng.
+
+Trên Windows, lô 30.000 nhãn mất 10,79 giây khi ghi qua FastAPI và 6,32 giây khi ghi qua Rust trong một lần chạy với cơ sở dữ liệu thử. Sau khi gửi lại qua API còn lại, truy vấn đủ 30.000 số nhà đúng giá trị, giữ các số 0 đầu và dùng lại cùng mã lô. Bài Workbench xuất một tệp DXF rồi nhập chính tệp đó vào EPSG:3857, kiểm biên nhận và dữ liệu đã ghi trong PostGIS. Phạm vi là nhập chứng cứ số nhà từ DXF dạng văn bản. Nghiệm thu chỉnh sửa bản vẽ CAD, DXF nhị phân và các host phát hành khác nằm ngoài kết quả này.

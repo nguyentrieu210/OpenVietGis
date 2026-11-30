@@ -94,6 +94,7 @@ function ProjectReconciliation({ organizationId, projectId }: Props) {
         <label>Tệp chứng cứ<input type="file" accept=".csv,.xlsx,.geojson,.json,.dxf,.zip" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setSourceCrs(""); }} /></label>
         {file && !format && <p role="alert">Chọn tệp CSV, XLSX, GeoJSON, DXF hoặc Shapefile ZIP.</p>}
         {format === "csv" && <p>Ghép cột theo tên ở dòng đầu của CSV. Khi một ô chứa nhiều dòng văn bản, số dòng báo lỗi là dòng bắt đầu bản ghi trong tệp.</p>}
+        {format === "dxf" && <p>Với TEXT và MTEXT trong không gian mô hình, ghép cột số nhà với raw_number. Với block INSERT, dùng tên thẻ ATTRIB của bản vẽ. Hai cột _x và _y giữ tọa độ chèn trong hệ nguồn.</p>}
         {format === "shapefile_zip" && <p>Ghép theo tên cột trong bảng DBF, ví dụ HOUSE_NUMB cho số nhà trong gói xuất từ Workbench. Với lớp điểm, có thể ghép _x hoặc _y để lấy tọa độ nguồn. Gửi kèm tệp CPG khi bảng thuộc tính dùng Windows-1258.</p>}
         {format === "xlsx" && <p>Nhập trang tính đầu tiên theo thứ tự trong Excel. Dùng tên cột ở dòng tiêu đề. Ô công thức dùng kết quả đã lưu trong tệp.</p>}
         {spatial && <label>Mã EPSG của tệp nguồn<input type="number" min="1" max="2147483647" step="1" required value={sourceCrs}

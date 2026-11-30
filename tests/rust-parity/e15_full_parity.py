@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -3359,6 +3360,9 @@ def scale_import_data(fmt: str, side: str) -> bytes:
     import io
     import zipfile
 
+    if fmt == "dxf":
+        records = "".join(f"0\nTEXT\n10\n{i}.25\n20\n-4.5\n1\n{i:06}\n" for i in range(1, 30001))
+        return (f"999\n{side}\n0\nSECTION\n2\nENTITIES\n" + records + "0\nENDSEC\n0\nEOF\n").encode()
     if fmt == "shapefile_zip":
         return survey_shape_zip(survey_shape_parts(30000, "utf-8"), side.encode())
     if fmt == "csv":
@@ -3397,7 +3401,9 @@ def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
             "default_source_reference": reference,
         }
         started = time.perf_counter()
-        if fmt == "shapefile_zip":
+        if fmt == "dxf":
+            form["mapping_json"] = '{"raw_number":"raw_number"}'
+        if fmt in ("shapefile_zip", "dxf"):
             form["source_crs"] = "3857"
         for runtime in (side, "o" if side == "r" else "r"):
             response = ctx.call(
@@ -3439,6 +3445,101 @@ def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
             f"E15 {fmt.upper()} 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
             flush=True,
         )
+
+
+def check_dxf_codec(binary: Path) -> None:
+    import io
+    import ezdxf
+    from modules.house_numbering.imports import _parse_dxf
+
+    with tempfile.TemporaryDirectory(prefix="ovg-dxf-codec-") as folder:
+        work = Path(folder)
+        (work / "request.json").write_text('{"action":"parse","format":"dxf"}')
+        for version in ("R12", "R2000", "R2004", "R2007", "R2010", "R2013", "R2018"):
+            doc = ezdxf.new(version)
+            model = doc.modelspace()
+            model.add_text(" 001 bản ", dxfattribs={"insert": (-32.5, 21, 1)})
+            doc.blocks.new("SURVEY").add_text("BLOCK-DEFINITION")
+            insert = model.add_blockref("SURVEY", (1.5, 3.75))
+            insert.add_attrib("number", "0008")
+            insert.add_attrib("number", "0012")
+            insert.add_attrib("_x", "shadow")
+            doc.layout().add_text("PAPER")
+            if version != "R12":
+                doc.layouts.new("Other").add_text("OTHER")
+                for text in [r"{\C1;Lô} 1\P2",r"\S3^ 4; %%p %%c %%d",r"one\Ntwo\Lx\l",
+                             r"\{x\}\\ %%x",r"x^Iy","a"*700,r"\S1/2",r"\U+00E9"]:
+                    model.add_mtext(text,dxfattribs={"insert": (2,-5)})
+            output = io.StringIO()
+            doc.write(output)
+            for encoding in ("utf-8", "utf-8-sig"):
+                raw = output.getvalue().encode(encoding)
+                (work / "input.bin").write_bytes(raw)
+                result = subprocess.run([binary, "--house-numbering-import"], cwd=work,
+                                        capture_output=True, check=True, timeout=15)
+                req(json.loads(result.stdout) == {"ok":True}, f"DXF codec {version}")
+                reference = _parse_dxf(raw)
+                req(json.loads((work / "result.json").read_bytes()) ==
+                    {"rows":reference.rows,"encoding":reference.encoding},
+                    f"DXF rows, model-space selection, text or coordinates: {version} {encoding}")
+    print("E15 native DXF codec PASS (R12 to R2018, 14 files compared with ezdxf)")
+
+
+def check_dxf_import(ctx: Ctx) -> None:
+    import io
+    import ezdxf
+
+    for side, encoding in (("o", "utf-8-sig"), ("r", "cp1258")):
+        drawing = ezdxf.new("R2010")
+        model = drawing.modelspace()
+        drawing.layout().add_text("PAPER-ONLY")
+        block = drawing.blocks.new("SURVEY")
+        block.add_text("DEFINITION-ONLY")
+        model.add_point((9, 9))
+        model.add_text("0007A", dxfattribs={"insert": (-1.25, 3)})
+        model.add_mtext(r"{\C1;Sông}\P12", dxfattribs={"insert": (12.5, 8)})
+        insert = model.add_blockref("SURVEY", (45.75, -3))
+        insert.add_attrib("raw_number", "8/B")
+        model.add_blockref("SURVEY", (0, 0))
+        text = io.StringIO()
+        drawing.write(text)
+        data = text.getvalue().encode(encoding)
+        form = {
+            "source_format": "dxf", "origin": "cad", "source_crs": "3857",
+            "mapping_json": '{"raw_number":"raw_number","source_reference":"_x"}',
+            "default_source_reference": "CAD",
+        }
+
+        def post(runtime, content, options):
+            return ctx.call(runtime, "POST", "/imports", data=options,
+                            files={"file": ("evidence.dxf", content, "application/dxf")})
+
+        receipt = post(side, data, form)
+        req(receipt.status_code == 201, f"{side} DXF import: {receipt.text[:250]}")
+        batch = receipt.json()["batch"]
+        req(batch["mapping"]["encoding"] == encoding and batch["source_crs"] == 3857
+            and [batch[k] for k in ("read_count","accepted_count","rejected_count")] == [4,3,1]
+            and receipt.json()["rejections"] == [{"row":5,"reasons":["missing_number"]}],
+            f"{side} DXF batch {receipt.text[:450]}")
+        with psycopg.connect(ctx.owner_url) as db:
+            records = db.execute(
+                """SELECT e.raw_number,e.source_reference FROM house_numbering.evidence e
+                   JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                   WHERE b.id=%s ORDER BY e.raw_number""", (batch["id"],)
+            ).fetchall()
+        req(records == [("0007A","-1.25"),("8/B","45.75"),("Sông\n12","12.5")], f"DXF evidence: {records!r}")
+        replay = post("r" if side == "o" else "o", data, form).json()
+        req(replay["replayed"] and replay["batch"]["id"] == batch["id"], "DXF replay")
+        for raw, options, code in (
+            (data, dict(form, source_crs=""), "IMPORT_CRS_REQUIRED"),
+            (b"0\nSECTION\n2\nENTITIES\n0\nTEXT\n10\n42\n0\nENDSEC\n0\nEOF\n", form, "IMPORT_DXF"),
+        ):
+            if not options.get("source_crs"):
+                options = {k:v for k,v in options.items() if k!="source_crs"}
+            bad = post(side, raw, options)
+            req(bad.status_code == 422 and bad.json()["code"] == code,
+                f"{side} DXF invalid input: {bad.text[:220]}")
+    print("E15 DXF import PASS (two encodings, model-space labels, attributes, row accounting, CRS and replay)")
 
 
 def check_shape_import(ctx: Ctx) -> None:
@@ -4142,7 +4243,8 @@ def main() -> int:
         help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
     )
     ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
-    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON, XLSX and Shapefile ZIP imports on both APIs.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON, XLSX, DXF and Shapefile ZIP imports on both APIs.")
+    ap.add_argument("--dxf-30k", action="store_true", help="Compare 30,000 CAD labels and replay across both APIs.")
     ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
     ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
     ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
@@ -4157,6 +4259,10 @@ def main() -> int:
             art = work / "artifacts"
             art.mkdir()
             parity.configure_python(owner_url, runtime_url, art)
+            if args.native_imports_only:
+                # The oracle uses the test interpreter. Rust imports must succeed
+                # even if the legacy CAD worker executable cannot be started.
+                os.environ["OPENVIETGIS_CAD_PYTHON"] = str(work / "absent-cad-interpreter")
             baseline.run_alembic_upgrade(owner_url, runtime_url)
             from modules.house_numbering.migrate import (
                 upgrade as upgrade_house_numbering,
@@ -4190,12 +4296,16 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
-                    if args.native_imports_only or args.xlsx_30k or args.csv_30k or args.shape_import_30k:
+                    if args.native_imports_only or args.dxf_30k or args.xlsx_30k or args.csv_30k or args.shape_import_30k:
                         if args.native_imports_only:
+                            check_dxf_codec(binary)
+                            check_dxf_import(ctx)
                             check_shape_import(ctx)
                             check_csv_import(ctx)
                             check_geojson_import(ctx)
                             check_xlsx_import(ctx)
+                        if args.dxf_30k:
+                            check_tabular_scale(ctx, "dxf")
                         if args.xlsx_30k:
                             check_tabular_scale(ctx, "xlsx")
                         if args.csv_30k:
@@ -4207,7 +4317,6 @@ def main() -> int:
                     if args.native_exports_only or args.export_browser or args.shapefile_30k:
                         check_native_exports(ctx)
                         if args.export_browser:
-                            import subprocess
 
                             import ezdxf
 
@@ -4302,6 +4411,16 @@ def main() -> int:
                                     (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
                             req(saved == [("Thửa mới",)], "Workbench Shapefile round-trip lost DBF data or duplicated evidence")
                             print("E15 Workbench Shapefile import PASS (exported ZIP, explicit source CRS, DBF names and replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                survey = db.execute(
+                                    """SELECT e.raw_number,e.source_reference,b.source_crs
+                                       FROM house_numbering.evidence e
+                                       JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                                       WHERE e.organization_id=%s AND e.project_id=%s AND b.source_name='browser.dxf'""",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"]),
+                                ).fetchall()
+                            req(survey == [("Số 12A","120.5",3857)], f"Workbench DXF evidence {survey!r}")
+                            print("E15 Workbench DXF PASS (source EPSG, saved label, insertion X and replay)")
                         if args.shapefile_30k:
                             check_shape_scale(ctx)
                         return 0
