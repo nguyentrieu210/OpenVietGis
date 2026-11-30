@@ -1,0 +1,39 @@
+import React,{createElement,useLayoutEffect,useRef,type HTMLAttributes} from 'react';
+/** In-place host surface for docked/resizable product windows. Base UI owns
+ * its own portalled modal focus lifecycle; never mount both traps on one panel. */
+// Only the active blocking dialog owns Escape and Tab. Docked tools remain
+// non-modal so users can continue working with the map.
+const modalStack:HTMLElement[]=[];
+const focusable='button:not([disabled]),a[href],input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
+ const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
+ useLayoutEffect(()=>{
+  const el=ref.current;if(!enabled||!el)return;
+  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  modalStack.push(el);
+  const items=()=>Array.from(el.querySelectorAll<HTMLElement>(focusable)).filter(x=>x.tabIndex>=0&&!x.matches(":disabled")&&!x.closest('[inert],[hidden],[aria-hidden="true"]')&&x.getClientRects().length>0&&getComputedStyle(x).visibility!=="hidden").sort((a,b)=>(a.tabIndex||Number.MAX_SAFE_INTEGER)-(b.tabIndex||Number.MAX_SAFE_INTEGER));
+  const raf=requestAnimationFrame(()=>{if(top()&&!el.contains(document.activeElement))(el.querySelector<HTMLElement>('[autofocus]')??el).focus({preventScroll:true})});
+  // Some product dialogs (for example exports) manage their own focus. They
+  // suppress this trap only while focus is inside them; an unrelated visible
+  // modal elsewhere in the tree must not disable this dialog's Tab loop.
+  const foreignDialogOwnsFocus=()=>{const active=document.activeElement;return active instanceof Node&&Array.from(document.querySelectorAll<HTMLElement>('dialog[open],[aria-modal="true"]')).some(x=>x!==el&&!x.contains(el)&&!el.contains(x)&&!modalStack.includes(x)&&x.getClientRects().length>0&&x.contains(active))};
+  const top=()=>modalStack.at(-1)===el&&!foreignDialogOwnsFocus();
+  const key=(e:KeyboardEvent)=>{if(!top()||e.isComposing)return;
+   if(e.key==="Escape"&&blocked.current?.())return;
+   if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();latest.current();return}
+   if(e.key!=="Tab")return;const all=items(),first=all[0],last=all.at(-1),current=document.activeElement;
+   if(!first||!last){e.preventDefault();el.focus();return}
+   if(!el.contains(current)||current===el||e.shiftKey&&current===first||!e.shiftKey&&current===last){e.preventDefault();(e.shiftKey?last:first).focus()}
+  };
+  const contain=(e:FocusEvent)=>{if(top()&&e.target instanceof Node&&!el.contains(e.target)){(items()[0]??el).focus({preventScroll:true})}};
+  window.addEventListener("keydown",key,true);document.addEventListener("focusin",contain);
+  return()=>{cancelAnimationFrame(raf);window.removeEventListener("keydown",key,true);document.removeEventListener("focusin",contain);const index=modalStack.lastIndexOf(el);if(index>=0)modalStack.splice(index,1);
+   requestAnimationFrame(()=>{const current=document.activeElement;if(previous?.isConnected&&(!current||current===document.body||el.contains(current))&&!previous.closest("[inert],[hidden]"))previous.focus({preventScroll:true})})};
+ },[ref,enabled]);
+}
+
+export type HostedDialogProps=HTMLAttributes<HTMLElement>&{as?:'section'|'div';title:string;onRequestClose:()=>void;modal?:boolean;escapeBlocked?:()=>boolean};
+export function HostedDialog({as='section',title,onRequestClose,modal=true,escapeBlocked,children,...props}:HostedDialogProps){
+ const ref=useRef<HTMLElement>(null);useHostedDialog(ref,onRequestClose,modal,escapeBlocked);
+ return createElement(as,{...props,ref,tabIndex:-1,role:'dialog','aria-modal':modal,'aria-label':title},children);
+}

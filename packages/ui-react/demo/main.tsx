@@ -1,3 +1,4 @@
+import {HostedDialog} from '../src/hosted-dialog';
 import {useState,useRef,lazy,Suspense} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Button,Input,Select,Textarea,Field,Actions,TableScroll,Checkbox,Switch,Tabs} from '../src/primitives';
@@ -27,4 +28,8 @@ function CompatDemo(){
  const [tab,setTab]=useState<'a'|'b'>('a'),[submitted,setSubmitted]=useState(0),[value,setValue]=useState('');const scroll=useRef<HTMLDivElement>(null);
  return <main><form onSubmit={e=>{e.preventDefault();setSubmitted(n=>n+1)}}><Compat.Field label="Name"><Compat.Input value={value} onChange={e=>setValue(e.target.value)} required/></Compat.Field><Compat.Button>Ordinary</Compat.Button><Compat.Button variant="primary" type="submit">Save</Compat.Button></form><output aria-label="Submissions">{submitted}</output><Compat.Tabs tabs={[["a","Map"],["b","Attributes"]] as const} tab={tab} set={setTab}/><output aria-label="Active tab">{tab}</output><Compat.TableScrollRef ref={scroll} style={{width:120}}><div style={{width:800}}>Data</div></Compat.TableScrollRef><Compat.Button onClick={()=>{if(scroll.current)scroll.current.scrollLeft=100}}>Scroll table</Compat.Button></main>
 }
-createRoot(document.getElementById('root')!).render(<Suspense fallback={<p>Loading…</p>}>{location.search.includes('compat')?<CompatDemo/>:location.search.includes('platform')?<PlatformDemo/>:location.search.includes('gis')?<GisDemo/>:location.search.includes('workbench')?<WorkbenchDemo/>:<App/>}</Suspense>);
+function HostedDialogDemo(){
+ const [open,setOpen]=useState(false),[confirm,setConfirm]=useState(false),[dock,setDock]=useState(false),[block,setBlock]=useState(false);
+ return <main><Button onClick={()=>setOpen(true)}>Open hosted</Button><Button onClick={()=>setDock(v=>!v)}>Toggle dock</Button>{dock&&<HostedDialog title="Docked tools" modal={false} onRequestClose={()=>setDock(false)}><Button>Tool</Button></HostedDialog>}{open&&<HostedDialog title="Hosted project" onRequestClose={()=>setOpen(false)} escapeBlocked={()=>block}><Input aria-label="Project name"/><Button onClick={()=>setBlock(v=>!v)}>Toggle resize</Button><Button onClick={()=>setConfirm(true)}>Confirm</Button></HostedDialog>}{confirm&&<HostedDialog as="div" title="Confirm project" onRequestClose={()=>setConfirm(false)}><Button onClick={()=>setConfirm(false)}>Cancel</Button></HostedDialog>}</main>
+}
+createRoot(document.getElementById('root')!).render(<Suspense fallback={<p>Loading…</p>}>{location.search.includes('hosted')?<HostedDialogDemo/>:location.search.includes('compat')?<CompatDemo/>:location.search.includes('platform')?<PlatformDemo/>:location.search.includes('gis')?<GisDemo/>:location.search.includes('workbench')?<WorkbenchDemo/>:<App/>}</Suspense>);
