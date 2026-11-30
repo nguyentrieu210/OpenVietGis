@@ -8,4 +8,6 @@ The web locator queries project data for `layer:`, `feature:` and unprefixed tex
 
 Opening a server result re-reads the layer and checks its ID, source and revisions. For features, the client uses the current feature read endpoint with the recorded source revisions and asks for EPSG:4326 longitude and latitude. It checks the returned feature and scope before selecting it and focusing the map. Closing or replacing a search cancels pending requests.
 
-Acceptance requires the full PostGIS migration and authenticated endpoint checks for unrestricted readers, GIS-scoped readers, revoked access and cross-tenant isolation, along with load measurements on representative projects.
+The [PostGIS contract test](../../tests/rust-parity/spec070_navigation.py) runs authenticated HTTP requests against the Rust API. It creates and migrates a disposable test database and checks unrestricted readers, GIS-scoped readers, revoked access and cross-tenant isolation. Run it against the repository's local parity PostGIS instance with `uv run --project apps/api --frozen python tests/rust-parity/spec070_navigation.py --candidate target/debug/openvietgis-api-rust`. On Windows, use the `.exe` candidate.
+
+Acceptance also requires load measurements on representative projects and verification in the authenticated staging environment.

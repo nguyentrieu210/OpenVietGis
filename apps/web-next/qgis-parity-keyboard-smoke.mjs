@@ -250,7 +250,7 @@ try{
   await command.press("Enter");
   const locator=page.getByRole("dialog",{name:"Kết quả tra cứu"});
   await locator.waitFor();
-  await locator.getByRole("button",{name:/Second layer · Layer/}).click();
+  await locator.getByRole("button",{name:"Second layer · Lớp · Máy chủ",exact:true}).click();
   await locator.waitFor({state:"detached"});
   assert.ok(await second.evaluate(e=>e.closest("[data-layer-id]").classList.contains("active")));
   console.log("PASS SHELL-CMD-001 synthetic command search selects the matching layer");
