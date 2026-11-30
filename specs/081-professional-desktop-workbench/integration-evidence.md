@@ -59,3 +59,12 @@ Development checks on `cd3042d68eb2729f4d1f441d9e567a8c281f98a3`:
 - `corepack pnpm --filter @openvietgis/web-next build` passed. Build ID `cbdf136a750807d66f0e0e6a`. Manifest SHA-256 `b208308591247fafaaf1329c76f7a5a4d5e922fab1e9162f9de8a65f1a8a44d0`.
 - `node spec070-navigation-smoke.mts` passed in Chromium with synthetic session, provider and transfer responses. It checked copied longitude/latitude and downloaded GeoJSON coordinates and provenance for places and routes. A viewer could download the data. An editor could inspect the point and line imports in the active project, dismiss the review without confirmation, and confirm with the inspection fingerprint and CSRF token. The catalog refreshed after simulated publication. The 3D globe opened the same point import review and remained active when the review was dismissed.
 - Live-provider staging and real SPEC 005 import-worker publication still require verification for E13.
+
+## SPEC 070 intermediate route stops
+
+Development checks on `c267d6fa3bad10425a8096bb14fa2af6a2fee873`:
+
+- `corepack pnpm --filter @openvietgis/web-next exec vitest run src/navigation` passed 9 tests. `node --test tests/e17/contract.mjs` passed 5 tests. `cargo test --locked -p openvietgis-api-rust --lib navigation::` passed 12 tests, including the Geoapify waypoint order and routing profile adapter cases.
+- `corepack pnpm --filter @openvietgis/web-next build` passed. Build ID `978eed14578732cb2141f1df`. Manifest SHA-256 `003c7119eb5ce5cfdcc0d8e4e6514258cc2e14f259ac9f260fd1f894381f731f`.
+- `node spec070-navigation-smoke.mts` passed in Chromium with synthetic routing and identity responses. It checked waypoint selection by keyboard, coordinate entry and paste, order in the request, numbered map markers, reversing the full itinerary, waypoint removal, context-menu selection without replacing A or B, and the eight-stop limit. It also checked the `motor_scooter` request profile and preserved the export and 3D coverage above.
+- Valhalla and Geoapify itinerary results against Vietnamese staging data, including motorcycle and truck constraints, still require verification for E08.
