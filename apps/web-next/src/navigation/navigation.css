@@ -5,3 +5,12 @@
 .ovg-navigation .live-search-result{text-align:left;white-space:normal}
 .ovg-navigation ol{margin:0;padding-left:22px}
 .ovg-navigation [aria-pressed="true"]{font-weight:bold}
+
+.ovg-map-navigation{position:absolute;z-index:35;left:12px;top:12px;width:min(340px,calc(100% - 64px));max-height:calc(100% - 72px);display:flex;flex-direction:column;overflow:hidden;border-radius:12px;box-shadow:0 3px 18px #0003;padding:12px;box-sizing:border-box}
+.ovg-map-navigation>header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.ovg-map-navigation .ovg-navigation{min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}
+.ovg-map-navigation input,.ovg-map-navigation select{min-height:36px;border-radius:6px;padding:6px 8px}
+.ovg-map-navigation .live-actions{display:flex;flex-wrap:wrap;gap:6px}
+.ovg-map-navigation .ovg-navigation [aria-pressed="true"]{background:#176b43;color:white}
+.ovg-navigation-pin{border:2px solid white;border-radius:50%;width:26px;height:26px;color:white;font-weight:bold;display:grid;place-items:center;box-shadow:0 2px 6px #0005;pointer-events:none}
+@container (max-width:720px){.ovg-map-navigation{top:auto;bottom:48px;left:8px;width:calc(100% - 16px);max-height:45%;border-radius:12px}}
