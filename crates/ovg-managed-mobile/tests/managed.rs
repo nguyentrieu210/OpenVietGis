@@ -255,3 +255,34 @@ fn fresh_same_human_login_archives_old_operations_without_resending_or_rebasing(
  for entry in std::fs::read_dir(&d).unwrap(){let file=entry.unwrap().path();if file.is_file(){let bytes=std::fs::read(file).unwrap();assert!(!bytes.windows(b"recovery-protected-raw".len()).any(|w|w==b"recovery-protected-raw"));}}
  std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn historical_receipt_requires_exact_operation_scope_and_releases_only_accepted_uncertainty(){
+ let(s,_,src,b)=fixture();let d=temp();let p=d.join("receipt.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|scope:&Scope,id:Uuid|Commit{session_id:scope.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("desktop-{}-{id}",scope.session),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"old-operation"}})]};
+ let first=make(&s,Uuid::from_u128(1));db.enqueue(&c,&first).unwrap();db.begin_send(&c,&first.operation_id).unwrap();drop(db);
+ let mut next=s.clone();next.session=Uuid::new_v4();
+ Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&lease(&next,&b),&c,&b).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&b),&c).unwrap();
+ let pending=make(&next,Uuid::from_u128(2));db.enqueue(&c,&pending).unwrap();
+ assert_eq!(db.historical_request(&c,&first.operation_id).unwrap(),serde_json::to_vec(&first).unwrap());
+ assert!(matches!(db.begin_send(&c,&pending.operation_id),Err(Error::Unknown)));
+ let receipt=Receipt{status:"accepted".into(),operation_id:first.operation_id.clone(),source_id:src,resulting_content_revision:"c".repeat(64),event_cursor:12,changeset_id:Uuid::new_v4(),operation_count:1};
+ for invalid in ["source","count","status","id"]{
+  let mut bad=receipt.clone();match invalid{"source"=>bad.source_id=Uuid::new_v4(),"count"=>bad.operation_count=2,"status"=>bad.status="not_found".into(),"id"=>bad.operation_id=pending.operation_id.clone(),_=>unreachable!()}
+  assert!(db.historical_receipt(&c,&bad).is_err());
+  assert_eq!(db.recovery_inspect(&c,&first.operation_id).unwrap()["state"],"unknown");
+  assert!(matches!(db.begin_send(&c,&pending.operation_id),Err(Error::Unknown)));
+ }
+ db.historical_receipt(&c,&receipt).unwrap();db.historical_receipt(&c,&receipt).unwrap();
+ let mut mismatch=receipt.clone();mismatch.changeset_id=Uuid::new_v4();assert!(db.historical_receipt(&c,&mismatch).is_err());
+ assert_eq!(db.recovery_inspect(&c,&first.operation_id).unwrap()["state"],"acknowledged");
+ assert_eq!(db.cursor(&c).unwrap(),10);
+ assert_eq!(db.begin_send(&c,&pending.operation_id).unwrap(),serde_json::to_vec(&pending).unwrap());
+ assert!(db.begin_send(&c,&first.operation_id).is_err());drop(db);
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&b),&c).unwrap();
+ assert_eq!(db.recovery_inspect(&c,&first.operation_id).unwrap()["intent"],serde_json::to_value(&first).unwrap());
+ assert_eq!(db.recovery_inspect(&c,&first.operation_id).unwrap()["state"],"acknowledged");
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}

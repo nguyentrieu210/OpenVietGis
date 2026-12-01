@@ -230,7 +230,24 @@ impl HumanTransport for NativeHttps {
                     return Err(Error::Invalid);
                 }
             }
-            (Route::Commit, _) | (_, Some(_)) => return Err(Error::Invalid),
+            (Route::HistoricalReceipt, Some(b)) if b.len() <= crate::COMMIT_LIMIT => {
+                let c: Commit = serde_json::from_slice(b).map_err(|_| Error::Invalid)?;
+                c.validate()?;
+                if c.session_id == self.scope.session
+                    || !c
+                        .operation_id
+                        .starts_with(&format!("desktop-{}-", c.session_id))
+                    || !ovg_desktop_managed_bridge::historical_operation(&c.operation_id)
+                    || c.allow_deletes
+                    || c.operations.len() > 16
+                    || c.operations.iter().any(|o| o["op_type"] == "delete")
+                {
+                    return Err(Error::Invalid);
+                }
+            }
+            (Route::Commit | Route::HistoricalReceipt, _) | (_, Some(_)) => {
+                return Err(Error::Invalid)
+            }
             _ => {}
         }
         let auth = self.authorization()?;

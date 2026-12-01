@@ -959,6 +959,73 @@ impl EditScope<'_> {
         receipt_wire(&row)
     }
 
+    /// Read-only proof of a previously accepted Desktop commit. The caller
+    /// is already bound to a fresh native session by the Desktop route. The
+    /// old session may be expired/revoked, but its owner and permission epoch
+    /// must still match. No old authority is revived, and a missing receipt
+    /// never establishes that a commit did not happen.
+    pub async fn desktop_historical_receipt(
+        &mut self,
+        current_session:Uuid,
+        previous_session:Uuid,
+        source_id:Uuid,
+        request:CommitRequest,
+    )->Result<Value,EditError>{
+        self.authorize(Permission::Read).await?;
+        let not_found=||EditError::detail(404,"Desktop historical receipt not found.");
+        if self.scoped||self.credential_id.is_some()||current_session==previous_session||
+            current_session.get_version_num()!=8||previous_session.get_version_num()!=8||
+            !request.operation_id.strip_prefix(&format!("desktop-{previous_session}-")).is_some_and(|s|
+                Uuid::parse_str(s).is_ok_and(|id|!id.is_nil()&&id.to_string()==s))||
+            request.summary!="Desktop managed edit"||request.acknowledge_native_crs.is_some()||
+            request.operations.is_empty()||request.operations.len()>16||
+            request.operations.iter().any(|o|o.op_type.as_str()=="delete"){
+            return Err(not_found())
+        }
+        let current=self.desktop_managed_session(current_session).await?;
+        let epoch=self.event_counter().await?.1;
+        let old=self.session_row(previous_session).await?;
+        if !self.owns(&old)?||get::<String>(&old,"actor_type")?!="human"||
+            get::<String>(&old,"mode")?!="managed"||get::<Option<Uuid>>(&old,"binding_id")?.is_some()||
+            get::<i64>(&old,"permission_epoch")?!=epoch||
+            current["permission_epoch"].as_i64()!=Some(epoch)||
+            object(get(&old,"capabilities")?)["can_edit"]!=true{
+            return Err(not_found())
+        }
+        let (organization,project)=self.ids();
+        // No filtered GIS account, inaccessible or replaced non-WGS84 source.
+        let active:bool=sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3
+             AND lifecycle='active' AND stored_crs=4326)"
+        ).bind(organization).bind(project).bind(source_id)
+          .fetch_one(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
+        if !active{return Err(not_found())}
+        let digest=super::domain::request_digest(
+            &request.base_content_revision,request.base_schema_revision.as_deref(),
+            &request.summary,&request.operations,None,
+        )?;
+        let row=sqlx::query(
+            "SELECT c.id,c.source_id,c.operation_id,c.resulting_content_revision,
+                    c.operation_count,c.audit_event_id,c.created_at,e.cursor
+             FROM editing.changesets c
+             JOIN audit.audit_events ae ON ae.organization_id=c.organization_id AND ae.id=c.audit_event_id
+             LEFT JOIN integration_hub.project_events e ON e.organization_id=c.organization_id
+                AND e.project_id=c.project_id AND e.changeset_id=c.id
+             WHERE c.organization_id=$1 AND c.project_id=$2 AND c.source_id=$3
+               AND c.operation_id=$4 AND c.actor_id=$5 AND c.actor_type='human'
+               AND c.summary='Desktop managed edit' AND c.reverted_from_changeset_id IS NULL
+               AND ae.actor_id=$5 AND ae.actor_type='human'
+               AND ae.metadata->>'request_sha256'=$6 AND c.operation_count=$7
+             ORDER BY e.cursor DESC NULLS LAST LIMIT 1"
+        ).bind(organization).bind(project).bind(source_id).bind(&request.operation_id)
+          .bind(self.actor_id).bind(digest).bind(request.operations.len() as i32)
+          .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?
+          .ok_or_else(not_found)?;
+        if self.event_counter().await?.1!=epoch{return Err(not_found())}
+        receipt_wire(&row)
+    }
+
     /// Enqueue an allowlisted typed command for an active opted-in QGIS session.
     pub async fn enqueue_desktop_command(
         &mut self,

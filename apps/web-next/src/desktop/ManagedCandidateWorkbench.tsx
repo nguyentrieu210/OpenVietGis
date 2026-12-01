@@ -176,6 +176,22 @@ export default function ManagedCandidateWorkbench(){
   if(result.kind!=="recovery_intent"||!result.intent||typeof result.intent!=="object")throw Error("INVALID_MANAGED_REPLY");
   setRecoveryReview(JSON.stringify(result.intent,null,2));
  });
+ const reconcileRecovery=(operation:string)=>execute(async()=>{
+  await writer.flush();
+  // An archived operation is never uploaded. The native host supplies its
+  // immutable bytes to the separate server receipt-verification endpoint.
+  try{
+   const result=await send({kind:"recovery_reconcile",operation});
+   if(result.kind!=="done")throw Error("INVALID_MANAGED_REPLY");
+   await refreshRecovery();
+   setNotice("Máy chủ đã xác nhận đúng nội dung thao tác cũ. Đã đối soát biên nhận; không gửi lại dữ liệu.");
+  }catch(e){
+   if(String(e).includes("MANAGED_UNKNOWN")||String(e).includes("MANAGED_OFFLINE")){
+    setNotice("Chưa có biên nhận xác thực khớp thao tác. Giữ nguyên trạng thái; không được tự gửi lại.");
+   }
+   throw e;
+  }
+ });
  const readLayer=async(layer:string,feature:string|null)=>{
   const p=await send({kind:"layer_pins",layer});
   if(typeof p.source!=="string"||typeof p.content_revision!=="string"||typeof p.schema_revision!=="string")throw Error("INVALID_MANAGED_REPLY");
@@ -354,7 +370,10 @@ export default function ManagedCandidateWorkbench(){
     {state.connected&&recovered.length>0&&<section aria-label="Phục hồi thao tác phiên trước" style={{marginTop:12}}>
      <strong>Thao tác phiên trước · chỉ đọc để đối soát</strong>
      <p>Không tự chuyển mã phiên hoặc gửi lại. Các nguồn có thao tác chưa xác định kết quả vẫn bị chặn gửi cho đến khi đối soát an toàn với máy chủ.</p>
-     {recovered.map(item=><button key={item.operation_id} style={{display:"block"}} disabled={busy} onClick={()=>void inspectRecovery(item.operation_id)}>{item.operation_id.slice(-12)} · {item.state}</button>)}
+     {recovered.map(item=><div key={item.operation_id} style={{display:"flex",gap:6,alignItems:"center",marginTop:4}}>
+       <button disabled={busy} onClick={()=>void inspectRecovery(item.operation_id)}>{item.operation_id.slice(-12)} · {item.state}</button>
+       {["unknown","queued","conflict"].includes(item.state)&&<button disabled={busy||saveStatus==="failed"} onClick={()=>void reconcileRecovery(item.operation_id)}>Đối soát biên nhận</button>}
+     </div>)}
      {recoveryMore&&<button disabled={busy} onClick={()=>void execute(()=>refreshRecovery(true))}>Xem thêm</button>}
      {recoveryReview&&<textarea aria-label="Nội dung thao tác phiên trước" rows={8} readOnly value={recoveryReview} style={{width:"100%"}}/>}
     </section>}

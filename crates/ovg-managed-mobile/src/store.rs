@@ -241,6 +241,30 @@ impl Store{
   if digest!=hash(&body)||commit.session_id.to_string()!=session||commit.source_id.to_string()!=source||commit.operation_id!=id{return Err(Error::Scope);}
   Ok(serde_json::json!({"intent":commit,"state":state}))
  }
+ /// Read exact archived request bytes for a read-only receipt comparison.
+ /// An accepted receipt is the only way to clear historical uncertainty.
+ pub fn historical_request(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
+  let value=self.recovery_inspect(clock,id)?;
+  if !matches!(value["state"].as_str(),Some("unknown"|"acknowledged"|"queued"|"conflict")){return Err(Error::Conflict);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  Ok(db.query_row("SELECT payload FROM recovery_outbox WHERE id=?1",[id],|r|r.get(0))?)
+ }
+ pub fn historical_receipt(&mut self,clock:&Clock,r:&Receipt)->Result<(),Error>{
+  self.guard(clock,false)?;
+  if r.status!="accepted"||!rev(&r.resulting_content_revision)||r.event_cursor<0||r.changeset_id.is_nil(){return Err(Error::Invalid);}
+  let checked=self.recovery_inspect(clock,&r.operation_id)?;
+  let request:Commit=serde_json::from_value(checked["intent"].clone()).map_err(|_|Error::Invalid)?;
+  if request.session_id==self.scope.session||request.source_id!=r.source_id||request.operations.len()!=r.operation_count as usize{return Err(Error::Conflict);}
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let (state,old):(String,Option<Vec<u8>>)=tx.query_row("SELECT state,receipt FROM recovery_outbox WHERE id=?1",[&r.operation_id],|row|Ok((row.get(0)?,row.get(1)?)))?;
+  let body=serde_json::to_vec(r).map_err(|_|Error::Invalid)?;
+  if state=="acknowledged"{return if old==Some(body){Ok(())}else{Err(Error::Conflict)};}
+  if !matches!(state.as_str(),"unknown"|"queued"|"conflict"){return Err(Error::Conflict);}
+  tx.execute("UPDATE recovery_outbox SET state='acknowledged',receipt=?1 WHERE id=?2",params![body,r.operation_id])?;
+  // Do not advance the active cursor or replace current feature geometry.
+  tx.commit()?;Ok(())
+ }
+
  /// Persist view/form data only within the authenticated SQLCipher scope.
  /// No caller-selected table, path, identity, or SQL. Revision 0 means empty.
  pub fn workbench_state(&mut self,clock:&Clock)->Result<Option<WorkbenchRecord>,Error>{

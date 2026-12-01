@@ -706,3 +706,195 @@ fn desktop_native_consent_signed_sync_and_recovery() {
     )
     .unwrap();
 }
+
+/// Real two-session acceptance of the narrow historical proof route.
+/// The old mutation is performed once; a different native session receives
+/// only a receipt, and its archive is reconciled without a second commit.
+#[test]
+#[ignore = "requires isolated real API/PostGIS, loopback TLS and browser consent"]
+fn desktop_historical_receipt_same_actor_across_native_sessions() {
+    use ovg_managed_mobile::store::Store;
+    let f = fixture();
+    let trust = ServerTrust::new(&f.origin, &f.key_id, public_key(&f.public_key_hex)).unwrap();
+    let clock = ClockRef(Rc::new(ProcessClock::new().unwrap()));
+    let mut old = sign_in(&f, 0, f.device_a, false);
+    let package = old
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let scope = package.scope().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recovery.db");
+    let key = [81u8; 32];
+    let posts = Rc::new(Cell::new(0));
+    let mut host = observed(
+        &package,
+        &path,
+        key,
+        &mut old,
+        clock.clone(),
+        posts.clone(),
+        true,
+    );
+    host.install_signed_snapshot(package.snapshot().unwrap())
+        .unwrap();
+    let accepted = intent(&mut host, &scope, &f, "historical-accepted-once", 21);
+    host.enqueue(&accepted).unwrap();
+    assert_eq!(host.send(&accepted.operation_id), Err(Error::Unknown));
+    assert_eq!(posts.get(), 1);
+    let never_sent = intent(&mut host, &scope, &f, "historical-never-sent", 22);
+    host.enqueue(&never_sent).unwrap();
+    drop(host);
+    // Revoke the previous native credentials, not the synthetic web account.
+    old.revoke().unwrap();
+    let mut fresh = sign_in(&f, 0, f.device_a, false);
+    assert_ne!(fresh.identity().session, old.identity().session);
+    let package2 = fresh
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let next = package2.scope().clone();
+    assert_ne!(next.session, scope.session);
+    assert_eq!(next.subject, scope.subject);
+    Store::recover_session(
+        &path,
+        Zeroizing::new(key),
+        &scope,
+        &next,
+        &package2.lease().unwrap(),
+        &clock.now().unwrap(),
+        package2.snapshot().unwrap(),
+    )
+    .unwrap();
+    let mut restored = observed(
+        &package2,
+        &path,
+        key,
+        &mut fresh,
+        clock.clone(),
+        posts.clone(),
+        false,
+    );
+    assert_eq!(
+        restored.recovery_inspect(&accepted.operation_id).unwrap()["state"],
+        "unknown"
+    );
+    assert_eq!(
+        restored.recovery_inspect(&never_sent.operation_id).unwrap()["state"],
+        "queued"
+    );
+    // Direct endpoint verification under the fresh identity: exact digest,
+    // original source and session are required; no replay or commit route.
+    let mut transport = fresh.transport(&next).unwrap();
+    let check = |t: &mut NativeHttps, c: &Commit| {
+        t.request(
+            &Route::HistoricalReceipt,
+            Some(&serde_json::to_vec(c).unwrap()),
+        )
+        .unwrap()
+    };
+    let body = check(&mut transport, &accepted);
+    assert_eq!(body.status, 200);
+    let original: ovg_managed_mobile::sync::Receipt = serde_json::from_slice(&body.bytes).unwrap();
+    assert_eq!(original.operation_id, accepted.operation_id);
+    let mut tampered = accepted.clone();
+    tampered.operations[0]["properties"]["name"] = serde_json::json!("not-the-original-content");
+    assert_eq!(check(&mut transport, &tampered).status, 404);
+    assert_eq!(check(&mut transport, &never_sent).status, 404);
+    let mut wrong_source = accepted.clone();
+    wrong_source.source_id = Uuid::new_v4();
+    assert_eq!(check(&mut transport, &wrong_source).status, 404);
+    // The old ordinary receipt route remains scoped to the current session.
+    assert_eq!(
+        transport
+            .request(&Route::Receipt(accepted.operation_id.clone()), None)
+            .unwrap()
+            .status,
+        404
+    );
+    let mut other = sign_in(&f, 1, f.device_b, false);
+    let other_package = other
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let mut other_transport = other.transport(other_package.scope()).unwrap();
+    assert_eq!(check(&mut other_transport, &accepted).status, 404);
+    assert_eq!(
+        restored.reconcile_historical(&never_sent.operation_id),
+        Err(Error::Unknown)
+    );
+    assert_eq!(
+        restored.recovery_inspect(&never_sent.operation_id).unwrap()["state"],
+        "queued"
+    );
+    restored
+        .reconcile_historical(&accepted.operation_id)
+        .unwrap();
+    restored
+        .reconcile_historical(&accepted.operation_id)
+        .unwrap();
+    assert_eq!(
+        restored.recovery_inspect(&accepted.operation_id).unwrap()["state"],
+        "acknowledged"
+    );
+    assert_eq!(
+        restored.recovery_inspect(&accepted.operation_id).unwrap()["intent"],
+        serde_json::to_value(&accepted).unwrap()
+    );
+    assert_eq!(posts.get(), 1);
+    assert_eq!(
+        restored
+            .feature(f.layer_id, &f.feature_id)
+            .unwrap()
+            .unwrap()
+            .properties["name"],
+        "historical-accepted-once"
+    );
+    drop(restored);
+    drop(transport);
+    drop(other_transport);
+    let mut reopened = observed(
+        &package2,
+        &path,
+        key,
+        &mut fresh,
+        clock.clone(),
+        posts.clone(),
+        false,
+    );
+    assert_eq!(
+        reopened.recovery_inspect(&accepted.operation_id).unwrap()["state"],
+        "acknowledged"
+    );
+    assert!(reopened.outbox_status(None, 100).unwrap().is_empty());
+    drop(reopened);
+    fresh.revoke().unwrap();
+    other.revoke().unwrap();
+    fs::create_dir_all(&f.evidence_dir).unwrap();
+    fs::write(f.evidence_dir.join("historical-receipt.json"),serde_json::to_vec_pretty(&serde_json::json!({
+        "status":"passed","old_session":scope.session,"new_session":next.session,
+        "same_actor":true,"different_native_sessions":true,"wrong_actor_denied":true,
+        "tampered_payload_denied":true,"wrong_source_denied":true,"missing_receipt_kept":true,
+        "old_normal_receipt_route_denied":true,"archive_reconciled_after_reopen":true,
+        "accepted_operation_id":accepted.operation_id,"missing_operation_id":never_sent.operation_id,
+        "changeset_id":original.changeset_id,"commit_requests":posts.get()
+    })).unwrap()).unwrap();
+}

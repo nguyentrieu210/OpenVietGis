@@ -203,6 +203,9 @@ pub enum Command {
     RecoveryInspect {
         operation: String,
     },
+    RecoveryReconcile {
+        operation: String,
+    },
     State {
         operation: Uuid,
     },
@@ -256,7 +259,9 @@ impl Command {
             Self::RecoveryList { after, limit } => {
                 (1..=100).contains(limit) && after.as_deref().is_none_or(historical_operation)
             }
-            Self::RecoveryInspect { operation } => historical_operation(operation),
+            Self::RecoveryInspect { operation } | Self::RecoveryReconcile { operation } => {
+                historical_operation(operation)
+            }
             Self::Outbox { after, limit } => {
                 (1..=100).contains(limit) && after.as_ref().is_none_or(|v| !v.is_nil())
             }

@@ -64,6 +64,9 @@ pub enum Command {
     RecoveryInspect {
         operation: String,
     },
+    RecoveryReconcile {
+        operation: String,
+    },
     State {
         operation: Uuid,
     },
@@ -244,7 +247,7 @@ impl Command {
                         .as_deref()
                         .is_none_or(ovg_desktop_managed_bridge::historical_operation)
             }
-            Self::RecoveryInspect { operation } => {
+            Self::RecoveryInspect { operation } | Self::RecoveryReconcile { operation } => {
                 ovg_desktop_managed_bridge::historical_operation(operation)
             }
             Self::Outbox { after, limit } => {
@@ -846,6 +849,10 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                     items.push(item)
                 }
                 Ok(Data::RecoveryList { items })
+            }
+            Command::RecoveryReconcile { operation } => {
+                self.owner()?.reconcile_historical(&operation)?;
+                Ok(Data::Done {})
             }
             Command::RecoveryInspect { operation } => {
                 let value = self.owner()?.recovery_inspect(&operation)?;

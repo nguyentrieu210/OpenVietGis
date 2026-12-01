@@ -52,6 +52,7 @@ pub enum Route {
     Session,
     Delta(i64),
     Receipt(String),
+    HistoricalReceipt,
     Commit,
 }
 fn valid_operation(s: &str) -> bool {
@@ -94,6 +95,9 @@ impl Route {
                     }
                     p.extend(["commits", id]);
                 }
+                Self::HistoricalReceipt => {
+                    p.push("historical-receipts");
+                }
                 Self::Commit => {
                     p.push("commits");
                 }
@@ -108,7 +112,7 @@ impl Route {
         Ok(u)
     }
     pub fn method(&self) -> &'static str {
-        if matches!(self, Self::Commit) {
+        if matches!(self, Self::Commit | Self::HistoricalReceipt) {
             "POST"
         } else {
             "GET"
@@ -514,6 +518,38 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 Err(Error::Unknown)
             }
         }
+    }
+    pub fn reconcile_historical(&mut self, id: &str) -> R<()> {
+        if !ovg_desktop_managed_bridge::historical_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let body = self.store.historical_request(&c, id);
+        let body = self.store_result(body)?;
+        let archived: Commit = serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+        if archived.session_id == self.scope.session
+            || archived.operation_id != id
+            || archived.allow_deletes
+            || archived.operations.len() > 16
+            || body.len() > COMMIT_LIMIT
+        {
+            return Err(Error::Invalid);
+        }
+        self.preflight(false, false)?;
+        // Never call the changeset mutation endpoint with historical bytes.
+        // Missing, mismatched or unavailable evidence leaves archive intact.
+        let response = self.request(Route::HistoricalReceipt, Some(&body))?;
+        if response.status != 200 {
+            return Err(Error::Unknown);
+        }
+        let receipt: Receipt =
+            serde_json::from_slice(&response.bytes).map_err(|_| Error::Unknown)?;
+        if receipt.operation_id != id {
+            return Err(Error::Unknown);
+        }
+        let c = self.checked_clock()?;
+        let result = self.store.historical_receipt(&c, &receipt);
+        self.store_result(result)
     }
     pub fn recover(&mut self, id: &str) -> R<()> {
         if !valid_operation(id) {
