@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:openvietgis_mobile/features/cloud/cloud_session.dart';
 import 'package:openvietgis_mobile/features/plugins/plugin_inventory.dart';
+import 'package:openvietgis_mobile/features/plugins/marketplace_release_tile.dart';
 
 /// Public metadata only; a compatible release does not grant install or runtime authority.
 Future<Map<String,dynamic>> fetchPluginPage(http.Client client,Uri origin,{required String host,required String query,int offset=0,String? snapshot})async{
@@ -121,18 +122,11 @@ class _MarketplacePageState extends State<MarketplacePage>{
    if(_error!=null)Text(_error!),
    if(_searched)Text('Đã tải ${_rows.length}/$_total bản phát hành'),
    if(_searched&&_rows.isEmpty)const Text('Không có bản phát hành phù hợp trong danh mục máy chủ.'),
-   for(final row in _rows)Card(child:ExpansionTile(
-    title:Text((row['display_name']??(row['envelope'] as Map)['extension_key']).toString(),maxLines:2,overflow:TextOverflow.ellipsis),
-    subtitle:Text('${row['publisher_name']??(row['envelope'] as Map)['publisher_id']} · v${(row['envelope'] as Map)['version']}'),
-    children:[
-     ListTile(title:const Text('Nền tảng tương thích'),subtitle:Text(((row['envelope'] as Map)['platforms'] as List).join(' · '))),
-     ListTile(title:const Text('Quyền yêu cầu'),subtitle:Text(((row['envelope'] as Map)['permissions'] as List).isEmpty?'Không khai báo quyền':((row['envelope'] as Map)['permissions'] as List).join('\n'))),
-     ListTile(title:const Text('Giấy phép'),subtitle:Text(row['license_required']==true?'Yêu cầu quyền sử dụng':'Không báo yêu cầu giấy phép')),
-     ListTile(title:const Text('Digest bản phát hành'),subtitle:SelectableText(row['release_digest'].toString())),
-     if(_inventory!=null)ListTile(title:const Text('Trạng thái trong dự án'),subtitle:Text(_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', ').isEmpty?'Không có kích hoạt phiên bản này':_inventory!.forRelease((row['envelope'] as Map)['extension_key'] as String,(row['envelope'] as Map)['version'] as String).map((a)=>a['status'].toString()).join(', '))),
-     const ListTile(title:Text('Cài đặt / kích hoạt'),subtitle:Text('Chưa mở: cần xác thực Mobile, trust roots và runtime được nghiệm thu.')),
-    ],
-   )),
+   for(final row in _rows)MarketplaceReleaseTile(
+    key:ValueKey(row['release_digest']??row['envelope']),row:row,inventory:_inventory,
+    busy:_inventoryBusy,error:_inventoryError,
+    checkInventory:widget.session.authenticated?_loadInventory:null,
+   ),
    if(_next!=null)OutlinedButton(onPressed:_busy?null:()=>unawaited(_search(more:true)),child:const Text('Tải thêm')),
   ]));
  }

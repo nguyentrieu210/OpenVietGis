@@ -59,7 +59,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  const [review,setReview]=useState(false);
  const markerSelect=useRef<HTMLSelectElement>(null);
  const issues=useMemo(()=>{
- const result:{message:string;index?:number}[]=[];
+ const result:{message:string;index?:number;cameraId?:number}[]=[];
  const cameraById=new Map(cameras.map(c=>[c.id,c]));
  let count=0;
  const ids=new Set<string>();
@@ -74,14 +74,17 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
   try{reference(m.id,m.role,...m.target,m.sigma_m,name)}catch(e){result.push({message:(e as Error).message,index});}
   if(ids.has(m.id))result.push({message:name+" · Trùng mã điểm.",index});
   ids.add(m.id);
-  if(m.images.length<3)result.push({message:name+" · Cần đánh dấu thêm "+(3-m.images.length)+" ảnh.",index});
+  if(m.images.length<3){
+   const candidate=cameras.find(c=>!m.images.some(image=>image.view_id===c.id));
+   result.push({message:name+" · Cần đánh dấu thêm "+(3-m.images.length)+" ảnh.",index,cameraId:candidate?.id});
+  }
   if(m.images.length>64)result.push({message:name+" · Chọn tối đa 64 ảnh.",index});
   count+=m.images.length;
   const seen=new Set<number>();
   for(const obs of m.images){
    const camera=cameraById.get(obs.view_id),[x,y]=obs.pixel;
    if(!camera||seen.has(obs.view_id)||!(x>=0&&x<camera.width&&y>=0&&y<camera.height)||!Number.isFinite(obs.sigma_px)||obs.sigma_px<=0){
-    result.push({message:name+" · Kiểm tra phép đo trên ảnh "+(camera?.name??obs.view_id)+".",index});
+    result.push({message:name+" · Kiểm tra phép đo trên ảnh "+(camera?.name??obs.view_id)+".",index,cameraId:camera?.id});
     break;
    }
    seen.add(obs.view_id);
@@ -139,6 +142,14 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  <button onClick={()=>{if(!window.confirm("Xóa điểm "+mark.id+" và các vị trí đã đánh dấu trên ảnh?"))return;setMarks(v=>v.filter((_,i)=>i!==selected));setSelected(0);setObservedOnly(false)}}>Xóa điểm</button>
  </div>}
  <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button>
- {review&&issues.length>0&&<section aria-label="Kiểm tra trước khi xuất"><strong>Chưa thể xuất GCP</strong><ul>{issues.map(({message,index},i)=><li key={i}>{index===undefined?message:<button type="button" onClick={()=>{setSelected(index);setObservedOnly(false);markerSelect.current?.focus()}}>{message}</button>}</li>)}</ul></section>}
+ {review&&issues.length>0&&<section aria-label="Kiểm tra trước khi xuất"><strong>Chưa thể xuất GCP</strong><ul>{issues.map(({message,index,cameraId},i)=><li key={i}>{index===undefined?message:<button type="button" onClick={()=>{
+  setSelected(index);setObservedOnly(false);
+  if(cameraId!==undefined){
+   const target=cameras.find(c=>c.id===cameraId);
+   if(target&&!target.name.toLowerCase().includes(query.toLowerCase()))setQuery("");
+   choose(cameraId);
+  }
+  markerSelect.current?.focus();
+ }}>{message}</button>}</li>)}</ul></section>}
  </fieldset><p role="status">{draftStatus}</p>{error&&<p role="alert">{error}</p>}</aside></div></dialog></>;
 }

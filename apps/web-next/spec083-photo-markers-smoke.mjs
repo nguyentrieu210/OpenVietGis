@@ -77,11 +77,15 @@ else {
   await expect(check).toHaveCount(0);
   await expect(page.getByText("2 ảnh đã đánh dấu · Cần thêm 1 ảnh")).toBeVisible();
   await page.getByLabel("Điểm đang sửa").selectOption("0");
+  await page.getByLabel("Tìm tên ảnh").fill("Flight-1");
+  await page.getByRole("button",{name:/Flight-1.jpg/}).click();
   await page.getByRole("button",{name:"Xuất JSON GCP"}).click();
   await expect(page.getByText("Cần thêm 2 điểm kiểm tra độc lập.")).toBeVisible();
   await page.getByRole("button",{name:"K01 · Cần đánh dấu thêm 1 ảnh."}).click();
   await expect(page.getByLabel("Điểm đang sửa")).toHaveValue("1");
   await expect(page.getByLabel("Điểm đang sửa")).toBeFocused();
+  await expect(page.getByRole("button",{name:/Flight-2.jpg/})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("button",{name:"Đặt dấu tại tâm ảnh"})).toBeEnabled();
   await page.getByRole("checkbox",{name:"Chỉ ảnh đã đánh dấu K01"}).check();
   await expect(page.getByRole("button",{name:/Flight-2.jpg/})).toHaveCount(0);
   await page.getByRole("button",{name:"Lưu bản nháp"}).click();
