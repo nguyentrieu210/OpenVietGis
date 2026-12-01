@@ -577,19 +577,17 @@ mod native {
             fs::create_dir(&runs).unwrap();
             let id = Uuid::new_v4();
             let root = runs.join(id.to_string());
-            let jpeg = [
-                0xffu8, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 7, 0, 9, 1, 1, 0x11, 0,
-            ];
+            let jpeg = crate::photogrammetry::jpeg::tests::fixture();
             let inputs = [temp.0.join("a.jpg"), temp.0.join("b.jpg")];
             for p in &inputs {
-                fs::write(p, jpeg).unwrap();
+                fs::write(p, &jpeg).unwrap();
             }
             let policy = ingest::Policy {
                 max_files: 2,
-                max_file_bytes: 100,
-                max_total_bytes: 200,
+                max_file_bytes: 4096,
+                max_total_bytes: 8192,
                 header: images::Limits {
-                    max_header_bytes: 100,
+                    max_header_bytes: 4096,
                     max_side: 32,
                     max_pixels: 1024,
                 },
@@ -597,9 +595,10 @@ mod native {
             ingest::stage_jpeg(&source, &inputs, policy).unwrap();
             ingest::stage_jpeg(&root, &inputs, policy).unwrap();
             let dataset = DatasetIdentity {
-                manifest_sha256: ingest::verify_staged(&source, 2, 30, || false).unwrap(),
+                manifest_sha256: ingest::verify_staged(&source, 2, 2 * jpeg.len() as u64, || false)
+                    .unwrap(),
                 count: 2,
-                bytes: 30,
+                bytes: 2 * jpeg.len() as u64,
             };
             let scope = JobScope {
                 input: &source,
@@ -615,11 +614,11 @@ mod native {
                 fs::write(root.join("dense/sparse").join(name), b"fixture").unwrap();
             }
             for name in ["image_000001.jpg", "image_000002.jpg"] {
-                fs::write(root.join("dense/images").join(name), jpeg).unwrap();
+                fs::write(root.join("dense/images").join(name), &jpeg).unwrap();
             }
             fs::write(
                 root.join("model-text/cameras.txt"),
-                "1 PINHOLE 9 7 5 5 4.5 3.5\n",
+                "1 PINHOLE 2 2 0.5 0.5 0.25 0.25\n",
             )
             .unwrap();
             fs::write(
@@ -676,7 +675,7 @@ mod native {
                         .enumerate()
                         .map(|(i, c)| flight::ImageMark {
                             view_id: (i + 1) as u32,
-                            pixel: [4.5 + 5. * (p[0] - c) / p[2], 3.5 + 5. * p[1] / p[2]],
+                            pixel: [0.25 + 0.5 * (p[0] - c) / p[2], 0.25 + 0.5 * p[1] / p[2]],
                             sigma_px: 0.1,
                         })
                         .collect()
@@ -873,6 +872,120 @@ mod native {
             assert_eq!(result.dsm.covered, 81);
             assert_eq!(result.dtm.covered, 81);
             assert!(output.join("surface-receipt.json").is_file());
+
+            // Actual JPEG decoding and native output bytes on the synthetic
+            // camera/GCP/PLY fixture. This is not a surveyed-flight accuracy test.
+            use crate::photogrammetry::{jpeg_source, pipeline, tiles, windows_export};
+            let export_policy = windows_export::Policy {
+                render: pipeline::Policy {
+                    tiles: tiles::Policy {
+                        min_side: 1,
+                        max_side: 4,
+                        halo_px: 0,
+                        bytes_per_pixel: 64,
+                        max_working_bytes: 1 << 20,
+                        max_tiles: 128,
+                        max_depth: 8,
+                    },
+                    source_bytes: 1 << 20,
+                    tile_bytes: 1 << 20,
+                    max_samples: 100000,
+                    output_bytes: 1 << 20,
+                },
+                images: jpeg_source::Policy {
+                    max_compressed_bytes: 4096,
+                    max_decode_bytes: 4096,
+                    cache_bytes: 4096,
+                    header: images::Limits {
+                        max_header_bytes: 4096,
+                        max_side: 32,
+                        max_pixels: 1024,
+                    },
+                },
+                min_ortho_coverage: 1.,
+                max_file_bytes: 1 << 20,
+                max_total_bytes: 4 << 20,
+                max_vertices: 81,
+                max_triangles: 128,
+                max_edge_z: 10.,
+                include_3d_tiles: true,
+            };
+            let export = |dest: &Path,
+                          surface: &windows_dense::SurfaceReceipt,
+                          policy: windows_export::Policy| {
+                windows_export::run(
+                    windows_export::Request {
+                        scope: &scope,
+                        proof: &dense_proof,
+                        dense: &dense,
+                        alignment: &aligned,
+                        worker: &dense_root,
+                        surface_dir: &output,
+                        surface,
+                        output: dest,
+                        cloud_policy,
+                        limits: limits(),
+                        budget: crate::photogrammetry::Budget {
+                            host_bytes: 1 << 30,
+                            device_bytes: 0,
+                            scratch_bytes: 8 << 20,
+                            threads: 2,
+                        },
+                        policy,
+                    },
+                    &cancel,
+                    |_, _, _| {},
+                )
+            };
+            let delivery = temp.0.join("delivery");
+            let exported = export(&delivery, &result, export_policy).unwrap();
+            assert_eq!(exported.artifacts.len(), 6);
+            assert_eq!(exported.ortho_covered, 81);
+            assert_eq!(exported.mesh_triangles, 128);
+            assert_eq!(exported.epsg, 32648);
+            assert_eq!(exported.vertical_datum, "WGS84 ellipsoidal");
+            let ortho_bytes = fs::read(delivery.join("orthomosaic.tif")).unwrap();
+            assert_eq!(ortho_bytes.len(), 304 + 81 * 4);
+            for pixel in ortho_bytes[304..].chunks_exact(4) {
+                assert_eq!(pixel[3], 255);
+                for (a, b) in pixel[..3].iter().zip([100u8, 120, 140]) {
+                    assert!(a.abs_diff(b) <= 3);
+                }
+            }
+            for name in ["dsm.tif", "dtm.tif"] {
+                let data = fs::read(delivery.join(name)).unwrap();
+                assert_eq!(&data[..8], b"II\x2a\0\x08\0\0\0");
+                assert_eq!(data.len(), 296 + 81 * 4);
+                assert_eq!(
+                    u16::from_le_bytes(data[286..288].try_into().unwrap()),
+                    32648
+                );
+            }
+            let mesh = fs::read(delivery.join("terrain.glb")).unwrap();
+            assert_eq!(&mesh[..4], b"glTF");
+            let tileset: serde_json::Value =
+                serde_json::from_slice(&fs::read(delivery.join("tileset.json")).unwrap()).unwrap();
+            let uri = tileset["root"]["children"][0]["content"]["uri"]
+                .as_str()
+                .unwrap();
+            assert!(delivery.join(uri).is_file());
+            assert!(delivery.join("export-receipt.json").is_file());
+            assert!(!delivery.join(".ortho-work").exists());
+            assert!(export(&delivery, &result, export_policy).is_err());
+            let mut wrong = result.clone();
+            wrong.vertical_datum = "orthometric".into();
+            let denied = temp.0.join("denied-export");
+            assert!(export(&denied, &wrong, export_policy).is_err());
+            assert!(!denied.exists());
+            let mut bad = fs::read(output.join("dtm.raw")).unwrap();
+            bad[0] ^= 1;
+            fs::write(output.join("dtm.raw"), &bad).unwrap();
+            let denied = temp.0.join("tampered-export");
+            assert!(export(&denied, &result, export_policy).is_err());
+            assert!(!denied.exists());
+            bad[0] ^= 1;
+            fs::write(output.join("dtm.raw"), &bad).unwrap();
+
             let values = |name: &str| {
                 fs::read(output.join(name))
                     .unwrap()

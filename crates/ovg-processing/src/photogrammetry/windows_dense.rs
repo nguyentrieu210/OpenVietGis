@@ -97,7 +97,7 @@ pub struct SurfaceRequest<'a> {
     pub limits: Limits,
     pub budget: Budget,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RasterReceipt {
     pub sha256: String,
@@ -121,7 +121,7 @@ impl From<super::cloud_dsm::Receipt> for RasterReceipt {
         }
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceReceipt {
     pub sparse_id: uuid::Uuid,
@@ -138,6 +138,33 @@ pub struct SurfaceReceipt {
     pub height: u32,
     pub dsm: RasterReceipt,
     pub dtm: RasterReceipt,
+}
+
+/// Canonical identity of a qualified local-to-metric transform.
+pub(super) fn alignment_sha256(aligned: &flight::QualifiedAlignment) -> String {
+    use sha2::{Digest, Sha256};
+    let transform = aligned.transform();
+    let mut h = Sha256::new();
+    h.update(b"ovg-metric-alignment-v1\0");
+    h.update(aligned.model_sha256().as_bytes());
+    h.update(aligned.epsg().to_le_bytes());
+    h.update(aligned.vertical_datum().as_bytes());
+    for v in std::iter::once(transform.scale)
+        .chain(transform.rotation.iter().flatten().copied())
+        .chain(transform.offset.iter().copied())
+    {
+        h.update(v.to_le_bytes());
+    }
+    format!("{:x}", h.finalize())
+}
+
+#[cfg(windows)]
+pub(super) fn verify_export_source(
+    r: &super::windows_export::Request<'_>,
+    limits: Limits,
+    cancel: &AtomicBool,
+) -> Result<super::local_worker::Prepared, DenseError> {
+    native::verify_export_source(r, limits, cancel)
 }
 
 /// Build raw little-endian f32 DSM and candidate DTM. Both products and their
@@ -867,23 +894,12 @@ mod native {
             r.dtm_policy.cloud,
             &d,
         )?;
-        let mut h = Sha256::new();
-        h.update(b"ovg-metric-alignment-v1\0");
-        h.update(r.alignment.model_sha256().as_bytes());
-        h.update(r.alignment.epsg().to_le_bytes());
-        h.update(r.alignment.vertical_datum().as_bytes());
-        for v in std::iter::once(transform.scale)
-            .chain(transform.rotation.iter().flatten().copied())
-            .chain(transform.offset.iter().copied())
-        {
-            h.update(v.to_le_bytes());
-        }
         let receipt = SurfaceReceipt {
             sparse_id: r.scope.id,
             model_sha256: r.proof.model_sha256.clone(),
             snapshot_sha256: r.proof.snapshot_sha256.clone(),
             cloud_sha256: r.dense.cloud_sha256.clone(),
-            alignment_sha256: format!("{:x}", h.finalize()),
+            alignment_sha256: super::alignment_sha256(r.alignment),
             epsg: r.alignment.epsg(),
             vertical_datum: r.alignment.vertical_datum().to_owned(),
             origin_x: r.grid.origin_x,
@@ -908,6 +924,84 @@ mod native {
         let _ = fs::remove_file(tmp);
         result?;
         Ok(receipt)
+    }
+
+    pub(super) fn verify_export_source(
+        r: &super::super::windows_export::Request<'_>,
+        limits: Limits,
+        cancel: &AtomicBool,
+    ) -> Result<super::super::local_worker::Prepared, DenseError> {
+        let d = Deadline::new(limits, cancel);
+        let s = r.surface;
+        let source = read_source(r.scope, r.budget.scratch_bytes, &d)?;
+        if !same(&source.proof, r.proof)
+            || s.sparse_id != r.scope.id
+            || r.dense.sparse_id != r.scope.id
+            || s.model_sha256 != r.proof.model_sha256
+            || r.dense.model_sha256 != r.proof.model_sha256
+            || s.snapshot_sha256 != r.proof.snapshot_sha256
+            || r.dense.snapshot_sha256 != r.proof.snapshot_sha256
+            || s.cloud_sha256 != r.dense.cloud_sha256
+            || s.model_sha256 != r.alignment.model_sha256()
+            || s.alignment_sha256 != super::alignment_sha256(r.alignment)
+            || s.epsg != r.alignment.epsg()
+            || s.vertical_datum != r.alignment.vertical_datum()
+            || !r.alignment.report.passed
+        {
+            return Err(DenseError::Invalid);
+        }
+        let worker = root_dir(r.worker)?;
+        check_dense(
+            &worker,
+            r.dense,
+            r.proof,
+            &source.names,
+            r.budget.scratch_bytes,
+            r.cloud_policy,
+            &d,
+        )?;
+        let surface = root_dir(r.surface_dir)?;
+        let path = surface.join("surface-receipt.json");
+        let meta = windows_worker::plain_path(&surface, &path, false)?;
+        if meta.len() == 0 || meta.len() > 4096 {
+            return Err(DenseError::Invalid);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != meta.len() {
+            return Err(DenseError::Invalid);
+        }
+        let receipt: SurfaceReceipt =
+            serde_json::from_slice(&bytes).map_err(|_| DenseError::Invalid)?;
+        if receipt != *s {
+            return Err(DenseError::Invalid);
+        }
+        let n = u64::from(s.width) * u64::from(s.height);
+        if n == 0 || n > 16_000_000 {
+            return Err(DenseError::Invalid);
+        }
+        for (file, q) in [("dsm.raw", &s.dsm), ("dtm.raw", &s.dtm)] {
+            if q.cells != n
+                || q.points != r.dense.points
+                || q.inside > q.points
+                || q.covered == 0
+                || q.covered > n
+                || !q.min_z.is_finite()
+                || !q.max_z.is_finite()
+                || q.min_z > q.max_z
+            {
+                return Err(DenseError::Invalid);
+            }
+            let (bytes, sha) = hash_file(&surface, &surface.join(file), n * 4, &d)?;
+            if bytes != n * 4 || sha != q.sha256 {
+                return Err(DenseError::Invalid);
+            }
+        }
+        let (saved, model) = windows_job::reopen_for_gcp(r.scope, d.remaining()?, cancel)?;
+        if saved.model_sha256 != s.model_sha256 {
+            return Err(DenseError::Invalid);
+        }
+        Ok(model)
     }
 
     pub(super) fn run(

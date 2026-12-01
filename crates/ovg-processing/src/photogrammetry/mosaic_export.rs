@@ -14,6 +14,7 @@ pub enum Error {
     Limit,
     Overlap,
     Gap,
+    Cancelled,
     Io(std::io::Error),
     Store(disk_store::Error),
 }
@@ -161,6 +162,66 @@ pub fn stage_vrt(
     f.sync_all()?;
     Ok(vrt)
 }
+/// Assemble a bounded single-strip RGBA GeoTIFF from an exact tiled revision.
+/// Checks coverage, canonical GeoTIFF headers, and every content digest.
+pub fn assemble_rgba(
+    store: &disk_store::Store,
+    revision: u64,
+    g: Grid,
+    epsg: u16,
+    max_bytes: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Vec<u8>, Error> {
+    use std::io::{Seek, SeekFrom};
+    if !validate_grid(g) {
+        return Err(Error::Invalid);
+    }
+    let n = u64::from(g.width)
+        .checked_mul(u64::from(g.height))
+        .ok_or(Error::Limit)?;
+    let size = n.checked_mul(4).ok_or(Error::Limit)?;
+    if n > 16_000_000 || size.checked_add(304).is_none_or(|v| v > max_bytes) {
+        return Err(Error::Limit);
+    }
+    let r = store.revision(revision).map_err(Error::Store)?;
+    if r.epsg != epsg {
+        return Err(Error::Invalid);
+    }
+    coverage(&r.tiles.values().map(|t| t.window).collect::<Vec<_>>(), g)?;
+    let mut pixels = vec![0u8; size as usize];
+    for tile in r.tiles.values() {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let p = store
+            .verified_path(&tile.sha256, tile.bytes)
+            .map_err(Error::Store)?;
+        header(&p, tile.window, g, epsg, tile.bytes)?;
+        let w = tile.window;
+        let mut f = File::open(p)?;
+        f.seek(SeekFrom::Start(304))?;
+        let row = w.width as usize * 4;
+        for y in w.y..w.y + w.height {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let at = (y as usize * g.width as usize + w.x as usize) * 4;
+            f.read_exact(&mut pixels[at..at + row])?;
+        }
+        let mut extra = [0u8; 1];
+        if f.read(&mut extra)? != 0 {
+            return Err(Error::Invalid);
+        }
+        store
+            .verify(&tile.sha256, tile.bytes)
+            .map_err(Error::Store)?;
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    super::geotiff::rgba(g, epsg, &pixels, max_bytes).map_err(|_| Error::Limit)
+}
+
 /// Fixed local paths and options for an isolated GDAL 3.x worker; no shell strings.
 pub fn cog_args(block: u16, threads: u8) -> Result<Vec<OsString>, Error> {
     if !matches!(block, 256 | 512 | 1024) || threads == 0 || threads > 32 {
@@ -243,6 +304,55 @@ mod tests {
         assert_eq!(s.matches("<SimpleSource>").count(), 8);
         assert!(s.contains("EPSG:32648"));
         assert!(cog_args(512, 4).is_ok());
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn assembled_pixels_are_ordered_and_tampering_fails() {
+        let dir = std::env::temp_dir().join(format!("ovg-assemble-{}", uuid::Uuid::new_v4()));
+        let store = disk_store::Store::open(&dir).unwrap();
+        let g = grid();
+        let mut refs = BTreeMap::new();
+        for x in 0..2 {
+            let color = [10 + x as u8, 20, 30, if x == 0 { 255 } else { 0 }];
+            let sub = Grid {
+                origin_x: g.origin_x + f64::from(x),
+                width: 1,
+                ..g
+            };
+            let bytes = super::super::geotiff::rgba(sub, 32648, &color, 1024).unwrap();
+            let (sha256, bytes) = store.put(&bytes).unwrap();
+            refs.insert(
+                format!("tile-{}", 1 - x),
+                disk_store::TileRef {
+                    window: Window {
+                        x,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    sha256,
+                    bytes,
+                },
+            );
+        }
+        store.publish(0, "grid", 32648, refs.clone()).unwrap();
+        let data = assemble_rgba(&store, 1, g, 32648, 1024, || false).unwrap();
+        assert_eq!(&data[304..], &[10, 20, 30, 255, 11, 20, 30, 0]);
+        assert!(matches!(
+            assemble_rgba(&store, 1, g, 32648, 311, || false),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            assemble_rgba(&store, 1, g, 32648, 1024, || true),
+            Err(Error::Cancelled)
+        ));
+        assert!(assemble_rgba(&store, 1, g, 32649, 1024, || false).is_err());
+        let tile = refs.values().next().unwrap();
+        let p = store.verified_path(&tile.sha256, tile.bytes).unwrap();
+        let mut b = fs::read(&p).unwrap();
+        b[304] ^= 1;
+        fs::write(p, b).unwrap();
+        assert!(assemble_rgba(&store, 1, g, 32648, 1024, || false).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 }
