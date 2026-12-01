@@ -12,6 +12,8 @@ Authenticated API at /api/v1; fixed operator-configured Photon/Nominatim/Valhall
 Personal place bookmarks use the [account and project snapshot contract](bookmarks.md).
 
 Layer and feature lookup uses the [authorized project locator contract](project-locator.md).
+
+The navigation panel and API use the [network analysis contract](network-analysis.md) for time and distance matrices, areas reachable from the origin, and fixed-endpoint route optimization.
 ## Acceptance
 Provider mock and real Vietnam data tests; no cross-tenant access; malformed inputs rejected; provider outages preserve internal locator; camera and route overlay tests; accessibility and keyboard tests; P95 suggest 300ms, geocode/reverse 500ms, route 2s under documented workload. Test import/update/rollback and attribution before live rollout.
 
