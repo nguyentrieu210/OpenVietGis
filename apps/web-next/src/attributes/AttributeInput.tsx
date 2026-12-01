@@ -6,13 +6,16 @@ type Props = {
   disabled: boolean;
   multiline?: boolean;
   maxLength?: number;
+  required?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
   onChange: (raw: string) => void;
 };
 
-export function AttributeInput({id,name,type,value,disabled,multiline,maxLength,onChange}:Props) {
-  const props={id,"aria-label":name,disabled,value};
+export function AttributeInput({id,name,type,value,disabled,multiline,maxLength,required,invalid,describedBy,onChange}:Props) {
+  const props={id,"aria-label":name,"aria-required":required,"aria-invalid":invalid,"aria-describedby":describedBy,disabled,value};
   if(type==="boolean")return <select {...props} onChange={e=>onChange(e.target.value)}>
-    <option value="">Chọn</option><option value="true">true</option><option value="false">false</option>
+    <option value="">Chọn</option><option value="true">Đúng</option><option value="false">Sai</option>
   </select>;
   if(multiline)return <textarea {...props} rows={3} maxLength={maxLength} onChange={e=>onChange(e.target.value)}/>;
   return <input {...props} maxLength={maxLength}

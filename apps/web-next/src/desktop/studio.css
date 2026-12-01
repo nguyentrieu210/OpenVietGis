@@ -82,42 +82,6 @@
 .studio-reference-preview li{padding:6px;border-bottom:1px solid var(--ovg-ui-line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 /* Keep the active feature form above Dockview, including the attribute table. */
-.studio-feature-dialog .live-shade {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(16 34 44 / 38%);
-}
-.studio-feature-dialog .live-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(30rem, 100%);
-  max-height: calc(100dvh - 32px);
-  box-sizing: border-box;
-  overflow: hidden;
-  border: 1px solid var(--ovg-ui-line-strong);
-  border-radius: 8px;
-  background: var(--ovg-ui-surface, white);
-  color: var(--ovg-ui-ink, #20303b);
-  box-shadow: 0 12px 40px rgb(16 34 44 / 24%);
-  font: 14px/1.45 system-ui, sans-serif;
-}
-.studio-feature-dialog .live-modal > header,
-.studio-feature-dialog .live-modal > footer {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-}
-.studio-feature-dialog header { justify-content: space-between; border-bottom: 1px solid var(--ovg-ui-line); }
-.studio-feature-dialog h2 { margin: 0; font-size: 17px; }
-.studio-feature-dialog .live-modal-body { min-height: 0; overflow: auto; padding: 0 16px; }
-.studio-feature-dialog footer { justify-content: flex-end; border-top: 1px solid var(--ovg-ui-line); }
-.studio-feature-dialog .ovg-form-field small { color: var(--ovg-ui-danger, #a52b26); }
 .ovg-project-layers .ovg-project-layer-filter{display:flex;align-items:center;gap:5px;min-width:0;align-self:stretch;margin:3px 0;padding:0 5px;border:1px solid var(--ovg-ui-line-strong);border-radius:3px}
 .ovg-project-layers .ovg-project-layer-filter input{flex:1;min-width:0;border:0;background:transparent;color:inherit}
 .ovg-local-layer-tree{width:100%;min-width:0}

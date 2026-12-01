@@ -1,3 +1,4 @@
+import {AttributeEditAction, AttributeEditorDialog} from "../attributes/AttributeEditor";
 import {AttributeGrid, AttributePager, AttributeTableToolbar} from "../attributes/AttributeTable";
 import {useLocalAttributePage} from "./useLocalAttributePage";
 import {LocalAttributeForm} from "./LocalAttributeForm";
@@ -59,6 +60,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const tablePage=useLocalAttributePage(handle);
   const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"}),[geometryText,setGeometryText]=useState("");
+  const [attrEditor,setAttrEditor]=useState<{id:string;revision:string;original:LocalAttributeDraft}>();
+  const [attrError,setAttrError]=useState("");
   const newFeatureId=useRef<string|undefined>(undefined);
   const [createFields,setCreateFields]=useState<AttributeField[]|null>();
   const [createError,setCreateError]=useState("");
@@ -132,7 +135,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const invalidate=useCallback(()=>{loadedBounds.current="";if(!tileMode.current)displayedGenerations.current.delete(handle);snapFeatures.current=[];setSnapAvailable(false);sequence.current++;void refreshMap()},[refreshMap,handle]);
   const select=useCallback(async(id:string)=>{
     const f=await desktop.feature(handle,id);
-    if(alive.current){setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));setGeometryText(JSON.stringify(f.geometry,null,2))}
+    if(alive.current){setAttrEditor(undefined);setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));setGeometryText(JSON.stringify(f.geometry,null,2))}
   },[handle]);
   const run=useCallback(async(f:()=>Promise<void>)=>{
     if(working.current)return;
@@ -160,7 +163,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
-  const afterMutation=async()=>{snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
+  const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
     if(!canvas.current)return;
@@ -475,11 +478,16 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
   useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);if(id==="workspace.layout")setLayoutOpen(true);else if(id==="edit.undo"&&allowDiscard())void run(async()=>{await desktop.history(handle,false);await afterMutation()});else if(id==="edit.redo"&&allowDiscard())void run(async()=>{await desktop.history(handle,true);await afterMutation()});else if(id==="layer.import_geojson"&&allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()});else if(id==="layer.export_geojson")void run(async()=>{await desktop.exportFile(handle,"geojson")})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,handle,run,afterMutation]);
+  const editingAttributes=!!attrEditor&&selected?.id===attrEditor.id&&selected.revision===attrEditor.revision;
+  const formIssues=editingAttributes&&parsedAttributes.base&&selected?.fields?validateLocalAttributes(selected.fields,JSON.parse(parsedAttributes.text)):undefined;
+  const canEditAttributes=selected&&!busy&&!kind&&!vertexMode&&geometryText===JSON.stringify(selected.geometry,null,2)&&tablePage.rows.some(r=>r.id===selected.id);
   const columns=attributeColumns(tablePage.rows);
   const attributes=<section className="ovg-local-table studio-attributes" aria-label="Bảng thuộc tính">
       <AttributeTableToolbar scope={<span>{activeName}</span>}
         filter={{value:tablePage.query,onChange:tablePage.changeQuery}}
-        summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}/>
+        summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}>
+        <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>
+      </AttributeTableToolbar>
       {tablePage.error&&<div role="alert">{tablePage.error} <button type="button" onClick={tablePage.refresh}>Thử lại</button></div>}
       <AttributeGrid rows={tablePage.rows} rowKey={r=>r.id} columnCount={2+columns.length}
         selected={r=>r.id===selected?.id} canOpen={()=>!busy&&!kind}
@@ -489,7 +497,19 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
           {columns.map(c=><td key={c} title={attributeText(r.attributes[c])}>{attributeText(r.attributes[c])}</td>)}</>}/>
       {!tablePage.loading&&!tablePage.error&&!tablePage.rows.length&&<p role="status">Không có đối tượng phù hợp.</p>}
       <AttributePager first={tablePage.previous?tablePage.refresh:undefined} label={"Trang "+tablePage.number} previous={tablePage.previous} next={tablePage.next}/>
-      {selected&&<div><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
+      {editingAttributes&&selected&&<AttributeEditorDialog layerName={activeName} featureId={selected.id}
+        json={selected.fields&&!parsedAttributes.problem&&!formIssues?.size?parsedAttributes.text:undefined}
+        dirty={parsedAttributes.problem?attributeDraft!==attrEditor.original:parsedAttributes.text!==readLocalDraft(attrEditor.original).text} closeBlocked={busy} saveDisabled={busy||!dirtyFields||!!parsedAttributes.problem||!!formIssues?.size}
+        close={()=>{setAttributeDraft(attrEditor.original);setAttrEditor(undefined)}}
+        save={()=>void run(async()=>{
+          setAttrError("");
+          try{await saveSelected();setAttrEditor(undefined)}catch(error){setAttrError(String(error));throw error}
+        })}>
+        <LocalAttributeForm rawEditor={!selected.fields} record={selected} draft={attributeDraft} parsed={parsedAttributes} fieldErrors={formIssues} disabled={busy} change={setAttributeDraft}/>
+        {Array.from(formIssues??[]).filter(([name])=>!selected.fields?.some(f=>f.name===name)).map(([name,error])=><p key={name} role="alert">{name} · {error}</p>)}
+        {attrError&&<p role="alert">{attrError}</p>}
+      </AttributeEditorDialog>}
+      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
     </section>;
   const printMap=()=>run(async()=>{
     const m=map.current;
@@ -532,8 +552,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       <Button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</Button>
     </div>;
   return <section className="ovg-local-workbench studio-gis-workbench">
-    {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="studio-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" close={()=>{if(!working.current)setCreateFields(undefined)}} footer={<>
+    {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
+      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current)setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

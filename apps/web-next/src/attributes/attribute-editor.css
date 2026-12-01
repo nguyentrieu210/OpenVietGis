@@ -1,0 +1,55 @@
+.ovg-feature-dialog .live-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 4800;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  box-sizing: border-box;
+  place-items: center;
+  padding: 16px;
+  background: rgb(16 34 44 / 38%);
+}
+.ovg-feature-dialog .live-shade > .live-modal.ovg-dialog-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--ovg-dialog-default-w, 640px), 100%);
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--ovg-ui-line-strong);
+  border-radius: 8px;
+  background: var(--ovg-ui-surface, white);
+  color: var(--ovg-ui-ink, #20303b);
+  box-shadow: 0 12px 40px rgb(16 34 44 / 24%);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+.ovg-feature-dialog .live-modal > header,
+.ovg-feature-dialog .live-modal > footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.ovg-feature-dialog header { justify-content: space-between; border-bottom: 1px solid var(--ovg-ui-line); }
+.ovg-feature-dialog .live-modal > header h2 { margin: 0; font: 600 17px/1.4 system-ui,sans-serif; }
+.ovg-feature-dialog .live-modal > .live-modal-body { display:block;min-height: 0; overflow: auto; padding: 0 16px; }
+.ovg-feature-dialog footer { justify-content: flex-end; border-top: 1px solid var(--ovg-ui-line); }
+.ovg-feature-dialog .ovg-form-field [role=alert] { color: var(--ovg-ui-danger, #a52b26); }
+
+.ovg-feature-dialog .live-modal-body .ovg-attribute-form .ovg-form-field > :is(input,select,textarea){box-sizing:border-box;min-height:var(--ovg-ui-control-height,28px);padding:4px 8px;border:1px solid var(--ovg-ui-line-strong,#9aaab2);border-radius:var(--ovg-ui-radius,4px);background:var(--ovg-ui-surface,white);color:inherit;font:inherit}
+.ovg-feature-dialog .ovg-form-field [aria-invalid=true]{border-color:var(--ovg-ui-danger,#a52b26)}
+.ovg-feature-dialog :is(input,select,textarea,button):focus-visible{outline:2px solid var(--ovg-ui-focus,#1676ac);outline-offset:1px}
+.ovg-feature-dialog footer button.primary{padding:6px 12px;border-radius:var(--ovg-ui-radius,4px);border:1px solid transparent;background:var(--ovg-ui-primary,#185f83);color:var(--ovg-ui-on-primary,white)}
+.ovg-feature-dialog footer button:disabled{opacity:.55}
+
+.ovg-feature-dialog .ovg-attribute-form fieldset{box-sizing:border-box;min-inline-size:0;margin:0;padding:8px 10px;border:1px solid var(--ovg-ui-line-strong,#9aaab2);border-radius:var(--ovg-ui-radius,4px)}
+.ovg-feature-dialog .ovg-json-preview{margin:8px 0}
+.ovg-feature-dialog .ovg-json-preview textarea{box-sizing:border-box;width:100%;font-family:monospace}
+
+.ovg-feature-dialog .live-modal > .live-modal-body > p{margin:12px 0}
+.ovg-feature-dialog .live-modal-body .ovg-attribute-form{margin:12px 0}
+.ovg-feature-dialog .live-modal-body .ovg-form-field{gap:4px;margin:8px 0}
+.ovg-feature-dialog .live-modal-body .ovg-form-field > label{margin:0;font:inherit}

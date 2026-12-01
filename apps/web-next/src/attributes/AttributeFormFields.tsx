@@ -1,4 +1,4 @@
-import {AttributeInput} from "./AttributeInput";
+import {AttributeFieldControl} from "./AttributeEditor";
 import {useId,useState} from "react";
 import type {ApiClient,SpatialLayer} from "@openvietgis/client-sdk";
 import {cleanFormLayout,formGroups,formStorageKey,moveFormField,readFormLayout,validateForm,valueMapSelection,type FormField,type ValueMapItem,type FormLayout,type FormValues} from "./attribute-form-layout";
@@ -43,11 +43,7 @@ export function AttributeFormFields({client,org,pid,scope,layer,layers,values,ch
  return <div className="ovg-attribute-form">{formGroups(layout,fields).map(group=><fieldset key={group.name} disabled={disabled}><legend>{group.name||"Thuộc tính"}</legend>{group.items.map(({field,layout})=>{
  const k=field.field_id,v=values[k]??{raw:"",nil:false},id=uid+k,label=layout.label.trim()||field.name;
  const update=(raw:string)=>change(k,{raw,nil:false});
- return <div key={k} className="ovg-form-field"><label htmlFor={id}>{label}{field.nullable?"":" *"}</label>
- <AttributeInput id={id} name={field.name} type={field.type} value={v.raw} disabled={v.nil} multiline={layout.widget==="multiline"} maxLength={4096} onChange={update}/>
- {layout.widget==="value-map"&&!!layout.choices?.length&&<label>Danh sách giá trị<select aria-label={"Danh sách "+field.name} disabled={v.nil||disabled} value={String(valueMapSelection(field,v.raw,layout.choices))} onChange={e=>{const index=Number(e.target.value),choice=layout.choices?.[index];if(choice)update(choice.value)}}><option value="-1">Nhập thủ công / ngoài danh sách</option>{layout.choices.map((c,i)=><option key={c.value} value={i}>{c.label||c.value||"(chuỗi rỗng)"}</option>)}</select></label>}
- {field.nullable&&<label><input type="checkbox" aria-label={"NULL "+field.name} checked={v.nil} onChange={e=>change(k,{...v,nil:e.target.checked})}/> NULL</label>}
- {layout.hint&&<small>{layout.hint}</small>}{errors[k]&&<small className="error" role="status">{errors[k]}</small>}
+ return <AttributeFieldControl key={k} id={id} name={field.name} label={label} type={field.type} raw={v.raw} nullable={field.nullable} nil={v.nil} multiline={layout.widget==="multiline"} maxLength={4096} change={update} setNull={nil=>change(k,{...v,nil})} hint={layout.hint} error={errors[k]} choices={layout.widget==="value-map"&&!!layout.choices?.length&&<label>Danh sách giá trị<select aria-label={"Danh sách "+field.name} disabled={v.nil||disabled} value={String(valueMapSelection(field,v.raw,layout.choices))} onChange={e=>{const index=Number(e.target.value),choice=layout.choices?.[index];if(choice)update(choice.value)}}><option value="-1">Nhập thủ công / ngoài danh sách</option>{layout.choices.map((c,i)=><option key={c.value} value={i}>{c.label||c.value||"(chuỗi rỗng)"}</option>)}</select></label>}>
  <RelationValuePicker client={client} org={org} pid={pid} source={layer} layers={layers} field={k} rules={rules} disabled={disabled} choose={update}/>
- </div>})}</fieldset>)}</div>;
+ </AttributeFieldControl>})}</fieldset>)}</div>;
 }

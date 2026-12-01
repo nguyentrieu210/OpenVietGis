@@ -1,3 +1,4 @@
+import {measureAttributeEditor} from "./scripts/attribute-editor-metrics.mjs";
 import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {preview} from "vite";
@@ -24,7 +25,7 @@ try{
   assert.equal(paired.geometry.type,"Point");
   Object.assign(feature,{feature_id:paired.id,attributes:paired.properties,geometry:{...paired.geometry,coordinate_reference:{code:4326}}});
   layer.name="Mốc nghiệm thu";
-  layer.source.schema={geometry_family:"Point",fields:[{field_id:"name",name:"name",type:"text"},{field_id:"rank",name:"rank",type:"integer"},{field_id:"verified",name:"verified",type:"boolean"}]};
+  layer.source.schema={geometry_family:"Point",fields:[{field_id:"name",name:"name",type:"text"},{field_id:"rank",name:"rank",type:"integer"},{field_id:"verified",name:"verified",type:"boolean",nullable:true}]};
  }
  const secondLayer={...layer,id:"layer2",source_id:"source2",name:"Second layer",organization_id:org,project_id:pid,layer_revision:1,source:{...layer.source,feature_count:1001}};
  let locatorUnavailable=false,otherOrgDenied=false;
@@ -93,7 +94,7 @@ try{
   else if(p.endsWith("/processing/algorithms"))body={items:[{id:"buffer",name:"Buffer",description:"Buffer",required_inputs:["input_layer_id"],parameters_schema:{}},{id:"clip",name:"Clip",description:"Clip",required_inputs:["input_layer_id","overlay_layer_id"],parameters_schema:{}}]};
   else if(p.endsWith("/processing/jobs")&&m==="GET")body={items:[]};
   else if(p.endsWith("/processing/jobs")&&m==="POST"){const payload=route.request().postDataJSON();processingRequests.push(payload);if(processingRequests.length===1||processingRequests.length===4)return route.fulfill({status:503,json:{}});body={id:processingRequests.length<=2?"job-test":"job-batch-"+processingRequests.length,operation_id:payload.operation_id,algorithm_id:payload.algorithm_id,output_name:payload.output_name,status:"queued",feature_count:null,output_crs:4326,input_refs:Object.fromEntries([["input",payload.expected_input],["overlay",payload.expected_overlay]].flatMap(([prefix,pin])=>pin?Object.entries(pin).map(([key,value])=>[prefix+"_"+key,value]):[]))};}
-  else if(p.endsWith("/changesets")&&m==="POST"){const payload=route.request().postDataJSON();edits.push(payload);if(edits.length===1||edits.length===3)return route.fulfill({status:503,json:{}});body={id:"receipt-"+edits.length,operation_id:payload.operation_id,source_id:p.includes("/sources/source2/")?"source2":"source1",base_content_revision:payload.base_content_revision,resulting_content_revision:"c".repeat(64),status:"committed",operation_count:1};}
+  else if(p.endsWith("/changesets")&&m==="POST"){const payload=route.request().postDataJSON();edits.push(payload);if(paired){if(edits.length===1){feature.attributes=structuredClone(payload.operations[0].properties);layer.source.content_revision="c".repeat(64);return route.abort("connectionreset")}}else if(edits.length===1||edits.length===3)return route.fulfill({status:503,json:{}});body={id:"receipt-"+edits.length,operation_id:payload.operation_id,source_id:p.includes("/sources/source2/")?"source2":"source1",base_content_revision:payload.base_content_revision,resulting_content_revision:"c".repeat(64),status:"committed",operation_count:1};}
   else if(p.endsWith("/query")&&m==="POST"){const q=route.request().postDataJSON();assert.equal(q.attribute_only,true);body={attribute_only:true,layer_id:"layer1",source_id:"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,stored_crs:4326,limit:q.limit,offset:q.offset,query_fingerprint:"d".repeat(64),total_count:2,has_more:false,selection_feature_ids:["building","missing"],items:[{feature_id:"building",geometry_state:"present",geometry:null,attributes:{height_m:25}},{feature_id:"missing",geometry_state:"absent",geometry:null,attributes:{height_m:null}}]};}
   else if(p.includes("/integration-hub/adapters/qgis/layers/")&&p.endsWith("/export")){const raw=JSON.stringify({type:"FeatureCollection",features:[{type:"Feature",id:"building",geometry:feature.geometry,properties:feature.attributes}]});return route.fulfill({status:200,contentType:"application/geo+json",headers:{"x-content-sha256":createHash("sha256").update(raw).digest("hex"),"x-openvietgis-crs":"EPSG:4326","x-openvietgis-content-revision":layer.source.content_revision,"x-openvietgis-schema-revision":layer.source.schema_revision,"x-openvietgis-feature-count":"1"},body:raw})}
   else if(p.endsWith("/features")){const second=p.includes("layer2");body={context:{organization_id:org,project_id:pid,layer_id:second?"layer2":"layer1",source_id:second?"source2":"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,response_crs:{code:4326},geometry_included:true},items:[feature],next_after_feature_id:null};}
@@ -135,10 +136,85 @@ try{
     const index=await column.evaluate(header=>header.cellIndex);
     await expect(row.getByRole("cell").nth(index)).toHaveText(String(value));
   }
+  await expect(table.getByRole("button",{name:"Sửa thuộc tính",exact:true})).toBeDisabled();
   await row.press("Enter");
   await expect(row).toHaveClass(/selected/);
   if(process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT)await table.screenshot({path:process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT});
+  await table.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  const edit=page.getByRole("dialog",{name:"Sửa biểu mẫu đối tượng",exact:true});
+  const rank=edit.getByRole("textbox",{name:"rank",exact:true});
+  await expect(rank).toHaveValue(String(paired.properties.rank));
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
+  assert.ok(Math.abs((await edit.boundingBox()).width-640)<2);
+  if(paired.formLayout){
+    const layout=await measureAttributeEditor(edit);
+    assert.deepEqual(layout.fields,paired.formLayout.fields,"field sizes must match Studio for the same schema");
+    assert.equal(layout.dialog[0],paired.formLayout.dialog[0]);
+  }
+  if(process.env.OVG_WEB_EDIT_SCREENSHOT)await edit.screenshot({path:process.env.OVG_WEB_EDIT_SCREENSHOT});
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const jsonPreview=edit.getByRole("textbox",{name:/^Thuộc tính /});
+  assert.equal(await jsonPreview.evaluate(input=>input.readOnly),true);
+  assert.deepEqual(JSON.parse(await jsonPreview.inputValue()),paired.properties);
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const size=page.viewportSize();
+  await page.setViewportSize({width:390,height:670});
+  const fit=await edit.boundingBox();
+  assert.ok(fit.x>=0&&fit.y>=0&&fit.x+fit.width<=390&&fit.y+fit.height<=670,"editor fits the narrow viewport "+JSON.stringify(fit));
+  await page.setViewportSize(size);
+  await rank.fill("3.5");
+  await expect(rank).toHaveAttribute("aria-invalid","true");
+  await expect(rank).toHaveAccessibleDescription(/rank/);
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Tiếp tục sửa"}).click();
+  await expect(rank).toHaveValue("3.5");
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Bỏ thay đổi"}).click();
+  await expect(edit).toHaveCount(0);
+  await table.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  await expect(rank).toHaveValue(String(paired.properties.rank));
+  await rank.fill("4");
+  await page.context().setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await expect(edit.getByRole("status").filter({hasText:"Mất kết nối"})).toBeVisible();
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
+  await rank.fill("5");
+  await expect(rank).toHaveValue("5");
+  assert.equal(edits.length,0);
+  await page.context().setOffline(false);
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeEnabled();
+  await expect(rank).toHaveValue("5");
+  assert.equal(edits.length,0);
+  await rank.fill("4");
+  await edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"}).click();
+  const retry=edit.getByRole("button",{name:"Thử lại lưu"});
+  await expect(retry).toBeEnabled();
+  await expect(edit.getByRole("alert")).toBeVisible();
+  await expect(rank).toBeDisabled();
+  await expect(rank).toHaveValue("4");
+  await page.context().setOffline(true);
+  await expect(retry).toBeDisabled();
+  await expect(edit.getByRole("status").filter({hasText:"trước khi nhận xác nhận"})).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(edit).toHaveCount(0);
+  assert.equal(edits.length,2);
+  assert.deepEqual(edits[0],edits[1]);
+  assert.deepEqual(edits[0].operations,[{op_type:"update",feature_id:paired.id,properties:{...paired.properties,rank:4}}]);
+  await expect(row.getByRole("cell",{name:"4",exact:true})).toBeVisible();
+  layer.capabilities=layer.capabilities.map(capability=>capability.name==="edit"?{...capability,actor_authorized:false}:capability);
+  await page.reload();
+  await first.click();
+  if(!await table.isVisible()){
+    await page.keyboard.press("Control+k");await command.fill("ATTR");await command.press("Enter");
+  }
+  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await row.press("Enter");
+  await expect(row).toHaveClass(/selected/);
+  await expect(table.getByRole("button",{name:"Sửa thuộc tính",exact:true})).toBeDisabled();
   assert.deepEqual(errors,[]);
+  console.log("PASS shared attribute editor: discard and lost commit response retried with identical operation");
   console.log("PASS Chromium attribute table opened and filtered the OGR-verified Studio point by name, UUID, rank and boolean");
  }else if(process.env.OVG_RIBBON_ONLY==="1"){
   await first.click();

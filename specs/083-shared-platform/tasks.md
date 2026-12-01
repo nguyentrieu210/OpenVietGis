@@ -84,3 +84,4 @@
 - [ ] **Workbench · Một giao diện xuyên suốt khi đổi chế độ.** Đưa cây lớp, thao tác biên tập, toolbar và chợ plugin về cùng thành phần trên cả hai host. Nghiệm thu adapter máy chủ trên Desktop và chuyển hai chiều trên một dự án thật, giữ lựa chọn, vùng nhìn, bản nháp, quyền và revision sau mở lại.
 - [x] **Workbench · Tìm lớp và di chuyển trong cây bằng bàn phím.** Hai host dùng chung hàng lớp, ô tìm kiếm và điều hướng. [Phạm vi và phép thử](plan.md#cây-lớp-trên-web-và-desktop).
 - [x] **Workbench · Đọc và chọn cùng một đối tượng từ bảng thuộc tính.** Hai host dùng chung thanh tìm kiếm, lưới và phân trang. [Ca đối chiếu UUID và thuộc tính từ GeoPackage tới bảng Web](plan.md#bảng-thuộc-tính-trên-cùng-một-điểm-đo).
+- [x] **Workbench · Sửa thuộc tính của một điểm từ bảng trên Web và Desktop.** Cùng hộp thoại cho nhập, kiểm tra kiểu, sửa lỗi và bỏ bản nháp. [Nghiệm thu mất mạng và gửi lại sau khi mất biên nhận](plan.md#sửa-thuộc-tính-khi-kết-nối-bị-gián-đoạn).

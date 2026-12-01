@@ -1,3 +1,4 @@
+import {measureAttributeEditor} from "./scripts/attribute-editor-metrics.mjs";
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -19,7 +20,7 @@ assert.equal(existing.length,0,"Use a QA build with an empty project store");
 const profile = await mkdtemp(path.join(tmpdir(), "ovg-webview2-"));
 const projectName = "Khảo sát Workbench";
 const layerName = "Mốc nghiệm thu";
-let savedPoint;
+let savedPoint,formLayout;
 
 async function withStudio(check) {
   const app = spawn(exe, [], {
@@ -79,6 +80,9 @@ async function readPoint(page) {
   const row=table.locator("tbody tr");
   await expect(row).toHaveCount(1);
   await row.press("Enter");
+  const inspector=table.locator("details.ovg-feature-inspector");
+  await expect(inspector).toBeVisible();
+  if(!await inspector.evaluate(el=>el.open))await inspector.getByText("Thuộc tính và hình học",{exact:true}).click();
   const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
   await expect(geometry).not.toHaveValue("");
   const raw=table.getByText("Thuộc tính dạng JSON",{exact:true});
@@ -249,13 +253,43 @@ await withStudio(async page => {
   assert.deepEqual(await readPoint(page),savedPoint);
   const form=page.locator(".studio-attributes");
   await expect(form.getByText("Thêm thuộc tính",{exact:true})).toHaveCount(0);
-  await form.getByRole("textbox",{name:"rank",exact:true}).fill("6");
-  await expect(form.getByRole("alert")).toHaveText("Giá trị lớn nhất là 5.");
-  await form.getByRole("textbox",{name:"rank",exact:true}).fill("3");
-  await form.getByLabel("NULL verified",{exact:true}).uncheck();
-  await form.getByLabel("verified",{exact:true}).selectOption("false");
-  await form.getByRole("button",{name:"Ghi thay đổi đối tượng"}).click();
-  await expect(form.getByLabel("verified",{exact:true})).toHaveCount(0);
+  await form.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  const edit=page.getByRole("dialog",{name:"Sửa biểu mẫu đối tượng",exact:true});
+  const rank=edit.getByRole("textbox",{name:"rank",exact:true});
+  await rank.fill("6");
+  await expect(rank).toHaveAttribute("aria-invalid","true");
+  await expect(rank).toHaveAccessibleDescription("Giá trị lớn nhất là 5.");
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Tiếp tục sửa"}).click();
+  await expect(rank).toHaveValue("6");
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Bỏ thay đổi"}).click();
+  await expect(edit).toHaveCount(0);
+  await form.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  await expect(rank).toHaveValue("2");
+  await rank.fill("3");
+  await edit.getByLabel("NULL verified",{exact:true}).uncheck();
+  await edit.getByLabel("verified",{exact:true}).selectOption("false");
+  assert.ok(Math.abs((await edit.boundingBox()).width-640)<2);
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const jsonPreview=edit.getByRole("textbox",{name:/^Thuộc tính /});
+  assert.equal(await jsonPreview.evaluate(input=>input.readOnly),true);
+  assert.deepEqual(JSON.parse(await jsonPreview.inputValue()),{name:"Mốc đã kiểm tra",rank:3,verified:false});
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const unobscured=await edit.evaluate(dialog=>[dialog.querySelector("header h2"),dialog.querySelector("footer button")].every(el=>{
+    const r=el.getBoundingClientRect();const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+    return hit&&el.contains(hit);
+  }));
+  assert.ok(unobscured,"The map or dock intercepted the attribute editor header or save control");
+  formLayout=await measureAttributeEditor(edit);
+  if(process.env.OVG_STUDIO_EDIT_SCREENSHOT)await edit.screenshot({path:process.env.OVG_STUDIO_EDIT_SCREENSHOT});
+  await page.context().setOffline(true);
+  try{
+    await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+    await edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"}).click();
+    await expect(edit).toHaveCount(0);
+  }finally{await page.context().setOffline(false)}
   savedPoint=await readPoint(page);
   assert.deepEqual(savedPoint.attributes,{name:"Mốc đã kiểm tra",rank:3,verified:false});
   if(process.env.OVG_STUDIO_ATTRIBUTE_SCREENSHOT){
@@ -423,6 +457,6 @@ if (process.env.OVG_STUDIO_OGRINFO) {
   assert.equal(feature.geometry.type,"Point");
   assert.equal(feature.geometry.coordinates.length,2);
   feature.geometry.coordinates.forEach((v,i)=>assert.ok(Math.abs(v-savedPoint.geometry.coordinates[i])<1e-11));
-  if(process.env.OVG_STUDIO_POINT_FIXTURE)await writeFile(process.env.OVG_STUDIO_POINT_FIXTURE,JSON.stringify({type:"Feature",id:savedPoint.id,properties:savedPoint.attributes,geometry:feature.geometry}));
+  if(process.env.OVG_STUDIO_POINT_FIXTURE)await writeFile(process.env.OVG_STUDIO_POINT_FIXTURE,JSON.stringify({type:"Feature",id:savedPoint.id,properties:savedPoint.attributes,geometry:feature.geometry,formLayout}));
   console.log("PASS independent OGR read of native GeoPackage: EPSG:4326, feature UUID, revision and point coordinates");
 }
