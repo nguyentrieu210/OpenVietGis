@@ -17,6 +17,7 @@ path = "src/main.rs"
 default = ["house-numbering"]
 e11-candidate = []
 mobile-auth-candidate = []
+desktop-auth-candidate = []
 house-numbering = ["dep:ovg-module-house-numbering", "dep:qrcodegen"]
 
 [dependencies]

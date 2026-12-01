@@ -421,6 +421,32 @@ impl<'a> EditScope<'a> {
         })
     }
 
+    /// Recheck the native human credential and cap a signed offline lease to
+    /// all current credential/browser deadlines inside this tenant transaction.
+    pub async fn native_authority_expires_at(
+        &mut self,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
+        session_id: Uuid,
+    ) -> Result<DateTime<Utc>, EditError> {
+        if self.credential_id.is_some() {
+            return Err(EditError::detail(
+                401,
+                "native human authentication required",
+            ));
+        }
+        crate::mobile_identity::authority_expiry_in_transaction(
+            self.tx.tx_mut(),
+            client,
+            raw,
+            self.actor_id,
+            session_id,
+        )
+        .await
+        .map_err(|_| EditError::detail(503, "native authentication unavailable"))?
+        .ok_or_else(|| EditError::detail(401, "authentication required"))
+    }
+
     /// Revalidate under the organization lock, then pin the project. A service
     /// actor never inherits human membership or GIS ACL bypass settings.
     pub async fn begin_service(

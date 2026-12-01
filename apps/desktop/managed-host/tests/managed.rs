@@ -259,3 +259,20 @@ fn redirect_and_wrong_receipt_refused() {
     assert_eq!(h.recover("op-3"), Err(Error::Locked));
     assert!(h.feature(f.layer, "f1").is_err());
 }
+
+#[test]
+fn desktop_commit_budget_rejects_before_durable_queue() {
+    let f = Fixture::new();
+    let d = tempfile::tempdir().unwrap();
+    let mut h = f.open(&d.path().join("managed.db"));
+    h.install_signed_snapshot(&f.bytes).unwrap();
+    let mut large = f.op("too-large");
+    large.operations[0]["properties"]["name"] = serde_json::Value::String("x".repeat(65536));
+    assert_eq!(h.enqueue(&large), Err(Error::Invalid));
+    let mut many = f.op("too-many");
+    many.operations = vec![many.operations[0].clone(); 17];
+    assert_eq!(h.enqueue(&many), Err(Error::Invalid));
+    assert!(h.outbox_status(None, 50).unwrap().is_empty());
+    assert!(h.feature(f.layer, "f1").unwrap().is_some());
+    assert_eq!(f.server.borrow().posts, 0);
+}

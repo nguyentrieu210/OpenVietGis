@@ -247,6 +247,15 @@ impl EditScope<'_> {
     }
 
     pub async fn create_managed_session(&mut self, new: NewSession) -> Result<Value, EditError> {
+        self.create_managed_session_with_id(new, Uuid::new_v4())
+            .await
+    }
+
+    async fn create_managed_session_with_id(
+        &mut self,
+        new: NewSession,
+        id: Uuid,
+    ) -> Result<Value, EditError> {
         self.authorize(Permission::Read).await?;
         let (organization, project) = self.ids();
         if let Some(binding_id) = new.binding_id {
@@ -293,7 +302,6 @@ impl EditScope<'_> {
         let can_edit = self.granted(Permission::Edit).await?;
         let (last_cursor, epoch, _) = self.event_counter().await?;
         let at = now();
-        let id = Uuid::new_v4();
         let capabilities = json!({
             "can_read": true,
             "can_edit": can_edit,
@@ -347,6 +355,69 @@ impl EditScope<'_> {
         )
         .await?;
         session_wire(&row, Some(last_cursor))
+    }
+
+    /// The Desktop route owner derives this UUIDv8 from the verified native
+    /// credential and tenant scope. Never accept a caller-selected identifier.
+    /// The write guard serializes first enrollment; repeat bootstrap cannot
+    /// revive a revoked, expired or stale-epoch managed session.
+    pub async fn ensure_desktop_managed_session(
+        &mut self,
+        session_id: Uuid,
+        device_label: String,
+        client_version: String,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 {
+            return Err(EditError::detail(401, "native human session required"));
+        }
+        let (organization, project) = self.ids();
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM integration_hub.managed_sessions
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3)",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(session_id)
+        .fetch_one(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        if !exists {
+            self.create_managed_session_with_id(
+                NewSession {
+                    binding_id: None,
+                    device_label,
+                    client_version,
+                    mode: "managed".into(),
+                    expires_in_hours: 24,
+                },
+                session_id,
+            )
+            .await?;
+        }
+        self.desktop_managed_session(session_id).await
+    }
+
+    /// Current authority, not merely the capability snapshot recorded at
+    /// session creation. Desktop wrappers additionally verify credential-bound ID.
+    pub async fn desktop_managed_session(&mut self, session_id: Uuid) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 {
+            return Err(EditError::detail(404, SESSION_NOT_FOUND));
+        }
+        let row = self.active_session(session_id, false, true).await?;
+        let cursor = self.event_counter().await?.0;
+        let mut wire = session_wire(&row, Some(cursor))?;
+        let writable = self
+            .project
+            .as_ref()
+            .is_some_and(|(status, _)| status == "active");
+        let can_edit = wire["capabilities"]["can_edit"] == true
+            && writable
+            && self.granted(Permission::Edit).await?;
+        wire["capabilities"]["can_edit"] = Value::Bool(can_edit);
+        wire["capabilities"]["can_delete"] = Value::Bool(false);
+        Ok(wire)
     }
 
     pub async fn list_managed_sessions(&mut self) -> Result<Value, EditError> {

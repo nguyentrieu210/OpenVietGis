@@ -26,6 +26,8 @@ use uuid::Uuid;
 use crate::oidc_worker::{self, OidcWorkerError};
 use crate::{ApiError, AppState};
 
+#[cfg(feature = "desktop-auth-candidate")]
+mod desktop;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
 
@@ -201,6 +203,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/auth/csrf", get(get_csrf));
     #[cfg(feature = "mobile-auth-candidate")]
     let router = router.merge(mobile::router());
+    #[cfg(feature = "desktop-auth-candidate")]
+    let router = router.merge(desktop::router());
     router
 }
 

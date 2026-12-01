@@ -1,7 +1,10 @@
-//! Independent managed-host candidate. No executable, IPC or
-//! production trust roots yet. Only trusted native host code may construct it.
+//! Independent Desktop managed-host candidate. Native human auth and the
+//! Desktop-only server profile share this coordinator and SQLCipher store.
+//! No executable, renderer IPC, OS vault or production trust roots are enabled.
 pub mod auth;
+mod authority;
 pub mod clock;
+pub mod session;
 pub mod transport;
 use ovg_managed_mobile::{
     lease::{Clock, Lease},
@@ -15,6 +18,7 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 const LIMIT: usize = 16 * 1024 * 1024;
+const COMMIT_LIMIT: usize = 64 * 1024;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Invalid,
@@ -62,11 +66,11 @@ impl Route {
             p.clear().extend([
                 "api",
                 "v1",
+                "desktop",
                 "organizations",
                 &scope.organization.to_string(),
                 "projects",
                 &scope.project.to_string(),
-                "integration-hub",
                 "managed",
             ]);
             match self {
@@ -120,6 +124,14 @@ pub trait HumanTransport {
     fn scope(&self) -> &Scope;
     fn request(&mut self, route: &Route, body: Option<&[u8]>) -> R<Response>;
     fn close(&mut self);
+    /// A normal owner drop closes its connection; an observed authority failure
+    /// invalidates every native view derived from the same credential generation.
+    fn invalidate(&mut self) {
+        self.close();
+    }
+    fn active(&self) -> bool {
+        true
+    }
 }
 /// Clock comes from the trusted native host, never from renderer IPC.
 pub trait HostClock {
@@ -138,17 +150,37 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         path: &Path,
         key: Zeroizing<[u8; 32]>,
         lease: Lease,
-        transport: T,
+        mut transport: T,
         clock: C,
         scope: Scope,
     ) -> R<Self> {
         scope.validate()?;
         let epoch = lease.claims().permission_epoch;
-        if epoch < 1 || transport.scope() != &scope || lease.claims().scope != scope {
+        if epoch < 1
+            || !transport.active()
+            || transport.scope() != &scope
+            || lease.claims().scope != scope
+        {
+            transport.invalidate();
             return Err(Error::Locked);
         }
-        let c = clock.now()?;
-        let store = Store::open(path, key, scope.clone(), lease, &c)?;
+        let c = match clock.now() {
+            Ok(value) => value,
+            Err(_) => {
+                transport.invalidate();
+                return Err(Error::Locked);
+            }
+        };
+        let store = match Store::open(path, key, scope.clone(), lease, &c) {
+            Ok(value) => value,
+            Err(error) => {
+                let error: Error = error.into();
+                if matches!(error, Error::Locked | Error::Reset) {
+                    transport.invalidate();
+                }
+                return Err(error);
+            }
+        };
         Ok(Self {
             store,
             transport,
@@ -189,10 +221,10 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         }
         self.locked = true;
         self.store.revoke();
-        self.transport.close();
+        self.transport.invalidate();
     }
     fn checked_clock(&mut self) -> R<Clock> {
-        if self.locked || self.transport.scope() != &self.scope {
+        if self.locked || !self.transport.active() || self.transport.scope() != &self.scope {
             self.lock();
             return Err(Error::Locked);
         }
@@ -295,9 +327,79 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let r = self.store.feature(&c, layer, id);
         self.store_result(r)
     }
+    pub fn feature_page(
+        &mut self,
+        layer: Uuid,
+        after: Option<&str>,
+        limit: usize,
+    ) -> R<Vec<Feature>> {
+        let c = self.checked_clock()?;
+        let r = self.store.feature_page(&c, layer, after, limit);
+        self.store_result(r)
+    }
+    pub fn layer_pins(&mut self, layer: Uuid) -> R<Value> {
+        let c = self.checked_clock()?;
+        let r = self.store.layer_pins(&c, layer);
+        self.store_result(r)
+    }
+    pub fn edit_allowed(&mut self) -> R<bool> {
+        let c = self.checked_clock()?;
+        let r = self.store.edit_allowed(&c);
+        self.store_result(r)
+    }
+    pub fn inspect_intent(&mut self, id: &str) -> R<Value> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.inspect_intent(&c, id);
+        self.store_result(r)
+    }
+    pub fn outbox_status(&mut self, after: Option<&str>, limit: usize) -> R<Vec<Value>> {
+        if after.is_some_and(|id| !valid_operation(id)) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.outbox_status(&c, after, limit);
+        self.store_result(r)
+    }
+    pub fn discard(&mut self, id: &str) -> R<()> {
+        if !valid_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.discard(&c, id);
+        self.store_result(r)
+    }
+    pub fn replace_conflict(&mut self, id: &str, replacement: &Commit) -> R<()> {
+        if !valid_operation(id)
+            || replacement.allow_deletes
+            || replacement.operations.len() > 16
+            || serde_json::to_vec(replacement)
+                .map_err(|_| Error::Invalid)?
+                .len()
+                > COMMIT_LIMIT
+            || replacement
+                .operations
+                .iter()
+                .any(|v| v["op_type"] == "delete")
+        {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.replace_conflict(&c, id, replacement);
+        self.store_result(r)
+    }
     pub fn enqueue(&mut self, commit: &Commit) -> R<()> {
         // Deletes remain disabled in this first profile, including offline queueing.
-        if commit.allow_deletes || commit.operations.iter().any(|v| v["op_type"] == "delete") {
+        if commit.allow_deletes
+            || commit.operations.len() > 16
+            || serde_json::to_vec(commit)
+                .map_err(|_| Error::Invalid)?
+                .len()
+                > COMMIT_LIMIT
+            || commit.operations.iter().any(|v| v["op_type"] == "delete")
+        {
             return Err(Error::Invalid);
         }
         let c = self.checked_clock()?;
@@ -378,6 +480,10 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
 }
 impl<T: HumanTransport, C: HostClock> Drop for Coordinator<T, C> {
     fn drop(&mut self) {
-        self.lock()
+        if !self.locked {
+            self.locked = true;
+            self.store.revoke();
+            self.transport.close();
+        }
     }
 }
