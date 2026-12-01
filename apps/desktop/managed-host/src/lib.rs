@@ -352,6 +352,26 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let r = self.store.edit_allowed(&c);
         self.store_result(r)
     }
+    pub fn lease_remaining_ms(&mut self) -> R<u64> {
+        let c = self.checked_clock()?;
+        let result = self.store.lease_remaining_ms(&c);
+        self.store_result(result)
+    }
+    /// The renewal owner must check the original authority and a durable
+    /// Workbench revision BEFORE consuming the one-shot refresh token. This
+    /// is only a GET; unavailable network must not invalidate an offline lease.
+    pub fn prepare_renewal(&mut self, expected: u64) -> R<()> {
+        let revision = self.workbench_state()?.map_or(0, |r| r.revision);
+        if revision != expected {
+            return Err(Error::Conflict);
+        }
+        let edit = self.edit_allowed()?;
+        self.preflight(edit, false)?;
+        if self.workbench_state()?.map_or(0, |r| r.revision) != expected {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
     pub fn workbench_state(&mut self) -> R<Option<ovg_managed_mobile::store::WorkbenchRecord>> {
         let c = self.checked_clock()?;
         let r = self.store.workbench_state(&c);

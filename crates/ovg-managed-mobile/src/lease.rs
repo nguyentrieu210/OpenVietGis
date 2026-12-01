@@ -23,5 +23,13 @@ impl Lease{
   let elapsed=clock.monotonic_ms.checked_sub(self.anchor.monotonic_ms).and_then(|n|i64::try_from(n).ok()).ok_or(Error::Locked)?;
   if clock.boot_id!=self.anchor.boot_id||clock.wall_ms<self.anchor.wall_ms||self.server_ms.checked_add(elapsed).is_none_or(|t|t>=self.claims.expires_ms)|| (edit&&!self.claims.can_edit){return Err(Error::Locked);}Ok(())
  }
+ /// Time remaining according to the SAME verified anchor used by check.
+ /// A display/read operation never re-anchors the signed lease.
+ pub fn remaining_ms(&self,clock:&Clock,scope:&Scope,epoch:i64)->Result<u64,Error>{
+  self.check(clock,scope,epoch,false)?;
+  let elapsed=clock.monotonic_ms.checked_sub(self.anchor.monotonic_ms).and_then(|n|i64::try_from(n).ok()).ok_or(Error::Locked)?;
+  let current=self.server_ms.checked_add(elapsed).ok_or(Error::Locked)?;
+  u64::try_from(self.claims.expires_ms.checked_sub(current).ok_or(Error::Locked)?).map_err(|_|Error::Locked)
+ }
  pub fn claims(&self)->&Claims{&self.claims}
 }

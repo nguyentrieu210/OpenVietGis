@@ -162,6 +162,11 @@ pub enum Command {
     WorkbenchSubmit {
         expected: u64,
     },
+    /// Request a fresh signed lease for the same native identity. The
+    /// renderer provides only the last durably acknowledged UI revision.
+    Renew {
+        expected: u64,
+    },
     LayerPins {
         layer: Uuid,
     },
@@ -216,6 +221,7 @@ impl Command {
                 *expected < workbench::MAX_REVISION && state.valid()
             }
             Self::WorkbenchSubmit { expected } => (1..workbench::MAX_REVISION).contains(expected),
+            Self::Renew { expected } => *expected < workbench::MAX_REVISION,
             Self::LayerPins { layer } => !layer.is_nil(),
             Self::Feature { layer, feature } => !layer.is_nil() && valid_feature_id(feature),
             Self::Features {
@@ -625,7 +631,10 @@ impl Bridge {
         if closes
             || matches!(
                 result,
-                Err("MANAGED_PIPE_FAILED" | "MANAGED_PROTOCOL_FAILED" | "MANAGED_LOCKED")
+                Err("MANAGED_PIPE_FAILED"
+                    | "MANAGED_PROTOCOL_FAILED"
+                    | "MANAGED_LOCKED"
+                    | "MANAGED_RESET")
             )
         {
             guard.take();

@@ -794,3 +794,284 @@ fn windows_packaged_qa_workbench_uses_pinned_native_child() {
     reopened.lock().unwrap();
     println!("WINDOWS_MANAGED_PACKAGED_WORKBENCH_OK");
 }
+
+// Real loopback HTTPS and signed responses, not a bypass of the Windows native
+// handler. Certificate roots exist only in this test Agent; installed builds
+// cannot configure a resolver or replace the trust store.
+#[test]
+#[ignore = "requires an explicit disposable loopback TLS certificate fixture and Node"]
+fn windows_native_renewal_rotates_once_and_preserves_scoped_workbench() {
+    use ovg_desktop_managed_bridge::workbench::{RawForm, Viewport, WorkspaceState};
+    use std::{
+        io::{BufRead, BufReader},
+        net::SocketAddr,
+        process::{Child, ChildStdin, ChildStdout},
+    };
+    use ureq::{
+        config::Config,
+        http::Uri,
+        tls::{Certificate, RootCerts, TlsConfig},
+        unversioned::{
+            resolver::{ResolvedSocketAddrs, Resolver},
+            transport::{DefaultConnector, NextTimeout},
+        },
+    };
+    #[derive(Debug)]
+    struct Loopback(u16);
+    impl Resolver for Loopback {
+        fn resolve(
+            &self,
+            uri: &Uri,
+            _: &Config,
+            _: NextTimeout,
+        ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            if uri.scheme_str() != Some("https")
+                || uri.host() != Some("windows-vault.example.invalid")
+                || uri.port_u16().is_some_and(|p| p != 443)
+            {
+                return Err(ureq::Error::HostNotFound);
+            }
+            let mut values = self.empty();
+            values.push(SocketAddr::from(([127, 0, 0, 1], self.0)));
+            Ok(values)
+        }
+    }
+    struct Server {
+        process: Child,
+        input: ChildStdin,
+        output: BufReader<ChildStdout>,
+        port: u16,
+    }
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+    impl Server {
+        fn start(f: &Fixture, mode: &str, root: &Path) -> Self {
+            let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../tests/desktop-server/renewal-fixture.mjs");
+            let node = std::env::var_os("OVG_MANAGED_QA_NODE").unwrap_or_else(|| "node".into());
+            let mut process = ProcessCommand::new(node)
+                .arg(script)
+                .env("OVG_RENEWAL_TLS_FIXTURE", root)
+                .env_remove("NODE_DEBUG")
+                .env_remove("NODE_OPTIONS")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut input = process.stdin.take().unwrap();
+            serde_json::to_writer(
+                &mut input,
+                &json!({"scope":f.scope,"layer":layer(),"source":source(),"mode":mode}),
+            )
+            .unwrap();
+            input.write_all(b"\n").unwrap();
+            input.flush().unwrap();
+            let mut output = BufReader::new(process.stdout.take().unwrap());
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let ready: Value = serde_json::from_str(&line).expect("isolated TLS fixture starts");
+            let port = u16::try_from(ready["port"].as_u64().unwrap()).unwrap();
+            Self {
+                process,
+                input,
+                output,
+                port,
+            }
+        }
+        fn agent(&self, root: &Path) -> Agent {
+            let ca = Certificate::from_pem(&fs::read(root.join("ca.pem")).unwrap()).unwrap();
+            let config = Agent::config_builder()
+                .https_only(true)
+                .proxy(None)
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(5)))
+                .timeout_connect(Some(Duration::from_secs(3)))
+                .max_response_header_size(32 * 1024)
+                .max_idle_connections(0)
+                .max_idle_connections_per_host(0)
+                .tls_config(
+                    TlsConfig::builder()
+                        .root_certs(RootCerts::new_with_certs(&[ca]))
+                        .build(),
+                )
+                .build();
+            Agent::with_parts(config, DefaultConnector::default(), Loopback(self.port))
+        }
+        fn finish(&mut self) -> Value {
+            self.input.write_all(b"stop\n").unwrap();
+            self.input.flush().unwrap();
+            let mut line = String::new();
+            self.output.read_line(&mut line).unwrap();
+            assert!(self.process.wait().unwrap().success());
+            serde_json::from_str(&line).unwrap()
+        }
+    }
+    let tls = PathBuf::from(
+        std::env::var_os("OVG_RENEWAL_TLS_FIXTURE").expect("private test TLS fixture"),
+    );
+    assert!(
+        tls.is_absolute()
+            && tls.join("ca.pem").is_file()
+            && tls.join("leaf.pem").is_file()
+            && tls.join("leaf.key").is_file()
+    );
+    for mode in [
+        "success",
+        "offline",
+        "denied",
+        "wrong_subject",
+        "lost_response",
+        "unchanged_token",
+        "bad_signature",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let f = Fixture::new(dir.path().join("managed"));
+        let mut server = Server::start(&f, mode, &tls);
+        let (mut session, package) = f.authority();
+        session.agent = server.agent(&tls);
+        let mut workspace = f.vault().install(session, package).unwrap();
+        workspace
+            .coordinator()
+            .enqueue(&f.commit(operation(), DRAFT_NAME))
+            .unwrap();
+        let raw = WorkspaceState {
+            version: 1,
+            layer: layer(),
+            source: source(),
+            selected_feature: Some("f1".into()),
+            base_content_revision: "a".repeat(64),
+            base_schema_revision: "b".repeat(64),
+            viewport: Viewport {
+                longitude: 106.7,
+                latitude: 10.8,
+                zoom: 12.5,
+                bearing: 21.0,
+                pitch: 15.0,
+            },
+            form: Some(RawForm {
+                operation: Uuid::from_u128(19),
+                attributes: "{\"name\":\"still-typing".into(),
+                longitude: "-".into(),
+                latitude: "10.".into(),
+            }),
+        };
+        let bytes = serde_json::to_vec(&raw).unwrap();
+        assert_eq!(
+            workspace
+                .coordinator()
+                .save_workbench_state(0, &bytes, true)
+                .unwrap(),
+            1
+        );
+        let old = read_file(&f.root.join(STATE)).unwrap();
+        let mut handler = workspace.into_handler().unwrap();
+        assert!(matches!(
+            handler.dispatch(ipc::Command::Renew { expected: 0 }),
+            Err(Error::Conflict)
+        ));
+        let result = handler.dispatch(ipc::Command::Renew { expected: 1 });
+        match mode {
+            "success" => {
+                assert!(
+                    matches!(result,Ok(ipc::Data::Status{can_edit:true,lease_remaining_ms,..}) if lease_remaining_ms>250000)
+                );
+                assert!(
+                    matches!(handler.dispatch(ipc::Command::WorkbenchGet{}),Ok(ipc::Data::Workbench{revision:1,state:Some(value),stale:true}) if value==raw)
+                );
+                assert!(matches!(
+                    handler.dispatch(ipc::Command::State {
+                        operation: operation()
+                    }),
+                    Ok(ipc::Data::State {
+                        state: ipc::OperationState::Conflict,
+                        ..
+                    })
+                ));
+                assert_ne!(
+                    header(&old).unwrap(),
+                    header(&read_file(&f.root.join(STATE)).unwrap()).unwrap()
+                );
+                drop(handler);
+                let mut resumed = f.vault().resume().unwrap();
+                assert_eq!(
+                    resumed
+                        .coordinator()
+                        .workbench_state()
+                        .unwrap()
+                        .unwrap()
+                        .body,
+                    bytes
+                );
+                assert_eq!(
+                    resumed
+                        .coordinator()
+                        .operation_state(&full_operation(&f.scope, operation()))
+                        .unwrap(),
+                    "conflict"
+                );
+            }
+            "offline" => {
+                assert!(matches!(result, Err(Error::Offline)));
+                assert!(
+                    matches!(handler.dispatch(ipc::Command::WorkbenchGet{}),Ok(ipc::Data::Workbench{revision:1,state:Some(value),stale:false}) if value==raw)
+                );
+                drop(handler);
+                assert!(f.vault().resume().is_ok());
+                assert_eq!(&*read_file(&f.root.join(STATE)).unwrap(), &*old);
+            }
+            _ => {
+                assert!(matches!(result, Err(Error::Locked)), "{mode}");
+                assert!(handler.dispatch(ipc::Command::WorkbenchGet {}).is_err());
+                assert!(handler
+                    .dispatch(ipc::Command::Renew { expected: 1 })
+                    .is_err());
+                drop(handler);
+                assert!(f.vault().resume().is_err());
+                assert!(f.root.join(DATABASE).is_file());
+                assert_eq!(&*read_file(&f.root.join(STATE)).unwrap(), &*old);
+                // Recovery only with a separately verified synthetic authority
+                // in this test, never via old refresh bytes or a renderer input.
+                let mut recovered = f.install();
+                assert_eq!(
+                    recovered
+                        .coordinator()
+                        .workbench_state()
+                        .unwrap()
+                        .unwrap()
+                        .body,
+                    bytes
+                );
+                f.assert_data(&mut recovered, false);
+            }
+        }
+        f.assert_ciphertext();
+        let counts = server.finish();
+        assert_eq!(counts["unexpected"], 0, "{mode}");
+        assert_eq!(counts["preflight"], 1, "{mode}");
+        assert_eq!(
+            counts["refresh"],
+            if matches!(mode, "offline" | "denied") {
+                0
+            } else {
+                1
+            },
+            "{mode}"
+        );
+        assert_eq!(
+            counts["bootstrap"],
+            if matches!(mode, "success" | "bad_signature") {
+                1
+            } else {
+                0
+            },
+            "{mode}"
+        );
+        println!("NATIVE_RENEWAL_CASE_PASS {mode}");
+    }
+}

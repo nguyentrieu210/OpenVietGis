@@ -107,6 +107,13 @@ await withStudio(async(page,workbench)=>{
  assert.equal(stored.state.form.longitude,"-");assert.equal(stored.state.form.latitude,"10.");
  assert.equal(stored.state.selected_feature,"f1");assert.equal(stored.stale,false);
  savedCamera=stored.state.viewport;savedCaption=await camera.innerText();rawOperation=stored.state.form.operation;
+ // The synthetic .invalid profile cannot reach a server. An attempted
+ // renewal must preserve the old signed offline lease and exact saved form.
+ await workbench.getByRole("button",{name:"Gia hạn phiên trực tuyến",exact:true}).click();
+ await expect(workbench.getByText("Mất kết nối máy chủ. Phiên offline cũ vẫn có hiệu lực trong thời hạn còn lại.",{exact:true})).toBeVisible({timeout:20000});
+ await expect(props).toHaveValue(partial);
+ assert.deepEqual((await readCheckpoint(page)).state,stored.state);
+
  await expect(workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/})).toHaveCount(0);
  // Switching the diagnostics drawer must keep the single checkpoint owner.
  await page.locator(".studio-diagnostics").getByRole("button",{name:"Đóng",exact:true}).click();
@@ -159,5 +166,5 @@ await withStudio(async(page,workbench)=>{
  await expect(workbench.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
 });
 }finally{registry("Unregister");}
-await writeFile(path.join(output,"qa-workbench-receipt.json"),JSON.stringify({status:"passed",actual_webview2:true,actual_pinned_sidecar:true,synthetic_signed_fixture:true,distinct_process_reopen:true,offline_renderer:true,queued_edit_survived:true,raw_attribute_survived:true,unsubmitted_invalid_json_restored:true,partial_coordinate_restored:true,selected_feature_restored:true,viewport_restored:true,drawer_retains_form:true,invalid_submit_refused:true,atomic_form_to_outbox:true,viewport:savedCamera,windows_protocol_activation_reached_native:true,unmatched_callback_rejected:true,transient_registration_removed:true,live_auth:false,release_qualified:false},null,2)+"\n");
+await writeFile(path.join(output,"qa-workbench-receipt.json"),JSON.stringify({status:"passed",actual_webview2:true,actual_pinned_sidecar:true,synthetic_signed_fixture:true,distinct_process_reopen:true,offline_renderer:true,queued_edit_survived:true,raw_attribute_survived:true,unsubmitted_invalid_json_restored:true,partial_coordinate_restored:true,selected_feature_restored:true,viewport_restored:true,drawer_retains_form:true,invalid_submit_refused:true,atomic_form_to_outbox:true,offline_renewal_keeps_original_lease:true,viewport:savedCamera,windows_protocol_activation_reached_native:true,unmatched_callback_rejected:true,transient_registration_removed:true,live_auth:false,release_qualified:false},null,2)+"\n");
 console.log("PACKAGED_MANAGED_WEBVIEW2_OFFLINE_REOPEN_PASS");

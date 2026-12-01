@@ -489,6 +489,11 @@ fn desktop_native_consent_signed_sync_and_recovery() {
         "native-ack-lost"
     );
 
+    // Keep an incomplete, unsent Workbench form in the same encrypted
+    // store while performing an actual server refresh and signed bootstrap.
+    let raw_form = b"{\"attributes\":\"{incomplete\",\"longitude\":\"-\"}";
+    let revision = ha.save_workbench_state(0, raw_form, true).unwrap();
+    ha.prepare_renewal(revision).unwrap();
     let mut stale = a.transport(&scope_a).unwrap();
     let stale_access = a.access.as_ref().unwrap().clone();
     drop(ha);
@@ -532,6 +537,14 @@ fn desktop_native_consent_signed_sync_and_recovery() {
     );
     ha.install_signed_snapshot(pa.snapshot().unwrap()).unwrap();
     ha.pull().unwrap();
+    let restored = ha.workbench_state().unwrap().unwrap();
+    assert_eq!(restored.revision, revision);
+    assert_eq!(restored.body, raw_form);
+    assert!(restored.has_form);
+    assert_eq!(
+        ha.operation_state(&first.operation_id).unwrap(),
+        "acknowledged"
+    );
 
     let mut b = sign_in(&f, 1, f.device_b, false);
     let pb = b
@@ -675,7 +688,7 @@ fn desktop_native_consent_signed_sync_and_recovery() {
         "lost_real_success_response":true,"same_process_store_reopen":true,
         "original_clock_anchor_reused":true,"receipt_recovery_post_count":1,
         "stale_write_blocked_before_upload":true,"conflict_intent_preserved":true,
-        "explicit_replacement_confirmed":true,"refresh_identity_stable":true,
+        "explicit_replacement_confirmed":true,"refresh_identity_stable":true,"renewal_read_only_preflight":true,"raw_workbench_preserved_across_real_refresh":true,
         "old_access_rejected_after_refresh":true,"revoke_locks_reads_and_outbox":true,
         "old_packages_stay_locked_after_refresh":true,"local_read_locks_without_network":true,
         "known_permission_denial_locks_sibling_and_reopen":true,

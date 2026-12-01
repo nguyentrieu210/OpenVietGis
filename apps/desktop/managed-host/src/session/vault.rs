@@ -25,6 +25,7 @@ const OPEN_REPARSE: u32 = 0x00200000;
 const BACKUP_SEMANTICS: u32 = 0x02000000;
 
 /// Created by trusted native enrollment, never deserialized from renderer IPC.
+#[derive(Clone)]
 pub struct Vault {
     root: PathBuf,
     slot: Uuid,
@@ -94,7 +95,12 @@ impl Vault {
                 // This is a key escrow read under NEW verified authority; it does
                 // not make an old generation, old lease or old token usable.
                 let (_, mut previous) = decode(self.slot, &bytes)?;
-                if previous.scope != self.scope || previous.slot != self.slot {
+                if previous.scope != self.scope
+                    || previous.slot != self.slot
+                    || previous.layers.iter().copied().collect::<BTreeSet<_>>() != self.layers
+                    || previous.key_id != self.trust.key_id
+                    || previous.public_key != STANDARD.encode(self.trust.key.as_bytes())
+                {
                     return Err(Error::Locked);
                 }
                 decode_key(&mut previous.database_key)?
@@ -129,6 +135,7 @@ impl Vault {
         coordinator.edit_allowed()?;
         pending.committed = true;
         Ok(Workspace {
+            vault: self.clone(),
             coordinator,
             session,
             generation,
@@ -210,6 +217,7 @@ impl Vault {
                 coordinator.layer_pins(*layer)?;
             }
             Ok(Workspace {
+                vault: self.clone(),
                 coordinator,
                 session,
                 generation: generation.clone(),
@@ -224,10 +232,12 @@ impl Vault {
         restored
     }
 
-    /// Refresh is one-shot. Persistent old authority is invalidated BEFORE any
-    /// network request. Failed/uncertain rotation is never retried from disk.
-    pub fn refresh(&self, workspace: Workspace) -> R<Workspace> {
+    /// The caller already performed a read-only permission check. After
+    /// entering this method, any uncertain rotation locks the connection;
+    /// no caller may retry the consumed token or recover the old authority.
+    fn rotate_prechecked(&self, workspace: Workspace) -> R<Workspace> {
         let Workspace {
+            vault,
             coordinator,
             mut session,
             generation,
@@ -235,15 +245,40 @@ impl Vault {
             layers,
             request_edit,
         } = workspace;
-        if session.scope(self.scope.organization, self.scope.project)? != self.scope
+        if vault.root != self.root
+            || vault.slot != self.slot
+            || vault.scope != self.scope
+            || session.scope(self.scope.organization, self.scope.project)? != self.scope
             || layers.iter().copied().collect::<BTreeSet<_>>() != self.layers
+            || !generation.active()
         {
+            let _ = generation.invalidate();
+            return Err(Error::Locked);
+        }
+        // Never use a replaced/stale escrow record to recover a DB key.
+        let verified = (|| -> R<()> {
+            let bytes = read_file(&self.root.join(STATE))?;
+            if header(&bytes)? != generation.generation()
+                || generation.checkpoint()? != Some(Sha256::digest(&*bytes).into())
+            {
+                return Err(Error::Locked);
+            }
+            session.remaining()?;
+            Ok(())
+        })();
+        if verified.is_err() {
+            let _ = generation.invalidate();
             return Err(Error::Locked);
         }
         drop(coordinator);
-        session.refresh()?;
+        if let Err(error) = session.refresh() {
+            let _ = generation.invalidate();
+            return Err(error);
+        }
         drop(generation);
         drop(directory);
+        // from_reply enforces exact origin/subject/device/native session;
+        // Store::open also requires the same managed scope and permission epoch.
         let clock = OsClock::new()?;
         let package = session.bootstrap(
             self.scope.organization,
@@ -391,6 +426,7 @@ impl HostClock for GuardedClock {
 /// Native owner. Dropping closes memory and the store but preserves the OS
 /// record. lock()/revoke() invalidate recovery before closing the view.
 pub struct Workspace {
+    vault: Vault,
     coordinator: Coordinator<NativeHttps, GuardedClock>,
     session: NativeSession,
     generation: OsGeneration,
@@ -417,37 +453,89 @@ impl Workspace {
     }
     pub fn into_handler(self) -> R<WorkspaceHandler> {
         let Self {
+            vault,
             coordinator,
             session,
             generation,
             directory,
             layers,
-            ..
+            request_edit,
         } = self;
         Ok(WorkspaceHandler {
-            data: BoundWorkspace::new(coordinator, &layers)?,
-            _session: session,
-            generation,
-            _directory: directory,
+            inner: Some(WorkspaceOwner {
+                data: BoundWorkspace::new(coordinator, &layers)?,
+                vault,
+                session,
+                generation,
+                directory,
+                layers,
+                request_edit,
+            }),
         })
     }
 }
-pub struct WorkspaceHandler {
+struct WorkspaceOwner {
     data: BoundWorkspace<NativeHttps, GuardedClock>,
-    _session: NativeSession,
+    vault: Vault,
+    session: NativeSession,
     generation: OsGeneration,
-    _directory: File,
+    directory: File,
+    layers: Vec<Uuid>,
+    request_edit: bool,
+}
+pub struct WorkspaceHandler {
+    inner: Option<WorkspaceOwner>,
+}
+impl WorkspaceHandler {
+    fn renew(&mut self, expected: u64) -> R<ipc::Data> {
+        // The read-only preflight can fail offline without consuming any
+        // credential. Keep the current owner and allow normal offline use.
+        self.inner
+            .as_mut()
+            .ok_or(Error::Locked)?
+            .data
+            .prepare_renewal(expected)?;
+        let owner = self.inner.take().ok_or(Error::Locked)?;
+        let vault = owner.vault.clone();
+        let workspace = Workspace {
+            vault: owner.vault,
+            coordinator: owner.data.into_coordinator()?,
+            session: owner.session,
+            generation: owner.generation,
+            directory: owner.directory,
+            layers: owner.layers,
+            request_edit: owner.request_edit,
+        };
+        // Rotation can invalidate the old generation even when the response
+        // is lost. From here on, all failures are terminal for this pipe.
+        let next = vault
+            .rotate_prechecked(workspace)
+            .map_err(|_| Error::Locked)?;
+        let mut next = next.into_handler().map_err(|_| Error::Locked)?;
+        let status = next
+            .dispatch(ipc::Command::Status {})
+            .map_err(|_| Error::Locked)?;
+        self.inner = next.inner.take();
+        Ok(status)
+    }
 }
 impl Handler for WorkspaceHandler {
     fn dispatch(&mut self, command: ipc::Command) -> R<ipc::Data> {
-        // Lock must report failure if the OS record could not be invalidated.
-        if matches!(&command, ipc::Command::Lock {}) {
-            self.generation.invalidate()?;
+        if let ipc::Command::Renew { expected } = command {
+            return self.renew(expected);
         }
-        self.data.dispatch(command)
+        let owner = self.inner.as_mut().ok_or(Error::Locked)?;
+        if matches!(&command, ipc::Command::Lock {}) {
+            owner.generation.invalidate()?
+        }
+        owner.data.dispatch(command)
     }
     fn before_response(&mut self) -> R<()> {
-        self.data.before_response()
+        self.inner
+            .as_mut()
+            .ok_or(Error::Locked)?
+            .data
+            .before_response()
     }
 }
 

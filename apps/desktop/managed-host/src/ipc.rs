@@ -38,6 +38,9 @@ pub enum Command {
     WorkbenchSubmit {
         expected: u64,
     },
+    Renew {
+        expected: u64,
+    },
     LayerPins {
         layer: Uuid,
     },
@@ -216,6 +219,7 @@ impl Command {
             | Self::Lock {} => true,
             Self::WorkbenchSave { expected, state } => *expected < MAX_REVISION && state.valid(),
             Self::WorkbenchSubmit { expected } => (1..MAX_REVISION).contains(expected),
+            Self::Renew { expected } => *expected < MAX_REVISION,
             Self::LayerPins { layer } => !layer.is_nil(),
             Self::Feature { layer, feature } => !layer.is_nil() && feature_id(feature),
             Self::Features {
@@ -324,6 +328,7 @@ pub enum Data {
     Status {
         can_edit: bool,
         layers: Vec<Uuid>,
+        lease_remaining_ms: u64,
     },
     LayerPins {
         layer: Uuid,
@@ -544,6 +549,14 @@ impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
             sources,
         })
     }
+    #[cfg(windows)]
+    pub(crate) fn prepare_renewal(&mut self, expected: u64) -> R<()> {
+        self.owner()?.prepare_renewal(expected)
+    }
+    #[cfg(windows)]
+    pub(crate) fn into_coordinator(mut self) -> R<Coordinator<T, C>> {
+        self.coordinator.take().ok_or(Error::Locked)
+    }
     fn owner(&mut self) -> R<&mut Coordinator<T, C>> {
         self.coordinator.as_mut().ok_or(Error::Locked)
     }
@@ -749,8 +762,12 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
             }
             Command::WorkbenchSave { expected, state } => self.save_workbench(expected, state),
             Command::WorkbenchSubmit { expected } => self.submit_workbench(expected),
+            // The generic data-plane owner cannot rotate credentials.
+            // Only the native WorkspaceHandler owns that control operation.
+            Command::Renew { .. } => Err(Error::Invalid),
             Command::Status {} => Ok(Data::Status {
                 can_edit: self.owner()?.edit_allowed()?,
+                lease_remaining_ms: self.owner()?.lease_remaining_ms()?,
                 layers: self.layers.iter().copied().collect(),
             }),
             Command::LayerPins { layer } => {

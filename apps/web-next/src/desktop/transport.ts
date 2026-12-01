@@ -400,7 +400,7 @@ export type ManagedRawForm={operation:string;attributes:string;longitude:string;
 export type ManagedWorkspaceState={version:1;layer:string;source:string;selected_feature:string|null;base_content_revision:string;base_schema_revision:string;viewport:ManagedViewport;form:ManagedRawForm|null};
 export type ManagedWorkbenchRecord={kind:"workbench";revision:number;state:ManagedWorkspaceState|null;stale:boolean};
 export type ManagedCommand=
- |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit";expected:number}|{kind:"layer_pins";layer:string}
+ |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit"|"renew";expected:number}|{kind:"layer_pins";layer:string}
  |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
  |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
@@ -408,9 +408,9 @@ export type ManagedCommand=
 export const managedCandidate={
  status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),
  beginLogin:()=>host().core.invoke<"WAITING_FOR_BROWSER">("desktop_managed_begin_login"),
- completeEnrollment:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_complete_enrollment"),
+ completeEnrollment:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_complete_enrollment"),
  cancelLogin:()=>host().core.invoke<void>("desktop_managed_cancel_login"),
  onAuthUpdated:(fn:()=>void)=>host().event?.listen<string>("desktop-managed-auth-updated",()=>fn())??Promise.resolve(()=>{}),
- resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_resume"),
+ resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_resume"),
  request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
 };

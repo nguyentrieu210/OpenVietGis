@@ -92,6 +92,7 @@ export default function ManagedCandidateWorkbench(){
  const [state,setState]=useState<ManagedCandidateStatus|null>(null);
  const [layers,setLayers]=useState<string[]>([]);
  const [canEdit,setCanEdit]=useState(false);
+ const [leaseRemaining,setLeaseRemaining]=useState<number|null>(null);
  const [workspace,setWorkspace]=useState<ManagedWorkspaceState|null>(null);
  const current=useRef<ManagedWorkspaceState|null>(null);
  const [pins,setPins]=useState<LayerPins|null>(null);
@@ -125,6 +126,29 @@ export default function ManagedCandidateWorkbench(){
   window.addEventListener("beforeunload",beforeUnload);
   return()=>{live.current=false;removed=true;unlisten?.();window.removeEventListener("beforeunload",beforeUnload)};
  },[refreshStatus,writer]);
+ // Native checks the original signed anchor. UI heartbeat is display-only:
+ // it never extends a lease or requests a refresh token automatically.
+ useEffect(()=>{
+  if(!state?.connected)return;
+  let disposed=false,running=false;
+  const check=async()=>{
+   if(disposed||running||guard.current)return;
+   running=true;
+   try{
+    const reply=await send({kind:"status"});
+    if(reply.kind!=="status"||typeof reply.lease_remaining_ms!=="number"||reply.lease_remaining_ms<=0)throw Error("INVALID_MANAGED_STATUS");
+    if(!disposed)setLeaseRemaining(reply.lease_remaining_ms);
+   }catch(e){
+    if(!disposed){
+     setLeaseRemaining(null);setCanEdit(false);setNotice("");
+     setError("Không còn xác nhận được phiên native. Bản đã lưu vẫn nằm trong kho mã hóa.");
+     await refreshStatus().catch(()=>{if(!disposed)setState(null)});
+    }
+   }finally{running=false}
+  };
+  const timer=window.setInterval(()=>void check(),5000);
+  return()=>{disposed=true;window.clearInterval(timer)};
+ },[state?.connected,refreshStatus]);
  const execute=useCallback(async(action:()=>Promise<void>)=>{
   if(guard.current)return;guard.current=true;setBusy(true);setError("");setNotice("");
   try{await action()}catch(e){if(live.current)setError(String(e))}
@@ -202,8 +226,9 @@ export default function ManagedCandidateWorkbench(){
   await refreshOutbox();setNotice("Đã mã hóa và lưu bản nháp vào hàng chờ trên máy.");
  });
  const openStatus=async(status:Awaited<ReturnType<typeof managedCandidate.resume>>)=>{
-  if(status.kind!=="status"||!Array.isArray(status.layers)||status.layers.length<1||status.layers.length>8)throw Error("INVALID_MANAGED_REPLY");
-  setLayers(status.layers);setCanEdit(status.can_edit===true);
+  if(status.kind!=="status"||!Array.isArray(status.layers)||status.layers.length<1||status.layers.length>8||
+    !Number.isSafeInteger(status.lease_remaining_ms)||status.lease_remaining_ms<=0||status.lease_remaining_ms>300000)throw Error("INVALID_MANAGED_REPLY");
+  setLayers(status.layers);setCanEdit(status.can_edit===true);setLeaseRemaining(status.lease_remaining_ms);
   const reply=await send({kind:"workbench_get"});
   if(reply.kind!=="workbench"||typeof reply.revision!=="number"||!Number.isSafeInteger(reply.revision)||reply.revision<0||typeof reply.stale!=="boolean")throw Error("INVALID_MANAGED_REPLY");
   const saved=reply as unknown as ManagedWorkbenchRecord;
@@ -219,6 +244,32 @@ export default function ManagedCandidateWorkbench(){
   await refreshOutbox();await refreshStatus();
  };
  const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
+ const renew=()=>execute(async()=>{
+  const revision=await writer.flush();
+  try{
+   const result=await send({kind:"renew",expected:revision});
+   await openStatus(result as Awaited<ReturnType<typeof managedCandidate.resume>>);
+   setNotice("Đã gia hạn quyền native. Bản nhập dở và hàng chờ được giữ nguyên.");
+  }catch(e){
+   const detail=String(e);
+   if(detail.includes("MANAGED_OFFLINE")){
+    // The native GET preflight did not consume the refresh token.
+    setNotice("Mất kết nối máy chủ. Phiên offline cũ vẫn có hiệu lực trong thời hạn còn lại.");
+   }else{
+    const next=await refreshStatus().catch(()=>null);
+    if(!next?.connected){
+     // All form edits were durable before attempting rotation. Do not
+     // continue showing protected data from a now-invalid generation.
+     attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);
+     setOutbox([]);setCanEdit(false);setLeaseRemaining(null);setStale(false);
+     if(!next)setState(null);
+     setNotice("Phiên đã khóa. Dữ liệu đã lưu vẫn nằm trong kho mã hóa; không tạo kho mới.");
+    }
+   }
+   throw e;
+  }
+ });
+
  const enroll=()=>execute(async()=>{
   if(!state?.enrollment_available||state.authorization_status!=="callback_validated")return;
   if(!window.confirm("Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào."))return;
@@ -229,7 +280,7 @@ export default function ManagedCandidateWorkbench(){
   // Never acknowledge closing while a newer raw form is not durable.
   await writer.flush();
   await send({kind:lock?"lock":"close"});
-  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setStale(false);await refreshStatus();
+  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
  const review=(operation:string)=>execute(async()=>{
   const result=await send({kind:"inspect",operation});
@@ -260,16 +311,18 @@ export default function ManagedCandidateWorkbench(){
         await managedCandidate.cancelLogin();await refreshStatus();
       })}>Hủy xác thực</button>}
      </>:<>
+      <button disabled={busy||saveStatus==="failed"} onClick={()=>void renew()}>Gia hạn phiên trực tuyến</button>
       <button disabled={busy} onClick={()=>void execute(refreshOutbox)}>Làm mới hàng chờ</button>
       <button disabled={busy} onClick={()=>void disconnect(false)}>Đóng phiên</button>
       <button disabled={busy} onClick={()=>void disconnect(true)}>Khóa phiên</button>
      </>}
     </div>
-    {workspace&&<p aria-label="Trạng thái lưu Workbench" role="status">{saveStatus==="saving"?"Đang lưu trạng thái trên thiết bị…":saveStatus==="saved"?"Đã lưu trạng thái Workbench trên thiết bị":saveStatus==="failed"?"Chưa xác nhận lưu trạng thái. Giữ ứng dụng mở để bảo toàn phần đang nhập.":"Chưa có trạng thái"}</p>}
-    {stale&&<p role="alert">Phiên dữ liệu đã thay đổi. Giữ nguyên bản nhập dở, không tự đổi revision hoặc gửi lên máy chủ. Hãy kiểm tra rồi bỏ bản nhập dở nếu muốn bắt đầu lại.</p>}
-    {!!layers.length&&<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>{layers.map((layer,i)=>
+    {state.connected&&leaseRemaining!==null&&<p aria-label="Thời hạn quyền offline">Quyền offline còn khoảng {Math.ceil(leaseRemaining/1000)} giây (native xác nhận).</p>}
+    {state.connected&&workspace&&<p aria-label="Trạng thái lưu Workbench" role="status">{saveStatus==="saving"?"Đang lưu trạng thái trên thiết bị…":saveStatus==="saved"?"Đã lưu trạng thái Workbench trên thiết bị":saveStatus==="failed"?"Chưa xác nhận lưu trạng thái. Giữ ứng dụng mở để bảo toàn phần đang nhập.":"Chưa có trạng thái"}</p>}
+    {state.connected&&stale&&<p role="alert">Phiên dữ liệu đã thay đổi. Giữ nguyên bản nhập dở, không tự đổi revision hoặc gửi lên máy chủ. Hãy kiểm tra rồi bỏ bản nhập dở nếu muốn bắt đầu lại.</p>}
+    {state.connected&&!!layers.length&&<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>{layers.map((layer,i)=>
       <button key={layer} disabled={busy} aria-pressed={workspace?.layer===layer} onClick={()=>void loadLayer(layer)}>Lớp {i+1}</button>)}</div>}
-    {workspace&&<div style={{display:"grid",gridTemplateColumns:"minmax(180px,1fr) minmax(220px,1fr)",gap:10,marginTop:12}}>
+    {state.connected&&workspace&&<div style={{display:"grid",gridTemplateColumns:"minmax(180px,1fr) minmax(220px,1fr)",gap:10,marginTop:12}}>
      <div><MapPreview features={features} viewport={workspace.viewport} onViewport={onViewport} disabled={busy} onSelect={id=>{const f=features.find(f=>f.feature_id===id);if(f)choose(f)}}/>
       <p>{features.length} đối tượng (trang đầu và đối tượng đã chọn)</p>
       <div style={{maxHeight:170,overflowY:"auto"}}>{features.map(f=><button key={f.feature_id} style={{display:"block",width:"100%",textAlign:"left"}} aria-pressed={selectedId===f.feature_id} disabled={busy} onClick={()=>choose(f)}>{f.feature_id}</button>)}</div>
@@ -281,7 +334,7 @@ export default function ManagedCandidateWorkbench(){
        {workspace.form&&<button disabled={busy||saveStatus==="failed"} onClick={()=>void discardRaw()}>Bỏ phần nhập dở</button>}</>:<p>Chọn một đối tượng để sửa thuộc tính.</p>}
      </div>
     </div>}
-    {outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}
+    {state.connected&&outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}
    </>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
  </section>;

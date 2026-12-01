@@ -142,6 +142,11 @@ impl Store{
   tx.execute("UPDATE meta SET cursor=?1 WHERE id=1",[d.next_cursor])?;tx.commit()?;Ok(())
  }
  pub fn edit_allowed(&mut self,clock:&Clock)->Result<bool,Error>{self.guard(clock,false)?;Ok(self.lease.claims().can_edit)}
+ pub fn lease_remaining_ms(&mut self,clock:&Clock)->Result<u64,Error>{
+  self.guard(clock,false)?;
+  self.lease.remaining_ms(clock,&self.scope,self.lease.claims().permission_epoch)
+ }
+
  pub fn inspect_intent(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
   self.guard(clock,false)?;
   let (payload,state):(Vec<u8>,String)=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT payload,state FROM outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;

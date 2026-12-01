@@ -221,7 +221,7 @@ impl NativeSession {
     pub fn refresh(&mut self) -> R<()> {
         let wall = self.checked_wall()?;
         let old = self.refresh.take().ok_or(Error::Locked)?;
-        self.access.take();
+        let previous_access = self.access.take();
         // Persist invalidation before the one-shot rotation can reach the server.
         self.authority.invalidate_checked()?;
         let started = Instant::now();
@@ -246,6 +246,20 @@ impl NativeSession {
             started,
             wall,
         )?;
+        // Rotation must actually replace the consumed token pair. Reject
+        // an unchanged or malformed server response without reviving it.
+        if next
+            .refresh
+            .as_ref()
+            .is_none_or(|token| token.as_str() == old.as_str())
+            || previous_access.as_ref().is_some_and(|old_access| {
+                next.access
+                    .as_ref()
+                    .is_some_and(|token| token.as_str() == old_access.as_str())
+            })
+        {
+            return Err(Error::Locked);
+        }
         *self = next;
         Ok(())
     }
@@ -429,6 +443,7 @@ pub fn operation_id(scope: &Scope) -> String {
 
 /// Provisioned by an independently trusted native deployment, never accepted
 /// from the bootstrap response, a WebView, plugin or arbitrary URL.
+#[derive(Clone)]
 pub struct ServerTrust {
     origin: String,
     key_id: String,

@@ -37,6 +37,7 @@ impl HostClock for Time {
 #[derive(Default)]
 struct MockServer {
     online: Cell<bool>,
+    deny_session: Cell<bool>,
     posts: Cell<usize>,
     receipt_reads: Cell<usize>,
     receipt: RefCell<Option<Receipt>>,
@@ -56,6 +57,14 @@ impl HumanTransport for Offline {
         self.network_attempts.set(self.network_attempts.get() + 1);
         if !self.server.online.get() {
             return Err(Error::Offline);
+        }
+        if matches!(route, Route::Session) && self.server.deny_session.get() {
+            return Ok(Response {
+                status: 403,
+                final_url: route.url(&self.scope)?,
+                content_type: String::new(),
+                bytes: vec![],
+            });
         }
         let value = match route {
             Route::Session => json!({
@@ -162,6 +171,13 @@ impl Fixture {
         }
     }
     fn open(&self, path: &Path, install: bool) -> Result<BoundWorkspace<Offline, Time>, Error> {
+        BoundWorkspace::new(self.open_coordinator(path, install)?, &[self.layer])
+    }
+    fn open_coordinator(
+        &self,
+        path: &Path,
+        install: bool,
+    ) -> Result<Coordinator<Offline, Time>, Error> {
         let key = SigningKey::from_bytes(&[31; 32]);
         let claims = Claims {
             version: 1,
@@ -205,7 +221,7 @@ impl Fixture {
         if install {
             coordinator.install_signed_snapshot(&self.snapshot)?;
         }
-        BoundWorkspace::new(coordinator, &[self.layer])
+        Ok(coordinator)
     }
     fn edit(&self, operation: Uuid) -> Intent {
         Intent {
@@ -649,4 +665,34 @@ fn ipc_stale_workbench_form_remains_readable_but_never_rebased_or_submitted() {
         })
     ));
     assert_eq!(fixture.server.posts.get(), 0);
+}
+
+#[test]
+fn renewal_preflight_is_read_only_and_offline_preserves_exact_checkpoint() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = f
+        .open_coordinator(&dir.path().join("renew.db"), true)
+        .unwrap();
+    let raw = b"{\"raw\":\"partial-\",\"longitude\":\"-\"}";
+    owner.save_workbench_state(0, raw, true).unwrap();
+    assert_eq!(owner.lease_remaining_ms().unwrap(), 59000);
+    assert_eq!(owner.prepare_renewal(0), Err(Error::Conflict));
+    assert_eq!(f.network_attempts.get(), 0);
+    assert_eq!(owner.prepare_renewal(1), Err(Error::Offline));
+    assert!(owner.edit_allowed().unwrap());
+    assert_eq!(owner.workbench_state().unwrap().unwrap().body, raw);
+    assert_eq!(f.network_attempts.get(), 1);
+    f.server.online.set(true);
+    f.time.0.set(600);
+    owner.prepare_renewal(1).unwrap();
+    assert_eq!(owner.lease_remaining_ms().unwrap(), 58500);
+    assert_eq!(f.network_attempts.get(), 2);
+    assert_eq!(f.server.posts.get(), 0);
+    f.server.deny_session.set(true);
+    assert_eq!(owner.prepare_renewal(1), Err(Error::Locked));
+    assert!(owner.workbench_state().is_err());
+    assert!(owner.prepare_renewal(1).is_err());
+    assert_eq!(f.network_attempts.get(), 3);
+    assert_eq!(f.server.posts.get(), 0);
 }
