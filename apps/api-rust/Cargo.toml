@@ -35,6 +35,8 @@ encoding_rs = "=0.8.35"
 futures-util = { version = "0.3", default-features = false }
 hex.workspace = true
 hmac.workspace = true
+jsonwebtoken = { version = "=9.3.1", default-features = false }
+reqwest = { version = "=0.12.12", default-features = false, features = ["json", "rustls-tls"] }
 http.workspace = true
 hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
@@ -42,7 +44,6 @@ jpeg-encoder = "=0.6.1"
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 miniz_oxide = "0.8"
 roxmltree = "=0.20.0"
-reqwest = { version = "=0.12.12", default-features = false, features = ["json", "rustls-tls"] }
 ovg-core.workspace = true
 ovg-module-house-numbering = { workspace = true, optional = true }
 ovg-module-sdk.workspace = true
