@@ -1,19 +1,21 @@
 //! E09 zonal statistics: bounded GDAL polygon masks and blockwise physical-band
 //! reads, using the same CRS and statistics contract as the legacy worker.
 use super::{reference, Input, Result};
-use gdal::{raster::rasterize, spatial_ref::CoordTransform, vector::Geometry, DriverManager};
+use gdal::{
+    raster::rasterize, spatial_ref::CoordTransform, vector::Geometry, Dataset, DriverManager,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
 const MAX_PIXELS: usize = 20_000_000;
 
-struct Window {
-    offset: (usize, usize),
-    size: (usize, usize),
+pub(super) struct Window {
+    pub(super) offset: (usize, usize),
+    pub(super) size: (usize, usize),
     geometry: Geometry,
 }
 
-fn clip_window(input: &Input, clip: &Value) -> Result<Option<Window>> {
+pub(super) fn clip_window(input: &Input, clip: &Value) -> Result<Option<Window>> {
     let kind = clip.get("type").and_then(Value::as_str);
     let coordinates = clip.get("coordinates").unwrap_or(&Value::Null);
     let polygons: Vec<&Value> = match kind {
@@ -118,7 +120,7 @@ fn clip_window(input: &Input, clip: &Value) -> Result<Option<Window>> {
 // NumPy's contiguous float64 pairwise reduction groups blocks of eight with
 // a 128-element recursion cutoff. Preserve this order so variance computed
 // from the two legacy moments does not drift on large, nearly constant data.
-fn pairwise_sum(values: &[f64]) -> f64 {
+pub(super) fn pairwise_sum(values: &[f64]) -> f64 {
     let n = values.len();
     if n < 8 {
         return values.iter().fold(-0., |s, x| s + x);
@@ -142,18 +144,33 @@ fn empty(label: &str) -> Value {
     json!({"label":label,"valid":0,"nodata":0,"min":null,"max":null,"mean":null,"std":null,"sum":null})
 }
 
+impl Window {
+    pub(super) fn mask(&self, input: &Input) -> Result<Dataset> {
+        let (ox, oy) = self.offset;
+        let (w, h) = self.size;
+        let mut mask = DriverManager::get_driver_by_name("MEM")?
+            .create_with_band_type::<u8, _>("", w, h, 1)?;
+        let mut geo = input.geo;
+        geo[0] += ox as f64 * geo[1];
+        geo[3] += oy as f64 * geo[5];
+        mask.set_geo_transform(&geo)?;
+        mask.set_spatial_ref(&input.srs)?;
+        rasterize(
+            &mut mask,
+            &[1],
+            std::slice::from_ref(&self.geometry),
+            &[1.],
+            None,
+        )
+        .map_err(|_| "Rasterization failed")?;
+        Ok(mask)
+    }
+}
+
 fn zone_stats(input: &Input, index: usize, window: Window, label: &str) -> Result<Value> {
     let (ox, oy) = window.offset;
     let (w, h) = window.size;
-    let mut mask =
-        DriverManager::get_driver_by_name("MEM")?.create_with_band_type::<u8, _>("", w, h, 1)?;
-    let mut geo = input.geo;
-    geo[0] += ox as f64 * geo[1];
-    geo[3] += oy as f64 * geo[5];
-    mask.set_geo_transform(&geo)?;
-    mask.set_spatial_ref(&input.srs)?;
-    rasterize(&mut mask, &[1], &[window.geometry], &[1.], None)
-        .map_err(|_| "Rasterization failed")?;
+    let mask = window.mask(input)?;
     let mask_band = mask.rasterband(1)?;
     let (mut n, mut nd) = (0usize, 0usize);
     let (mut total, mut sq) = (0., 0.);

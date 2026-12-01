@@ -13,7 +13,7 @@ const WORLD: f64 = 20_037_508.342_789_244;
 const MAX_SIDE: usize = 128;
 
 #[cfg(unix)]
-fn limits(persistent: bool) -> Result<()> {
+fn limits(persistent: bool, store: bool) -> Result<()> {
     // This child only decodes local staged data; mirror the existing unprivileged worker limits.
     if unsafe { libc::geteuid() } == 0 {
         return Err("Unprivileged raster worker required".into());
@@ -25,7 +25,19 @@ fn limits(persistent: bool) -> Result<()> {
             if persistent { 55 } else { 22 },
             if persistent { 60 } else { 24 },
         ),
-        (libc::RLIMIT_FSIZE, 32 * 1024 * 1024, 32 * 1024 * 1024),
+        (
+            libc::RLIMIT_FSIZE,
+            if store {
+                256 * 1024 * 1024
+            } else {
+                32 * 1024 * 1024
+            },
+            if store {
+                256 * 1024 * 1024
+            } else {
+                32 * 1024 * 1024
+            },
+        ),
     ] {
         let limit = libc::rlimit {
             rlim_cur: soft as _,
@@ -39,7 +51,7 @@ fn limits(persistent: bool) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn limits(persistent: bool) -> Result<std::os::windows::io::OwnedHandle> {
+fn limits(persistent: bool, _store: bool) -> Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     // Keep the job alive throughout GDAL decoding. The handles belong to this child process.
@@ -270,7 +282,10 @@ fn terrain(path: &Path) -> Result<Value> {
 fn run() -> Result<Value> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("Expected a staged GeoTIFF")?;
-    let _limits = limits(first == "--contour" || first == "--zonal")?;
+    let _limits = limits(
+        first == "--contour" || first == "--zonal" || first == "--store",
+        first == "--store",
+    )?;
     for (key, value) in [
         ("PROJ_NETWORK", "OFF"),
         ("GDAL_NUM_THREADS", "1"),
@@ -283,6 +298,31 @@ fn run() -> Result<Value> {
     unsafe {
         gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
         gdal_sys::OSRSetPROJEnableNetwork(0);
+    }
+    if first == "--store" {
+        let rest: Vec<_> = args.collect();
+        if rest.len() != 7 {
+            return Err(
+                "Expected source, second, method, bands, output directory and config".into(),
+            );
+        }
+        let second = (rest[1] != "-").then(|| Path::new(&rest[1]));
+        let method = rest[2].to_str().ok_or("Unsupported operation")?;
+        let band = |v: &std::ffi::OsStr| -> Result<usize> {
+            v.to_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| (1..=16).contains(n))
+                .ok_or_else(|| "Band index outside raster".into())
+        };
+        return analyze::store(
+            Path::new(&rest[0]),
+            second,
+            method,
+            band(&rest[3])?,
+            band(&rest[4])?,
+            Path::new(&rest[5]),
+            Path::new(&rest[6]),
+        );
     }
     if first == "--analyze" {
         let rest: Vec<_> = args.collect();

@@ -15,7 +15,9 @@ const PIXELS: usize = 2_000_000;
 const NODATA: f32 = -9999.;
 const PREVIEW_SIDE: usize = 512;
 
+mod persistent;
 mod zonal;
+pub(super) use persistent::store;
 pub(super) use zonal::zonal;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -270,29 +272,34 @@ fn preview_bounds(source: &Dataset) -> Result<[f64; 4]> {
     Ok(bounds)
 }
 
-fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
+// One native GDAL Warp adapter for preview, resample, mosaic and tiles.
+// All options are constructed by the caller from validated scalar values.
+fn warp_grid(
+    sources: &[&Dataset],
+    bounds: [f64; 4],
+    size: (usize, usize),
+    target: &str,
+    resampling: &str,
+) -> Result<Dataset> {
     let mut args = vec![
         "-of".into(),
         "MEM".into(),
         "-t_srs".into(),
-        "EPSG:3857".into(),
+        target.to_owned(),
         "-te".into(),
     ];
     args.extend(bounds.map(|x| x.to_string()));
-    args.extend(
-        [
-            "-ts",
-            "512",
-            "512",
-            "-r",
-            "near",
-            "-srcnodata",
-            "-9999",
-            "-dstnodata",
-            "-9999",
-        ]
-        .map(str::to_owned),
-    );
+    args.extend([
+        "-ts".into(),
+        size.0.to_string(),
+        size.1.to_string(),
+        "-r".into(),
+        resampling.to_owned(),
+        "-srcnodata".into(),
+        "-9999".into(),
+        "-dstnodata".into(),
+        "-9999".into(),
+    ]);
     let args = args
         .into_iter()
         .map(CString::new)
@@ -302,25 +309,43 @@ fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
         .map(|a| a.as_ptr().cast_mut())
         .collect::<Vec<_>>();
     argv.push(ptr::null_mut());
-    // GDAL's synchronous utility API borrows the source and argument buffers.
+    let mut src = sources.iter().map(|s| s.c_dataset()).collect::<Vec<_>>();
+    // SAFETY: the GDAL utility borrows source datasets and argument buffers synchronously.
     unsafe {
         let opts = gdal_sys::GDALWarpAppOptionsNew(argv.as_mut_ptr(), ptr::null_mut());
         if opts.is_null() {
-            return Err("Cannot render raster preview".into());
+            return Err("Raster grid processing failed".into());
         }
-        let mut src = source.c_dataset();
         let mut usage = 0;
-        let raw = gdal_sys::GDALWarp(c"".as_ptr(), ptr::null_mut(), 1, &mut src, opts, &mut usage);
+        let raw = gdal_sys::GDALWarp(
+            c"".as_ptr(),
+            ptr::null_mut(),
+            src.len() as i32,
+            src.as_mut_ptr(),
+            opts,
+            &mut usage,
+        );
         gdal_sys::GDALWarpAppOptionsFree(opts);
         if raw.is_null() {
-            return Err("Cannot render raster preview".into());
+            return Err("Raster grid processing failed".into());
         }
         let result = Dataset::from_c_dataset(raw);
-        if usage != 0 || result.raster_size() != (PREVIEW_SIDE, PREVIEW_SIDE) {
-            return Err("Cannot render raster preview".into());
+        if usage != 0 || result.raster_size() != size {
+            return Err("Raster grid processing failed".into());
         }
         Ok(result)
     }
+}
+
+fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
+    warp_grid(
+        &[source],
+        bounds,
+        (PREVIEW_SIDE, PREVIEW_SIDE),
+        "EPSG:3857",
+        "near",
+    )
+    .map_err(|_| "Cannot render raster preview".into())
 }
 
 fn rgba(q: &[f32], method: Method, lo: f64, hi: f64) -> [Vec<u8>; 4] {
