@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#263442;background:#eef2f4;font-synthesis:none}
+body{margin:0}
+button{font:inherit;cursor:pointer;border:1px solid #c6d0d5;background:#fff;border-radius:5px;padding:7px 12px;color:inherit}
+button:disabled{opacity:.5;cursor:not-allowed}
+button[aria-pressed="true"]{background:#e1f1ed;border-color:#6d9d90}
+button:focus-visible{outline:2px solid #248e88;outline-offset:2px}
+.lab-shell{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.topbar{min-height:48px;display:flex;align-items:center;gap:14px;padding:0 18px;background:#18242d;color:#fff}
+.brand{font-weight:700;letter-spacing:.01em}
+.lab-label{font-size:13px;color:#c5d4db}
+.spacer{flex:1}
+.dev-indicator{font-size:11px;letter-spacing:.07em;color:#9ed9bd}
+.toolbar{min-height:48px;display:flex;align-items:center;gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid #cfd8dc;flex-wrap:wrap}
+.muted{font-size:12px;color:#60717d}
+.workspace{display:flex;flex:1;min-height:0;min-width:0}
+.sidebar{width:250px;min-width:200px;background:#fff;border-right:1px solid #cfd8dc;padding:16px}
+.sidebar h2{font-size:14px;margin:0 0 14px}
+.sidebar p{font-size:13px;line-height:1.5}
+.map-shell{flex:1;min-width:0;position:relative;background:#dce7eb}
+.map-canvas{position:absolute;inset:0}
+.map-notice{position:absolute;top:12px;left:12px;max-width:calc(100% - 70px);padding:8px 12px;background:#fffffff0;font-size:12px;border-radius:5px;border:1px solid #cfd8dc;pointer-events:none}
+.statusbar{display:flex;justify-content:space-between;gap:8px;background:#fff;border-top:1px solid #cfd8dc;padding:7px 12px;font-size:11px;color:#60717d}
+@media(max-width:600px){.sidebar{width:180px;min-width:130px;padding:10px}.toolbar .muted{display:none}.lab-label{display:none}.statusbar{flex-wrap:wrap}}

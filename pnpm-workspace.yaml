@@ -1,5 +1,6 @@
 packages:
   - "apps/web-next"
+  - "apps/frontend-lab"
   - "packages/client-sdk"
   - "packages/spatial-workspace"
   - "packages/ui-react"
