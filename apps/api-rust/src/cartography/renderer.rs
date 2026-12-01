@@ -1174,11 +1174,11 @@ fn text_width(text: &str) -> i32 {
 // ----- PNG and PDF encoders -----
 
 /// RFC 1950 zlib stream (DEFLATE + Adler-32); level 6 is zlib's and Pillow's default.
-fn zlib(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn zlib(raw: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(raw, 6)
 }
 
-fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+pub(crate) fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let start = out.len();
     out.extend_from_slice(tag);

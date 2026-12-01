@@ -46,6 +46,7 @@ pub(crate) mod presence;
 pub(crate) mod processing;
 pub(crate) mod processing_models;
 pub(crate) mod professional;
+mod provider_native;
 mod provider_worker;
 pub(crate) mod queries;
 mod raster_compute;
