@@ -12,6 +12,8 @@
 
 [SPEC 083 — Component chung, lõi Rust và chức năng theo nền tảng](specs/083-shared-platform/spec.md) đối chiếu R004, R006 và R008–R015 trên Web, Studio và Mobile. Đang triển khai; phụ thuộc hợp đồng engine 064 và các cổng nền tảng 070, 073–077, 080–082.
 
+[SPEC 085 — Unified Rust Native Backend, Local-First Runtime & Multi-user Collaboration](specs/085-unified-rust-native-backend/spec.md) thống nhất R002–R015 về lõi Rust, thực thi Native, định danh và lưu trữ local, Online/Offline, đồng bộ nhiều người, revision/conflict, Region Management và hợp đồng với Frontend SPEC 084. Kế thừa SPEC 064/065/066/073/074/083 và các SPEC nghiệp vụ liên quan. Trạng thái: đặc tả yêu cầu, chưa nghiệm thu triển khai.
+
 **Quyết định 2026-11-24:** gộp toàn bộ phạm vi từng dự kiến cho v1.1 vào **v1.0 thống nhất**. Không duy trì một sản phẩm v1.0 rút gọn và một sản phẩm v1.1 song song. Desktop OAuth, đồng bộ QGIS/Web, offline, GIS nâng cao, CAD/3D, raster, AI/MCP, plugin, cộng tác, quản trị bản đồ nền và vận hành đều thuộc mục tiêu này.
 
 Xem [Spec 030](specs/030-v1-unified-release/spec.md) · [Plan](specs/030-v1-unified-release/plan.md) · [Tasks](specs/030-v1-unified-release/tasks.md). **Đây là phạm vi phải hoàn thiện, không phải tuyên bố đã nghiệm thu.** Các bản đang chạy chỉ được thay thế sau khi ứng viên thống nhất vượt cổng release; giữ dữ liệu và bản rollback. Các ID lịch sử dưới đây vẫn dùng để truy vết kỹ thuật.
