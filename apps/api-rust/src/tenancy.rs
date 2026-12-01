@@ -286,6 +286,9 @@ async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Valu
                 if id == "kanidm" && crate::identity::kanidm::available(&state) {
                     summary["headless"] = json!(true);
                 }
+                if provider.require_existing_link {
+                    summary["existing_accounts_only"] = json!(true);
+                }
                 summary
             })
             .collect(),
@@ -1427,6 +1430,31 @@ async fn list_audit_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn providers_expose_existing_accounts_only_limitation() {
+        let mut config = crate::AppConfig::default();
+        let provider = |require_existing_link| crate::config::OidcProvider {
+            issuer: "https://idm.example/oauth2/openid/ovg".into(),
+            display_name: "IdM".into(),
+            client_id: "ovg".into(),
+            client_secret: None,
+            require_existing_link,
+        };
+        config.oidc_providers.insert("open".into(), provider(false));
+        config
+            .oidc_providers
+            .insert("migrating".into(), provider(true));
+        let state = AppState::new(config, None).unwrap();
+        let Json(list) = list_identity_providers(State(state)).await;
+        assert_eq!(
+            list,
+            vec![
+                json!({"id": "migrating", "display_name": "IdM", "existing_accounts_only": true}),
+                json!({"id": "open", "display_name": "IdM"}),
+            ]
+        );
+    }
 
     #[test]
     fn slugs_follow_the_reference_pattern() {

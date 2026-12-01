@@ -208,6 +208,8 @@ export interface components {
             display_name: string;
             /** @description Native interaction is available for this provider on the current HTTPS host. */
             headless?: boolean;
+            /** @description Sign-in is limited to identities already linked to an OpenVietGIS account (for example during a reviewed identity-provider migration); new accounts are not created through this provider. Present only when true. */
+            existing_accounts_only?: boolean;
         };
         /** @enum {string} */
         KanidmAuthMethod: "password" | "passwordmfa" | "passwordbackupcode" | "passwordsecuritykey" | "passkey";
