@@ -11,8 +11,8 @@ import argparse
 import json
 import os
 import re
-import sys
 import subprocess
+import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,7 +106,11 @@ def _compare(
 def seed_source(
     owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None, *, extent=None
 ) -> str:
-    from openvietgis_api.domains.spatial.domain import GeometryDimensions, GeometryFamily, schema_revision_digest
+    from openvietgis_api.domains.spatial.domain import (
+        GeometryDimensions,
+        GeometryFamily,
+        schema_revision_digest,
+    )
     schema_revision = schema_revision_digest([],GeometryFamily(family),GeometryDimensions("XY"))
     source_id = uuid4()
     extent = extent or {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
@@ -3453,7 +3457,9 @@ def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
 
 def check_dxf_codec(binary: Path) -> None:
     import io
+
     import ezdxf
+
     from modules.house_numbering.imports import _parse_dxf
 
     with tempfile.TemporaryDirectory(prefix="ovg-dxf-codec-") as folder:
@@ -3491,6 +3497,7 @@ def check_dxf_codec(binary: Path) -> None:
 
 def check_dxf_import(ctx: Ctx) -> None:
     import io
+
     import ezdxf
 
     for side, encoding in (("o", "utf-8-sig"), ("r", "cp1258")):
@@ -4202,6 +4209,7 @@ def check_register_scale(binary: Path, work: Path) -> None:
 
 def packet_pdf_pages(data: bytes):
     import io
+
     from pypdf import PdfReader
 
     pages = PdfReader(io.BytesIO(data), strict=True).pages
@@ -4216,6 +4224,7 @@ def packet_pdf_pages(data: bytes):
 
 def check_packet_pdf_forms(binary: Path, work: Path):
     from unittest.mock import patch
+
     from modules.house_numbering import proposal_packet as reference
 
     folder = work / "packet-pdf"
@@ -4254,13 +4263,13 @@ def check_packet_pdf_forms(binary: Path, work: Path):
         # and render it as usual; the native PDF must expose the same readable content.
         expected = []
 
-        def record(draw, value, x, y, *args, **kwargs):
+        original = reference.put
+
+        def record(draw, value, x, y, *args, expected=expected, original=original, **kwargs):
             if (x, y) == (80, 82):
                 expected.append([])
             expected[-1].append(str(value))
             return original(draw, value, x, y, *args, **kwargs)
-
-        original = reference.put
         with patch.object(reference, "put", record):
             image_pdf = (
                 reference.decision_draft(proposal, rows)
@@ -4286,8 +4295,9 @@ def check_packet_pdf_forms(binary: Path, work: Path):
 
 
 def check_printed_plates(binary: Path, work: Path):
-    from PIL import Image
     import zxingcpp
+    from PIL import Image
+
     from modules.house_numbering.proposal_packet import qr_house_link
 
     folder = work / "printed-plates"
@@ -4671,6 +4681,7 @@ def check_document_workbench(ctx, route, building, work):
     import io
     import zipfile
     from xml.etree import ElementTree
+
     from PIL import Image
     from pypdf import PdfReader
 

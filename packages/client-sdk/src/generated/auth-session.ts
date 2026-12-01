@@ -148,6 +148,8 @@ export interface components {
             email_snapshot?: string | null;
             /** @enum {string} */
             status: "active" | "disabled";
+            identity_provider?: string;
+            identity_management?: { profile_url: string; credentials_url: string; logout_url: string };
         };
         MyOrganization: {
             /** Format: uuid */
