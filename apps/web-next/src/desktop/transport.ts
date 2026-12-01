@@ -10,7 +10,7 @@ export type Poll = {status:"pending"} | {status:"complete";xy:number[]};
 export type AssetInfo={id:string;kind:"cad"|"las"|"laz"|"copc"|"glb";count:number;epsg:number|null};
 export type Attributes = Record<string,unknown>;
 export type FeatureRow = {fid:string;id:string;revision:string;attributes:Attributes};
-export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown};
+export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown;fields?:AttributeField[]|null};
 export type Viewport = {generation:string;data:GeoJSON.FeatureCollection;truncated:boolean};
 export type EditInput = {command:string;id:string;revision:string;kind:"point"|"line"|"polygon"|null;xy:number[];attributes:Attributes};
 type Unlisten = () => void;

@@ -341,7 +341,9 @@ impl Host {
             if raw.len()>MAX_READ{return Err("RESOURCE_LIMIT")}
             let mut v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             let rev=v["revision"].as_u64().ok_or("INVALID_LOCAL_DATA")?;
-            v["revision"]=json!(rev.to_string());Ok(v)
+            v["revision"]=json!(rev.to_string());
+            v["fields"]=serde_json::from_str(&w._store.attribute_schema_json().map_err(store_err)?).map_err(|_|"INVALID_LOCAL_DATA")?;
+            Ok(v)
         })
     }
     pub fn edit(&self,handle:Uuid,command:Uuid,id:Uuid,revision:String,kind:Option<String>,xy:Vec<f64>,attrs:Value)->Result<()>{

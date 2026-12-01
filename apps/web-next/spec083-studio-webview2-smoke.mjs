@@ -76,13 +76,16 @@ async function readPoint(page) {
   await row.getByRole("button").click();
   const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
   await expect(geometry).not.toHaveValue("");
-  const label=await table.locator("label").filter({hasText:/^Thuộc tính /}).innerText();
+  const raw=table.getByText("Thuộc tính dạng JSON",{exact:true});
+  await raw.click();
+  const label=await table.locator("details label").filter({hasText:/^Thuộc tính [0-9a-f-]{36}/}).innerText();
   const id=label.match(/^Thuộc tính ([0-9a-f-]{36})/i)?.[1];
   assert.ok(id,"feature UUID");
   const shape=JSON.parse(await geometry.inputValue());
   assert.equal(shape.type,"Point");
   assert.ok(shape.coordinates.length===2 && shape.coordinates.every(Number.isFinite));
   const attributes=JSON.parse(await table.getByRole("textbox",{name:/^Thuộc tính /}).inputValue());
+  await raw.click();
   return {id,revision:await row.getByRole("cell").nth(1).innerText(),geometry:shape,attributes};
 }
 
@@ -100,31 +103,42 @@ await withStudio(async page => {
   await expect(page.locator(".studio-attribute-host")).toBeVisible();
   const original=await readPoint(page);
   const table=page.locator(".studio-attributes");
-  const attrs=table.getByRole("textbox",{name:/^Thuộc tính /});
+  const attrs=table.getByRole("textbox",{name:"name",exact:true});
   const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
   const save=table.getByRole("button",{name:"Ghi thay đổi đối tượng"});
   const editedAttrs={name:"Mốc đã kiểm tra",rank:2};
   const editedShape={type:"Point",coordinates:[106.75,11.125]};
-  await attrs.fill(JSON.stringify(editedAttrs));
+  await table.getByText("Thêm thuộc tính",{exact:true}).click();
+  await table.getByLabel("Tên thuộc tính",{exact:true}).fill("name");
+  await table.getByRole("button",{name:"Thêm trường"}).click();
+  await attrs.fill(editedAttrs.name);
+  await table.getByLabel("Tên thuộc tính",{exact:true}).fill("rank");
+  await table.getByLabel("Kiểu dữ liệu",{exact:true}).selectOption("integer");
+  await table.getByRole("button",{name:"Thêm trường"}).click();
+  const rank=table.getByRole("textbox",{name:"rank",exact:true});
+  await rank.fill("2.5");
+  await expect(table.getByRole("alert")).toContainText("Nhập số nguyên");
+  await expect(save).toBeDisabled();
+  await rank.fill("2");
   await geometry.fill(JSON.stringify({type:"Point",coordinates:[106,11,5]}));
   await save.click();
   await expect(page.getByText(/INVALID_GEOMETRY/).first()).toBeVisible();
-  await expect(attrs).toHaveValue(JSON.stringify(editedAttrs));
+  await expect(attrs).toHaveValue(editedAttrs.name);
   await geometry.fill(JSON.stringify(editedShape));
   await page.getByTestId("gis-ribbon").getByRole("button",{name:"Dự án",exact:true}).click();
   await page.getByRole("region",{name:"Menu Dự án",exact:true}).getByText("Lưu dự án",{exact:true}).click();
-  await expect(attrs).toHaveCount(0);
+  await expect(geometry).toHaveCount(0);
   const changed=await readPoint(page);
   assert.equal(BigInt(changed.revision),BigInt(original.revision)+1n);
   assert.deepEqual(changed.geometry,editedShape);
   assert.deepEqual(changed.attributes,editedAttrs);
   await command(page,"UNDO");
-  await expect(attrs).toHaveCount(0);
+  await expect(geometry).toHaveCount(0);
   const undone=await readPoint(page);
   assert.deepEqual(undone.geometry,original.geometry);
   assert.deepEqual(undone.attributes,original.attributes);
   await command(page,"REDO");
-  await expect(attrs).toHaveCount(0);
+  await expect(geometry).toHaveCount(0);
   savedPoint=await readPoint(page);
   assert.equal(savedPoint.id,original.id);
   assert.deepEqual(savedPoint.geometry,editedShape);
@@ -139,6 +153,23 @@ await withStudio(async page => {
 await withStudio(async page => {
   const recent = page.locator(".studio-recent button");
   await expect(recent).toHaveCount(1);
+  // Exercise the same form with a closed, native schema on the saved layer.
+  await page.evaluate(async name=>{
+    const invoke=window.__TAURI__.core.invoke;
+    const [project]=await invoke("desktop_list");
+    const root=await invoke("desktop_open",{id:project.id});
+    try{
+      const layers=await invoke("desktop_list_layers",{handle:root.handle});
+      const child=await invoke("desktop_open_layer",{handle:root.handle,layer:layers.find(l=>l.name===name).id});
+      try{
+        await invoke("desktop_set_schema",{handle:child.handle,confirmed:true,fields:[
+          {name:"name",kind:"text",required:true,max_length:48},
+          {name:"rank",kind:"integer",required:true,min:1,max:5},
+          {name:"verified",kind:"boolean",required:false},
+        ]});
+      }finally{await invoke("desktop_close",{handle:child.handle})}
+    }finally{await invoke("desktop_close",{handle:root.handle})}
+  },layerName);
   await command(page,"OPEN");
   const picker=page.getByRole("dialog",{name:"Mở dự án"});
   await picker.getByRole("textbox",{name:"Tìm dự án"}).fill(projectName);
@@ -150,6 +181,18 @@ await withStudio(async page => {
   await page.getByRole("region",{name:"Menu Lớp",exact:true}).getByText("Bảng thuộc tính",{exact:true}).click();
   await expect(page.locator(".studio-attribute-host")).toBeVisible();
   assert.deepEqual(await readPoint(page),savedPoint);
+  const form=page.locator(".studio-attributes");
+  await expect(form.getByText("Thêm thuộc tính",{exact:true})).toHaveCount(0);
+  await form.getByRole("textbox",{name:"rank",exact:true}).fill("6");
+  await expect(form.getByRole("alert")).toHaveText("Giá trị lớn nhất là 5.");
+  await form.getByRole("textbox",{name:"rank",exact:true}).fill("3");
+  await form.getByLabel("NULL verified",{exact:true}).uncheck();
+  await form.getByLabel("verified",{exact:true}).selectOption("false");
+  await form.getByRole("button",{name:"Ghi thay đổi đối tượng"}).click();
+  await expect(form.getByLabel("verified",{exact:true})).toHaveCount(0);
+  savedPoint=await readPoint(page);
+  assert.deepEqual(savedPoint.attributes,{name:"Mốc đã kiểm tra",rank:3,verified:false});
+  console.log("PASS native attribute forms: named fields, numeric bounds, nullable boolean and typed GeoPackage save");
 });
 console.log("PASS Windows WebView2 with native Rust IPC: point created on map, identical UUID, revision and coordinates after save, process restart and reopen via ATTR and ribbon");
 await withStudio(async page => {

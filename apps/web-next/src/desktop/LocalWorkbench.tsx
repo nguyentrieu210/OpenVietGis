@@ -1,3 +1,5 @@
+import {LocalAttributeForm} from "./LocalAttributeForm";
+import {readLocalDraft,type LocalAttributeDraft} from "./local-attribute-draft";
 import {MapScaleControl} from "../MapScaleControl";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import {attributeColumns,attributeText} from "./layer-presentation";
@@ -6,7 +8,7 @@ import {snapLabel} from "../SnapMath";
 import {observeMapSize,isLayoutResize} from "../map-resize";
 import {Button,Input,Textarea,TableScroll,Select} from "@openvietgis/ui-react";
 import {GisIcon,type IconName} from "../GisIcon";
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
@@ -53,7 +55,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const map=useRef<maplibregl.Map|undefined>(undefined);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [rows,setRows]=useState<FeatureRow[]>([]),[cursor,setCursor]=useState<string|null>("0"),[filter,setFilter]=useState("");
-  const [selected,setSelected]=useState<FeatureRecord>(),[attrs,setAttrs]=useState("{}"),[geometryText,setGeometryText]=useState("");
+  const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"}),[geometryText,setGeometryText]=useState("");
   const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
   const [vertexMode,setVertexMode]=useState(false);
   const vertexMarkers=useRef<maplibregl.Marker[]>([]);
@@ -61,6 +63,9 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [tiles,setTiles]=useState(false);const tileMode=useRef(false);
   const [raster,setRaster]=useState<{id:string;attribution:string}>();
   const styleReady=useRef(false);
+  const parsedAttributes=useMemo(()=>readLocalDraft(attributeDraft),[attributeDraft]);
+  const attrs=parsedAttributes.text;
+  const setAttrs=(text:string)=>setAttributeDraft({text});
   const [asset,setAsset]=useState<AssetInfo>(),[assetPreview,setAssetPreview]=useState("");
   const cad=useRef<AssetInfo|undefined>(undefined);
   const [lasEpsg,setLasEpsg]=useState("4326");
@@ -69,7 +74,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [snap,setSnap]=useState<SnapSettings>({enabled:false,mode:"smart",tolerance:10});const snapRef=useRef(snap);snapRef.current=snap;
   const snapFeatures=useRef<GeoJSON.Feature[]>([]);const [snapAvailable,setSnapAvailable]=useState(false);
   const draftGuard=useRef(false),selectedRef=useRef(selected);selectedRef.current=selected;
-  draftGuard.current=!!kind||vertexMode||hasUnsavedFields(selected,attrs,geometryText);
+  draftGuard.current=!!kind||vertexMode||!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
   const allowDiscard=()=>!draftGuard.current||window.confirm("Bỏ bản nháp chưa ghi?");
   const snapPoint=(m:maplibregl.Map,raw:[number,number],exclude?:string):[number,number]=>{if(tileMode.current||!snapRef.current.enabled)return raw;try{const hit=snapLocalPoint(snapFeatures.current,raw,snapRef.current,p=>{const q=m.project(p);return [q.x,q.y]},p=>{const q=m.unproject(p);return [q.lng,q.lat]},exclude);if(hit){emitStatus({snap:snapLabel[hit.kind]});return hit.point}emitStatus({snap:snapFeatures.current.length?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm"})}catch{emitStatus({snap:"Vượt giới hạn bắt điểm"})}return raw};
   useEffect(()=>{emitStatus({selection:selected?1:0,snap:!snap.enabled?"Tắt":snapAvailable?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm",job:busy?"Đang xử lý":undefined})},[selected,snap.enabled,snapAvailable,busy]);
@@ -404,6 +409,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   });
   const saveSelected=async()=>{
     if(!selected)return;
+    if(parsedAttributes.problem)throw Error(parsedAttributes.problem);
     const attrsChanged=attrs!==JSON.stringify(selected.attributes,null,2);
     const geometryChanged=geometryText!==JSON.stringify(selected.geometry,null,2);
     if(!attrsChanged&&!geometryChanged)return;
@@ -429,7 +435,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     await afterMutation();
   });
   const [toolsExpanded,setToolsExpanded]=useState(false);
-  const dirtyFields=hasUnsavedFields(selected,attrs,geometryText);
+  const dirtyFields=!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
   const draftDirty=!!kind||vertexMode||dirtyFields;
   const saveLifecycle=useCallback(async()=>{
     if(working.current)return false;
@@ -444,7 +450,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       return true;
     }catch(e){if(alive.current)setNotice(String(e));return false}
     finally{working.current=false;if(alive.current)setBusy(false)}
-  },[handle,selected,dirtyFields,attrs,geometryText,vertexMode]);
+  },[handle,selected,dirtyFields,attrs,parsedAttributes.problem,geometryText,vertexMode]);
   const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
@@ -454,7 +460,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       <Button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</Button>
       <Button disabled={busy||!cursor} onClick={()=>void run(()=>page(cursor??"0",filter))}>Trang tiếp</Button></div>
       <p role="status">{rows.length} đối tượng trên trang · trường thuộc tính của trang hiện tại (tối đa 64 cột)</p><TableScroll className="ovg-local-rows"><table><thead><tr><th>ID</th><th>Revision</th>{columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><Button disabled={busy} onClick={()=>{if(!kind&&allowDiscard())void run(()=>select(r.id))}}>{r.id.slice(0,8)}</Button></td><td>{r.revision}</td>{columns.map(c=><td key={c} title={attributeText(r.attributes[c])}>{attributeText(r.attributes[c])}</td>)}</tr>)}</tbody></table></TableScroll>
-      {selected&&<div><label>Thuộc tính {selected.id}<Textarea rows={3} value={attrs} onChange={e=>setAttrs(e.target.value)}/></label><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
+      {selected&&<div><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
     </div>;
   const printMap=()=>run(async()=>{
     const m=map.current;
