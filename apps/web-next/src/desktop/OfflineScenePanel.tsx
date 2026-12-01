@@ -15,6 +15,9 @@ export default function OfflineScenePanel({handle,revision,asset,center}:{handle
  const cameraRead=useRef<AbortController|undefined>(undefined),unsubscribe=useRef<(()=>void)|undefined>(undefined);
  const meta=copcMetadata(asset);
  const [cameraMode,setCameraMode]=useState(!!meta);
+ const [confirmedScope,setConfirmedScope]=useState("");
+ const datumScope=JSON.stringify([scope,asset.epsg]);
+ const datumConfirmed=confirmedScope===datumScope;
  const nativeView=useRef<CopcSceneSession|undefined>(undefined);
  const sceneResize=useRef<ResizeObserver|undefined>(undefined);
  const close=()=>{unsubscribe.current?.();unsubscribe.current=undefined;sceneResize.current?.disconnect();sceneResize.current=undefined;nativeView.current?.dispose();nativeView.current=undefined;cameraRead.current?.abort();cameraRead.current=undefined;active.current?.abort();active.current=undefined;engine.current?.dispose();engine.current=undefined};
@@ -25,9 +28,7 @@ export default function OfflineScenePanel({handle,revision,asset,center}:{handle
    const n=asset.kind==="glb"||(asset.kind==="copc"&&cameraMode)?0:Number(chunk);if(!Number.isSafeInteger(n)||n<0||n>4294967295)throw Error("INVALID_CHUNK");
    const nativeMode=asset.kind==="copc"&&cameraMode&&!!meta;
    if(asset.kind!=="glb"&&!nativeMode&&asset.epsg!==4326)throw Error("POINT_CLOUD_WGS84_REQUIRED");
-   if(asset.kind!=="glb"&&!window.confirm(nativeMode?
-    "Xác nhận CRS nguồn EPSG:"+asset.epsg+" là đúng và Z là cao ellipsoid WGS84 (m). Không tự chuyển mốc cao độ.":
-    "Xác nhận X/Y là kinh/vĩ độ WGS84 và Z là cao ellipsoid mét. Không tự chuyển cao độ."))return;
+   if(asset.kind!=="glb"&&!datumConfirmed)throw Error("POINT_CLOUD_DATUM_CONFIRMATION_REQUIRED");
    let longitude=Number(lon),latitude=Number(lat),altitude=Number(height),rotationDeg=Number(rotation),factor=Number(scale);
    const options:NonNullable<Parameters<typeof prepareCesium3d>[5]>={offlineOnly:true};
    const read=(index:number,signal:AbortSignal)=>scheduler.current.read(scope,"scene:"+index,signal,s=>unifiedAssets.scene(handle,asset.id,revision,index,s));
@@ -93,6 +94,7 @@ export default function OfflineScenePanel({handle,revision,asset,center}:{handle
  };
  return <details><summary>GLB / Point Cloud 3D offline</summary>
  {asset.kind==="glb"?<><p>Mesh tĩnh tự chứa, không texture/animation/URI ngoài. Khai báo vị trí và tỷ lệ.</p>{[[lon,setLon,"Kinh độ"],[lat,setLat,"Vĩ độ"],[height,setHeight,"Cao ellipsoid (m)"],[rotation,setRotation,"Xoay (°)"],[scale,setScale,"Tỷ lệ"]] .map(([v,set,label])=><label key={String(label)}>{String(label)}<input disabled={busy} value={String(v)} onChange={e=>(set as (v:string)=>void)(e.target.value)}/></label>)}</>:<>{asset.kind==="copc"&&<label><input type="checkbox" checked={cameraMode} disabled={busy||!!meta&&asset.epsg!==4326} onChange={e=>{close();setCameraMode(e.target.checked);setStatus("")}}/> Theo camera (LOD)</label>}{!(asset.kind==="copc"&&cameraMode)&&<><label>Khối bắt đầu <input disabled={busy} value={chunk} onChange={e=>setChunk(e.target.value)}/></label><label>Số khối (1–16) <input disabled={busy} type="number" min="1" max="16" value={windowChunks} onChange={e=>setWindowChunks(e.target.value)}/></label><p>{asset.count.toLocaleString()} điểm · mỗi khối tối đa 2.048 điểm, tải tuần tự, tối đa 32.768 điểm trong cảnh.</p><button disabled={busy||!Number.isSafeInteger(Number(chunk))||Number(chunk)<=0} onClick={()=>setChunk(String(Math.max(0,Number(chunk)-Math.min(16,Math.max(1,Number(windowChunks)||1)))))}>Khung trước</button><button disabled={busy||Number(chunk)+Number(windowChunks)>=Math.ceil(asset.count/2048)} onClick={()=>setChunk(String(Number(chunk)+Number(windowChunks)))}>Khung sau</button></>}{asset.kind==="copc"&&cameraMode&&<p>{meta?`EPSG:${meta.source_epsg} · ${meta.has_rgb?"RGB gốc":"màu theo cao độ"} · tối đa 16.384 điểm mỗi vùng nhìn, cache native giới hạn 8 MiB. Z phải là cao ellipsoid mét; vùng camera xấp xỉ.`:"Chỉ WGS84 XY, Z ellipsoid mét; truy vấn vùng xấp xỉ khi camera dừng. Tối đa 2.048 điểm, tự giảm LOD khi mật độ vượt giới hạn."}</p>}</>}
- <button disabled={busy} onClick={()=>void load()}>Mở cảnh</button><button onClick={()=>{close();setBusy(false);setStatus("Đã đóng cảnh")}}>Đóng cảnh</button><p role="status">{status}</p><div ref={div} style={{height:400,position:"relative"}}/>
+ {asset.kind!=="glb"&&<label className="studio-cloud-note"><input type="checkbox" checked={datumConfirmed} disabled={busy} onChange={e=>{setConfirmedScope(e.target.checked?datumScope:"");if(!e.target.checked){close();setBusy(false);setStatus("Đã đóng cảnh do bỏ xác nhận hệ tọa độ.");}}}/> Tôi xác nhận CRS nguồn EPSG:{asset.epsg??"chưa xác định"} là đúng và Z là cao ellipsoid WGS84 (m); không tự chuyển mốc cao độ.</label>}
+ <button disabled={busy||asset.kind!=="glb"&&!datumConfirmed} onClick={()=>void load()}>Mở cảnh</button><button onClick={()=>{close();setBusy(false);setStatus("Đã đóng cảnh")}}>Đóng cảnh</button><p role="status">{status}</p><div ref={div} style={{height:400,position:"relative"}}/>
  </details>
 }

@@ -80,8 +80,10 @@ try{
  await page.goto("http://127.0.0.1:"+a.port+"/__spec081_copc");
  await page.waitForFunction(()=>window.fixtureEvalBlocked===true,{},{timeout:10000});
  await page.locator("summary").click();
- page.once("dialog",d=>d.accept());
- await page.getByRole("button",{name:"Mở cảnh",exact:true}).click();
+ const open=page.getByRole("button",{name:"Mở cảnh",exact:true});
+ assert.equal(await open.isDisabled(),true);
+ await page.getByRole("checkbox",{name:/Tôi xác nhận CRS nguồn/}).check();
+ await open.click();
  const surface=page.locator(".ovg-cesium-3d");
  await page.waitForFunction(()=>document.querySelector(".ovg-cesium-3d")?.dataset.ovgPointCount==="4096",{},{timeout:30000});
  assert.equal(await surface.count(),1);
@@ -110,7 +112,8 @@ try{
  await page.waitForFunction(()=>document.querySelector(".ovg-cesium-3d")?.dataset.ovgPointCount==="0",{},{timeout:20000});
  const reads=await page.evaluate(()=>window.__calls.filter(x=>x.command==="unified_scene_asset"&&x.args.copcView?.kind==="read"));
  assert.ok(reads.length>=2);assert.ok(reads.at(-1).args.copcView.generation>first.args.copcView.generation);
- await page.getByRole("button",{name:"Đóng cảnh",exact:true}).click();
+ await page.getByRole("checkbox",{name:/Tôi xác nhận CRS nguồn/}).uncheck();
+ assert.equal(await open.isDisabled(),true);
  assert.equal(await surface.count(),0);
  await page.waitForFunction(()=>window.__calls.some(x=>x.args?.copcView?.kind==="release"));
  const releases=await page.evaluate(()=>window.__calls.filter(x=>x.args?.copcView?.kind==="release"));
