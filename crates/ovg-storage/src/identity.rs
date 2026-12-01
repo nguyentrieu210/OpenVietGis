@@ -23,6 +23,7 @@ pub struct UserProfile {
 pub struct VerifiedSession {
     id: Uuid,
     user: UserProfile,
+    issuer: String,
 }
 
 impl VerifiedSession {
@@ -36,6 +37,10 @@ impl VerifiedSession {
 
     pub fn display_name(&self) -> &str {
         &self.user.display_name
+    }
+
+    pub fn issuer(&self) -> &str {
+        &self.issuer
     }
 
     pub fn into_user(self) -> UserProfile {
@@ -58,7 +63,7 @@ pub async fn authenticate_session(
     let row = sqlx::query(
         "SELECT s.secret_hash, s.revoked_at IS NOT NULL AS revoked,
                 s.expires_at <= clock_timestamp() AS expired,
-                u.id AS user_id, u.display_name, u.email_snapshot, u.status
+                u.id AS user_id, u.display_name, u.email_snapshot, u.status, l.issuer
          FROM identity.web_sessions AS s
          JOIN identity.users AS u ON u.id = s.user_id
          JOIN identity.identity_links AS l ON l.id = s.identity_link_id AND l.user_id = u.id
@@ -75,6 +80,7 @@ pub async fn authenticate_session(
             row.try_get::<Vec<u8>, _>("secret_hash")?,
             row.try_get::<bool, _>("revoked")?,
             row.try_get::<bool, _>("expired")?,
+            row.try_get::<String, _>("issuer")?,
             UserProfile {
                 id: row.try_get("user_id")?,
                 display_name: row.try_get("display_name")?,
@@ -84,7 +90,7 @@ pub async fn authenticate_session(
         ))
     })()
     .map_err(|err| SessionAuthenticationError::Database(db_error(err)))?;
-    let (secret_hash, revoked, expired, user) = decoded;
+    let (secret_hash, revoked, expired, issuer, user) = decoded;
 
     if revoked || user.status != "active" {
         return Err(SessionAuthenticationError::Revoked);
@@ -95,7 +101,7 @@ pub async fn authenticate_session(
     if !verify_digest(secret, &secret_hash) {
         return Err(SessionAuthenticationError::Invalid);
     }
-    Ok(VerifiedSession { id, user })
+    Ok(VerifiedSession { id, user, issuer })
 }
 
 fn parse_session_token(token: &str) -> Option<(Uuid, &str)> {
