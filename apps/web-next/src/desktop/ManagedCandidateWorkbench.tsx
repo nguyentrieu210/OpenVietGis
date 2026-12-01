@@ -122,10 +122,16 @@ export default function ManagedCandidateWorkbench(){
   if(result.kind!=="queued")throw Error("INVALID_MANAGED_REPLY");
   await refreshOutbox();setNotice("Đã mã hóa và lưu bản nháp vào hàng chờ trên máy.");
  });
- const reopen=()=>execute(async()=>{
-  const status=await managedCandidate.resume();
-  if(status.kind!=="status"||!Array.isArray(status.layers)||status.layers.length>8)throw Error("INVALID_MANAGED_REPLY");
+ const openStatus=async(status:Awaited<ReturnType<typeof managedCandidate.resume>>)=>{
+  if(status.kind!=="status"||!Array.isArray(status.layers)||status.layers.length<1||status.layers.length>8)throw Error("INVALID_MANAGED_REPLY");
   setLayers(status.layers);setCanEdit(status.can_edit===true);await refreshOutbox();if(status.layers[0])await loadLayer(status.layers[0]);await refreshStatus();
+ };
+ const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
+ const enroll=()=>execute(async()=>{
+  if(!state?.enrollment_available||state.authorization_status!=="callback_validated")return;
+  if(!window.confirm("Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào."))return;
+  try{await openStatus(await managedCandidate.completeEnrollment());setNotice("Đã xác minh gói dữ liệu có chữ ký và mở kho native.")}
+  finally{await refreshStatus();}
  });
  const disconnect=(lock:boolean)=>execute(async()=>{
   await send({kind:lock?"lock":"close"});setLayers([]);setSelectedLayer("");setPins(null);
@@ -144,13 +150,16 @@ export default function ManagedCandidateWorkbench(){
    <p>Chưa bật trên bản phát hành; cần EXE được pin hash và phiên đã cấp quyền.</p>:<>
     <p>{state.connected?"Đang mở phiên bảo vệ":state.enrolled?"Đã tìm thấy phiên native":"Chưa cấp quyền trên máy này"}</p>
     {state.authorization_status==="waiting_for_browser"&&<p role="status">Đang chờ mã một lần từ trình duyệt Windows.</p>}
-    {state.authorization_status==="callback_validated"&&<p role="status">Callback PKCE đã được xác minh ở native; chưa đổi lấy token hoặc cấp quyền dữ liệu.</p>}
+    {state.project_id&&<p>Dự án được ghim: {state.project_id} · {state.request_edit?"Đọc và sửa (máy chủ kiểm tra quyền)":"Chỉ đọc"}</p>}
+    {!state.enrollment_available&&!state.enrolled&&!state.connected&&state.native_login_configured&&<p>Phát hiện kho cũ hoặc trạng thái chưa hoàn tất. Không cấp quyền mới để tránh làm mất bản nháp.</p>}
+    {state.authorization_status==="callback_validated"&&<p role="status">Callback PKCE đã xác minh. Chọn cấp quyền dữ liệu để đổi mã và kiểm tra gói có chữ ký.</p>}
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
      {!state.connected?<><button disabled={!state.enrolled||busy} onClick={()=>void reopen()}>Mở lại phiên native</button>
-      {state.native_login_configured&&<button disabled={busy||state.authorization_status==="waiting_for_browser"} onClick={()=>void execute(async()=>{
+      {state.native_login_configured&&state.enrollment_available&&<button disabled={busy||state.authorization_status==="waiting_for_browser"} onClick={()=>void execute(async()=>{
         await managedCandidate.beginLogin();await refreshStatus();
         setNotice("Đã mở trình duyệt hệ thống. Xác minh callback trước khi tạo phiên bảo vệ.");
       })}>Thử cấp quyền qua trình duyệt Windows</button>}
+      {state.authorization_status==="callback_validated"&&state.enrollment_available&&<button disabled={busy} onClick={()=>void enroll()}>Cấp quyền và mở kho offline</button>}
       {state.authorization_status!=="not_authorized"&&<button disabled={busy} onClick={()=>void execute(async()=>{
         await managedCandidate.cancelLogin();await refreshStatus();
       })}>Hủy xác thực</button>}

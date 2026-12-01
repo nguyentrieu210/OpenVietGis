@@ -3,6 +3,7 @@
 //! The native app selects an installed binary by a build-pinned SHA256 and an
 //! enrolled Windows slot. The *child* independently verifies OS authority.
 pub mod auth;
+pub mod enrollment;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -415,11 +416,16 @@ impl Native {
         if slot.is_nil() {
             return Err(UNAVAILABLE);
         }
+        Self::spawn_mode(exe, sha256, "--resume", Some(slot))
+    }
+    fn spawn_mode(exe: &Path, sha256: &str, mode: &str, slot: Option<Uuid>) -> Result<Self> {
         trusted_binary(exe, sha256)?;
         let mut cmd = ProcessCommand::new(exe);
-        cmd.arg("--resume")
-            .arg(slot.to_string())
-            .stdin(Stdio::piped())
+        cmd.arg(mode);
+        if let Some(slot) = slot {
+            cmd.arg(slot.to_string());
+        }
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -509,6 +515,45 @@ impl Bridge {
             return Err("MANAGED_ALREADY_OPEN");
         }
         let mut native = Native::spawn(exe, pinned_sha256, slot)?;
+        let status = native.request(Command::Status {})?;
+        if status.get("kind").and_then(Value::as_str) != Some("status") {
+            return Err("MANAGED_PROTOCOL_FAILED");
+        }
+        *guard = Some(native);
+        Ok(status)
+    }
+    /// Consume one PKCE grant over inherited pipes, then accept only a normal
+    /// verified workspace status from the independently pinned native host.
+    pub fn enroll(
+        &self,
+        exe: &Path,
+        pinned_sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+        grant: auth::NativeGrant,
+    ) -> Result<Value> {
+        let mut guard = self.inner.lock().map_err(|_| "MANAGED_LOCKED")?;
+        if guard.is_some() {
+            return Err("MANAGED_ALREADY_OPEN");
+        }
+        if !grant.alive() {
+            return Err("MANAGED_AUTH_EXPIRED");
+        }
+        let mut native = Native::spawn_mode(exe, pinned_sha256, "--enroll", None)?;
+        grant.write_to(&mut native.stdin, profile)?;
+        let status = native.request(Command::Status {})?;
+        if status.get("kind").and_then(Value::as_str) != Some("status") {
+            return Err("MANAGED_PROTOCOL_FAILED");
+        }
+        *guard = Some(native);
+        Ok(status)
+    }
+    /// Profile-bound resume never accepts a renderer-provided slot.
+    pub fn resume_profile(&self, exe: &Path, pinned_sha256: &str) -> Result<Value> {
+        let mut guard = self.inner.lock().map_err(|_| "MANAGED_LOCKED")?;
+        if guard.is_some() {
+            return Err("MANAGED_ALREADY_OPEN");
+        }
+        let mut native = Native::spawn_mode(exe, pinned_sha256, "--resume-profile", None)?;
         let status = native.request(Command::Status {})?;
         if status.get("kind").and_then(Value::as_str) != Some("status") {
             return Err("MANAGED_PROTOCOL_FAILED");

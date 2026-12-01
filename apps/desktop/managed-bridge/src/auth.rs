@@ -56,6 +56,26 @@ impl NativeGrant {
     pub fn alive(&self) -> bool {
         original_deadline_alive(self.issued, self.issued_wall)
     }
+    /// Native transport only: consume the grant; never put credentials into an
+    /// argument list, environment, renderer message, debug log or disk file.
+    pub fn write_to(
+        self,
+        writer: &mut impl std::io::Write,
+        profile: &crate::enrollment::EnrollmentProfile,
+    ) -> Result<()> {
+        if !self.alive() {
+            return Err("MANAGED_AUTH_EXPIRED");
+        }
+        crate::enrollment::write_grant(
+            writer,
+            profile,
+            &self.origin,
+            self.device,
+            self.issued_wall,
+            &self.code,
+            &self.verifier,
+        )
+    }
 }
 struct Pending {
     origin: String,

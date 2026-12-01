@@ -1,28 +1,40 @@
-//! Separate SQLCipher process. The trusted native parent enrolls a slot and owns
-//! the private inherited pipe pair; this executable has no enrollment endpoint.
+//! Separate SQLCipher process. A pinned candidate may enroll its first vault
+//! using a single-use grant over the trusted native parent pipe.
 //! Tauri must never link this crate into its bundled SQLite process.
 #[cfg(target_os = "windows")]
 fn run() -> Result<(), ()> {
-    use ovg_desktop_managed_host::{ipc, platform, session::vault};
+    use ovg_desktop_managed_bridge::enrollment::{read_grant, EnrollmentProfile};
+    use ovg_desktop_managed_host::{enrollment, ipc, platform, session::vault};
     use std::io;
     let args: Vec<_> = std::env::args_os().collect();
-    if args.len() != 3 || args[1] != "--resume" {
-        return Err(());
-    }
-    let value = args[2].to_str().ok_or(())?;
-    let slot = uuid::Uuid::parse_str(value).map_err(|_| ())?;
-    if slot.is_nil() || slot.to_string() != value {
-        return Err(());
-    }
+    let mode = args.get(1).and_then(|s| s.to_str()).ok_or(())?;
     platform::verify_pipes().map_err(|_| ())?;
-    let workspace = vault::resume_registered(slot).map_err(|_| ())?;
+    let mut input = io::stdin().lock();
+    let profile = EnrollmentProfile::configured();
+    let workspace = match mode {
+        "--enroll" if args.len() == 2 => {
+            let profile = profile.map_err(|_| ())?;
+            let grant = read_grant(&mut input, &profile).map_err(|_| ())?;
+            enrollment::enroll_registered(grant, &profile).map_err(|_| ())?
+        }
+        "--resume-profile" if args.len() == 2 => {
+            let profile = profile.map_err(|_| ())?;
+            vault::resume_registered_profile(&profile).map_err(|_| ())?
+        }
+        "--resume" if args.len() == 3 && !EnrollmentProfile::configuration_present() => {
+            // Legacy isolated fixtures only. A pinned enrollment build cannot
+            // skip its own deployment profile by selecting an arbitrary slot.
+            let value = args[2].to_str().ok_or(())?;
+            let slot = uuid::Uuid::parse_str(value).map_err(|_| ())?;
+            if slot.is_nil() || slot.to_string() != value {
+                return Err(());
+            }
+            vault::resume_registered(slot).map_err(|_| ())?
+        }
+        _ => return Err(()),
+    };
     let mut handler = workspace.into_handler().map_err(|_| ())?;
-    ipc::serve(
-        &mut io::stdin().lock(),
-        &mut io::stdout().lock(),
-        &mut handler,
-    )
-    .map_err(|_| ())
+    ipc::serve(&mut input, &mut io::stdout().lock(), &mut handler).map_err(|_| ())
 }
 #[cfg(not(target_os = "windows"))]
 fn run() -> Result<(), ()> {

@@ -257,6 +257,78 @@ impl Vault {
     }
 }
 
+/// First-enrollment candidates refuse any pre-existing workspace, including
+/// incomplete or revoked directories. A fresh authorization changes the server
+/// session identity and must never orphan pending edits by replacing the vault.
+fn check_first_root(root: &Path) -> R<File> {
+    let guard = directory(root, true)?;
+    if fs::read_dir(root)
+        .map_err(|_| Error::Storage)?
+        .next()
+        .is_some()
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(guard)
+}
+pub fn first_enrollment_available() -> R<()> {
+    check_first_root(&platform::managed_root()?).map(|_| ())
+}
+fn reserve_first_slot(root: &Path) -> R<File> {
+    let guard = check_first_root(root)?;
+    // Do not remove/reuse a directory even if it appears empty. This is a
+    // one-shot reservation; a crash requires explicit recovery.
+    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    fs::create_dir(root.join(slot.to_string())).map_err(|_| Error::Conflict)?;
+    Ok(guard)
+}
+
+pub fn install_first_registered(
+    scope: Scope,
+    layers: &[Uuid],
+    trust: ServerTrust,
+    session: NativeSession,
+    package: VerifiedPackage,
+) -> R<Workspace> {
+    let root = platform::managed_root()?;
+    let _guard = reserve_first_slot(&root)?;
+    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    Vault::registered(slot, scope, layers, trust)?.install(session, package)
+}
+
+/// Profile-bound resume repeats the independently pinned origin, project,
+/// layer-set and signing-key check before returning protected data.
+pub fn resume_registered_profile(
+    profile: &ovg_desktop_managed_bridge::enrollment::EnrollmentProfile,
+) -> R<Workspace> {
+    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    let root = platform::managed_root()?.join(slot.to_string());
+    let directory = directory(&root, false)?;
+    let (generation, record) = load(&root, slot)?;
+    let trust = ServerTrust::new(&profile.origin, &profile.key_id, profile.public_key)?;
+    let requested = profile.layers.iter().copied().collect::<BTreeSet<_>>();
+    let stored = record.layers.iter().copied().collect::<BTreeSet<_>>();
+    if record.scope.origin != profile.origin
+        || record.scope.issuer != profile.origin
+        || record.scope.organization != profile.organization
+        || record.scope.project != profile.project
+        || record.key_id != profile.key_id
+        || record.public_key != STANDARD.encode(profile.public_key)
+        || record.layers.len() != profile.layers.len()
+        || stored != requested
+    {
+        // Different installation/profile: do not replace or revoke the old
+        // vault. Its owner may recover the original data with the right build.
+        return Err(Error::Locked);
+    }
+    let vault = Vault::new(root, slot, record.scope.clone(), &profile.layers, trust)?;
+    let workspace = vault.restore(record, generation, directory)?;
+    if workspace.request_edit != profile.request_edit {
+        return Err(Error::Locked);
+    }
+    Ok(workspace)
+}
+
 /// A child process may open only a slot enrolled by a trusted native parent.
 /// Trust material is read only AFTER matching the OS digest and current-user
 /// DPAPI authentication; no server or renderer response can provision it here.

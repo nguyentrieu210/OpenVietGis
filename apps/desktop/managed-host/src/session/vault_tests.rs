@@ -621,7 +621,7 @@ fn windows_registered_sidecar_reopens_offline_over_real_inherited_pipes() {
 #[test]
 #[ignore = "requires actual Windows native EXE in OVG_DESKTOP_SIDECAR_TEST_EXE"]
 fn windows_actual_parent_bridge_reopens_real_native_exe() {
-    use ovg_desktop_managed_bridge::{Bridge, Command as BridgeCommand, enrolled_slot};
+    use ovg_desktop_managed_bridge::{enrolled_slot, Bridge, Command as BridgeCommand};
     let exe = PathBuf::from(
         std::env::var_os("OVG_DESKTOP_SIDECAR_TEST_EXE").expect("reviewed binary path"),
     );
@@ -650,18 +650,57 @@ fn windows_actual_parent_bridge_reopens_real_native_exe() {
           "properties":{"name":DRAFT_NAME,"raw":"-","rank":15}
         }]
       }
-    })).unwrap();
-    assert_eq!(bridge.request(intent).unwrap()["kind"],"queued");
+    }))
+    .unwrap();
+    assert_eq!(bridge.request(intent).unwrap()["kind"], "queued");
     bridge.close(); // Forced native process termination; no credential replay.
 
     let reopened = Bridge::default();
-    assert_eq!(reopened.resume(&exe, &sha, fixture.slot).unwrap()["kind"],"status");
-    let inspected = reopened.request(BridgeCommand::Inspect{operation:operation()}).unwrap();
-    assert_eq!(inspected["intent"]["state"],"queued");
-    assert_eq!(inspected["intent"]["edits"][0]["properties"]["raw"],"-");
-    assert_eq!(inspected["intent"]["edits"][0]["geometry"]["coordinates"],json!([106.7,10.8]));
-    assert_eq!(reopened.request(BridgeCommand::Lock{}).unwrap()["kind"],"closed");
+    assert_eq!(
+        reopened.resume(&exe, &sha, fixture.slot).unwrap()["kind"],
+        "status"
+    );
+    let inspected = reopened
+        .request(BridgeCommand::Inspect {
+            operation: operation(),
+        })
+        .unwrap();
+    assert_eq!(inspected["intent"]["state"], "queued");
+    assert_eq!(inspected["intent"]["edits"][0]["properties"]["raw"], "-");
+    assert_eq!(
+        inspected["intent"]["edits"][0]["geometry"]["coordinates"],
+        json!([106.7, 10.8])
+    );
+    assert_eq!(
+        reopened.request(BridgeCommand::Lock {}).unwrap()["kind"],
+        "closed"
+    );
     fs::write(fixture.root.join(STATE), &*checkpoint).unwrap();
     let denied = Bridge::default().resume(&exe, &sha, fixture.slot);
-    assert!(denied.is_err(),"old encrypted authority may not reopen through parent");
+    assert!(
+        denied.is_err(),
+        "old encrypted authority may not reopen through parent"
+    );
+}
+
+#[test]
+fn windows_first_enrollment_never_overwrites_existing_or_incomplete_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("managed");
+    drop(check_first_root(&root).unwrap());
+    let existing = root.join(Uuid::new_v4().to_string());
+    fs::create_dir(&existing).unwrap();
+    fs::write(existing.join("workspace.db"), b"existing-encrypted-fixture").unwrap();
+    assert_eq!(reserve_first_slot(&root).err(), Some(Error::Conflict));
+    assert_eq!(
+        fs::read(existing.join("workspace.db")).unwrap(),
+        b"existing-encrypted-fixture"
+    );
+    // A separate empty test root can be reserved once; a second enrollment
+    // never overwrites even an incomplete reservation.
+    let fresh = dir.path().join("new-managed");
+    drop(reserve_first_slot(&fresh).unwrap());
+    let slot = fresh.join(ovg_desktop_managed_bridge::enrollment::FIRST_SLOT.to_string());
+    assert!(slot.is_dir());
+    assert_eq!(reserve_first_slot(&fresh).err(), Some(Error::Conflict));
 }

@@ -5,6 +5,7 @@
 pub mod auth;
 mod authority;
 pub mod clock;
+pub mod enrollment;
 pub mod ipc;
 #[cfg(target_os = "windows")]
 pub mod platform;

@@ -385,7 +385,7 @@ export type ManagedCandidateStatus={
  candidate_enabled:boolean;enrolled:boolean;connected:boolean;
  qualified_for_release:boolean;reason:string;
  authorization_status:"not_authorized"|"waiting_for_browser"|"callback_validated";
- native_login_configured:boolean;
+ native_login_configured:boolean;enrollment_available:boolean;project_id:string|null;request_edit:boolean;
 };
 export type ManagedPoint={type:"Point";coordinates:[number,number]};
 export type ManagedFeature={
@@ -404,6 +404,7 @@ export type ManagedCommand=
 export const managedCandidate={
  status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),
  beginLogin:()=>host().core.invoke<"WAITING_FOR_BROWSER">("desktop_managed_begin_login"),
+ completeEnrollment:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_complete_enrollment"),
  cancelLogin:()=>host().core.invoke<void>("desktop_managed_cancel_login"),
  onAuthUpdated:(fn:()=>void)=>host().event?.listen<string>("desktop-managed-auth-updated",()=>fn())??Promise.resolve(()=>{}),
  resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_resume"),

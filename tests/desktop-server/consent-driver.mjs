@@ -63,11 +63,11 @@ async function input(){
 function checkedCallback(raw,request){
  if(typeof raw!=="string"||raw.length>8192)throw Error();
  const url=new URL(raw),params=new URLSearchParams(url.hash.slice(1));
- if(url.origin!==ORIGIN||url.pathname!=="/desktop/callback"||url.port||url.username||url.password||url.search||
+ if(url.protocol!=="openvietgis-desktop:"||url.hostname!=="auth"||url.pathname!=="/callback"||url.port||url.username||url.password||url.search||
   url.href!==raw||Array.from(params.keys()).length!==3||["code","state","iss"].some(key=>params.getAll(key).length!==1)||
   params.get("state")!==request.state||params.get("iss")!==ORIGIN)throw Error();
  const code=params.get("code");
- if(!code||code.length>4096||/\p{Cc}/u.test(code))throw Error();
+ if(!code||!/^ovg_mc_[A-Za-z0-9_-]{43}$/.test(code))throw Error();
  return raw;
 }
 async function consent(){

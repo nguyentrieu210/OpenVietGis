@@ -123,7 +123,22 @@ impl Drop for Callback {
     }
 }
 fn sign_in(f: &Fixture, actor_index: usize, device: Uuid, verify_bad_pkce: bool) -> NativeSession {
-    let (pending, url) = crate::auth::Pending::begin(&f.origin, device).unwrap();
+    use ovg_desktop_managed_bridge::{
+        auth::AuthorizationGate,
+        enrollment::{read_grant, EnrollmentProfile},
+    };
+    let profile = EnrollmentProfile::parse(
+        &f.origin,
+        &f.key_id,
+        &f.public_key_hex,
+        &f.organization_id.to_string(),
+        &f.project_id.to_string(),
+        &f.layer_id.to_string(),
+        "1",
+    )
+    .unwrap();
+    let gate = AuthorizationGate::default();
+    let url = gate.begin(&profile.origin, device).unwrap();
     let mut child = Command::new("/opt/toolchains/node26/bin/node")
         .arg(f.repo_root.join("tests/desktop-server/consent-driver.mjs"))
         .env_remove("DEBUG")
@@ -149,9 +164,21 @@ fn sign_in(f: &Fixture, actor_index: usize, device: Uuid, verify_bad_pkce: bool)
     let bytes = Zeroizing::new(output.stdout);
     assert!(bytes.len() <= 8192);
     let callback: Callback = serde_json::from_slice(&bytes).expect("private callback envelope");
-    let exchange = pending
-        .consume(&callback.callback)
-        .expect("native verifies callback");
+    gate.accept_callback(&callback.callback)
+        .expect("native verifies OS-link-shaped callback");
+    let mut bytes = Zeroizing::new(Vec::new());
+    gate.take_native_grant()
+        .unwrap()
+        .write_to(&mut *bytes, &profile)
+        .unwrap();
+    assert!(
+        gate.take_native_grant().is_err(),
+        "parent grant already consumed"
+    );
+    let grant =
+        read_grant(&mut bytes.as_slice(), &profile).expect("bounded native enrollment frame");
+    let exchange = crate::enrollment::exchange_from_pipe(grant, &profile)
+        .expect("native pipe pinned profile revalidation");
     if verify_bad_pkce {
         let bad = Exchange {
             code: exchange.code.clone(),
