@@ -5,7 +5,7 @@ import {useLocation,useNavigate} from "react-router-dom";
 import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {apiClient} from "./api";
 import {Brand} from "./Brand";
-import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,type AuthMode} from "./route-policy";
+import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,publicCutover,topLevelAuth,type AuthMode} from "./route-policy";
 import {useSession} from "./session";
 
 type Props={mode:AuthMode;lang:"vi"|"en";onClose:()=>void};
@@ -23,7 +23,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    if(!Array.isArray(items)||!items.length){setStatus("error");return;}
    setProviders(items);
    const preferred=items.find(p=>p.id==="keycloak");
-   if(preferred)setProvider(preferred.id);
+   if(preferred&&!topLevelAuth)setProvider(preferred.id);
    setStatus("ready");
   }).catch(()=>{if(active)setStatus("error");});
   return()=>{active=false;};
@@ -39,7 +39,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    if(e.data?.type==="ovg:auth-cancelled"){setNotice(t("Đã hủy đăng nhập. Hãy thử lại.","Sign-in cancelled. Please retry."));setProvider("");}
    if(e.data?.type==="ovg:auth-complete"&&!pending.current){
     pending.current=true;
-    try{const result=await refresh();if(!active)return;if(result.status==="active")navigate(destination,{replace:true});else setNotice(t("Không xác nhận được phiên từ máy chủ.","Server session could not be confirmed."));}
+    try{const result=await refresh();if(!active)return;if(result.status==="active"){if(publicCutover)window.location.replace(destination);else navigate(destination,{replace:true});}else setNotice(t("Không xác nhận được phiên từ máy chủ.","Server session could not be confirmed."));}
     finally{pending.current=false;}
    }
   };
@@ -64,8 +64,8 @@ export function AuthDialog({mode,lang,onClose}:Props){
     <p className="lab-auth-note"><IconSafe/> {t("Xác thực an toàn bằng dịch vụ danh tính hiện có.","Secure authentication through the existing identity service.")}</p>
     {status==="loading"?<div className="lab-centered"><Spin tip={t("Đang kết nối dịch vụ xác thực…","Connecting to identity service…")}/></div>:
     status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Frontend local chưa kết nối API/Keycloak. Không thể đăng nhập cho đến khi dịch vụ được kết nối.","The local frontend is not connected to API/Keycloak. Sign-in requires a working service.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
-    <>{provider==="keycloak"?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
-      {providers.filter(p=>p.id!=="keycloak"||!provider).map(p=>p.id==="keycloak"?<Button key={p.id} type="primary" long onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
+    <>{topLevelAuth&&<Alert type="info" content={mode==="register"?t("Tiếp tục đến Keycloak và chọn đăng ký tài khoản.","Continue to Keycloak and choose registration."):mode==="forgot-password"?t("Tiếp tục đến Keycloak và chọn quên mật khẩu.","Continue to Keycloak and choose password recovery."):t("Xác thực trên trang nhà cung cấp, sau đó quay về hệ thống.","Authenticate on the provider page and return to the application.")}/>}{provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
+      {providers.filter(p=>p.id!=="keycloak"||!provider).map(p=>p.id==="keycloak"&&!topLevelAuth?<Button key={p.id} type="primary" long onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
        <Button key={p.id} long href={loginEndpoint(p.id,destination)} icon={<IconArrowRight/>}>{p.display_name}</Button>)}</>}
     {notice&&<Alert type="info" content={notice}/>}
     {status==="ready"&&provider&&<Button type="text" href={loginEndpoint(provider,destination)} icon={<IconLaunch/>}>{t("Mở trang xác thực riêng","Open provider in a full page")}</Button>}
@@ -93,7 +93,7 @@ export function AuthCallback({lang}:{lang:"vi"|"en"}){
     if(result.status!=="active"){setStatus("error");return;}
     setStatus("done");
     if(window.parent!==window)window.parent.postMessage({type:"ovg:auth-complete"},window.location.origin);
-    else navigate(destination,{replace:true});
+    else if(publicCutover)window.location.replace(destination);else navigate(destination,{replace:true});
   });
   return()=>{alive=false;};
  },[destination,refresh,navigate,rev,location.search]);

@@ -15,7 +15,7 @@ if(process.env.OPENVIETGIS_KEYCLOAK_PROXY_PORT){
 }
 export default defineConfig({
   // BrowserRouter needs origin-relative assets for refreshed nested URLs.
-  base: "/",
+  base: process.env.VITE_OVG_PUBLIC_CUTOVER==="1"?"/ovg084/":"/",
   server: {host:"127.0.0.1",port:8080,strictPort:true,proxy},
   preview: {host:"127.0.0.1",port:8080,strictPort:true,proxy},
 });

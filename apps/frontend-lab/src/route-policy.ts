@@ -24,3 +24,7 @@ export function loginEndpoint(provider:string,destination:string){
  return "/api/v1/auth/login/"+encodeURIComponent(provider)+"?"+new URLSearchParams({return_to:callback,prompt:"login"});
 }
 export const publicRoutes=["/",...publicPaths] as const;
+// Transitional public-site deployment: keep the qualified legacy workbench and
+// native entrypoints authoritative until SPEC 084 reaches feature parity.
+export const publicCutover=import.meta.env.VITE_OVG_PUBLIC_CUTOVER==="1";
+export const topLevelAuth=import.meta.env.VITE_OVG_AUTH_TOP_LEVEL==="1";

@@ -7,7 +7,7 @@ import {applyPreferences,defaults,preferenceKey,readPreferences,writePreferences
 import LandingPage from "./LandingPage";
 import {Brand} from "./Brand";
 import {SessionProvider,useSession} from "./session";
-import {classifyEntry,isAuthPath,publicRoutes,loginPath} from "./route-policy";
+import {classifyEntry,isAuthPath,publicRoutes,loginPath,isProtectedPath,publicCutover} from "./route-policy";
 import "../../../packages/design-tokens/generated/arco-foundations.css";
 import "./styles.css";
 import "./pages.css";
@@ -38,9 +38,12 @@ function ProtectedBoundary({children}:{children:ReactNode}){
  return <main className="lab-auth-standalone"><Brand/><h1>{state.status==="disabled"?"Không có quyền truy cập":"Chưa kết nối dịch vụ"}</h1><Alert type="warning" content={state.status==="disabled"?"Tài khoản bị từ chối hoặc vô hiệu hóa.": "Không xác nhận được phiên qua API local. Dữ liệu dự án vẫn được khóa."}/><Space wrap><Button type="primary" onClick={()=>void refresh()}>Thử lại</Button><Button onClick={()=>navigate(loginPath(location.pathname+location.search+location.hash))}>Đăng nhập</Button><Button href="/">Trang chủ</Button></Space></main>;
 }
 function RoutedApp({preferences,onPreferences}:{preferences:Preferences;onPreferences:(p:Preferences)=>void}){
- const location=useLocation(),navigate=useNavigate(),{refresh}=useSession();
+ const location=useLocation(),navigate=useNavigate(),{refresh,state}=useSession();
  const entry=classifyEntry(location.pathname,location.search,window.location.href);
  const cancelled=new URLSearchParams(location.search).get("auth_cancelled")==="1";
+ const inviteParams=new URLSearchParams(location.hash.slice(1));
+ const legacyInvite=publicCutover&&location.pathname==="/"&&(inviteParams.has("secret")||inviteParams.has("invitation_id"));
+ useEffect(()=>{if(legacyInvite)window.location.replace("/app"+location.search+location.hash);},[legacyInvite,location.search,location.hash]);
  const lang=preferences.locale;
  useEffect(()=>{if(window.top===window.self&&entry==="router"&&!cancelled)void refresh();},[refresh]);
  useEffect(()=>{if(cancelled&&window.parent!==window)window.parent.postMessage({type:"ovg:auth-cancelled"},window.location.origin);},[cancelled]);
@@ -59,12 +62,13 @@ function RoutedApp({preferences,onPreferences}:{preferences:Preferences;onPrefer
    const path=url.pathname+url.search+url.hash;
    if(url.pathname===location.pathname&&url.search===location.search&&url.hash)return;
    event.preventDefault();
+   if(publicCutover&&isProtectedPath(url.pathname)){if(state.status==="active")window.location.assign(path);else navigate(loginPath(path),{state:{publicFrom:location.pathname}});return;}
    navigate(path,{state:isAuthPath(url.pathname)?{publicFrom:publicRoutes.some(p=>p===location.pathname)?location.pathname:"/"}:undefined});
  };
  const publicElement=<LandingPage preferences={preferences} onPreferences={onPreferences} onOpenWorkspace={()=>navigate("/preview")}/>;
  return <div className="ovg-arco-theme" onClick={handleLink}>
   <RouteScroll/>
-  {cancelled?<main className="lab-auth-standalone"><Brand/><h1>{lang==="vi"?"Đã hủy đăng nhập":"Sign-in cancelled"}</h1><Alert type="info" content={lang==="vi"?"Bạn có thể đăng nhập lại khi sẵn sàng.":"You can sign in again when ready."}/><Space><Button type="primary" href="/login">{lang==="vi"?"Đăng nhập lại":"Try again"}</Button><Button href="/">{lang==="vi"?"Trang chủ":"Home"}</Button></Space></main>:
+  {legacyInvite?loading:cancelled?<main className="lab-auth-standalone"><Brand/><h1>{lang==="vi"?"Đã hủy đăng nhập":"Sign-in cancelled"}</h1><Alert type="info" content={lang==="vi"?"Bạn có thể đăng nhập lại khi sẵn sàng.":"You can sign in again when ready."}/><Space><Button type="primary" href="/login">{lang==="vi"?"Đăng nhập lại":"Try again"}</Button><Button href="/">{lang==="vi"?"Trang chủ":"Home"}</Button></Space></main>:
    entry==="callback"?<Suspense fallback={loading}><AuthCallback lang={lang}/></Suspense>:
    entry==="marketplace"?<Navigate replace to={"/plugins"+location.hash}/>:
    entry==="native"?<main className="lab-auth-standalone"><Brand/><h1>Điểm vào ứng dụng native</h1><Alert type="info" content="Frontend Lab HTTP local không xử lý cấp quyền native, QGIS hoặc offline token. Sử dụng ứng dụng/host chính thức đã cấu hình HTTPS. Không chuyển tiếp tham số xác thực."/><Button href="/">Trang chủ</Button></main>:

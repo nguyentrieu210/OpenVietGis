@@ -5,6 +5,7 @@ import {searchCommands} from "@openvietgis/ui-react/commands/discovery";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 import {content,repository} from "../../web-next/src/public-site/release";
 import {Brand} from "./Brand";
+import {publicCutover,isProtectedPath,loginPath} from "./route-policy";
 import {useNavigate,useLocation} from "react-router-dom";
 import "./header.css";
 
@@ -83,7 +84,7 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
    setOpen(null);setMobile(false);closeSearch(false);
    if(entry.action==="workspace"){onOpenWorkspace();return;}
    if(entry.action==="donate"){onDonate();return;}
-   if(entry.href?.startsWith("/")&&!entry.href.startsWith("//"))navigate(entry.href);
+   if(entry.href?.startsWith("/")&&!entry.href.startsWith("//")){if(publicCutover&&isProtectedPath(entry.href)){if(authenticated)window.location.assign(entry.href);else navigate(loginPath(entry.href));}else navigate(entry.href);}
    else if(entry.href)window.location.assign(entry.href);
  }
  useEffect(()=>{
