@@ -15,6 +15,9 @@ const PIXELS: usize = 2_000_000;
 const NODATA: f32 = -9999.;
 const PREVIEW_SIDE: usize = 512;
 
+mod zonal;
+pub(super) use zonal::zonal;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
     Band,
@@ -104,6 +107,21 @@ impl Input {
     }
 
     fn band(&self, index: usize) -> Result<(Vec<f64>, Vec<bool>)> {
+        self.band_window(
+            index,
+            (0, 0),
+            self.ds.raster_size(),
+            "Complex-valued bands are unsupported",
+        )
+    }
+
+    fn band_window(
+        &self,
+        index: usize,
+        offset: (isize, isize),
+        size: (usize, usize),
+        complex_error: &str,
+    ) -> Result<(Vec<f64>, Vec<bool>)> {
         if !(1..=self.ds.raster_count()).contains(&index) {
             return Err("Band index outside raster".into());
         }
@@ -112,10 +130,12 @@ impl Input {
             gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband()))
         } != 0
         {
-            return Err("Complex-valued bands are unsupported".into());
+            return Err(complex_error.into());
         }
-        let raw = band.read_band_as::<f64>()?;
-        let mask = band.open_mask_band()?.read_band_as::<u8>()?;
+        let raw = band.read_as::<f64>(offset, size, size, None)?;
+        let mask = band
+            .open_mask_band()?
+            .read_as::<u8>(offset, size, size, None)?;
         let (scale, offset, nodata) = (
             band.scale().unwrap_or(1.),
             band.offset().unwrap_or(0.),

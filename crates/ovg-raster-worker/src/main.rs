@@ -270,7 +270,7 @@ fn terrain(path: &Path) -> Result<Value> {
 fn run() -> Result<Value> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("Expected a staged GeoTIFF")?;
-    let _limits = limits(first == "--contour")?;
+    let _limits = limits(first == "--contour" || first == "--zonal")?;
     for (key, value) in [
         ("PROJ_NETWORK", "OFF"),
         ("GDAL_NUM_THREADS", "1"),
@@ -330,6 +330,14 @@ fn run() -> Result<Value> {
                 .parse::<f64>()
                 .map_err(|_| "Contour interval must be positive")?;
             analyze::contour(Path::new(&source), band, interval)
+        }
+        (Some(source), Some(band), Some(config), None) if first == "--zonal" => {
+            let band = band
+                .to_str()
+                .ok_or("Band index outside raster")?
+                .parse::<usize>()
+                .map_err(|_| "Band index outside raster")?;
+            analyze::zonal(Path::new(&source), band, Path::new(&config))
         }
         _ => Err("Expected a staged GeoTIFF or bounded GCP solve".into()),
     }

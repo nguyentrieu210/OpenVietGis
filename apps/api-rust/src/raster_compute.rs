@@ -967,19 +967,14 @@ async fn report(
         )
         .await
         .map_err(|_| invalid("Raster workspace unavailable"))?;
-        worker(
+        native_worker_with_timeout(
             &scratch,
-            "persistent_raster_worker.py",
             &[
-                source.to_string_lossy().into_owned(),
-                "-".to_owned(),
-                method.to_owned(),
-                band.to_string(),
-                "1".to_owned(),
-                scratch.0.to_string_lossy().into_owned(),
-                config.to_string_lossy().into_owned(),
+                OsStr::new("--zonal"),
+                source.as_os_str(),
+                OsStr::new(&band.to_string()),
+                config.as_os_str(),
             ],
-            true,
             65,
             4_000_000,
         )
