@@ -1,7 +1,9 @@
 //! Real SQLCipher data-plane tests. Transport deliberately has no network.
 use ed25519_dalek::{Signer, SigningKey};
 use ovg_desktop_managed_host::{
-    ipc::{BoundWorkspace, Command, Data, Edit, Geometry, Handler, Intent, OperationState},
+    ipc::{
+        BoundWorkspace, Command, Data, Edit, Geometry, Handler, Intent, OperationState, SyncPhase,
+    },
     Coordinator, Error, HostClock, HumanTransport, Response, Route,
 };
 use ovg_managed_mobile::{
@@ -105,7 +107,14 @@ impl HumanTransport for Offline {
                     .receipt_reads
                     .set(self.server.receipt_reads.get() + 1);
                 let receipt = self.server.receipt.borrow();
-                let receipt = receipt.as_ref().unwrap();
+                let Some(receipt) = receipt.as_ref() else {
+                    return Ok(Response {
+                        status: 404,
+                        final_url: route.url(&self.scope)?,
+                        content_type: "application/json".into(),
+                        bytes: vec![],
+                    });
+                };
                 assert_eq!(&receipt.operation_id, id);
                 serde_json::to_value(receipt).unwrap()
             }
@@ -872,4 +881,175 @@ fn ipc_replacement_draft_recovers_raw_json_rechecks_revision_and_queues_exact_on
             ..
         })
     ));
+}
+
+#[test]
+fn sync_cycle_preserves_local_queue_until_authorized_and_receipt_is_reconciled() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    let first = Uuid::from_u128(40);
+    let second = Uuid::from_u128(41);
+    for operation in [first, second] {
+        w.dispatch(Command::Queue {
+            intent: f.edit(operation),
+        })
+        .unwrap();
+    }
+
+    assert!(matches!(w.dispatch(Command::SyncStatus {}),
+        Ok(Data::SyncStatus { progress }) if progress.queued == 2
+            && progress.cursor == 10 && progress.uncertain == 0));
+    assert_eq!(f.network_attempts.get(), 0);
+    assert!(matches!(
+        w.dispatch(Command::SyncStep { allow_upload: true }),
+        Err(Error::Offline)
+    ));
+    assert_eq!(f.server.posts.get(), 0);
+
+    f.server.online.set(true);
+    assert!(
+        matches!(w.dispatch(Command::SyncStep { allow_upload: false }),
+        Ok(Data::SyncStepped { phase: SyncPhase::Checked, progress })
+        if progress.queued == 2)
+    );
+    assert_eq!(f.server.posts.get(), 0);
+    assert!(matches!(
+        w.dispatch(Command::SyncStep { allow_upload: true }),
+        Err(Error::Unknown)
+    ));
+    assert_eq!(f.server.posts.get(), 1);
+    assert!(matches!(w.dispatch(Command::SyncStatus {}),
+        Ok(Data::SyncStatus { progress }) if progress.queued == 1 && progress.uncertain == 1));
+
+    let receipt = f.server.receipt.borrow_mut().take().unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncStep { allow_upload: true }),
+        Err(Error::Unknown)
+    ));
+    assert_eq!(
+        f.server.posts.get(),
+        1,
+        "missing receipt must never authorize replay"
+    );
+    *f.server.receipt.borrow_mut() = Some(receipt);
+    assert!(
+        matches!(w.dispatch(Command::SyncStep { allow_upload: true }),
+        Ok(Data::SyncStepped { phase: SyncPhase::ReceiptReconciled, progress })
+        if progress.uncertain == 0 && progress.awaiting_delta == 1 && progress.cursor == 10)
+    );
+    assert_eq!(f.server.posts.get(), 1);
+
+    assert!(
+        matches!(w.dispatch(Command::SyncStep { allow_upload: true }),
+        Ok(Data::SyncStepped { phase: SyncPhase::Checked, progress })
+        if progress.awaiting_delta == 1 && progress.queued == 1)
+    );
+    assert_eq!(
+        f.server.posts.get(),
+        1,
+        "receipt alone is not a fresh replica"
+    );
+
+    *f.server.delta.borrow_mut() = Some(json!({
+        "reset_required":false,"next_cursor":11,"permission_epoch":1,"has_more":false,
+        "changes":[{"cursor":11,"layer_id":f.layer,"source_id":f.source,
+            "content_revision":"c".repeat(64),"upserts":[],"removals":["f1"]}]
+    }));
+    assert!(
+        matches!(w.dispatch(Command::SyncStep { allow_upload: true }),
+        Ok(Data::SyncStepped { phase: SyncPhase::Checked, progress })
+        if progress.cursor == 11 && progress.awaiting_delta == 0 && progress.conflicts == 1)
+    );
+    assert_eq!(f.server.posts.get(), 1);
+    assert!(matches!(
+        w.dispatch(Command::State { operation: second }),
+        Ok(Data::State {
+            state: OperationState::Conflict,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn sync_cycle_stops_after_partial_delta_and_on_revoked_authority() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    let operation = Uuid::from_u128(50);
+    w.dispatch(Command::Queue {
+        intent: f.edit(operation),
+    })
+    .unwrap();
+    f.server.online.set(true);
+    *f.server.delta.borrow_mut() = Some(json!({
+        "reset_required":false,"next_cursor":11,"permission_epoch":1,
+        "has_more":true,"changes":[]
+    }));
+    assert!(
+        matches!(w.dispatch(Command::SyncStep { allow_upload: true }),
+        Ok(Data::SyncStepped { phase: SyncPhase::MoreDelta, progress })
+        if progress.cursor == 11 && progress.queued == 1)
+    );
+    assert_eq!(f.server.posts.get(), 0);
+    *f.server.delta.borrow_mut() = None;
+    f.server.deny_session.set(true);
+    assert!(matches!(
+        w.dispatch(Command::SyncStep { allow_upload: true }),
+        Err(Error::Locked)
+    ));
+    assert!(matches!(
+        w.dispatch(Command::SyncStatus {}),
+        Err(Error::Locked)
+    ));
+    assert!(!f.active.load(Ordering::Acquire));
+    assert_eq!(f.server.posts.get(), 0);
+}
+
+#[test]
+fn sync_commands_cross_the_existing_framed_bridge_contract() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    let operation = Uuid::from_u128(60);
+    w.dispatch(Command::Queue {
+        intent: f.edit(operation),
+    })
+    .unwrap();
+    f.server.online.set(true);
+
+    let mut input = Vec::new();
+    for (id, command) in [
+        (1, ovg_desktop_managed_bridge::Command::SyncStatus {}),
+        (
+            2,
+            ovg_desktop_managed_bridge::Command::SyncStep {
+                allow_upload: false,
+            },
+        ),
+    ] {
+        let payload = serde_json::to_vec(&json!({"version":1,"id":id,"command":command})).unwrap();
+        input.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        input.extend_from_slice(&payload);
+    }
+    let mut output = Vec::new();
+    ovg_desktop_managed_host::ipc::serve(&mut Cursor::new(input), &mut output, &mut w).unwrap();
+    let mut offset = 0usize;
+    for (id, kind) in [(1, "sync_status"), (2, "sync_stepped")] {
+        let len = u32::from_be_bytes(output[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        let reply: serde_json::Value =
+            serde_json::from_slice(&output[offset..offset + len]).unwrap();
+        offset += len;
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["outcome"]["status"], "ok");
+        assert_eq!(reply["outcome"]["data"]["kind"], kind);
+        assert_eq!(reply["outcome"]["data"]["progress"]["queued"], 1);
+        if id == 2 {
+            assert_eq!(reply["outcome"]["data"]["phase"], "checked");
+        }
+    }
+    assert_eq!(offset, output.len());
+    assert_eq!(f.server.posts.get(), 0);
 }

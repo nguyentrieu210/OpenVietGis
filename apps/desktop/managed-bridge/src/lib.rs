@@ -252,6 +252,12 @@ pub enum Command {
         operation: Uuid,
     },
     Pull {},
+    /// Local status only; does not establish network connectivity.
+    SyncStatus {},
+    /// One bounded foreground sync cycle. New upload requires explicit opt-in.
+    SyncStep {
+        allow_upload: bool,
+    },
     Send {
         operation: Uuid,
     },
@@ -267,6 +273,8 @@ impl Command {
             Self::Status {}
             | Self::WorkbenchGet {}
             | Self::Pull {}
+            | Self::SyncStatus {}
+            | Self::SyncStep { .. }
             | Self::Close {}
             | Self::Lock {} => true,
             Self::WorkbenchSave { expected, state } => {

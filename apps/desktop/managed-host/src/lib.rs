@@ -428,6 +428,18 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let r = self.store.inspect_intent(&c, id);
         self.store_result(r)
     }
+    /// Local-only inspection for the bound workspace. All network actions
+    /// must still go through pull/send/recover and the host's identity checks.
+    pub(crate) fn sync_plan(
+        &mut self,
+        sources: &[Uuid],
+        allow_upload: bool,
+    ) -> R<ovg_managed_mobile::sync::SyncPlan> {
+        let c = self.checked_clock()?;
+        let r = self.store.sync_plan(&c, sources, allow_upload);
+        self.store_result(r)
+    }
+
     pub fn outbox_status(&mut self, after: Option<&str>, limit: usize) -> R<Vec<Value>> {
         if after.is_some_and(|id| !valid_operation(id)) {
             return Err(Error::Invalid);
