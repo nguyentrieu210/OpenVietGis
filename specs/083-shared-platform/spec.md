@@ -21,6 +21,14 @@ Nghiệm thu chợ ứng dụng bằng hai hành trình. Người quản trị t
 
 Với tem số nhà, bắt đầu từ phương án đã duyệt trong Workbench. Chọn lô cuối, tải PDF, quét một tem trên trang đó và xác nhận bản đồ chọn đúng công trình trong đúng dự án. Kiểm cả đường dẫn có tiếng Việt, tài khoản ngoài dự án và số đã bị thu hồi trước lúc in. Dùng cùng bộ hồ sơ khi nghiệm thu bằng Chromium, máy in và camera điện thoại. Ghi kết quả riêng cho mỗi thiết bị.
 
+### Một Workbench, hai cách chạy
+
+Phát hành trên trình duyệt và dưới dạng ứng dụng Desktop. Cả hai mở cùng một Workbench. Khi mở cùng dự án với cùng quyền, chế độ, kích thước cửa sổ và tùy chọn, người dùng thấy cùng cây lớp, bản đồ, bảng thuộc tính, lệnh, phím tắt, hộp thoại, trạng thái chỉnh sửa và chợ plugin. Một thay đổi giao diện ở một trong các vùng này phải có hiệu lực ở cả hai bản qua cùng component.
+
+Tách nơi lưu dự án khỏi trạng thái kết nối. Hiển thị nơi lưu trong luồng Mở/Lưu và hiển thị Online/Offline của dự án ở cùng một vị trí trên cả hai bản. Khi rớt mạng giữa lúc sửa, giữ nguyên bản đồ, lớp đang chọn, bản nháp và lịch sử thao tác. Cho biết dữ liệu nào đã lưu trên thiết bị, thay đổi nào còn chờ đồng bộ và cách giải quyết xung đột sau khi có mạng lại. Chỉ báo “đã đồng bộ” khi máy chủ xác nhận. Một lệnh phụ thuộc mạng giữ nguyên vị trí và giải thích điều kiện để chạy.
+
+Nghiệm thu bằng cùng một bộ dữ liệu trên cả bốn tổ hợp Web/Windows Desktop × Online/Offline. Với mỗi tổ hợp, mở dự án, tìm lớp, chọn và sửa đối tượng, hoàn tác, lưu, đóng rồi mở lại. Ngắt mạng giữa lúc sửa và nối lại khi bản trên máy chủ đã thay đổi. Đối chiếu ảnh cùng kích thước, trạng thái lựa chọn, số đối tượng, hình học, thuộc tính và kết quả đồng bộ. Chạy lại trên các hệ điều hành Desktop được hỗ trợ trước khi phát hành.
+
 ## Hợp đồng dùng chung
 
 Khi nghiệm thu bản in GIS, dùng một công trình đo bằng GPS và một tuyến lưu bằng hệ tọa độ phẳng. Mở bản in trong trình đọc PDF và trình soạn thảo DOCX. Đối chiếu vị trí công trình với tuyến trên cả sơ đồ tổng thể, chi tiết và lân cận. Trên Workbench, đổi công trình khi lịch sử đang tải, kiểm đúng tên và mã hồ sơ sau khi tải tệp, rồi thử cùng thao tác bằng tài khoản thiếu quyền.

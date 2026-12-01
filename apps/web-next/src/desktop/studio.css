@@ -118,3 +118,12 @@
 .studio-feature-dialog .live-modal-body { min-height: 0; overflow: auto; padding: 0 16px; }
 .studio-feature-dialog footer { justify-content: flex-end; border-top: 1px solid var(--ovg-ui-line); }
 .studio-feature-dialog .ovg-form-field small { color: var(--ovg-ui-danger, #a52b26); }
+.ovg-project-layers .ovg-project-layer-filter{display:flex;align-items:center;gap:5px;min-width:0;align-self:stretch;margin:3px 0;padding:0 5px;border:1px solid var(--ovg-ui-line-strong);border-radius:3px}
+.ovg-project-layers .ovg-project-layer-filter input{flex:1;min-width:0;border:0;background:transparent;color:inherit}
+.ovg-local-layer-tree{width:100%;min-width:0}
+.ovg-local-layer-tree .ovg-project-layer-row{display:flex;align-items:center;gap:4px;min-width:0;min-height:26px;padding:0 3px}
+.ovg-local-layer-tree .ovg-project-layer-row.active{background:var(--ovg-ui-panel);box-shadow:inset 2px 0 var(--ovg-ui-primary)}
+.ovg-local-layer-tree .qgis-layer-name{display:flex;align-items:center;justify-content:flex-start;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border:0}
+.ovg-local-layer-tree .qgis-layer-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-local-layer-tree .ovg-gis-symbol{width:24px;height:18px;flex:none}
+.ovg-local-layer-tree button.ovg-v2-button{min-height:22px;padding:2px 4px;margin:0;border:0;background:transparent}

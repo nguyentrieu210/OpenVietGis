@@ -381,3 +381,11 @@ Web, Studio Windows và trang khảo sát ngoại tuyến của Web dùng `Proje
 Trong bản Web, chọn **Online → Mở gói khảo sát offline** rồi **Offline → Mở dự án online** để trở lại đúng tổ chức và dự án. Gói đã tải được đọc trên thiết bị khi trình duyệt mất mạng. Kiểm tải lại, sửa đối tượng, nối mạng và nhận biên nhận trong `tests/offline-client/r013-client.spec.ts`. Nút mở chế độ thuộc dự án đang chọn, còn trạng thái kết nối mạng được hiển thị trong trang khảo sát. Trên bản Studio standalone, kho cục bộ đang hoạt động. Host hiện khai báo managed và cloud đều tắt.
 
 Còn cần hợp nhất nội dung cây lớp, các thanh công cụ và biểu mẫu trong panel, giữ vùng nhìn và đối tượng đang chọn khi chuyển giữa hai chế độ trên Web, và nối adapter dự án máy chủ cho Desktop. Việc đọc được bản ghi trên máy và kết quả bài thử với dịch vụ mô phỏng chưa nghiệm thu chuyển Online/Offline giữa hai thiết bị.
+
+### Cây lớp trên Web và Desktop
+
+Hai host dùng `ProjectLayerTree.tsx` để vẽ hàng lớp, ô hiển thị, nút chọn lớp và bộ lọc. Tìm kiếm nhận tiếng Việt có hoặc không dấu. Các phím ↑, ↓, Home và End đi qua các lớp đang hiện trong cây. Trên Desktop, chỉ chuyển tiêu điểm sau khi ứng dụng đã mở thành công lớp đích. Khi có bản nháp chặn đổi lớp, dự án giữ lớp đang làm việc.
+
+Trên Web, Chromium kiểm tra lọc và xóa lọc, chọn nhiều lớp bằng bàn phím, menu ngữ cảnh và bảng thuộc tính. Trên Windows, `spec083-studio-webview2-smoke.mjs` tạo lớp “Mốc nghiệm thu”, lọc bằng “moc nghiem”, đổi lớp bằng phím, bật/tắt lớp nền rồi ghi và mở lại đối tượng trong GeoPackage. Hai kịch bản dùng bộ dữ liệu khác nhau. Các nhóm lớp, nguồn raster, công cụ biên tập và nội dung bảng thuộc tính vẫn còn đường triển khai riêng.
+
+Ca cũ `qgis-workspace-smoke.mjs` dừng trước thao tác cây lớp ở bước chờ 300 đối tượng. Fixture trả HTTP 404 cho yêu cầu xác minh quyền dự án. Đây là hạng mục sửa fixture còn mở, ca này chưa đạt.

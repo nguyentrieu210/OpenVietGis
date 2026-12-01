@@ -101,6 +101,13 @@ try{
 
  const first=page.locator('[data-layer-id="layer1"] .qgis-layer-name'), second=page.locator('[data-layer-id="layer2"] .qgis-layer-name');
  await first.waitFor();await second.waitFor();
+ const layerFilter=page.getByRole("textbox",{name:"Lọc lớp theo tên"});
+ await layerFilter.fill("BUILDINGS");
+ await expect(first).toBeVisible();
+ await expect(second).toHaveCount(0);
+ await page.getByRole("button",{name:"Xóa lọc lớp",exact:true}).click();
+ await expect(layerFilter).toBeFocused();
+ await expect(second).toBeVisible();
  if(process.env.OVG_RIBBON_ONLY==="1"){
   await first.click();
   const ribbon=page.getByTestId("gis-ribbon");
@@ -551,7 +558,7 @@ try{
  await properties.getByRole("button",{name:"Hủy",exact:true}).click();await properties.waitFor({state:"detached"});
  console.log("PASS synthetic Chromium: expression validation and cancel");
  await page.keyboard.press("Control+k");await command.fill("ATTR");await command.press("Enter");
- const table=page.getByRole("region",{name:"Bảng thuộc tính"}).or(page.locator("section.qgis-table"));await table.waitFor();
+ const table=page.locator("section.qgis-table");await table.waitFor();
  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
  const dataRow=table.locator("tbody tr").first();await dataRow.click();
  assert.ok(await dataRow.getByRole("checkbox").isChecked());

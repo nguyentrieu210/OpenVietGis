@@ -90,7 +90,7 @@ try{
  await sourceLayer.selectOption('survey');
  assert.ok(await page.getByLabel('Giữ kiểu trường nguồn').isChecked());
  await page.getByRole('button',{name:'Tạo lớp từ bảng',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('.ovg-layer-chip button[aria-pressed="true"]')?.textContent==='survey');
+ await page.waitForFunction(()=>document.querySelector('.ovg-local-layer-tree .qgis-layer-name[aria-pressed="true"]')?.textContent==='survey');
  const imported=await page.evaluate(()=>window.__calls.find(c=>c.command==='desktop_create_layer').args);
  assert.deepEqual(imported,{handle:'h-p1',name:'survey',grant:'source',table:'survey',preserveSchema:true});
  await page.getByRole('button',{name:'Công cụ khác',exact:true}).click();

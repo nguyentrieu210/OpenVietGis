@@ -1,3 +1,4 @@
+import {LayerFilter, LayerName, LayerVisibility, ProjectLayerRow, layerSearchText} from "../ProjectLayerTree";
 import {SymbolEditor,SymbolPreview} from "@openvietgis/ui-react/gis";
 import {symbolFor,storedSymbol,presentationSignature} from "./layer-presentation";
 import {Button,Input} from "@openvietgis/ui-react";
@@ -145,13 +146,36 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  },[configurationDirty,savedPresentation,ensure]);
  useEffect(()=>{onLifecycle?.({save:saveDocument,discard:discardDocument});return()=>onLifecycle?.(null)},[onLifecycle,saveDocument,discardDocument]);
  const overlays=ordered.filter(id=>visible.includes(id)).filter(id=>id!==active&&!!handles[id]).map(id=>({id,handle:handles[id]!,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id,style:styleFor(id)}));
+ const query=layerSearchText(layerQuery.trim());
+ const treeLayers=ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).filter(layer=>layerSearchText(layer.name).includes(query));
+ const treeOrder=treeLayers.map(layer=>layer.id);
  const layerPanel=<div className="ovg-project-layers" aria-label="Quản lý lớp">
-     <strong>Lớp dự án</strong><Input aria-label="Tìm lớp" placeholder="Tìm lớp" value={layerQuery} onChange={e=>setLayerQuery(e.target.value)}/>
-     {ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).filter(l=>l.name.toLocaleLowerCase("vi").includes(layerQuery.trim().toLocaleLowerCase("vi"))).map(l=><span key={l.id} className="ovg-layer-chip">
-       <input aria-label={"Hiển thị "+l.name} type="checkbox" checked={visible.includes(l.id)} disabled={busy||active===l.id} onChange={()=>void run(()=>toggle(l.id))}/>
-       <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/><Button disabled={busy} aria-pressed={active===l.id} onClick={()=>void run(()=>select(l.id))}>{l.name}</Button>
-       <Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button><Button disabled={busy||!presentation} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
-     </span>)}
+     <strong>Lớp dự án</strong><LayerFilter value={layerQuery} onChange={setLayerQuery}/>
+     <div role="tree" aria-label="Lớp dự án" className="ovg-local-layer-tree">
+       {treeLayers.map(l=><ProjectLayerRow key={l.id} id={l.id} selected={active===l.id} className={active===l.id?"active":""}>
+         <LayerVisibility label={"Hiển thị "+l.name} checked={visible.includes(l.id)} disabled={busy||active===l.id}
+           title={active===l.id?"Chọn lớp khác để ẩn lớp đang làm việc":undefined} onChange={()=>void run(()=>toggle(l.id))}/>
+         <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/>
+         <LayerName id={l.id} name={l.name} order={treeOrder} title={l.name} aria-pressed={active===l.id} aria-disabled={busy}
+           onClick={()=>void run(()=>select(l.id))}
+           onNavigate={(next,event)=>{
+             const tree=event.currentTarget.closest('[role="tree"]');
+             void run(async()=>{
+               await select(next);
+               tree?.querySelector<HTMLButtonElement>(`[data-layer-id="${CSS.escape(next)}"] .qgis-layer-name`)?.focus();
+             });
+           }}
+           onKeyDown={event=>{
+             if(event.altKey&&(event.key==="ArrowUp"||event.key==="ArrowDown")){
+               event.preventDefault();
+               if(!busy&&presentation)move(l.id,event.key==="ArrowUp"?-1:1);
+             }
+           }}/>
+         <Button disabled={busy||!presentation||l.id===ordered[0]} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button>
+         <Button disabled={busy||!presentation||l.id===ordered.at(-1)} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
+       </ProjectLayerRow>)}
+     </div>
+     {treeLayers.length===0&&<p role="status">Không có lớp phù hợp.</p>}
      <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>
      <Button disabled={busy} onClick={()=>void run(async()=>{const c=await desktop.inspectGPKG(rootHandle);if(c){setCatalog(c);setTable(singleLocalImportLayer(c.layers))}})}>Nhập lớp từ GPKG</Button>
      {catalog&&<><ImportLayerSelect options={localImportOptions(catalog.layers)} value={table} onChange={setTable} disabled={busy}/>
