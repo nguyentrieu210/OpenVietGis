@@ -60,8 +60,8 @@ fn verify_qgis_geopackage(print: bool) {
     assert_eq!(row["attributes"]["name"], "Đo đạc");
     let id = Uuid::parse_str(row["id"].as_str().unwrap()).unwrap();
     let revised = json!({"type":"Point","coordinates":[106.5,11.25]});
-    host.reshape(open.handle, id, "1".into(), revised.clone()).unwrap();
-    assert!(host.reshape(open.handle, id, "1".into(), source["features"][0]["geometry"].clone()).is_err());
+    host.reshape(open.handle, id, "1".into(), revised.clone(),None).unwrap();
+    assert!(host.reshape(open.handle, id, "1".into(), source["features"][0]["geometry"].clone(),None).is_err());
     let mut edited_attrs = row["attributes"].clone();
     edited_attrs["rank"] = json!(7);
     host.update_attributes(open.handle, id, "2".into(), edited_attrs.clone()).unwrap();
@@ -214,6 +214,35 @@ fn quota_failure_does_not_commit_partial_feature(){
  assert_eq!(rows,committed);
 }
 #[test]
+fn combined_feature_edit_rejects_invalid_and_stale_drafts_without_partial_writes(){
+    let dir=tempfile::tempdir().unwrap();
+    let host=Host::new(dir.path().into()).unwrap();
+    let workspace=host.open(host.create().unwrap().id).unwrap().handle;
+    let id=Uuid::new_v4();
+    host.edit(workspace,Uuid::new_v4(),id,"0".into(),Some("point".into()),vec![106.,11.],json!({"name":"A"})).unwrap();
+    let original=host.feature(workspace,id).unwrap();
+    let target=json!({"type":"Point","coordinates":[107.,12.]});
+    let attributes=json!({"name":"B"});
+    for (revision,geometry,properties) in [
+        ("0",target.clone(),attributes.clone()),
+        ("1",json!({"type":"Point","coordinates":[107.,12.,1.]}),attributes.clone()),
+        ("1",target.clone(),json!([])),
+    ]{
+        assert!(host.reshape(workspace,id,revision.into(),geometry,Some(properties)).is_err());
+        assert_eq!(host.feature(workspace,id).unwrap(),original);
+    }
+    host.reshape(workspace,id,"1".into(),target.clone(),Some(attributes.clone())).unwrap();
+    let saved=host.feature(workspace,id).unwrap();
+    assert_eq!(saved["revision"],"2");
+    assert_eq!(saved["attributes"],attributes);
+    assert_eq!(saved["geometry"],target);
+    assert!(host.history(workspace,false).unwrap());
+    let undone=host.feature(workspace,id).unwrap();
+    assert_eq!(undone["attributes"],original["attributes"]);
+    assert_eq!(undone["geometry"],original["geometry"]);
+}
+
+#[test]
 fn mvt_revision_cache_and_workspace_isolation(){
  let dir=tempfile::tempdir().unwrap();let h=Host::new(dir.path().to_path_buf()).unwrap();let p=h.create().unwrap();let w=h.open(p.id).unwrap();let id=Uuid::new_v4();
  h.edit(w.handle,Uuid::new_v4(),id,"0".into(),Some("point".into()),vec![106.,11.],json!({})).unwrap();
@@ -222,7 +251,7 @@ fn mvt_revision_cache_and_workspace_isolation(){
  assert!(h.vector_tile(w.handle,Uuid::new_v4(),1,0,0,0).is_err());
  let p=h.attributes(w.handle,"0".into(),100,"".into()).unwrap();
  let cursor=p["next"].as_str().unwrap().to_string();
- h.reshape(w.handle,id,"1".into(),json!({"type":"Point","coordinates":[107.,12.]})).unwrap();
+ h.reshape(w.handle,id,"1".into(),json!({"type":"Point","coordinates":[107.,12.]}),None).unwrap();
  assert!(h.vector_tile(w.handle,w.handle,1,0,0,0).is_err());
  assert!(h.attributes(w.handle,cursor,100,"".into()).is_err());
  assert_ne!(tile,h.vector_tile(w.handle,w.handle,2,0,0,0).unwrap());

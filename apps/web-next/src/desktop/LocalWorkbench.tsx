@@ -402,19 +402,27 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     await desktop.edit(handle,{command:crypto.randomUUID(),id:crypto.randomUUID(),revision:"0",kind:k,xy:[...draft.current],attributes:{}});
     clearDraft();await afterMutation();
   });
-  const update=()=>run(async()=>{
-    if(!selected)return;if(geometryText!==JSON.stringify(selected.geometry,null,2))throw Error("Còn bản nháp hình học; hãy ghi cả hai bằng lệnh lưu tài liệu hoặc hủy phần hình học trước.");const a:unknown=JSON.parse(attrs);
-    if(typeof a!=="object"||a===null||Array.isArray(a))throw Error("Thuộc tính phải là JSON object");
-    await desktop.updateAttributes(handle,selected.id,selected.revision,a as Record<string,unknown>);
+  const saveSelected=async()=>{
+    if(!selected)return;
+    const attrsChanged=attrs!==JSON.stringify(selected.attributes,null,2);
+    const geometryChanged=geometryText!==JSON.stringify(selected.geometry,null,2);
+    if(!attrsChanged&&!geometryChanged)return;
+    let attributes:Record<string,unknown>|undefined;
+    if(attrsChanged){
+      const value:unknown=JSON.parse(attrs);
+      if(typeof value!=="object"||value===null||Array.isArray(value))throw Error("Thuộc tính phải là JSON object");
+      attributes=value as Record<string,unknown>;
+    }
+    if(geometryChanged){
+      const geometry:unknown=JSON.parse(geometryText);
+      if(!geometry||typeof geometry!=="object")throw Error("Hình học không hợp lệ");
+      if(attributes)await desktop.updateFeature(handle,selected.id,selected.revision,geometry,attributes);
+      else await desktop.reshape(handle,selected.id,selected.revision,geometry);
+    }else if(attributes){
+      await desktop.updateAttributes(handle,selected.id,selected.revision,attributes);
+    }
     await afterMutation();
-  });
-  const reshape=()=>run(async()=>{
-    if(!selected)return;if(attrs!==JSON.stringify(selected.attributes,null,2))throw Error("Còn bản nháp thuộc tính; hãy ghi cả hai bằng lệnh lưu tài liệu hoặc hủy phần thuộc tính trước.");
-    const g:unknown=JSON.parse(geometryText);
-    if(!g||typeof g!=="object")throw Error("Hình học không hợp lệ");
-    await desktop.reshape(handle,selected.id,selected.revision,g);
-    await afterMutation();
-  });
+  };
   const remove=()=>run(async()=>{
     if(!selected||!allowDiscard()||!window.confirm("Xóa đối tượng đã chọn? Có thể hoàn tác."))return;
     await desktop.edit(handle,{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}});
@@ -425,21 +433,17 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const draftDirty=!!kind||vertexMode||dirtyFields;
   const saveLifecycle=useCallback(async()=>{
     if(working.current)return false;
+    working.current=true;setBusy(true);
     try{
       if(mode.current){
         const k=mode.current;validateDrawing(k,draft.current);
         await desktop.edit(handle,{command:crypto.randomUUID(),id:crypto.randomUUID(),revision:"0",kind:k,xy:[...draft.current],attributes:{}});clearDraft();await afterMutation();return true;
       }
-      if(selected&&dirtyFields){
-        const id=selected.id;let revision=selected.revision;
-        const attrsChanged=attrs!==JSON.stringify(selected.attributes,null,2),geometryChanged=geometryText!==JSON.stringify(selected.geometry,null,2);
-        if(attrsChanged){const value:unknown=JSON.parse(attrs);if(typeof value!=="object"||value===null||Array.isArray(value))throw Error("Thuộc tính phải là JSON object");await desktop.updateAttributes(handle,id,revision,value as Record<string,unknown>);if(geometryChanged)revision=(await desktop.feature(handle,id)).revision;}
-        if(geometryChanged){const geometry:unknown=JSON.parse(geometryText);if(!geometry||typeof geometry!=="object")throw Error("Hình học không hợp lệ");await desktop.reshape(handle,id,revision,geometry);}
-        await afterMutation();return true;
-      }
+      if(selected&&dirtyFields){await saveSelected();return true}
       if(vertexMode){setVertexMode(false);return true}
       return true;
     }catch(e){if(alive.current)setNotice(String(e));return false}
+    finally{working.current=false;if(alive.current)setBusy(false)}
   },[handle,selected,dirtyFields,attrs,geometryText,vertexMode]);
   const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
@@ -450,7 +454,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       <Button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</Button>
       <Button disabled={busy||!cursor} onClick={()=>void run(()=>page(cursor??"0",filter))}>Trang tiếp</Button></div>
       <p role="status">{rows.length} đối tượng trên trang · trường thuộc tính của trang hiện tại (tối đa 64 cột)</p><TableScroll className="ovg-local-rows"><table><thead><tr><th>ID</th><th>Revision</th>{columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><Button disabled={busy} onClick={()=>{if(!kind&&allowDiscard())void run(()=>select(r.id))}}>{r.id.slice(0,8)}</Button></td><td>{r.revision}</td>{columns.map(c=><td key={c} title={attributeText(r.attributes[c])}>{attributeText(r.attributes[c])}</td>)}</tr>)}</tbody></table></TableScroll>
-      {selected&&<div><label>Thuộc tính {selected.id}<Textarea rows={3} value={attrs} onChange={e=>setAttrs(e.target.value)}/></label><Button disabled={busy} onClick={()=>void update()}>Ghi thuộc tính</Button><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy} onClick={()=>void reshape()}>Ghi sửa hình học</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
+      {selected&&<div><label>Thuộc tính {selected.id}<Textarea rows={3} value={attrs} onChange={e=>setAttrs(e.target.value)}/></label><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
     </div>;
   const printMap=()=>run(async()=>{
     const m=map.current;

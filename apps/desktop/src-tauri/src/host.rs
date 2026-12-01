@@ -350,8 +350,9 @@ impl Host {
         let wkb=match kind {Some(k)=>Some(ovg_mobile_engine::edit::draft(&k,&xy).map_err(err)?),None if xy.is_empty()=>None,_=>return Err("INVALID_BATCH")};
         self.mutate(handle,|s|s.commit_edit(command,&[Edit{feature_id:id,expected_revision,wkb,attributes:attrs}]).map_err(store_err))
     }
-    pub fn reshape(&self,handle:Uuid,id:Uuid,revision:String,geometry:Value)->Result<()>{
+    pub fn reshape(&self,handle:Uuid,id:Uuid,revision:String,geometry:Value,attributes:Option<Value>)->Result<()>{
         let rev=revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?;
+        if attributes.as_ref().is_some_and(|a|!a.is_object()||a.to_string().len()>256*1024){return Err("RESOURCE_LIMIT")}
         if geometry.to_string().len()>1024*1024{return Err("RESOURCE_LIMIT")}
         let kind=geometry["type"].as_str().ok_or("INVALID_GEOMETRY")?;
         if !matches!(kind,"Point"|"MultiPoint"|"LineString"|"MultiLineString"|"Polygon"|"MultiPolygon"){return Err("UNSUPPORTED_GEOMETRY")}
@@ -370,7 +371,8 @@ impl Host {
             let raw=s.feature_json(id).map_err(store_err)?;
             let feature:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             if feature["revision"].as_u64()!=Some(rev){return Err("REVISION_CONFLICT")}
-            s.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:rev,wkb:Some(bytes),attributes:feature["attributes"].clone()}]).map_err(store_err)
+            let attributes=attributes.unwrap_or_else(||feature["attributes"].clone());
+            s.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:rev,wkb:Some(bytes),attributes}]).map_err(store_err)
         })
     }
     pub fn update_attributes(&self,handle:Uuid,id:Uuid,revision:String,attrs:Value)->Result<()>{

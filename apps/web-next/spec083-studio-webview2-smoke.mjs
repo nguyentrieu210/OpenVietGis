@@ -82,7 +82,8 @@ async function readPoint(page) {
   const shape=JSON.parse(await geometry.inputValue());
   assert.equal(shape.type,"Point");
   assert.ok(shape.coordinates.length===2 && shape.coordinates.every(Number.isFinite));
-  return {id,revision:await row.getByRole("cell").nth(1).innerText(),geometry:shape};
+  const attributes=JSON.parse(await table.getByRole("textbox",{name:/^Thuộc tính /}).inputValue());
+  return {id,revision:await row.getByRole("cell").nth(1).innerText(),geometry:shape,attributes};
 }
 
 await withStudio(async page => {
@@ -97,7 +98,37 @@ await withStudio(async page => {
   await page.getByRole("button",{name:"Ghi đối tượng",exact:true}).click();
   await command(page,"ATTR");
   await expect(page.locator(".studio-attribute-host")).toBeVisible();
+  const original=await readPoint(page);
+  const table=page.locator(".studio-attributes");
+  const attrs=table.getByRole("textbox",{name:/^Thuộc tính /});
+  const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
+  const save=table.getByRole("button",{name:"Ghi thay đổi đối tượng"});
+  const editedAttrs={name:"Mốc đã kiểm tra",rank:2};
+  const editedShape={type:"Point",coordinates:[106.75,11.125]};
+  await attrs.fill(JSON.stringify(editedAttrs));
+  await geometry.fill(JSON.stringify({type:"Point",coordinates:[106,11,5]}));
+  await save.click();
+  await expect(page.getByText(/INVALID_GEOMETRY/).first()).toBeVisible();
+  await expect(attrs).toHaveValue(JSON.stringify(editedAttrs));
+  await geometry.fill(JSON.stringify(editedShape));
+  await page.getByTestId("gis-ribbon").getByRole("button",{name:"Dự án",exact:true}).click();
+  await page.getByRole("region",{name:"Menu Dự án",exact:true}).getByText("Lưu dự án",{exact:true}).click();
+  await expect(attrs).toHaveCount(0);
+  const changed=await readPoint(page);
+  assert.equal(BigInt(changed.revision),BigInt(original.revision)+1n);
+  assert.deepEqual(changed.geometry,editedShape);
+  assert.deepEqual(changed.attributes,editedAttrs);
+  await command(page,"UNDO");
+  await expect(attrs).toHaveCount(0);
+  const undone=await readPoint(page);
+  assert.deepEqual(undone.geometry,original.geometry);
+  assert.deepEqual(undone.attributes,original.attributes);
+  await command(page,"REDO");
+  await expect(attrs).toHaveCount(0);
   savedPoint=await readPoint(page);
+  assert.equal(savedPoint.id,original.id);
+  assert.deepEqual(savedPoint.geometry,editedShape);
+  assert.deepEqual(savedPoint.attributes,editedAttrs);
   await command(page,"LAYERS");
   await page.getByRole("button",{name:"Lưu cấu hình dự án",exact:true}).click();
   // Close through the product menu to flush the project and release its handle.
@@ -226,6 +257,8 @@ if (process.env.OVG_STUDIO_OGRINFO) {
   const feature=layer.features[0];
   assert.equal(feature.properties.stable_id,savedPoint.id);
   assert.equal(String(feature.properties.revision),savedPoint.revision);
+  const attributes=feature.properties.attributes;
+  assert.deepEqual(typeof attributes==="string"?JSON.parse(attributes):attributes,savedPoint.attributes);
   assert.equal(feature.geometry.type,"Point");
   assert.equal(feature.geometry.coordinates.length,2);
   feature.geometry.coordinates.forEach((v,i)=>assert.ok(Math.abs(v-savedPoint.geometry.coordinates[i])<1e-11));
