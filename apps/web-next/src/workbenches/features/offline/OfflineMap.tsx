@@ -1,17 +1,17 @@
 import { useState } from "react";
 import type { Bounds, Draft, Feature, Geometry, Point } from "./offline-store";
 
-export function OfflineMap({ bounds, features, drafts, selection, select }: {
+export function OfflineMap({ bounds, view, setView, features, drafts, selection, select }: {
   bounds: Bounds; features: Feature[]; drafts: Draft[]; selection: string; select: (id: string) => void;
+  view: Bounds; setView: (bounds: Bounds) => void;
 }) {
-  const [view, setView] = useState(bounds);
   const [visible, setVisible] = useState(true);
   const [draftsVisible, setDraftsVisible] = useState(true);
   const points = drafts.filter(d => d.op_type === "create" && d.geometry);
   const width = view.max_x - view.min_x, height = view.max_y - view.min_y;
   function move(dx: number, dy: number) {
-    setView(v => ({ min_x: v.min_x + dx * width, max_x: v.max_x + dx * width,
-      min_y: v.min_y + dy * height, max_y: v.max_y + dy * height }));
+    setView({ min_x: view.min_x + dx * width, max_x: view.max_x + dx * width,
+      min_y: view.min_y + dy * height, max_y: view.max_y + dy * height });
   }
   function zoom(factor: number) {
     const cx = (view.max_x + view.min_x) / 2, cy = (view.max_y + view.min_y) / 2;

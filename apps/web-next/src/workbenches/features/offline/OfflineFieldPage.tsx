@@ -5,11 +5,12 @@ import { ApiError, createOfflinePackage, getCurrentUser, getSpatialFeature, getS
 import { Link, useParams } from "react-router-dom";
 import { apiClient } from "../../app/api";
 import { OfflineMap } from "./OfflineMap";
+import { AttributeFieldControl } from "../../../attributes/AttributeEditor";
 import { ProjectStorageMode, ProjectWorkbenchFrame, projectModePath } from "../../../ProjectWorkbenchFrame";
 import { activeOfflineActor, installRecord, listLocalPackages, lockLocalScope, lockOfflineActor, makeRecord,
   normalizeField, observeOnlineActor, queueDraft, removeRecord, saveRecord,
   unlockOfflineActor, verifyRecord, verifySyncReceipt, wireDrafts,
-  type Draft, type PackageRecord, type Snapshot, type Bounds, type Value } from "./offline-store";
+  type Draft, type PackageRecord, type Snapshot, type Bounds, type Value, type WorkingForm } from "./offline-store";
 import "./offline.css";
 
 const errorText = (err: unknown) => {
@@ -20,21 +21,25 @@ const displayTime = new Intl.DateTimeFormat("vi-VN", {dateStyle:"short",timeStyl
 const path = (org: string, prj: string, pkg: string) =>
   `/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(prj)}/field/packages/${encodeURIComponent(pkg)}`;
 
-function DraftEditor({ snapshot, draft, id, save, disabled }: {
+function DraftEditor({ snapshot, draft, id, save, working, remember, discard, disabled }: {
   snapshot: Snapshot; draft: Draft | undefined; id: string; save: (draft: Draft) => Promise<void>; disabled: boolean;
+  working?: WorkingForm; remember: (form: WorkingForm) => Promise<void>; discard: () => Promise<void>;
 }) {
   const base = draft?.properties ?? snapshot.features.find(f => f.feature_id === id)?.properties ?? {};
-  const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(snapshot.fields.map(f => [f.field_id, String(base[f.field_id] ?? "")])));
-  const [nulls, setNulls] = useState<Record<string, boolean>>(Object.fromEntries(snapshot.fields.map(f => [f.field_id, f.nullable && base[f.field_id] == null])));
-  const [x, setX] = useState(draft?.geometry?.coordinates[0].toString() ?? "");
-  const [y, setY] = useState(draft?.geometry?.coordinates[1].toString() ?? "");
-  const [capture, setCapture] = useState<Draft["capture"]>(draft?.capture);
+  const initialValues = working?.values ?? Object.fromEntries(snapshot.fields.map(f => [f.field_id, String(base[f.field_id] ?? "")]));
+  const initialNulls = working?.nulls ?? Object.fromEntries(snapshot.fields.map(f => [f.field_id, f.nullable && base[f.field_id] == null]));
+  const initialX = working?.x ?? draft?.geometry?.coordinates[0].toString() ?? "";
+  const initialY = working?.y ?? draft?.geometry?.coordinates[1].toString() ?? "";
+  const initialCapture = working ? working.capture : draft?.capture;
+  const [values, setValues] = useState(initialValues);
+  const [nulls, setNulls] = useState(initialNulls);
+  const [x, setX] = useState(initialX);
+  const [y, setY] = useState(initialY);
+  const [capture, setCapture] = useState(initialCapture);
   const [error, setError] = useState("");
   const isNew = draft?.op_type === "create" || id === "new-point";
-  const changed=snapshot.fields.some(f=>values[f.field_id]!==String(base[f.field_id]??"")||
-    nulls[f.field_id]!==Boolean(f.nullable&&base[f.field_id]==null))||
-    x!==(draft?.geometry?.coordinates[0].toString()??"")||y!==(draft?.geometry?.coordinates[1].toString()??"")||
-    capture?.time!==draft?.capture?.time||capture?.accuracy!==draft?.capture?.accuracy;
+  const changed=snapshot.fields.some(f=>values[f.field_id]!==initialValues[f.field_id]||nulls[f.field_id]!==initialNulls[f.field_id])||
+    x!==initialX||y!==initialY||capture?.time!==initialCapture?.time||capture?.accuracy!==initialCapture?.accuracy;
   useEffect(()=>{
     if(!changed)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
@@ -77,12 +82,15 @@ function DraftEditor({ snapshot, draft, id, save, disabled }: {
       {snapshot.crs_code === 4326 && <button type="button" onClick={locate} disabled={disabled}>Yêu cầu vị trí thiết bị</button>}
       <p>Nguồn: {capture?.source === "device" ? "thiết bị" : "nhập tay"} · {capture?.time ?? "thời điểm lưu"} · độ chính xác: {capture?.accuracy != null ? capture.accuracy + " m" : "không rõ"}. Không phải tọa độ khảo sát.</p>
     </>}
-    {snapshot.fields.map(field => <div key={field.field_id}>
-      <label>{field.name} ({field.type}){field.type === "boolean"
-        ? <select value={values[field.field_id] ?? ""} onChange={e => setValues(v => ({...v, [field.field_id]: e.target.value}))} disabled={disabled || nulls[field.field_id]}><option value="">--</option><option value="true">Có</option><option value="false">Không</option></select>
-        : <input value={values[field.field_id] ?? ""} onChange={e => setValues(v => ({...v, [field.field_id]: e.target.value}))} disabled={disabled || nulls[field.field_id]}/>}</label>
-      {field.nullable && <label><input type="checkbox" checked={nulls[field.field_id] ?? false} onChange={e => setNulls(n => ({...n, [field.field_id]: e.target.checked}))} disabled={disabled}/> NULL</label>}
-    </div>)}
+    <fieldset disabled={disabled}>{snapshot.fields.map(field =>
+      <AttributeFieldControl key={field.field_id} id={"offline-field-"+field.field_id} name={field.name}
+        label={field.name+" ("+field.type+")"} type={field.type} nullable={field.nullable}
+        raw={values[field.field_id] ?? ""} nil={Boolean(nulls[field.field_id])}
+        change={raw => setValues(v => ({...v, [field.field_id]: raw}))}
+        setNull={nil => setNulls(v => ({...v, [field.field_id]: nil}))}/>)}</fieldset>
+    <button type="button" disabled={disabled} onClick={() => void remember({featureId:id,values,nulls,x,y,capture}).catch(err=>setError(errorText(err)))}>Lưu để sửa tiếp</button>
+    {working && <><p role="status">Đã lưu trên thiết bị để sửa tiếp.</p>
+      <button type="button" disabled={disabled} onClick={() => {if(window.confirm("Bỏ phần đang sửa trên thiết bị?")) void discard().catch(err=>setError(errorText(err)));}}>Bỏ phần đang sửa</button></>}
     <button type="submit" disabled={disabled}>{isNew ? "Xác nhận tọa độ và lưu bản nháp" : "Lưu bản nháp ngoại tuyến"}</button>
     {error && <p role="alert">{error}</p>}
   </form>;
@@ -92,10 +100,14 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
   record: PackageRecord; snapshot: Snapshot; online: boolean; save: (record: PackageRecord) => Promise<void>;
   sync: () => Promise<void>; disabled: boolean;
 }) {
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(record.resume?.featureId ?? "");
+  const [view, setView] = useState(record.resume?.view ?? snapshot.aoi_bbox);
   const [compare, setCompare] = useState<unknown>(null);
   const draft = record.drafts.find(d => d.feature_id === selection);
   const baseline = snapshot.features.find(f => f.feature_id === selection);
+  const workingForms = record.workingForms ?? [];
+  const otherForms = workingForms.filter(form => form.featureId !== selection);
+  const resume = (featureId: string) => ({featureId, view, savedAt:Date.now()});
   const canEdit = !disabled && !record.batch?.attempted;
   const receipt = record.batch?.receipt;
   const createdPoints = record.drafts.filter(d => d.op_type === "create").length;
@@ -117,10 +129,11 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
     <details><summary>Phiên bản gói khảo sát</summary>
       <p>Thời điểm tạo <time dateTime={snapshot.created_at}>{snapshot.created_at}</time><br/>Phiên bản dữ liệu <code>{snapshot.content_revision}</code></p>
     </details>
-    <OfflineMap bounds={snapshot.aoi_bbox} features={snapshot.features} drafts={record.drafts} selection={selection} select={id => {setSelection(id); setCompare(null);}}/>
+    <OfflineMap bounds={snapshot.aoi_bbox} view={view} setView={setView} features={snapshot.features} drafts={record.drafts} selection={selection} select={id => {setSelection(id); setCompare(null);}}/>
     <label>Chọn đối tượng
       <select value={selection} onChange={e => {setSelection(e.target.value); setCompare(null);}}>
         <option value="">Chọn đối tượng</option>
+        {selection==="new-point" && <option value="new-point">Điểm mới</option>}
         {snapshot.features.map(f => <option key={f.feature_id} value={f.feature_id}>{f.feature_id}</option>)}
         {record.drafts.filter(d => d.op_type === "create").map(d => <option key={d.feature_id} value={d.feature_id}>Nháp: {d.feature_id}</option>)}
       </select>
@@ -128,15 +141,22 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
     {snapshot.geometry_family === "Point" && <button type="button" disabled={!canEdit} onClick={() => {setSelection("new-point");setCompare(null);}}>Điểm mới</button>}
     {baseline && <details><summary>Thuộc tính gốc (chưa thay đổi)</summary><pre>{JSON.stringify(baseline.properties, null, 2)}</pre></details>}
     {selection && (baseline || draft || selection === "new-point") && <DraftEditor key={selection + record.revision} id={selection} snapshot={snapshot} draft={draft}
-      disabled={!canEdit} save={async d => { await save(queueDraft(record, d)); setSelection(d.feature_id); }}/>}
+      disabled={!canEdit} working={workingForms.find(form => form.featureId===selection)}
+      remember={form => save({...record,workingForms:[...otherForms,form],resume:resume(selection)})}
+      discard={() => save({...record,workingForms:otherForms,resume:resume(selection)})}
+      save={async d => { await save(queueDraft({...record,workingForms:otherForms,resume:resume(d.feature_id)}, d)); setSelection(d.feature_id); }}/>}
+    {workingForms.length>0 && <section><h3>Biểu mẫu đang sửa · {workingForms.length}</h3>
+      <p>Hoàn tất hoặc bỏ các biểu mẫu này trước khi đồng bộ.</p>
+      {workingForms.map(form=><button key={form.featureId} type="button" onClick={()=>{setSelection(form.featureId);setCompare(null);}}>
+        Sửa tiếp · {form.featureId==="new-point"?"Điểm mới":form.featureId}</button>)}</section>}
     <h3>Hàng đợi bản nháp · {record.drafts.length}</h3>
     {!receipt && <p>Các thay đổi sẽ được gửi cùng nhau khi đồng bộ.</p>}
     <ul>{record.drafts.map(d => <li key={d.feature_id}>
       {d.op_type === "create" ? "Tạo điểm" : "Sửa thuộc tính"} — {d.feature_id} — {queueStatus}
       <button type="button" onClick={() => {setSelection(d.feature_id);setCompare(null);}}>Xem</button>
-      {canEdit && <button type="button" onClick={() => {if (window.confirm("Bỏ bản nháp này?")) void save({...record, drafts: record.drafts.filter(x => x.feature_id !== d.feature_id)});}}>Bỏ nháp</button>}
+      {canEdit && <button type="button" disabled={workingForms.some(form=>form.featureId===d.feature_id)} onClick={() => {if (window.confirm("Bỏ bản nháp này?")) void save({...record, drafts: record.drafts.filter(x => x.feature_id !== d.feature_id)});}}>Bỏ nháp</button>}
     </li>)}</ul>
-    {!receipt && <button type="button" disabled={!online || disabled || !record.drafts.length} onClick={() => {if (window.confirm("Gửi toàn bộ nhóm thay đổi để máy chủ kiểm tra quyền và phiên bản?")) void sync();}}>
+    {!receipt && <button type="button" disabled={!online || disabled || !record.drafts.length || workingForms.length>0} onClick={() => {if (window.confirm("Gửi toàn bộ nhóm thay đổi để máy chủ kiểm tra quyền và phiên bản?")) void sync();}}>
       {record.batch?.attempted ? "Thử lại đúng nhóm đã gửi" : "Đồng bộ nhóm bản nháp"}
     </button>}
     {receipt && <section data-testid="offline-receipt"><h3>Kết quả đồng bộ đã lưu</h3>
@@ -163,7 +183,7 @@ function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalon
   const [records, setRecords] = useState<PackageRecord[]>([]);
   const [server, setServer] = useState<OfflinePackage[]>([]);
   const [layers, setLayers] = useState<SpatialLayer[]>([]);
-  const [active, setActive] = useState("");
+  const [active, setActive] = useState(()=>new URLSearchParams(location.hash.slice(1)).get("package")??"");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -223,6 +243,9 @@ function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalon
           }));
         }
         if (!live||generation.current!==seq) return;
+        const eligible=local.filter(r=>!r.locked && Date.parse(r.expiresAt)>Date.now());
+        const latest=eligible.filter(r=>r.resume).sort((a,b)=>b.resume!.savedAt-a.resume!.savedAt)[0];
+        setActive(id=>eligible.some(r=>r.id===id)?id:latest?.id??"");
         currentActor.current=actorId;setRecords(local); setServer(packages); setLayers(layerRows); setActor(actorId);
         setError("");
       } catch (err) {
@@ -349,7 +372,7 @@ function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalon
     <details><summary>Điều kiện lưu trên thiết bị</summary><p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p></details>
     {online && <p><Link reloadDocument to={`/app/organizations/${org}/projects/${prj}/platform-hub`}>Về dự án</Link> · <button onClick={() => setRefresh(n => n+1)}>Kiểm tra lại quyền và gói</button></p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {record && snapshot && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
+    {record && snapshot && snapshot.package_id===record.id && snapshot.actor_id===actor && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
       <OpenPackage key={record.id} record={record} snapshot={snapshot} online={online} disabled={busy}
         save={async next => {
           if(Date.parse(next.expiresAt)<=Date.now()) throw new Error("Gói hết hạn.");

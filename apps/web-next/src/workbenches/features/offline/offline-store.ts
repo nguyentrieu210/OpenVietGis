@@ -19,10 +19,16 @@ export type Draft = {
   capture?: { source: "manual" | "device"; time: string; accuracy: number | null };
 };
 export type Receipt = { id: string; package_id?: string; operation_id?: string; submitted_ops_count?: number; status: string; applied_changeset_ids: string[]; conflicts: unknown[]; operation_receipts?: OfflineOperationReceipt[] };
+export type WorkingForm = {
+  featureId: string; values: Record<string, string>; nulls: Record<string, boolean>;
+  x: string; y: string; capture?: Draft["capture"];
+};
 export type PackageRecord = {
   id: string; actorId: string; organizationId: string; projectId: string; name: string;
   snapshotBytes: ArrayBuffer; snapshotSha: string; gpkgBytes: ArrayBuffer; gpkgSha: string;
   expiresAt: string; revision: number; locked: boolean; drafts: Draft[];
+  workingForms?: WorkingForm[];
+  resume?: {featureId: string; view?: Bounds; savedAt: number};
   batch: { id: string; attempted: boolean; receipt?: Receipt } | null;
 };
 
@@ -252,6 +258,7 @@ export function verifySyncReceipt(record:PackageRecord,receipt:Receipt):Receipt{
 }
 /** Enforce immutable attempted intent inside IndexedDB CAS, not just UI controls. */
 export function assertRecordTransition(before:PackageRecord,after:PackageRecord){
+ if(after.batch?.attempted && after.workingForms?.length) throw new Error("Hoàn tất hoặc bỏ các biểu mẫu đang sửa trước khi đồng bộ.");
  if(before.id!==after.id||before.actorId!==after.actorId||before.organizationId!==after.organizationId||before.projectId!==after.projectId||before.snapshotSha!==after.snapshotSha||before.gpkgSha!==after.gpkgSha||before.expiresAt!==after.expiresAt||before.locked&&!after.locked)throw new Error("Không thể thay đổi định danh hoặc mở lại gói bị thu hồi.");
  if(before.batch?.attempted){
   if(!after.batch?.attempted||after.batch.id!==before.batch.id||JSON.stringify(wireDrafts(before.drafts))!==JSON.stringify(wireDrafts(after.drafts)))throw new Error("Không thể thay đổi nhóm đã thử gửi.");
