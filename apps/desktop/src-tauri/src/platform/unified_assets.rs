@@ -31,7 +31,10 @@ impl Entry{
   };
   let (count,metadata,epsg)=match &asset{
    Asset::Cad(a)=>(a.count(),Value::Null,epsg),Asset::Las(a)=>(a.count(),Value::Null,epsg),
-   Asset::Cloud(a)=>(a.count(),Value::Null,epsg),Asset::Glb(a)=>(a.len(),Value::Null,None),
+   Asset::Cloud(a)=>{
+    let metadata=epsg.and_then(|n|a.scene_metadata(n)).map(|v|serde_json::json!({"copc_scene":v})).unwrap_or(Value::Null);
+    (a.count(),metadata,epsg)
+   },Asset::Glb(a)=>(a.len(),Value::Null,None),
    Asset::Tiles(a)=>(a.count(),serde_json::json!({"tileset":a.manifest()}),None),
    Asset::Raster(..)=>(0,Value::Null,Some(3857)),
    #[cfg(feature="native-ogr")]
@@ -170,12 +173,17 @@ mod durable_tests{
 }
 
 #[tauri::command]
-pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,chunk:u32,request_id:Uuid,bounds:Option<[f64;6]>,level:Option<i32>)->Reply<tauri::ipc::Response>{
+pub async fn unified_scene_asset(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,id:Uuid,expected:String,chunk:u32,request_id:Uuid,bounds:Option<[f64;6]>,level:Option<i32>,copc_view:Option<crate::compressed_points::copc_scene::Request>)->Reply<tauri::ipc::Response>{
  trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
  let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
  let bytes=work(window,u.inner().clone(),move|s|{
   let _slot=slot;if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
   let b=s.with_asset_revision(handle,id,unified::number(&expected)?,|e|{
+   if let Some(request)=copc_view{
+    if chunk!=0||bounds.is_some()||level.is_some()||e.info.kind!="copc"{return Err("INVALID_COPC_CAMERA_QUERY")}
+    let epsg=e.info.epsg.ok_or("COPC_CRS_UNSUPPORTED")?;
+    return match &mut e.asset{Asset::Cloud(a)=>a.scene_view(epsg,request,&read.token.flag),_=>Err("SCENE_ASSET_UNSUPPORTED")};
+   }
    if bounds.is_some()||level.is_some(){
     let b=bounds.ok_or("BBOX_REQUIRED")?;let l=level.ok_or("LOD_REQUIRED")?;
     if chunk!=0||e.info.kind!="copc"||e.info.epsg!=Some(4326)||b.iter().any(|v|!v.is_finite())||b[0]< -180.||b[3]>180.||b[1]< -85.||b[4]>85.||b[2]< -12000.||b[5]>100000.||b[3]-b[0]>4.00000002||b[4]-b[1]>4.00000002{return Err("INVALID_COPC_CAMERA_QUERY")}

@@ -342,7 +342,11 @@ pub fn pdal_pipeline(format: CloudFormat) -> serde_json::Value {
     serde_json::json!({"pipeline":[{"type":"readers.las","filename":"/input/cloud.las"},stage]})
 }
 /// Basic LAS header checks; COPC hierarchy and LAZ data require a qualified independent reader.
-fn validate_cloud(p: &Path, format: CloudFormat, expected_count: u64) -> Result<(), Error> {
+pub(super) fn validate_cloud(
+    p: &Path,
+    format: CloudFormat,
+    expected_count: u64,
+) -> Result<(), Error> {
     let mut f = File::open(p)?;
     let mut h = [0u8; 227];
     f.read_exact(&mut h)?;

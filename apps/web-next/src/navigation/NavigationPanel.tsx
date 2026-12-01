@@ -5,13 +5,14 @@ import {NavigationBookmarks} from "./NavigationBookmarks";
 import {parsePoint,validPoint,type Place,type Places,type Point,type RouteResult,type RouteTrip} from "./navigation";
 import {downloadNavigationFile,navigationFile,osmAttribution,placeGeoJson,routeChoices,routeGeoJson,type RouteChoice} from "./navigation-output";
 import {vietnameseManeuver} from "./navigation-instructions";
+import {areasMatch,contourMinutes,locationList,matrixMatches,optimizedStopOrder,type IsochroneAreas,type IsochroneResult,type MatrixResult,type OptimizedRoute} from "./network-analysis";
 import "./navigation.css";
 type ImportNavigation=(file:File)=>void;
 export type NavigationIntent={from?:Point;to?:Point;via?:Point;reverse?:Point};
-type Props={client:ApiClient;scope:ProjectScope;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
+type Props={client:ApiClient;scope:ProjectScope;center:()=>Point|null;fly:(place:Place)=>void;showRoute:(points:Point[],stops:Point[])=>void;clearRoute:()=>void;showAreas:(areas:IsochroneAreas|null,origin?:Point)=>void;initial?:NavigationIntent;importLayer?:ImportNavigation|undefined};
 function bookmarkScopeKey({accountId,organizationId,projectId}:ProjectScope){return JSON.stringify([accountId,organizationId,projectId])}
 type Waypoint={id:number;text:string;point:Point|null};
-type RoutePreview={response:RouteResult;choices:RouteChoice[];active:number;profile:string;stops:Point[];checkedAlternatives:boolean};
+type RoutePreview={response:RouteResult;choices:RouteChoice[];active:number;profile:string;stops:Point[];checkedAlternatives:boolean;optimized?:boolean};
 const maxWaypoints=8;
 type AddressProps={
   client:ApiClient;
@@ -195,7 +196,7 @@ export function GlobePlaceSearch({client,scope,center,focusPlace,close,importLay
   </div>
  </aside>;
 }
-export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,initial,importLayer}:Props){
+export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,showAreas,initial,importLayer}:Props){
  const [mode,setMode]=useState<"place"|"route">(initial?.from||initial?.to||initial?.via?"route":"place");
  const [term,setTerm]=useState(initial?.reverse?.join(", ")??"");
  const [place,setPlace]=useState<Point|null>(initial?.reverse??null);
@@ -207,6 +208,9 @@ export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,in
  const [profile,setProfile]=useState("auto");
  const [waypoints,setWaypoints]=useState<Waypoint[]>([]);
  const [result,setResult]=useState<RoutePreview|null>(null);
+ const [matrix,setMatrix]=useState<MatrixResult|null>(null);
+ const [isochrone,setIsochrone]=useState<IsochroneResult|null>(null);
+ const [intervals,setIntervals]=useState("10, 20");
  const [reverse,setReverse]=useState<Places|null>(null);
  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[locating,setLocating]=useState(false);
  const alive=useRef(true),locationRequest=useRef(0),request=useRef<AbortController|null>(null);
@@ -256,6 +260,9 @@ export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,in
   setLocating(false);
   cancelRequest();
   setResult(null);
+  setMatrix(null);
+  setIsochrone(null);
+  showAreas(null);
   setError("");
   clearRoute();
  }
@@ -371,6 +378,52 @@ export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,in
   setResult({...result,active:index});
   showRoute(choice.points,result.stops);
  }
+ const completeRoute=!!from&&!!to&&waypoints.every(waypoint=>!!waypoint.point);
+ const minutes=contourMinutes(intervals);
+ async function analyze(kind:"matrix"|"isochrone"|"optimize"){
+  if(busy||!from||kind==="isochrone"&&!minutes.length||kind!=="isochrone"&&(!completeRoute||!to))return;
+  const controller=startRequest();
+  const options={signal:controller.signal,cache:"no-store" as const};
+  const query=new URLSearchParams({profile});
+  try{
+   if(kind==="isochrone"){
+    query.set("lon",String(from[0]));
+    query.set("lat",String(from[1]));
+    query.set("minutes",minutes.join(","));
+    const response=await client.request<IsochroneResult>("/routing/isochrone?"+query,options);
+    if(controller.signal.aborted)return;
+    if(!areasMatch(response,minutes))throw Error("Vùng tiếp cận không hợp lệ.");
+    setIsochrone(response);
+    showAreas(response.areas,from);
+   }else{
+    const itinerary=[from,...waypoints.map(waypoint=>waypoint.point!),to!];
+    const coordinates=locationList(itinerary);
+    if(kind==="matrix"){
+     query.set("sources",coordinates);
+     query.set("targets",coordinates);
+     const response=await client.request<MatrixResult>("/routing/matrix?"+query,options);
+     if(controller.signal.aborted)return;
+     if(!matrixMatches(response,itinerary.length))throw Error("Ma trận không hợp lệ.");
+     setMatrix(response);
+    }else{
+     query.set("locations",coordinates);
+     const response=await client.request<OptimizedRoute>("/routing/optimize?"+query,options);
+     if(controller.signal.aborted)return;
+     const reordered=optimizedStopOrder(response,itinerary.length).map(index=>waypoints[index]!);
+     const choices=routeChoices(response),stops=reordered.map(waypoint=>waypoint.point!);
+     setWaypoints(reordered);
+     setMatrix(null);
+     setResult({response,choices,active:0,profile,stops,checkedAlternatives:false,optimized:true});
+     showRoute(choices[0]!.points,stops);
+    }
+   }
+  }catch{
+   if(!controller.signal.aborted)setError("Không thể phân tích mạng với các điểm đã chọn. Kiểm tra điểm hoặc thử lại khi Valhalla sẵn sàng.");
+  }finally{
+   if(!controller.signal.aborted)setBusy(false);
+  }
+ }
+ const matrixLabels=["A",...waypoints.map((_,index)=>String(index+1)),"B"];
  const currentPlace=place?(selectedPlace??manualPlace(place,term)):null;
  const chosen=result?.choices[result.active];
  return <section className="ovg-navigation">
@@ -423,10 +476,11 @@ export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,in
      .map(([value,label])=><option key={value} value={value}>{label}</option>)}
    </select></label>
    <div className="live-actions">
-    <button type="button" className="primary" disabled={!from||!to||busy||waypoints.some(waypoint=>!waypoint.point)} onClick={()=>void calculate()}>Tìm đường</button>
+    <button type="button" className="primary" disabled={!completeRoute||busy} onClick={()=>void calculate()}>Tìm đường</button>
     <button type="button" onClick={changeRoute}>Xóa tuyến</button>
    </div>
    {chosen&&result&&<>
+    {result.optimized&&<small role="status">Đã sắp xếp điểm dừng theo tuyến tối ưu.</small>}
     <strong>{routeSummary(chosen.trip)}</strong>
     {result.response.alternatives_supported===true&&!result.stops.length&&<button type="button"
      aria-disabled={busy||result.checkedAlternatives||result.choices.length>1} onClick={()=>void calculate(true)}>Tìm tuyến thay thế</button>}
@@ -438,6 +492,33 @@ export function NavigationPanel({client,scope,center,fly,showRoute,clearRoute,in
     <OutputActions label="tuyến" file={()=>navigationFile(routeGeoJson(chosen,result.response,result.profile),"openvietgis-route.geojson")} importLayer={importLayer}/>
     <RouteInstructions trip={chosen.trip}/>
    </>}
+   <details className="ovg-network-analysis">
+    <summary>Phân tích mạng</summary>
+    <div className="live-actions">
+     <button type="button" disabled={!completeRoute||busy} onClick={()=>void analyze("matrix")}>Tính ma trận hành trình</button>
+     <button type="button" disabled={!completeRoute||busy||waypoints.length<2} onClick={()=>void analyze("optimize")}>Tối ưu thứ tự điểm dừng</button>
+    </div>
+    {matrix&&<div className="ovg-route-matrix" role="region" aria-label="Ma trận hành trình" tabIndex={0}>
+     <table>
+      <caption>Thời gian (phút) và quãng đường (km) theo chiều đi</caption>
+      <thead><tr><th scope="col">Từ / đến</th>{matrixLabels.map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{matrix.durations_s.map((row,i)=><tr key={i}><th scope="row">{matrixLabels[i]}</th>{row.map((duration,j)=>{
+       const distance=matrix.distances_km[i]![j];
+       return <td key={j}>{duration===null||distance==null?"Không có tuyến":`${(duration/60).toLocaleString("vi-VN",{maximumFractionDigits:1})} phút · ${distance.toLocaleString("vi-VN",{maximumFractionDigits:2})} km`}</td>;
+      })}</tr>)}</tbody>
+     </table>
+    </div>}
+    <label>Mốc thời gian từ A (phút)
+     <input value={intervals} onChange={event=>{cancelRequest();setError("");setIntervals(event.target.value);setIsochrone(null);showAreas(null)}} maxLength={24}
+      aria-describedby="ovg-isochrone-hint"/>
+    </label>
+    <small id="ovg-isochrone-hint">Tối đa 4 mốc từ 1 đến 60, cách nhau bằng dấu phẩy.</small>
+    <button type="button" disabled={!from||busy||!minutes.length} onClick={()=>void analyze("isochrone")}>Vẽ vùng tiếp cận từ A</button>
+    {isochrone&&<>{isochrone.areas.features.length?<><p role="status">Mốc trên bản đồ · {[...new Set(isochrone.areas.features.map(feature=>feature.properties.minutes))].sort((a,b)=>a-b).join(", ")} phút</p>
+     <OutputActions label="vùng tiếp cận" file={()=>navigationFile({...isochrone.areas,features:isochrone.areas.features.map(feature=>({
+      ...feature,properties:{...feature.properties,source:isochrone.source,attribution:isochrone.attribution,profile},
+     }))},"openvietgis-isochrone.geojson")}/></>:<p role="status">Không tìm được vùng tiếp cận tại điểm A.</p>}</>}
+   </details>
   </>}
   {busy&&<p role="status">Đang xử lý…</p>}
   {error&&<p className="error" role="alert">{error}</p>}

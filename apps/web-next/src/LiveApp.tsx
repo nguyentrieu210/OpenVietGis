@@ -91,6 +91,7 @@ import {preferenceKey} from "./workspace-preferences";
 import {parseLocator,locatorMatches,locatorLayerAllowed,matchesLocatorPin} from "./navigation/locator";
 import {getSpatialLayer,searchProjectLocator,type ProjectLocatorHit} from "@openvietgis/client-sdk";
 import {NavigationPanel,type NavigationIntent} from "./navigation/NavigationPanel";
+import type {IsochroneAreas} from "./navigation/network-analysis";
 import {placeTarget,validPoint,type Place,type Places,type Point} from "./navigation/navigation";
 import {selectionScopePin} from "./attributes/table-columns";
 type LocatorResult=StudioSearchResult&{kind?:"layer"|"coordinate"|"place";point?:[number,number];place?:Place;remote?:ProjectLocatorHit};
@@ -279,12 +280,13 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  // Select drag: Ctrl/Shift adds, Alt removes; only a completed map gesture commits.
  const [navigation,setNavigation]=useState<NavigationIntent|null>(null);
  const [routeOverlay,setRouteOverlay]=useState<{points:Point[];stops:Point[]}|null>(null);
+ const [networkAreas,setNetworkAreas]=useState<IsochroneAreas|null>(null);
  const [navigationPin,setNavigationPin]=useState<Point|null>(null);
  const [navigationImport,setNavigationImport]=useState<File|null>(null);
  useEffect(()=>{
   if(!spatialEdit||workspaceMode==="cad")setNavigationImport(null);
  },[spatialEdit,workspaceMode]);
- const closeNavigation=()=>{setNavigation(null);setRouteOverlay(null);setNavigationPin(null)};
+ const closeNavigation=()=>{setNavigation(null);setRouteOverlay(null);setNetworkAreas(null);setNavigationPin(null)};
  useEffect(()=>{if(workspaceMode!=="gis"||!spatialRead)closeNavigation()},[workspaceMode,spatialRead]);
  useEffect(()=>{
   const m=map.current;
@@ -319,6 +321,40 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  };
  useEffect(()=>{const m=map.current;if(!ready||!m)return;const id="ovg-navigation-route",sync=()=>{if(!m.isStyleLoaded())return;const fc:FeatureCollection={type:"FeatureCollection",features:routeOverlay?[{type:"Feature",properties:{},geometry:{type:"LineString",coordinates:routeOverlay.points}}]:[]};const source=m.getSource(id) as ml.GeoJSONSource|undefined;if(source)source.setData(fc);else if(routeOverlay){m.addSource(id,{type:"geojson",data:fc});m.addLayer({id,type:"line",source:id,paint:{"line-color":"#2563eb","line-width":5,"line-opacity":0.9}})}};sync();const restore=()=>{if(!m.getSource(id))sync()};m.on("styledata",restore);m.once("idle",sync);return()=>{m.off("styledata",restore);m.off("idle",sync)}},[ready,routeOverlay]);
  const navigationRoute=(points:Point[],stops:Point[])=>{setRouteOverlay({points,stops});const m=map.current;if(m){fit.current="full";const b=new ml.LngLatBounds();points.forEach(p=>b.extend(p));stops.forEach(p=>b.extend(p));m.fitBounds(b,{padding:{left:m.getContainer().clientWidth>720?360:36,right:36,top:36,bottom:m.getContainer().clientWidth>720?36:Math.round(m.getContainer().clientHeight*.45)},maxZoom:17,duration:500})}};
+ useEffect(()=>{
+  const m=map.current;
+  if(!ready||!m)return;
+  const id="ovg-navigation-isochrone";
+  const sync=()=>{
+   if(!m.isStyleLoaded())return;
+   const source=m.getSource(id) as ml.GeoJSONSource|undefined;
+   if(source){source.setData(networkAreas??{type:"FeatureCollection",features:[]});return}
+   if(!networkAreas?.features.length)return;
+   m.addSource(id,{type:"geojson",data:networkAreas});
+   const before=m.getLayer("ovg-navigation-route")?"ovg-navigation-route":undefined;
+   m.addLayer({id,type:"fill",source:id,paint:{
+    "fill-color":["interpolate",["linear"],["get","minutes"],1,"#0f6d61",60,"#41a895"],
+    "fill-opacity":0.26,"fill-outline-color":"#0d665c",
+   }},before);
+  };
+  const restore=()=>{if(!m.getSource(id))sync()};
+  sync();m.on("styledata",restore);m.once("idle",sync);
+  return()=>{m.off("styledata",restore);m.off("idle",sync)};
+ },[ready,networkAreas]);
+ const navigationAreas=(areas:IsochroneAreas|null,origin?:Point)=>{
+  setNetworkAreas(areas);
+  const m=map.current;
+  if(!m||!origin||!areas?.features.length)return;
+  const bounds=new ml.LngLatBounds(origin,origin);
+  for(const feature of areas.features){
+   const geometry=feature.geometry;
+   const points=geometry.type==="Polygon"?geometry.coordinates.flat():geometry.coordinates.flat(2);
+   for(const [lon,lat] of points)bounds.extend([origin[0]+(lon!-origin[0]+540)%360-180,lat!]);
+  }
+  fit.current="full";
+  const narrow=m.getContainer().clientWidth<=720;
+  m.fitBounds(bounds,{padding:{left:narrow?36:360,right:36,top:36,bottom:narrow?Math.round(m.getContainer().clientHeight*.45):36},maxZoom:17,duration:500});
+ };
  const [mapMenu,setMapMenu]=useState<{x:number;y:number;key:string;lng:number;lat:number}|null>(null);
  const selectionDragRef=useRef<ReturnType<typeof attachSelectionDrag>|null>(null),selectionAllowedRef=useRef(false);
  useEffect(()=>{const m=map.current;if(!ready||!m)return;const busyTool=()=>!!(draftRef.current||toolkit.modeRef.current||advanced.activeRef.current||pro.activeRef.current);
@@ -940,7 +976,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  const addComparison=()=>{if(!dockviewEnabled||!spatialRead||workspaceMode!=="gis"||performance||!ready||layoutBlocked)return;setTemporalOpen(false);if(!comparisonOpen){setComparisonOpen(true);return}setExtraComparison(old=>old.includes(2)?old.includes(3)?old:[...old,3]:[...old,2].sort())};
  const additionalMap=(id:number)=>extraComparison.includes(id)&&spatialRead&&workspaceMode==="gis"&&!performance&&ready&&<SecondaryMapView key={workspaceKey+":comparison-"+id} storageKey={workspaceKey+":comparison-"+id} primary={map} collection={comparisonData} layers={comparisonLayers} templates={comparisonTemplates} title={"Bản đồ so sánh "+id} close={()=>setExtraComparison(old=>old.filter(x=>x!==id))}/>;
  const mapPanel=<div className="qgis-map-region" data-testid="map-workspace" role="region" aria-label="Bản đồ GIS" ref={setToolbarHost}><div className="ovg-space-pan-hint" aria-hidden="true">Space · Rê chuột để di chuyển</div><div className="map" data-testid="map-canvas" ref={container} style={{visibility:workspaceMode==="3d"?"hidden":undefined}}/><span data-testid="map-engine-ready" data-ready={ready?"true":"false"} hidden/>{selectionSketch&&<SelectionSketch map={map} cancel={cancelSketch} finish={points=>{const s=selectionSketch;setSelectionSketch(null);if(s&&tableContext.current.open&&tableContext.current.scope===s.layer.id&&tableContext.current.data.restricted===false&&selectionLayerCurrent(tableContext.current.data.layers.find(l=>l.id===s.layer.id),s.layer))s.accept(points)}}/>}{!dockviewEnabled&&temporalPanel}{!dockviewEnabled&&comparisonPanel}<LayerLabels map={map} ready={ready} rows={performance?visible.filter(r=>!tileEligible(r.layer)):visible} views={previewViews} selected={selected} selection={selection} activeLayerId={toolkit.activeLayer?.id} overrides={workspace.labelOverrides} onOverrides={v=>updatePrefs({labelOverrides:v})} editDisabled={specialDisabled||workspaceMode!=="gis"}/>{identifyOpen&&spatialRead&&workspaceMode==="gis"&&!performance&&!loading&&!specialDisabled&&<MultiIdentify hits={identifyResults} rows={visible} close={()=>{setIdentifyOpen(false);setIdentifyResults([])}}/>}<MapTips map={map} ready={ready} rows={visible} views={workspace.layerViews} renderLayers={renderLayers} disabled={!spatialRead||performance||workspaceMode!=="gis"||specialDisabled||identifyOpen}/>
- {navigation&&workspaceMode==="gis"&&spatialRead&&<aside className="ovg-map-navigation panel" aria-label="Tìm địa điểm và chỉ đường"><header><strong>Tìm địa điểm / Chỉ đường</strong><button type="button" aria-label="Đóng tìm địa điểm và chỉ đường" onClick={closeNavigation}>✕</button></header><NavigationPanel client={client} scope={{accountId,organizationId:org,projectId:pid}} center={navigationCenter} fly={navigationFly} importLayer={importNavigationLayer} showRoute={navigationRoute} clearRoute={()=>setRouteOverlay(null)} initial={navigation}/></aside>}<div className="live-map-top">{loading&&<span className="panel live-loading">Đang tải {data.rows.length.toLocaleString("vi-VN")} / {data.layers.reduce((n,l)=>n+(l.source.feature_count??0),0).toLocaleString("vi-VN")} đối tượng…</span>}</div>{contribution.panel}{contribution.toolbar}
+ {navigation&&workspaceMode==="gis"&&spatialRead&&<aside className="ovg-map-navigation panel" aria-label="Tìm địa điểm và chỉ đường"><header><strong>Tìm địa điểm / Chỉ đường</strong><button type="button" aria-label="Đóng tìm địa điểm và chỉ đường" onClick={closeNavigation}>✕</button></header><NavigationPanel client={client} scope={{accountId,organizationId:org,projectId:pid}} center={navigationCenter} fly={navigationFly} importLayer={importNavigationLayer} showRoute={navigationRoute} showAreas={navigationAreas} clearRoute={()=>setRouteOverlay(null)} initial={navigation}/></aside>}<div className="live-map-top">{loading&&<span className="panel live-loading">Đang tải {data.rows.length.toLocaleString("vi-VN")} / {data.layers.reduce((n,l)=>n+(l.source.feature_count??0),0).toLocaleString("vi-VN")} đối tượng…</span>}</div>{contribution.panel}{contribution.toolbar}
 
  {!navigation&&!loading&&!data.rows.length&&!performance&&!raster.items.length&&<div className="live-map-empty panel"><span>◈</span><h3>Chưa có đối tượng bản đồ</h3><p>{data.layers.length?"Kiểm tra trạng thái lớp và quyền đọc.":"Thêm lớp từ nguồn dữ liệu của dự án."}</p><button className="primary" disabled={!!advanced.mode} onClick={()=>open("layer")}>＋ Thêm lớp dữ liệu</button></div>}
  {toolkit.overlay}{advanced.overlay}{pro.overlay}{spatialRead&&(special==="zonal"||special==="contour")&&<RasterReportWorkbench key={special} method={special} client={client} org={org} pid={pid} map={map} ready={ready} rows={data.rows} selected={selected} label={label} catalog={raster.items} onBusy={setRasterBusy} close={()=>setSpecial(null)}/>} {special==="sentinel"&&<SentinelWorkbench client={client} org={org} pid={pid} map={map} close={()=>setSpecial(null)} onBusy={setRasterBusy} onStored={r=>{fit.current="full";raster.add(r)}} onPreview={scene=>updatePrefs({sentinelScene:scene,basemapProvider:"sentinel-month",basemap:true})}/>} {!dockviewEnabled&&modelerPanel} {special==="terrain-engineering"&&spatialRead&&<TerrainEngineering client={client} org={org} pid={pid} map={map.current} rows={data.rows} rasters={raster.items} canWrite={raster.canWrite} onBusy={setRasterBusy} close={()=>setSpecial(null)} onStored={r=>{fit.current="full";raster.add(r)}} expire={expire}/>} {spatialRead&&special==="georeference"&&<GeoreferenceWorkbench key={org+":"+pid} client={client} org={org} pid={pid} map={map} ready={ready} onBusy={setRasterBusy} close={()=>setSpecial(null)}/>} {spatialRead&&special&&special!=="georeference"&&special!=="terrain-engineering"&&special!=="survey"&&special!=="zonal"&&special!=="contour"&&special!=="sentinel"&&special!=="modeler"&&<RasterWorkbench key={special} client={client} org={org} pid={pid} map={map} ready={ready} initialMethod={special} canStore={raster.canWrite} catalog={raster.items} selectedGeometry={row?.geometry} onStored={r=>{fit.current="full";raster.add(r)}} onBusy={setRasterBusy} close={()=>setSpecial(null)}/>} {!dockviewEnabled&&processingPanel}<CoreCommandBar commands={commands} onSearch={text=>window.dispatchEvent(new CustomEvent("ovg:search",{detail:text}))} cancel={cancelCommand} activePrompt={toolkit.sketchPrompt??(pro.panel==="rect"?"Chọn hai góc · Enter kết thúc":pro.panel==="poly"?"Chọn các đỉnh · Enter kết thúc":undefined)} finishActive={()=>{const r=toolkit.enterSketch();if(r)return r;if(pro.panel==="rect"||pro.panel==="poly"){return pro.finishSelect()?"Hoàn tất chọn vùng":"Chưa đủ điểm · tiếp tục chọn"}return undefined}} inputActive={raw=>{const key=raw.trim().toUpperCase();if(advanced.mode==="vertex"||advanced.mode==="split"){if(key==="U"||key==="UNDO")return advanced.undoDraft();if(key==="REDO")return advanced.redoDraft()}return toolkit.inputSketch(raw)}} shortcut={key=>{if(busy||advanced.mode||pro.panel||draft||toolkit.editModal||toolkit.layerModal)return; if(key==="F8"){setOrtho(v=>!v);return ortho?"ORTHO OFF":"ORTHO ON"} updatePrefs({snap:{...workspace.snap,enabled:!workspace.snap.enabled}});return workspace.snap.enabled?"OSNAP OFF":"OSNAP ON"}}/>{toolkit.workbench&&<CoreWorkbench key={toolkit.workbench} tool={toolkit.workbench} org={org} pid={pid} close={()=>{toolkit.closeWorkbench();if(back===toolkit.workbench+"<layer"){setDrawer("layer")}setBack("")}}/>}</div>;

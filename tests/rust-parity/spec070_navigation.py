@@ -163,6 +163,39 @@ def check_bookmarks(rust, owner: str, fixture: dict) -> None:
     assert cleared == {**empty, "revision": 2}
 
 
+def check_network_endpoints(rust, fixture: dict) -> None:
+    headers = parity.session_headers(fixture["session_a_token"])
+    requests = (
+        (
+            "matrix",
+            {"sources": "106.5,11", "targets": "106.7,10.8;106.8,10.9"},
+            {"sources": "106.5,91"},
+        ),
+        (
+            "isochrone",
+            {"lon": "106.5", "lat": "11", "minutes": "5,20"},
+            {"minutes": "5,5"},
+        ),
+        (
+            "optimize",
+            {"locations": "106.5,11;106.7,10.8;106.8,10.9"},
+            {"locations": "106.5,11;106.8,10.9"},
+        ),
+    )
+    for action, valid, invalid in requests:
+        url = f"/api/v1/routing/{action}"
+        anonymous = rust.get(url, params=valid)
+        assert anonymous.status_code == 401, anonymous.text
+        malformed = rust.get(url, params={**valid, **invalid}, headers=headers)
+        assert malformed.status_code == 422, malformed.text
+        unknown = rust.get(
+            url, params={**valid, "provider_url": "provider"}, headers=headers
+        )
+        assert unknown.status_code == 400, unknown.text
+        unavailable = rust.get(url, params=valid, headers=headers)
+        assert unavailable.status_code == 503, unavailable.text
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
@@ -184,8 +217,9 @@ def main() -> None:
             with parity.rust_client(candidate, runtime, work) as rust:
                 check_bookmarks(rust, owner, fixture)
                 check_locator(rust, owner, fixture)
+                check_network_endpoints(rust, fixture)
     print(
-        "PASS SPEC 070 locator and bookmarks on migrated PostGIS, with authenticated HTTP and row-level permissions"
+        "PASS SPEC 070 locator, bookmarks and network endpoint guards on migrated PostGIS"
     )
 
 

@@ -88,7 +88,7 @@ fn digest(path: &Path, cap: u64, cancel: &AtomicBool) -> Result<String, Error> {
     }
     Ok(format!("{:x}", h.finalize()))
 }
-fn model_index(root: &Path) -> Result<u32, Error> {
+pub(super) fn model_index(root: &Path) -> Result<u32, Error> {
     let mut models = Vec::new();
     for e in fs::read_dir(root.join("sparse"))? {
         let e = e?;
@@ -117,7 +117,7 @@ fn model_index(root: &Path) -> Result<u32, Error> {
     }
     models.pop().ok_or(Error::Registration)
 }
-fn model_digest(
+pub(super) fn model_digest(
     root: &Path,
     views: &[colmap_model::View],
     cancel: &AtomicBool,
@@ -432,6 +432,21 @@ pub struct QualifiedAlignment {
     epsg: u16,
     vertical_datum: String,
     pub report: super::control_network::Report,
+}
+impl QualifiedAlignment {
+    /// Provenance of the solved local-to-metric transform.
+    pub fn model_sha256(&self) -> &str {
+        &self.model_sha256
+    }
+    pub fn epsg(&self) -> u16 {
+        self.epsg
+    }
+    pub fn vertical_datum(&self) -> &str {
+        &self.vertical_datum
+    }
+    pub(super) fn transform(&self) -> colmap_model::Alignment {
+        self.alignment
+    }
 }
 pub fn qualify_alignment(
     flight: &PreparedFlight,

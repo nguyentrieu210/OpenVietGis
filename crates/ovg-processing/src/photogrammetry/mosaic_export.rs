@@ -14,6 +14,7 @@ pub enum Error {
     Limit,
     Overlap,
     Gap,
+    Cancelled,
     Io(std::io::Error),
     Store(disk_store::Error),
 }
@@ -81,7 +82,7 @@ fn coverage(windows: &[Window], g: Grid) -> Result<(), Error> {
     }
     Ok(())
 }
-fn header(p: &Path, w: Window, g: Grid, epsg: u16, len: u64) -> Result<(), Error> {
+pub(super) fn header(p: &Path, w: Window, g: Grid, epsg: u16, len: u64) -> Result<(), Error> {
     let expect = u64::from(w.width)
         .checked_mul(u64::from(w.height))
         .and_then(|n| n.checked_mul(4))
@@ -118,6 +119,31 @@ pub fn stage_vrt(
     root: &Path,
     max_xml: u64,
 ) -> Result<PathBuf, Error> {
+    stage_vrt_inner(store, revision, g, root, max_xml, false, || false)
+}
+
+/// Windows provider staging must not share writable hardlinks with immutable
+/// originals. Copy one bounded tile at a time, hash while copying, and never
+/// assemble the full raster. All copied bytes are checked before VRT creation.
+pub(super) fn stage_vrt_copy(
+    store: &disk_store::Store,
+    revision: u64,
+    g: Grid,
+    root: &Path,
+    max_xml: u64,
+    stop: impl FnMut() -> bool,
+) -> Result<PathBuf, Error> {
+    stage_vrt_inner(store, revision, g, root, max_xml, true, stop)
+}
+fn stage_vrt_inner(
+    store: &disk_store::Store,
+    revision: u64,
+    g: Grid,
+    root: &Path,
+    max_xml: u64,
+    copy: bool,
+    mut stop: impl FnMut() -> bool,
+) -> Result<PathBuf, Error> {
     if !root.is_absolute() || !validate_grid(g) || max_xml == 0 || max_xml > 256 * 1024 * 1024 {
         return Err(Error::Invalid);
     }
@@ -127,17 +153,56 @@ pub fn stage_vrt(
     fs::create_dir(root)?;
     fs::create_dir(root.join("tiles"))?;
     for (i, t) in r.tiles.values().enumerate() {
+        if stop() {
+            return Err(Error::Cancelled);
+        }
         let p = store
             .verified_path(&t.sha256, t.bytes)
             .map_err(Error::Store)?;
         header(&p, t.window, g, r.epsg, t.bytes)?;
-        // Hard links preserve the content-addressed immutable source; host must enforce read-only access.
-        fs::hard_link(p, root.join("tiles").join(format!("{i:06}.tif")))?;
+        if stop() {
+            return Err(Error::Cancelled);
+        }
+        let target = root.join("tiles").join(format!("{i:06}.tif"));
+        if copy {
+            use sha2::{Digest, Sha256};
+            let mut source = File::open(&p)?;
+            let mut dest = File::options().write(true).create_new(true).open(&target)?;
+            let mut sha = Sha256::new();
+            let mut count = 0u64;
+            let mut b = [0u8; 65536];
+            loop {
+                if stop() {
+                    return Err(Error::Cancelled);
+                }
+                let n = source.read(&mut b)?;
+                if n == 0 {
+                    break;
+                }
+                count = count.checked_add(n as u64).ok_or(Error::Limit)?;
+                if count > t.bytes {
+                    return Err(Error::Invalid);
+                }
+                sha.update(&b[..n]);
+                dest.write_all(&b[..n])?;
+            }
+            if count != t.bytes || format!("{:x}", sha.finalize()) != t.sha256 {
+                return Err(Error::Invalid);
+            }
+            dest.sync_all()?;
+            header(&target, t.window, g, r.epsg, t.bytes)?;
+        } else {
+            // Historical Linux lane: host mounts the immutable sources read-only.
+            fs::hard_link(p, target)?;
+        }
     }
     let vrt = root.join("mosaic.vrt");
     let mut f = File::options().write(true).create_new(true).open(&vrt)?;
     let mut count = 0u64;
     let mut append = |s: &str| -> Result<(), Error> {
+        if stop() {
+            return Err(Error::Cancelled);
+        }
         count = count.checked_add(s.len() as u64).ok_or(Error::Limit)?;
         if count > max_xml {
             return Err(Error::Limit);
@@ -161,6 +226,66 @@ pub fn stage_vrt(
     f.sync_all()?;
     Ok(vrt)
 }
+/// Assemble a bounded single-strip RGBA GeoTIFF from an exact tiled revision.
+/// Checks coverage, canonical GeoTIFF headers, and every content digest.
+pub fn assemble_rgba(
+    store: &disk_store::Store,
+    revision: u64,
+    g: Grid,
+    epsg: u16,
+    max_bytes: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<Vec<u8>, Error> {
+    use std::io::{Seek, SeekFrom};
+    if !validate_grid(g) {
+        return Err(Error::Invalid);
+    }
+    let n = u64::from(g.width)
+        .checked_mul(u64::from(g.height))
+        .ok_or(Error::Limit)?;
+    let size = n.checked_mul(4).ok_or(Error::Limit)?;
+    if n > 16_000_000 || size.checked_add(304).is_none_or(|v| v > max_bytes) {
+        return Err(Error::Limit);
+    }
+    let r = store.revision(revision).map_err(Error::Store)?;
+    if r.epsg != epsg {
+        return Err(Error::Invalid);
+    }
+    coverage(&r.tiles.values().map(|t| t.window).collect::<Vec<_>>(), g)?;
+    let mut pixels = vec![0u8; size as usize];
+    for tile in r.tiles.values() {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let p = store
+            .verified_path(&tile.sha256, tile.bytes)
+            .map_err(Error::Store)?;
+        header(&p, tile.window, g, epsg, tile.bytes)?;
+        let w = tile.window;
+        let mut f = File::open(p)?;
+        f.seek(SeekFrom::Start(304))?;
+        let row = w.width as usize * 4;
+        for y in w.y..w.y + w.height {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let at = (y as usize * g.width as usize + w.x as usize) * 4;
+            f.read_exact(&mut pixels[at..at + row])?;
+        }
+        let mut extra = [0u8; 1];
+        if f.read(&mut extra)? != 0 {
+            return Err(Error::Invalid);
+        }
+        store
+            .verify(&tile.sha256, tile.bytes)
+            .map_err(Error::Store)?;
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    super::geotiff::rgba(g, epsg, &pixels, max_bytes).map_err(|_| Error::Limit)
+}
+
 /// Fixed local paths and options for an isolated GDAL 3.x worker; no shell strings.
 pub fn cog_args(block: u16, threads: u8) -> Result<Vec<OsString>, Error> {
     if !matches!(block, 256 | 512 | 1024) || threads == 0 || threads > 32 {
@@ -244,5 +369,105 @@ mod tests {
         assert!(s.contains("EPSG:32648"));
         assert!(cog_args(512, 4).is_ok());
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn assembled_pixels_are_ordered_and_tampering_fails() {
+        let dir = std::env::temp_dir().join(format!("ovg-assemble-{}", uuid::Uuid::new_v4()));
+        let store = disk_store::Store::open(&dir).unwrap();
+        let g = grid();
+        let mut refs = BTreeMap::new();
+        for x in 0..2 {
+            let color = [10 + x as u8, 20, 30, if x == 0 { 255 } else { 0 }];
+            let sub = Grid {
+                origin_x: g.origin_x + f64::from(x),
+                width: 1,
+                ..g
+            };
+            let bytes = super::super::geotiff::rgba(sub, 32648, &color, 1024).unwrap();
+            let (sha256, bytes) = store.put(&bytes).unwrap();
+            refs.insert(
+                format!("tile-{}", 1 - x),
+                disk_store::TileRef {
+                    window: Window {
+                        x,
+                        y: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    sha256,
+                    bytes,
+                },
+            );
+        }
+        store.publish(0, "grid", 32648, refs.clone()).unwrap();
+        let data = assemble_rgba(&store, 1, g, 32648, 1024, || false).unwrap();
+        assert_eq!(&data[304..], &[10, 20, 30, 255, 11, 20, 30, 0]);
+        assert!(matches!(
+            assemble_rgba(&store, 1, g, 32648, 311, || false),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            assemble_rgba(&store, 1, g, 32648, 1024, || true),
+            Err(Error::Cancelled)
+        ));
+        assert!(assemble_rgba(&store, 1, g, 32649, 1024, || false).is_err());
+        let tile = refs.values().next().unwrap();
+        let p = store.verified_path(&tile.sha256, tile.bytes).unwrap();
+        let mut b = fs::read(&p).unwrap();
+        b[304] ^= 1;
+        fs::write(p, b).unwrap();
+        assert!(assemble_rgba(&store, 1, g, 32648, 1024, || false).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn provider_vrt_uses_private_copies_and_rejects_cancelled_stage() {
+        let root = std::env::temp_dir().join(format!("ovg-copy-vrt-{}", uuid::Uuid::new_v4()));
+        let store = disk_store::Store::open(&root).unwrap();
+        let grid = Grid {
+            origin_x: 500000.,
+            origin_y: 1200000.,
+            gsd: 1.,
+            width: 1,
+            height: 1,
+        };
+        let b = super::super::geotiff::rgba(grid, 32648, &[7, 8, 9, 255], 1024).unwrap();
+        let (sha256, bytes) = store.put(&b).unwrap();
+        store
+            .publish(
+                0,
+                "fixture",
+                32648,
+                [(
+                    "tile".into(),
+                    disk_store::TileRef {
+                        window: Window {
+                            x: 0,
+                            y: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        sha256: sha256.clone(),
+                        bytes,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            )
+            .unwrap();
+        let stage = root.join("private-stage");
+        stage_vrt_copy(&store, 1, grid, &stage, 4096, || false).unwrap();
+        let path = stage.join("tiles/000000.tif");
+        assert_eq!(fs::read(&path).unwrap(), b);
+        // A write by the external provider cannot change the original store object.
+        let mut changed = b.clone();
+        changed[304] ^= 1;
+        fs::write(path, changed).unwrap();
+        store.verify(&sha256, bytes).unwrap();
+        assert!(matches!(
+            stage_vrt_copy(&store, 1, grid, &root.join("cancelled"), 4096, || true),
+            Err(Error::Cancelled)
+        ));
+        assert!(!root.join("cancelled/mosaic.vrt").exists());
+        let _ = fs::remove_dir_all(root);
     }
 }

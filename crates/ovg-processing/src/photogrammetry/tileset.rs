@@ -149,6 +149,23 @@ pub fn terrain_leaf(
     epsg: u16,
     max_bytes: u64,
 ) -> Result<(Leaf, Vec<u8>), Error> {
+    terrain_leaf_inner(mesh, epsg, max_bytes, None)
+}
+/// Same geographic conversion with a validated, co-registered orthomosaic.
+pub(super) fn terrain_leaf_textured(
+    mesh: &super::mesh::Mesh,
+    epsg: u16,
+    max_bytes: u64,
+    png: &[u8],
+) -> Result<(Leaf, Vec<u8>), Error> {
+    terrain_leaf_inner(mesh, epsg, max_bytes, Some(png))
+}
+fn terrain_leaf_inner(
+    mesh: &super::mesh::Mesh,
+    epsg: u16,
+    max_bytes: u64,
+    png: Option<&[u8]>,
+) -> Result<(Leaf, Vec<u8>), Error> {
     if mesh.vertices.is_empty() || mesh.vertices.len() > 1_000_000 {
         return Err(Error::Limit);
     }
@@ -204,7 +221,11 @@ pub fn terrain_leaf(
             bounds.max[i] = bounds.max[i].max(q);
         }
     }
-    let glb = super::glb_export::encode(&converted, 4978, max_bytes).map_err(|_| Error::Limit)?;
+    let glb = match png {
+        Some(image) => super::glb_export::encode_png_rgba(&converted, 4978, image, max_bytes),
+        None => super::glb_export::encode(&converted, 4978, max_bytes),
+    }
+    .map_err(|_| Error::Limit)?;
     let leaf = Leaf {
         sha256: super::disk_store::hash(&glb),
         bounds,

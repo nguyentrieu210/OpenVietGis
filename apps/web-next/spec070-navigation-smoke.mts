@@ -34,6 +34,14 @@ try {
     {type: 26, instruction: "Enter the roundabout and take the second exit.", roundabout_exit_count: 2, length: 3, time: 240},
   ]}]}};
   let alternateMode: "error" | "routes" | "empty" = "error";
+  const network = {crs: "EPSG:4326", source: "OpenStreetMap / Valhalla", attribution: "© OpenStreetMap contributors"};
+  const itinerary = "106.50000000,11.00000000;106.65000000,10.95000000;106.70000000,11.00000000;106.70000000,11.00000000";
+  const catchment = {type: "FeatureCollection", features: [{
+    type: "Feature", properties: {minutes: 20}, geometry: {type: "Polygon", coordinates: [[
+      [106.46, 10.96], [106.54, 10.96], [106.54, 11.04], [106.46, 11.04], [106.46, 10.96],
+    ]]},
+  }]};
+  let optimizationRejects = true;
   let hostedRoute = false;
   let allowRoutes = false;
   let allowEdit = false;
@@ -165,6 +173,23 @@ try {
       expect(body.approved_conversions).toEqual([]);
       confirmations.push(body);
       return route.fulfill({json:{status:"succeeded",target_layer_id:"created-layer-"+ confirmations.length}});
+    }
+    if (path.endsWith("/routing/matrix")) {
+      expect(Object.fromEntries(url.searchParams)).toEqual({profile:"motor_scooter",sources:itinerary,targets:itinerary});
+      return route.fulfill({json: {...network,
+        durations_s: [[0,60,null,180],[120,0,30,45],[120,40,0,0],[120,40,0,0]],
+        distances_km: [[0,0.6,null,8],[0.8,0,0.2,0.6],[5,0.4,0,0],[5,0.4,0,0]],
+      }});
+    }
+    if (path.endsWith("/routing/isochrone")) {
+      expect(Object.fromEntries(url.searchParams)).toEqual({profile:"motor_scooter",lon:"106.5",lat:"11",minutes:"10,20"});
+      return route.fulfill({json:{...network,areas:catchment}});
+    }
+    if (path.endsWith("/routing/optimize")) {
+      expect(Object.fromEntries(url.searchParams)).toEqual({profile:"motor_scooter",locations:itinerary});
+      if(optimizationRejects)return route.fulfill({status:503,json:{}});
+      return route.fulfill({json:{...routeBody,...network,visit_order:[0,2,1,3],shape_format:"polyline6",
+        route:{trip:{...routeBody.route.trip,summary:{length:1.5,time:95}}}}});
     }
     if (path.endsWith("/routing/route")) {
       delayedRequests.push(route.request().url());
@@ -342,6 +367,49 @@ try {
   expect(withStops.get("profile")).toBe("motor_scooter");
   await expect(page.locator(".ovg-navigation-pin")).toHaveText(["A","1","2","B"]);
   await expect(alternatives).toHaveCount(0);
+
+  await panel.getByText("Phân tích mạng",{exact:true}).press("Enter");
+  await panel.getByRole("button",{name:"Tính ma trận hành trình"}).click();
+  const matrix=panel.getByRole("region",{name:"Ma trận hành trình"});
+  await expect(matrix.getByRole("columnheader")).toHaveText(["Từ / đến","A","1","2","B"]);
+  await expect(matrix.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+    "0 phút · 0 km","1 phút · 0,6 km","Không có tuyến","3 phút · 8 km",
+  ]);
+  const contourInput=panel.getByRole("textbox",{name:"Mốc thời gian từ A (phút)"});
+  const isochroneButton=panel.getByRole("button",{name:"Vẽ vùng tiếp cận từ A"});
+  await contourInput.fill("15, 15");
+  await expect(isochroneButton).toBeDisabled();
+  await contourInput.fill("10, 20");
+  await isochroneButton.click();
+  await expect(panel.getByText("Mốc trên bản đồ · 20 phút")).toBeVisible();
+  const cameraCoordinates=page.getByLabel("Tọa độ kinh độ, vĩ độ · Enter để di chuyển tới");
+  await expect.poll(async ()=>{
+    const [lon,lat]=(await cameraCoordinates.inputValue()).split(",").map(Number);
+    return Math.abs(lon!-106.5)+Math.abs(lat!-11);
+  },{timeout:8000}).toBeLessThan(0.04);
+  const areaDownload=page.waitForEvent("download");
+  await panel.getByRole("button",{name:"Xuất vùng tiếp cận GeoJSON"}).click();
+  const isochroneFile=await areaDownload;
+  expect(isochroneFile.suggestedFilename()).toBe("openvietgis-isochrone.geojson");
+  expect(JSON.parse(await readFile(await isochroneFile.path(),"utf8")).features[0]).toEqual({
+    ...catchment.features[0],properties:{minutes:20,source:network.source,attribution:network.attribution,profile:"motor_scooter"},
+  });
+  const optimize=panel.getByRole("button",{name:"Tối ưu thứ tự điểm dừng"});
+  await optimize.click();
+  await expect(panel.getByRole("alert")).toContainText("Không thể phân tích mạng");
+  await expect(panel.getByText("2.0 km · 2 phút",{exact:true})).toBeVisible();
+  await expect(stop(1)).toHaveValue("106.65, 10.95");
+  optimizationRejects=false;
+  await optimize.click();
+  await expect(panel.getByText("Đã sắp xếp điểm dừng theo tuyến tối ưu.")).toBeVisible();
+  await expect(matrix).toHaveCount(0);
+  await expect(stop(1)).toHaveValue(place.label);
+  await expect(stop(2)).toHaveValue("106.65, 10.95");
+  await expect(page.locator(".ovg-navigation-pin")).toHaveText(["A","1","2","B"]);
+  // Restore the explicit pre-optimization order for the reversal case below.
+  await panel.getByRole("button",{name:"Đưa điểm dừng 2 lên"}).click();
+  await expect(panel.getByText("Mốc trên bản đồ · 20 phút")).toHaveCount(0);
+  console.log("PASS SPEC070 network analysis: directed matrix, unreachable cells, isochrone camera and export, optimization and outage recovery");
 
   await panel.getByRole("button",{name:"Đảo chiều A ↔ B"}).click();
   await expect(from).toHaveValue(place.label);

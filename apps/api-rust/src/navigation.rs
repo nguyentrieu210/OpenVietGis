@@ -1,6 +1,7 @@
 //! Read-only navigation gateway. Only operator configuration selects destinations.
 mod bookmarks;
 mod geoapify;
+mod network_analysis;
 mod place_query;
 mod project_locator;
 use crate::{identity::HumanSession, ApiError, AppState};
@@ -329,13 +330,7 @@ async fn route(_auth: HumanSession, Query(q): Query<Route>) -> Result<Json<Value
     if !point(q.from_lon, q.from_lat) || !point(q.to_lon, q.to_lat) {
         return Err(invalid("Invalid route coordinates."));
     }
-    let profile = q.profile.as_deref().unwrap_or("auto");
-    if !matches!(
-        profile,
-        "auto" | "motorcycle" | "motor_scooter" | "pedestrian" | "bicycle" | "truck"
-    ) {
-        return Err(invalid("Unsupported routing profile."));
-    }
+    let profile = network_analysis::profile(q.profile.as_deref())?;
     let mut locations = vec![json!({"lon":q.from_lon,"lat":q.from_lat})];
     if let Some(via) = q.via {
         if via.len() > 512 {
@@ -393,6 +388,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/geocode", get(geocode))
         .route("/geocode/reverse", get(reverse))
         .route("/routing/route", get(route))
+        .merge(network_analysis::router())
         .merge(bookmarks::router())
         .merge(project_locator::router())
 }
