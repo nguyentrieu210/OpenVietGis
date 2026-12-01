@@ -3,7 +3,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
-CONTRACT = ROOT / "specs" / "001-platform-foundation" / "contracts" / "foundation-api.yaml"
+CONTRACT = ROOT / "contracts" / "openapi" / "foundation-api.yaml"
 
 
 def test_foundation_openapi_contract_contains_required_paths() -> None:

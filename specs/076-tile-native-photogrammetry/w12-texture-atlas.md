@@ -1,2 +1,0 @@
-# W12 bounded UV patch atlas
-Shelf packing of pre-UV-mapped RGB patches, edge padding, local origin conversion, affine UV remap and combined indexed mesh. Lossless PNG baseline uses stored DEFLATE (not compressed), embeds image/png in existing unlit GLB material. Bounded output and estimated work; input patch storage owned by caller. No automatic chart generation, optimal packing, seam welding, mipmaps, multi-view visibility/blending or measured atlas compression. Two synthetic tests authored, not executed.

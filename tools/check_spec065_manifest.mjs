@@ -3,9 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const root = process.cwd();
-const matrixPath = "specs/065-qgis-ux-parity/feature-matrix.md";
-const tasksPath = "specs/065-qgis-ux-parity/tasks.md";
-const manifestPath = "specs/065-qgis-ux-parity/evidence/manifest.json";
+const matrixPath = "tests/fixtures/legacy-qgis/feature-matrix.md";
+const tasksPath = "tests/fixtures/legacy-qgis/tasks.md";
+const manifestPath = "tests/fixtures/legacy-qgis/evidence/manifest.json";
 const errors = [];
 
 function read(path) {

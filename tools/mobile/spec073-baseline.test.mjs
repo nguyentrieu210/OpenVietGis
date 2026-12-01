@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {parseMatrix,parseCargoTree,forbiddenPackages,summarize} from "./spec073-baseline.mjs";
-const actual=readFileSync(new URL("../../specs/073-native-mobile-platform/execution-matrix.md",import.meta.url),"utf8");
+const actual=readFileSync(new URL("../../tests/fixtures/legacy-mobile/execution-matrix.md",import.meta.url),"utf8");
 test("actual matrix has all parents and leaves, valid DAG, only T001 initially ready",()=>{
  const g=parseMatrix(actual),s=summarize(g,new Set());
  assert.equal(s.parentCount,78); assert.equal(s.leafCount,238); assert.deepEqual(s.ready,["T001"]);

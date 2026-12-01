@@ -11,12 +11,14 @@ If an asset is unavailable, use WebGIS or consult the actual build status. Do no
 ## Development and installation references
 
 - [Rust-native quickstart](QUICKSTART.md)
-- [Desktop](../apps/desktop/README.md) / [SPEC 074](../specs/074-cross-platform-native-desktop/)
-- [Mobile](mobile/README.vi.md) / [SPEC 073](../specs/073-native-mobile-platform/)
-- [Photogrammetry](../specs/076-tile-native-photogrammetry/)
-- [AI Copilot](../specs/021-ai-copilot/) / [AI MCP](../specs/041-ai-mcp/)
+- [Desktop](../apps/desktop/README.md) / [SPEC 074](https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/074-cross-platform-native-desktop/)
+- [Mobile](mobile/README.vi.md) / [SPEC 073](https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/073-native-mobile-platform/)
+- [Photogrammetry](https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/)
+- [AI Copilot](https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/021-ai-copilot/) / [AI MCP](https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/041-ai-mcp/)
 - [Release policy](community/RELEASE_POLICY.md)
 
 ## Tiếng Việt
 
 Chọn hệ điều hành, kiến trúc CPU và kênh Stable hoặc Preview tại Trung tâm tải xuống. Stable chỉ xuất hiện khi đáp ứng điều kiện phát hành. Preview là ứng viên kiểm thử, có thể cần đăng nhập GitHub và hết hạn; không mặc định đã ký số, bảo mật hay tương thích với mọi thiết bị. Kiểm tra nguồn, checksum và trạng thái xác minh. Không vô hiệu hóa SmartScreen, Gatekeeper hay cơ chế bảo vệ thiết bị. Nếu không có bản phù hợp, dùng WebGIS. Xem các hướng dẫn nền tảng ở trên.
+
+Current platform scope: [SPEC 084](../specs/084-product-architecture/spec.md), [SPEC 085](../specs/085-native-identity-kanidm/spec.md). Earlier release notes remain pinned historical references.

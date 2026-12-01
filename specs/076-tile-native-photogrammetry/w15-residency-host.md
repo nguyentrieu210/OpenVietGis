@@ -1,2 +1,0 @@
-# W15 resident shard host
-Linux Podman supervisor mounts immutable package read-only, passes independently retained manifest digest and bounded cache/frame policy, reuses v2 transport for multiple camera requests, polling deadlines/cancellation and best-effort container teardown. Host authorization and GPU lease remain mandatory. No real execution, persistent application/UI integration or measured VRAM.

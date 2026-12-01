@@ -1,2 +1,0 @@
-# W15 CUDA single-view inference candidate
-The former Python/gsplat implementation was removed to satisfy the Rust-native source gate. The OCI recipe now exposes disabled entrypoints that exit 78; it cannot train or render. Rust has a bounded DC-only CPU reference renderer and session protocol, but no full-SH CUDA inference/session implementation. Keep GPU Gaussian capability unavailable until a Rust-native provider, equivalent tests, and hardware qualification exist.

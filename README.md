@@ -23,13 +23,13 @@ Actual attribute table using Natural Earth public data; test API, not a producti
 <!-- spec078:capabilities:start -->
 | Capability | Scope | Evidence |
 | --- | --- | --- |
-| GIS Core | Edit geometry, inspect attributes, use explicit CRS and analyze spatial data. | [SPEC](specs/064-rust-platform/) |
-| CAD & precision | DXF interoperability and precision workflows within supported scope. | [SPEC](specs/074-cross-platform-native-desktop/) |
-| 3D, terrain & point clouds | Explore models, LAS/LAZ/COPC and terrain data. | [SPEC](specs/076-tile-native-photogrammetry/) |
-| Photogrammetry | UAV, GCP, DSM/DTM and orthomosaic workflows under qualification. | [SPEC](specs/076-tile-native-photogrammetry/) |
-| Field & offline | Field collection, local data and authorized synchronization. | [SPEC](specs/073-native-mobile-platform/) |
-| AI & MCP | Copilot and tools bounded by user permissions. | [SPEC](specs/021-ai-copilot/) |
-| Plugins & SDK | Extend workflows through platform contracts and SDKs. | [SPEC](specs/075-universal-plugin-ecosystem/) |
+| GIS Core | Edit geometry, inspect attributes, use explicit CRS and analyze spatial data. | [SPEC](specs/084-product-architecture/spec.md) |
+| CAD & precision | DXF interoperability and precision workflows within supported scope. | [SPEC](specs/084-product-architecture/spec.md) |
+| 3D, terrain & point clouds | Explore models, LAS/LAZ/COPC and terrain data. | [SPEC](specs/084-product-architecture/spec.md) |
+| Photogrammetry | UAV, GCP, DSM/DTM and orthomosaic workflows under qualification. | [SPEC](specs/084-product-architecture/spec.md) |
+| Field & offline | Field collection, local data and authorized synchronization. | [SPEC](specs/084-product-architecture/spec.md) |
+| AI & MCP | Copilot and tools bounded by user permissions. | [SPEC](specs/084-product-architecture/spec.md) |
+| Plugins & SDK | Extend workflows through platform contracts and SDKs. | [SPEC](specs/084-product-architecture/spec.md) |
 <!-- spec078:capabilities:end -->
 
 Source integrated; support depends on build, permissions and qualification.
@@ -54,9 +54,9 @@ Web / React    Desktop / Tauri    Mobile / Flutter
 
 Conceptual architecture; not a claim that every host has converged.
 
-[Architecture](docs/architecture.md) · [Rust platform](specs/064-rust-platform/) · [Design system](specs/077-universal-frontend-platform/)
+[Architecture](docs/architecture.md) · [Rust platform](specs/084-product-architecture/spec.md) · [Design system](specs/084-product-architecture/spec.md)
 
-[Constitution](.specify/memory/constitution.md) · [Architecture decisions](docs/adr/README.md) · [Platform foundation](specs/001-platform-foundation/)
+[Constitution](.specify/memory/constitution.md) · [Architecture decisions](docs/adr/README.md) · [Platform foundation](docs/spec-history.md)
 
 ## Quick start
 
@@ -74,3 +74,6 @@ Conceptual architecture; not a claim that every host has converged.
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
+
+
+**Active specifications:** [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.

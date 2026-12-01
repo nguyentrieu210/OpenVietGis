@@ -1,2 +1,0 @@
-# W15 resident Linux GPU host candidate
-Adds host-only Podman session launcher with immutable model digest and strict PLY preflight, offline pinned local OCI image, explicit NVIDIA CDI device, CPU/RAM and lifetime constraints, bounded single outstanding request and I/O thread, deadline/cancellation polling and best-effort teardown. Caller must retain immutable snapshot, exclusive qualified GPU lease, host-enforced VRAM/disk quotas and orphan reconciler. Worker startup uses frame timeout. No hard teardown guarantee, no Desktop exposure, no actual GPU execution or CI.

@@ -23,13 +23,13 @@ Bảng thuộc tính thật với dữ liệu Natural Earth; API kiểm thử, k
 <!-- spec078:capabilities:start -->
 | Tính năng | Phạm vi | Tài liệu |
 | --- | --- | --- |
-| GIS Core | Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu. | [SPEC](specs/064-rust-platform/) |
-| CAD & precision | Trao đổi DXF và thao tác chính xác theo phạm vi hỗ trợ. | [SPEC](specs/074-cross-platform-native-desktop/) |
-| 3D, địa hình & Point Cloud | Khám phá mô hình, LAS/LAZ/COPC và dữ liệu địa hình. | [SPEC](specs/076-tile-native-photogrammetry/) |
-| Ảnh hàng không | Quy trình ảnh UAV, GCP, DSM/DTM và orthomosaic đang nghiệm thu. | [SPEC](specs/076-tile-native-photogrammetry/) |
-| Khảo sát & offline | Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền. | [SPEC](specs/073-native-mobile-platform/) |
-| AI & MCP | Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng. | [SPEC](specs/021-ai-copilot/) |
-| Plugin & SDK | Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng. | [SPEC](specs/075-universal-plugin-ecosystem/) |
+| GIS Core | Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu. | [SPEC](specs/084-product-architecture/spec.md) |
+| CAD & precision | Trao đổi DXF và thao tác chính xác theo phạm vi hỗ trợ. | [SPEC](specs/084-product-architecture/spec.md) |
+| 3D, địa hình & Point Cloud | Khám phá mô hình, LAS/LAZ/COPC và dữ liệu địa hình. | [SPEC](specs/084-product-architecture/spec.md) |
+| Ảnh hàng không | Quy trình ảnh UAV, GCP, DSM/DTM và orthomosaic đang nghiệm thu. | [SPEC](specs/084-product-architecture/spec.md) |
+| Khảo sát & offline | Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền. | [SPEC](specs/084-product-architecture/spec.md) |
+| AI & MCP | Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng. | [SPEC](specs/084-product-architecture/spec.md) |
+| Plugin & SDK | Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng. | [SPEC](specs/084-product-architecture/spec.md) |
 <!-- spec078:capabilities:end -->
 
 Mã nguồn đã tích hợp; mức hỗ trợ tùy phiên bản, quyền và nghiệm thu.
@@ -54,7 +54,7 @@ Web / React    Desktop / Tauri    Mobile / Flutter
 
 Sơ đồ khái niệm; không khẳng định mọi host đã hội tụ.
 
-[Architecture](docs/architecture.md) · [Rust platform](specs/064-rust-platform/) · [Design system](specs/077-universal-frontend-platform/)
+[Architecture](docs/architecture.md) · [Rust platform](specs/084-product-architecture/spec.md) · [Design system](specs/084-product-architecture/spec.md)
 
 ## Quick start
 
@@ -72,3 +72,6 @@ Sơ đồ khái niệm; không khẳng định mọi host đã hội tụ.
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release policy](docs/community/RELEASE_POLICY.md) · [Community QA](docs/community/README.md) · [Usage, governance & legal guidance](docs/archive/README-before-spec078.md)
 
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
+
+
+**Đặc tả đang hoạt động:** [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Identity/Kanidm Rust](specs/085-native-identity-kanidm/spec.md). Đặc tả lịch sử nằm tại [kho lưu trữ](docs/spec-history.md); liên kết lịch sử không chứng minh đã nghiệm thu.

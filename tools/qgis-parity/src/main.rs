@@ -8,7 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-const SPEC: &str = "specs/065-qgis-ux-parity";
+const SPEC: &str = "tests/fixtures/legacy-qgis";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(serde::Deserialize)]
