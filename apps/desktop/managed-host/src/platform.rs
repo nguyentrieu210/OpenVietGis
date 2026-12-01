@@ -524,10 +524,17 @@ mod imp {
             return Err(Error::Locked);
         }
         let folder = OsString::from_wide(unsafe { std::slice::from_raw_parts(path.0, len) });
-        let root = PathBuf::from(folder)
-            .join("OpenVietGIS")
-            .join("ManagedCandidate")
-            .join("v1");
+        let relative =
+            if ovg_desktop_managed_bridge::enrollment::EnrollmentProfile::configuration_present() {
+                ovg_desktop_managed_bridge::enrollment::EnrollmentProfile::configured()
+                    .map_err(|_| Error::Locked)?
+                    .relative_root()
+            } else {
+                PathBuf::from("OpenVietGIS")
+                    .join("ManagedCandidate")
+                    .join("v1")
+            };
+        let root = PathBuf::from(folder).join(relative);
         native_path(&root)?;
         Ok(root)
     }

@@ -385,7 +385,7 @@ export type ManagedCandidateStatus={
  candidate_enabled:boolean;enrolled:boolean;connected:boolean;
  qualified_for_release:boolean;reason:string;
  authorization_status:"not_authorized"|"waiting_for_browser"|"callback_validated";
- native_login_configured:boolean;enrollment_available:boolean;project_id:string|null;request_edit:boolean;
+ native_login_configured:boolean;enrollment_available:boolean;project_id:string|null;request_edit:boolean;os_callback_count:number;
 };
 export type ManagedPoint={type:"Point";coordinates:[number,number]};
 export type ManagedFeature={

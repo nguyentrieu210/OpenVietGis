@@ -11,6 +11,22 @@ fn run() -> Result<(), ()> {
     platform::verify_pipes().map_err(|_| ())?;
     let mut input = io::stdin().lock();
     let profile = EnrollmentProfile::configured();
+    // Public build identity only, no vault/auth/credential access. Parent
+    // validates this through a bounded inherited pipe before using the child.
+    if mode == "--profile-info" && args.len() == 2 {
+        use std::io::Write;
+        let identity = profile.map_err(|_| ())?.identity();
+        let bytes = serde_json::to_vec(&identity).map_err(|_| ())?;
+        if bytes.len() > 1024 {
+            return Err(());
+        }
+        let mut output = io::stdout().lock();
+        output
+            .write_all(&(bytes.len() as u32).to_be_bytes())
+            .map_err(|_| ())?;
+        output.write_all(&bytes).map_err(|_| ())?;
+        return output.flush().map_err(|_| ());
+    }
     let workspace = match mode {
         "--enroll" if args.len() == 2 => {
             let profile = profile.map_err(|_| ())?;

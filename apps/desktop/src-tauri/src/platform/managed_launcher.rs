@@ -3,17 +3,18 @@
 //! Default releases fail closed until the full browser/deployment flow qualifies.
 use crate::{trusted, Reply};
 use ovg_desktop_managed_bridge::{
-    auth::AuthorizationGate, enrollment::{EnrollmentProfile,FIRST_SLOT}, Bridge, Command
+    auth::AuthorizationGate, enrollment::EnrollmentProfile, Bridge, Command
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
 use tauri::{Emitter, Manager, State, WebviewWindow, AppHandle};
 
 #[derive(Clone, Default)]
 pub struct Managed {
     bridge: Arc<Bridge>,
     authorization: Arc<AuthorizationGate>,
+    callbacks_seen: Arc<AtomicUsize>,
 }
 impl Managed {
     pub fn close(&self) {
@@ -33,6 +34,7 @@ pub struct ManagedStatus {
     pub enrollment_available: bool,
     pub project_id: Option<String>,
     pub request_edit: bool,
+    pub os_callback_count: usize,
 }
 fn pin() -> Option<&'static str> {
     // Fails closed without an explicit release-built EXE hash. The value is
@@ -45,8 +47,9 @@ fn pin() -> Option<&'static str> {
     } else { None }
 }
 fn enrollment_dir(window: &WebviewWindow) -> Reply<std::path::PathBuf> {
+    let profile=managed_profile()?;
     window.app_handle().path().local_data_dir()
-        .map(|p|p.join("OpenVietGIS").join("ManagedCandidate").join("v1"))
+        .map(|p|p.join(profile.relative_root()))
         .map_err(|_|"MANAGED_NOT_ENROLLED".to_owned())
 }
 fn managed_profile()->Reply<EnrollmentProfile>{
@@ -76,8 +79,8 @@ pub fn desktop_managed_candidate_status(
     trusted(&window)?;
     let enabled = pin().is_some();
     let profile=managed_profile().ok();
-    let enrolled=profile.is_some()&&enrollment_dir(&window).ok()
-        .is_some_and(|root|root.join(FIRST_SLOT.to_string()).join("authority.bin").is_file());
+    let enrolled=profile.as_ref().is_some_and(|p|enrollment_dir(&window).ok()
+        .is_some_and(|root|root.join(p.slot().to_string()).join("authority.bin").is_file()));
     Ok(ManagedStatus {
         candidate_enabled: enabled,
         enrolled,
@@ -91,6 +94,7 @@ pub fn desktop_managed_candidate_status(
         enrollment_available: profile.is_some() && first_enrollment_available(&window),
         project_id: profile.as_ref().map(|p|p.project.to_string()),
         request_edit: profile.as_ref().is_some_and(|p|p.request_edit),
+        os_callback_count: state.callbacks_seen.load(Ordering::Relaxed),
     })
 }
 #[tauri::command]
@@ -99,12 +103,12 @@ pub async fn desktop_managed_resume(
 ) -> Reply<Value> {
     trusted(&window)?;
     let sha = pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
-    managed_profile()?;
+    let profile=managed_profile()?;
     // The child rechecks its own independently compiled deployment profile
     // and selects the fixed enrollment slot; no arbitrary legacy slot.
     let path=sidecar_path(&window)?;
     let actor=state.bridge.clone();
-    tauri::async_runtime::spawn_blocking(move||actor.resume_profile(&path,sha))
+    tauri::async_runtime::spawn_blocking(move||actor.resume_profile(&path,sha,&profile))
         .await.map_err(|_|"MANAGED_SPAWN_FAILED".to_owned())?
         .map_err(str::to_owned)
 }
@@ -134,7 +138,7 @@ pub fn desktop_managed_begin_login(
     let profile=managed_profile()?;
     if state.bridge.active()||!first_enrollment_available(&window){return Err("MANAGED_EXISTING_WORKSPACE".into())}
     let sha=pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
-    ovg_desktop_managed_bridge::trusted_binary(&sidecar_path(&window)?,sha).map_err(str::to_owned)?;
+    Bridge::verify_profile(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?;
     let target = state.authorization.begin(&profile.origin, uuid::Uuid::new_v4())
         .map_err(str::to_owned)?;
     if let Err(error) = open_system_browser(target.as_str()) {
@@ -202,10 +206,25 @@ fn open_system_browser(_: &str) -> Result<(), &'static str> {
 pub fn receive_os_callback(app: &AppHandle, raw: &str) -> Reply<()> {
     if pin().is_none() { return Err("NATIVE_MANAGED_NOT_QUALIFIED".into()); }
     let managed=app.try_state::<Managed>().ok_or("MANAGED_NOT_READY")?;
-    managed.authorization.accept_callback(raw).map_err(str::to_owned)?;
-    // Fixed status only. The actual code/verifier remain in native memory.
-    let _=app.emit("desktop-managed-auth-updated", "callback_validated");
-    Ok(())
+    // Count delivery without exposing the URI, even if the grant is rejected.
+    managed.callbacks_seen.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|Some(n.saturating_add(1))).ok();
+    let result=managed.authorization.accept_callback(raw).map_err(str::to_owned);
+    // Fixed status only. No untrusted callback payload crosses IPC.
+    let _=app.emit("desktop-managed-auth-updated", if result.is_ok(){"callback_validated"}else{"callback_rejected"});
+    result
+}
+
+/// Native command-line package preflight runs before the Tauri event loop.
+    /// Verify both actual binaries against the parent's compiled profile/hash.
+    /// Output is public package metadata only.
+pub fn package_preflight()->Reply<Value>{
+    let profile=managed_profile()?;
+    let sha=pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
+    let parent=std::env::current_exe().map_err(|_|"MANAGED_BINARY_UNAVAILABLE")?;
+    let root=parent.parent().ok_or("MANAGED_BINARY_UNAVAILABLE")?;
+    let path=root.join("managed").join("OpenVietGIS-ManagedHost.exe");
+    let child=Bridge::verify_profile(&path,sha,&profile).map_err(str::to_owned)?;
+    Ok(serde_json::json!({"kind":"managed-package-preflight","parent":profile.identity(),"child":child,"sidecar_sha256":sha,"release_qualified":false}))
 }
 
 #[cfg(test)]

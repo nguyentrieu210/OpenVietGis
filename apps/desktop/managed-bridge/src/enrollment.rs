@@ -30,6 +30,16 @@ pub struct EnrollmentProfile {
     pub project: Uuid,
     pub layers: Vec<Uuid>,
     pub request_edit: bool,
+    qa_namespace: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageIdentity {
+    pub version: u8,
+    pub profile_fingerprint: String,
+    pub slot: Uuid,
+    pub qa_namespace: Option<String>,
 }
 impl EnrollmentProfile {
     pub fn parse(
@@ -91,6 +101,7 @@ impl EnrollmentProfile {
             project: uuid(project)?,
             layers: unique.into_iter().collect(),
             request_edit: edit == "1",
+            qa_namespace: None,
         })
     }
 
@@ -105,6 +116,7 @@ impl EnrollmentProfile {
             option_env!("OVG_MANAGED_PROJECT_ID"),
             option_env!("OVG_MANAGED_LAYER_IDS"),
             option_env!("OVG_MANAGED_ALLOW_EDIT"),
+            option_env!("OVG_MANAGED_QA_NAMESPACE"),
         ]
         .iter()
         .any(Option::is_some)
@@ -112,7 +124,7 @@ impl EnrollmentProfile {
 
     /// Native build pins only. No runtime environment/renderer override.
     pub fn configured() -> Result<Self> {
-        Self::parse(
+        let profile = Self::parse(
             option_env!("OVG_MANAGED_SERVER_ORIGIN").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
             option_env!("OVG_MANAGED_SERVER_KEY_ID").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
             option_env!("OVG_MANAGED_SERVER_PUBLIC_KEY_HEX")
@@ -122,7 +134,71 @@ impl EnrollmentProfile {
             option_env!("OVG_MANAGED_PROJECT_ID").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
             option_env!("OVG_MANAGED_LAYER_IDS").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
             option_env!("OVG_MANAGED_ALLOW_EDIT").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
-        )
+        )?;
+        match option_env!("OVG_MANAGED_QA_NAMESPACE") {
+            Some(namespace) => profile.with_qa_namespace(namespace),
+            None if url::Url::parse(&profile.origin)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .is_some_and(|host| host.ends_with(".invalid")) =>
+            {
+                Err("MANAGED_QA_NAMESPACE")
+            }
+            None => Ok(profile),
+        }
+    }
+
+    /// QA may only use a reserved, non-public .invalid DNS suffix and a
+    /// unique 128-bit namespace; it never shares a production root or slot.
+    pub fn with_qa_namespace(mut self, namespace: &str) -> Result<Self> {
+        if namespace.len() != 32
+            || !namespace
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || namespace == "00000000000000000000000000000000"
+            || !url::Url::parse(&self.origin)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .is_some_and(|h| h.ends_with(".invalid"))
+        {
+            return Err("MANAGED_QA_NAMESPACE");
+        }
+        self.qa_namespace = Some(namespace.into());
+        Ok(self)
+    }
+    pub fn qa_namespace(&self) -> Option<&str> {
+        self.qa_namespace.as_deref()
+    }
+    pub fn relative_root(&self) -> std::path::PathBuf {
+        let base = std::path::PathBuf::from("OpenVietGIS");
+        match &self.qa_namespace {
+            Some(ns) => base.join("ManagedCandidateQA").join(ns).join("v1"),
+            None => base.join("ManagedCandidate").join("v1"),
+        }
+    }
+    pub fn slot(&self) -> Uuid {
+        match &self.qa_namespace {
+            None => FIRST_SLOT,
+            Some(ns) => {
+                let mut digest = Sha256::new();
+                digest.update(b"ovg-managed-qa-slot-v1\0");
+                digest.update(ns.as_bytes());
+                digest.update(self.fingerprint().as_bytes());
+                let mut bytes = [0u8; 16];
+                bytes.copy_from_slice(&digest.finalize()[..16]);
+                bytes[6] = (bytes[6] & 15) | 0x40;
+                bytes[8] = (bytes[8] & 63) | 0x80;
+                Uuid::from_bytes(bytes)
+            }
+        }
+    }
+    pub fn identity(&self) -> PackageIdentity {
+        PackageIdentity {
+            version: 1,
+            profile_fingerprint: self.fingerprint(),
+            slot: self.slot(),
+            qa_namespace: self.qa_namespace.clone(),
+        }
     }
     pub fn fingerprint(&self) -> String {
         let mut h = Sha256::new();
@@ -137,6 +213,10 @@ impl EnrollmentProfile {
         h.update([self.request_edit as u8, self.layers.len() as u8]);
         for layer in &self.layers {
             h.update(layer.as_bytes())
+        }
+        if let Some(ns) = &self.qa_namespace {
+            h.update(b"qa-namespace\0");
+            h.update(ns.as_bytes());
         }
         format!("{:x}", h.finalize())
     }
@@ -420,5 +500,45 @@ mod tests {
             "1"
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod qa_tests {
+    use super::*;
+    fn p(origin: &str) -> EnrollmentProfile {
+        EnrollmentProfile::parse(
+            origin,
+            "fixture-key",
+            &"ab".repeat(32),
+            "00000000-0000-0000-0000-000000000004",
+            "00000000-0000-0000-0000-000000000005",
+            "00000000-0000-0000-0000-000000000006",
+            "1",
+        )
+        .unwrap()
+    }
+    #[test]
+    fn qa_namespace_isolated_from_every_normal_profile_and_other_qa_builds() {
+        let normal = p("https://windows-vault.example.invalid");
+        let qa = normal.clone().with_qa_namespace(&"a".repeat(32)).unwrap();
+        let other = normal.clone().with_qa_namespace(&"b".repeat(32)).unwrap();
+        assert_ne!(qa.slot(), normal.slot());
+        assert_ne!(qa.slot(), other.slot());
+        assert_ne!(qa.relative_root(), normal.relative_root());
+        assert_ne!(qa.relative_root(), other.relative_root());
+        assert_ne!(qa.fingerprint(), normal.fingerprint());
+        assert_ne!(qa.identity(), other.identity());
+        for invalid in [
+            "../../other",
+            "00000000000000000000000000000000",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "abc",
+        ] {
+            assert!(normal.clone().with_qa_namespace(invalid).is_err());
+        }
+        assert!(p("https://example.com")
+            .with_qa_namespace(&"a".repeat(32))
+            .is_err());
     }
 }

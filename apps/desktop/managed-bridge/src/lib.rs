@@ -443,6 +443,21 @@ impl Native {
             last_id: 0,
         })
     }
+    fn profile_identity(&mut self) -> Result<enrollment::PackageIdentity> {
+        let mut header = [0u8; 4];
+        self.stdout
+            .read_exact(&mut header)
+            .map_err(|_| "MANAGED_PROFILE_MISMATCH")?;
+        let len = u32::from_be_bytes(header) as usize;
+        if !(1..=1024).contains(&len) {
+            return Err("MANAGED_PROFILE_MISMATCH");
+        }
+        let mut bytes = vec![0u8; len];
+        self.stdout
+            .read_exact(&mut bytes)
+            .map_err(|_| "MANAGED_PROFILE_MISMATCH")?;
+        serde_json::from_slice(&bytes).map_err(|_| "MANAGED_PROFILE_MISMATCH")
+    }
     fn request(&mut self, command: Command) -> Result<Value> {
         if !command.valid() || self.last_id >= MAX_ID {
             return Err("MANAGED_INVALID_REQUEST");
@@ -506,6 +521,20 @@ pub struct Bridge {
     inner: Mutex<Option<Native>>,
 }
 impl Bridge {
+    /// Check the exact child build's public identity independently of the
+    /// parent profile. No credentials are sent until this succeeds.
+    pub fn verify_profile(
+        exe: &Path,
+        sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+    ) -> Result<enrollment::PackageIdentity> {
+        let mut native = Native::spawn_mode(exe, sha256, "--profile-info", None)?;
+        let actual = native.profile_identity()?;
+        if actual != profile.identity() {
+            return Err("MANAGED_PROFILE_MISMATCH");
+        }
+        Ok(actual)
+    }
     pub fn active(&self) -> bool {
         self.inner.lock().is_ok_and(|v| v.is_some())
     }
@@ -538,6 +567,7 @@ impl Bridge {
         if !grant.alive() {
             return Err("MANAGED_AUTH_EXPIRED");
         }
+        Self::verify_profile(exe, pinned_sha256, profile)?;
         let mut native = Native::spawn_mode(exe, pinned_sha256, "--enroll", None)?;
         grant.write_to(&mut native.stdin, profile)?;
         let status = native.request(Command::Status {})?;
@@ -548,11 +578,17 @@ impl Bridge {
         Ok(status)
     }
     /// Profile-bound resume never accepts a renderer-provided slot.
-    pub fn resume_profile(&self, exe: &Path, pinned_sha256: &str) -> Result<Value> {
+    pub fn resume_profile(
+        &self,
+        exe: &Path,
+        pinned_sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+    ) -> Result<Value> {
         let mut guard = self.inner.lock().map_err(|_| "MANAGED_LOCKED")?;
         if guard.is_some() {
             return Err("MANAGED_ALREADY_OPEN");
         }
+        Self::verify_profile(exe, pinned_sha256, profile)?;
         let mut native = Native::spawn_mode(exe, pinned_sha256, "--resume-profile", None)?;
         let status = native.request(Command::Status {})?;
         if status.get("kind").and_then(Value::as_str) != Some("status") {

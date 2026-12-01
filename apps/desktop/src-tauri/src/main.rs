@@ -475,6 +475,16 @@ async fn desktop_compact_layer(window:WebviewWindow,host:State<'_,Host>,handle:U
     }).await
 }
 fn main(){
+    #[cfg(all(windows, feature="managed-candidate"))]
+    {
+        let args=std::env::args_os().collect::<Vec<_>>();
+        if args.len()==2 && args[1]=="--managed-package-check" {
+            match managed_launcher::package_preflight(){
+                Ok(receipt)=>{println!("{}",receipt);return}
+                Err(_)=>{std::process::exit(1)}
+            }
+        }
+    }
     // A candidate Windows package must be built with its explicit deep-link
     // config overlay. Ordinary Studio releases install no URL handler.
     let mut builder = tauri::Builder::default();

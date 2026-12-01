@@ -704,3 +704,87 @@ fn windows_first_enrollment_never_overwrites_existing_or_incomplete_vault() {
     assert!(slot.is_dir());
     assert_eq!(reserve_first_slot(&fresh).err(), Some(Error::Conflict));
 }
+
+// Actual packaged Tauri/WebView2 acceptance. The binary is built with an
+// isolated QA namespace and the test-only .invalid signer. Never use a normal
+// profile, real account, or pre-existing store for this ignored test.
+#[test]
+#[ignore = "requires an isolated packaged Windows Studio QA EXE and WebView2 runner"]
+fn windows_packaged_qa_workbench_uses_pinned_native_child() {
+    use ovg_desktop_managed_bridge::enrollment::EnrollmentProfile;
+    let profile = EnrollmentProfile::configured().expect("compile-time QA profile");
+    let namespace = profile
+        .qa_namespace()
+        .expect("never seed the normal managed root");
+    assert_eq!(profile.origin, ORIGIN);
+    assert_eq!(profile.key_id, KEY_ID);
+    assert_eq!(profile.public_key, signer().verifying_key().to_bytes());
+    assert_eq!(profile.organization, Uuid::from_u128(4));
+    assert_eq!(profile.project, Uuid::from_u128(5));
+    assert_eq!(profile.layers, vec![layer()]);
+    assert!(profile.request_edit);
+    let root = platform::managed_root().unwrap();
+    assert!(root.ends_with(profile.relative_root()));
+    let _root_guard = reserve_first_slot_at(&root, profile.slot()).unwrap();
+    let fixture = Fixture {
+        root: root.join(profile.slot().to_string()),
+        slot: profile.slot(),
+        scope: synthetic_session()
+            .scope(profile.organization, profile.project)
+            .unwrap(),
+        registered: true,
+    };
+    let _cleanup = RegisteredCleanup(fixture.root.clone());
+    let (session, package) = fixture.authority();
+    drop(fixture.vault().install(session, package).unwrap());
+    fixture.assert_ciphertext();
+    let runner = std::env::var_os("OVG_MANAGED_QA_RUNNER").expect("absolute runner script path");
+    let runner = PathBuf::from(runner);
+    assert!(runner.is_absolute() && runner.is_file());
+    let studio =
+        PathBuf::from(std::env::var_os("OVG_MANAGED_QA_EXE").expect("packaged Studio executable"));
+    assert!(studio.is_absolute() && studio.is_file());
+    let native = studio
+        .parent()
+        .unwrap()
+        .join("managed")
+        .join("OpenVietGIS-ManagedHost.exe");
+    let sha = format!("{:x}", Sha256::digest(fs::read(&native).unwrap()));
+    use ovg_desktop_managed_bridge::Bridge;
+    assert_eq!(
+        Bridge::verify_profile(&native, &sha, &profile).unwrap(),
+        profile.identity()
+    );
+    let mut wrong = profile.clone();
+    wrong.public_key[0] ^= 1;
+    assert!(
+        Bridge::verify_profile(&native, &sha, &wrong).is_err(),
+        "correct binary hash alone is not sufficient"
+    );
+    assert!(Bridge::verify_profile(&native, &"0".repeat(64), &profile).is_err());
+    let node = std::env::var_os("OVG_MANAGED_QA_NODE").unwrap_or_else(|| "node".into());
+    let result = ProcessCommand::new(node)
+        .arg(runner)
+        .env("OVG_MANAGED_QA_NAMESPACE", namespace)
+        .env("OVG_MANAGED_QA_EXE", &studio)
+        .status()
+        .expect("WebView2 acceptance runner");
+    assert!(result.success(), "packaged Studio UI acceptance failed");
+    let mut reopened = resume_registered_profile(&profile).unwrap();
+    let queued = reopened.coordinator().outbox_status(None, 50).unwrap();
+    assert_eq!(queued.len(), 1, "one UI action queued exactly one edit");
+    let id = queued[0]["operation_id"]
+        .as_str()
+        .or_else(|| queued[0]["operation"].as_str())
+        .expect("outbox operation identifier");
+    let draft = reopened.coordinator().inspect_intent(id).unwrap();
+    assert_eq!(draft["state"], "queued");
+    assert_eq!(
+        draft["intent"]["operations"][0]["properties"]["name"],
+        "Packaged Studio QA edit"
+    );
+    assert_eq!(draft["intent"]["operations"][0]["properties"]["raw"], "-");
+    fixture.assert_ciphertext();
+    reopened.lock().unwrap();
+    println!("WINDOWS_MANAGED_PACKAGED_WORKBENCH_OK");
+}

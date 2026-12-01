@@ -1,0 +1,107 @@
+// Actual WebView2 + production-shaped packaged UI, using a synthetic signed
+// vault seeded by the ignored Windows native test. Never point at real data.
+import { chromium,expect } from "@playwright/test";
+import assert from "node:assert/strict";
+import {spawn,spawnSync} from "node:child_process";
+import {mkdtemp,readFile,writeFile,readdir} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import path from "node:path";
+const exe=process.env.OVG_MANAGED_QA_EXE;
+const namespace=process.env.OVG_MANAGED_QA_NAMESPACE;
+const output=process.env.OVG_MANAGED_QA_EVIDENCE;
+assert.ok(process.platform==="win32"&&path.isAbsolute(exe)&&path.isAbsolute(output)&&/^[0-9a-f]{32}$/.test(namespace));
+const manifest=JSON.parse(await readFile(path.join(output,"package-manifest.json"),"utf8"));
+assert.equal(manifest.release_qualified,false);assert.equal(manifest.identity.qa_namespace,namespace);
+assert.equal(manifest.profile.origin,"https://windows-vault.example.invalid");
+assert.equal(manifest.identifier,"cloud.openvietgis.qa.managed."+namespace);
+const ownerRoot=path.join(process.env.LOCALAPPDATA,manifest.identifier,"standalone");
+assert.equal((await readdir(ownerRoot).catch(error=>{if(error.code==="ENOENT")return [];throw error})).length,0);
+let selectedOperation;
+const registryScript=path.join(output,"Register-OpenVietGISManaged.ps1");
+function registry(mode){
+ const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",registryScript,"-PackageRoot",output,"-Mode",mode,"-TransientQa"],{windowsHide:true,stdio:"inherit",timeout:20000});
+ assert.equal(result.status,0,"Owned transient callback registration "+mode);
+}
+async function withStudio(check){
+ const webview=await mkdtemp(path.join(tmpdir(),"ovg-managed-webview2-"));
+ const app=spawn(exe,[],{windowsHide:true,stdio:"ignore",env:{...process.env,
+   WEBVIEW2_USER_DATA_FOLDER:webview,
+   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port=0 --remote-debugging-address=127.0.0.1"}});
+ const exited=new Promise((resolve,reject)=>{app.once("exit",resolve);app.once("error",reject)});
+ let browser;
+ try{
+  await expect.poll(async()=>{
+   if(app.exitCode!==null)throw Error("Studio exited during launch");
+   for(const root of [webview,path.join(webview,"EBWebView")]){
+    try{
+     const [port,endpoint]=(await readFile(path.join(root,"DevToolsActivePort"),"utf8")).trim().split(/\r?\n/);
+     if(!/^\d+$/.test(port)||!endpoint?.startsWith("/devtools/browser/"))continue;
+     const list=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(1200)});
+     if(!list.ok||!(await list.json()).some(t=>t.type==="page"&&/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(t.url)))continue;
+     browser=await chromium.connectOverCDP("ws://127.0.0.1:"+port+endpoint,{timeout:1500});return true;
+    }catch{}
+   }
+   return false;
+  },{timeout:40000}).toBe(true);
+  const context=browser.contexts()[0];await context.setOffline(true);
+  await expect.poll(()=>context.pages().some(p=>/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(p.url())),{timeout:15000}).toBe(true);
+  const page=context.pages().find(p=>/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(p.url()));
+  await page.locator(".studio-home").waitFor();
+  // Invoke the real registered command through the shared command palette.
+  await page.keyboard.press("Control+k");
+  const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
+  await input.fill("HELP.DIAGNOSTICS");
+  await expect(page.getByRole("listbox",{name:"Lệnh khả dụng"}).getByRole("button",{name:/^HELP\.DIAGNOSTICS /})).toBeEnabled();
+  await input.press("Enter");
+  const workbench=page.getByRole("region",{name:"Phiên quản lý bản đồ native thử nghiệm"});
+  await expect(workbench).toBeVisible();
+  await expect(workbench.getByText("Đã tìm thấy phiên native",{exact:true})).toBeVisible();
+  await workbench.getByRole("button",{name:"Mở lại phiên native",exact:true}).click();
+  await expect(workbench.getByText("Đang mở phiên bảo vệ",{exact:true})).toBeVisible({timeout:15000});
+  await expect(workbench.getByRole("button",{name:"f1",exact:true})).toBeVisible();
+  await check(page,workbench);
+ }finally{
+  if(browser)await browser.close().catch(()=>{});
+  if(app.exitCode===null)app.kill();
+  await exited;
+ }
+}
+registry("Register");
+try {
+await withStudio(async(page,workbench)=>{
+ // Prove actual Windows URL activation reaches this native instance but
+ // cannot invent an authorization session without a matching PKCE request.
+ const status=()=>page.evaluate(()=>window.__TAURI__.core.invoke("desktop_managed_candidate_status"));
+ const before=await status();
+ const issuer=encodeURIComponent(manifest.profile.origin);
+ const synthetic="openvietgis-desktop://auth/callback#code=ovg_mc_"+"a".repeat(43)+"&state="+"b".repeat(43)+"&iss="+issuer;
+ const ps=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command","Start-Process -FilePath '"+synthetic+"'"],{windowsHide:true,stdio:"ignore",timeout:10000});
+ assert.equal(ps.status,0);
+ await expect.poll(async()=>(await status()).os_callback_count,{timeout:15000}).toBe(before.os_callback_count+1);
+ assert.equal((await status()).authorization_status,"not_authorized");
+ await workbench.getByRole("button",{name:"f1",exact:true}).click();
+ const props=workbench.getByRole("textbox",{name:"Thuộc tính JSON"});
+ assert.equal(JSON.parse(await props.inputValue()).rank,14);
+ const edited={name:"Packaged Studio QA edit",rank:15,raw:"-"};
+ await props.fill(JSON.stringify(edited));
+ await workbench.getByRole("button",{name:"Lưu nháp mã hóa",exact:true}).click();
+ await expect(workbench.getByText("Đã mã hóa và lưu bản nháp vào hàng chờ trên máy.",{exact:true})).toBeVisible();
+ const queued=workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/});
+ await expect(queued).toHaveCount(1);
+ selectedOperation=await queued.innerText();
+ await workbench.getByRole("button",{name:"Đóng phiên",exact:true}).click();
+ await expect(workbench.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
+});
+await withStudio(async(page,workbench)=>{
+ const queued=workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/});
+ await expect(queued).toHaveCount(1);
+ assert.equal(await queued.innerText(),selectedOperation);
+ await queued.click();
+ await expect(workbench.getByText(/Bản nháp đã lưu:.*Packaged Studio QA edit/)).toBeVisible();
+ await expect(workbench.getByText(/Bản nháp đã lưu:.*"raw":"-"/)).toBeVisible();
+ await workbench.getByRole("button",{name:"Đóng phiên",exact:true}).click();
+ await expect(workbench.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
+});
+}finally{registry("Unregister");}
+await writeFile(path.join(output,"qa-workbench-receipt.json"),JSON.stringify({status:"passed",actual_webview2:true,actual_pinned_sidecar:true,synthetic_signed_fixture:true,distinct_process_reopen:true,offline_renderer:true,queued_edit_survived:true,raw_attribute_survived:true,windows_protocol_activation_reached_native:true,unmatched_callback_rejected:true,transient_registration_removed:true,live_auth:false,release_qualified:false},null,2)+"\n");
+console.log("PACKAGED_MANAGED_WEBVIEW2_OFFLINE_REOPEN_PASS");

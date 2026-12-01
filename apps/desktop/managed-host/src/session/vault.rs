@@ -274,13 +274,15 @@ fn check_first_root(root: &Path) -> R<File> {
 pub fn first_enrollment_available() -> R<()> {
     check_first_root(&platform::managed_root()?).map(|_| ())
 }
-fn reserve_first_slot(root: &Path) -> R<File> {
+fn reserve_first_slot_at(root: &Path, slot: Uuid) -> R<File> {
     let guard = check_first_root(root)?;
-    // Do not remove/reuse a directory even if it appears empty. This is a
-    // one-shot reservation; a crash requires explicit recovery.
-    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    // A crash leaves an owned reservation rather than overwriting data.
     fs::create_dir(root.join(slot.to_string())).map_err(|_| Error::Conflict)?;
     Ok(guard)
+}
+#[cfg(test)]
+fn reserve_first_slot(root: &Path) -> R<File> {
+    reserve_first_slot_at(root, ovg_desktop_managed_bridge::enrollment::FIRST_SLOT)
 }
 
 pub fn install_first_registered(
@@ -290,9 +292,11 @@ pub fn install_first_registered(
     session: NativeSession,
     package: VerifiedPackage,
 ) -> R<Workspace> {
+    let profile = ovg_desktop_managed_bridge::enrollment::EnrollmentProfile::configured()
+        .map_err(|_| Error::Locked)?;
     let root = platform::managed_root()?;
-    let _guard = reserve_first_slot(&root)?;
-    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    let slot = profile.slot();
+    let _guard = reserve_first_slot_at(&root, slot)?;
     Vault::registered(slot, scope, layers, trust)?.install(session, package)
 }
 
@@ -301,7 +305,7 @@ pub fn install_first_registered(
 pub fn resume_registered_profile(
     profile: &ovg_desktop_managed_bridge::enrollment::EnrollmentProfile,
 ) -> R<Workspace> {
-    let slot = ovg_desktop_managed_bridge::enrollment::FIRST_SLOT;
+    let slot = profile.slot();
     let root = platform::managed_root()?.join(slot.to_string());
     let directory = directory(&root, false)?;
     let (generation, record) = load(&root, slot)?;

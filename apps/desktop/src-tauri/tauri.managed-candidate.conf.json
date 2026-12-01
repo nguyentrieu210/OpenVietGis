@@ -1,7 +1,5 @@
 {
-  "plugins": {
-    "deep-link": {
-      "desktop": { "schemes": ["openvietgis-desktop"] }
-    }
+  "bundle": {
+    "active": false
   }
 }
