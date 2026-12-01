@@ -1,5 +1,7 @@
 //! Trusted native Desktop session and signed bootstrap. No production trust
-//! roots, persistence, OS keychain, browser launcher or renderer API live here.
+//! roots or browser launcher are enabled. Windows vault recovery is native-only.
+#[cfg(target_os = "windows")]
+pub mod vault;
 use crate::{
     auth::{checked_origin, opaque, Exchange, CLIENT_ID},
     authority::Authority,
@@ -220,7 +222,8 @@ impl NativeSession {
         let wall = self.checked_wall()?;
         let old = self.refresh.take().ok_or(Error::Locked)?;
         self.access.take();
-        self.authority.invalidate();
+        // Persist invalidation before the one-shot rotation can reach the server.
+        self.authority.invalidate_checked()?;
         let started = Instant::now();
         let body = Zeroizing::new(
             serde_json::to_vec(&RefreshBody {
@@ -249,7 +252,10 @@ impl NativeSession {
     pub fn revoke(&mut self) -> R<()> {
         let auth = self.header();
         let url = self.auth_url("revoke")?;
-        self.close();
+        let invalidated = self.authority.invalidate_checked();
+        self.access.take();
+        self.refresh.take();
+        invalidated?;
         let response = json_request(&self.agent, url, Some(auth?), Some(b"{}"), AUTH_LIMIT)?;
         if response.status == 200 {
             Ok(())
@@ -383,7 +389,14 @@ impl NativeSession {
 }
 impl Drop for NativeSession {
     fn drop(&mut self) {
-        self.close();
+        if self.authority.is_durable() {
+            // Closing a process clears RAM. Explicit close/revoke/refresh and
+            // observed denial invalidate the OS record, including old backups.
+            self.access.take();
+            self.refresh.take();
+        } else {
+            self.close();
+        }
     }
 }
 
@@ -673,6 +686,78 @@ mod tests {
         assert!(make(&changed, Some(good.identity())).is_err());
         assert!(make(&value, Some(good.identity())).is_ok());
     }
+
+    #[test]
+    fn durable_close_and_failed_invalidation_gate_refresh_before_network() {
+        use crate::authority::DurableAuthority;
+        use std::{cell::Cell, rc::Rc};
+        struct Marker {
+            active: Cell<bool>,
+            fail: bool,
+            calls: Cell<u32>,
+        }
+        impl DurableAuthority for Marker {
+            fn active(&self) -> bool {
+                self.active.get()
+            }
+            fn invalidate(&self) -> R<()> {
+                self.calls.set(self.calls.get() + 1);
+                self.active.set(false);
+                if self.fail {
+                    Err(Error::Storage)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        let make = || {
+            let value = reply();
+            let device = serde_json::from_value(value["device_id"].clone()).unwrap();
+            NativeSession::from_reply(
+                Zeroizing::new(serde_json::to_vec(&value).unwrap()),
+                "https://gis.example.invalid",
+                device,
+                None,
+                agent(),
+                Instant::now(),
+                crate::clock::wall().unwrap(),
+            )
+            .unwrap()
+        };
+        let marker = Rc::new(Marker {
+            active: Cell::new(true),
+            fail: false,
+            calls: Cell::new(0),
+        });
+        let mut session = make();
+        session.authority = Authority::durable(marker.clone());
+        drop(session);
+        assert!(marker.active());
+        assert_eq!(
+            marker.calls.get(),
+            0,
+            "ordinary process close preserves OS authority"
+        );
+        let mut session = make();
+        session.authority = Authority::durable(marker.clone());
+        session.close();
+        assert!(!marker.active());
+        assert!(session.access.is_none() && session.refresh.is_none());
+
+        let marker = Rc::new(Marker {
+            active: Cell::new(true),
+            fail: true,
+            calls: Cell::new(0),
+        });
+        let mut session = make();
+        session.authority = Authority::durable(marker.clone());
+        assert_eq!(session.refresh(), Err(Error::Storage));
+        assert_eq!(marker.calls.get(), 1);
+        assert!(session.access.is_none() && session.refresh.is_none());
+        assert_eq!(session.refresh(), Err(Error::Locked));
+        assert_eq!(marker.calls.get(), 1, "consumed refresh is never retried");
+    }
+
     #[test]
     fn session_derivation_is_stable_and_separates_scope() {
         let mut id = Identity {

@@ -1,9 +1,13 @@
 //! Independent Desktop managed-host candidate. Native human auth and the
 //! Desktop-only server profile share this coordinator and SQLCipher store.
-//! No executable, renderer IPC, OS vault or production trust roots are enabled.
+//! A separate Windows process can resume an enrolled OS-protected workspace.
+//! Production trust enrollment and the packaged Workbench adapter remain gated.
 pub mod auth;
 mod authority;
 pub mod clock;
+pub mod ipc;
+#[cfg(target_os = "windows")]
+pub mod platform;
 pub mod session;
 pub mod transport;
 use ovg_managed_mobile::{

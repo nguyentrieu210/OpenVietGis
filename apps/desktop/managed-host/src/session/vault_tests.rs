@@ -1,0 +1,617 @@
+//! Windows-only acceptance of DPAPI + OS authority + actual SQLCipher restart.
+//! Every identity, token, signing key and feature in this module is synthetic.
+use super::*;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ed25519_dalek::{Signer, SigningKey};
+use ovg_managed_mobile::sync::Commit;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::process::{Command as ProcessCommand, Output, Stdio};
+
+const ORIGIN: &str = "https://windows-vault.example.invalid";
+const KEY_ID: &str = "windows-vault-test-v1";
+const SERVER_MS: i64 = 1_700_000_000_000;
+const CHALLENGE: &str = "0123456789abcdef0123456789abcdef";
+const FEATURE_NAME: &str = "Mốc khảo sát chỉ nằm trong kho mã hóa";
+const DRAFT_NAME: &str = "Bản nháp nguyên vẹn sau khi tiến trình tắt";
+const CHILD_NAME: &str = "Bản nháp ghi trong tiến trình con";
+const CHILD_TEST: &str = "session::vault::tests::windows_vault_restart_child";
+
+fn signer() -> SigningKey {
+    SigningKey::from_bytes(&[73; 32])
+}
+fn trust() -> ServerTrust {
+    ServerTrust::new(ORIGIN, KEY_ID, signer().verifying_key().to_bytes()).unwrap()
+}
+fn access() -> String {
+    format!("ovg_ma_{}", URL_SAFE_NO_PAD.encode([81; 32]))
+}
+fn refresh() -> String {
+    format!("ovg_mr_{}", URL_SAFE_NO_PAD.encode([82; 32]))
+}
+fn native_id() -> Uuid {
+    Uuid::from_u128(1)
+}
+fn layer() -> Uuid {
+    Uuid::from_u128(6)
+}
+fn source() -> Uuid {
+    Uuid::from_u128(7)
+}
+fn operation() -> Uuid {
+    Uuid::from_u128(11)
+}
+fn child_operation() -> Uuid {
+    Uuid::from_u128(12)
+}
+fn full_operation(scope: &Scope, operation: Uuid) -> String {
+    format!("desktop-{}-{operation}", scope.session)
+}
+fn synthetic_session() -> NativeSession {
+    NativeSession::from_reply(
+        Zeroizing::new(
+            serde_json::to_vec(&json!({
+                "access_token":access(), "refresh_token":refresh(), "token_type":"Bearer",
+                "expires_in":600, "iss":ORIGIN, "aud":CLIENT_ID,
+                "sub":Uuid::from_u128(3), "device_id":Uuid::from_u128(2), "session_id":native_id()
+            }))
+            .unwrap(),
+        ),
+        ORIGIN,
+        Uuid::from_u128(2),
+        None,
+        agent(),
+        Instant::now(),
+        crate::clock::wall().unwrap(),
+    )
+    .unwrap()
+}
+struct Fixture {
+    root: PathBuf,
+    slot: Uuid,
+    scope: Scope,
+    registered: bool,
+}
+impl Fixture {
+    fn new(root: PathBuf) -> Self {
+        let session = synthetic_session();
+        Self {
+            root,
+            slot: Uuid::new_v4(),
+            scope: session.scope(Uuid::from_u128(4), Uuid::new_v4()).unwrap(),
+            registered: false,
+        }
+    }
+    fn registered() -> Self {
+        let mut fixture = Self::new(PathBuf::new());
+        fixture.registered = true;
+        fixture.root = platform::managed_root()
+            .unwrap()
+            .join(fixture.slot.to_string());
+        assert!(!fixture.root.exists());
+        fixture
+    }
+    fn vault(&self) -> Vault {
+        if self.registered {
+            Vault::registered(self.slot, self.scope.clone(), &[layer()], trust()).unwrap()
+        } else {
+            Vault::new(
+                self.root.clone(),
+                self.slot,
+                self.scope.clone(),
+                &[layer()],
+                trust(),
+            )
+            .unwrap()
+        }
+    }
+    fn authority(&self) -> (NativeSession, VerifiedPackage) {
+        let session = synthetic_session();
+        assert_eq!(
+            session
+                .scope(self.scope.organization, self.scope.project)
+                .unwrap(),
+            self.scope
+        );
+        let snapshot = serde_json::to_vec(&json!([{
+            "layer_id":layer(), "source_id":source(), "content_revision":"a".repeat(64),
+            "schema_revision":"b".repeat(64), "cursor":7, "permission_epoch":2,
+            "cacheable":true, "has_more":false, "next_offset":null,
+            "features":[{
+                "feature_id":"f1", "geometry":{"type":"Point","coordinates":[106.65,10.75]},
+                "properties":{"name":FEATURE_NAME,"rank":14}, "content_revision":"a".repeat(64)
+            }]
+        }]))
+        .unwrap();
+        let claims = Claims {
+            version: 1,
+            scope: self.scope.clone(),
+            key_id: KEY_ID.into(),
+            package_digest: format!("{:x}", Sha256::digest(&snapshot)),
+            permission_epoch: 2,
+            issued_ms: SERVER_MS,
+            expires_ms: SERVER_MS + 240_000,
+            can_edit: true,
+        };
+        let payload = serde_json::to_vec(&claims).unwrap();
+        let proof = format!(
+            "ovg-desktop-offline-v1:{CHALLENGE}:{:x}",
+            Sha256::digest(&payload)
+        );
+        let envelope = json!({
+            "profile":"desktop_managed_v1", "scope":self.scope,
+            "session":{
+                "id":self.scope.session, "organization_id":self.scope.organization,
+                "project_id":self.scope.project, "actor_id":self.scope.subject,
+                "actor_type":"human", "mode":"managed", "state":"active", "revoked_at":null,
+                "permission_epoch":2, "capabilities":{"can_read":true,"can_edit":true,"can_delete":false}
+            },
+            "lease":STANDARD.encode(&payload),
+            "signature":STANDARD.encode(signer().sign(&payload).to_bytes()),
+            "challenge_signature":STANDARD.encode(signer().sign(proof.as_bytes()).to_bytes()),
+            "package":STANDARD.encode(snapshot), "server_ms":SERVER_MS
+        });
+        let mut package = VerifiedPackage::verify(
+            Zeroizing::new(serde_json::to_vec(&envelope).unwrap()),
+            self.scope.clone(),
+            &BTreeSet::from([layer()]),
+            true,
+            CHALLENGE,
+            &trust(),
+            OsClock::new().unwrap().now().unwrap(),
+        )
+        .unwrap();
+        package.authority = session.authority.clone();
+        (session, package)
+    }
+    fn install(&self) -> Workspace {
+        let (session, package) = self.authority();
+        self.vault().install(session, package).unwrap()
+    }
+    fn commit(&self, operation: Uuid, name: &str) -> Commit {
+        Commit {
+            session_id: self.scope.session,
+            source_id: source(),
+            base_content_revision: "a".repeat(64),
+            base_schema_revision: Some("b".repeat(64)),
+            operation_id: full_operation(&self.scope, operation),
+            allow_deletes: false,
+            operations: vec![json!({
+                "op_type":"update","feature_id":"f1",
+                "geometry":{"type":"Point","coordinates":[106.7,10.8]},
+                "properties":{"name":name,"raw":"-","rank":15}
+            })],
+        }
+    }
+    fn assert_data(&self, workspace: &mut Workspace, child: bool) {
+        let feature = workspace
+            .coordinator()
+            .feature(layer(), "f1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            feature.geometry,
+            json!({"type":"Point","coordinates":[106.65,10.75]})
+        );
+        assert_eq!(feature.properties, json!({"name":FEATURE_NAME,"rank":14}));
+        let expected = self.commit(operation(), DRAFT_NAME);
+        let actual = workspace
+            .coordinator()
+            .inspect_intent(&expected.operation_id)
+            .unwrap();
+        assert_eq!(actual["state"], "queued");
+        assert_eq!(actual["intent"], serde_json::to_value(expected).unwrap());
+        if child {
+            let expected = self.commit(child_operation(), CHILD_NAME);
+            let actual = workspace
+                .coordinator()
+                .inspect_intent(&expected.operation_id)
+                .unwrap();
+            assert_eq!(actual["state"], "queued");
+            assert_eq!(actual["intent"], serde_json::to_value(expected).unwrap());
+        }
+    }
+    fn assert_ciphertext(&self) {
+        for entry in fs::read_dir(&self.root).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.is_file() {
+                continue;
+            }
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                !bytes.starts_with(b"SQLite format 3"),
+                "managed data must use SQLCipher"
+            );
+            for needle in [FEATURE_NAME, DRAFT_NAME, CHILD_NAME, &access(), &refresh()] {
+                assert!(
+                    !bytes
+                        .windows(needle.len())
+                        .any(|part| part == needle.as_bytes()),
+                    "protected plaintext found in managed artifact"
+                );
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChildConfig {
+    root: PathBuf,
+    slot: Uuid,
+    scope: Scope,
+    anchor_tick: u64,
+    mode: String,
+}
+fn run_child(config_path: &Path, config: &ChildConfig) -> Output {
+    fs::write(config_path, serde_json::to_vec(config).unwrap()).unwrap();
+    ProcessCommand::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD_TEST, "--ignored", "--nocapture"])
+        .env("OVG_VAULT_RESTART_TEST", config_path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+fn assert_child(output: &Output, marker: &str) {
+    assert!(
+        output.status.success(),
+        "native child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains(marker),
+        "native child did not reach expected checkpoint"
+    );
+}
+
+#[test]
+fn windows_vault_real_process_exit_restores_encrypted_intent_and_revocation() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(directory.path().join("managed"));
+    let mut workspace = fixture.install();
+    workspace
+        .coordinator()
+        .enqueue(&fixture.commit(operation(), DRAFT_NAME))
+        .unwrap();
+    let original = read_file(&fixture.root.join(STATE)).unwrap();
+    let (_, original_record) = decode(fixture.slot, &original).unwrap();
+    let anchor_tick = original_record.package.anchor.tick;
+    let original_budget = original_record.credentials.remaining_ms;
+    drop(original_record);
+    let config_path = directory.path().join("child-public-config.json");
+    let mut config = ChildConfig {
+        root: fixture.root.clone(),
+        slot: fixture.slot,
+        scope: fixture.scope.clone(),
+        anchor_tick,
+        mode: "must_be_locked".into(),
+    };
+    // A second process cannot open while the first native owner holds the slot.
+    assert_child(&run_child(&config_path, &config), "VAULT_CHILD_LOCKED");
+    drop(workspace);
+    fixture.assert_ciphertext();
+    config.mode = "write_then_exit_without_drop".into();
+    assert_child(
+        &run_child(&config_path, &config),
+        "VAULT_CHILD_DURABLE_EXIT",
+    );
+    // The child deliberately used process::exit. SQLCipher WAL and the OS mutex
+    // are recovered by a different process, not by reopening the same Store.
+    config.mode = "verify_then_close".into();
+    assert_child(&run_child(&config_path, &config), "VAULT_CHILD_RESTORED");
+    let mut reopened = fixture.vault().resume().unwrap();
+    fixture.assert_data(&mut reopened, true);
+    assert!(reopened.session.lifetime.as_millis() <= u128::from(original_budget));
+    let current = read_file(&fixture.root.join(STATE)).unwrap();
+    assert_eq!(
+        &*current, &*original,
+        "resume must never re-anchor or rewrite old authority"
+    );
+    drop(reopened);
+    fixture.assert_ciphertext();
+    config.mode = "verify_then_lock".into();
+    assert_child(&run_child(&config_path, &config), "VAULT_CHILD_REVOKED");
+    fs::write(fixture.root.join(STATE), &*original).unwrap();
+    config.mode = "must_be_locked".into();
+    assert_child(&run_child(&config_path, &config), "VAULT_CHILD_LOCKED");
+    assert!(fixture.vault().resume().is_err());
+}
+
+#[test]
+#[ignore = "launched in a separate Windows process by the parent vault test"]
+fn windows_vault_restart_child() {
+    let config_path = std::env::var_os("OVG_VAULT_RESTART_TEST").expect("private test path");
+    let config: ChildConfig = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+    let fixture = Fixture {
+        root: config.root,
+        slot: config.slot,
+        scope: config.scope,
+        registered: false,
+    };
+    if config.mode == "must_be_locked" {
+        assert!(fixture.vault().resume().is_err());
+        println!("VAULT_CHILD_LOCKED");
+        return;
+    }
+    let mut workspace = fixture.vault().resume().unwrap();
+    let (_, record) = decode(fixture.slot, &read_file(&fixture.root.join(STATE)).unwrap()).unwrap();
+    assert_eq!(record.package.anchor.tick, config.anchor_tick);
+    drop(record);
+    match config.mode.as_str() {
+        "write_then_exit_without_drop" => {
+            fixture.assert_data(&mut workspace, false);
+            workspace
+                .coordinator()
+                .enqueue(&fixture.commit(child_operation(), CHILD_NAME))
+                .unwrap();
+            println!("VAULT_CHILD_DURABLE_EXIT");
+            std::io::stdout().flush().unwrap();
+            std::process::exit(0);
+        }
+        "verify_then_close" => {
+            fixture.assert_data(&mut workspace, true);
+            drop(workspace);
+            println!("VAULT_CHILD_RESTORED");
+        }
+        "verify_then_lock" => {
+            fixture.assert_data(&mut workspace, true);
+            workspace.lock().unwrap();
+            println!("VAULT_CHILD_REVOKED");
+        }
+        _ => panic!("unknown private test mode"),
+    }
+}
+
+fn rewrite_authenticated(fixture: &Fixture, mutate: impl FnOnce(&mut Record)) {
+    let bytes = read_file(&fixture.root.join(STATE)).unwrap();
+    let (token, mut record) = decode(fixture.slot, &bytes).unwrap();
+    let generation = OsGeneration::open(fixture.slot, token).unwrap();
+    let expected: [u8; 32] = Sha256::digest(&*bytes).into();
+    assert_eq!(generation.checkpoint().unwrap(), Some(expected));
+    mutate(&mut record);
+    let next = encode(&record).unwrap();
+    fs::write(fixture.root.join(STATE), &*next).unwrap();
+    generation
+        .replace_checkpoint(Some(expected), Sha256::digest(&*next).into())
+        .unwrap();
+}
+
+#[test]
+fn windows_vault_restore_rechecks_original_time_signature_identity_and_trust() {
+    for case in 0..7 {
+        let directory = tempfile::tempdir().unwrap();
+        let fixture = Fixture::new(directory.path().join("managed"));
+        drop(fixture.install());
+        rewrite_authenticated(&fixture, |record| match case {
+            0 => record.credentials.anchor.boot = "other-logon".into(),
+            1 => record.credentials.remaining_ms = 0,
+            2 => record.package.anchor.boot = "other-boot".into(),
+            3 => {
+                let payload = STANDARD.decode(&record.package.payload).unwrap();
+                let mut claims: Claims = serde_json::from_slice(&payload).unwrap();
+                claims.expires_ms = claims.issued_ms + 1;
+                let payload = serde_json::to_vec(&claims).unwrap();
+                record.package.payload = STANDARD.encode(&payload);
+                record.package.signature = STANDARD.encode(signer().sign(&payload).to_bytes());
+                let now = OsClock::new().unwrap().now().unwrap();
+                record.package.anchor.tick = now.monotonic_ms.checked_sub(2).unwrap();
+            }
+            4 => record.package.snapshot = STANDARD.encode(b"tampered signed snapshot"),
+            5 => record.credentials.subject = Uuid::new_v4(),
+            6 => {
+                record.public_key =
+                    STANDARD.encode(SigningKey::from_bytes(&[74; 32]).verifying_key().to_bytes())
+            }
+            _ => unreachable!(),
+        });
+        assert!(
+            fixture.vault().resume().is_err(),
+            "invalid recovered authority case {case}"
+        );
+        // Failed restore invalidates the OS authority; it is not repaired from disk.
+        assert!(fixture.vault().resume().is_err());
+    }
+}
+
+#[test]
+fn windows_vault_rejects_old_generation_backup_and_tampered_current_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(directory.path().join("managed"));
+    let mut workspace = fixture.install();
+    workspace
+        .coordinator()
+        .enqueue(&fixture.commit(operation(), DRAFT_NAME))
+        .unwrap();
+    let old = read_file(&fixture.root.join(STATE)).unwrap();
+    drop(workspace);
+    // Synthetic fresh verified native authority deliberately has the same scope;
+    // this exercises key escrow + generation rotation without a network shortcut
+    // in production code.
+    let mut renewed = fixture.install();
+    fixture.assert_data(&mut renewed, false);
+    let current = read_file(&fixture.root.join(STATE)).unwrap();
+    assert_ne!(header(&old).unwrap(), header(&current).unwrap());
+    drop(renewed);
+    fs::write(fixture.root.join(STATE), &*old).unwrap();
+    assert!(fixture.vault().resume().is_err());
+    // Rejecting an old token does not authorize it to revoke the newer token.
+    fs::write(fixture.root.join(STATE), &*current).unwrap();
+    let mut resumed = fixture.vault().resume().unwrap();
+    fixture.assert_data(&mut resumed, false);
+    drop(resumed);
+    let mut damaged = current.clone();
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 0x40;
+    fs::write(fixture.root.join(STATE), &*damaged).unwrap();
+    assert!(fixture.vault().resume().is_err());
+    fs::write(fixture.root.join(STATE), &*current).unwrap();
+    assert!(
+        fixture.vault().resume().is_err(),
+        "known corruption must remain revoked"
+    );
+}
+
+#[test]
+fn windows_observed_native_denial_persists_across_siblings_and_restart() {
+    for via_transport in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let fixture = Fixture::new(directory.path().join("managed"));
+        let mut workspace = fixture.install();
+        let original = read_file(&fixture.root.join(STATE)).unwrap();
+        if via_transport {
+            // This is the same invalidation hook reached by a real transport
+            // 401/403 or reset; the real HTTP status path has separate API tests.
+            workspace.coordinator().lock();
+        } else {
+            workspace.session.close();
+        }
+        assert!(!workspace.generation.active());
+        assert!(workspace.session.remaining().is_err());
+        assert!(workspace.coordinator().feature(layer(), "f1").is_err());
+        drop(workspace);
+        fs::write(fixture.root.join(STATE), &*original).unwrap();
+        assert!(fixture.vault().resume().is_err());
+    }
+}
+
+fn ipc_frame(id: u64, command: Value) -> Vec<u8> {
+    let bytes = serde_json::to_vec(&json!({"version":1,"id":id,"command":command})).unwrap();
+    assert!(bytes.len() <= ipc::MAX_REQUEST);
+    let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
+    frame.extend(bytes);
+    frame
+}
+fn sidecar(executable: &Path, slot: Uuid, commands: Vec<Value>) -> Output {
+    let mut child = ProcessCommand::new(executable)
+        .args(["--resume", &slot.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        for (index, command) in commands.into_iter().enumerate() {
+            input
+                .write_all(&ipc_frame(index as u64 + 1, command))
+                .unwrap();
+        }
+    }
+    child.wait_with_output().unwrap()
+}
+fn replies(output: &Output, count: usize) -> Vec<Value> {
+    assert!(
+        output.status.success(),
+        "native sidecar failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut remaining = output.stdout.as_slice();
+    let mut values = Vec::new();
+    while !remaining.is_empty() {
+        assert!(remaining.len() >= 4);
+        let size = u32::from_be_bytes(remaining[..4].try_into().unwrap()) as usize;
+        assert!(size > 0 && size <= ipc::MAX_RESPONSE && remaining.len() >= 4 + size);
+        let value: Value = serde_json::from_slice(&remaining[4..4 + size]).unwrap();
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["id"], (values.len() + 1) as u64);
+        assert_eq!(value["outcome"]["status"], "ok");
+        values.push(value["outcome"]["data"].clone());
+        remaining = &remaining[4 + size..];
+    }
+    assert_eq!(values.len(), count);
+    let text = String::from_utf8_lossy(&output.stdout);
+    for needle in [
+        access(),
+        refresh(),
+        "database_key".into(),
+        "access_token".into(),
+        "refresh_token".into(),
+    ] {
+        assert!(!text.contains(&needle), "authority leaked to data pipe");
+    }
+    values
+}
+struct RegisteredCleanup(PathBuf);
+impl Drop for RegisteredCleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+#[ignore = "requires the actual Windows managed-host EXE in OVG_DESKTOP_SIDECAR_TEST_EXE"]
+fn windows_registered_sidecar_reopens_offline_over_real_inherited_pipes() {
+    let executable = PathBuf::from(
+        std::env::var_os("OVG_DESKTOP_SIDECAR_TEST_EXE")
+            .expect("exact candidate native sidecar path"),
+    );
+    assert!(executable.is_absolute() && executable.is_file());
+    let fixture = Fixture::registered();
+    let _cleanup = RegisteredCleanup(fixture.root.clone());
+    drop(fixture.install());
+    let original = read_file(&fixture.root.join(STATE)).unwrap();
+    let queued = json!({
+        "kind":"queue","intent":{
+            "operation":operation(),"layer":layer(),
+            "base_content_revision":"a".repeat(64),"base_schema_revision":"b".repeat(64),
+            "edits":[{"op_type":"update","feature_id":"f1",
+                "geometry":{"type":"Point","coordinates":[106.7,10.8]},
+                "properties":{"name":DRAFT_NAME,"raw":"-","rank":15}}]
+        }
+    });
+    let first = replies(
+        &sidecar(
+            &executable,
+            fixture.slot,
+            vec![
+                json!({"kind":"status"}),
+                json!({"kind":"feature","layer":layer(),"feature":"f1"}),
+                queued,
+                json!({"kind":"close"}),
+            ],
+        ),
+        4,
+    );
+    assert_eq!(first[0]["layers"], json!([layer()]));
+    assert_eq!(
+        first[1]["feature"]["geometry"]["coordinates"],
+        json!([106.65, 10.75])
+    );
+    assert_eq!(first[2]["operation"], operation().to_string());
+    fixture.assert_ciphertext();
+    let second = replies(
+        &sidecar(
+            &executable,
+            fixture.slot,
+            vec![
+                json!({"kind":"inspect","operation":operation()}),
+                json!({"kind":"feature","layer":layer(),"feature":"f1"}),
+                json!({"kind":"close"}),
+            ],
+        ),
+        3,
+    );
+    assert_eq!(second[0]["intent"]["state"], "queued");
+    assert_eq!(second[0]["intent"]["edits"][0]["properties"]["raw"], "-");
+    assert_eq!(
+        second[0]["intent"]["edits"][0]["properties"]["name"],
+        DRAFT_NAME
+    );
+    assert_eq!(
+        second[0]["intent"]["edits"][0]["geometry"]["coordinates"],
+        json!([106.7, 10.8])
+    );
+    assert_eq!(
+        second[1]["feature"]["geometry"]["coordinates"],
+        json!([106.65, 10.75])
+    );
+    replies(
+        &sidecar(&executable, fixture.slot, vec![json!({"kind":"lock"})]),
+        1,
+    );
+    fs::write(fixture.root.join(STATE), &*original).unwrap();
+    let denied = sidecar(&executable, fixture.slot, vec![]);
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    println!("WINDOWS_MANAGED_SIDECAR_RESTART_OK");
+}

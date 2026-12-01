@@ -1,0 +1,426 @@
+//! Real SQLCipher data-plane tests. Transport deliberately has no network.
+use ed25519_dalek::{Signer, SigningKey};
+use ovg_desktop_managed_host::{
+    ipc::{BoundWorkspace, Command, Data, Edit, Geometry, Handler, Intent, OperationState},
+    Coordinator, Error, HostClock, HumanTransport, Response, Route,
+};
+use ovg_managed_mobile::{
+    lease::{Claims, Clock, Lease},
+    sync::{Bootstrap, Commit, Feature, Receipt},
+    Scope,
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    cell::{Cell, RefCell},
+    io::{Cursor, Write},
+    path::Path,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+#[derive(Clone)]
+struct Time(Rc<Cell<u64>>);
+impl HostClock for Time {
+    fn now(&self) -> Result<Clock, Error> {
+        Ok(Clock {
+            boot_id: "ipc-test-boot".into(),
+            monotonic_ms: self.0.get(),
+            wall_ms: 1_700_000_000_000 + self.0.get() as i64,
+        })
+    }
+}
+#[derive(Default)]
+struct MockServer {
+    online: Cell<bool>,
+    posts: Cell<usize>,
+    receipt_reads: Cell<usize>,
+    receipt: RefCell<Option<Receipt>>,
+}
+struct Offline {
+    scope: Scope,
+    active: Arc<AtomicBool>,
+    network_attempts: Rc<Cell<usize>>,
+    server: Rc<MockServer>,
+}
+impl HumanTransport for Offline {
+    fn scope(&self) -> &Scope {
+        &self.scope
+    }
+    fn request(&mut self, route: &Route, body: Option<&[u8]>) -> Result<Response, Error> {
+        self.network_attempts.set(self.network_attempts.get() + 1);
+        if !self.server.online.get() {
+            return Err(Error::Offline);
+        }
+        let value = match route {
+            Route::Session => json!({
+                "id":self.scope.session,"organization_id":self.scope.organization,
+                "project_id":self.scope.project,"actor_id":self.scope.subject,
+                "actor_type":"human","mode":"managed","state":"active","revoked_at":null,
+                "permission_epoch":1,"capabilities":{"can_read":true,"can_edit":true,"can_delete":false}
+            }),
+            Route::Delta(cursor) => json!({
+                "reset_required":false,"next_cursor":cursor,"permission_epoch":1,
+                "has_more":false,"changes":[]
+            }),
+            Route::Commit => {
+                self.server.posts.set(self.server.posts.get() + 1);
+                let commit: Commit = serde_json::from_slice(body.unwrap()).unwrap();
+                *self.server.receipt.borrow_mut() = Some(Receipt {
+                    status: "accepted".into(),
+                    operation_id: commit.operation_id,
+                    source_id: commit.source_id,
+                    resulting_content_revision: "c".repeat(64),
+                    event_cursor: 11,
+                    changeset_id: Uuid::from_u128(20),
+                    operation_count: commit.operations.len() as u32,
+                });
+                return Err(Error::Offline); // Server applied it; acknowledgement was lost.
+            }
+            Route::Receipt(id) => {
+                self.server
+                    .receipt_reads
+                    .set(self.server.receipt_reads.get() + 1);
+                let receipt = self.server.receipt.borrow();
+                let receipt = receipt.as_ref().unwrap();
+                assert_eq!(&receipt.operation_id, id);
+                serde_json::to_value(receipt).unwrap()
+            }
+        };
+        Ok(Response {
+            status: 200,
+            final_url: route.url(&self.scope)?,
+            content_type: "application/json".into(),
+            bytes: serde_json::to_vec(&value).unwrap(),
+        })
+    }
+    fn close(&mut self) {}
+    fn invalidate(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+    fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+}
+struct Fixture {
+    scope: Scope,
+    layer: Uuid,
+    source: Uuid,
+    snapshot: Vec<u8>,
+    time: Time,
+    active: Arc<AtomicBool>,
+    network_attempts: Rc<Cell<usize>>,
+    server: Rc<MockServer>,
+}
+impl Fixture {
+    fn new() -> Self {
+        let scope = Scope {
+            origin: "https://ipc.example.invalid".into(),
+            issuer: "https://ipc.example.invalid".into(),
+            subject: Uuid::from_u128(1),
+            organization: Uuid::from_u128(2),
+            project: Uuid::from_u128(3),
+            device: Uuid::from_u128(4),
+            session: Uuid::from_u128(5),
+        };
+        let layer = Uuid::from_u128(6);
+        let source = Uuid::from_u128(7);
+        let snapshot = serde_json::to_vec(&[Bootstrap {
+            layer_id: layer,
+            source_id: source,
+            content_revision: "a".repeat(64),
+            schema_revision: "b".repeat(64),
+            cursor: 10,
+            permission_epoch: 1,
+            cacheable: true,
+            features: vec![Feature {
+                feature_id: "f1".into(),
+                geometry: json!({"type":"Point","coordinates":[106.65,10.75]}),
+                properties: json!({"name":"Mốc khảo sát đã bảo vệ"}),
+                content_revision: "a".repeat(64),
+            }],
+            has_more: false,
+            next_offset: None,
+        }])
+        .unwrap();
+        Self {
+            scope,
+            layer,
+            source,
+            snapshot,
+            time: Time(Rc::new(Cell::new(100))),
+            active: Arc::new(AtomicBool::new(true)),
+            network_attempts: Rc::new(Cell::new(0)),
+            server: Rc::new(MockServer::default()),
+        }
+    }
+    fn open(&self, path: &Path, install: bool) -> Result<BoundWorkspace<Offline, Time>, Error> {
+        let key = SigningKey::from_bytes(&[31; 32]);
+        let claims = Claims {
+            version: 1,
+            scope: self.scope.clone(),
+            key_id: "ipc-test".into(),
+            package_digest: format!("{:x}", Sha256::digest(&self.snapshot)),
+            permission_epoch: 1,
+            issued_ms: 1000,
+            expires_ms: 60000,
+            can_edit: true,
+        };
+        let payload = serde_json::to_vec(&claims).unwrap();
+        let anchor = Clock {
+            boot_id: "ipc-test-boot".into(),
+            monotonic_ms: 100,
+            wall_ms: 1_700_000_000_100,
+        };
+        let lease = Lease::verify(
+            &payload,
+            &key.sign(&payload).to_bytes(),
+            &key.verifying_key(),
+            "ipc-test",
+            &self.scope,
+            1000,
+            anchor,
+        )
+        .unwrap();
+        let mut coordinator = Coordinator::open(
+            path,
+            Zeroizing::new([29; 32]),
+            lease,
+            Offline {
+                scope: self.scope.clone(),
+                active: self.active.clone(),
+                network_attempts: self.network_attempts.clone(),
+                server: self.server.clone(),
+            },
+            self.time.clone(),
+            self.scope.clone(),
+        )?;
+        if install {
+            coordinator.install_signed_snapshot(&self.snapshot)?;
+        }
+        BoundWorkspace::new(coordinator, &[self.layer])
+    }
+    fn edit(&self, operation: Uuid) -> Intent {
+        Intent {
+            operation,
+            layer: self.layer,
+            base_content_revision: "a".repeat(64),
+            base_schema_revision: "b".repeat(64),
+            edits: vec![Edit::Update {
+                feature_id: "f1".into(),
+                geometry: Some(Geometry::Point {
+                    coordinates: vec![106.7, 10.8],
+                }),
+                properties: Some(
+                    json!({"name":"Giữ bản nháp qua tiến trình"})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            }],
+        }
+    }
+}
+#[test]
+fn ipc_bound_workspace_preserves_offline_intent_scope_and_encrypted_reopen() {
+    let fixture = Fixture::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("managed.db");
+    let mut workspace = fixture.open(&path, true).unwrap();
+    let operation = Uuid::from_u128(10);
+    for _ in 0..2 {
+        assert!(matches!(
+            workspace.dispatch(Command::Queue {intent:fixture.edit(operation)}),
+            Ok(Data::Queued {operation:op}) if op == operation
+        ));
+    }
+    let items = match workspace
+        .dispatch(Command::Outbox {
+            after: None,
+            limit: 100,
+        })
+        .unwrap()
+    {
+        Data::Outbox { items } => items,
+        _ => panic!("wrong reply"),
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].operation, operation);
+    assert_eq!(items[0].source, fixture.source);
+    assert_eq!(items[0].state, OperationState::Queued);
+    let mut different = fixture.edit(operation);
+    different.edits = vec![Edit::Update {
+        feature_id: "f1".into(),
+        geometry: None,
+        properties: Some(
+            json!({"name":"changed immutable bytes"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ),
+    }];
+    assert!(matches!(
+        workspace.dispatch(Command::Queue { intent: different }),
+        Err(Error::Conflict)
+    ));
+    let mut stale = fixture.edit(Uuid::from_u128(11));
+    stale.base_content_revision = "c".repeat(64);
+    assert!(matches!(
+        workspace.dispatch(Command::Queue { intent: stale }),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::Feature {
+            layer: Uuid::from_u128(999),
+            feature: "f1".into()
+        }),
+        Err(Error::Locked)
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::Feature {
+            layer: fixture.layer,
+            feature: "f1".into()
+        }),
+        Ok(Data::Feature { feature: Some(_) })
+    ));
+    workspace.dispatch(Command::Close {}).unwrap();
+    assert!(fixture.active.load(Ordering::Acquire));
+    assert!(matches!(
+        workspace.dispatch(Command::Status {}),
+        Err(Error::Locked)
+    ));
+    drop(workspace);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes.starts_with(b"SQLite format 3"));
+    assert!(!String::from_utf8_lossy(&bytes).contains("Giữ bản nháp"));
+    let mut reopened = fixture.open(&path, false).unwrap();
+    let value =
+        serde_json::to_value(reopened.dispatch(Command::Inspect { operation }).unwrap()).unwrap();
+    assert_eq!(value["intent"]["operation"], operation.to_string());
+    assert_eq!(
+        value["intent"]["edits"][0]["properties"]["name"],
+        "Giữ bản nháp qua tiến trình"
+    );
+    assert_eq!(
+        value["intent"]["edits"][0]["geometry"]["coordinates"],
+        json!([106.7, 10.8])
+    );
+    assert_eq!(value["intent"]["state"], "queued");
+    assert!(value.to_string().find("session_id").is_none());
+    assert_eq!(fixture.network_attempts.get(), 0);
+}
+#[test]
+fn ipc_lock_and_expired_lease_block_reads_and_preflight_does_not_send() {
+    let fixture = Fixture::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("managed.db");
+    let mut workspace = fixture.open(&path, true).unwrap();
+    let operation = Uuid::from_u128(12);
+    workspace
+        .dispatch(Command::Queue {
+            intent: fixture.edit(operation),
+        })
+        .unwrap();
+    // A connection failure during preflight has no write and stays queued.
+    assert!(matches!(
+        workspace.dispatch(Command::Send { operation }),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::State { operation }),
+        Ok(Data::State {
+            state: OperationState::Queued,
+            ..
+        })
+    ));
+    assert_eq!(fixture.network_attempts.get(), 1);
+    fixture.time.0.set(60_100);
+    assert!(matches!(
+        workspace.dispatch(Command::Feature {
+            layer: fixture.layer,
+            feature: "f1".into()
+        }),
+        Err(Error::Locked)
+    ));
+    assert!(!fixture.active.load(Ordering::Acquire));
+    assert!(matches!(fixture.open(&path, false), Err(Error::Locked)));
+    let fixture = Fixture::new();
+    let path2 = directory.path().join("managed2.db");
+    let mut workspace = fixture.open(&path2, true).unwrap();
+    workspace.dispatch(Command::Lock {}).unwrap();
+    assert!(!fixture.active.load(Ordering::Acquire));
+    assert!(matches!(fixture.open(&path2, false), Err(Error::Locked)));
+}
+
+#[test]
+fn ipc_lost_ack_and_broken_pipe_reopen_recover_without_resending() {
+    let fixture = Fixture::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("managed.db");
+    let mut workspace = fixture.open(&path, true).unwrap();
+    let operation = Uuid::from_u128(30);
+    workspace
+        .dispatch(Command::Queue {
+            intent: fixture.edit(operation),
+        })
+        .unwrap();
+    fixture.server.online.set(true);
+    let input = serde_json::to_vec(&json!({
+        "version":1,"id":1,"command":{"kind":"send","operation":operation}
+    }))
+    .unwrap();
+    let mut frame = (input.len() as u32).to_be_bytes().to_vec();
+    frame.extend(input);
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    assert_eq!(
+        ovg_desktop_managed_host::ipc::serve(&mut Cursor::new(frame), &mut Broken, &mut workspace),
+        Err(ovg_desktop_managed_host::ipc::PipeError::Output)
+    );
+    assert_eq!(fixture.server.posts.get(), 1);
+    assert!(matches!(
+        workspace.dispatch(Command::State { operation }),
+        Ok(Data::State {
+            state: OperationState::Unknown,
+            ..
+        })
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::Send { operation }),
+        Err(Error::Unknown)
+    ));
+    assert_eq!(fixture.server.posts.get(), 1);
+    workspace.dispatch(Command::Close {}).unwrap();
+    drop(workspace);
+    let mut reopened = fixture.open(&path, false).unwrap();
+    assert!(matches!(
+        reopened.dispatch(Command::State { operation }),
+        Ok(Data::State {
+            state: OperationState::Unknown,
+            ..
+        })
+    ));
+    for _ in 0..2 {
+        reopened.dispatch(Command::Recover { operation }).unwrap();
+        assert!(matches!(
+            reopened.dispatch(Command::State { operation }),
+            Ok(Data::State {
+                state: OperationState::Acknowledged,
+                ..
+            })
+        ));
+    }
+    assert_eq!(fixture.server.posts.get(), 1);
+    assert_eq!(fixture.server.receipt_reads.get(), 2);
+}

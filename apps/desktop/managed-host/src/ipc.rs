@@ -1,0 +1,930 @@
+//! Versioned, bounded data-plane protocol for a native-owned managed workspace.
+//! The launcher supplies private inherited pipes and constructs the coordinator
+//! before serving. This protocol cannot bootstrap authority or select a path,
+//! origin, credential, signing key, SQL statement, clock or another session.
+use crate::{Coordinator, Error, HostClock, HumanTransport, R};
+use ovg_managed_mobile::sync::{Commit, Feature};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    collections::BTreeSet,
+    io::{Read, Write},
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+pub const VERSION: u16 = 1;
+pub const MAX_REQUEST: usize = 64 * 1024;
+pub const MAX_RESPONSE: usize = 5 * 1024 * 1024;
+const MAX_ID: u64 = (1u64 << 53) - 1;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: u16,
+    pub id: u64,
+    pub command: Command,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Status {},
+    LayerPins {
+        layer: Uuid,
+    },
+    Feature {
+        layer: Uuid,
+        feature: String,
+    },
+    Features {
+        layer: Uuid,
+        after: Option<String>,
+        limit: usize,
+    },
+    Outbox {
+        after: Option<Uuid>,
+        limit: usize,
+    },
+    State {
+        operation: Uuid,
+    },
+    Inspect {
+        operation: Uuid,
+    },
+    Queue {
+        intent: Intent,
+    },
+    ReplaceConflict {
+        operation: Uuid,
+        replacement: Intent,
+    },
+    Discard {
+        operation: Uuid,
+    },
+    Pull {},
+    Send {
+        operation: Uuid,
+    },
+    Recover {
+        operation: Uuid,
+    },
+    /// Close this view without revoking the native persisted authorization.
+    Close {},
+    /// Explicitly revoke this credential generation and close the view.
+    Lock {},
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Intent {
+    pub operation: Uuid,
+    pub layer: Uuid,
+    pub base_content_revision: String,
+    pub base_schema_revision: String,
+    pub edits: Vec<Edit>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op_type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+    Create {
+        feature_id: String,
+        geometry: Geometry,
+        properties: Map<String, Value>,
+    },
+    Update {
+        feature_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        geometry: Option<Geometry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        properties: Option<Map<String, Value>>,
+    },
+}
+/// Explicit WGS84 XY geometry DTO. Z/vertical CRS, GeometryCollection, custom
+/// CRS, arbitrary geometry fields and deletes are outside this first profile.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum Geometry {
+    Point {
+        coordinates: Vec<f64>,
+    },
+    MultiPoint {
+        coordinates: Vec<Vec<f64>>,
+    },
+    LineString {
+        coordinates: Vec<Vec<f64>>,
+    },
+    MultiLineString {
+        coordinates: Vec<Vec<Vec<f64>>>,
+    },
+    Polygon {
+        coordinates: Vec<Vec<Vec<f64>>>,
+    },
+    MultiPolygon {
+        coordinates: Vec<Vec<Vec<Vec<f64>>>>,
+    },
+}
+fn position(p: &[f64]) -> bool {
+    p.len() == 2
+        && p.iter().all(|v| v.is_finite())
+        && (-180.0..=180.0).contains(&p[0])
+        && (-90.0..=90.0).contains(&p[1])
+}
+fn line(v: &[Vec<f64>]) -> bool {
+    v.len() >= 2 && v.iter().all(|v| position(v))
+}
+fn rings(v: &[Vec<Vec<f64>>]) -> bool {
+    !v.is_empty()
+        && v.iter()
+            .all(|r| r.len() >= 4 && line(r) && r.first() == r.last())
+}
+impl Geometry {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Point { coordinates: p } => position(p),
+            Self::MultiPoint { coordinates: p } => !p.is_empty() && p.iter().all(|v| position(v)),
+            Self::LineString { coordinates: p } => line(p),
+            Self::MultiLineString { coordinates: p } => !p.is_empty() && p.iter().all(|v| line(v)),
+            Self::Polygon { coordinates: p } => rings(p),
+            Self::MultiPolygon { coordinates: p } => !p.is_empty() && p.iter().all(|v| rings(v)),
+        }
+    }
+}
+fn feature_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+fn revision(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+impl Edit {
+    fn feature_id(&self) -> &str {
+        match self {
+            Self::Create { feature_id, .. } | Self::Update { feature_id, .. } => feature_id,
+        }
+    }
+    fn valid(&self) -> bool {
+        if !feature_id(self.feature_id()) {
+            return false;
+        }
+        match self {
+            Self::Create { geometry, .. } => geometry.valid(),
+            Self::Update {
+                geometry,
+                properties,
+                ..
+            } => {
+                (geometry.is_some() || properties.is_some())
+                    && geometry.as_ref().is_none_or(Geometry::valid)
+            }
+        }
+    }
+}
+impl Intent {
+    fn valid(&self) -> bool {
+        !self.operation.is_nil()
+            && !self.layer.is_nil()
+            && revision(&self.base_content_revision)
+            && revision(&self.base_schema_revision)
+            && (1..=16).contains(&self.edits.len())
+            && self.edits.iter().all(Edit::valid)
+            && self
+                .edits
+                .iter()
+                .map(Edit::feature_id)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == self.edits.len()
+    }
+}
+impl Command {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Status {} | Self::Pull {} | Self::Close {} | Self::Lock {} => true,
+            Self::LayerPins { layer } => !layer.is_nil(),
+            Self::Feature { layer, feature } => !layer.is_nil() && feature_id(feature),
+            Self::Features {
+                layer,
+                after,
+                limit,
+            } => {
+                !layer.is_nil()
+                    && (1..=50).contains(limit)
+                    && after.as_deref().is_none_or(feature_id)
+            }
+            Self::Outbox { after, limit } => {
+                (1..=100).contains(limit) && after.as_ref().is_none_or(|v| !v.is_nil())
+            }
+            Self::State { operation }
+            | Self::Inspect { operation }
+            | Self::Discard { operation }
+            | Self::Send { operation }
+            | Self::Recover { operation } => !operation.is_nil(),
+            Self::Queue { intent } => intent.valid(),
+            Self::ReplaceConflict {
+                operation,
+                replacement,
+            } => !operation.is_nil() && *operation != replacement.operation && replacement.valid(),
+        }
+    }
+    fn closes(&self) -> bool {
+        matches!(self, Self::Close {} | Self::Lock {})
+    }
+}
+impl Request {
+    fn valid(&self) -> bool {
+        self.version == VERSION && (1..=MAX_ID).contains(&self.id) && self.command.valid()
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Invalid,
+    Locked,
+    Offline,
+    Conflict,
+    Unknown,
+    Reset,
+    More,
+    Storage,
+}
+impl From<Error> for ErrorCode {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Invalid => Self::Invalid,
+            Error::Locked => Self::Locked,
+            Error::Offline => Self::Offline,
+            Error::Conflict => Self::Conflict,
+            Error::Unknown => Self::Unknown,
+            Error::Reset => Self::Reset,
+            Error::More => Self::More,
+            Error::Storage => Self::Storage,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationState {
+    Queued,
+    Sending,
+    Unknown,
+    Acknowledged,
+    Conflict,
+    Discarded,
+    Superseded,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutboxItem {
+    pub operation: Uuid,
+    pub source: Uuid,
+    pub state: OperationState,
+}
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InspectedIntent {
+    pub operation: Uuid,
+    pub source: Uuid,
+    pub base_content_revision: String,
+    pub base_schema_revision: String,
+    pub edits: Vec<Edit>,
+    pub state: OperationState,
+}
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Data {
+    Status {
+        can_edit: bool,
+        layers: Vec<Uuid>,
+    },
+    LayerPins {
+        layer: Uuid,
+        content_revision: String,
+        schema_revision: String,
+    },
+    Feature {
+        feature: Option<Feature>,
+    },
+    Features {
+        features: Vec<Feature>,
+    },
+    Outbox {
+        items: Vec<OutboxItem>,
+    },
+    State {
+        operation: Uuid,
+        state: OperationState,
+    },
+    Intent {
+        intent: InspectedIntent,
+    },
+    Queued {
+        operation: Uuid,
+    },
+    Pulled {
+        has_more: bool,
+    },
+    Done {},
+    Closed {},
+}
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Outcome {
+    Ok { data: Data },
+    Error { code: ErrorCode },
+}
+#[derive(Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub version: u16,
+    pub id: u64,
+    pub outcome: Outcome,
+}
+/// Fixed categories only. Never forward parser, filesystem, SQL or network
+/// diagnostics into the pipe: those can include native paths or credentials.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PipeError {
+    Input,
+    Protocol,
+    Output,
+    Limit,
+}
+pub trait Handler {
+    fn dispatch(&mut self, command: Command) -> R<Data>;
+    /// Mandatory second authority/time check, after serialization and before
+    /// writing any protected bytes. EOF/close never retries an operation.
+    fn before_response(&mut self) -> R<()>;
+}
+
+struct LimitedBuffer {
+    bytes: Zeroizing<Vec<u8>>,
+}
+impl LimitedBuffer {
+    fn new() -> Self {
+        Self {
+            bytes: Zeroizing::new(Vec::new()),
+        }
+    }
+}
+impl Write for LimitedBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_RESPONSE.saturating_sub(self.bytes.len()) {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn encode(reply: &Reply) -> Result<Zeroizing<Vec<u8>>, PipeError> {
+    let mut buffer = LimitedBuffer::new();
+    serde_json::to_writer(&mut buffer, reply).map_err(|_| PipeError::Limit)?;
+    Ok(buffer.bytes)
+}
+fn write_encoded<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<(), PipeError> {
+    if bytes.is_empty() || bytes.len() > MAX_RESPONSE {
+        return Err(PipeError::Limit);
+    }
+    writer
+        .write_all(&(bytes.len() as u32).to_be_bytes())
+        .map_err(|_| PipeError::Output)?;
+    writer.write_all(bytes).map_err(|_| PipeError::Output)?;
+    writer.flush().map_err(|_| PipeError::Output)
+}
+pub fn read_request<Rd: Read>(reader: &mut Rd) -> Result<Option<Request>, PipeError> {
+    let mut header = [0u8; 4];
+    loop {
+        match reader.read(&mut header[..1]) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(PipeError::Input),
+        }
+    }
+    reader
+        .read_exact(&mut header[1..])
+        .map_err(|_| PipeError::Protocol)?;
+    let len = u32::from_be_bytes(header) as usize;
+    if len == 0 || len > MAX_REQUEST {
+        return Err(PipeError::Limit);
+    }
+    let mut bytes = Zeroizing::new(vec![0u8; len]);
+    reader
+        .read_exact(&mut bytes)
+        .map_err(|_| PipeError::Protocol)?;
+    let request: Request = serde_json::from_slice(&bytes).map_err(|_| PipeError::Protocol)?;
+    if !request.valid() {
+        return Err(PipeError::Protocol);
+    }
+    Ok(Some(request))
+}
+/// Serve exactly one native-bound workspace over a launcher-owned pipe pair.
+/// Sequence numbers strictly increase within a connection; malformed input ends
+/// the connection without dispatch. No sockets, process launch or retries occur.
+pub fn serve<Rd: Read, Wr: Write, H: Handler>(
+    reader: &mut Rd,
+    writer: &mut Wr,
+    handler: &mut H,
+) -> Result<(), PipeError> {
+    let mut last_id = 0;
+    while let Some(request) = read_request(reader)? {
+        if request.id <= last_id {
+            return Err(PipeError::Protocol);
+        }
+        last_id = request.id;
+        let closes = request.command.closes();
+        let outcome = match handler.dispatch(request.command) {
+            Ok(data) => Outcome::Ok { data },
+            Err(error) => Outcome::Error { code: error.into() },
+        };
+        let mut reply = Reply {
+            version: VERSION,
+            id: request.id,
+            outcome,
+        };
+        let mut bytes = encode(&reply)?;
+        if matches!(reply.outcome, Outcome::Ok { .. }) {
+            if let Err(error) = handler.before_response() {
+                reply.outcome = Outcome::Error { code: error.into() };
+                bytes = encode(&reply)?;
+            }
+        }
+        write_encoded(writer, &bytes)?;
+        if closes {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pins {
+    source_id: Uuid,
+    content_revision: String,
+    schema_revision: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredOutbox {
+    operation_id: String,
+    source_id: Uuid,
+    state: OperationState,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredIntent {
+    intent: Commit,
+    state: OperationState,
+}
+/// The coordinator and selected layers are supplied by trusted native code,
+/// after signature/scope verification. Renderer commands cannot widen them.
+pub struct BoundWorkspace<T: HumanTransport, C: HostClock> {
+    coordinator: Option<Coordinator<T, C>>,
+    session: Uuid,
+    layers: BTreeSet<Uuid>,
+    sources: BTreeSet<Uuid>,
+}
+impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
+    pub fn new(mut coordinator: Coordinator<T, C>, layers: &[Uuid]) -> R<Self> {
+        let selected = layers.iter().copied().collect::<BTreeSet<_>>();
+        if !(1..=8).contains(&selected.len())
+            || selected.len() != layers.len()
+            || selected.iter().any(Uuid::is_nil)
+        {
+            return Err(Error::Invalid);
+        }
+        let mut sources = BTreeSet::new();
+        for layer in &selected {
+            let pins: Pins = serde_json::from_value(coordinator.layer_pins(*layer)?)
+                .map_err(|_| Error::Invalid)?;
+            if pins.source_id.is_nil()
+                || !revision(&pins.content_revision)
+                || !revision(&pins.schema_revision)
+            {
+                return Err(Error::Invalid);
+            }
+            sources.insert(pins.source_id);
+        }
+        Ok(Self {
+            session: coordinator.scope.session,
+            coordinator: Some(coordinator),
+            layers: selected,
+            sources,
+        })
+    }
+    fn owner(&mut self) -> R<&mut Coordinator<T, C>> {
+        self.coordinator.as_mut().ok_or(Error::Locked)
+    }
+    fn layer(&self, layer: Uuid) -> R<()> {
+        if !self.layers.contains(&layer) {
+            return Err(Error::Locked);
+        }
+        Ok(())
+    }
+    fn operation(&self, operation: Uuid) -> String {
+        format!("desktop-{}-{operation}", self.session)
+    }
+    fn operation_uuid(&self, value: &str) -> R<Uuid> {
+        let prefix = format!("desktop-{}-", self.session);
+        let raw = value.strip_prefix(&prefix).ok_or(Error::Locked)?;
+        let id = Uuid::parse_str(raw).map_err(|_| Error::Locked)?;
+        if id.is_nil() || id.to_string() != raw {
+            return Err(Error::Locked);
+        }
+        Ok(id)
+    }
+    fn stored_intent(&mut self, operation: Uuid) -> R<StoredIntent> {
+        let id = self.operation(operation);
+        let value = self.owner()?.inspect_intent(&id)?;
+        let stored: StoredIntent = serde_json::from_value(value).map_err(|_| Error::Invalid)?;
+        let commit = &stored.intent;
+        if commit.session_id != self.session
+            || self.operation_uuid(&commit.operation_id)? != operation
+            || !self.sources.contains(&commit.source_id)
+            || commit.allow_deletes
+            || commit.validate().is_err()
+        {
+            return Err(Error::Locked);
+        }
+        Ok(stored)
+    }
+    fn commit(&mut self, intent: Intent) -> R<Commit> {
+        self.layer(intent.layer)?;
+        let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(intent.layer)?)
+            .map_err(|_| Error::Invalid)?;
+        if !self.sources.contains(&pins.source_id) {
+            return Err(Error::Locked);
+        }
+        // Keep the caller's explicit base revisions; never silently rebase an edit.
+        let commit = Commit {
+            session_id: self.session,
+            source_id: pins.source_id,
+            base_content_revision: intent.base_content_revision,
+            base_schema_revision: Some(intent.base_schema_revision),
+            operation_id: self.operation(intent.operation),
+            allow_deletes: false,
+            operations: intent
+                .edits
+                .into_iter()
+                .map(|edit| serde_json::to_value(edit).map_err(|_| Error::Invalid))
+                .collect::<R<_>>()?,
+        };
+        commit.validate()?;
+        Ok(commit)
+    }
+}
+impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
+    fn dispatch(&mut self, command: Command) -> R<Data> {
+        // Also guard callers using the typed Rust API instead of JSON decoding.
+        if !command.valid() {
+            return Err(Error::Invalid);
+        }
+        match command {
+            Command::Status {} => Ok(Data::Status {
+                can_edit: self.owner()?.edit_allowed()?,
+                layers: self.layers.iter().copied().collect(),
+            }),
+            Command::LayerPins { layer } => {
+                self.layer(layer)?;
+                let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(layer)?)
+                    .map_err(|_| Error::Invalid)?;
+                Ok(Data::LayerPins {
+                    layer,
+                    content_revision: pins.content_revision,
+                    schema_revision: pins.schema_revision,
+                })
+            }
+            Command::Feature { layer, feature } => {
+                self.layer(layer)?;
+                Ok(Data::Feature {
+                    feature: self.owner()?.feature(layer, &feature)?,
+                })
+            }
+            Command::Features {
+                layer,
+                after,
+                limit,
+            } => {
+                self.layer(layer)?;
+                Ok(Data::Features {
+                    features: self.owner()?.feature_page(layer, after.as_deref(), limit)?,
+                })
+            }
+            Command::Outbox { after, limit } => {
+                let after = after.map(|id| self.operation(id));
+                let values = self.owner()?.outbox_status(after.as_deref(), limit)?;
+                let mut items = Vec::with_capacity(values.len());
+                for value in values {
+                    let item: StoredOutbox =
+                        serde_json::from_value(value).map_err(|_| Error::Invalid)?;
+                    if !self.sources.contains(&item.source_id) {
+                        return Err(Error::Locked);
+                    }
+                    items.push(OutboxItem {
+                        operation: self.operation_uuid(&item.operation_id)?,
+                        source: item.source_id,
+                        state: item.state,
+                    });
+                }
+                Ok(Data::Outbox { items })
+            }
+            Command::State { operation } => {
+                let item = self.stored_intent(operation)?;
+                Ok(Data::State {
+                    operation,
+                    state: item.state,
+                })
+            }
+            Command::Inspect { operation } => {
+                let item = self.stored_intent(operation)?;
+                let edits = item
+                    .intent
+                    .operations
+                    .into_iter()
+                    .map(|value| serde_json::from_value(value).map_err(|_| Error::Invalid))
+                    .collect::<R<Vec<Edit>>>()?;
+                if edits.is_empty() || edits.len() > 16 || !edits.iter().all(Edit::valid) {
+                    return Err(Error::Invalid);
+                }
+                Ok(Data::Intent {
+                    intent: InspectedIntent {
+                        operation,
+                        source: item.intent.source_id,
+                        base_content_revision: item.intent.base_content_revision,
+                        base_schema_revision: item
+                            .intent
+                            .base_schema_revision
+                            .ok_or(Error::Invalid)?,
+                        edits,
+                        state: item.state,
+                    },
+                })
+            }
+            Command::Queue { intent } => {
+                let operation = intent.operation;
+                let commit = self.commit(intent)?;
+                self.owner()?.enqueue(&commit)?;
+                Ok(Data::Queued { operation })
+            }
+            Command::ReplaceConflict {
+                operation,
+                replacement,
+            } => {
+                self.stored_intent(operation)?;
+                let id = self.operation(operation);
+                let new_operation = replacement.operation;
+                let commit = self.commit(replacement)?;
+                self.owner()?.replace_conflict(&id, &commit)?;
+                Ok(Data::Queued {
+                    operation: new_operation,
+                })
+            }
+            Command::Discard { operation } => {
+                self.stored_intent(operation)?;
+                let id = self.operation(operation);
+                self.owner()?.discard(&id)?;
+                Ok(Data::Done {})
+            }
+            Command::Pull {} => Ok(Data::Pulled {
+                has_more: self.owner()?.pull()?,
+            }),
+            Command::Send { operation } => {
+                self.stored_intent(operation)?;
+                let id = self.operation(operation);
+                self.owner()?.send(&id)?;
+                Ok(Data::Done {})
+            }
+            Command::Recover { operation } => {
+                self.stored_intent(operation)?;
+                let id = self.operation(operation);
+                self.owner()?.recover(&id)?;
+                Ok(Data::Done {})
+            }
+            Command::Close {} => {
+                self.coordinator.take().ok_or(Error::Locked)?;
+                Ok(Data::Closed {})
+            }
+            Command::Lock {} => {
+                let mut coordinator = self.coordinator.take().ok_or(Error::Locked)?;
+                coordinator.lock();
+                Ok(Data::Closed {})
+            }
+        }
+    }
+    fn before_response(&mut self) -> R<()> {
+        match &mut self.coordinator {
+            Some(coordinator) => coordinator.edit_allowed().map(|_| ()),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Cursor;
+    fn frame(value: &[u8]) -> Vec<u8> {
+        let mut bytes = (value.len() as u32).to_be_bytes().to_vec();
+        bytes.extend_from_slice(value);
+        bytes
+    }
+    fn request(command: Value, id: u64) -> Vec<u8> {
+        frame(&serde_json::to_vec(&json!({"version":1,"id":id,"command":command})).unwrap())
+    }
+    #[derive(Default)]
+    struct Probe {
+        dispatched: usize,
+        revoked_after_read: bool,
+        huge_reply: bool,
+    }
+    impl Handler for Probe {
+        fn dispatch(&mut self, _: Command) -> R<Data> {
+            self.dispatched += 1;
+            Ok(Data::Feature {
+                feature: Some(Feature {
+                    feature_id: "f1".into(),
+                    geometry: json!({"type":"Point","coordinates":[106.65,10.75]}),
+                    properties: json!({"name":if self.huge_reply {
+                        "x".repeat(MAX_RESPONSE)
+                    } else {
+                        "protected-survey-value".into()
+                    }}),
+                    content_revision: "a".repeat(64),
+                }),
+            })
+        }
+        fn before_response(&mut self) -> R<()> {
+            if self.revoked_after_read {
+                Err(Error::Locked)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    #[test]
+    fn framing_rejects_unknown_duplicate_authority_fields_and_versions() {
+        for raw in [
+            r#"{"version":1,"id":1,"command":{"kind":"status","access_token":"forbidden"}}"#,
+            r#"{"version":1,"id":1,"command":{"kind":"status"},"path":"C:/private"}"#,
+            r#"{"version":1,"id":1,"id":2,"command":{"kind":"status"}}"#,
+            r#"{"version":1,"id":1,"command":{"kind":"status","kind":"pull"}}"#,
+            r#"{"version":2,"id":1,"command":{"kind":"status"}}"#,
+            r#"{"version":1,"id":0,"command":{"kind":"status"}}"#,
+            r#"{"version":1,"id":9007199254740992,"command":{"kind":"status"}}"#,
+            r#"{"version":1,"id":1,"command":{"kind":"bootstrap","origin":"https://evil.invalid"}}"#,
+        ] {
+            let mut handler = Probe::default();
+            let mut output = Vec::new();
+            assert!(serve(
+                &mut Cursor::new(frame(raw.as_bytes())),
+                &mut output,
+                &mut handler
+            )
+            .is_err());
+            assert_eq!(handler.dispatched, 0);
+            assert!(output.is_empty());
+        }
+    }
+    #[test]
+    fn framing_limits_partial_eof_and_sequence_replay() {
+        let input = request(json!({"kind":"status"}), 1);
+        assert!(read_request(&mut Cursor::new(&[])).unwrap().is_none());
+        for len in 1..input.len() {
+            assert!(read_request(&mut Cursor::new(&input[..len])).is_err());
+        }
+        for size in [0, MAX_REQUEST + 1, u32::MAX as usize] {
+            assert_eq!(
+                read_request(&mut Cursor::new((size as u32).to_be_bytes())).err(),
+                Some(PipeError::Limit)
+            );
+        }
+        let mut duplicate = input.clone();
+        duplicate.extend(&input);
+        let mut handler = Probe::default();
+        assert_eq!(
+            serve(&mut Cursor::new(duplicate), &mut Vec::new(), &mut handler),
+            Err(PipeError::Protocol)
+        );
+        assert_eq!(handler.dispatched, 1);
+    }
+    #[test]
+    fn response_is_bounded_before_writing_and_rechecks_authority() {
+        let input = request(json!({"kind":"status"}), 1);
+        let mut output = Vec::new();
+        let mut handler = Probe {
+            huge_reply: true,
+            ..Probe::default()
+        };
+        assert_eq!(
+            serve(&mut Cursor::new(&input), &mut output, &mut handler),
+            Err(PipeError::Limit)
+        );
+        assert!(output.is_empty());
+        handler = Probe {
+            revoked_after_read: true,
+            ..Probe::default()
+        };
+        serve(&mut Cursor::new(&input), &mut output, &mut handler).unwrap();
+        let size = u32::from_be_bytes(output[..4].try_into().unwrap()) as usize;
+        assert_eq!(size, output.len() - 4);
+        let value: Value = serde_json::from_slice(&output[4..]).unwrap();
+        assert_eq!(value["outcome"], json!({"status":"error","code":"locked"}));
+        assert!(!String::from_utf8(output)
+            .unwrap()
+            .contains("protected-survey-value"));
+    }
+    #[test]
+    fn edit_profile_rejects_scope_injection_deletes_bad_coordinates_and_limits() {
+        let id = Uuid::from_u128(1);
+        let layer = Uuid::from_u128(2);
+        let base = json!({
+            "operation":id,"layer":layer,
+            "base_content_revision":"a".repeat(64),"base_schema_revision":"b".repeat(64),
+            "edits":[{"op_type":"update","feature_id":"f1","properties":{"name":"Mốc khảo sát"}}]
+        });
+        assert!(read_request(&mut Cursor::new(request(
+            json!({"kind":"queue","intent":base}),
+            1
+        )))
+        .is_ok());
+        for field in ["source_id", "session_id", "origin", "key", "clock", "sql"] {
+            let mut forged = base.clone();
+            forged[field] = json!("not-from-native-host");
+            assert!(read_request(&mut Cursor::new(request(
+                json!({"kind":"queue","intent":forged}),
+                1
+            )))
+            .is_err());
+        }
+        for edit in [
+            json!({"op_type":"delete","feature_id":"f1"}),
+            json!({"op_type":"update","feature_id":"../f1","properties":{}}),
+            json!({"op_type":"update","feature_id":"f1"}),
+            json!({"op_type":"update","feature_id":"f1","geometry":{"type":"Point","coordinates":[181,10]}}),
+            json!({"op_type":"update","feature_id":"f1","geometry":{"type":"Point","coordinates":[106,10,5]}}),
+            json!({"op_type":"update","feature_id":"f1","geometry":{"type":"Point","coordinates":[106,-91]}}),
+            json!({"op_type":"update","feature_id":"f1","geometry":{"type":"Point","coordinates":[106,10],"crs":"EPSG:3857"}}),
+            json!({"op_type":"update","feature_id":"f1","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1]]]}}),
+        ] {
+            let mut invalid = base.clone();
+            invalid["edits"] = json!([edit]);
+            assert!(read_request(&mut Cursor::new(request(
+                json!({"kind":"queue","intent":invalid}),
+                1
+            )))
+            .is_err());
+        }
+        let mut repeated = base.clone();
+        repeated["edits"] = json!([base["edits"][0].clone(), base["edits"][0].clone()]);
+        assert!(read_request(&mut Cursor::new(request(
+            json!({"kind":"queue","intent":repeated}),
+            1
+        )))
+        .is_err());
+        let mut many = base;
+        many["edits"] = Value::Array(
+            (0..17)
+                .map(|i| json!({"op_type":"update","feature_id":format!("f{i}"),"properties":{}}))
+                .collect(),
+        );
+        assert!(read_request(&mut Cursor::new(request(
+            json!({"kind":"queue","intent":many}),
+            1
+        )))
+        .is_err());
+    }
+    struct FailingWriter {
+        calls: usize,
+    }
+    impl Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn broken_pipe_and_close_never_retry_or_dispatch_another_frame() {
+        let input = request(json!({"kind":"status"}), 1);
+        let mut handler = Probe::default();
+        let mut writer = FailingWriter { calls: 0 };
+        assert_eq!(
+            serve(&mut Cursor::new(input), &mut writer, &mut handler),
+            Err(PipeError::Output)
+        );
+        assert_eq!(handler.dispatched, 1);
+        assert_eq!(writer.calls, 1);
+        let mut input = request(json!({"kind":"close"}), 1);
+        input.extend(request(json!({"kind":"status"}), 2));
+        handler = Probe::default();
+        serve(&mut Cursor::new(input), &mut Vec::new(), &mut handler).unwrap();
+        assert_eq!(handler.dispatched, 1);
+    }
+}

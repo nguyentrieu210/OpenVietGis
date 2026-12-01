@@ -1,0 +1,812 @@
+//! Windows same-logon/same-boot recovery of a previously authorized workspace.
+//! The native launcher enrolls a fixed scope and trust key. The renderer has no
+//! path, enrollment, trust, credential, key or clock setter. Reboot/logoff, an OS
+//! record loss, a stale disk backup, or a known denial require fresh authority.
+use super::*;
+use crate::{
+    authority::DurableAuthority,
+    ipc::{self, BoundWorkspace, Handler},
+    platform::{self, OsClock, OsGeneration},
+};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Component, PathBuf},
+    rc::Rc,
+};
+
+const MAGIC: &[u8; 8] = b"OVGDSK01";
+const MAX_SEALED: usize = 16 * 1024 * 1024 + 64 * 1024;
+const STATE: &str = "authority.bin";
+const DATABASE: &str = "workspace.db";
+const REPARSE: u32 = 0x400;
+const OPEN_REPARSE: u32 = 0x00200000;
+const BACKUP_SEMANTICS: u32 = 0x02000000;
+
+/// Created by trusted native enrollment, never deserialized from renderer IPC.
+pub struct Vault {
+    root: PathBuf,
+    slot: Uuid,
+    scope: Scope,
+    layers: BTreeSet<Uuid>,
+    trust: ServerTrust,
+}
+impl Vault {
+    pub fn new(
+        root: PathBuf,
+        slot: Uuid,
+        scope: Scope,
+        layers: &[Uuid],
+        trust: ServerTrust,
+    ) -> R<Self> {
+        scope.validate()?;
+        let set: BTreeSet<_> = layers.iter().copied().collect();
+        if !root.is_absolute()
+            || slot.is_nil()
+            || trust.origin != scope.origin
+            || scope.issuer != scope.origin
+            || !(1..=8).contains(&set.len())
+            || set.len() != layers.len()
+            || set.contains(&Uuid::nil())
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            root,
+            slot,
+            scope,
+            layers: set,
+            trust,
+        })
+    }
+    /// Fixed application storage location, selected only by the native parent.
+    pub fn registered(slot: Uuid, scope: Scope, layers: &[Uuid], trust: ServerTrust) -> R<Self> {
+        Self::new(
+            platform::managed_root()?.join(slot.to_string()),
+            slot,
+            scope,
+            layers,
+            trust,
+        )
+    }
+
+    /// Install only after real native exchange and challenge-verified bootstrap.
+    /// A new generation atomically supersedes old copies at the OS slot. An old
+    /// DB key may be reused only for exactly the same authenticated managed scope.
+    pub fn install(
+        &self,
+        mut session: NativeSession,
+        mut package: VerifiedPackage,
+    ) -> R<Workspace> {
+        let directory = directory(&self.root, true)?;
+        let clock = OsClock::new()?;
+        let now = clock.now()?;
+        self.check_package(&package, &now)?;
+        if session.scope(self.scope.organization, self.scope.project)? != self.scope {
+            return Err(Error::Locked);
+        }
+        session.remaining()?;
+        let path = self.root.join(DATABASE);
+        check_database(&path, true)?;
+        let key = match read_file(&self.root.join(STATE)) {
+            Ok(bytes) => {
+                // This is a key escrow read under NEW verified authority; it does
+                // not make an old generation, old lease or old token usable.
+                let (_, mut previous) = decode(self.slot, &bytes)?;
+                if previous.scope != self.scope || previous.slot != self.slot {
+                    return Err(Error::Locked);
+                }
+                decode_key(&mut previous.database_key)?
+            }
+            Err(Error::Storage) if !self.root.join(STATE).exists() && !path.exists() => {
+                let mut material = Zeroizing::new(Vec::with_capacity(32));
+                material.extend_from_slice(Uuid::new_v4().as_bytes());
+                material.extend_from_slice(Uuid::new_v4().as_bytes());
+                Zeroizing::new(Sha256::digest(&*material).into())
+            }
+            Err(error) => return Err(error),
+        };
+        let generation = OsGeneration::create(self.slot)?;
+        let mut pending = PendingGeneration {
+            generation: generation.clone(),
+            committed: false,
+        };
+        let guard = Authority::durable(Rc::new(GenerationGuard(generation.clone())));
+        session.authority.invalidate_checked()?;
+        package.authority.invalidate_checked()?;
+        session.authority = guard.clone();
+        package.authority = guard;
+        let record = Record::capture(self, &mut session, &package, &key, &generation, &clock)?;
+        let bytes = encode(&record)?;
+        publish(&self.root, &bytes, &generation)?;
+        // Persist the encrypted recovery record before touching the database.
+        // A crash during installation leaves either a complete store or a locked
+        // non-ready one, and never loses the only OS-wrapped key.
+        let guarded = GuardedClock::new(generation.clone());
+        let mut coordinator = package.open(&path, key, &mut session, guarded)?;
+        coordinator.install_signed_snapshot(package.snapshot()?)?;
+        coordinator.edit_allowed()?;
+        pending.committed = true;
+        Ok(Workspace {
+            coordinator,
+            session,
+            generation,
+            directory,
+            layers: self.layers.iter().copied().collect(),
+            request_edit: package.lease()?.claims().can_edit,
+        })
+    }
+
+    /// Resume uses the existing OS marker; it never creates/repairs one from disk.
+    pub fn resume(&self) -> R<Workspace> {
+        let directory = directory(&self.root, false)?;
+        let (generation, record) = load(&self.root, self.slot)?;
+        if record.scope != self.scope
+            || record.layers.iter().copied().collect::<BTreeSet<_>>() != self.layers
+            || record.key_id != self.trust.key_id
+            || record.public_key != STANDARD.encode(self.trust.key.as_bytes())
+        {
+            let _ = generation.invalidate();
+            return Err(Error::Locked);
+        }
+        self.restore(record, generation, directory)
+    }
+
+    fn check_package(&self, package: &VerifiedPackage, now: &Clock) -> R<()> {
+        if !package.authority.active()
+            || package.scope != self.scope
+            || package.key != self.trust.key
+            || package.key_id != self.trust.key_id
+        {
+            return Err(Error::Locked);
+        }
+        let lease = package.lease()?;
+        lease.check(now, &self.scope, package.epoch, false)?;
+        if lease.claims().issued_ms != package.server_ms
+            || lease
+                .claims()
+                .expires_ms
+                .checked_sub(lease.claims().issued_ms)
+                .is_none_or(|v| !(1..=300_000).contains(&v))
+        {
+            return Err(Error::Locked);
+        }
+        snapshot_layers(&package.snapshot, &self.layers)?;
+        Ok(())
+    }
+
+    fn restore(
+        &self,
+        mut record: Record,
+        generation: OsGeneration,
+        directory: File,
+    ) -> R<Workspace> {
+        let restored = (|| {
+            if record.version != 1
+                || record.slot != self.slot
+                || record.generation != generation.generation()
+                || record.scope != self.scope
+                || record.layers.len() != self.layers.len()
+            {
+                return Err(Error::Locked);
+            }
+            let clock = GuardedClock::new(generation.clone());
+            let now = clock.now()?;
+            let authority = Authority::durable(Rc::new(GenerationGuard(generation.clone())));
+            let mut session = record
+                .credentials
+                .restore(&self.scope, &now, authority.clone())?;
+            let package = record
+                .package
+                .restore(&self.scope, &self.trust, authority)?;
+            self.check_package(&package, &now)?;
+            let key = decode_key(&mut record.database_key)?;
+            let path = self.root.join(DATABASE);
+            check_database(&path, false)?;
+            let mut coordinator = package.open(&path, key, &mut session, clock)?;
+            // Existing store only: never reinstall a stale bootstrap on resume.
+            for layer in &self.layers {
+                coordinator.layer_pins(*layer)?;
+            }
+            Ok(Workspace {
+                coordinator,
+                session,
+                generation: generation.clone(),
+                directory,
+                layers: self.layers.iter().copied().collect(),
+                request_edit: package.lease()?.claims().can_edit,
+            })
+        })();
+        if restored.is_err() {
+            let _ = generation.invalidate();
+        }
+        restored
+    }
+
+    /// Refresh is one-shot. Persistent old authority is invalidated BEFORE any
+    /// network request. Failed/uncertain rotation is never retried from disk.
+    pub fn refresh(&self, workspace: Workspace) -> R<Workspace> {
+        let Workspace {
+            coordinator,
+            mut session,
+            generation,
+            directory,
+            layers,
+            request_edit,
+        } = workspace;
+        if session.scope(self.scope.organization, self.scope.project)? != self.scope
+            || layers.iter().copied().collect::<BTreeSet<_>>() != self.layers
+        {
+            return Err(Error::Locked);
+        }
+        drop(coordinator);
+        session.refresh()?;
+        drop(generation);
+        drop(directory);
+        let clock = OsClock::new()?;
+        let package = session.bootstrap(
+            self.scope.organization,
+            self.scope.project,
+            &layers,
+            request_edit,
+            &self.trust,
+            &clock,
+        )?;
+        self.install(session, package)
+    }
+}
+
+/// A child process may open only a slot enrolled by a trusted native parent.
+/// Trust material is read only AFTER matching the OS digest and current-user
+/// DPAPI authentication; no server or renderer response can provision it here.
+pub fn resume_registered(slot: Uuid) -> R<Workspace> {
+    if slot.is_nil() {
+        return Err(Error::Invalid);
+    }
+    let root = platform::managed_root()?.join(slot.to_string());
+    let directory = directory(&root, false)?;
+    let (generation, record) = load(&root, slot)?;
+    let result = (|| {
+        let public_key: [u8; 32] = STANDARD
+            .decode(&record.public_key)
+            .map_err(|_| Error::Locked)?
+            .try_into()
+            .map_err(|_| Error::Locked)?;
+        let trust = ServerTrust::new(&record.scope.origin, &record.key_id, public_key)?;
+        let vault = Vault::new(root, slot, record.scope.clone(), &record.layers, trust)?;
+        vault.restore(record, generation.clone(), directory)
+    })();
+    if result.is_err() {
+        let _ = generation.invalidate();
+    }
+    result
+}
+
+struct GenerationGuard(OsGeneration);
+impl DurableAuthority for GenerationGuard {
+    fn active(&self) -> bool {
+        self.0.active()
+    }
+    fn invalidate(&self) -> R<()> {
+        self.0.invalidate()
+    }
+}
+pub struct GuardedClock {
+    generation: OsGeneration,
+    clock: OsClock,
+}
+impl GuardedClock {
+    fn new(generation: OsGeneration) -> Self {
+        Self {
+            clock: generation.clock(),
+            generation,
+        }
+    }
+}
+impl HostClock for GuardedClock {
+    fn now(&self) -> R<Clock> {
+        let clock = self.clock.now()?;
+        self.generation.observe(&clock)?;
+        Ok(clock)
+    }
+}
+
+/// Native owner. Dropping closes memory and the store but preserves the OS
+/// record. lock()/revoke() invalidate recovery before closing the view.
+pub struct Workspace {
+    coordinator: Coordinator<NativeHttps, GuardedClock>,
+    session: NativeSession,
+    generation: OsGeneration,
+    directory: File,
+    layers: Vec<Uuid>,
+    request_edit: bool,
+}
+impl Workspace {
+    pub fn coordinator(&mut self) -> &mut Coordinator<NativeHttps, GuardedClock> {
+        &mut self.coordinator
+    }
+    pub fn lock(mut self) -> R<()> {
+        let persisted = self.generation.invalidate();
+        self.coordinator.lock();
+        self.session.close();
+        persisted
+    }
+    pub fn revoke(mut self) -> R<()> {
+        // session.revoke persists invalidation before network and always drops
+        // its tokens, even when the server is unavailable.
+        let result = self.session.revoke();
+        self.coordinator.lock();
+        result
+    }
+    pub fn into_handler(self) -> R<WorkspaceHandler> {
+        let Self {
+            coordinator,
+            session,
+            generation,
+            directory,
+            layers,
+            ..
+        } = self;
+        Ok(WorkspaceHandler {
+            data: BoundWorkspace::new(coordinator, &layers)?,
+            _session: session,
+            generation,
+            _directory: directory,
+        })
+    }
+}
+pub struct WorkspaceHandler {
+    data: BoundWorkspace<NativeHttps, GuardedClock>,
+    _session: NativeSession,
+    generation: OsGeneration,
+    _directory: File,
+}
+impl Handler for WorkspaceHandler {
+    fn dispatch(&mut self, command: ipc::Command) -> R<ipc::Data> {
+        // Lock must report failure if the OS record could not be invalidated.
+        if matches!(&command, ipc::Command::Lock {}) {
+            self.generation.invalidate()?;
+        }
+        self.data.dispatch(command)
+    }
+    fn before_response(&mut self) -> R<()> {
+        self.data.before_response()
+    }
+}
+
+struct PendingGeneration {
+    generation: OsGeneration,
+    committed: bool,
+}
+impl Drop for PendingGeneration {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = self.generation.invalidate();
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedClock {
+    boot: String,
+    tick: u64,
+    wall: i64,
+}
+impl From<&Clock> for SavedClock {
+    fn from(v: &Clock) -> Self {
+        Self {
+            boot: v.boot_id.clone(),
+            tick: v.monotonic_ms,
+            wall: v.wall_ms,
+        }
+    }
+}
+impl SavedClock {
+    fn clock(&self) -> Clock {
+        Clock {
+            boot_id: self.boot.clone(),
+            monotonic_ms: self.tick,
+            wall_ms: self.wall,
+        }
+    }
+    fn elapsed(&self, now: &Clock) -> R<u64> {
+        if self.boot != now.boot_id || self.boot.is_empty() {
+            return Err(Error::Locked);
+        }
+        let tick = now
+            .monotonic_ms
+            .checked_sub(self.tick)
+            .ok_or(Error::Locked)?;
+        let wall = u64::try_from(now.wall_ms.checked_sub(self.wall).ok_or(Error::Locked)?)
+            .map_err(|_| Error::Locked)?;
+        Ok(tick.max(wall))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Credentials {
+    origin: String,
+    subject: Uuid,
+    device: Uuid,
+    native_session: Uuid,
+    access: String,
+    refresh: String,
+    remaining_ms: u64,
+    anchor: SavedClock,
+}
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        self.access.zeroize();
+        self.refresh.zeroize();
+    }
+}
+impl Credentials {
+    fn capture(session: &mut NativeSession, clock: &OsClock) -> R<Self> {
+        // Sample before remaining(): serialization/IO can only shorten validity.
+        let anchor = clock.now()?;
+        let remaining_ms =
+            u64::try_from(session.remaining()?.as_millis()).map_err(|_| Error::Locked)?;
+        if remaining_ms == 0 || remaining_ms > 600_000 {
+            return Err(Error::Locked);
+        }
+        Ok(Self {
+            origin: session.identity.origin.clone(),
+            subject: session.identity.subject,
+            device: session.identity.device,
+            native_session: session.identity.session,
+            access: session.access.as_ref().ok_or(Error::Locked)?.to_string(),
+            refresh: session.refresh.as_ref().ok_or(Error::Locked)?.to_string(),
+            remaining_ms,
+            anchor: (&anchor).into(),
+        })
+    }
+    fn restore(&mut self, scope: &Scope, now: &Clock, authority: Authority) -> R<NativeSession> {
+        let remaining = self
+            .remaining_ms
+            .checked_sub(self.anchor.elapsed(now)?)
+            .ok_or(Error::Locked)?;
+        let identity = Identity {
+            origin: self.origin.clone(),
+            subject: self.subject,
+            device: self.device,
+            session: self.native_session,
+        };
+        if remaining == 0
+            || self.remaining_ms > 600_000
+            || self.native_session.is_nil()
+            || self.origin != scope.origin
+            || self.subject != scope.subject
+            || self.device != scope.device
+            || managed_id(&identity, scope.organization, scope.project) != scope.session
+            || !opaque(&self.access, "ovg_ma_")
+            || !opaque(&self.refresh, "ovg_mr_")
+        {
+            return Err(Error::Locked);
+        }
+        let mut session = NativeSession {
+            identity,
+            access: Some(Zeroizing::new(std::mem::take(&mut self.access))),
+            refresh: Some(Zeroizing::new(std::mem::take(&mut self.refresh))),
+            started: Instant::now(),
+            lifetime: Duration::from_millis(remaining),
+            initial_wall: now.wall_ms,
+            last_wall: now.wall_ms,
+            agent: agent(),
+            authority,
+        };
+        session.remaining()?;
+        Ok(session)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedPackage {
+    payload: String,
+    signature: String,
+    snapshot: String,
+    server_ms: i64,
+    anchor: SavedClock,
+}
+impl Drop for SavedPackage {
+    fn drop(&mut self) {
+        self.payload.zeroize();
+        self.signature.zeroize();
+        self.snapshot.zeroize();
+    }
+}
+impl SavedPackage {
+    fn capture(package: &VerifiedPackage) -> Self {
+        Self {
+            payload: STANDARD.encode(&*package.payload),
+            signature: STANDARD.encode(package.signature),
+            snapshot: STANDARD.encode(&*package.snapshot),
+            server_ms: package.server_ms,
+            anchor: (&package.anchor).into(),
+        }
+    }
+    fn restore(
+        &self,
+        scope: &Scope,
+        trust: &ServerTrust,
+        authority: Authority,
+    ) -> R<VerifiedPackage> {
+        if self.payload.len() > 12 * 1024 || self.snapshot.len() > 14 * 1024 * 1024 {
+            return Err(Error::Locked);
+        }
+        let payload = Zeroizing::new(STANDARD.decode(&self.payload).map_err(|_| Error::Locked)?);
+        let signature: [u8; 64] = STANDARD
+            .decode(&self.signature)
+            .map_err(|_| Error::Locked)?
+            .try_into()
+            .map_err(|_| Error::Locked)?;
+        let snapshot = Zeroizing::new(STANDARD.decode(&self.snapshot).map_err(|_| Error::Locked)?);
+        let lease = Lease::verify(
+            &payload,
+            &signature,
+            &trust.key,
+            &trust.key_id,
+            scope,
+            self.server_ms,
+            self.anchor.clock(),
+        )?;
+        if snapshot.len() > SNAPSHOT_LIMIT
+            || format!("{:x}", Sha256::digest(&*snapshot)) != lease.claims().package_digest
+        {
+            return Err(Error::Locked);
+        }
+        Ok(VerifiedPackage {
+            scope: scope.clone(),
+            epoch: lease.claims().permission_epoch,
+            payload,
+            signature,
+            key: trust.key,
+            key_id: trust.key_id.clone(),
+            anchor: self.anchor.clock(),
+            server_ms: self.server_ms,
+            snapshot,
+            authority,
+        })
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    version: u8,
+    slot: Uuid,
+    generation: Uuid,
+    scope: Scope,
+    layers: Vec<Uuid>,
+    key_id: String,
+    public_key: String,
+    database_key: String,
+    credentials: Credentials,
+    package: SavedPackage,
+}
+impl Drop for Record {
+    fn drop(&mut self) {
+        self.database_key.zeroize();
+    }
+}
+impl Record {
+    fn capture(
+        vault: &Vault,
+        session: &mut NativeSession,
+        package: &VerifiedPackage,
+        key: &[u8; 32],
+        generation: &OsGeneration,
+        clock: &OsClock,
+    ) -> R<Self> {
+        Ok(Self {
+            version: 1,
+            slot: vault.slot,
+            generation: generation.generation(),
+            scope: vault.scope.clone(),
+            layers: vault.layers.iter().copied().collect(),
+            key_id: vault.trust.key_id.clone(),
+            public_key: STANDARD.encode(vault.trust.key.as_bytes()),
+            database_key: STANDARD.encode(key),
+            credentials: Credentials::capture(session, clock)?,
+            package: SavedPackage::capture(package),
+        })
+    }
+}
+fn snapshot_layers(bytes: &[u8], expected: &BTreeSet<Uuid>) -> R<()> {
+    let pages: Vec<Bootstrap> = serde_json::from_slice(bytes).map_err(|_| Error::Locked)?;
+    let actual: BTreeSet<_> = pages.iter().map(|p| p.layer_id).collect();
+    if &actual != expected
+        || pages.len() != actual.len()
+        || pages.iter().map(|p| p.features.len()).sum::<usize>() > 5000
+    {
+        return Err(Error::Locked);
+    }
+    Ok(())
+}
+fn decode_key(value: &mut String) -> R<Zeroizing<[u8; 32]>> {
+    let bytes = Zeroizing::new(
+        STANDARD
+            .decode(value.as_bytes())
+            .map_err(|_| Error::Locked)?,
+    );
+    value.zeroize();
+    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Locked)?;
+    if key.iter().all(|b| *b == 0) {
+        return Err(Error::Locked);
+    }
+    Ok(Zeroizing::new(key))
+}
+fn binding(slot: Uuid) -> Vec<u8> {
+    let mut binding = b"ovg-desktop-vault-v1\0".to_vec();
+    binding.extend_from_slice(slot.as_bytes());
+    binding
+}
+fn encode(record: &Record) -> R<Zeroizing<Vec<u8>>> {
+    let plain = Zeroizing::new(serde_json::to_vec(record).map_err(|_| Error::Storage)?);
+    let cipher = platform::protect(&binding(record.slot), &plain)?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(24 + cipher.len()));
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(record.generation.as_bytes());
+    bytes.extend_from_slice(&cipher);
+    if bytes.len() > MAX_SEALED {
+        return Err(Error::Invalid);
+    }
+    Ok(bytes)
+}
+fn header(bytes: &[u8]) -> R<Uuid> {
+    if bytes.len() < 25 || bytes.len() > MAX_SEALED || &bytes[..8] != MAGIC {
+        return Err(Error::Locked);
+    }
+    let generation = Uuid::from_slice(&bytes[8..24]).map_err(|_| Error::Locked)?;
+    if generation.is_nil() {
+        return Err(Error::Locked);
+    }
+    Ok(generation)
+}
+fn decode(slot: Uuid, bytes: &[u8]) -> R<(Uuid, Record)> {
+    let generation = header(bytes)?;
+    let plain = platform::unprotect(&binding(slot), &bytes[24..])?;
+    let record: Record = serde_json::from_slice(&plain).map_err(|_| Error::Locked)?;
+    if record.version != 1 || record.slot != slot || record.generation != generation {
+        return Err(Error::Locked);
+    }
+    Ok((generation, record))
+}
+fn load(root: &Path, slot: Uuid) -> R<(OsGeneration, Record)> {
+    let bytes = read_file(&root.join(STATE))?;
+    let generation = OsGeneration::open(slot, header(&bytes)?)?;
+    let result = (|| {
+        let digest: [u8; 32] = Sha256::digest(&*bytes).into();
+        if generation.checkpoint()? != Some(digest) {
+            return Err(Error::Locked);
+        }
+        generation.observe(&generation.clock().now()?)?;
+        let (_, record) = decode(slot, &bytes)?;
+        Ok(record)
+    })();
+    match result {
+        Ok(record) => Ok((generation, record)),
+        Err(error) => {
+            let _ = generation.invalidate();
+            Err(error)
+        }
+    }
+}
+fn publish(root: &Path, bytes: &[u8], generation: &OsGeneration) -> R<()> {
+    let temp = root.join(format!("authority-{}.pending", Uuid::new_v4()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(OPEN_REPARSE)
+            .open(&temp)
+            .map_err(|_| Error::Storage)?;
+        file.write_all(bytes).map_err(|_| Error::Storage)?;
+        file.sync_all().map_err(|_| Error::Storage)?;
+        drop(file);
+        if root.join(STATE).exists() {
+            regular(&root.join(STATE))?;
+        }
+        platform::atomic_replace(&temp, &root.join(STATE))?;
+        generation.replace_checkpoint(None, Sha256::digest(bytes).into())?;
+        generation.observe(&generation.clock().now()?)
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+fn regular(path: &Path) -> R<()> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| Error::Storage)?;
+    if !metadata.is_file() || metadata.file_attributes() & REPARSE != 0 {
+        return Err(Error::Locked);
+    }
+    Ok(())
+}
+fn read_file(path: &Path) -> R<Zeroizing<Vec<u8>>> {
+    regular(path)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(OPEN_REPARSE)
+        .open(path)
+        .map_err(|_| Error::Storage)?;
+    let metadata = file.metadata().map_err(|_| Error::Storage)?;
+    if !metadata.is_file()
+        || metadata.file_attributes() & REPARSE != 0
+        || metadata.len() > MAX_SEALED as u64
+    {
+        return Err(Error::Locked);
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    Read::by_ref(&mut file)
+        .take((MAX_SEALED + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Storage)?;
+    if bytes.len() > MAX_SEALED {
+        return Err(Error::Locked);
+    }
+    Ok(bytes)
+}
+fn check_database(path: &Path, may_create: bool) -> R<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        regular(path)?;
+    } else if !may_create {
+        return Err(Error::Locked);
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = path.as_os_str().to_os_string();
+        side.push(suffix);
+        let side = PathBuf::from(side);
+        if fs::symlink_metadata(&side).is_ok() {
+            regular(&side)?;
+        }
+    }
+    Ok(())
+}
+fn directory(path: &Path, create: bool) -> R<File> {
+    if !path.is_absolute() {
+        return Err(Error::Invalid);
+    }
+    let mut cursor = PathBuf::new();
+    for component in path.components() {
+        if matches!(component, Component::ParentDir | Component::CurDir) {
+            return Err(Error::Invalid);
+        }
+        if let Component::Prefix(prefix) = component {
+            if !matches!(
+                prefix.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+            ) {
+                return Err(Error::Invalid);
+            }
+            cursor.push(component.as_os_str());
+            continue; // A bare drive prefix is relative until RootDir follows.
+        }
+        if let Component::Normal(name) = component {
+            if name.to_str().is_none_or(|name| name.contains([':', '\0'])) {
+                return Err(Error::Invalid);
+            }
+        }
+        cursor.push(component.as_os_str());
+        if !cursor.exists() && create {
+            fs::create_dir(&cursor).map_err(|_| Error::Storage)?;
+        }
+        let metadata = fs::symlink_metadata(&cursor).map_err(|_| Error::Storage)?;
+        if !metadata.is_dir() || metadata.file_attributes() & REPARSE != 0 {
+            return Err(Error::Locked);
+        }
+    }
+    // Deny deletion/renaming while the managed store is open.
+    OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .custom_flags(OPEN_REPARSE | BACKUP_SEMANTICS)
+        .open(path)
+        .map_err(|_| Error::Storage)
+}
+
+#[cfg(test)]
+#[path = "vault_tests.rs"]
+mod tests;
