@@ -28,6 +28,7 @@ use crate::{ApiError, AppState};
 
 #[cfg(feature = "desktop-auth-candidate")]
 mod desktop;
+pub(crate) mod kanidm;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
 
@@ -200,7 +201,8 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/auth/login/{provider}", get(begin_login))
         .route("/auth/callback/{provider}", get(complete_login))
-        .route("/auth/csrf", get(get_csrf));
+        .route("/auth/csrf", get(get_csrf))
+        .merge(kanidm::router());
     #[cfg(feature = "mobile-auth-candidate")]
     let router = router.merge(mobile::router());
     #[cfg(feature = "desktop-auth-candidate")]
@@ -358,7 +360,9 @@ async fn get_me(
         .config
         .oidc_providers
         .get("kanidm")
-        .filter(|provider| provider.issuer == session.verified.issuer())
+        .filter(|provider| {
+            !state.config.kanidm_headless_enabled && provider.issuer == session.verified.issuer()
+        })
         .and_then(kanidm_management);
     (
         [(header::CACHE_CONTROL, "no-store, private")],
@@ -722,6 +726,12 @@ async fn begin_login(
     uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, IdentityError> {
+    if provider == "kanidm" && state.config.kanidm_headless_enabled {
+        return Err(IdentityError::Http(
+            StatusCode::GONE,
+            "Use first-party sign-in",
+        ));
+    }
     let mut mode: Option<String> = None;
     let mut return_to_raw: Option<String> = None;
     let mut prompt: Option<String> = None;

@@ -34,6 +34,10 @@
 .lab-auth-content>.landing-brand{align-self:center}
 .lab-auth-note{text-align:center;color:var(--color-text-2);font-size:13px;margin:0}
 .lab-auth-note>.arco-icon{color:rgb(var(--primary-6))}
+.lab-auth-provider-status{text-align:center;color:var(--color-text-2);font-size:12px;margin-top:-8px}
+.lab-native-auth-form{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0}
+.lab-native-auth-form>label{font-size:13px;color:var(--color-text-1);font-weight:500}
+.lab-native-auth-form>.arco-space{justify-content:center}
 .lab-auth-frame{border:0;width:100%;display:block;min-height:270px;background:var(--color-bg-2)}
 .lab-auth-links{display:flex;flex-wrap:wrap;justify-content:center;border-top:1px solid var(--color-border);padding-top:10px}
 .lab-auth-standalone{min-height:100dvh;max-width:620px;margin:auto;padding:48px 24px;display:flex;flex-direction:column;align-items:flex-start;gap:20px}

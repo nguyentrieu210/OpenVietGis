@@ -1,8 +1,36 @@
 import { ApiClient } from "./http";
+import type { components } from "./generated/auth-session";
 
-export interface IdentityProviderSummary {
-  id: string;
-  display_name: string;
+export type IdentityProviderSummary = components["schemas"]["IdentityProviderSummary"];
+export type KanidmAuthMethod = components["schemas"]["KanidmAuthMethod"];
+export type KanidmAuthKind = components["schemas"]["KanidmAuthKind"];
+export type KanidmAuthChallenge = components["schemas"]["KanidmAuthChallenge"];
+export type KanidmAuthStart = components["schemas"]["KanidmAuthStart"];
+export type KanidmAuthStep = components["schemas"]["KanidmAuthStep"];
+export type KanidmAuthReply = components["schemas"]["KanidmAuthReply"];
+
+function kanidmRequest(client: ApiClient, path: string, body?: KanidmAuthStart | KanidmAuthStep, signal?: AbortSignal): Promise<KanidmAuthReply> {
+  // First-party credentials may only reach the exact HTTPS application origin.
+  // Reject redirect responses so a credential POST cannot be replayed elsewhere.
+  const url = new URL(client.url(path), globalThis.location.href);
+  if (globalThis.location.protocol !== "https:" || url.origin !== globalThis.location.origin) {
+    throw new Error("Native sign-in requires the first-party HTTPS origin");
+  }
+  return client.request<KanidmAuthReply>(path, {
+    method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+    referrerPolicy: "no-referrer", headers: {"x-openvietgis-auth": "headless-v1"},
+    ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+    ...(signal === undefined ? {} : {signal}),
+  });
+}
+export function startKanidmAuthentication(client: ApiClient, body: KanidmAuthStart, signal?: AbortSignal): Promise<KanidmAuthReply> {
+  return kanidmRequest(client, "/auth/kanidm/start", body, signal);
+}
+export function advanceKanidmAuthentication(client: ApiClient, body: KanidmAuthStep, signal?: AbortSignal): Promise<KanidmAuthReply> {
+  return kanidmRequest(client, "/auth/kanidm/step", body, signal);
+}
+export function cancelKanidmAuthentication(client: ApiClient): Promise<KanidmAuthReply> {
+  return kanidmRequest(client, "/auth/kanidm/cancel");
 }
 
 export interface CurrentUser {

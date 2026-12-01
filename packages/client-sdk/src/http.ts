@@ -110,7 +110,7 @@ export class ApiClient {
     });
 
     // A cached CSRF token can expire with the session: refresh it once and replay the same request.
-    if (response.status === 403 && UNSAFE_METHODS.has(method) && path !== "/auth/csrf" && !retried) {
+    if (response.status === 403 && UNSAFE_METHODS.has(method) && path !== "/auth/csrf" && !path.startsWith("/auth/kanidm/") && !retried) {
       const fresh = await this.fetchImpl(this.url("/auth/csrf"), { credentials: this.credentials, cache: "no-store" });
       if (fresh.ok) {
         const { token } = (await fresh.json()) as { token?: string };
