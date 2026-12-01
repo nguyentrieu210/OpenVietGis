@@ -106,6 +106,53 @@ async fn atomic_attribute_rebase_two_editors_and_receipt() {
         schema: env("SCHEMA"),
     };
     assert_ne!(fixture.actor_a, fixture.actor_b);
+    run_rebase_cases(&fixture).await;
+}
+
+/// Use the existing standard benchmark fixture as seeded, without granting
+/// additional membership/permissions. This is a same-editor, two-draft test;
+/// it is not evidence of distinct authorized users editing together.
+#[tokio::test]
+#[ignore = "requires disposable migrated standard benchmark PostGIS fixture"]
+async fn atomic_attribute_rebase_two_drafts_and_tenant_denial() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let fixture = Fixture {
+        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+            .await
+            .unwrap(),
+        org: id("ORG"),
+        project: id("PROJECT"),
+        source: id("SOURCE"),
+        actor_a: id("ACTOR_A"),
+        session_a: id("SESSION_A"),
+        actor_b: id("ACTOR_A"),
+        session_b: id("SESSION_A"),
+        schema: env("SCHEMA"),
+    };
+    let outsider = id("ACTOR_B");
+    assert_ne!(fixture.actor_a, outsider);
+    let denied = EditScope::begin(
+        &fixture.pool,
+        fixture.org,
+        fixture.project,
+        outsider,
+        id("SESSION_B"),
+        Guard::ScopedAllowed,
+    )
+    .await;
+    match denied {
+        Err(EditError::Detail(404, _)) => {}
+        Err(other) => panic!("unexpected foreign-tenant response: {other:?}"),
+        Ok(scope) => {
+            scope.rollback().await.unwrap();
+            panic!("foreign tenant unexpectedly acquired edit scope");
+        }
+    }
+    println!("PASS distinct foreign tenant denied");
+    run_rebase_cases(&fixture).await;
+}
+
+async fn run_rebase_cases(fixture: &Fixture) {
     let prefix = format!("r085-{}", Uuid::new_v4().simple());
     let f1 = format!("{prefix}-a");
     let f2 = format!("{prefix}-b");
@@ -230,4 +277,109 @@ async fn atomic_attribute_rebase_two_editors_and_receipt() {
         seeded["operations"][1]["after_properties"]["metric_val"]
     );
     assert_eq!(last["operations"][0]["before_properties"]["code"], "B");
+    println!("PASS strict stale rejection, independent field/feature merge, receipt replay, changed payload, history gap and atomic failed batch");
+
+    // Two separate transactions start from exactly the same current revision.
+    // The lock/commit order is deliberately nondeterministic; both attribute
+    // edits must survive whichever transaction acquires the project lock first.
+    let shared = revision(&last);
+    let left_id = op("parallel-a");
+    let right_id = op("parallel-b");
+    let (left, right) = tokio::join!(
+        fixture.commit(
+            false,
+            true,
+            &shared,
+            &left_id,
+            json!([update(&f1, attrs("A2", "W2", 1))])
+        ),
+        fixture.commit(
+            true,
+            true,
+            &shared,
+            &right_id,
+            json!([update(&f1, attrs("A", "W5", 1))])
+        ),
+    );
+    let left = left.unwrap();
+    let right = right.unwrap();
+    let last_parallel = if left["base_content_revision"] == shared {
+        assert_eq!(right["base_content_revision"], revision(&left));
+        right
+    } else {
+        assert_eq!(right["base_content_revision"], shared);
+        assert_eq!(left["base_content_revision"], revision(&right));
+        left
+    };
+    assert_eq!(
+        last_parallel["operations"][0]["after_properties"]["code"],
+        "A2"
+    );
+    assert_eq!(
+        last_parallel["operations"][0]["after_properties"]["ward"],
+        "W5"
+    );
+    let before_geometry = revision(&last_parallel);
+    println!("PASS concurrent transactions preserve both independent field changes");
+
+    let moved = fixture
+        .commit(
+            false,
+            false,
+            &before_geometry,
+            &op("move"),
+            json!([{"op_type":"update","feature_id":f1,
+            "geometry":{"type":"Point","coordinates":[105.85,21.03]}}]),
+        )
+        .await
+        .unwrap();
+    let conflict = fixture
+        .commit(
+            true,
+            true,
+            &before_geometry,
+            &op("geometry-conflict"),
+            json!([update(&f1, attrs("A2", "W6", 1))]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&conflict), "FEATURE_REBASE_CONFLICT");
+    let before_delete = revision(&moved);
+    let deleted = fixture
+        .commit(
+            false,
+            false,
+            &before_delete,
+            &op("delete"),
+            json!([{"op_type":"delete","feature_id":f2}]),
+        )
+        .await
+        .unwrap();
+    let conflict = fixture
+        .commit(
+            true,
+            true,
+            &before_delete,
+            &op("delete-conflict"),
+            json!([update(&f2, attrs("B", "W6", 1))]),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&conflict), "FEATURE_REBASE_CONFLICT");
+    let current = revision(&deleted);
+    let fresh = fixture
+        .commit(
+            false,
+            false,
+            &current,
+            &op("confirm"),
+            json!([update(&f1, attrs("A2", "W5", 2))]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fresh["operations"][0]["before_properties"]["code"], "A2");
+    assert_eq!(fresh["operations"][0]["before_properties"]["ward"], "W5");
+    println!(
+        "PASS intervening geometry/delete changes fail closed; committed fields remain intact"
+    );
 }
