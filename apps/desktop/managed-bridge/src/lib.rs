@@ -147,6 +147,19 @@ impl Intent {
             }
     }
 }
+/// Full historical IDs are accepted only by the read-only recovery commands.
+pub fn historical_operation(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("desktop-") else {
+        return false;
+    };
+    if rest.len() != 73 || rest.as_bytes()[36] != b'-' {
+        return false;
+    }
+    let canonical =
+        |s: &str| Uuid::parse_str(s).is_ok_and(|id| !id.is_nil() && id.to_string() == s);
+    rest.get(..36).is_some_and(canonical) && rest.get(37..).is_some_and(canonical)
+}
+
 /// The only commands a renderer can request. It cannot provide a token, key,
 /// origin, clock, SQL, OS slot, path, or device identity. The native host also
 /// validates every request and binds all IDs to the signed current session.
@@ -182,6 +195,13 @@ pub enum Command {
     Outbox {
         after: Option<Uuid>,
         limit: usize,
+    },
+    RecoveryList {
+        after: Option<String>,
+        limit: usize,
+    },
+    RecoveryInspect {
+        operation: String,
     },
     State {
         operation: Uuid,
@@ -233,6 +253,10 @@ impl Command {
                     && (1..=50).contains(limit)
                     && after.as_deref().is_none_or(valid_feature_id)
             }
+            Self::RecoveryList { after, limit } => {
+                (1..=100).contains(limit) && after.as_deref().is_none_or(historical_operation)
+            }
+            Self::RecoveryInspect { operation } => historical_operation(operation),
             Self::Outbox { after, limit } => {
                 (1..=100).contains(limit) && after.as_ref().is_none_or(|v| !v.is_nil())
             }
@@ -583,6 +607,25 @@ impl Bridge {
         profile: &enrollment::EnrollmentProfile,
         grant: auth::NativeGrant,
     ) -> Result<Value> {
+        self.authorize(exe, pinned_sha256, profile, grant, false)
+    }
+    pub fn recover_login(
+        &self,
+        exe: &Path,
+        pinned_sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+        grant: auth::NativeGrant,
+    ) -> Result<Value> {
+        self.authorize(exe, pinned_sha256, profile, grant, true)
+    }
+    fn authorize(
+        &self,
+        exe: &Path,
+        pinned_sha256: &str,
+        profile: &enrollment::EnrollmentProfile,
+        grant: auth::NativeGrant,
+        recovery: bool,
+    ) -> Result<Value> {
         let mut guard = self.inner.lock().map_err(|_| "MANAGED_LOCKED")?;
         if guard.is_some() {
             return Err("MANAGED_ALREADY_OPEN");
@@ -591,7 +634,16 @@ impl Bridge {
             return Err("MANAGED_AUTH_EXPIRED");
         }
         Self::verify_profile(exe, pinned_sha256, profile)?;
-        let mut native = Native::spawn_mode(exe, pinned_sha256, "--enroll", None)?;
+        let mut native = Native::spawn_mode(
+            exe,
+            pinned_sha256,
+            if recovery {
+                "--recover-login"
+            } else {
+                "--enroll"
+            },
+            None,
+        )?;
         grant.write_to(&mut native.stdin, profile)?;
         let status = native.request(Command::Status {})?;
         if status.get("kind").and_then(Value::as_str) != Some("status") {

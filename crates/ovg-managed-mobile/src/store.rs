@@ -15,22 +15,7 @@ impl Store{
  pub fn open(path:&Path,key:Zeroizing<[u8;32]>,scope:Scope,lease:Lease,clock:&Clock)->Result<Self,Error>{
   lease.check(clock,&scope,lease.claims().permission_epoch,false)?;
   if !path.is_absolute()||key.iter().all(|b|*b==0)||std::fs::symlink_metadata(path).is_ok_and(|m|!m.file_type().is_file()){return Err(Error::Invalid);}
-  let mut db=Connection::open(path)?;
-  // Key must be the first SQL statement. rusqlite 0.41 pragma_update
-  // queries pragma_pragma_list before setting it, which cannot open an
-  // existing encrypted database. Only encode fixed-size key bytes as hex.
-  let mut raw=Zeroizing::new(String::with_capacity(84));raw.push_str("PRAGMA key = \"x'");
-  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push_str("'\";");
-  db.execute_batch(raw.as_str()).map_err(|_|Error::Locked)?;
-  drop(raw);
-  let cipher:String=db.query_row("PRAGMA cipher_version",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
-  if cipher.is_empty(){return Err(Error::Locked);}
-  // SQLCipher extension PRAGMAs are not all in SQLite's pragma_pragma_list.
-  // rusqlite 0.41 validates names against that list. Use fixed SQL only;
-  // keep memory wiping enabled and never interpolate user input here.
-  db.execute_batch("PRAGMA cipher_memory_security = ON;")?;
-  db.pragma_update(None,"temp_store","MEMORY")?;
-  db.pragma_update(None,"foreign_keys","ON")?;
+  let mut db=encrypted_connection(path,&key,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE|rusqlite::OpenFlags::SQLITE_OPEN_CREATE)?;
   let count:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
   if count==0{
    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -40,8 +25,8 @@ impl Store{
   let (stored,epoch,digest):(Vec<u8>,i64,String)=db.query_row("SELECT scope,epoch,package_digest FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
   if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch{return Err(Error::Scope);}
   // Migrate only after authenticated SQLCipher scope/epoch validation.
-  db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1)));")?;
-  let dirty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1)",[],|r|r.get(0))?;
+  ensure_recovery_tables(&db)?;
+  let dirty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
   if dirty&&!lease.claims().can_edit{return Err(Error::Conflict);}
   if digest!=lease.claims().package_digest{
    // A fresh signed read-only package may replace the same scoped cache.
@@ -154,6 +139,108 @@ impl Store{
   let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
   Ok(serde_json::json!({"intent":commit,"state":state}))
  }
+ /// After fresh signed authority for the SAME principal, atomically move
+ /// the live cache to the new session and preserve old immutable operations.
+ /// The previous scope comes from authenticated native escrow, never IPC.
+ /// Idempotence handles a crash between publishing the new recovery record
+ /// and the DB transaction. No historical operation can become queued again.
+ pub fn recover_session(path:&Path,key:Zeroizing<[u8;32]>,previous:&Scope,next:&Scope,lease:&Lease,clock:&Clock,bytes:&[u8])->Result<(),Error>{
+  Self::recovery_transaction(path,&key,previous,next,lease,clock,bytes,true)
+ }
+ pub fn check_recovery(path:&Path,key:&[u8;32],previous:&Scope,next:&Scope,lease:&Lease,clock:&Clock,bytes:&[u8])->Result<(),Error>{
+  Self::recovery_transaction(path,key,previous,next,lease,clock,bytes,false)
+ }
+ pub fn recovery_database_scope(path:&Path,key:&[u8;32],current:&Scope,previous:Option<&Scope>)->Result<Scope,Error>{
+  let db=encrypted_connection(path,key,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+  let stored:Vec<u8>=db.query_row("SELECT scope FROM meta WHERE id=1",[],|r|r.get(0))?;
+  if stored==current.digest()?{return Ok(current.clone())}
+  if let Some(old)=previous{if same_recovery_owner(old,current)&&stored==old.digest()?{return Ok(old.clone())}}
+  Err(Error::Scope)
+ }
+ fn recovery_transaction(path:&Path,key:&[u8;32],previous:&Scope,next:&Scope,lease:&Lease,clock:&Clock,bytes:&[u8],commit:bool)->Result<(),Error>{
+  previous.validate()?;next.validate()?;
+  if !same_recovery_owner(previous,next)||previous.session==next.session{return Err(Error::Scope);}
+  lease.check(clock,next,lease.claims().permission_epoch,false)?;
+  if !path.is_absolute()||!path.is_file()||key.iter().all(|v|*v==0){return Err(Error::Invalid);}
+  if bytes.len()>MAX||hash(bytes).iter().map(|v|format!("{v:02x}")).collect::<String>()!=lease.claims().package_digest{return Err(Error::Locked);}
+  let pages:Vec<Bootstrap>=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
+  if pages.is_empty()||pages.len()>8||pages.iter().map(|p|p.features.len()).sum::<usize>()>5000{return Err(Error::Invalid);}
+  let epoch=lease.claims().permission_epoch;let cursor=pages[0].cursor;
+  let mut pins=std::collections::BTreeMap::new();
+  for p in &pages{
+   if p.has_more||p.next_offset.is_some()||!p.cacheable||p.cursor!=cursor||cursor<0||p.permission_epoch!=epoch||!rev(&p.content_revision)||!rev(&p.schema_revision)||p.layer_id.is_nil()||p.source_id.is_nil()||p.features.iter().any(|f|!f.valid())||pins.insert(p.layer_id.to_string(),p.source_id.to_string()).is_some(){return Err(Error::Invalid);}
+  }
+  let mut db=encrypted_connection(path,key,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+  db.pragma_update(None,"journal_mode","WAL")?;db.pragma_update(None,"synchronous","FULL")?;db.pragma_update(None,"max_page_count",131072)?;
+  let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let (stored,old_epoch,old_cursor,old_digest,ready):(Vec<u8>,i64,i64,String,bool)=tx.query_row("SELECT scope,epoch,cursor,package_digest,ready FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+  if stored==next.digest()?{
+   // Already committed. Never reinstall/re-anchor the original bootstrap or
+   // roll back newer deltas/operations after a normal process restart.
+   if old_epoch!=epoch||old_digest!=lease.claims().package_digest||!ready{return Err(Error::Scope);}
+   return Ok(());
+  }
+  // A changed permission epoch requires a separately reviewed recovery policy.
+  if stored!=previous.digest()?||old_epoch!=epoch||!ready||cursor<old_cursor{return Err(Error::Scope);}
+  let old_pins={
+   let mut stmt=tx.prepare("SELECT layer,source FROM layers ORDER BY layer")?;
+   let rows=stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+   rows.collect::<Result<std::collections::BTreeMap<_,_>,_>>()?
+  };
+  if old_pins!=pins{return Err(Error::Scope);}
+  ensure_recovery_tables(&tx)?;
+  let protected:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
+  if protected&&!lease.claims().can_edit{return Err(Error::Conflict);}
+  // Validate original operation bytes before copying. Bound the accumulated
+  // archive instead of deleting unresolved rows to make space.
+  let total:i64=tx.query_row("SELECT (SELECT count(*) FROM outbox)+(SELECT count(*) FROM recovery_outbox)",[],|r|r.get(0))?;
+  if total>10000{return Err(Error::Limit);}
+  {
+   let mut stmt=tx.prepare("SELECT id,source,payload,digest,state FROM outbox")?;
+   let mut rows=stmt.query([])?;
+   while let Some(row)=rows.next()?{
+    let id:String=row.get(0)?;let source:String=row.get(1)?;let payload:Vec<u8>=row.get(2)?;let digest:Vec<u8>=row.get(3)?;let state:String=row.get(4)?;
+    let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
+    commit.validate()?;
+    let prefix=format!("desktop-{}-",previous.session);
+    let suffix=id.strip_prefix(&prefix).and_then(|s|Uuid::parse_str(s).ok()).filter(|v|!v.is_nil());
+    if suffix.is_none()||commit.allow_deletes||commit.operations.len()>16||commit.session_id!=previous.session||commit.operation_id!=id||commit.source_id.to_string()!=source||!pins.values().any(|v|v==&source)||digest!=hash(&payload)||payload.len()>65536||!matches!(state.as_str(),"queued"|"sending"|"unknown"|"conflict"|"acknowledged"|"discarded"|"superseded"){return Err(Error::Scope);}
+   }
+  }
+  tx.execute("INSERT INTO recovery_outbox(id,session,source,payload,digest,state,receipt) SELECT id,?1,source,payload,digest,CASE WHEN state='sending' THEN 'unknown' ELSE state END,receipt FROM outbox",[previous.session.to_string()])?;
+  tx.execute_batch("DELETE FROM outbox; DELETE FROM features; DELETE FROM layers; DELETE FROM delta_pages;")?;
+  for p in pages{
+   let layer=p.layer_id.to_string();tx.execute("INSERT INTO layers VALUES(?1,?2,?3,?4)",params![layer,p.source_id.to_string(),p.content_revision,p.schema_revision])?;
+   for f in p.features{tx.execute("INSERT INTO features VALUES(?1,?2,?3)",params![layer,f.feature_id,serde_json::to_vec(&f).map_err(|_|Error::Invalid)?])?;}
+  }
+  tx.execute("UPDATE meta SET scope=?1,epoch=?2,cursor=?3,package_digest=?4,ready=1 WHERE id=1",params![next.digest()?.as_slice(),epoch,cursor,&lease.claims().package_digest])?;
+  if commit{tx.commit()?}else{tx.rollback()?}Ok(())
+ }
+ pub fn recovery_count(&mut self,clock:&Clock)->Result<u64,Error>{
+  self.guard(clock,false)?;
+  let count:i64=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT count(*) FROM recovery_outbox",[],|r|r.get(0))?;
+  u64::try_from(count).map_err(|_|Error::Invalid)
+ }
+ pub fn recovery_page(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
+  self.guard(clock,false)?;
+  if !(1..=100).contains(&limit)||after.is_some_and(|s|s.is_empty()||s.len()>128){return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let mut stmt=db.prepare("SELECT id,session,source,state FROM recovery_outbox WHERE (?1 IS NULL OR id>?1) AND EXISTS(SELECT 1 FROM layers WHERE source=recovery_outbox.source) AND EXISTS(SELECT 1 FROM meta WHERE ready=1) ORDER BY id LIMIT ?2")?;
+  let rows=stmt.query_map(params![after,limit as i64],|r|Ok(serde_json::json!({"operation_id":r.get::<_,String>(0)?,"session":r.get::<_,String>(1)?,"source_id":r.get::<_,String>(2)?,"state":r.get::<_,String>(3)?})))?;
+  Ok(rows.collect::<Result<Vec<_>,_>>()?)
+ }
+ pub fn recovery_inspect(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
+  self.guard(clock,false)?;
+  if id.is_empty()||id.len()>128{return Err(Error::Invalid);}
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let (session,source,len,state):(String,String,i64,String)=db.query_row("SELECT session,source,length(payload),state FROM recovery_outbox WHERE id=?1 AND EXISTS(SELECT 1 FROM layers WHERE source=recovery_outbox.source) AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Scope)?;
+  if !(1..=65536).contains(&len){return Err(Error::Limit);}
+  let (body,digest):(Vec<u8>,Vec<u8>)=db.query_row("SELECT payload,digest FROM recovery_outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  let commit:Commit=serde_json::from_slice(&body).map_err(|_|Error::Invalid)?;
+  commit.validate()?;
+  if digest!=hash(&body)||commit.session_id.to_string()!=session||commit.source_id.to_string()!=source||commit.operation_id!=id{return Err(Error::Scope);}
+  Ok(serde_json::json!({"intent":commit,"state":state}))
+ }
  /// Persist view/form data only within the authenticated SQLCipher scope.
  /// No caller-selected table, path, identity, or SQL. Revision 0 means empty.
  pub fn workbench_state(&mut self,clock:&Clock)->Result<Option<WorkbenchRecord>,Error>{
@@ -206,6 +293,7 @@ impl Store{
   commit.validate()?;
   if commit.session_id!=self.scope.session{return Err(Error::Scope);}
   let source=commit.source_id.to_string();
+  if historical_uncertainty(&tx,&source)?{return Err(Error::Unknown);}
   // Only one in-flight or uncertain operation per source. Never send a
   // queued intent against a newer base revision or before cache readiness.
   let blocked:i64=tx.query_row("SELECT count(*) FROM outbox WHERE source=?1 AND state IN ('sending','unknown')", [&source], |r|r.get(0))?;
@@ -305,4 +393,35 @@ fn enqueue_row(tx:&rusqlite::Transaction<'_>,commit:&Commit,data:&[u8])->Result<
  if let Some(h)=old{if h==hash(data){return Ok(());}return Err(Error::Conflict);}
  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![commit.operation_id,commit.source_id.to_string(),data,hash(data).as_slice()])?;
  Ok(())
+}
+
+// Only the authenticated native host provides the old and new scopes. New
+// OAuth session/device IDs are expected; the stable human owner never changes.
+pub fn same_recovery_owner(a:&Scope,b:&Scope)->bool{
+ a.origin==b.origin&&a.issuer==b.issuer&&a.subject==b.subject&&a.organization==b.organization&&a.project==b.project
+}
+fn ensure_recovery_tables(db:&Connection)->Result<(),Error>{
+ db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1))); CREATE TABLE IF NOT EXISTS recovery_outbox(id TEXT PRIMARY KEY,session TEXT NOT NULL,source TEXT NOT NULL,payload BLOB NOT NULL,digest BLOB NOT NULL,state TEXT NOT NULL,receipt BLOB);")?;Ok(())
+}
+fn historical_uncertainty(db:&Connection,source:&str)->Result<bool,Error>{
+ Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM recovery_outbox WHERE source=?1 AND state IN ('sending','unknown'))",[source],|r|r.get(0))?)
+}
+fn encrypted_connection(path:&Path,key:&[u8;32],flags:rusqlite::OpenFlags)->Result<Connection,Error>{
+ let db=Connection::open_with_flags(path,flags)?;
+  // Key must be the first SQL statement. rusqlite 0.41 pragma_update
+  // queries pragma_pragma_list before setting it, which cannot open an
+  // existing encrypted database. Only encode fixed-size key bytes as hex.
+  let mut raw=Zeroizing::new(String::with_capacity(84));raw.push_str("PRAGMA key = \"x'");
+  for b in key.iter(){use std::fmt::Write;write!(&mut *raw,"{b:02x}").map_err(|_|Error::Invalid)?;}raw.push_str("'\";");
+  db.execute_batch(raw.as_str()).map_err(|_|Error::Locked)?;
+  drop(raw);
+  let cipher:String=db.query_row("PRAGMA cipher_version",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
+  if cipher.is_empty(){return Err(Error::Locked);}
+  // SQLCipher extension PRAGMAs are not all in SQLite's pragma_pragma_list.
+  // rusqlite 0.41 validates names against that list. Use fixed SQL only;
+  // keep memory wiping enabled and never interpolate user input here.
+  db.execute_batch("PRAGMA cipher_memory_security = ON;")?;
+  db.pragma_update(None,"temp_store","MEMORY")?;
+  db.pragma_update(None,"foreign_keys","ON")?;
+ Ok(db)
 }

@@ -57,6 +57,13 @@ pub enum Command {
         after: Option<Uuid>,
         limit: usize,
     },
+    RecoveryList {
+        after: Option<String>,
+        limit: usize,
+    },
+    RecoveryInspect {
+        operation: String,
+    },
     State {
         operation: Uuid,
     },
@@ -231,6 +238,15 @@ impl Command {
                     && (1..=50).contains(limit)
                     && after.as_deref().is_none_or(feature_id)
             }
+            Self::RecoveryList { after, limit } => {
+                (1..=100).contains(limit)
+                    && after
+                        .as_deref()
+                        .is_none_or(ovg_desktop_managed_bridge::historical_operation)
+            }
+            Self::RecoveryInspect { operation } => {
+                ovg_desktop_managed_bridge::historical_operation(operation)
+            }
             Self::Outbox { after, limit } => {
                 (1..=100).contains(limit) && after.as_ref().is_none_or(|v| !v.is_nil())
             }
@@ -300,6 +316,14 @@ pub struct OutboxItem {
     pub source: Uuid,
     pub state: OperationState,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveredItem {
+    operation_id: String,
+    session: Uuid,
+    source_id: Uuid,
+    state: OperationState,
+}
 #[derive(Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InspectedIntent {
@@ -344,6 +368,13 @@ pub enum Data {
     },
     Outbox {
         items: Vec<OutboxItem>,
+    },
+    RecoveryList {
+        items: Vec<RecoveredItem>,
+    },
+    RecoveryIntent {
+        intent: Commit,
+        state: OperationState,
     },
     State {
         operation: Uuid,
@@ -795,6 +826,46 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                 self.layer(layer)?;
                 Ok(Data::Features {
                     features: self.owner()?.feature_page(layer, after.as_deref(), limit)?,
+                })
+            }
+            Command::RecoveryList { after, limit } => {
+                let rows = self.owner()?.recovery_page(after.as_deref(), limit)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let item: RecoveredItem =
+                        serde_json::from_value(row).map_err(|_| Error::Invalid)?;
+                    if !self.sources.contains(&item.source_id)
+                        || item.session == self.session
+                        || !ovg_desktop_managed_bridge::historical_operation(&item.operation_id)
+                        || !item
+                            .operation_id
+                            .starts_with(&format!("desktop-{}-", item.session))
+                    {
+                        return Err(Error::Locked);
+                    }
+                    items.push(item)
+                }
+                Ok(Data::RecoveryList { items })
+            }
+            Command::RecoveryInspect { operation } => {
+                let value = self.owner()?.recovery_inspect(&operation)?;
+                let stored: StoredIntent =
+                    serde_json::from_value(value).map_err(|_| Error::Invalid)?;
+                if stored.intent.session_id == self.session
+                    || !self.sources.contains(&stored.intent.source_id)
+                    || stored.intent.operation_id != operation
+                    || !operation.starts_with(&format!("desktop-{}-", stored.intent.session_id))
+                    || stored.intent.allow_deletes
+                    || stored.intent.operations.len() > 16
+                    || stored.intent.operations.iter().any(|edit| {
+                        serde_json::from_value::<Edit>(edit.clone()).map_or(true, |e| !e.valid())
+                    })
+                {
+                    return Err(Error::Locked);
+                }
+                Ok(Data::RecoveryIntent {
+                    intent: stored.intent,
+                    state: stored.state,
                 })
             }
             Command::Outbox { after, limit } => {

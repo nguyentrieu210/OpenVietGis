@@ -48,17 +48,20 @@ fn full_operation(scope: &Scope, operation: Uuid) -> String {
     format!("desktop-{}-{operation}", scope.session)
 }
 fn synthetic_session() -> NativeSession {
+    synthetic_session_as(Uuid::from_u128(3), Uuid::from_u128(2), native_id())
+}
+fn synthetic_session_as(subject: Uuid, device: Uuid, native: Uuid) -> NativeSession {
     NativeSession::from_reply(
         Zeroizing::new(
             serde_json::to_vec(&json!({
                 "access_token":access(), "refresh_token":refresh(), "token_type":"Bearer",
                 "expires_in":600, "iss":ORIGIN, "aud":CLIENT_ID,
-                "sub":Uuid::from_u128(3), "device_id":Uuid::from_u128(2), "session_id":native_id()
+                "sub":subject, "device_id":device, "session_id":native
             }))
             .unwrap(),
         ),
         ORIGIN,
-        Uuid::from_u128(2),
+        device,
         None,
         agent(),
         Instant::now(),
@@ -106,7 +109,9 @@ impl Fixture {
         }
     }
     fn authority(&self) -> (NativeSession, VerifiedPackage) {
-        let session = synthetic_session();
+        self.authority_for(synthetic_session())
+    }
+    fn authority_for(&self, session: NativeSession) -> (NativeSession, VerifiedPackage) {
         assert_eq!(
             session
                 .scope(self.scope.organization, self.scope.project)
@@ -1073,5 +1078,186 @@ fn windows_native_renewal_rotates_once_and_preserves_scoped_workbench() {
             "{mode}"
         );
         println!("NATIVE_RENEWAL_CASE_PASS {mode}");
+    }
+}
+
+#[test]
+fn windows_fresh_account_login_recovers_only_same_owner_and_keeps_old_outbox_immutable() {
+    use ovg_desktop_managed_bridge::workbench::{RawForm, Viewport, WorkspaceState};
+    for interrupted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Fixture::new(dir.path().join("managed"));
+        let mut workspace = old.install();
+        let queued = old.commit(operation(), DRAFT_NAME);
+        let uncertain = old.commit(child_operation(), CHILD_NAME);
+        workspace.coordinator().enqueue(&queued).unwrap();
+        workspace.coordinator().enqueue(&uncertain).unwrap();
+        {
+            let owner = workspace.coordinator();
+            let clock = owner.checked_clock().unwrap();
+            owner
+                .store
+                .begin_send(&clock, &uncertain.operation_id)
+                .unwrap();
+        }
+        let raw = WorkspaceState {
+            version: 1,
+            layer: layer(),
+            source: source(),
+            selected_feature: Some("f1".into()),
+            base_content_revision: "a".repeat(64),
+            base_schema_revision: "b".repeat(64),
+            viewport: Viewport {
+                longitude: 106.71,
+                latitude: 10.81,
+                zoom: 12.5,
+                bearing: 19.0,
+                pitch: 12.0,
+            },
+            form: Some(RawForm {
+                operation: Uuid::new_v4(),
+                attributes: "{\"name\":\"old-login-raw".into(),
+                longitude: "-".into(),
+                latitude: "10.".into(),
+            }),
+        };
+        let raw_bytes = serde_json::to_vec(&raw).unwrap();
+        assert_eq!(
+            workspace
+                .coordinator()
+                .save_workbench_state(0, &raw_bytes, true)
+                .unwrap(),
+            1
+        );
+        // An explicit old-generation lock must not delete the encrypted
+        // database. This also models a terminal expired/failed renewal.
+        workspace.lock().unwrap();
+        let old_record = read_file(&old.root.join(STATE)).unwrap();
+        let old_db = fs::read(old.root.join(DATABASE)).unwrap();
+        let wrong_session = synthetic_session_as(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let wrong = Fixture {
+            root: old.root.clone(),
+            slot: old.slot,
+            scope: wrong_session
+                .scope(old.scope.organization, old.scope.project)
+                .unwrap(),
+            registered: false,
+        };
+        let (wrong_session, wrong_package) = wrong.authority_for(wrong_session);
+        assert!(wrong
+            .vault()
+            .recover_login(wrong_session, wrong_package)
+            .is_err());
+        assert_eq!(&*read_file(&old.root.join(STATE)).unwrap(), &*old_record);
+        assert_eq!(fs::read(old.root.join(DATABASE)).unwrap(), old_db);
+        let fresh_session = synthetic_session_as(old.scope.subject, Uuid::new_v4(), Uuid::new_v4());
+        let next = Fixture {
+            root: old.root.clone(),
+            slot: old.slot,
+            scope: fresh_session
+                .scope(old.scope.organization, old.scope.project)
+                .unwrap(),
+            registered: false,
+        };
+        let vault = next.vault();
+        let (mut session, mut package) = next.authority_for(fresh_session);
+        let mut workspace = if interrupted {
+            // Publish exactly the sealed record that a successful fresh
+            // login would publish, then stop before the DB transaction.
+            // Resume must finish only this signed migration, never reopen
+            // the expired old scope or generate a second outbox entry.
+            let (_, mut previous) = decode(old.slot, &old_record).unwrap();
+            let key = decode_key(&mut previous.database_key).unwrap();
+            let generation = OsGeneration::create(next.slot).unwrap();
+            let guard = Authority::durable(Rc::new(GenerationGuard(generation.clone())));
+            session.authority.invalidate_checked().unwrap();
+            package.authority.invalidate_checked().unwrap();
+            session.authority = guard.clone();
+            package.authority = guard;
+            let clock = OsClock::new().unwrap();
+            let mut record =
+                Record::capture(&vault, &mut session, &package, &key, &generation, &clock).unwrap();
+            record.migration_from = Some(old.scope.clone());
+            publish(&next.root, &encode(&record).unwrap(), &generation).unwrap();
+            drop(record);
+            drop(session);
+            drop(package);
+            drop(generation);
+            vault.resume().unwrap()
+        } else {
+            vault.recover_login(session, package).unwrap()
+        };
+        assert_eq!(
+            workspace
+                .coordinator()
+                .workbench_state()
+                .unwrap()
+                .unwrap()
+                .body,
+            raw_bytes
+        );
+        assert!(workspace
+            .coordinator()
+            .outbox_status(None, 100)
+            .unwrap()
+            .is_empty());
+        let list = workspace.coordinator().recovery_page(None, 100).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["operation_id"], queued.operation_id);
+        assert_eq!(list[1]["state"], "unknown");
+        assert_eq!(
+            workspace
+                .coordinator()
+                .recovery_inspect(&uncertain.operation_id)
+                .unwrap()["intent"],
+            serde_json::to_value(&uncertain).unwrap()
+        );
+        let new = next.commit(Uuid::new_v4(), "new active edit");
+        workspace.coordinator().enqueue(&new).unwrap();
+        {
+            let owner = workspace.coordinator();
+            let clock = owner.checked_clock().unwrap();
+            assert!(matches!(
+                owner.store.begin_send(&clock, &new.operation_id),
+                Err(ovg_managed_mobile::Error::Unknown)
+            ));
+        }
+        drop(workspace);
+        let mut reopened = vault.resume().unwrap();
+        assert_eq!(
+            reopened
+                .coordinator()
+                .recovery_page(None, 100)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            reopened
+                .coordinator()
+                .outbox_status(None, 100)
+                .unwrap()
+                .len(),
+            1
+        );
+        let mut handler = reopened.into_handler().unwrap();
+        assert!(
+            matches!(handler.dispatch(ipc::Command::RecoveryList{after:None,limit:10}),Ok(ipc::Data::RecoveryList{items}) if items.len()==2)
+        );
+        assert!(matches!(
+            handler.dispatch(ipc::Command::RecoveryInspect {
+                operation: uncertain.operation_id.clone()
+            }),
+            Ok(ipc::Data::RecoveryIntent {
+                state: ipc::OperationState::Unknown,
+                ..
+            })
+        ));
+        assert!(
+            matches!(handler.dispatch(ipc::Command::WorkbenchGet{}),Ok(ipc::Data::Workbench{revision:1,state:Some(value),stale:false}) if value==raw)
+        );
+        assert!(handler.dispatch(ipc::Command::Lock {}).is_ok());
+        old.assert_ciphertext();
+        println!("WINDOWS_RECOVERY_PASS interrupted={interrupted}");
     }
 }

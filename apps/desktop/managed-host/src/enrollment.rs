@@ -55,6 +55,39 @@ pub fn enroll_registered(
     vault::install_first_registered(scope, &profile.layers, trust, session, package)
 }
 
+#[cfg(windows)]
+pub fn recover_registered(
+    grant: PipeGrant,
+    profile: &EnrollmentProfile,
+) -> R<crate::session::vault::Workspace> {
+    use crate::{
+        platform::OsClock,
+        session::{vault::Vault, NativeSession, ServerTrust},
+    };
+    let trust = ServerTrust::new(&profile.origin, &profile.key_id, profile.public_key)?;
+    let exchange = exchange_from_pipe(grant, profile)?;
+    let mut session = NativeSession::exchange(exchange)?;
+    let scope = session.scope(profile.organization, profile.project)?;
+    let package = match session.bootstrap(
+        profile.organization,
+        profile.project,
+        &profile.layers,
+        profile.request_edit,
+        &trust,
+        &OsClock::new()?,
+    ) {
+        Ok(package) => package,
+        Err(error) => {
+            let _ = session.revoke();
+            return Err(error);
+        }
+    };
+    // recover_login compares the authenticated fresh principal against
+    // the sealed old owner before opening or mutating any old database.
+    Vault::registered(profile.slot(), scope, &profile.layers, trust)?
+        .recover_login(session, package)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

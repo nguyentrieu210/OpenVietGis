@@ -33,6 +33,11 @@ fn run() -> Result<(), ()> {
             let grant = read_grant(&mut input, &profile).map_err(|_| ())?;
             enrollment::enroll_registered(grant, &profile).map_err(|_| ())?
         }
+        "--recover-login" if args.len() == 2 => {
+            let profile = profile.map_err(|_| ())?;
+            let grant = read_grant(&mut input, &profile).map_err(|_| ())?;
+            enrollment::recover_registered(grant, &profile).map_err(|_| ())?
+        }
         "--resume-profile" if args.len() == 2 => {
             let profile = profile.map_err(|_| ())?;
             vault::resume_registered_profile(&profile).map_err(|_| ())?

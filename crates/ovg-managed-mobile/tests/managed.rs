@@ -187,3 +187,71 @@ fn read_only_reopen_cannot_expose_or_clear_saved_edit_form(){
  let mut db=open(&p,&s,&b);assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,b"protected-form");
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn fresh_same_human_login_archives_old_operations_without_resending_or_rebasing(){
+ use ovg_managed_mobile::store::same_recovery_owner;
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("recovery.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|scope:&Scope,id:Uuid,revision:&str|Commit{session_id:scope.session,source_id:src,base_content_revision:revision.repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("desktop-{}-{id}",scope.session),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"recovery-protected-raw"}})]};
+ let queued=make(&s,Uuid::from_u128(11),"a");let uncertain=make(&s,Uuid::from_u128(12),"a");
+ db.enqueue(&c,&queued).unwrap();db.enqueue(&c,&uncertain).unwrap();db.begin_send(&c,&uncertain.operation_id).unwrap();
+ let raw=b"{\"raw\":\"still typing\",\"longitude\":\"-\"}";db.save_workbench_state(&c,0,raw,true).unwrap();drop(db);
+ let mut next=s.clone();next.session=Uuid::new_v4();next.device=Uuid::new_v4();
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=11;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);
+ pages[0].features[0].properties=json!({"name":"fresh signed data"});
+ let fresh=serde_json::to_vec(&pages).unwrap();
+ let new_lease=lease(&next,&fresh);
+ assert!(same_recovery_owner(&s,&next));
+ for change in ["subject","organization","project","origin","issuer"]{
+  let mut wrong=next.clone();
+  match change{"subject"=>wrong.subject=Uuid::new_v4(),"organization"=>wrong.organization=Uuid::new_v4(),"project"=>wrong.project=Uuid::new_v4(),"origin"=>wrong.origin="https://other.invalid".into(),"issuer"=>wrong.issuer="other".into(),_=>unreachable!()}
+  assert!(Store::check_recovery(&p,&[9;32],&s,&wrong,&lease(&wrong,&fresh),&c,&fresh).is_err());
+ }
+ let mut changed_source=pages.clone();changed_source[0].source_id=Uuid::new_v4();
+ let wrong_bytes=serde_json::to_vec(&changed_source).unwrap();
+ assert!(Store::check_recovery(&p,&[9;32],&s,&next,&lease(&next,&wrong_bytes),&c,&wrong_bytes).is_err());
+ let mut changed_epoch=pages.clone();changed_epoch[0].permission_epoch=2;
+ let wrong_bytes=serde_json::to_vec(&changed_epoch).unwrap();
+ assert!(Store::check_recovery(&p,&[9;32],&s,&next,&lease(&next,&wrong_bytes),&c,&wrong_bytes).is_err());
+ assert_eq!(Store::recovery_database_scope(&p,&[9;32],&next,Some(&s)).unwrap(),s);
+ Store::check_recovery(&p,&[9;32],&s,&next,&new_lease,&c,&fresh).unwrap();
+ assert_eq!(Store::recovery_database_scope(&p,&[9;32],&next,Some(&s)).unwrap(),s);
+ Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&new_lease,&c,&fresh).unwrap();
+ assert_eq!(Store::recovery_database_scope(&p,&[9;32],&next,Some(&s)).unwrap(),next);
+ assert!(Store::open(&p,Zeroizing::new([9;32]),s.clone(),lease(&s,&b),&c).is_err());
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&fresh),&c).unwrap();
+ assert_eq!(db.cursor(&c).unwrap(),11);
+ assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().properties["name"],"fresh signed data");
+ assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,raw);
+ assert!(db.outbox_status(&c,None,10).unwrap().is_empty());
+ assert_eq!(db.recovery_count(&c).unwrap(),2);
+ let archive=db.recovery_page(&c,None,10).unwrap();
+ assert_eq!(archive[0]["operation_id"],queued.operation_id);
+ assert_eq!(archive[0]["state"],"queued");
+ assert_eq!(archive[1]["state"],"unknown");
+ assert_eq!(db.recovery_inspect(&c,&uncertain.operation_id).unwrap()["intent"],serde_json::to_value(&uncertain).unwrap());
+ assert!(db.begin_send(&c,&uncertain.operation_id).is_err());
+ assert!(db.discard(&c,&uncertain.operation_id).is_err());
+ let current=make(&next,Uuid::from_u128(20),"c");db.enqueue(&c,&current).unwrap();
+ assert!(matches!(db.begin_send(&c,&current.operation_id),Err(Error::Unknown)));
+ drop(db);
+ // Simulate resume after a commit completed but its native acknowledgement
+ // was interrupted. The new live queue must not be archived or replaced.
+ Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&new_lease,&c,&fresh).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&fresh),&c).unwrap();
+ assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
+ assert_eq!(db.recovery_count(&c).unwrap(),2);drop(db);
+ // A later login retains every original historical namespace, without
+ // resending uncertain operations or overwriting the new session.
+ let mut third=next.clone();third.session=Uuid::new_v4();
+ Store::recover_session(&p,Zeroizing::new([9;32]),&next,&third,&lease(&third,&fresh),&c,&fresh).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),third.clone(),lease(&third,&fresh),&c).unwrap();
+ assert_eq!(db.recovery_count(&c).unwrap(),3);
+ assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,raw);
+ assert_eq!(db.recovery_inspect(&c,&uncertain.operation_id).unwrap()["state"],"unknown");
+ drop(db);
+ for entry in std::fs::read_dir(&d).unwrap(){let file=entry.unwrap().path();if file.is_file(){let bytes=std::fs::read(file).unwrap();assert!(!bytes.windows(b"recovery-protected-raw".len()).any(|w|w==b"recovery-protected-raw"));}}
+ std::fs::remove_dir_all(d).unwrap();
+}

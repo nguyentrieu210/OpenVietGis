@@ -7,7 +7,7 @@ use ovg_desktop_managed_bridge::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+use std::sync::{Arc,Mutex,atomic::{AtomicUsize,Ordering}};
 use tauri::{Emitter, Manager, State, WebviewWindow, AppHandle};
 
 #[derive(Clone, Default)]
@@ -15,10 +15,12 @@ pub struct Managed {
     bridge: Arc<Bridge>,
     authorization: Arc<AuthorizationGate>,
     callbacks_seen: Arc<AtomicUsize>,
+    login_recovery: Arc<Mutex<Option<bool>>>,
 }
 impl Managed {
     pub fn close(&self) {
         self.authorization.cancel();
+        if let Ok(mut mode)=self.login_recovery.lock(){mode.take();}
         self.bridge.close();
     }
 }
@@ -32,6 +34,7 @@ pub struct ManagedStatus {
     pub authorization_status: &'static str,
     pub native_login_configured: bool,
     pub enrollment_available: bool,
+    pub recovery_available: bool,
     pub project_id: Option<String>,
     pub request_edit: bool,
     pub os_callback_count: usize,
@@ -72,6 +75,13 @@ fn first_enrollment_available(window:&WebviewWindow)->bool{
         _=>false,
     }
 }
+fn recovery_available(window:&WebviewWindow,profile:&EnrollmentProfile)->bool{
+    let Ok(root)=enrollment_dir(window) else{return false};
+    let slot=root.join(profile.slot().to_string());
+    // Advisory availability only; the child validates complete native paths,
+    // exclusive OS slot ownership, old escrow, new identity and signatures.
+    ["authority.bin","workspace.db"].iter().all(|name|std::fs::symlink_metadata(slot.join(name)).is_ok_and(|m|m.is_file()&&!m.file_type().is_symlink()))
+}
 #[tauri::command]
 pub fn desktop_managed_candidate_status(
     window: WebviewWindow, state: State<'_, Managed>,
@@ -92,6 +102,7 @@ pub fn desktop_managed_candidate_status(
         authorization_status: state.authorization.status(),
         native_login_configured: profile.is_some(),
         enrollment_available: profile.is_some() && first_enrollment_available(&window),
+        recovery_available: profile.as_ref().is_some_and(|p|recovery_available(&window,p))&&!state.bridge.active(),
         project_id: profile.as_ref().map(|p|p.project.to_string()),
         request_edit: profile.as_ref().is_some_and(|p|p.request_edit),
         os_callback_count: state.callbacks_seen.load(Ordering::Relaxed),
@@ -136,7 +147,11 @@ pub fn desktop_managed_begin_login(
 ) -> Reply<&'static str> {
     trusted(&window)?;
     let profile=managed_profile()?;
-    if state.bridge.active()||!first_enrollment_available(&window){return Err("MANAGED_EXISTING_WORKSPACE".into())}
+    if state.bridge.active(){return Err("MANAGED_ALREADY_OPEN".into())}
+    let recovery=recovery_available(&window,&profile);
+    if !recovery&&!first_enrollment_available(&window){return Err("MANAGED_EXISTING_WORKSPACE".into())}
+    let mut mode=state.login_recovery.lock().map_err(|_|"MANAGED_AUTH_LOCKED")?;
+    mode.take();state.authorization.cancel();
     let sha=pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
     Bridge::verify_profile(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?;
     let target = state.authorization.begin(&profile.origin, uuid::Uuid::new_v4())
@@ -145,6 +160,7 @@ pub fn desktop_managed_begin_login(
         state.authorization.cancel();
         return Err(error.to_owned());
     }
+    *mode=Some(recovery);
     Ok("WAITING_FOR_BROWSER")
 }
 /// A deliberate user action after browser consent. No project, key, origin,
@@ -155,13 +171,18 @@ pub async fn desktop_managed_complete_enrollment(
 ) -> Reply<Value> {
     trusted(&window)?;
     let profile=managed_profile()?;
-    if state.bridge.active()||!first_enrollment_available(&window){return Err("MANAGED_EXISTING_WORKSPACE".into())}
+    if state.bridge.active(){return Err("MANAGED_ALREADY_OPEN".into())}
     let sha=pin().ok_or("NATIVE_MANAGED_NOT_QUALIFIED")?;
     let path=sidecar_path(&window)?;
     ovg_desktop_managed_bridge::trusted_binary(&path,sha).map_err(str::to_owned)?;
-    let grant=state.authorization.take_native_grant().map_err(str::to_owned)?;
+    let (recovery,grant)={
+        let mut mode=state.login_recovery.lock().map_err(|_|"MANAGED_AUTH_LOCKED")?;
+        let recovery=mode.take().ok_or("MANAGED_AUTH_NO_PENDING")?;
+        if (recovery&&!recovery_available(&window,&profile))||(!recovery&&!first_enrollment_available(&window)){state.authorization.cancel();return Err("MANAGED_EXISTING_WORKSPACE".into())}
+        (recovery,state.authorization.take_native_grant().map_err(str::to_owned)?)
+    };
     let actor=state.bridge.clone();
-    let result=tauri::async_runtime::spawn_blocking(move||actor.enroll(&path,sha,&profile,grant))
+    let result=tauri::async_runtime::spawn_blocking(move||if recovery{actor.recover_login(&path,sha,&profile,grant)}else{actor.enroll(&path,sha,&profile,grant)})
         .await.map_err(|_|"MANAGED_ENROLLMENT_FAILED".to_owned())?
         .map_err(str::to_owned);
     let _=window.emit("desktop-managed-auth-updated","enrollment_finished");
@@ -172,7 +193,8 @@ pub fn desktop_managed_cancel_login(
     window: WebviewWindow, state: State<'_, Managed>,
 ) -> Reply<()> {
     trusted(&window)?;
-    state.authorization.cancel();
+    let mut mode=state.login_recovery.lock().map_err(|_|"MANAGED_AUTH_LOCKED")?;
+    state.authorization.cancel();mode.take();
     Ok(())
 }
 

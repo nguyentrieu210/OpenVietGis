@@ -100,6 +100,9 @@ export default function ManagedCandidateWorkbench(){
  const [selected,setSelected]=useState<ManagedFeature|null>(null);
  const [stale,setStale]=useState(false);
  const [outbox,setOutbox]=useState<{operation:string;state:string}[]>([]);
+ const [recovered,setRecovered]=useState<{operation_id:string;session:string;source_id:string;state:string}[]>([]);
+ const [recoveryMore,setRecoveryMore]=useState(false);
+ const [recoveryReview,setRecoveryReview]=useState("");
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [saveStatus,setSaveStatus]=useState<CheckpointStatus>("empty");
  const guard=useRef(false),live=useRef(true);
@@ -160,6 +163,19 @@ export default function ManagedCandidateWorkbench(){
   if(!Array.isArray(rows)||rows.length>100)throw Error("INVALID_MANAGED_REPLY");
   if(live.current)setOutbox(rows.filter(x=>x&&typeof x.operation==="string"&&typeof x.state==="string"));
  },[]);
+ const refreshRecovery=async(append=false)=>{
+  const after=append?recovered[recovered.length-1]?.operation_id??null:null;
+  const result=await send({kind:"recovery_list",after,limit:100});
+  if(result.kind!=="recovery_list"||!Array.isArray(result.items)||result.items.length>100)throw Error("INVALID_MANAGED_REPLY");
+  const rows=result.items.filter(row=>row&&typeof row.operation_id==="string"&&typeof row.session==="string"&&typeof row.source_id==="string"&&typeof row.state==="string");
+  if(rows.length!==result.items.length)throw Error("INVALID_MANAGED_REPLY");
+  setRecovered(old=>append?[...old,...rows]:rows);setRecoveryMore(rows.length===100);setRecoveryReview("");
+ };
+ const inspectRecovery=(operation:string)=>execute(async()=>{
+  const result=await send({kind:"recovery_inspect",operation});
+  if(result.kind!=="recovery_intent"||!result.intent||typeof result.intent!=="object")throw Error("INVALID_MANAGED_REPLY");
+  setRecoveryReview(JSON.stringify(result.intent,null,2));
+ });
  const readLayer=async(layer:string,feature:string|null)=>{
   const p=await send({kind:"layer_pins",layer});
   if(typeof p.source!=="string"||typeof p.content_revision!=="string"||typeof p.schema_revision!=="string")throw Error("INVALID_MANAGED_REPLY");
@@ -241,7 +257,7 @@ export default function ManagedCandidateWorkbench(){
    attach(null,saved.revision);change(cleanState(status.layers[0],p,initialViewport));setStale(false);
    await writer.flush();
   }
-  await refreshOutbox();await refreshStatus();
+  await refreshOutbox();await refreshRecovery();await refreshStatus();
  };
  const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
  const renew=()=>execute(async()=>{
@@ -261,7 +277,7 @@ export default function ManagedCandidateWorkbench(){
      // All form edits were durable before attempting rotation. Do not
      // continue showing protected data from a now-invalid generation.
      attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);
-     setOutbox([]);setCanEdit(false);setLeaseRemaining(null);setStale(false);
+     setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setCanEdit(false);setLeaseRemaining(null);setStale(false);
      if(!next)setState(null);
      setNotice("Phiên đã khóa. Dữ liệu đã lưu vẫn nằm trong kho mã hóa; không tạo kho mới.");
     }
@@ -271,16 +287,17 @@ export default function ManagedCandidateWorkbench(){
  });
 
  const enroll=()=>execute(async()=>{
-  if(!state?.enrollment_available||state.authorization_status!=="callback_validated")return;
-  if(!window.confirm("Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào."))return;
-  try{await openStatus(await managedCandidate.completeEnrollment());setNotice("Đã xác minh gói dữ liệu có chữ ký và mở kho native.")}
+  if((!state?.enrollment_available&&!state?.recovery_available)||state.authorization_status!=="callback_validated")return;
+  const recovering=state.recovery_available;
+  if(!window.confirm(recovering?"Xác thực lại bằng đúng tài khoản đã tạo kho. Hàng chờ phiên cũ được bảo toàn để đối soát, không tự gửi lại.":"Tạo kho offline đầu tiên cho dự án đã cấu hình? Bản thử nghiệm không thay thế bất kỳ kho dữ liệu cũ nào."))return;
+  try{await openStatus(await managedCandidate.completeEnrollment());setNotice(recovering?"Đã xác thực lại đúng tài khoản và mở kho cũ. Xem các thao tác phiên trước trong mục phục hồi.":"Đã xác minh gói dữ liệu có chữ ký và mở kho native.")}
   finally{await refreshStatus();}
  });
  const disconnect=(lock:boolean)=>execute(async()=>{
   // Never acknowledge closing while a newer raw form is not durable.
   await writer.flush();
   await send({kind:lock?"lock":"close"});
-  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
+  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
  const review=(operation:string)=>execute(async()=>{
   const result=await send({kind:"inspect",operation});
@@ -298,15 +315,15 @@ export default function ManagedCandidateWorkbench(){
     <p>{state.connected?"Đang mở phiên bảo vệ":state.enrolled?"Đã tìm thấy phiên native":"Chưa cấp quyền trên máy này"}</p>
     {state.authorization_status==="waiting_for_browser"&&<p role="status">Đang chờ mã một lần từ trình duyệt Windows.</p>}
     {state.project_id&&<p>Dự án được ghim: {state.project_id} · {state.request_edit?"Đọc và sửa (máy chủ kiểm tra quyền)":"Chỉ đọc"}</p>}
-    {!state.enrollment_available&&!state.enrolled&&!state.connected&&state.native_login_configured&&<p>Phát hiện kho cũ hoặc trạng thái chưa hoàn tất. Không cấp quyền mới để tránh làm mất bản nháp.</p>}
+    {!state.enrollment_available&&!state.recovery_available&&!state.connected&&state.native_login_configured&&<p>Phát hiện kho cũ hoặc trạng thái chưa hoàn tất. Không cấp quyền mới để tránh làm mất bản nháp.</p>}
     {state.authorization_status==="callback_validated"&&<p role="status">Callback PKCE đã xác minh. Chọn cấp quyền dữ liệu để đổi mã và kiểm tra gói có chữ ký.</p>}
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
      {!state.connected?<><button disabled={!state.enrolled||busy} onClick={()=>void reopen()}>Mở lại phiên native</button>
-      {state.native_login_configured&&state.enrollment_available&&<button disabled={busy||state.authorization_status==="waiting_for_browser"} onClick={()=>void execute(async()=>{
+      {state.native_login_configured&&(state.enrollment_available||state.recovery_available)&&<button disabled={busy||state.authorization_status==="waiting_for_browser"} onClick={()=>void execute(async()=>{
         await managedCandidate.beginLogin();await refreshStatus();
         setNotice("Đã mở trình duyệt hệ thống. Xác minh callback trước khi tạo phiên bảo vệ.");
-      })}>Thử cấp quyền qua trình duyệt Windows</button>}
-      {state.authorization_status==="callback_validated"&&state.enrollment_available&&<button disabled={busy} onClick={()=>void enroll()}>Cấp quyền và mở kho offline</button>}
+      })}>{state.recovery_available?"Đăng nhập lại để khôi phục kho cũ":"Thử cấp quyền qua trình duyệt Windows"}</button>}
+      {state.authorization_status==="callback_validated"&&(state.enrollment_available||state.recovery_available)&&<button disabled={busy} onClick={()=>void enroll()}>{state.recovery_available?"Xác thực và phục hồi":"Cấp quyền và mở kho offline"}</button>}
       {state.authorization_status!=="not_authorized"&&<button disabled={busy} onClick={()=>void execute(async()=>{
         await managedCandidate.cancelLogin();await refreshStatus();
       })}>Hủy xác thực</button>}
@@ -334,6 +351,13 @@ export default function ManagedCandidateWorkbench(){
        {workspace.form&&<button disabled={busy||saveStatus==="failed"} onClick={()=>void discardRaw()}>Bỏ phần nhập dở</button>}</>:<p>Chọn một đối tượng để sửa thuộc tính.</p>}
      </div>
     </div>}
+    {state.connected&&recovered.length>0&&<section aria-label="Phục hồi thao tác phiên trước" style={{marginTop:12}}>
+     <strong>Thao tác phiên trước · chỉ đọc để đối soát</strong>
+     <p>Không tự chuyển mã phiên hoặc gửi lại. Các nguồn có thao tác chưa xác định kết quả vẫn bị chặn gửi cho đến khi đối soát an toàn với máy chủ.</p>
+     {recovered.map(item=><button key={item.operation_id} style={{display:"block"}} disabled={busy} onClick={()=>void inspectRecovery(item.operation_id)}>{item.operation_id.slice(-12)} · {item.state}</button>)}
+     {recoveryMore&&<button disabled={busy} onClick={()=>void execute(()=>refreshRecovery(true))}>Xem thêm</button>}
+     {recoveryReview&&<textarea aria-label="Nội dung thao tác phiên trước" rows={8} readOnly value={recoveryReview} style={{width:"100%"}}/>}
+    </section>}
     {state.connected&&outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}
    </>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}

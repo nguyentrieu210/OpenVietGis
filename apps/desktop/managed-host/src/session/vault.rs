@@ -145,6 +145,110 @@ impl Vault {
         })
     }
 
+    /// Fresh login may change native session and device, but never the human
+    /// principal, project, signer, layers, source set, or permission epoch.
+    /// Publish recoverable escrow before the atomic SQLCipher migration.
+    pub fn recover_login(
+        &self,
+        mut session: NativeSession,
+        mut package: VerifiedPackage,
+    ) -> R<Workspace> {
+        use ovg_managed_mobile::store::{same_recovery_owner, Store};
+        let directory = directory(&self.root, false)?;
+        let clock = OsClock::new()?;
+        let now = clock.now()?;
+        self.check_package(&package, &now)?;
+        if session.scope(self.scope.organization, self.scope.project)? != self.scope {
+            return Err(Error::Locked);
+        }
+        session.remaining()?;
+        let path = self.root.join(DATABASE);
+        check_database(&path, false)?;
+        let old_record = read_file(&self.root.join(STATE))?;
+        let (_, mut previous) = decode(self.slot, &old_record)?;
+        if !same_recovery_owner(&previous.scope, &self.scope)
+            || previous.layers.iter().copied().collect::<BTreeSet<_>>() != self.layers
+            || previous.key_id != self.trust.key_id
+            || previous.public_key != STANDARD.encode(self.trust.key.as_bytes())
+        {
+            return Err(Error::Locked);
+        }
+        // The old signature is checked for identity, scope and snapshot source
+        // provenance only. Its expired lease is NEVER used to open a view.
+        let old_package =
+            previous
+                .package
+                .restore(&previous.scope, &self.trust, Authority::default())?;
+        if old_package.epoch != package.epoch
+            || old_package.lease()?.claims().can_edit != package.lease()?.claims().can_edit
+        {
+            return Err(Error::Locked);
+        }
+        snapshot_layers(old_package.snapshot()?, &self.layers)?;
+        let key = decode_key(&mut previous.database_key)?;
+        // Obtain the OS slot exclusively BEFORE opening the old SQLCipher
+        // database. A different account was rejected before this step.
+        let generation = OsGeneration::create(self.slot)?;
+        let mut pending = PendingGeneration {
+            generation: generation.clone(),
+            committed: false,
+        };
+        if *read_file(&self.root.join(STATE))? != *old_record {
+            return Err(Error::Locked);
+        }
+        // If an earlier publication was interrupted, only the authenticated
+        // old/new scopes from that sealed record may identify the actual DB.
+        let old_scope = Store::recovery_database_scope(
+            &path,
+            &key,
+            &previous.scope,
+            previous.migration_from.as_ref(),
+        )?;
+        if !same_recovery_owner(&old_scope, &self.scope) || old_scope.session == self.scope.session
+        {
+            return Err(Error::Locked);
+        }
+        Store::check_recovery(
+            &path,
+            &key,
+            &old_scope,
+            &self.scope,
+            &package.lease()?,
+            &now,
+            package.snapshot()?,
+        )?;
+        let guard = Authority::durable(Rc::new(GenerationGuard(generation.clone())));
+        session.authority.invalidate_checked()?;
+        package.authority.invalidate_checked()?;
+        session.authority = guard.clone();
+        package.authority = guard;
+        let mut record = Record::capture(self, &mut session, &package, &key, &generation, &clock)?;
+        record.migration_from = Some(old_scope.clone());
+        publish(&self.root, &encode(&record)?, &generation)?;
+        let guarded = GuardedClock::new(generation.clone());
+        Store::recover_session(
+            &path,
+            key.clone(),
+            &old_scope,
+            &self.scope,
+            &package.lease()?,
+            &guarded.now()?,
+            package.snapshot()?,
+        )?;
+        let mut coordinator = package.open(&path, key, &mut session, guarded)?;
+        coordinator.edit_allowed()?;
+        pending.committed = true;
+        Ok(Workspace {
+            vault: self.clone(),
+            coordinator,
+            session,
+            generation,
+            directory,
+            layers: self.layers.iter().copied().collect(),
+            request_edit: package.lease()?.claims().can_edit,
+        })
+    }
+
     /// Resume uses the existing OS marker; it never creates/repairs one from disk.
     pub fn resume(&self) -> R<Workspace> {
         let directory = directory(&self.root, false)?;
@@ -211,6 +315,17 @@ impl Vault {
             let key = decode_key(&mut record.database_key)?;
             let path = self.root.join(DATABASE);
             check_database(&path, false)?;
+            if let Some(previous) = record.migration_from.as_ref() {
+                ovg_managed_mobile::store::Store::recover_session(
+                    &path,
+                    key.clone(),
+                    previous,
+                    &self.scope,
+                    &package.lease()?,
+                    &now,
+                    package.snapshot()?,
+                )?;
+            }
             let mut coordinator = package.open(&path, key, &mut session, clock)?;
             // Existing store only: never reinstall a stale bootstrap on resume.
             for layer in &self.layers {
@@ -749,6 +864,8 @@ struct Record {
     database_key: String,
     credentials: Credentials,
     package: SavedPackage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    migration_from: Option<Scope>,
 }
 impl Drop for Record {
     fn drop(&mut self) {
@@ -775,6 +892,7 @@ impl Record {
             database_key: STANDARD.encode(key),
             credentials: Credentials::capture(session, clock)?,
             package: SavedPackage::capture(package),
+            migration_from: None,
         })
     }
 }

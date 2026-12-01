@@ -385,7 +385,7 @@ export type ManagedCandidateStatus={
  candidate_enabled:boolean;enrolled:boolean;connected:boolean;
  qualified_for_release:boolean;reason:string;
  authorization_status:"not_authorized"|"waiting_for_browser"|"callback_validated";
- native_login_configured:boolean;enrollment_available:boolean;project_id:string|null;request_edit:boolean;os_callback_count:number;
+ native_login_configured:boolean;enrollment_available:boolean;recovery_available:boolean;project_id:string|null;request_edit:boolean;os_callback_count:number;
 };
 export type ManagedPoint={type:"Point";coordinates:[number,number]};
 export type ManagedFeature={
@@ -402,6 +402,7 @@ export type ManagedWorkbenchRecord={kind:"workbench";revision:number;state:Manag
 export type ManagedCommand=
  |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit"|"renew";expected:number}|{kind:"layer_pins";layer:string}
  |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
+ |{kind:"recovery_list";after:string|null;limit:number}|{kind:"recovery_inspect";operation:string}
  |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
  |{kind:"pull"|"close"|"lock"};

@@ -372,6 +372,16 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         }
         Ok(())
     }
+    pub fn recovery_page(&mut self, after: Option<&str>, limit: usize) -> R<Vec<Value>> {
+        let c = self.checked_clock()?;
+        let result = self.store.recovery_page(&c, after, limit);
+        self.store_result(result)
+    }
+    pub fn recovery_inspect(&mut self, id: &str) -> R<Value> {
+        let c = self.checked_clock()?;
+        let result = self.store.recovery_inspect(&c, id);
+        self.store_result(result)
+    }
     pub fn workbench_state(&mut self) -> R<Option<ovg_managed_mobile::store::WorkbenchRecord>> {
         let c = self.checked_clock()?;
         let r = self.store.workbench_state(&c);
