@@ -1,6 +1,9 @@
 //! Geometry, inspection receipts and loss accounting for projected-grid CAD import.
 pub(crate) mod delta;
+pub(crate) mod draft;
 mod geometry;
+mod native_draft;
+mod placement;
 mod records;
 use crate::connectors::transfer_worker::WorkerError;
 use crate::transfers::codec::{py_float, Geom};
@@ -28,6 +31,95 @@ pub(crate) struct Inspect {
     crs_code: i32,
     curve_tolerance_m: Option<f64>,
 }
+#[derive(Deserialize)]
+pub(crate) struct PlacedInspect {
+    #[serde(flatten)]
+    inspect: Inspect,
+    document_id: uuid::Uuid,
+    version: i32,
+    georef: placement::Request,
+}
+impl PlacedInspect {
+    pub(crate) fn run(&self, bytes: &[u8]) -> std::result::Result<Value, WorkerError> {
+        let fitted = self.georef.fit(self.document_id, self.version)?;
+        if self.georef.units
+            != match self.inspect.units {
+                crate::cad_dxf::Unit::Meter => ovg_core::cad_placement::CadUnit::Meter,
+                crate::cad_dxf::Unit::Centimeter => ovg_core::cad_placement::CadUnit::Centimeter,
+                crate::cad_dxf::Unit::Millimeter => ovg_core::cad_placement::CadUnit::Millimeter,
+            }
+            || self.inspect.curve_tolerance_m.is_some()
+        {
+            return Err(placement::georef(
+                "Unsupported control-point placement profile",
+            ));
+        }
+        // The old inspection receipt hashes every floating-point fit field.
+        // Keep the compatibility implementation for numerical profiles whose
+        // exact legacy receipt parity has not been demonstrated.
+        if !fitted.receipt_compatible_profile() {
+            return Ok(json!({"requires_format_adapter":true}));
+        }
+        let mut report = match self.inspect.inspect(bytes, true) {
+            Ok(value) => value,
+            Err(CadError::Compatibility) => return Ok(json!({"requires_format_adapter":true})),
+            Err(CadError::Validation(code, message)) => {
+                return Err(WorkerError::coded(code, &message))
+            }
+        };
+        let mut web_positions = Vec::new();
+        let mut native_positions = Vec::new();
+        let mut wkts = Vec::new();
+        let features = report["features"]
+            .as_array_mut()
+            .ok_or_else(|| placement::georef("Missing DXF features"))?;
+        for feature in features {
+            let shape: Geom = serde_json::from_value(feature["geometry"].clone())
+                .map_err(|_| placement::georef("Invalid CAD geometry"))?;
+            for p in shape.positions() {
+                if let Some(native) = fitted.native_point(p).map_err(placement::georef)? {
+                    native_positions.push(native);
+                }
+            }
+            let shape =
+                placement::transform(shape, |p| fitted.web_point(p).map_err(placement::georef))?;
+            web_positions.extend(shape.positions());
+            let wkt = shape.wkt();
+            feature["wkt"] = json!(wkt);
+            feature
+                .as_object_mut()
+                .ok_or_else(|| placement::georef("Invalid CAD feature"))?
+                .remove("geometry");
+            wkts.push(wkt);
+        }
+        let metadata = fitted.metadata(self.document_id, self.version);
+        let profile = format!(
+            r#"["dxf-2d-bounded-v1", "{}", "{}", 3857, null, {}]"#,
+            report["sha256"]
+                .as_str()
+                .ok_or_else(|| placement::georef("Missing drawing digest"))?,
+            metadata["units"]
+                .as_str()
+                .ok_or_else(|| placement::georef("Missing CAD units"))?,
+            placement::ordered_metadata(&metadata)
+        );
+        report["inspection_fingerprint"] = json!(hex::encode(Sha256::digest(profile.as_bytes())));
+        report["crs_code"] = json!(3857);
+        report["wkts"] = json!(wkts);
+        report["has_placement"] = json!(true);
+        let summary = &mut report["entity_summary"];
+        summary["spatial_mapping"] = json!("control_point_similarity_grid_metres");
+        summary["cad_document_id"] = json!(self.document_id);
+        summary["cad_document_version"] = json!(self.version);
+        summary["placement"] = metadata;
+        if !native_positions.is_empty() {
+            summary["native_placed_extent"] = placement::extent(native_positions.into_iter())?;
+        }
+        summary["placed_extent"] = placement::extent(web_positions.into_iter())?;
+        Ok(report)
+    }
+}
+
 fn increment(counts: &mut BTreeMap<String, usize>, name: &str) {
     *counts.entry(name.to_owned()).or_default() += 1;
 }

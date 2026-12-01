@@ -62,7 +62,20 @@ enum Request {
     SyncDiff(Sync),
     CadDxf(crate::cad_dxf::CadExport),
     InspectCad(crate::cad_import::Inspect),
+    InspectPlacedCad(crate::cad_import::PlacedInspect),
+    ExportPlacedCad(crate::cad_import::draft::Draft),
     PreviewNativeCad(crate::cad_import::delta::Preview),
+}
+fn read_cad_input(dir: &Path, name: &str) -> Result<Vec<u8>, WorkerError> {
+    let file = File::open(dir.join(name))?;
+    let size = file.metadata()?.len();
+    if size == 0 || size > 25 * 1024 * 1024 {
+        return Err(WorkerError::coded(
+            "CAD_FILE_LIMIT",
+            "CAD upload size unsupported",
+        ));
+    }
+    Ok(std::fs::read(dir.join(name))?)
 }
 fn execute(dir: &Path) -> Result<(), WorkerError> {
     let input = File::open(dir.join("request.json"))?;
@@ -89,6 +102,21 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
             let result = request.run(&std::fs::read(dir.join("upload"))?)?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::InspectPlacedCad(request) => {
+            let result = request.run(&read_cad_input(dir, "upload")?)?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::ExportPlacedCad(request) => {
+            let (meta, payload) = request.run(&read_cad_input(dir, "upload")?)?;
+            if meta["requires_format_adapter"] != true {
+                std::fs::write(dir.join("draft.dxf"), payload)?;
+            }
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &meta)?;
             writer.flush()?;
         }
         Request::PreviewNativeCad(request) => {
@@ -144,11 +172,11 @@ impl WorkDir {
     }
 }
 
-async fn invoke(
+async fn invoke_files(
     request: Value,
     upload: Option<&[u8]>,
     candidate: Option<&[u8]>,
-) -> Result<Vec<u8>, WorkerError> {
+) -> Result<WorkDir, WorkerError> {
     let _permit = SLOTS
         .acquire()
         .await
@@ -224,14 +252,56 @@ async fn invoke(
             _ => WorkerError::invalid(msg),
         });
     }
-    let output = work.0.join("result");
-    if tokio::fs::metadata(&output).await?.len() > PROCESS_BYTES as u64 {
+    Ok(work)
+}
+async fn read_output(work: &WorkDir, name: &str, limit: usize) -> Result<Vec<u8>, WorkerError> {
+    let output = work.0.join(name);
+    if tokio::fs::metadata(&output).await?.len() > limit as u64 {
         return Err(WorkerError::internal(
             "Connector output exceeds the process budget.",
         ));
     }
     Ok(tokio::fs::read(output).await?)
 }
+async fn invoke(
+    request: Value,
+    upload: Option<&[u8]>,
+    candidate: Option<&[u8]>,
+) -> Result<Vec<u8>, WorkerError> {
+    let work = invoke_files(request, upload, candidate).await?;
+    read_output(&work, "result", PROCESS_BYTES).await
+}
+
+pub(crate) async fn run_cad_draft(
+    original: &[u8],
+    req: Value,
+) -> Result<Option<(Value, Vec<u8>)>, WorkerError> {
+    if original.is_empty() || original.len() > 25 * 1024 * 1024 {
+        return Err(WorkerError::coded(
+            "CAD_FILE_LIMIT",
+            "CAD upload size unsupported",
+        ));
+    }
+    let work = invoke_files(req, Some(original), None).await?;
+    let meta: Value = serde_json::from_slice(&read_output(&work, "result", 64 * 1024).await?)?;
+    if meta == serde_json::json!({"requires_format_adapter":true}) {
+        return Ok(None);
+    }
+    let payload = read_output(&work, "draft.dxf", 25 * 1024 * 1024).await?;
+    let digest = hex::encode(Sha256::digest(&payload));
+    if meta["ok"] != true
+        || !meta["preview"].is_object()
+        || payload.is_empty()
+        || meta["payload_sha256"].as_str() != Some(digest.as_str())
+        || !meta["preview_fingerprint"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(WorkerError::internal("Invalid CAD draft artifact report"));
+    }
+    Ok(Some((meta, payload)))
+}
+
 pub(crate) struct ExportArtifact {
     pub(crate) bytes: Vec<u8>,
     pub(crate) ext: &'static str,

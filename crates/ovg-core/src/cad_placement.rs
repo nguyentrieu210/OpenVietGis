@@ -1,5 +1,7 @@
 //! Bounded R048 similarity placement. No HTTP, filesystem or inferred datum transform.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
 
 pub type Point = [f64; 2];
 pub type Control = [Point; 2];
@@ -7,7 +9,7 @@ const GRID: f64 = crate::crs::WEB_MERCATOR_MAX_COORDINATE_METRE;
 const RADIUS: f64 = 10_000.0;
 const EARTH: f64 = 6_378_137.0;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CadUnit {
     Meter,
@@ -31,6 +33,11 @@ pub struct Placement {
     translation: Point,
     scale: f64,
     rotation: f64,
+    unit: CadUnit,
+    controls: Vec<Control>,
+    tolerance: f64,
+    deviation: f64,
+    residuals: Vec<f64>,
     radius: Option<f64>,
     native: Option<Box<Placement>>,
 }
@@ -78,6 +85,123 @@ impl Placement {
             return Err("Local VN-2000 placement exceeds supported control-centre radius");
         }
         Ok(q)
+    }
+
+    /// Inverse of the independently reviewed web placement; result is local metres.
+    pub fn local_point(&self, p: Point) -> Result<Point> {
+        if !grid(p, self.crs) {
+            return Err("GIS coordinate outside declared grid bounds");
+        }
+        if self
+            .radius
+            .is_some_and(|r| distance(p, self.translation) > r)
+        {
+            return Err("Local VN-2000 placement exceeds supported control-centre radius");
+        }
+        if !self.scale.is_finite() || self.scale <= 0. {
+            return Err("Invalid placement scale");
+        }
+        let x = p[0] - self.translation[0];
+        let y = p[1] - self.translation[1];
+        let c = self.rotation.cos();
+        let s = self.rotation.sin();
+        let q = [
+            self.origin[0] + (c * x + s * y) / self.scale,
+            self.origin[1] + (-s * x + c * y) / self.scale,
+        ];
+        if !valid(q, 1e9) {
+            return Err("Inverse CAD coordinate outside bounded input");
+        }
+        if distance(self.project(q)?, p) > self.tolerance {
+            return Err("Inverse placement exceeds declared numeric tolerance");
+        }
+        if let Some(native) = &self.native {
+            native.project(q)?;
+        }
+        Ok(q)
+    }
+
+    /// Initial receipt-compatible numerical profile. For a unit-scale
+    /// orthogonal control fit on an integer-metre grid, the legacy receipt
+    /// representation has been qualified. General rotations/scale/noisy
+    /// controls still require independent compatibility qualification.
+    pub fn receipt_compatible_profile(&self) -> bool {
+        let u = self.unit.metres();
+        let integer = |p: Point| p.iter().all(|v| v.is_finite() && v.fract() == 0.0);
+        let Some([d0, p0]) = self.controls.first() else {
+            return false;
+        };
+        let d0 = [d0[0] * u, d0[1] * u];
+        if self
+            .controls
+            .iter()
+            .any(|[d, p]| !integer([d[0] * u, d[1] * u]) || !integer(*p))
+        {
+            return false;
+        }
+        let orthogonal = (0..4).any(|turn| {
+            self.controls.iter().all(|[d, p]| {
+                let x = d[0] * u - d0[0];
+                let y = d[1] * u - d0[1];
+                let q = match turn {
+                    0 => [x, y],
+                    1 => [-y, x],
+                    2 => [-x, -y],
+                    _ => [y, -x],
+                };
+                [p[0] - p0[0], p[1] - p0[1]] == q
+            })
+        });
+        orthogonal
+            && self
+                .native
+                .as_ref()
+                .is_none_or(|n| n.receipt_compatible_profile())
+    }
+
+    pub fn tolerance(&self) -> f64 {
+        self.tolerance
+    }
+
+    pub fn unit(&self) -> CadUnit {
+        self.unit
+    }
+
+    pub fn native_point(&self, p: Point) -> Result<Option<Point>> {
+        self.native.as_ref().map(|n| n.project(p)).transpose()
+    }
+
+    pub fn metadata(&self, document_id: Uuid, version: i32) -> Value {
+        let max = self.residuals.iter().copied().fold(0., f64::max);
+        let rmse = (self.residuals.iter().map(|x| x * x).sum::<f64>()
+            / self.residuals.len() as f64)
+            .sqrt();
+        let mut value = json!({
+            "algorithm":"similarity-grid-2d-v1",
+            "cad_document_id":document_id,
+            "cad_document_version":version,
+            "crs_code":self.crs,
+            "units":self.unit,
+            "controls":self.controls,
+            "origin_m":self.origin,
+            "translation":self.translation,
+            "scale":self.scale,
+            "rotation_radians":self.rotation,
+            "tolerance_grid_m":self.tolerance,
+            "max_scale_deviation":self.deviation,
+            "rmse_grid_m":rmse,
+            "max_residual_grid_m":max,
+            "residuals_grid_m":self.residuals,
+            "survey_grade":false,
+        });
+        if let Some(radius) = self.radius {
+            value["local_radius_grid_m"] = json!(radius);
+        }
+        if let Some(native) = &self.native {
+            value["native_reference"] = native.metadata(document_id, version);
+            value["reference_method"] = json!("independent-paired-control-fits");
+        }
+        value
     }
 
     /// CAD coordinates are already scaled to local metres by the DXF codec.
@@ -142,19 +266,26 @@ fn fit(
     if !scale.is_finite() || scale <= 0. || (scale - 1.).abs() > deviation + 1e-9 {
         return Err("Scale is inconsistent with declared drawing units");
     }
-    let placement = Placement {
+    let mut placement = Placement {
         crs,
         origin,
         translation,
         scale,
         rotation: b.atan2(a),
+        unit,
+        controls: controls.to_vec(),
+        tolerance,
+        deviation,
+        residuals: Vec::with_capacity(controls.len()),
         radius: None,
         native: None,
     };
     for [d, p] in controls {
-        if distance(placement.project([d[0] * u, d[1] * u])?, *p) > tolerance {
+        let residual = distance(placement.project([d[0] * u, d[1] * u])?, *p);
+        if residual > tolerance {
             return Err("Control point residual exceeds tolerance");
         }
+        placement.residuals.push(residual);
     }
     Ok(placement)
 }
@@ -209,6 +340,11 @@ mod tests {
         let fit = fit_web(3857, CadUnit::Millimeter, &controls, None, 1e-6, 0.01).unwrap();
         let p = fit.web_point([0.5, 0.5]).unwrap();
         assert!(distance(p, [99.5, 200.5]) < 1e-10);
+        assert!(distance(fit.local_point(p).unwrap(), [0.5, 0.5]) < 1e-10);
+        assert!(fit.local_point([GRID + 1., 0.]).is_err());
+        let meta = fit.metadata(Uuid::from_u128(1), 1);
+        assert_eq!(meta["units"], "millimeter");
+        assert_eq!(meta["residuals_grid_m"].as_array().unwrap().len(), 3);
         assert!(fit_web(3857, CadUnit::Meter, &controls, None, 1e-6, 0.01).is_err());
         assert!(fit_web(
             3857,

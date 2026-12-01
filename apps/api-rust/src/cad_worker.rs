@@ -427,19 +427,34 @@ pub fn cad_adapter_cli(interpreter: &Path) -> Result<(), Box<dyn std::error::Err
     }
 }
 
+fn native_worker_error(e: crate::connectors::transfer_worker::WorkerError) -> EditError {
+    match e.code {
+        Some(code) if e.status.as_u16() == 409 => EditError::conflict(code, e.message),
+        Some(code) => EditError::validation(code, e.message),
+        None if e.status.as_u16() == 500 => EditError::Internal(e.message),
+        None => EditError::detail(e.status.as_u16(), e.message),
+    }
+}
+
 pub(crate) async fn run_parse_dxf(payload: &[u8], mut req: Value) -> Result<Value, EditError> {
-    if req["georef"].is_null() {
-        req["action"] = Value::String("inspect_cad".to_owned());
-        let result = crate::connectors::transfer_worker::run_report(payload, req.clone())
-            .await
-            .map_err(|e| match e.code {
-                Some(code) => EditError::validation(code, e.message),
-                None if e.status.as_u16() == 500 => EditError::Internal(e.message),
-                None => EditError::detail(e.status.as_u16(), e.message),
-            })?;
-        if result["requires_format_adapter"] != true {
-            return Ok(result);
+    req["action"] = Value::String(
+        if req["georef"].is_null() {
+            "inspect_cad"
+        } else {
+            "inspect_placed_cad"
         }
+        .to_owned(),
+    );
+    let result = crate::connectors::transfer_worker::run_report(payload, req.clone())
+        .await
+        .map_err(native_worker_error)?;
+    if result["requires_format_adapter"] != true {
+        if result["ok"] != true || !result["features"].is_array() || !result["wkts"].is_array() {
+            return Err(EditError::Internal(
+                "Invalid native CAD inspection report".into(),
+            ));
+        }
+        return Ok(result);
     }
     let work = WorkDir::create("e10-parse")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
@@ -456,6 +471,15 @@ pub(crate) async fn run_export_georef_draft(
     original: &[u8],
     mut req: Value,
 ) -> Result<(Value, Vec<u8>), EditError> {
+    req["action"] = Value::String("export_placed_cad".into());
+    if let Some(result) = crate::connectors::transfer_worker::run_cad_draft(original, req.clone())
+        .await
+        .map_err(native_worker_error)?
+    {
+        return Ok(result);
+    }
+    // Only explicitly unresolved format or numerical receipt profiles use
+    // the compatibility adapter; worker errors never trigger fallback.
     let work = WorkDir::create("e10-draft")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
     let orig_path = work.0.join("original.dxf");
@@ -482,12 +506,7 @@ pub(crate) async fn run_preview_native_import(
     let native =
         crate::connectors::transfer_worker::run_cad_preview(original, candidate, req.clone())
             .await
-            .map_err(|e| match e.code {
-                Some(code) if e.status.as_u16() == 409 => EditError::conflict(code, e.message),
-                Some(code) => EditError::validation(code, e.message),
-                None if e.status.as_u16() == 500 => EditError::Internal(e.message),
-                None => EditError::detail(e.status.as_u16(), e.message),
-            })?;
+            .map_err(native_worker_error)?;
     if native["requires_format_adapter"] != true {
         if native["ok"] != true || !native["operations"].is_array() {
             return Err(EditError::Internal(

@@ -1,9 +1,8 @@
 //! R048 CAD -> GIS preview over the existing native DXF decoder.
 //! No writes. The caller retains authoritative ACL, revision and PostGIS checks.
-use super::{CadError, Inspect};
+use super::{placement, CadError, Inspect};
 use crate::{cad_dxf::Unit, connectors::transfer_worker::WorkerError, transfers::codec::Geom};
-use ovg_core::cad_placement::{fit_web, CadUnit, Control, Placement, Point};
-use ovg_storage::editing::domain::{geometry_wkt, validate_feature_id};
+use ovg_storage::editing::domain::validate_feature_id;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -26,22 +25,8 @@ pub(crate) struct Preview {
     current_schema_revision: String,
 }
 
-#[derive(Deserialize)]
-struct PlacementMeta {
-    algorithm: String,
-    units: CadUnit,
-    crs_code: i32,
-    controls: Vec<Control>,
-    tolerance_grid_m: f64,
-    max_scale_deviation: f64,
-    native_reference: Option<Box<PlacementMeta>>,
-}
-
-fn invalid(msg: &str) -> WorkerError {
+pub(super) fn invalid(msg: &str) -> WorkerError {
     WorkerError::coded("CAD_DELTA_UNSUPPORTED", msg)
-}
-fn georef(msg: &str) -> WorkerError {
-    WorkerError::coded("CAD_GEOREFERENCE_INVALID", msg)
 }
 fn conflict(code: &'static str, msg: &str) -> WorkerError {
     let mut e = WorkerError::coded(code, msg);
@@ -58,15 +43,15 @@ fn check(bytes: &[u8], expected: &str) -> Result<()> {
     Ok(())
 }
 
-struct Entity {
-    row: Value,
-    shape: Geom,
+pub(super) struct Entity {
+    pub(super) row: Value,
+    pub(super) shape: Geom,
 }
-type Index = BTreeMap<String, Entity>;
+pub(super) type Index = BTreeMap<String, Entity>;
 
 /// An unresolved format has an explicit compatibility result. Validation
 /// failures never trigger Python fallback.
-fn index(bytes: &[u8], unit: Unit) -> Result<Option<Index>> {
+pub(super) fn index(bytes: &[u8], unit: Unit) -> Result<Option<Index>> {
     let report = match (Inspect {
         units: unit,
         crs_code: 3857,
@@ -121,13 +106,13 @@ fn index(bytes: &[u8], unit: Unit) -> Result<Option<Index>> {
     Ok(Some(out))
 }
 
-fn same_mapping(a: &Value, b: &Value) -> bool {
+pub(super) fn same_mapping(a: &Value, b: &Value) -> bool {
     ["entity", "layer", "family"]
         .iter()
         .all(|&key| a[key] == b[key])
 }
 
-fn linked(base: &Index, mapping: &Value) -> Result<BTreeMap<String, String>> {
+pub(super) fn linked(base: &Index, mapping: &Value) -> Result<BTreeMap<String, String>> {
     let rows = mapping
         .as_array()
         .ok_or_else(|| invalid("Native delta requires complete one-to-one mapping"))?;
@@ -161,30 +146,6 @@ fn linked(base: &Index, mapping: &Value) -> Result<BTreeMap<String, String>> {
     Ok(links)
 }
 
-fn transform(mut shape: Geom, placement: &Placement) -> Result<Geom> {
-    let point = |p: &mut Point| -> Result<()> {
-        *p = placement.web_point(*p).map_err(georef)?;
-        Ok(())
-    };
-    match &mut shape {
-        Geom::Point(p) => point(p)?,
-        Geom::Line(points) => {
-            for p in points {
-                point(p)?;
-            }
-        }
-        Geom::Polygon(rings) => {
-            for p in rings.iter_mut().flatten() {
-                point(p)?;
-            }
-        }
-    }
-    let geometry = serde_json::to_value(&shape)?;
-    geometry_wkt(geometry.as_object(), shape.family())
-        .map_err(|_| WorkerError::coded("INVALID_GEOMETRY", "Invalid placed CAD geometry"))?;
-    Ok(shape)
-}
-
 impl Preview {
     pub(crate) fn run(&self, original: &[u8], candidate: &[u8]) -> Result<Value> {
         check(original, &self.original_sha)?;
@@ -197,36 +158,8 @@ impl Preview {
                 "GIS base diverged; review conflict",
             ));
         }
-        if self.document_id.is_nil() || !(1..=20).contains(&self.version) {
-            return Err(georef("Unsupported explicit grid profile"));
-        }
-        let meta: PlacementMeta = serde_json::from_value(self.entity_summary["placement"].clone())
-            .map_err(|_| georef("Missing reviewed CAD placement"))?;
-        if meta.algorithm != "similarity-grid-2d-v1" {
-            return Err(georef("Missing reviewed CAD placement"));
-        }
-        let (crs, controls, web) = match &meta.native_reference {
-            Some(native) => (
-                native.crs_code,
-                native.controls.as_slice(),
-                Some(meta.controls.as_slice()),
-            ),
-            None => (meta.crs_code, meta.controls.as_slice(), None),
-        };
-        let placement = fit_web(
-            crs,
-            meta.units,
-            controls,
-            web,
-            meta.tolerance_grid_m,
-            meta.max_scale_deviation,
-        )
-        .map_err(georef)?;
-        let unit = match meta.units {
-            CadUnit::Meter => Unit::Meter,
-            CadUnit::Centimeter => Unit::Centimeter,
-            CadUnit::Millimeter => Unit::Millimeter,
-        };
+        let placement = placement::reviewed(&self.entity_summary, self.document_id, self.version)?;
+        let unit = placement::unit(placement.unit());
         let Some(base) = index(original, unit)? else {
             return Ok(json!({"requires_format_adapter":true}));
         };
@@ -253,7 +186,9 @@ impl Preview {
             if ops.len() >= 1000 {
                 return Err(invalid("Native delta exceeds 1000 updates"));
             }
-            let shape = transform(new.shape.clone(), &placement)?;
+            let shape = placement::transform(new.shape.clone(), |p| {
+                placement.web_point(p).map_err(placement::georef)
+            })?;
             ops.push(json!({"op_type":"update","feature_id":links[&handle],"geometry":shape}));
         }
         Ok(json!({"ok":true,"operations":ops}))
