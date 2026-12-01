@@ -642,6 +642,7 @@ fn run_step(
         timeout,
         None,
         None,
+        None,
         cancelled,
     )
 }
@@ -672,6 +673,7 @@ pub(super) fn run_cuda_step(
         max_processes,
         timeout,
         Some(gpu_uuid),
+        None,
         None,
         cancelled,
     )
@@ -735,9 +737,191 @@ pub(super) fn run_pdal_pipeline(
         limits.timeout,
         None,
         Some(&runtime),
+        None,
         cancelled,
     )
 }
+/// Fixed raster operations on a host-owned private stage. No user CLI arguments.
+#[cfg(windows)]
+pub(super) enum RasterAction {
+    Convert {
+        tiled: bool,
+        elevation: bool,
+        block: u16,
+        threads: u8,
+    },
+    Info,
+    Validate,
+    Decode {
+        elevation: bool,
+    },
+    Window {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        elevation: bool,
+    },
+}
+#[cfg(windows)]
+pub(super) fn run_gdal(
+    root: &Path,
+    binary: &Path,
+    runtime: &Path,
+    action: RasterAction,
+    limits: Limits,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    let runtime = runtime.canonicalize()?;
+    plain_path(&runtime, &runtime, true)?;
+    plain_path(&runtime, &runtime.join("bin"), true)?;
+    plain_path(&runtime, &runtime.join("share"), true)?;
+    plain_path(&runtime, &runtime.join("share/proj"), true)?;
+    plain_path(&runtime, &runtime.join("share/proj/proj.db"), false)?;
+    pdal_gdal_data(&runtime)?;
+    let (exe, args, capture): (&str, Vec<OsString>, Option<&str>) = match action {
+        RasterAction::Convert {
+            tiled,
+            elevation,
+            block,
+            threads,
+        } => {
+            if !matches!(block, 256 | 512 | 1024)
+                || !(1..=16).contains(&threads)
+                || tiled && elevation
+            {
+                return Err(Error::Invalid);
+            }
+            let input = if tiled { "mosaic.vrt" } else { "input.tif" };
+            plain_path(root, &root.join(input), false)?;
+            let mut a =
+                super::mosaic_export::cog_args(block, threads).map_err(|_| Error::Invalid)?;
+            a.truncate(a.len() - 2);
+            a.extend([
+                "-co".into(),
+                "OVERVIEWS=IGNORE_EXISTING".into(),
+                "-co".into(),
+                "PREDICTOR=NO".into(),
+                "-co".into(),
+                "INTERLEAVE=PIXEL".into(),
+                "-q".into(),
+                "-strict".into(),
+                input.into(),
+                "output.cog.tif".into(),
+            ]);
+            ("gdal_translate.exe", a, None)
+        }
+        RasterAction::Info => (
+            "gdalinfo.exe",
+            vec![
+                "-json".into(),
+                "-nofl".into(),
+                "-noct".into(),
+                "-norat".into(),
+                "output.cog.tif".into(),
+            ],
+            Some("info.json"),
+        ),
+        RasterAction::Validate => (
+            "gdal.exe",
+            vec![
+                "driver".into(),
+                "cog".into(),
+                "validate".into(),
+                "--full-check".into(),
+                "yes".into(),
+                "output.cog.tif".into(),
+            ],
+            Some("validate.log"),
+        ),
+        RasterAction::Decode { elevation } => (
+            "gdal_translate.exe",
+            vec![
+                "-q".into(),
+                "-strict".into(),
+                "-of".into(),
+                "ENVI".into(),
+                "-co".into(),
+                "INTERLEAVE=BIP".into(),
+                "-co".into(),
+                "SUFFIX=ADD".into(),
+                "-ot".into(),
+                if elevation {
+                    "Float32".into()
+                } else {
+                    "Byte".into()
+                },
+                "output.cog.tif".into(),
+                "decoded.raw".into(),
+            ],
+            None,
+        ),
+        RasterAction::Window {
+            x,
+            y,
+            width,
+            height,
+            elevation,
+        } => {
+            if width == 0
+                || height == 0
+                || width > 1024
+                || height > 1024
+                || x.checked_add(width).is_none()
+                || y.checked_add(height).is_none()
+            {
+                return Err(Error::Invalid);
+            }
+            (
+                "gdal_translate.exe",
+                vec![
+                    "-q".into(),
+                    "-strict".into(),
+                    "-of".into(),
+                    "ENVI".into(),
+                    "-co".into(),
+                    "INTERLEAVE=BIP".into(),
+                    "-co".into(),
+                    "SUFFIX=ADD".into(),
+                    "-ot".into(),
+                    if elevation {
+                        "Float32".into()
+                    } else {
+                        "Byte".into()
+                    },
+                    "-srcwin".into(),
+                    x.to_string().into(),
+                    y.to_string().into(),
+                    width.to_string().into(),
+                    height.to_string().into(),
+                    "output.cog.tif".into(),
+                    "window.raw".into(),
+                ],
+                None,
+            )
+        }
+    };
+    if binary != runtime.join("bin").join(exe).canonicalize()? {
+        return Err(Error::Invalid);
+    }
+    if !matches!(action, RasterAction::Convert { .. }) {
+        plain_path(root, &root.join("output.cog.tif"), false)?;
+    }
+    let capture = capture.map(|name| root.join(name));
+    run_step_inner(
+        root,
+        binary,
+        &args,
+        limits.address_space_bytes,
+        16,
+        limits.timeout,
+        None,
+        Some(&runtime),
+        capture.as_deref(),
+        cancelled,
+    )
+}
+
 #[cfg(windows)]
 fn run_step_inner(
     root: &Path,
@@ -748,11 +932,19 @@ fn run_step_inner(
     timeout: std::time::Duration,
     gpu_uuid: Option<&str>,
     pdal_runtime: Option<&Path>,
+    capture: Option<&Path>,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
-    use std::{os::windows::ffi::OsStrExt, ptr::null, time::Instant};
+    use std::{
+        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+        ptr::{null, null_mut},
+        time::Instant,
+    };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Foundation::{
+            CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
+        },
         System::{
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -761,9 +953,13 @@ fn run_step_inner(
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             },
             Threading::{
-                CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess,
-                WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-                CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, STARTUPINFOW,
+                CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
+                GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread,
+                TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW,
+                CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+                LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+                STARTUPINFOW,
             },
         },
     };
@@ -820,11 +1016,42 @@ fn run_step_inner(
     }
     if let Some(runtime) = pdal_runtime {
         // Do not inherit developer shell, plugin, network or unrelated PATH settings.
-        let path = std::env::join_paths([runtime.join("bin"), system_path.join("System32")])
-            .map_err(|_| Error::Invalid)?;
+        let mut paths = vec![runtime.join("bin")];
+        if binary.file_name() == Some(OsStr::new("gdal.exe")) {
+            // Installed QGIS's full COG validator uses its bundled Python.
+            // Explicit trusted runtime only; no user-site packages or inherited Python paths.
+            for dir in [
+                "apps",
+                "apps/Python312",
+                "apps/Python312/Lib",
+                "apps/Python312/Lib/encodings",
+                "apps/Python312/Lib/site-packages",
+                "apps/Python312/Lib/site-packages/osgeo",
+            ] {
+                plain_path(runtime, &runtime.join(dir), true)?;
+            }
+            for file in [
+                "apps/Python312/Lib/encodings/__init__.py",
+                "apps/Python312/Lib/site-packages/osgeo/__init__.py",
+            ] {
+                plain_path(runtime, &runtime.join(file), false)?;
+            }
+            let py = runtime.join("apps/Python312");
+            paths.push(py.clone());
+            variables.extend([
+                ("PYTHONHOME", py.as_os_str().to_owned()),
+                ("PYTHONPATH", py.join("Lib/site-packages").into_os_string()),
+                ("PYTHONNOUSERSITE", OsString::from("1")),
+                ("PYTHONDONTWRITEBYTECODE", OsString::from("1")),
+            ]);
+        }
+        paths.push(system_path.join("System32"));
+        let path = std::env::join_paths(paths).map_err(|_| Error::Invalid)?;
         variables.extend([
             ("GDAL_DATA", pdal_gdal_data(runtime)?.into_os_string()),
             ("GDAL_DRIVER_PATH", OsString::from("disable")),
+            ("GDAL_PAM_ENABLED", OsString::from("NO")),
+            ("GDAL_CACHEMAX", OsString::from("128")),
             ("PATH", path),
             ("PROJ_DATA", runtime.join("share/proj").into_os_string()),
             ("PROJ_NETWORK", OsString::from("OFF")),
@@ -875,24 +1102,101 @@ fn run_step_inner(
         {
             return Err(err());
         }
-        let mut startup: STARTUPINFOW = std::mem::zeroed();
-        startup.cb = std::mem::size_of_val(&startup) as u32;
+        let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        let mut flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+        let mut inherited = Vec::<Owned>::new();
+        let mut handles = Vec::<HANDLE>::new();
+        let mut attr_storage = Vec::<usize>::new();
+        struct Attr(LPPROC_THREAD_ATTRIBUTE_LIST);
+        impl Drop for Attr {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        DeleteProcThreadAttributeList(self.0);
+                    }
+                }
+            }
+        }
+        let mut attribute = Attr(null_mut());
+        if let Some(path) = capture {
+            // Only the three explicit stdio handles are inheritable by this child.
+            // Never inherit arbitrary application handles or invoke a shell.
+            let stdout = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            let stderr = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path.with_extension("stderr.log"))?;
+            let stdin = std::fs::File::open("NUL")?;
+            for file in [&stdin, &stdout, &stderr] {
+                let mut handle = null_mut();
+                if DuplicateHandle(
+                    GetCurrentProcess(),
+                    file.as_raw_handle().cast(),
+                    GetCurrentProcess(),
+                    &mut handle,
+                    0,
+                    1,
+                    DUPLICATE_SAME_ACCESS,
+                ) == 0
+                {
+                    return Err(err());
+                }
+                inherited.push(Owned(handle));
+                handles.push(handle);
+            }
+            let mut size = 0usize;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+            if size == 0 || size > 65536 {
+                return Err(err());
+            }
+            attr_storage.resize(size.div_ceil(std::mem::size_of::<usize>()), 0);
+            let list = attr_storage.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err(err());
+            }
+            attribute.0 = list;
+            if UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                handles.len() * std::mem::size_of::<HANDLE>(),
+                null_mut(),
+                null(),
+            ) == 0
+            {
+                return Err(err());
+            }
+            startup.lpAttributeList = list;
+            startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = handles[0];
+            startup.StartupInfo.hStdOutput = handles[1];
+            startup.StartupInfo.hStdError = handles[2];
+            flags |= EXTENDED_STARTUPINFO_PRESENT;
+        }
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         if CreateProcessW(
             executable.as_ptr(),
             command.as_mut_ptr(),
             null(),
             null(),
-            0,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            i32::from(capture.is_some()),
+            flags,
             env.as_ptr().cast(),
             cwd.as_ptr(),
-            &startup,
+            &startup.StartupInfo,
             &mut pi,
         ) == 0
         {
             return Err(err());
         }
+        drop(attribute);
+        drop(inherited);
         let process = Owned(pi.hProcess);
         let thread = Owned(pi.hThread);
         if AssignProcessToJobObject(job.0, process.0) == 0 {
@@ -908,6 +1212,15 @@ fn run_step_inner(
         }
         let started = Instant::now();
         loop {
+            if capture.is_some_and(|p| {
+                [p.to_owned(), p.with_extension("stderr.log")]
+                    .iter()
+                    .any(|f| std::fs::metadata(f).is_ok_and(|m| m.len() > 4 << 20))
+            }) {
+                TerminateJobObject(job.0, 1);
+                WaitForSingleObject(process.0, 5000);
+                return Err(Error::Limit);
+            }
             if cancelled() || started.elapsed() >= timeout {
                 let cancel = started.elapsed() < timeout;
                 TerminateJobObject(job.0, 1);
