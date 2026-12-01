@@ -79,7 +79,7 @@ async function waitFor<T>(
 }
 ```
 
-See `condition-based-waiting-example.ts` in this directory for complete implementation with domain-specific helpers (`waitForEvent`, `waitForEventCount`, `waitForEventMatch`) from actual debugging session.
+Implement condition-based helpers around the actual OpenVietGIS test events and cancellation semantics; the upstream Lace-specific example is intentionally not imported.
 
 ## Common Mistakes
 
