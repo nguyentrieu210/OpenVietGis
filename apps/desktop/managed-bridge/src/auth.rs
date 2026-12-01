@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use sha2::{Digest, Sha256};
 use std::{
     sync::Mutex,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use url::Url;
 use uuid::Uuid;
@@ -14,6 +14,14 @@ use zeroize::Zeroizing;
 
 const CLIENT_ID: &str = "openvietgis-desktop";
 const TTL: Duration = Duration::from_secs(300);
+fn original_deadline_alive(instant: Instant, wall: SystemTime) -> bool {
+    // Windows monotonic clocks can behave differently around suspend.
+    // Never extend an in-flight PKCE grant via suspend or wall-clock rollback.
+    let Ok(wall_elapsed) = SystemTime::now().duration_since(wall) else {
+        return false;
+    };
+    instant.elapsed().max(wall_elapsed) <= TTL
+}
 
 fn random_token() -> Zeroizing<String> {
     let mut bytes = Zeroizing::new([0u8; 32]);
@@ -41,11 +49,12 @@ pub struct NativeGrant {
     pub(crate) verifier: Zeroizing<String>,
     pub(crate) origin: String,
     pub(crate) device: Uuid,
-    accepted: Instant,
+    issued: Instant,
+    issued_wall: SystemTime,
 }
 impl NativeGrant {
     pub fn alive(&self) -> bool {
-        self.accepted.elapsed() <= TTL
+        original_deadline_alive(self.issued, self.issued_wall)
     }
 }
 struct Pending {
@@ -54,6 +63,7 @@ struct Pending {
     state: Zeroizing<String>,
     verifier: Zeroizing<String>,
     issued: Instant,
+    issued_wall: SystemTime,
 }
 #[derive(Default)]
 struct State {
@@ -83,6 +93,7 @@ impl AuthorizationGate {
             state: random_token(),
             verifier: random_token(),
             issued: Instant::now(),
+            issued_wall: SystemTime::now(),
         };
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes()));
         url.query_pairs_mut()
@@ -100,7 +111,7 @@ impl AuthorizationGate {
     pub fn accept_callback(&self, raw: &str) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| "MANAGED_AUTH_LOCKED")?;
         let pending = state.pending.take().ok_or("MANAGED_AUTH_NO_PENDING")?;
-        if pending.issued.elapsed() > TTL {
+        if !original_deadline_alive(pending.issued, pending.issued_wall) {
             return Err("MANAGED_AUTH_EXPIRED");
         }
         let callback = canonical_desktop_callback(raw, &pending.origin)?;
@@ -129,7 +140,8 @@ impl AuthorizationGate {
             verifier: pending.verifier,
             origin: pending.origin,
             device: pending.device,
-            accepted: Instant::now(),
+            issued: pending.issued,
+            issued_wall: pending.issued_wall,
         });
         Ok(())
     }
@@ -142,7 +154,7 @@ impl AuthorizationGate {
                 if state
                     .pending
                     .as_ref()
-                    .is_some_and(|p| p.issued.elapsed() <= TTL) =>
+                    .is_some_and(|p| original_deadline_alive(p.issued, p.issued_wall)) =>
             {
                 "waiting_for_browser"
             }
@@ -242,6 +254,24 @@ mod tests {
             .unwrap();
         gate.cancel();
         assert_eq!(gate.status(), "not_authorized");
+    }
+    #[test]
+    fn completed_callback_never_extends_the_original_pkce_expiry() {
+        let gate = AuthorizationGate::default();
+        let url = gate
+            .begin("https://gis.example.invalid", Uuid::new_v4())
+            .unwrap();
+        let code = format!("ovg_mc_{}", URL_SAFE_NO_PAD.encode([82; 32]));
+        let callback = browser_callback(&url, &code);
+        gate.accept_callback(&callback).unwrap();
+        {
+            let mut state = gate.state.lock().unwrap();
+            let received = state.received.as_mut().unwrap();
+            received.issued = Instant::now() - TTL - Duration::from_secs(1);
+            received.issued_wall = SystemTime::now() - TTL - Duration::from_secs(1);
+        }
+        assert_eq!(gate.status(), "not_authorized");
+        assert_eq!(gate.take_native_grant().err(), Some("MANAGED_AUTH_EXPIRED"));
     }
     #[test]
     fn origin_is_canonical_https_and_device_belongs_to_native() {
