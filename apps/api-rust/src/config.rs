@@ -33,6 +33,7 @@ pub struct AppConfig {
     pub web_base_url: String,
     pub api_public_base_url: String,
     pub oidc_providers: BTreeMap<String, OidcProvider>,
+    pub kanidm_headless_enabled: bool,
     pub csrf_secret: Option<String>,
     pub bootstrap_secret: Option<String>,
     pub artifact_store_dir: PathBuf,
@@ -70,6 +71,7 @@ impl Default for AppConfig {
             web_base_url: "http://127.0.0.1:5173".to_string(),
             api_public_base_url: "http://127.0.0.1:8000".to_string(),
             oidc_providers: BTreeMap::new(),
+            kanidm_headless_enabled: false,
             csrf_secret: None,
             bootstrap_secret: None,
             artifact_store_dir: PathBuf::from("/tmp/openvietgis-artifacts"),
@@ -147,6 +149,8 @@ impl AppConfig {
                 }
             }
         }
+        cfg.kanidm_headless_enabled =
+            std::env::var("OPENVIETGIS_KANIDM_HEADLESS_ENABLED").as_deref() == Ok("true");
         cfg.csrf_secret = std::env::var("OPENVIETGIS_CSRF_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty());

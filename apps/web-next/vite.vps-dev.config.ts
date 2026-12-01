@@ -5,7 +5,7 @@ import {fileURLToPath} from "node:url";
 import {resolve,dirname} from "node:path";
 import baseConfig from "./vite.config.ts";
 
-const host="dev.openvietgis.cloud";
+const host="openvietgis.cloud";
 const root=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(root,"../..");
 const lab=resolve(repo,"apps/frontend-lab");
