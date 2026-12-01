@@ -41,6 +41,7 @@ export type DetachedPayload={title:string;project:string;mode:string;status:stri
 export type LocalPluginManifest={extension_key:string;version:string;api_compatibility:string;display_name:string;description:string;permissions:string[];commands:{id:string;label:string;required_permission:string}[];capabilities:string[]};
 export type ConnectedStatus={managed:boolean;cloud:boolean;reason:string;standalone_fallback:boolean;plugin_catalog:string;managed_candidate?:{isolated_sqlcipher:boolean;pkce_candidate:boolean;sync_coordinator:boolean;network_transport:boolean;os_keystore:boolean;identity_routes:boolean;real_two_client:boolean}};
 export const localPlugins={
+ catalog:()=>host().core.invoke<LocalPluginManifest[]>("desktop_plugin_catalog"),
  status:()=>host().core.invoke<ConnectedStatus>("desktop_connected_status"),
  manifest:(handle:string)=>host().core.invoke<LocalPluginManifest>("desktop_plugin_manifest",{handle}),
  run:(handle:string,expected:string,key:string,version:string,command:string,consent:boolean)=>host().core.invoke<{revision:string;data:unknown}>("desktop_plugin_run",{handle,expected,key,version,command,consent}),

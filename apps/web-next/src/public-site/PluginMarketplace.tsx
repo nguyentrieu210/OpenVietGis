@@ -1,3 +1,4 @@
+import {matchesPlugin} from "../plugins/catalog-search";
 import React,{useEffect,useState} from "react";
 import {listMarketplace,listMarketplaceV2,type MarketplaceRelease,type MarketplaceV2Metadata} from "@openvietgis/client-sdk";
 import {apiClient} from "../workbenches/app/api";
@@ -16,11 +17,11 @@ export function PluginMarketplace({lang,onOpen}:{lang:Lang;onOpen?:()=>void}){
   listMarketplace(apiClient).then(r=>{if(active)setV1({items:r.items,status:"ready"})}).catch(()=>{if(active)setV1({items:[],status:"error"})});
   listMarketplaceV2(apiClient,"web","1.0.0").then(r=>{if(active){setV2({items:r.items,status:"ready"});setRuntime(r.web_read_only_enabled===true)}}).catch(()=>{if(active)setV2({items:[],status:"error"})});return()=>{active=false};
  },[revision]);
- const match=(...parts:string[])=>parts.join(" ").toLocaleLowerCase(lang==="vi"?"vi-VN":"en").includes(query.trim().toLocaleLowerCase(lang==="vi"?"vi-VN":"en"));
+ const match=(...parts:string[])=>matchesPlugin(query,parts);
  const ordered=<T,>(items:T[],name:(x:T)=>string)=>[...items].sort((a,b)=>(sort==="name"?1:-1)*name(a).localeCompare(name(b),lang));
  const official=filter==="all"||filter==="official"?ordered(officialModules.filter(m=>match(m.display_name,m.extension_key,m.description??"","OpenVietGIS",m.extension_key==="house_numbering"?"Số nhà House numbering":"")),m=>m.display_name):[];
- const legacy=filter==="v2"||filter==="official"?[]:ordered(v1.items.filter(r=>match(r.manifest.display_name,r.publisher_name,r.manifest.description,r.manifest.extension_key)),r=>r.manifest.display_name);
- const modern=filter==="v1"||filter==="official"?[]:ordered(v2.items.filter(r=>match(r.envelope.extension_key,r.envelope.publisher_id,...r.envelope.platforms)),r=>r.envelope.extension_key);
+ const legacy=filter==="v2"||filter==="official"?[]:ordered(v1.items.filter(r=>match(r.manifest.display_name,r.publisher_name,r.manifest.description,r.manifest.extension_key,r.manifest.version)),r=>r.manifest.display_name);
+ const modern=filter==="v1"||filter==="official"?[]:ordered(v2.items.filter(r=>match(r.envelope.extension_key,r.envelope.publisher_id,r.envelope.version,...r.envelope.platforms)),r=>r.envelope.extension_key);
  const loading=(filter==="all"||filter==="v1")&&v1.status==="loading"||(filter==="all"||filter==="v2")&&v2.status==="loading";
  const error=(filter==="all"||filter==="v1")&&v1.status==="error"||(filter==="all"||filter==="v2")&&v2.status==="error";
  const count=official.length+legacy.length+modern.length;

@@ -161,6 +161,41 @@ await withStudio(async page => {
   assert.equal(free,second);
 });
 console.log("PASS Windows WebView2 SQLite project switch via CAD and Plugin, including occupied target and handle release");
+await withStudio(async page=>{
+  const {id,total}=await page.evaluate(async()=>{
+    const invoke=window.__TAURI__.core.invoke;
+    const {id}=await invoke("unified_create");
+    const {handle}=await invoke("unified_open",{id});
+    try{
+      for(const name of ["Đường tỉnh","Mốc khảo sát"]){
+        const {revision}=await invoke("unified_catalog",{handle});
+        await invoke("unified_add_layer",{handle,name,expected:revision});
+      }
+      return {id,total:(await invoke("unified_catalog",{handle})).layers.length};
+    }finally{await invoke("unified_close",{handle});}
+  });
+  await page.getByRole("navigation",{name:"Không gian làm việc"}).getByRole("button",{name:"Plugin",exact:true}).click();
+  const market=page.getByRole("region",{name:"Chợ ứng dụng"});
+  await market.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("kiem tra du an");
+  await market.getByText("Quyền khai báo (1)",{exact:true}).click();
+  await expect(market.getByText("ext.workspace_inspection.read",{exact:true})).toBeVisible();
+  await market.getByRole("button",{name:"Mở dự án để chạy lệnh"}).click();
+  const search=page.getByRole("dialog",{name:"Mở dự án"}).getByRole("textbox",{name:"Tìm dự án"});
+  await search.fill(id);await expect(page.locator(".ovg-ws-card")).toHaveCount(1);await search.press("Enter");
+  await market.getByRole("button",{name:"Thẻ",exact:true}).click();
+  const schema=market.getByRole("button",{name:"Kiểm tra schema",exact:true});
+  page.once("dialog",d=>d.dismiss());await schema.click();
+  await expect(market.getByRole("table")).toHaveCount(0);
+  page.once("dialog",d=>d.accept());await schema.click();
+  await expect(market.getByRole("table").getByRole("cell",{name:"Đường tỉnh",exact:true})).toBeVisible();
+  await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
+  await market.getByRole("button",{name:"Danh sách",exact:true}).click();
+  page.once("dialog",d=>d.accept());await market.getByRole("button",{name:"Tổng quan dự án",exact:true}).click();
+  const result=market.getByRole("region",{name:"Tổng quan dự án"});
+  await expect(result.getByText("Lớp dữ liệu",{exact:true})).toBeVisible();
+  assert.equal(await result.locator("dd").first().innerText(),String(total));
+});
+console.log("PASS native Studio catalog before project open, permission disclosure, consent and actual SQLite schema in card and list views");
 if (process.env.OVG_STUDIO_OGRINFO) {
   const [project] = await readdir(store,{withFileTypes:true});
   assert.ok(project?.isDirectory());

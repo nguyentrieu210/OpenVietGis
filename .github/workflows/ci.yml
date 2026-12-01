@@ -30,16 +30,19 @@ jobs:
         with:
           toolchain: 1.85.1
       - uses: Swatinem/rust-cache@v2
-      - name: Build native E08 backend once for this CI run
+      - name: Build the native API and DEM worker once for this CI run
         run: |
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgdal-dev
           cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
-          (cd target/debug && sha256sum openvietgis-api-rust > openvietgis-api-rust.sha256)
+          CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
+          (cd target/debug && sha256sum openvietgis-api-rust ovg-raster-worker > openvietgis-api-rust.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: native-api-${{ github.sha }}
           path: |
             target/debug/openvietgis-api-rust
+            target/debug/ovg-raster-worker
             target/debug/openvietgis-api-rust.sha256
           if-no-files-found: error
           retention-days: 2
@@ -93,7 +96,8 @@ jobs:
       - name: Verify exact candidate binary
         run: |
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-          chmod +x target/debug/openvietgis-api-rust
+          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker
+          echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
       - name: Install system GDAL runtime for raster fixtures
@@ -194,7 +198,8 @@ jobs:
       - name: Verify exact candidate binary
         run: |
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-          chmod +x target/debug/openvietgis-api-rust
+          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker
+          echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
       - name: Install system GDAL runtime for raster fixtures

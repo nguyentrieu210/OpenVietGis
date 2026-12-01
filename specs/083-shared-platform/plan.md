@@ -28,6 +28,10 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 >
 > Nghiệm thu chợ ứng dụng theo SPEC 075 từ hai phía. Tác giả đóng gói, khai báo quyền, phiên bản và host hỗ trợ, gửi duyệt và phát hành bản cập nhật. Người dùng tìm plugin, xem khả năng tương thích, giấy phép và quyền, cài theo tổ chức, bật cho dự án và chạy lệnh ngay trong workbench. Kiểm lại trên từng host đã khai báo, kể cả sau cập nhật, thu hồi quyền và gỡ plugin. Ghi rõ dữ liệu và thay đổi có thể quan sát được sau mỗi lệnh.
 >
+> Dùng cùng một Workbench cho Web và Studio. Khi chuyển máy, người dùng tìm lớp, gọi lệnh, quản lý plugin và đọc kết quả ở cùng vị trí. Kiểm bằng cùng một kịch bản trên trình duyệt và bản Studio đóng gói. Nút Lưu phải cho biết tên dự án, nơi dữ liệu được lưu, revision và cách mở lại. Nghiệm thu bằng cách đóng ứng dụng, mở lại, rồi so bản chỉnh thực tế trên PostGIS và SQLite. Khi host chưa hỗ trợ một lệnh, giải thích ngay tại thao tác đó.
+>
+> Giao cho người dùng nhiệm vụ tìm plugin theo tên tiếng Việt có dấu và không dấu, kiểm nhà phát hành, đọc quyền, cài vào đúng dự án, chạy một lệnh, kiểm kết quả rồi gỡ. Lặp lại trên từng host có hỗ trợ. Với Mobile, thử thao tác một tay trên bản đồ ngoài trời, nhập điểm bằng GNSS, chụp ảnh, lưu khi mất mạng và tìm lại sau khi khởi động lại. Ghi thiết bị, phiên bản VTools Pro dùng đối chiếu, số lần chạm và bước nào người dùng phải nhờ trợ giúp.
+>
 > Chuyển toàn bộ Python do dự án sở hữu sang Rust native. Kiểm kê cả nguồn, migration lịch sử, generator, kiểm thử, đoạn nhúng, subprocess, image và workflow. Ưu tiên đường production, thay cả caller và đối chiếu bằng dữ liệu cũ trước khi gỡ Python. Kiểm lại nâng cấp từ DB hiện hữu, rollback, CRS, quyền, giao thức, artifact và hành vi lỗi. Với SDK bên ngoài bắt buộc interpreter, ghi rõ ràng buộc host và thiết kế điểm tích hợp native. Chỉ đánh dấu hoàn tất khi đã kiểm cả mã được Git theo dõi lẫn môi trường dựng và chạy sản phẩm.
 
 ## Các bước triển khai
@@ -275,3 +279,9 @@ PDF hồ sơ gồm phần thông tin có thể tìm kiếm và ba sơ đồ. DOC
 Từ CAD, 3D, Phân tích, Plugin và In & xuất bản, mở hộp **Mở dự án** bằng menu hoặc `OPEN`. Tìm theo mã đầy đủ rồi nhấn Enter khi còn một kết quả. Studio đọc danh mục lớp và tài nguyên của kho đích trước khi đóng phiên hiện tại. Hủy thao tác hoặc bị trình CAD từ chối đóng phiên phải giữ bản nháp tại dự án nguồn.
 
 Bài `apps/web-next/spec074-studio-edit-smoke.mjs` chạy Chromium với IPC fixture, kiểm bản nháp khi hủy, khi bị từ chối và sau khi chuyển thành công. Bài `apps/web-next/spec083-studio-webview2-smoke.mjs` chạy EXE Windows với hai kho SQLite thật. Giữ một handle trên kho đích, kiểm lỗi trong hộp chọn, mở lại khi handle được trả và chuyển về kho đầu từ Plugin. Bài Web `qgis-parity-keyboard-smoke.mjs` ở chế độ `OVG_RIBBON_ONLY=1` kiểm đổi tổ chức, lọc dấu tiếng Việt và mở bằng mã.
+
+## Chợ plugin từ Workbench đến Studio ngoại tuyến
+
+Web và Studio dùng chung thành phần danh mục, tìm kiếm, chế độ danh sách/thẻ, quyền và lệnh. Trong Chromium với phản hồi API mô phỏng, nhập `do dac duong` tìm được plugin đối tác, lọc theo trạng thái cài của dự án và thử lại sau khi tải lỗi. Trên Studio Windows đã đóng gói thử, mở danh mục trước khi chọn dự án, từ chối rồi đồng ý chạy lệnh, đọc tên lớp từ schema SQLite và số lớp trong dự án. Các lệnh trên máy dùng plugin đi kèm với Studio. Cài plugin đối tác trên Studio còn mở.
+
+Android/iOS dùng tên hiển thị và tên nhà phát hành từ kết quả tìm kiếm của API Rust. API lọc theo host và phiên bản SDK trước khi trả kết quả. Đã kiểm Flutter analyzer và truy vấn metadata tổng hợp. Bằng chứng thao tác trên điện thoại và cài gói đối tác trên từng host vẫn cần bổ sung.

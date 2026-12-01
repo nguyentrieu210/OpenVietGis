@@ -24,6 +24,10 @@ try{
  const saved=[],edits=[],processingRequests=[];let domainCalls=0;let restricted=false,pluginActive=process.env.OVG_PLUGIN071_ONLY==="1",pluginCompatible=true,holdSave=false,releaseSave;
  const ver=()=>({id,filename:"building.dxf",format:"dxf",version:saved.length+1,byte_size:40,sha256:"a".repeat(64),created_at:"2026-01-01T00:00:00Z"});
  const lifecycle=[];
+ let marketUnavailable=true;
+ const partnerRelease={publisher_id:"survey",publisher_name:"Đội Đo Đạc",signature:"test-signature",
+  manifest:{extension_key:"partner_survey",display_name:"Bản đồ đường tỉnh",version:"1.3.0",description:"Đo tuyến",api_compatibility:"1.x",
+   permissions:[],commands:[],entity_schemas:{},capabilities:["host_context"],ui_contributions:[]}};
  const activeManifest={id:"manifest",extension_key:"house_numbering",version:"2.0.0",api_compatibility:"1.x",enabled:true};
  const activation=()=>({id:"activation",manifest_id:activeManifest.id,extension_key:activeManifest.extension_key,manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:pluginActive?"active":"disabled"});
  await page.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
@@ -38,6 +42,10 @@ try{
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Spatial project",status:"active"}];
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:process.env.OVG_SHELL_ONLY==="1"?{longitude:105,latitude:20,zoom:7,bearing:0,pitch:0,crs:4326}:null}};
+  else if(p.endsWith("/marketplace/catalog")&&process.env.OVG_PLUGIN071_ONLY==="1"){
+    if(marketUnavailable)return route.fulfill({status:503,json:{detail:"unavailable"}});
+    body={items:[partnerRelease]};
+  }
   else if(p==="/api/v1/organizations/"+org+"/extensions/manifests"&&m==="GET")body={items:[activeManifest]};
   else if(p==="/api/v1/organizations/"+org+"/projects/"+pid+"/extensions/house_numbering/disable"&&m==="POST"){
     assert.equal(route.request().headers()["x-openvietgis-csrf"],"fixture-csrf");
@@ -185,6 +193,18 @@ try{
   const manager=page.getByRole("dialog",{name:"Chợ ứng dụng"});await manager.waitFor();
   await manager.getByRole("group",{name:"Danh sách plugin"}).waitFor();
   const findApp=manager.getByRole("searchbox",{name:"Tìm ứng dụng"});
+  const releases=manager.locator(".partner-marketplace");
+  await expect(releases.getByRole("alert")).toContainText("Không đọc được danh mục");
+  marketUnavailable=false;
+  await releases.getByRole("button",{name:"Thử lại"}).click();
+  await findApp.fill("do dac duong");
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toBeVisible();
+  await expect(releases.getByRole("button",{name:"Cài vào tổ chức"})).toBeVisible();
+  await manager.getByRole("tab",{name:"Đã cài",exact:true}).click();
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toHaveCount(0);
+  await manager.getByRole("tab",{name:"Chưa cài",exact:true}).click();
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toBeVisible();
+  await manager.getByRole("tab",{name:"Tất cả",exact:true}).click();
   await findApp.fill("so nha");
   await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
   await findApp.fill("house_numbering");
