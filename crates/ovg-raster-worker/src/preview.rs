@@ -1,6 +1,6 @@
 use super::{open_tiff, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use gdal::{raster::Buffer, DriverManager, Metadata};
+use gdal::{raster::Buffer, Dataset, DriverManager, Metadata};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io, path::Path};
@@ -43,7 +43,7 @@ fn grayscale(values: &[f64], mask: &[u8]) -> Vec<u8> {
     pixels
 }
 
-pub(super) fn inspect(path: &Path) -> Result<Value> {
+pub(super) fn unreferenced(path: &Path) -> Result<Dataset> {
     let ds = open_tiff(path, 32 * 1024 * 1024)?;
     let (w, h) = ds.raster_size();
     let bands = ds.raster_count();
@@ -72,6 +72,17 @@ pub(super) fn inspect(path: &Path) -> Result<Value> {
             return Err("Complex-valued raster is unsupported".into());
         }
     }
+    Ok(ds)
+}
+
+pub(super) fn inspect(path: &Path) -> Result<Value> {
+    let ds = unreferenced(path)?;
+    inspect_dataset(&ds, path)
+}
+
+pub(super) fn inspect_dataset(ds: &Dataset, path: &Path) -> Result<Value> {
+    let (w, h) = ds.raster_size();
+    let bands = ds.raster_count();
     let ratio = (512. / w.max(h) as f64).min(1.);
     let side = |n| ((n as f64 * ratio).round_ties_even() as usize).max(1);
     let size = (side(w), side(h));

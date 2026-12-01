@@ -3,6 +3,7 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use serde_json::{json, Value};
 use std::{error::Error, ffi::CString, path::Path, ptr};
 
+mod georeference;
 mod preview;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -19,6 +20,7 @@ fn limits() -> Result<()> {
     for (which, soft, hard) in [
         (libc::RLIMIT_AS, MEMORY, MEMORY),
         (libc::RLIMIT_CPU, 22, 24),
+        (libc::RLIMIT_FSIZE, 32 * 1024 * 1024, 32 * 1024 * 1024),
     ] {
         let limit = libc::rlimit {
             rlim_cur: soft as _,
@@ -268,6 +270,7 @@ fn run() -> Result<Value> {
         ("GDAL_NUM_THREADS", "1"),
         ("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR"),
         ("GDAL_PAM_ENABLED", "NO"),
+        ("GDAL_TIFF_INTERNAL_MASK", "YES"),
     ] {
         gdal::config::set_config_option(key, value)?;
     }
@@ -275,10 +278,15 @@ fn run() -> Result<Value> {
         gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
         gdal_sys::OSRSetPROJEnableNetwork(0);
     }
-    match (args.next(), args.next()) {
-        (None, None) => terrain(Path::new(&first)),
-        (Some(path), None) if first == "--inspect" => preview::inspect(Path::new(&path)),
-        _ => Err("Expected one staged GeoTIFF".into()),
+    match (args.next(), args.next(), args.next(), args.next()) {
+        (None, None, None, None) => terrain(Path::new(&first)),
+        (Some(path), None, None, None) if first == "--inspect" => {
+            preview::inspect(Path::new(&path))
+        }
+        (Some(source), Some(config), Some(output), None) if first == "--solve" => {
+            georeference::solve(Path::new(&source), Path::new(&config), Path::new(&output))
+        }
+        _ => Err("Expected a staged GeoTIFF or bounded GCP solve".into()),
     }
 }
 

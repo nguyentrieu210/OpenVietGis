@@ -37,8 +37,6 @@ const MAX_OUTPUT: usize = 128 * MIB;
 const WORKER: &str = include_str!("../../api/openvietgis_api/adapters/formats/raster_worker.py");
 const PERSISTENT: &str =
     include_str!("../../api/openvietgis_api/adapters/formats/persistent_raster_worker.py");
-const GEOREF: &str =
-    include_str!("../../api/openvietgis_api/adapters/formats/georeference_worker.py");
 static GATE: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -185,7 +183,6 @@ async fn worker(
     for (name, source) in [
         ("raster_worker.py", WORKER),
         ("persistent_raster_worker.py", PERSISTENT),
-        ("georeference_worker.py", GEOREF),
     ] {
         tokio::fs::write(scratch.path(name), source)
             .await
@@ -556,16 +553,14 @@ async fn georeference(
         tokio::fs::write(&cfg, config.to_string())
             .await
             .map_err(|_| invalid("Raster workspace unavailable"))?;
-        worker(
+        native_worker(
             &scratch,
-            "georeference_worker.py",
             &[
-                src.to_string_lossy().into_owned(),
-                cfg.to_string_lossy().into_owned(),
-                output.to_string_lossy().into_owned(),
+                OsStr::new("--solve"),
+                src.as_os_str(),
+                cfg.as_os_str(),
+                output.as_os_str(),
             ],
-            false,
-            28,
             4 * MIB,
         )
         .await?
