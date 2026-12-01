@@ -124,8 +124,7 @@ const manifest={format:1,release_qualified:false,mode:qa?"offline-qa":"managed-c
  commit,tree,identifier,rust:version,profile,identity:receipt.parent,frontend,lockfiles:locks,
  files:{"OpenVietGIS-Studio.exe":{bytes:statSync(studio).size,sha256:hashFile(studio)},
  "managed/OpenVietGIS-ManagedHost.exe":{bytes:statSync(native).size,sha256:sidecarHash}},
- package_preflight:receipt,qa_smoke:"not-run"};
-copyFileSync(path.join(root,"tools","windows-managed-protocol.ps1"),path.join(out,"Register-OpenVietGISManaged.ps1"));
+ package_preflight:receipt,protocol_registration:{scope:"current-user-only",existing_handler:"refuse",commands:qa?["--managed-protocol-register-qa","--managed-protocol-unregister-qa"]:["--managed-protocol-register","--managed-protocol-unregister"]},qa_smoke:"not-run"};
 const publish=()=>writeFileSync(path.join(out,"package-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
 publish();
 if(flags.includes("--qa-smoke")){

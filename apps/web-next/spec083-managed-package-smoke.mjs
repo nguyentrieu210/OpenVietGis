@@ -17,10 +17,11 @@ assert.equal(manifest.identifier,"cloud.openvietgis.qa.managed."+namespace);
 const ownerRoot=path.join(process.env.LOCALAPPDATA,manifest.identifier,"standalone");
 assert.equal((await readdir(ownerRoot).catch(error=>{if(error.code==="ENOENT")return [];throw error})).length,0);
 let selectedOperation;
-const registryScript=path.join(output,"Register-OpenVietGISManaged.ps1");
-function registry(mode){
- const result=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-File",registryScript,"-PackageRoot",output,"-Mode",mode,"-TransientQa"],{windowsHide:true,stdio:"inherit",timeout:20000});
- assert.equal(result.status,0,"Owned transient callback registration "+mode);
+function registry(mode,expectSuccess=true){
+ const flag=mode==="Register"?"--managed-protocol-register-qa":"--managed-protocol-unregister-qa";
+ const result=spawnSync(exe,[flag],{windowsHide:true,stdio:"pipe",encoding:"utf8",timeout:20000});
+ assert.equal(result.status,expectSuccess?0:1,"Owned transient callback registration "+mode);
+ if(expectSuccess)assert.equal(result.stdout.trim(),"MANAGED_PROTOCOL_OK");
 }
 async function withStudio(check){
  const webview=await mkdtemp(path.join(tmpdir(),"ovg-managed-webview2-"));
@@ -68,6 +69,8 @@ async function withStudio(check){
 }
 registry("Register");
 try {
+registry("Register",false); // Atomic existing-key check: never overwrite.
+
 await withStudio(async(page,workbench)=>{
  // Prove actual Windows URL activation reaches this native instance but
  // cannot invent an authorization session without a matching PKCE request.

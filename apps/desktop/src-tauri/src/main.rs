@@ -2,6 +2,9 @@
 mod host;
 #[path="platform/managed_launcher.rs"]
 mod managed_launcher;
+#[cfg(all(windows,feature="managed-candidate"))]
+#[path="platform/managed_protocol.rs"]
+mod managed_protocol;
 #[path="processing/w3_processing.rs"]
 mod w3_processing;
 #[path="processing/layout_pdf.rs"]
@@ -478,6 +481,14 @@ fn main(){
     #[cfg(all(windows, feature="managed-candidate"))]
     {
         let args=std::env::args_os().collect::<Vec<_>>();
+        if args.len()==2 {
+            if let Some(result)=args[1].to_str().and_then(managed_protocol::cli){
+                match result {
+                    Ok(())=>{println!("MANAGED_PROTOCOL_OK");return}
+                    Err(error)=>{eprintln!("{error}");std::process::exit(1)}
+                }
+            }
+        }
         if args.len()==2 && args[1]=="--managed-package-check" {
             match managed_launcher::package_preflight(){
                 Ok(receipt)=>{println!("{}",receipt);return}
