@@ -4,7 +4,6 @@ import {readFileSync,existsSync,realpathSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {resolve,dirname} from "node:path";
 import baseConfig from "./vite.config.ts";
-import {publicPaths} from "./src/public-site/public-paths.ts";
 
 const host="dev.openvietgis.cloud";
 const root=dirname(fileURLToPath(import.meta.url));
@@ -16,16 +15,17 @@ const allowedSource=[root,lab,resolve(repo,"packages"),resolve(repo,"modules"),r
 if(existsSync(cacheDir))allowedSource.push(realpathSync(cacheDir));
 const isAllowedSource=(path:string)=>allowedSource.some(dir=>path===dir||path.startsWith(dir+"/"));
 
-const publicRoutes=new Set<string>(["/",...publicPaths,"/login","/register","/forgot-password","/auth/callback","/preview"]);
 const brandTypes:Record<string,string>={".svg":"image/svg+xml",".ico":"image/x-icon",".png":"image/png",".webmanifest":"application/manifest+json"};
-function usePublicShell(url:URL){
+function isApplicationDocument(url:URL){
  const path=url.pathname.replace(/\/$/,"")||"/";
- if(url.searchParams.get("developer")==="1"||url.searchParams.get("qgis_connect")==="1")return false;
- return publicRoutes.has(path);
+ // Every application document enters the same SPEC 084 Router. Static popout
+ // documents, worker/asset requests and the API are not application routes.
+ if(path==="/popout.html")return false;
+ return path==="/index.html"||path.endsWith(".html")||!path.split("/").at(-1)?.includes(".");
 }
 function publicShell():Plugin{
  return {
-  name:"ovg-vps-source-public-shell",
+  name:"ovg-vps-source-unified-shell",
   apply:"serve",
   configureServer(server){
    server.middlewares.use(async(req,res,next)=>{
@@ -51,7 +51,7 @@ function publicShell():Plugin{
      res.end(req.method==="HEAD"?undefined:readFileSync(source));
      return;
     }
-    if(!usePublicShell(url)||!String(req.headers.accept??"").includes("text/html"))return next();
+    if(!isApplicationDocument(url)||!String(req.headers.accept??"").includes("text/html"))return next();
     try{
      const entry="/@fs"+normalizePath(resolve(lab,"src/main.tsx"));
      const html=readFileSync(resolve(lab,"index.html"),"utf8")
@@ -70,7 +70,7 @@ function publicShell():Plugin{
 }
 
 export default defineConfig(mergeConfig(baseConfig,{
- root,base:"/",
+ root,base:"/",appType:"custom",
  cacheDir,
  plugins:[react(),publicShell()],
  server:{

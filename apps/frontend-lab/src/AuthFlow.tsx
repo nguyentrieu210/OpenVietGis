@@ -5,7 +5,7 @@ import {useLocation,useNavigate} from "react-router-dom";
 import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {apiClient} from "./api";
 import {Brand} from "./Brand";
-import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,publicCutover,topLevelAuth,type AuthMode} from "./route-policy";
+import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,topLevelAuth,type AuthMode} from "./route-policy";
 import {useSession} from "./session";
 
 type Props={mode:AuthMode;lang:"vi"|"en";onClose:()=>void};
@@ -23,6 +23,12 @@ export function AuthDialog({mode,lang,onClose}:Props){
    if(!Array.isArray(items)||!items.length){setStatus("error");return;}
    setProviders(items);
    const preferred=items.find(p=>p.id==="keycloak");
+   if(mode==="login"&&window.top===window.self){
+    const verified=await refresh();
+    if(!active)return;
+    if(verified.status==="active"){navigate(destination,{replace:true});return;}
+   }
+
    // The DEV issuer is on a different origin; avoid a redundant modal step
    // and use a genuine top-level OIDC navigation. Keep provider choice if
    // multiple providers are configured. Never treat a UI action as a session.
@@ -30,7 +36,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
     const session=await refresh();
     if(!active)return;
     if(session.status==="active"){
-     window.location.replace(destination);
+     navigate(destination,{replace:true});
      return;
     }
     if(session.status!=="disabled"){
@@ -43,7 +49,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    setStatus("ready");
   }).catch(()=>{if(active)setStatus("error");});
   return()=>{active=false;};
- },[revision,mode,destination,refresh]);
+ },[revision,mode,destination,refresh,navigate]);
  useEffect(()=>{requested.current=false;setHeight(mode==="register"?620:456);},[mode,provider,revision]);
  useEffect(()=>{setNotice("");},[mode,destination,revision]);
  useEffect(()=>{
@@ -55,7 +61,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    if(e.data?.type==="ovg:auth-cancelled"){setNotice(t("Đã hủy đăng nhập. Hãy thử lại.","Sign-in cancelled. Please retry."));setProvider("");}
    if(e.data?.type==="ovg:auth-complete"&&!pending.current){
     pending.current=true;
-    try{const result=await refresh();if(!active)return;if(result.status==="active"){if(publicCutover)window.location.replace(destination);else navigate(destination,{replace:true});}else setNotice(t("Không xác nhận được phiên từ máy chủ.","Server session could not be confirmed."));}
+    try{const result=await refresh();if(!active)return;if(result.status==="active"){navigate(destination,{replace:true});}else setNotice(t("Không xác nhận được phiên từ máy chủ.","Server session could not be confirmed."));}
     finally{pending.current=false;}
    }
   };
@@ -103,13 +109,13 @@ export function AuthCallback({lang}:{lang:"vi"|"en"}){
  useEffect(()=>{
   let alive=true;
   const password=new URLSearchParams(location.search).get("password_result");
-  if(password){if(window.parent!==window)window.parent.postMessage({type:"ovg:password-result",result:password},window.location.origin);else navigate("/app/account",{replace:true});return;}
+  if(password){if(window.parent!==window)window.parent.postMessage({type:"ovg:password-result",result:password},window.location.origin);else navigate("/app/account?password_result="+encodeURIComponent(password),{replace:true});return;}
   refresh().then(result=>{
     if(!alive)return;
     if(result.status!=="active"){setStatus("error");return;}
     setStatus("done");
     if(window.parent!==window)window.parent.postMessage({type:"ovg:auth-complete"},window.location.origin);
-    else if(publicCutover)window.location.replace(destination);else navigate(destination,{replace:true});
+    else navigate(destination,{replace:true});
   });
   return()=>{alive=false;};
  },[destination,refresh,navigate,rev,location.search]);

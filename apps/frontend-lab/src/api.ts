@@ -1,3 +1,2 @@
-import {ApiClient} from "@openvietgis/client-sdk";
-// Same-origin session cookies + canonical Rust API, never a second token store.
-export const apiClient=new ApiClient({baseUrl:"/api/v1"});
+// One SDK instance for the SPEC 084 session and all full Workbench modules.
+export {apiClient} from "../../web-next/src/workbenches/app/api";
