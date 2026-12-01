@@ -19,6 +19,7 @@ const model='7'.repeat(64);
 const marks=['G01','K01'].map((id,i)=>({id,role:i?'checkpoint':'control',target:[500000+i,1200000+i,10],sigma_m:0.03,
   images:[1,2,3].map(view_id=>({view_id,pixel:[200+i*200,150+i*150],sigma_px:1}))}));
 let draft={version:1,model_sha256:model,epsg:'32648',datum:'Mốc thử',threshold:'0.1',marks};
+if(location.search==='?export')draft.marks=Array.from({length:6},(_,i)=>({...structuredClone(marks[i%2]),id:'M'+i,role:i<3?'control':'checkpoint'}));
 const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;
 const ctx=canvas.getContext('2d');ctx.fillStyle='#c4c7c6';ctx.fillRect(0,0,800,600);
 for(let row=0;row<12;row++)for(let col=0;col<16;col++){
@@ -75,6 +76,12 @@ else {
   await page.getByRole("button",{name:"Bỏ dấu trên ảnh này"}).click();
   await expect(check).toHaveCount(0);
   await expect(page.getByText("2 ảnh đã đánh dấu · Cần thêm 1 ảnh")).toBeVisible();
+  await page.getByLabel("Điểm đang sửa").selectOption("0");
+  await page.getByRole("button",{name:"Xuất JSON GCP"}).click();
+  await expect(page.getByText("Cần thêm 2 điểm kiểm tra độc lập.")).toBeVisible();
+  await page.getByRole("button",{name:"K01 · Cần đánh dấu thêm 1 ảnh."}).click();
+  await expect(page.getByLabel("Điểm đang sửa")).toHaveValue("1");
+  await expect(page.getByLabel("Điểm đang sửa")).toBeFocused();
   await page.getByRole("checkbox",{name:"Chỉ ảnh đã đánh dấu K01"}).check();
   await expect(page.getByRole("button",{name:/Flight-2.jpg/})).toHaveCount(0);
   await page.getByRole("button",{name:"Lưu bản nháp"}).click();
@@ -165,5 +172,15 @@ else {
   await expect(report).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Tạo sản phẩm",exact:true})).toBeDisabled();
   console.log("PASS quality report tied to sparse reconstruction and unavailable on another model");
+  await page.goto(origin+"/survey.html?export");
+  await page.getByRole("button",{name:"Mở trình xem ảnh và GCP"}).click();
+  await expect(page.getByLabel("Điểm đang sửa").locator("option")).toHaveCount(6);
+  const fileReady=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Xuất JSON GCP"}).click();
+  const payload=JSON.parse(await readFile(await (await fileReady).path(),"utf8"));
+  assert.equal(payload.marks.length,6);
+  assert.equal(payload.marks.filter(m=>m.role==="checkpoint").length,3);
+  assert.equal(payload.epsg,32648);
+  console.log("PASS marker diagnostics, focus recovery and export of a complete six-marker reference file");
  } finally {await browser.close();await server.close();}
 }

@@ -1,6 +1,7 @@
 import {ImageMarker} from "../georeference/ImageMarker";
 import PhotoReferenceTable from "./PhotoReferenceTable";
-import {useEffect,useRef,useState} from "react";
+import {reference,validPhotoFrame} from "./photoSurveyBook";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
@@ -55,11 +56,48 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
    setObservedOnly(false);
   }
  };
+ const [review,setReview]=useState(false);
+ const markerSelect=useRef<HTMLSelectElement>(null);
+ const issues=useMemo(()=>{
+ const result:{message:string;index?:number}[]=[];
+ const cameraById=new Map(cameras.map(c=>[c.id,c]));
+ let count=0;
+ const ids=new Set<string>();
+ const controls=marks.filter(m=>m.role==="control").length;
+ const checks=marks.length-controls;
+ if(controls<3)result.push({message:"Cần thêm "+(3-controls)+" điểm khống chế."});
+ if(checks<3)result.push({message:"Cần thêm "+(3-checks)+" điểm kiểm tra độc lập."});
+ if(!validPhotoFrame(epsg,datum))result.push({message:"Kiểm tra mã EPSG UTM và tên mốc cao độ."});
+ if(!(Number(threshold)>0&&Number(threshold)<=10))result.push({message:"Nhập ngưỡng lớn hơn 0 và tối đa 10 m."});
+ marks.forEach((m,index)=>{
+  const name=m.id||"Điểm "+(index+1);
+  try{reference(m.id,m.role,...m.target,m.sigma_m,name)}catch(e){result.push({message:(e as Error).message,index});}
+  if(ids.has(m.id))result.push({message:name+" · Trùng mã điểm.",index});
+  ids.add(m.id);
+  if(m.images.length<3)result.push({message:name+" · Cần đánh dấu thêm "+(3-m.images.length)+" ảnh.",index});
+  if(m.images.length>64)result.push({message:name+" · Chọn tối đa 64 ảnh.",index});
+  count+=m.images.length;
+  const seen=new Set<number>();
+  for(const obs of m.images){
+   const camera=cameraById.get(obs.view_id),[x,y]=obs.pixel;
+   if(!camera||seen.has(obs.view_id)||!(x>=0&&x<camera.width&&y>=0&&y<camera.height)||!Number.isFinite(obs.sigma_px)||obs.sigma_px<=0){
+    result.push({message:name+" · Kiểm tra phép đo trên ảnh "+(camera?.name??obs.view_id)+".",index});
+    break;
+   }
+   seen.add(obs.view_id);
+  }
+ });
+ if(count>16384)result.push({message:"Mô hình vượt giới hạn 16.384 phép đo ảnh."});
+ return result;
+ },[marks,cameras,epsg,datum,threshold]);
  const save=()=>{
   const t=Number(threshold),code=Number(epsg);
-  if(!Number.isInteger(code)||!((code>=32601&&code<=32660)||(code>=32701&&code<=32760))||!datum.trim()||!Number.isFinite(t)||t<=0||t>10||marks.filter(m=>m.role==="control").length<3||marks.filter(m=>m.role==="checkpoint").length<3||new Set(marks.map(m=>m.id)).size!==marks.length||marks.some(m=>!m.id.trim()||m.images.length<3||!m.target.every(Number.isFinite)||!Number.isFinite(m.sigma_m)||m.sigma_m<=0)){setError("Cần EPSG UTM, datum, ít nhất 3 GCP và 3 checkpoint; mỗi điểm có 3 ảnh trở lên và sai số hợp lệ.");return;}
-  const json={version:1,model_sha256:sparse.model_sha256,epsg:code,vertical_datum:datum,max_control_residual_m:t,max_xy_rmse_m:t,max_z_rmse_m:t,max_check_3d_m:t,marks};
-  const object=URL.createObjectURL(new Blob([JSON.stringify(json,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=object;a.download="gcp-"+sparse.job_id.slice(0,8)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);
+  setReview(true);
+  if(issues.length)return;
+  const json={version:1,model_sha256:sparse.model_sha256,epsg:code,vertical_datum:datum.trim(),max_control_residual_m:t,max_xy_rmse_m:t,max_z_rmse_m:t,max_check_3d_m:t,marks};
+  const blob=new Blob([JSON.stringify(json)],{type:"application/json"});
+  if(blob.size>2*1024*1024){setError("Tệp GCP vượt 2 MiB. Giảm số phép đo trước khi xuất.");return;}
+  setError("");const object=URL.createObjectURL(blob);const a=document.createElement("a");a.href=object;a.download="gcp-"+sparse.job_id.slice(0,8)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);
  };
  return <><button type="button" onClick={()=>dialog.current?.showModal()}>Mở trình xem ảnh và GCP</button>
  <dialog ref={dialog} className="studio-survey-dialog" aria-label="Trình xem ảnh khảo sát">
@@ -87,7 +125,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
   setMarks(merged);setSelected(merged.findIndex(m=>m.id===rows[0].id));setObservedOnly(false);
  }}/>
  <button disabled={marks.length>=512} onClick={()=>{let n=marks.length+1;while(marks.some(m=>m.id==="P"+n))n++;setSelected(marks.length);setObservedOnly(false);setMarks(v=>[...v,{id:"P"+n,role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
- <select aria-label="Điểm đang sửa" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
+ <select ref={markerSelect} aria-label="Điểm đang sửa" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
  {mark&&<div><section className="studio-photo-observation" aria-label="Phép đo trên ảnh">
  <strong>{mark.id} · {mark.role==="control"?"Khống chế":"Kiểm tra độc lập"}</strong>
  <span>{mark.images.length} ảnh đã đánh dấu{mark.images.length<3?" · Cần thêm "+(3-mark.images.length)+" ảnh":""}</span>
@@ -100,5 +138,7 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  <label>Sigma (m) <input type="number" step="0.01" value={mark.sigma_m} onChange={e=>update({sigma_m:Number(e.target.value)})}/></label>
  <button onClick={()=>{if(!window.confirm("Xóa điểm "+mark.id+" và các vị trí đã đánh dấu trên ảnh?"))return;setMarks(v=>v.filter((_,i)=>i!==selected));setSelected(0);setObservedOnly(false)}}>Xóa điểm</button>
  </div>}
- <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button></fieldset><p role="status">{draftStatus}</p>{error&&<p role="alert">{error}</p>}</aside></div></dialog></>;
+ <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button>
+ {review&&issues.length>0&&<section aria-label="Kiểm tra trước khi xuất"><strong>Chưa thể xuất GCP</strong><ul>{issues.map(({message,index},i)=><li key={i}>{index===undefined?message:<button type="button" onClick={()=>{setSelected(index);setObservedOnly(false);markerSelect.current?.focus()}}>{message}</button>}</li>)}</ul></section>}
+ </fieldset><p role="status">{draftStatus}</p>{error&&<p role="alert">{error}</p>}</aside></div></dialog></>;
 }

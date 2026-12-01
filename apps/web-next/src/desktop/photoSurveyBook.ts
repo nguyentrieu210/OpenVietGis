@@ -7,7 +7,7 @@ export const exampleReferenceTable=[columns.join("\t"),"G01\tcontrol\t500000\t12
 export const validPhotoFrame=(epsg:string,datum:string)=>/^(326|327)(0[1-9]|[1-5]\d|60)$/.test(epsg)
  && !!datum.trim() && new TextEncoder().encode(datum.trim()).length<=128 && !/[\x00-\x1f\x7f-\x9f]/.test(datum);
 
-function reference(id:unknown,role:unknown,e:unknown,n:unknown,z:unknown,sigma:unknown,where:string):PhotoReference {
+export function reference(id:unknown,role:unknown,e:unknown,n:unknown,z:unknown,sigma:unknown,where:string):PhotoReference {
  if(typeof id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error(where+" · Mã mốc phải dùng 1–128 chữ A–Z, chữ số, dấu - hoặc _.");
  if(role!=="control"&&role!=="checkpoint")throw Error(where+" · Vai trò phải là control hoặc checkpoint.");
  if(typeof e!=="number"||!Number.isFinite(e)||e<100000||e>900000||typeof n!=="number"||!Number.isFinite(n)||n<0||n>10000000)
