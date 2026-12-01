@@ -1,2 +1,0 @@
-# W15 resident CUDA session candidate
-Loads canonical full-SH model once, sequence-bound JSON camera requests (4KiB), binary 20-byte little-endian OVGR handshake/OVGF RGBA frame, bounded frame count, pixels and tile count. Sequential screen-space tiles translate principal point and keep entire Gaussian set to avoid clipping boundary splats. Reuses GPU tensors but not spatial out-of-core culling; repeated projection per tile may cost time. No parity measurements, hard VRAM cap, interactive GUI or GPU execution.

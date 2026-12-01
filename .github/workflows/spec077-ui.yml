@@ -2,7 +2,7 @@ name: SPEC 077 UI qualification
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/web-next/**", "specs/077-universal-frontend-platform/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
+    paths: ["packages/ui-react/**", "packages/ui-flutter/**", "packages/design-tokens/**", "apps/web-next/**", "specs/084-product-architecture/**", "pnpm-lock.yaml", ".github/workflows/spec077-ui.yml"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}

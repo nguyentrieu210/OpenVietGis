@@ -7,10 +7,10 @@ from openapi_spec_validator.readers import read_from_filename
 from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT_DIR = ROOT / "specs" / "002-identity-organization-tenancy" / "contracts"
-SPATIAL_CONTRACT_DIR = ROOT / "specs" / "003-spatial-catalog-crs" / "contracts"
-MAP_CONTRACT_DIR = ROOT / "specs" / "004-map-workspace" / "contracts"
-TRANSFER_CONTRACT_DIR = ROOT / "specs" / "005-import-export" / "contracts"
+CONTRACT_DIR = ROOT / "contracts" / "openapi"
+SPATIAL_CONTRACT_DIR = ROOT / "contracts" / "openapi"
+MAP_CONTRACT_DIR = ROOT / "contracts" / "openapi"
+TRANSFER_CONTRACT_DIR = ROOT / "contracts" / "openapi"
 OPENAPI_FILES = (
     CONTRACT_DIR / "auth-session-api.yaml",
     CONTRACT_DIR / "tenant-core-api.yaml",
@@ -42,7 +42,7 @@ def validate_contracts() -> list[str]:
             OpenAPIValidationError
         ) as exc:  # pragma: no cover - library supplies details
             errors.append(f"{path.relative_to(ROOT)}: {exc}")
-    permission_registry = CONTRACT_DIR / "permission-registry.md"
+    permission_registry = ROOT / "contracts" / "permissions" / "permission-registry.md"
     if not permission_registry.exists():
         errors.append("missing permission-registry.md")
     for path in GENERATED_FILES:
@@ -57,7 +57,7 @@ def main() -> int:
         for error in errors:
             print(f"CONTRACT ERROR: {error}")
         return 1
-    print("Spec 002, 003, 004 and 005 contracts: OK")
+    print("OpenAPI contracts: OK")
     return 0
 
 

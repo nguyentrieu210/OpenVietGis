@@ -17,7 +17,7 @@
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "specs/064-rust-platform/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/064-rust-platform/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -38,7 +38,7 @@
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "specs/074-cross-platform-native-desktop/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/074-cross-platform-native-desktop/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -59,7 +59,7 @@
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "specs/076-tile-native-photogrammetry/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -68,7 +68,7 @@
     {
       "id": "photo",
       "title": {
-        "vi": "Ảnh hàng không",
+        "vi": "Ảnh Flycam",
         "en": "Photogrammetry"
       },
       "summary": {
@@ -79,7 +79,7 @@
         "desktop"
       ],
       "maturity": "implemented",
-      "evidence": "specs/076-tile-native-photogrammetry/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -100,7 +100,7 @@
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "specs/073-native-mobile-platform/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/073-native-mobile-platform/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -122,7 +122,7 @@
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "specs/021-ai-copilot/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/021-ai-copilot/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."
@@ -144,7 +144,7 @@
         "mobile"
       ],
       "maturity": "implemented",
-      "evidence": "specs/075-universal-plugin-ecosystem/",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/075-universal-plugin-ecosystem/",
       "limitations": {
         "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
         "en": "Support depends on the build, permissions and qualification."

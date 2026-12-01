@@ -306,10 +306,67 @@ async fn bootstrap_initialize(
     }
 }
 
-async fn get_me(session: HumanSession) -> PrivateJson<UserProfile> {
+#[derive(Serialize)]
+struct IdentityManagement {
+    profile_url: String,
+    credentials_url: String,
+    logout_url: String,
+}
+
+fn kanidm_management(provider: &crate::config::OidcProvider) -> Option<IdentityManagement> {
+    let url = url::Url::parse(&provider.issuer).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || provider.client_id.is_empty()
+        || url.path() != format!("/oauth2/openid/{}", provider.client_id)
+    {
+        return None;
+    }
+    let origin = url.origin().ascii_serialization();
+    Some(IdentityManagement {
+        profile_url: format!("{origin}/ui/profile"),
+        credentials_url: format!("{origin}/ui/update_credentials"),
+        logout_url: format!("{origin}/ui/logout"),
+    })
+}
+
+#[derive(Serialize)]
+struct CurrentUserResponse {
+    #[serde(flatten)]
+    user: UserProfile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity_provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity_management: Option<IdentityManagement>,
+}
+
+async fn get_me(
+    State(state): State<AppState>,
+    session: HumanSession,
+) -> PrivateJson<CurrentUserResponse> {
+    let identity_provider = state
+        .config
+        .oidc_providers
+        .iter()
+        .find(|(_, provider)| provider.issuer == session.verified.issuer())
+        .map(|(id, _)| id.clone());
+    let identity_management = state
+        .config
+        .oidc_providers
+        .get("kanidm")
+        .filter(|provider| provider.issuer == session.verified.issuer())
+        .and_then(kanidm_management);
     (
         [(header::CACHE_CONTROL, "no-store, private")],
-        Json(session.verified.into_user()),
+        Json(CurrentUserResponse {
+            user: session.verified.into_user(),
+            identity_provider,
+            identity_management,
+        }),
     )
 }
 

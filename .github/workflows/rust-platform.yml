@@ -22,7 +22,7 @@ on:
       - "fixtures/qgis-parity/**"
       - "tools/benchmark/rust-platform/**"
       - "tools/qgis-parity/**"
-      - "specs/064-rust-platform/contracts/engines/**"
+      - "contracts/runtime/engines/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -43,7 +43,7 @@ on:
       - "fixtures/qgis-parity/**"
       - "tools/benchmark/rust-platform/**"
       - "tools/qgis-parity/**"
-      - "specs/064-rust-platform/contracts/engines/**"
+      - "contracts/runtime/engines/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}

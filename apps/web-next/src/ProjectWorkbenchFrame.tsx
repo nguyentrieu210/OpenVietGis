@@ -1,4 +1,5 @@
-import type {ReactNode} from "react";
+import {useState,type ReactNode} from "react";
+import {AdaptiveRail,AdaptiveRailHost} from "./AdaptiveRail";
 import {Brand} from "./Brand";
 import {GisIcon} from "./GisIcon";
 import "./project-workbench-frame.css";
@@ -18,13 +19,17 @@ export function ProjectStorageMode({mode,switchHref,reason,switchMode}:{mode:"on
 
 type FrameProps={
  as?:"div"|"main"; className:string; project:ReactNode; tools?:ReactNode;
- storage:ReactNode;actions?:ReactNode; children:ReactNode;
+ storage:ReactNode;actions?:ReactNode; children:ReactNode; adaptive?:boolean;onHome?:()=>void;
 };
 
-export function ProjectWorkbenchFrame({as:Root="div",className,project,tools,storage,actions,children}:FrameProps){
- return <Root className={className+" ovg-workbench-frame"}><header className="top ovg-project-header">
-  <Brand/>{project}{storage}<div id="ovg-workspace-topbar">{tools}</div><div className="top-right">{actions}</div>
- </header>{children}</Root>;
+export function ProjectWorkbenchFrame({as:Root="div",className,project,tools,storage,actions,children,adaptive=false,onHome}:FrameProps){
+ const [host,setHost]=useState<HTMLDivElement|null>(null);
+ const header=<header className="top ovg-project-header"><Brand/>{project}{storage}<div id="ovg-workspace-topbar">{tools}</div><div className="top-right">{!adaptive&&actions}</div></header>;
+ if(!adaptive)return <Root className={className+" ovg-workbench-frame"}>{header}{children}</Root>;
+ return <Root className={className+" ovg-workbench-frame ovg-adaptive-frame"}><AdaptiveRailHost.Provider value={host}>
+  <aside className="ovg-activity-host"><div className="ovg-rail-fallback"><AdaptiveRail active="home" onChoose={()=>onHome?.()} unavailable={area=>area==="home"?undefined:"Chọn dự án trước khi mở phân hệ."}/></div><div className="ovg-rail-host" ref={setHost}/><div className="ovg-rail-account">{actions}</div></aside>
+  <div className="ovg-adaptive-main">{header}{children}</div>
+ </AdaptiveRailHost.Provider></Root>;
 }
 
 export function ProjectSwitcherButton({scope,name,open,disabled,title,onClick}:{

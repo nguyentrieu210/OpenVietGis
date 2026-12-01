@@ -15,7 +15,7 @@ on:
       - "apps/api/openvietgis_api/main.py"
       - "apps/api/uv.lock"
       - "infra/rust-platform/**"
-      - "specs/064-rust-platform/contracts/engines/e15.json"
+      - "contracts/runtime/engines/e15.json"
       - ".github/workflows/e15-retention.yml"
   workflow_dispatch:
 permissions:

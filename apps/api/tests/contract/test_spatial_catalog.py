@@ -62,7 +62,7 @@ from openvietgis_api.security.csrf import make_csrf_token
 
 ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = yaml.safe_load(
-    (ROOT / "specs/003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml").read_text(
+    (ROOT / "contracts/openapi/spatial-catalog-api.yaml").read_text(
         encoding="utf-8"
     )
 )

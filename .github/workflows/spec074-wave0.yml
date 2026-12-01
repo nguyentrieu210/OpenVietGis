@@ -5,7 +5,7 @@ on:
     paths:
       - 'infra/desktop/wave0/**'
       - 'infra/desktop/tooling/**'
-      - 'specs/074-cross-platform-native-desktop/**'
+      - 'specs/084-product-architecture/**'
       - '.github/workflows/spec074-wave0.yml'
 permissions:
   contents: read

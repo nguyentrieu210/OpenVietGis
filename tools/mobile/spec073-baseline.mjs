@@ -72,8 +72,8 @@ function main() {
   const cwd=run("git",["rev-parse","--show-toplevel"],process.cwd()).trim();
   const out=resolve(process.argv[2]??"/tmp/ovg-spec073-baseline");
   mkdirSync(out,{recursive:true});
-  const matrix=readFileSync(resolve(cwd,"specs/073-native-mobile-platform/execution-matrix.md"),"utf8");
-  const taskText=readFileSync(resolve(cwd,"specs/073-native-mobile-platform/tasks.md"),"utf8");
+  const matrix=readFileSync(resolve(cwd,"tests/fixtures/legacy-mobile/execution-matrix.md"),"utf8");
+  const taskText=readFileSync(resolve(cwd,"tests/fixtures/legacy-mobile/tasks.md"),"utf8");
   const graph=parseMatrix(matrix),stats=summarize(graph,new Set());
   const ids=[...taskText.matchAll(/^- \[[ xX]\] (T\d{3}) /gm)].map(m=>m[1]);
   if(stats.parentCount!==78||stats.leafCount!==238||new Set(ids).size!==78||ids.length!==78||graph.parents.some(p=>!ids.includes(p.id))) throw new Error("SPEC scope mismatch");

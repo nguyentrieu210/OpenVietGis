@@ -1,2 +1,0 @@
-# W15 reference Gaussian renderer
-CPU perspective covariance projection J R Sigma R^T J^T, anisotropic splats, deterministic centre-depth ordering, front-to-back alpha, DC SH colour and transparent RGBA, bounded projected radius/work/RAM, cooperative cancellation. Approximate first-order projection and centre ordering, no higher SH, gradients, densification, optimization, GPU kernels, spatial streaming or real scene qualification. Two synthetic tests authored, not executed.

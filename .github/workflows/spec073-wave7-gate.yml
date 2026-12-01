@@ -2,7 +2,7 @@ name: SPEC 073 W7 gate audit
 on:
   push:
     branches: ["073-native-mobile-platform"]
-    paths: ["infra/mobile/release/**", ".github/workflows/spec073-wave7-gate.yml", "specs/073-native-mobile-platform/execution-matrix.md"]
+    paths: ["infra/mobile/release/**", ".github/workflows/spec073-wave7-gate.yml", "tests/fixtures/legacy-mobile/execution-matrix.md"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/w7-audit"
           rc=0
-          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- check-gate --root specs/073-native-mobile-platform --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/w7-audit/gate.json" || rc=$?
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- check-gate --root tests/fixtures/legacy-mobile --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/w7-audit/gate.json" || rc=$?
           test "$rc" = 2
           jq -e '.release_authorized == false and .android_evidence_complete == false' "$RUNNER_TEMP/w7-audit/gate.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

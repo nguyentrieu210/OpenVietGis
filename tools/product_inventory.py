@@ -13,7 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / "specs/031-product-inventory-audit"
+SPEC = ROOT / "fixtures/product-inventory"
 METHODS = {
     "get",
     "post",

@@ -11,7 +11,7 @@ export function readInvitation():InvitationAccept|null {
  const params=new URLSearchParams(location.hash.slice(1));
  if(params.has("secret")||params.has("invitation_id")){
   const value={organization_id:params.get("organization_id"),invitation_id:params.get("invitation_id"),secret:params.get("secret")};
-  history.replaceState(null,"",location.pathname+location.search);
+  history.replaceState(history.state,"",location.pathname+location.search);
   clearInvitation();
   if(valid(value)){try{sessionStorage.setItem(STORAGE,JSON.stringify({value,until:Date.now()+30*60*1000}))}catch{}return value}
   return null;

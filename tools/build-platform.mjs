@@ -15,7 +15,7 @@ const digestPath=input=>{const abs=resolve(root,input);if(!existsSync(abs))throw
 const hashPaths=(inputs,predicate=()=>true)=>{const files=[];const visit=abs=>{const st=statSync(abs);if(st.isDirectory()){if(["target","node_modules",".git",".dart_tool","build"].includes(abs.split(/[\\/]/).at(-1)))return;for(const name of readdirSync(abs).sort())visit(resolve(abs,name));}else if(st.isFile()){const rel=relative(root,abs).replaceAll('\\','/');if(predicate(rel))files.push([rel,abs])}};for(const input of inputs){const abs=resolve(root,input);if(existsSync(abs))visit(abs)}const hash=createHash('sha256');for(const [rel,abs] of files.sort((a,b)=>a[0].localeCompare(b[0]))){hash.update(rel+'\0');hash.update(readFileSync(abs))}return hash.digest('hex')};
 const compatibility=()=>({
  coreSha256:hashPaths(['Cargo.toml','Cargo.lock','crates'],rel=>!/(^|\/)(target|\.git)(\/|$)/.test(rel)&&(/\.(rs|toml|sql|wasm)$/.test(rel)||rel==='Cargo.lock')),
- apiContractsSha256:hashPaths(['specs'],rel=>rel.includes('/contracts/')),
+ apiContractsSha256:hashPaths(['contracts']),
  desktopIpcSha256:hashPaths(['apps/web-next/src/desktop/transport.ts','apps/desktop/src-tauri/src','apps/desktop/src-tauri/capabilities']),
  clientSdkSha256:hashPaths(['packages/client-sdk/package.json','packages/client-sdk/src']),
  dartSdkSha256:hashPaths(['packages/dart-sdk/pubspec.yaml','packages/dart-sdk/lib']),

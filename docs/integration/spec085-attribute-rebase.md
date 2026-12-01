@@ -1,6 +1,6 @@
 # SPEC 085 R2 — Independent attribute rebase, candidate v1
 
-Scope: the Revision & Conflict group, not the full SPEC 085. Governing requirements: [SPEC 085 Revision 2](../../specs/085-unified-rust-native-backend/spec.md), especially 05A, 06, 06A and 09A; inherited SPEC 064/073/074/083. Starting source: 670366d25141fe5e852a3bd7501e06e9eab053e6.
+Scope: the Revision & Conflict group, not the full SPEC 085. Governing requirements: [SPEC 085 Revision 2](../../specs/085-native-identity-kanidm/spec.md), especially 05A, 06, 06A and 09A; inherited SPEC 064/073/074/083. Starting source: 670366d25141fe5e852a3bd7501e06e9eab053e6.
 
 ## Contract and safety boundary
 

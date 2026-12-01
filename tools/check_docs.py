@@ -7,15 +7,15 @@ REQUIRED_PATHS = (
     ".specify/memory/constitution.md",
     "docs/adr/README.md",
     "docs/architecture.md",
-    "specs/001-platform-foundation/spec.md",
-    "specs/001-platform-foundation/plan.md",
-    "specs/001-platform-foundation/tasks.md",
+    "specs/084-product-architecture/spec.md",
+    "specs/085-native-identity-kanidm/spec.md",
 )
 README_REFERENCES = (
     ".specify/memory/constitution.md",
     "docs/adr/README.md",
     "docs/architecture.md",
-    "specs/001-platform-foundation/",
+    "specs/084-product-architecture/",
+    "specs/085-native-identity-kanidm/",
 )
 
 

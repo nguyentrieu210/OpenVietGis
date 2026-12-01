@@ -1,2 +1,0 @@
-# W13 persisted sparse model reopen
-Reparse bounded camera/image text, require exact registered count, reject non-directory model roots and verify existing model digest including binary model and prepared images. Saved model can enter the existing GCP qualification function without reconstructing sparse. This does not authorize coordinate accuracy without independent checkpoints, or prove external user marks. No build or test run.

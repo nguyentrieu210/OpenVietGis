@@ -7,7 +7,7 @@ on:
       - 'crates/ovg-spatial/**'
       - 'providers/photogrammetry/**'
       - 'infra/photogrammetry/**'
-      - 'specs/076-tile-native-photogrammetry/evidence/soil-uav-20-camera-centres.csv'
+      - 'fixtures/photogrammetry/soil-uav-20-camera-centres.csv'
       - '.github/workflows/spec076-photogrammetry.yml'
 permissions:
   contents: read
