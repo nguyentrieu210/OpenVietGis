@@ -197,24 +197,32 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 /// Simple lossless PNG writer with filter 0 and stored DEFLATE blocks.
 /// No compression benefit; intended as an offline dependency-free baseline.
-fn png(a: &Atlas, max_bytes: u64, mut stop: impl FnMut() -> bool) -> Result<Vec<u8>, Error> {
-    let pixels = u64::from(a.width) * u64::from(a.height);
-    if a.width == 0
-        || a.height == 0
-        || a.width > 8192
-        || a.height > 8192
+fn png_pixels(
+    width: u32,
+    height: u32,
+    data: &[u8],
+    channels: u32,
+    max_bytes: u64,
+    mut stop: impl FnMut() -> bool,
+) -> Result<Vec<u8>, Error> {
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0
+        || height == 0
+        || width > 8192
+        || height > 8192
         || pixels > 32_000_000
-        || a.rgb.len() as u64 != pixels * 3
+        || !matches!(channels, 3 | 4)
+        || data.len() as u64 != pixels * u64::from(channels)
     {
         return Err(Error::Invalid);
     }
-    let raw = pixels * 3 + u64::from(a.height);
+    let raw = pixels * u64::from(channels) + u64::from(height);
     let cap = raw + raw.div_ceil(65535) * 5 + 128;
     if cap > max_bytes || cap > 128 << 20 {
         return Err(Error::Limit);
     }
     let mut filtered = Vec::with_capacity(raw as usize);
-    for row in a.rgb.chunks_exact(a.width as usize * 3) {
+    for row in data.chunks_exact(width as usize * channels as usize) {
         if stop() {
             return Err(Error::Cancelled);
         }
@@ -243,9 +251,9 @@ fn png(a: &Atlas, max_bytes: u64, mut stop: impl FnMut() -> bool) -> Result<Vec<
     drop(filtered);
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut ihdr = Vec::new();
-    ihdr.extend(a.width.to_be_bytes());
-    ihdr.extend(a.height.to_be_bytes());
-    ihdr.extend([8, 2, 0, 0, 0]);
+    ihdr.extend(width.to_be_bytes());
+    ihdr.extend(height.to_be_bytes());
+    ihdr.extend([8, if channels == 4 { 6 } else { 2 }, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
@@ -253,6 +261,19 @@ fn png(a: &Atlas, max_bytes: u64, mut stop: impl FnMut() -> bool) -> Result<Vec<
         return Err(Error::Limit);
     }
     Ok(out)
+}
+fn png(a: &Atlas, max_bytes: u64, stop: impl FnMut() -> bool) -> Result<Vec<u8>, Error> {
+    png_pixels(a.width, a.height, &a.rgb, 3, max_bytes, stop)
+}
+/// Preserve the orthomosaic's alpha channel. Transparent samples remain nodata.
+pub(super) fn rgba_png(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    max_bytes: u64,
+    stop: impl FnMut() -> bool,
+) -> Result<Vec<u8>, Error> {
+    png_pixels(width, height, pixels, 4, max_bytes, stop)
 }
 pub fn encode_glb(
     a: &Atlas,
@@ -345,5 +366,27 @@ mod tests {
     #[test]
     fn crc_fixture() {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
+    }
+    #[test]
+    fn rgba_png_preserves_transparency_and_bounds() {
+        let rgba = [255, 0, 0, 255, 0, 50, 200, 0];
+        let b = rgba_png(2, 1, &rgba, 1024, || false).unwrap();
+        assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(b[25], 6);
+        let idat = b.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        // zlib header (2), stored block flag/LEN/NLEN (5), filter byte (1).
+        assert_eq!(&b[idat + 8..idat + 16], &rgba);
+        assert!(matches!(
+            rgba_png(2, 1, &rgba, 100, || false),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            rgba_png(2, 1, &rgba[..7], 1024, || false),
+            Err(Error::Invalid)
+        ));
+        assert!(matches!(
+            rgba_png(2, 1, &rgba, 1024, || true),
+            Err(Error::Cancelled)
+        ));
     }
 }

@@ -10,5 +10,5 @@ pub mod http_range;
 
 pub mod remote_tiff;
 
-#[cfg(feature="remote-copc")]
+#[cfg(feature="copc")]
 pub mod remote_copc;

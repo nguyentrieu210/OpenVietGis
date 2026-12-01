@@ -323,27 +323,41 @@ export async function prepareCesium3d(host:HTMLElement,view:FootprintView,camera
   surface.dataset.ovgVectorCount=String(vectorEntities.size);surface.dataset.ovgVectorLimited=String(rows.length>5000||vertices>=100000);select(selected);
  };
  const render=()=>widget?.scene.requestRender();
+ // One shared Cesium WebGL point collection per scene. A replacement is
+ // fully validated before publishing, and the old GPU buffers are destroyed.
+ // Empty frames explicitly release the previous geometry.
+ const releasePointCloud=()=>{
+  const old=pointCloud;pointCloud=undefined;
+  if(old&&!old.isDestroyed()){
+   if(!widget?.scene.primitives.remove(old))old.destroy();
+  }
+  surface.dataset.ovgPointCount="0";
+ };
  const replacePointCloud=(points:readonly CloudPoint[])=>{
   if(!widget||disposed)return;
-  if(!points.length||points.length>100000)throw Error("Point cloud exceeds preview limit");
+  if(points.length>100000)throw Error("Point cloud exceeds preview limit");
+  if(!points.length){releasePointCloud();render();return}
   const style=extras?.pointStyle??{colorMode:"intensity",pixelSize:3};
   if(!["height","intensity","rgb"].includes(style.colorMode)||!Number.isFinite(style.pixelSize)||style.pixelSize<1||style.pixelSize>8)throw Error("Invalid point cloud style");
-  let lo=Infinity,hi=-Infinity;for(const p of points){lo=Math.min(lo,p.height);hi=Math.max(hi,p.height)}
+  let lo=Infinity,hi=-Infinity;
+  for(const p of points){
+   if(![p.longitude,p.latitude,p.height,p.intensity].every(Number.isFinite)||Math.abs(p.longitude)>180||Math.abs(p.latitude)>85.051129||p.height< -12000||p.height>100000)throw Error("Invalid point cloud coordinate");
+   if(style.colorMode==="rgb"&&(!p.rgb||p.rgb.length!==3||p.rgb.some(x=>!Number.isInteger(x)||x<0||x>65535)))throw Error("Missing or invalid LAS RGB");
+   lo=Math.min(lo,p.height);hi=Math.max(hi,p.height);
+  }
   const next=new c.PointPrimitiveCollection();
   try{
    for(const p of points){
-    if(![p.longitude,p.latitude,p.height,p.intensity].every(Number.isFinite)||Math.abs(p.longitude)>180||Math.abs(p.latitude)>85.051129||p.height< -12000||p.height>100000)throw Error("Invalid point cloud coordinate");
     const shade=.25+.75*Math.max(0,Math.min(1,p.intensity/65535)),t=hi>lo?(p.height-lo)/(hi-lo):.5;let color=new c.Color(.15,shade,.9,1);
     if(style.colorMode==="height")color=new c.Color(t,.35,1-t,1);
-    if(style.colorMode==="rgb"){if(!p.rgb||p.rgb.length!==3||p.rgb.some(x=>!Number.isInteger(x)||x<0||x>65535))throw Error("Missing or invalid LAS RGB");color=new c.Color(p.rgb[0]/65535,p.rgb[1]/65535,p.rgb[2]/65535,1)}
+    if(style.colorMode==="rgb"){const rgb=p.rgb!;color=new c.Color(rgb[0]/65535,rgb[1]/65535,rgb[2]/65535,1)}
     next.add({position:c.Cartesian3.fromDegrees(p.longitude,p.latitude,p.height),pixelSize:style.pixelSize,color});
    }
    next.show=cloudVisible;widget.scene.primitives.add(next);
-  }catch(e){next.destroy();throw e}
-  const previous=pointCloud;pointCloud=next;if(previous)widget.scene.primitives.remove(previous);
-  render();
+  }catch(e){if(!next.isDestroyed())next.destroy();throw e}
+  releasePointCloud();pointCloud=next;surface.dataset.ovgPointCount=String(points.length);render();
  };
- const dispose=()=>{if(disposed)return;disposed=true;active=false;cleanupNav?.();if(widget&&!widget.isDestroyed())widget.destroy();surface.remove()};
+ const dispose=()=>{if(disposed)return;disposed=true;active=false;cleanupNav?.();releasePointCloud();if(widget&&!widget.isDestroyed())widget.destroy();surface.remove()};
  const color=c.Color.fromCssColorString("#326dba"),highlight=c.Color.fromCssColorString("#f59e0b");
  const select=(id:string)=>{for(const [key,entities] of footprintEntities)for(const entity of entities)if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(key===id?highlight:color);for(const [key,v] of vectorEntities)for(const entity of v.items){const tint=key===id?highlight:v.color;if(entity.point)entity.point.color=new c.ConstantProperty(tint);if(entity.polyline)entity.polyline.material=new c.ColorMaterialProperty(tint);if(entity.polygon)entity.polygon.material=new c.ColorMaterialProperty(tint.withAlpha(.4))}render()};
  const applyModelHighlight=()=>{for(const [id,{primitive,groups}] of modelLayers){if(!primitive.ready)continue;for(const group of groups){const a=primitive.getGeometryInstanceAttributes(group.id);if(a)a.color=c.ColorGeometryInstanceAttribute.toValue(id===selectedModel?highlight:group.color,a.color)}}};

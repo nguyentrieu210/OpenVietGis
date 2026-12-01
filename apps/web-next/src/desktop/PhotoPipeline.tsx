@@ -36,6 +36,10 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {!caps?.photo_sparse&&<p>Chưa khả dụng trên host này (Windows/macOS hoặc chưa cấu hình COLMAP).</p>}
  <label><input type="checkbox" checked={ordered} disabled={busy} onChange={e=>setOrdered(e.target.checked)}/> Ảnh theo thứ tự chuyến bay</label>
  <Button disabled={busy||draftDirty||!hasDataset||!caps?.photo_sparse} onClick={()=>void run("Align Photos",async id=>{const r=await desktop.photoSparse(handle,id,ordered);setSparseId(r.job_id)},id=>desktop.photoSparseStatus(handle,id))}>Align Photos</Button>
+ {caps?.photo_sparse_import&&<div className="studio-photo-import-prepared">
+ <p>Windows: nhập thư mục mô hình đã khử méo có biên nhận và đúng bộ ảnh đã lưu trong dự án. Không chạy COLMAP, chưa xác nhận độ chính xác hoặc nguồn gốc xử lý.</p>
+ <Button disabled={busy||draftDirty||!hasDataset} onClick={()=>void run("Nhập mô hình đã xử lý",async id=>{const r=await desktop.photoImportSparse(handle,id);if(r&&alive.current){setSparseId(r.job_id);setNotice("Đã nhập mô hình "+r.registered+"/"+r.total+" camera. Tiếp tục kiểm tra điểm khống chế.");}},id=>desktop.photoSparseStatus(handle,id))}>Nhập mô hình camera đã xử lý</Button>
+ </div>}
  {sparse.length>0&&<label>Mô hình thưa <select value={sparseId} disabled={busy||draftDirty} onChange={e=>setSparseId(e.target.value)}>{sparse.map((r,i)=><option key={r.job_id} value={r.job_id}>Mô hình {i+1} · {r.registered}/{r.total} ảnh</option>)}</select></label>}
  </section>
  <section id={stagePrefix+"-gcp"}><h3>03 · GCP và tọa độ</h3><p>GCP và checkpoint độc lập; engine hiện hỗ trợ UTM. VN-2000/RTK/PPK chưa được xác nhận trong luồng này.</p>

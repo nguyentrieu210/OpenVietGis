@@ -43,6 +43,52 @@ pub struct Receipt {
     pub sha256: String,
     pub manifest: Manifest,
 }
+/// Shared bounded LOD traversal, reusable by native textured exporters.
+/// Every coarser candidate comes from the original mesh, not accumulated error.
+/// Unsafe or non-reducing candidates are skipped, never mislabeled as LODs.
+pub(super) fn visit_levels<E: From<Error>>(
+    mesh: &Mesh,
+    policies: &[simplify::Policy],
+    mut stop: impl FnMut() -> bool,
+    mut visit: impl FnMut(&Mesh, f64) -> Result<(), E>,
+) -> Result<(), E> {
+    if policies.is_empty()
+        || policies.len() > 12
+        || policies.windows(2).any(|w| {
+            w[0].cell_size >= w[1].cell_size || w[0].max_displacement > w[1].max_displacement
+        })
+    {
+        return Err(Error::Invalid.into());
+    }
+    if stop() {
+        return Err(Error::Cancelled.into());
+    }
+    visit(mesh, 0.)?;
+    let (mut triangles, mut displacement) = (mesh.triangles.len(), 0.);
+    for &policy in policies {
+        if stop() {
+            return Err(Error::Cancelled.into());
+        }
+        let reduced = match simplify::reduce_qem(mesh, policy, &mut stop) {
+            Ok(q) => q,
+            Err(simplify::Error::Unsafe | simplify::Error::Empty) => continue,
+            Err(e) => return Err(Error::Simplify(e).into()),
+        };
+        if reduced.mesh.triangles.len() >= triangles
+            || reduced.max_vertex_displacement < displacement
+        {
+            continue;
+        }
+        visit(&reduced.mesh, reduced.max_vertex_displacement)?;
+        triangles = reduced.mesh.triangles.len();
+        displacement = reduced.max_vertex_displacement;
+    }
+    if stop() {
+        return Err(Error::Cancelled.into());
+    }
+    Ok(())
+}
+
 pub fn build(
     mesh: &Mesh,
     input_sha256: &str,
@@ -101,24 +147,9 @@ pub fn build(
             });
             Ok(())
         };
-        write(mesh, 0., &mut m)?;
-        for &p in policies {
-            if stop() {
-                return Err(Error::Cancelled);
-            }
-            let q = match simplify::reduce_qem(mesh, p, &mut stop) {
-                Ok(q) => q,
-                Err(simplify::Error::Unsafe | simplify::Error::Empty) => continue,
-                Err(e) => return Err(Error::Simplify(e)),
-            };
-            let prev = m.levels.last().ok_or(Error::Invalid)?;
-            if q.mesh.triangles.len() as u64 >= prev.triangles
-                || q.max_vertex_displacement < prev.max_displacement
-            {
-                continue;
-            }
-            write(&q.mesh, q.max_vertex_displacement, &mut m)?;
-        }
+        visit_levels(mesh, policies, &mut stop, |msh, delta| {
+            write(msh, delta, &mut m)
+        })?;
         let b = serde_json::to_vec(&m).map_err(|_| Error::Invalid)?;
         if total
             .checked_add(b.len() as u64)
