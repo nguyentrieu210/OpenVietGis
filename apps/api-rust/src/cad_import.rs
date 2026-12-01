@@ -1,4 +1,5 @@
 //! Geometry, inspection receipts and loss accounting for projected-grid CAD import.
+pub(crate) mod delta;
 mod geometry;
 mod records;
 use crate::connectors::transfer_worker::WorkerError;
@@ -32,13 +33,13 @@ fn increment(counts: &mut BTreeMap<String, usize>, name: &str) {
 }
 impl Inspect {
     pub(crate) fn run(&self, bytes: &[u8]) -> std::result::Result<Value, WorkerError> {
-        match self.inspect(bytes) {
+        match self.inspect(bytes, false) {
             Ok(v) => Ok(v),
             Err(CadError::Compatibility) => Ok(json!({"requires_format_adapter":true})),
             Err(CadError::Validation(code, msg)) => Err(WorkerError::coded(code, &msg)),
         }
     }
-    fn inspect(&self, bytes: &[u8]) -> Result<Value> {
+    fn inspect(&self, bytes: &[u8], include_geometry: bool) -> Result<Value> {
         let tolerance = self.curve_tolerance_m;
         if tolerance.is_some_and(|t| !(1e-6..=1000.).contains(&t)) {
             return Err(CadError::coded(
@@ -110,7 +111,14 @@ impl Inspect {
                     "Polygon" => Geom::Polygon(vec![shape.points]),
                     _ => Geom::Line(shape.points),
                 };
-                buckets.entry(family).or_default().push(json!({"feature_id":id,"attributes":{"cad_layer":e.layer,"cad_entity":ty},"wkt":geom.wkt()}));
+                let mut feature = json!({"feature_id":id,"attributes":{"cad_layer":e.layer,"cad_entity":ty},"wkt":geom.wkt()});
+                // Internal consumers share the exact decoder output; never
+                // round-trip WKT or change the public inspect report.
+                if include_geometry {
+                    feature["geometry"] =
+                        serde_json::to_value(&geom).map_err(|_| CadError::Compatibility)?;
+                }
+                buckets.entry(family).or_default().push(feature);
             } else {
                 row["disposition"] = json!("unsupported");
                 increment(&mut unsupported, e.kind);

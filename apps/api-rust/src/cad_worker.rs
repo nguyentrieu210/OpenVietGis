@@ -478,6 +478,26 @@ pub(crate) async fn run_preview_native_import(
     candidate: &[u8],
     mut req: Value,
 ) -> Result<Value, EditError> {
+    req["action"] = Value::String("preview_native_cad".to_owned());
+    let native =
+        crate::connectors::transfer_worker::run_cad_preview(original, candidate, req.clone())
+            .await
+            .map_err(|e| match e.code {
+                Some(code) if e.status.as_u16() == 409 => EditError::conflict(code, e.message),
+                Some(code) => EditError::validation(code, e.message),
+                None if e.status.as_u16() == 500 => EditError::Internal(e.message),
+                None => EditError::detail(e.status.as_u16(), e.message),
+            })?;
+    if native["requires_format_adapter"] != true {
+        if native["ok"] != true || !native["operations"].is_array() {
+            return Err(EditError::Internal(
+                "Invalid native CAD preview report".into(),
+            ));
+        }
+        return Ok(native);
+    }
+    // Only an explicitly unsupported decoder format reaches the retained
+    // compatibility adapter. No validation or worker failure falls back.
     let work = WorkDir::create("e10-delta")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
     let orig_path = work.0.join("original.dxf");

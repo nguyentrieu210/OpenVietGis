@@ -62,6 +62,7 @@ enum Request {
     SyncDiff(Sync),
     CadDxf(crate::cad_dxf::CadExport),
     InspectCad(crate::cad_import::Inspect),
+    PreviewNativeCad(crate::cad_import::delta::Preview),
 }
 fn execute(dir: &Path) -> Result<(), WorkerError> {
     let input = File::open(dir.join("request.json"))?;
@@ -86,6 +87,24 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
         }
         Request::InspectCad(request) => {
             let result = request.run(&std::fs::read(dir.join("upload"))?)?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::PreviewNativeCad(request) => {
+            for name in ["upload", "candidate"] {
+                let size = std::fs::metadata(dir.join(name))?.len();
+                if size == 0 || size > 25 * 1024 * 1024 {
+                    return Err(WorkerError::coded(
+                        "CAD_DELTA_UNSUPPORTED",
+                        "Native DXF byte limit",
+                    ));
+                }
+            }
+            let result = request.run(
+                &std::fs::read(dir.join("upload"))?,
+                &std::fs::read(dir.join("candidate"))?,
+            )?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;
             writer.flush()?;
@@ -125,7 +144,11 @@ impl WorkDir {
     }
 }
 
-async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, WorkerError> {
+async fn invoke(
+    request: Value,
+    upload: Option<&[u8]>,
+    candidate: Option<&[u8]>,
+) -> Result<Vec<u8>, WorkerError> {
     let _permit = SLOTS
         .acquire()
         .await
@@ -133,6 +156,9 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
     let work = WorkDir::create("transfer")?;
     if let Some(bytes) = upload {
         tokio::fs::write(work.0.join("upload"), bytes).await?
+    }
+    if let Some(bytes) = candidate {
+        tokio::fs::write(work.0.join("candidate"), bytes).await?;
     }
     let work = tokio::task::spawn_blocking(move || {
         let mut writer = BufWriter::new(File::create(work.0.join("request.json"))?);
@@ -169,6 +195,18 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
         let msg = meta["message"]
             .as_str()
             .unwrap_or("Connector transfer failed.");
+        if meta["status"] == 409 {
+            let code = match meta["code"].as_str() {
+                Some("STALE_CAD_REVISION") => "STALE_CAD_REVISION",
+                Some("STALE_SOURCE_REVISION") => "STALE_SOURCE_REVISION",
+                _ => return Err(WorkerError::internal("Unexpected connector conflict.")),
+            };
+            return Err(WorkerError {
+                status: StatusCode::CONFLICT,
+                code: Some(code),
+                message: msg.into(),
+            });
+        }
         if meta["status"] != 422 {
             return Err(WorkerError::internal(msg));
         }
@@ -208,7 +246,7 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
         Some("dxf") => ("dxf", "application/dxf"),
         _ => return Err(WorkerError::invalid("Unsupported connector export format.")),
     };
-    let bytes = invoke(req, None).await?;
+    let bytes = invoke(req, None, None).await?;
     let (bytes, sha256) = tokio::task::spawn_blocking(move || {
         let digest = hex::encode(Sha256::digest(&bytes));
         (bytes, digest)
@@ -223,9 +261,29 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
     })
 }
 pub(crate) async fn run_report(upload_bytes: &[u8], req: Value) -> Result<Value, WorkerError> {
-    let bytes = invoke(req, Some(upload_bytes)).await?;
+    let bytes = invoke(req, Some(upload_bytes), None).await?;
     tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
         .await
         .map_err(|_| WorkerError::internal("Connector sync report unavailable."))?
+        .map_err(WorkerError::from)
+}
+pub(crate) async fn run_cad_preview(
+    original: &[u8],
+    candidate: &[u8],
+    req: Value,
+) -> Result<Value, WorkerError> {
+    if [original, candidate]
+        .iter()
+        .any(|b| b.is_empty() || b.len() > 25 * 1024 * 1024)
+    {
+        return Err(WorkerError::coded(
+            "CAD_DELTA_UNSUPPORTED",
+            "Native DXF byte limit",
+        ));
+    }
+    let bytes = invoke(req, Some(original), Some(candidate)).await?;
+    tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
+        .await
+        .map_err(|_| WorkerError::internal("CAD preview report unavailable."))?
         .map_err(WorkerError::from)
 }
