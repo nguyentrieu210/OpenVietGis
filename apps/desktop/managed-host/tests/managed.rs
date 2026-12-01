@@ -46,7 +46,7 @@ impl HumanTransport for Transport {
    Route::Session=>(200,serde_json::to_vec(&json!({"id":self.scope.session,"organization_id":self.scope.organization,"project_id":self.scope.project,"actor_id":self.scope.subject,"actor_type":"human","mode":"managed","state":if s.revoked{"revoked"}else{"active"},"revoked_at":null,"permission_epoch":s.epoch,"capabilities":{"can_read":true,"can_edit":true,"can_delete":false}})).unwrap()),
    Route::Delta(start)=>{let d=s.delta.clone().unwrap_or(Delta{reset_required:false,next_cursor:*start,permission_epoch:s.epoch,has_more:false,changes:vec![]});(200,serde_json::to_vec(&d).unwrap())},
    Route::Commit=>{s.posts+=1;assert!(body.is_some());if let Some(r)=s.responses.pop_front(){r}else{return Err(Error::Offline)}},
-   Route::HistoricalReceipt=>(404,vec![]),
+   Route::HistoricalReceipt|Route::HistoricalPrepare=>(404,vec![]),
    Route::Receipt(_)=>match &s.receipt{Some(r)=>(200,serde_json::to_vec(r).unwrap()),None=>(404,vec![])},
   };
         if s.wrong_origin {

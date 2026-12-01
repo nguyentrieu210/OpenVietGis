@@ -79,7 +79,7 @@ impl HumanTransport for Offline {
                     "has_more":false,"changes":[]
                 })
             }),
-            Route::HistoricalReceipt => return Err(Error::Offline),
+            Route::HistoricalReceipt | Route::HistoricalPrepare => return Err(Error::Offline),
             Route::Commit => {
                 self.server.posts.set(self.server.posts.get() + 1);
                 let commit: Commit = serde_json::from_slice(body.unwrap()).unwrap();

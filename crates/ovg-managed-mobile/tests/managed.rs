@@ -286,3 +286,48 @@ fn historical_receipt_requires_exact_operation_scope_and_releases_only_accepted_
  assert_eq!(db.recovery_inspect(&c,&first.operation_id).unwrap()["state"],"acknowledged");
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn historical_replacement_requires_terminal_proof_and_preserves_original_and_link(){
+ use ovg_managed_mobile::sync::HistoricalFence;
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("replacement.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ let make=|scope:&Scope,id:Uuid,revision:&str,name:&str|Commit{session_id:scope.session,source_id:src,base_content_revision:revision.repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("desktop-{}-{id}",scope.session),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":name}})]};
+ let old=make(&s,Uuid::from_u128(11),"a","original");db.enqueue(&c,&old).unwrap();db.begin_send(&c,&old.operation_id).unwrap();drop(db);
+ let mut next=s.clone();next.session=Uuid::new_v4();
+ let mut pages:Vec<Bootstrap>=serde_json::from_slice(&b).unwrap();
+ pages[0].cursor=11;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);
+ let fresh=serde_json::to_vec(&pages).unwrap();
+ Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&lease(&next,&fresh),&c,&fresh).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&fresh),&c).unwrap();
+ let replacement=make(&next,Uuid::from_u128(12),"c","reviewed");
+ assert!(matches!(db.replace_historical(&c,&old.operation_id,&replacement),Err(Error::Unknown)));
+ let proof=HistoricalFence{status:"not_applied".into(),operation_id:old.operation_id.clone(),previous_session:s.session,source_id:src,permission_epoch:1,request_sha256:"d".repeat(64)};
+ for change in ["status","session","source","epoch","digest"]{
+  let mut bad=proof.clone();match change{"status"=>bad.status="missing".into(),"session"=>bad.previous_session=next.session,"source"=>bad.source_id=Uuid::new_v4(),"epoch"=>bad.permission_epoch+=1,"digest"=>bad.request_sha256="invalid".into(),_=>unreachable!()}
+  assert!(db.historical_fence(&c,&bad).is_err());assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["state"],"unknown");
+ }
+ db.historical_fence(&c,&proof).unwrap();db.historical_fence(&c,&proof).unwrap();
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["state"],"not_applied");
+ let mut stale=replacement.clone();stale.base_content_revision="a".repeat(64);assert!(db.replace_historical(&c,&old.operation_id,&stale).is_err());
+ let mut wrong=replacement.clone();wrong.operations[0]["feature_id"]=json!("different");assert!(db.replace_historical(&c,&old.operation_id,&wrong).is_err());
+ let mut wrong=replacement.clone();wrong.operations[0]["op_type"]=json!("create");assert!(db.replace_historical(&c,&old.operation_id,&wrong).is_err());
+ assert!(db.outbox_status(&c,None,10).unwrap().is_empty());
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["intent"],serde_json::to_value(&old).unwrap());
+ db.replace_historical(&c,&old.operation_id,&replacement).unwrap();
+ db.replace_historical(&c,&old.operation_id,&replacement).unwrap();
+ let mut duplicate=replacement.clone();duplicate.operation_id=format!("desktop-{}-{}",next.session,Uuid::new_v4());
+ assert!(db.replace_historical(&c,&old.operation_id,&duplicate).is_err());
+ assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["state"],"superseded");
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["intent"],serde_json::to_value(&old).unwrap());
+ assert_eq!(db.feature(&c,l,"feature1").unwrap().unwrap().content_revision,"c".repeat(64));
+ assert_eq!(db.begin_send(&c,&replacement.operation_id).unwrap(),serde_json::to_vec(&replacement).unwrap());
+ assert!(db.begin_send(&c,&old.operation_id).is_err());drop(db);
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&fresh),&c).unwrap();
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["state"],"superseded");
+ assert_eq!(db.state(&c,&replacement.operation_id).unwrap(),"unknown");
+ db.replace_historical(&c,&old.operation_id,&replacement).unwrap();
+ assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}

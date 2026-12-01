@@ -14,7 +14,7 @@ pub mod transport;
 use ovg_managed_mobile::{
     lease::{Clock, Lease},
     store::Store,
-    sync::{Commit, Delta, Feature, Receipt},
+    sync::{Commit, Delta, Feature, HistoricalFence, Receipt},
     Error as StoreError, Scope,
 };
 use serde_json::Value;
@@ -53,6 +53,7 @@ pub enum Route {
     Delta(i64),
     Receipt(String),
     HistoricalReceipt,
+    HistoricalPrepare,
     Commit,
 }
 fn valid_operation(s: &str) -> bool {
@@ -98,6 +99,9 @@ impl Route {
                 Self::HistoricalReceipt => {
                     p.push("historical-receipts");
                 }
+                Self::HistoricalPrepare => {
+                    p.push("historical-prepare");
+                }
                 Self::Commit => {
                     p.push("commits");
                 }
@@ -112,7 +116,10 @@ impl Route {
         Ok(u)
     }
     pub fn method(&self) -> &'static str {
-        if matches!(self, Self::Commit | Self::HistoricalReceipt) {
+        if matches!(
+            self,
+            Self::Commit | Self::HistoricalReceipt | Self::HistoricalPrepare
+        ) {
             "POST"
         } else {
             "GET"
@@ -549,6 +556,75 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         }
         let c = self.checked_clock()?;
         let result = self.store.historical_receipt(&c, &receipt);
+        self.store_result(result)
+    }
+    /// User-authorized retirement of the previous managed session. A valid
+    /// not_applied proof is not a new upload or a changeset acknowledgement.
+    pub fn prepare_historical(&mut self, id: &str) -> R<()> {
+        if !ovg_desktop_managed_bridge::historical_operation(id) {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let result = self.store.historical_request(&c, id);
+        let body = self.store_result(result)?;
+        let archived: Commit = serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+        if archived.operation_id != id
+            || archived.session_id == self.scope.session
+            || archived.allow_deletes
+            || archived.operations.len() > 16
+            || body.len() > COMMIT_LIMIT
+        {
+            return Err(Error::Invalid);
+        }
+        self.preflight(true, false)?;
+        let response = self.request(Route::HistoricalPrepare, Some(&body))?;
+        if response.status != 200 {
+            return Err(Error::Unknown);
+        }
+        let value: Value = serde_json::from_slice(&response.bytes).map_err(|_| Error::Unknown)?;
+        let c = self.checked_clock()?;
+        let result = match value["status"].as_str() {
+            Some("accepted") => {
+                let receipt: Receipt = serde_json::from_value(value).map_err(|_| Error::Unknown)?;
+                if receipt.operation_id != id {
+                    return Err(Error::Unknown);
+                }
+                self.store.historical_receipt(&c, &receipt)
+            }
+            Some("not_applied") => {
+                let proof: HistoricalFence =
+                    serde_json::from_value(value).map_err(|_| Error::Unknown)?;
+                if proof.operation_id != id {
+                    return Err(Error::Unknown);
+                }
+                self.store.historical_fence(&c, &proof)
+            }
+            _ => return Err(Error::Unknown),
+        };
+        self.store_result(result)
+    }
+    pub fn replace_historical(&mut self, id: &str, replacement: &Commit) -> R<()> {
+        if !ovg_desktop_managed_bridge::historical_operation(id)
+            || replacement.allow_deletes
+            || replacement.operations.len() > 16
+            || serde_json::to_vec(replacement)
+                .map_err(|_| Error::Invalid)?
+                .len()
+                > COMMIT_LIMIT
+            || replacement
+                .operations
+                .iter()
+                .any(|op| op["op_type"] == "delete")
+        {
+            return Err(Error::Invalid);
+        }
+        // A user-reviewed revision must still match after pulling live data.
+        self.preflight(true, false)?;
+        if self.pull()? {
+            return Err(Error::More);
+        }
+        let c = self.checked_clock()?;
+        let result = self.store.replace_historical(&c, id, replacement);
         self.store_result(result)
     }
     pub fn recover(&mut self, id: &str) -> R<()> {

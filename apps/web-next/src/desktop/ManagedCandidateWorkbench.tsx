@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import * as maplibregl from "maplibre-gl";
-import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "./transport";
+import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedIntent,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "./transport";
 import {ManagedCheckpointWriter,type CheckpointStatus} from "./managed-workbench-state";
 
 const safeFeatures=(value:unknown):ManagedFeature[]=>{
@@ -103,6 +103,10 @@ export default function ManagedCandidateWorkbench(){
  const [recovered,setRecovered]=useState<{operation_id:string;session:string;source_id:string;state:string}[]>([]);
  const [recoveryMore,setRecoveryMore]=useState(false);
  const [recoveryReview,setRecoveryReview]=useState("");
+ const [replacementDraft,setReplacementDraft]=useState<{
+  oldId:string;operation:string;layer:string;content:string;schema:string;
+  original:string;current:string;edits:string;reviewed:boolean
+ }|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [saveStatus,setSaveStatus]=useState<CheckpointStatus>("empty");
  const guard=useRef(false),live=useRef(true);
@@ -191,6 +195,43 @@ export default function ManagedCandidateWorkbench(){
    }
    throw e;
   }
+ });
+ const prepareRecovery=(operation:string)=>execute(async()=>{
+  if(!canEdit||!window.confirm("Máy chủ sẽ đối chiếu thao tác gốc. Nếu chưa thực hiện, phiên managed cũ sẽ bị thu hồi vĩnh viễn để không còn gửi được thao tác cũ. Tiếp tục?"))return;
+  await writer.flush();
+  await send({kind:"recovery_prepare",operation});
+  await refreshRecovery();
+  setNotice("Máy chủ đã trả biên nhận hoặc xác nhận phiên cũ đã khóa và thao tác chưa thực hiện. Không tự gửi lại.");
+ });
+ const beginReplacement=(operation:string)=>execute(async()=>{
+  if(!canEdit)return;
+  if(replacementDraft&&!window.confirm("Bỏ phần soạn bản thay thế chưa lưu?"))return;
+  await writer.flush();
+  const value=await send({kind:"recovery_review",operation});
+  if(value.kind!=="recovery_review"||typeof value.layer!=="string"||typeof value.base_content_revision!=="string"||typeof value.base_schema_revision!=="string"||
+    !value.original||typeof value.original!=="object"||!Array.isArray(value.current))throw Error("INVALID_MANAGED_REPLY");
+  const original=value.original as {operations?:unknown[];operation_id?:string};
+  if(original.operation_id!==operation||!Array.isArray(original.operations)||!original.operations.length||original.operations.length>16||
+      value.current.length!==original.operations.length)throw Error("INVALID_MANAGED_REPLY");
+  setReplacementDraft({oldId:operation,operation:crypto.randomUUID(),layer:value.layer,
+    content:value.base_content_revision,schema:value.base_schema_revision,
+    original:JSON.stringify(original.operations,null,2),current:JSON.stringify(value.current,null,2),
+    edits:JSON.stringify(original.operations,null,2),reviewed:false});
+ });
+ const saveReplacement=()=>execute(async()=>{
+  const draft=replacementDraft;
+  if(!draft||!draft.reviewed||!canEdit)return;
+  await writer.flush();
+  const edits=JSON.parse(draft.edits);
+  if(!Array.isArray(edits)||!edits.length||edits.length>16)throw Error("Bản thay thế phải chứa từ 1 đến 16 thao tác hợp lệ.");
+  // Use the exact reviewed revision and the stable new UUID. Native checks
+  // the same source/targets, current pins and terminal proof again.
+  const replacement:ManagedIntent={operation:draft.operation,layer:draft.layer,
+   base_content_revision:draft.content,base_schema_revision:draft.schema,edits};
+  const result=await send({kind:"recovery_replace",operation:draft.oldId,replacement});
+  if(result.kind!=="queued"||result.operation!==draft.operation)throw Error("INVALID_MANAGED_REPLY");
+  setReplacementDraft(null);await refreshRecovery();await refreshOutbox();
+  setNotice("Đã lưu bản thay thế vào hàng chờ với mã mới. Thao tác gốc vẫn được giữ để đối soát; chưa gửi lên máy chủ.");
  });
  const readLayer=async(layer:string,feature:string|null)=>{
   const p=await send({kind:"layer_pins",layer});
@@ -293,7 +334,7 @@ export default function ManagedCandidateWorkbench(){
      // All form edits were durable before attempting rotation. Do not
      // continue showing protected data from a now-invalid generation.
      attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);
-     setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setCanEdit(false);setLeaseRemaining(null);setStale(false);
+     setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setReplacementDraft(null);setCanEdit(false);setLeaseRemaining(null);setStale(false);
      if(!next)setState(null);
      setNotice("Phiên đã khóa. Dữ liệu đã lưu vẫn nằm trong kho mã hóa; không tạo kho mới.");
     }
@@ -310,10 +351,11 @@ export default function ManagedCandidateWorkbench(){
   finally{await refreshStatus();}
  });
  const disconnect=(lock:boolean)=>execute(async()=>{
+  if(replacementDraft&&!window.confirm("Bản thay thế đang soạn chưa lưu. Đóng phiên và bỏ phần soạn này?"))return;
   // Never acknowledge closing while a newer raw form is not durable.
   await writer.flush();
   await send({kind:lock?"lock":"close"});
-  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
+  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setReplacementDraft(null);setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
  const review=(operation:string)=>execute(async()=>{
   const result=await send({kind:"inspect",operation});
@@ -368,14 +410,27 @@ export default function ManagedCandidateWorkbench(){
      </div>
     </div>}
     {state.connected&&recovered.length>0&&<section aria-label="Phục hồi thao tác phiên trước" style={{marginTop:12}}>
-     <strong>Thao tác phiên trước · chỉ đọc để đối soát</strong>
+     <strong>Thao tác phiên trước · đối soát và phục hồi có xác nhận</strong>
      <p>Không tự chuyển mã phiên hoặc gửi lại. Các nguồn có thao tác chưa xác định kết quả vẫn bị chặn gửi cho đến khi đối soát an toàn với máy chủ.</p>
      {recovered.map(item=><div key={item.operation_id} style={{display:"flex",gap:6,alignItems:"center",marginTop:4}}>
        <button disabled={busy} onClick={()=>void inspectRecovery(item.operation_id)}>{item.operation_id.slice(-12)} · {item.state}</button>
        {["unknown","queued","conflict"].includes(item.state)&&<button disabled={busy||saveStatus==="failed"} onClick={()=>void reconcileRecovery(item.operation_id)}>Đối soát biên nhận</button>}
+       {["unknown","queued","conflict"].includes(item.state)&&<button disabled={busy||!canEdit||saveStatus==="failed"} onClick={()=>void prepareRecovery(item.operation_id)}>Khóa phiên cũ và xác minh</button>}
+       {item.state==="not_applied"&&<button disabled={busy||!canEdit||saveStatus==="failed"} onClick={()=>void beginReplacement(item.operation_id)}>Soạn bản thay thế</button>}
      </div>)}
      {recoveryMore&&<button disabled={busy} onClick={()=>void execute(()=>refreshRecovery(true))}>Xem thêm</button>}
      {recoveryReview&&<textarea aria-label="Nội dung thao tác phiên trước" rows={8} readOnly value={recoveryReview} style={{width:"100%"}}/>}
+     {replacementDraft&&<section aria-label="Đối chiếu bản thay thế" style={{marginTop:8,border:"1px solid var(--studio-border, #b4bbc3)",padding:8,borderRadius:5}}>
+      <p>Phiên cũ đã khóa. So sánh nội dung gốc với đối tượng hiện tại; bản đang soạn chỉ được lưu khi xác nhận.</p>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8}}>
+       <label>Thao tác gốc<textarea readOnly value={replacementDraft.original} rows={8} style={{width:"100%"}}/></label>
+       <label>Dữ liệu hiện tại<textarea readOnly value={replacementDraft.current} rows={8} style={{width:"100%"}}/></label>
+      </div>
+      <label>Nội dung thay thế<textarea aria-label="Nội dung thay thế" disabled={busy} rows={8} style={{width:"100%"}} value={replacementDraft.edits} onChange={e=>setReplacementDraft(d=>d?{...d,edits:e.target.value,reviewed:false}:d)}/></label>
+      <label style={{display:"block"}}><input type="checkbox" checked={replacementDraft.reviewed} disabled={busy} onChange={e=>setReplacementDraft(d=>d?{...d,reviewed:e.target.checked}:d)}/> Tôi đã đối chiếu dữ liệu hiện tại và đồng ý tạo thao tác mới.</label>
+      <button disabled={busy||!replacementDraft.reviewed||!canEdit||saveStatus==="failed"} onClick={()=>void saveReplacement()}>Lưu bản thay thế vào hàng chờ</button>
+      <button disabled={busy} onClick={()=>{if(window.confirm("Bỏ bản thay thế chưa lưu?"))setReplacementDraft(null)}}>Hủy soạn</button>
+     </section>}
     </section>}
     {state.connected&&outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}
    </>}

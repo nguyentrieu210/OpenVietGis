@@ -230,7 +230,9 @@ impl HumanTransport for NativeHttps {
                     return Err(Error::Invalid);
                 }
             }
-            (Route::HistoricalReceipt, Some(b)) if b.len() <= crate::COMMIT_LIMIT => {
+            (Route::HistoricalReceipt | Route::HistoricalPrepare, Some(b))
+                if b.len() <= crate::COMMIT_LIMIT =>
+            {
                 let c: Commit = serde_json::from_slice(b).map_err(|_| Error::Invalid)?;
                 c.validate()?;
                 if c.session_id == self.scope.session
@@ -245,9 +247,8 @@ impl HumanTransport for NativeHttps {
                     return Err(Error::Invalid);
                 }
             }
-            (Route::Commit | Route::HistoricalReceipt, _) | (_, Some(_)) => {
-                return Err(Error::Invalid)
-            }
+            (Route::Commit | Route::HistoricalReceipt | Route::HistoricalPrepare, _)
+            | (_, Some(_)) => return Err(Error::Invalid),
             _ => {}
         }
         let auth = self.authorization()?;

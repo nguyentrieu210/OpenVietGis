@@ -402,7 +402,8 @@ export type ManagedWorkbenchRecord={kind:"workbench";revision:number;state:Manag
 export type ManagedCommand=
  |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit"|"renew";expected:number}|{kind:"layer_pins";layer:string}
  |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
- |{kind:"recovery_list";after:string|null;limit:number}|{kind:"recovery_inspect"|"recovery_reconcile";operation:string}
+ |{kind:"recovery_list";after:string|null;limit:number}|{kind:"recovery_inspect"|"recovery_reconcile"|"recovery_prepare"|"recovery_review";operation:string}
+ |{kind:"recovery_replace";operation:string;replacement:ManagedIntent}
  |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
  |{kind:"pull"|"close"|"lock"};

@@ -67,6 +67,16 @@ pub enum Command {
     RecoveryReconcile {
         operation: String,
     },
+    RecoveryPrepare {
+        operation: String,
+    },
+    RecoveryReview {
+        operation: String,
+    },
+    RecoveryReplace {
+        operation: String,
+        replacement: Intent,
+    },
     State {
         operation: Uuid,
     },
@@ -247,7 +257,14 @@ impl Command {
                         .as_deref()
                         .is_none_or(ovg_desktop_managed_bridge::historical_operation)
             }
-            Self::RecoveryInspect { operation } | Self::RecoveryReconcile { operation } => {
+            Self::RecoveryReplace {
+                operation,
+                replacement,
+            } => ovg_desktop_managed_bridge::historical_operation(operation) && replacement.valid(),
+            Self::RecoveryInspect { operation }
+            | Self::RecoveryReconcile { operation }
+            | Self::RecoveryPrepare { operation }
+            | Self::RecoveryReview { operation } => {
                 ovg_desktop_managed_bridge::historical_operation(operation)
             }
             Self::Outbox { after, limit } => {
@@ -311,6 +328,7 @@ pub enum OperationState {
     Conflict,
     Discarded,
     Superseded,
+    NotApplied,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -378,6 +396,14 @@ pub enum Data {
     RecoveryIntent {
         intent: Commit,
         state: OperationState,
+    },
+    RecoveryReview {
+        layer: Uuid,
+        source: Uuid,
+        base_content_revision: String,
+        base_schema_revision: String,
+        original: Commit,
+        current: Vec<Option<Feature>>,
     },
     State {
         operation: Uuid,
@@ -853,6 +879,68 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
             Command::RecoveryReconcile { operation } => {
                 self.owner()?.reconcile_historical(&operation)?;
                 Ok(Data::Done {})
+            }
+            Command::RecoveryPrepare { operation } => {
+                self.owner()?.prepare_historical(&operation)?;
+                Ok(Data::Done {})
+            }
+            Command::RecoveryReview { operation } => {
+                if !self.owner()?.edit_allowed()? {
+                    return Err(Error::Conflict);
+                }
+                if self.owner()?.pull()? {
+                    return Err(Error::More);
+                }
+                let value = self.owner()?.recovery_inspect(&operation)?;
+                let stored: StoredIntent =
+                    serde_json::from_value(value).map_err(|_| Error::Invalid)?;
+                if stored.state != OperationState::NotApplied
+                    || !self.sources.contains(&stored.intent.source_id)
+                    || stored.intent.session_id == self.session
+                    || stored.intent.operation_id != operation
+                    || stored.intent.allow_deletes
+                    || stored.intent.operations.len() > 16
+                {
+                    return Err(Error::Conflict);
+                }
+                let mut layer_pins = None;
+                let layers: Vec<Uuid> = self.layers.iter().copied().collect();
+                for layer in layers {
+                    let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(layer)?)
+                        .map_err(|_| Error::Invalid)?;
+                    if pins.source_id == stored.intent.source_id {
+                        layer_pins = Some((layer, pins));
+                        break;
+                    }
+                }
+                let (layer, pins) = layer_pins.ok_or(Error::Locked)?;
+                let mut current = Vec::with_capacity(stored.intent.operations.len());
+                for op in &stored.intent.operations {
+                    let edit: Edit =
+                        serde_json::from_value(op.clone()).map_err(|_| Error::Invalid)?;
+                    if !edit.valid() {
+                        return Err(Error::Invalid);
+                    }
+                    let id = op["feature_id"].as_str().ok_or(Error::Invalid)?;
+                    current.push(self.owner()?.feature(layer, id)?);
+                }
+                Ok(Data::RecoveryReview {
+                    layer,
+                    source: pins.source_id,
+                    base_content_revision: pins.content_revision,
+                    base_schema_revision: pins.schema_revision,
+                    original: stored.intent,
+                    current,
+                })
+            }
+            Command::RecoveryReplace {
+                operation,
+                replacement,
+            } => {
+                let id = replacement.operation;
+                let commit = self.commit(replacement)?;
+                self.owner()?.replace_historical(&operation, &commit)?;
+                Ok(Data::Queued { operation: id })
             }
             Command::RecoveryInspect { operation } => {
                 let value = self.owner()?.recovery_inspect(&operation)?;

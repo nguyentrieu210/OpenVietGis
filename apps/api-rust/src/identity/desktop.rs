@@ -133,6 +133,7 @@ pub(super) fn router() -> Router<AppState> {
         .route(&format!("{BASE}/commits"), post(commit))
         .route(&format!("{BASE}/commits/{{operation_id}}"), get(receipt))
         .route(&format!("{BASE}/historical-receipts"),post(historical_receipt))
+        .route(&format!("{BASE}/historical-prepare"),post(historical_prepare))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -701,6 +702,29 @@ async fn historical_receipt(
         return Err(missing())
     }
     let value=edit.desktop_historical_receipt(context.session_id,body.session_id,body.source_id,CommitRequest{
+        operation_id:body.operation_id,base_content_revision:body.base_content_revision,
+        base_schema_revision:body.base_schema_revision,acknowledge_native_crs:None,
+        summary:"Desktop managed edit".into(),operations:body.operations,
+    }).await.map_err(edit_error)?;
+    edit.native_authority_expires_at(&context.client,access(&headers)?,context.actor.session_id).await.map_err(edit_error)?;
+    edit.commit().await.map_err(edit_error)?;
+    Ok(no_store(value))
+}
+
+/// Explicit user consent retires only the previous managed project session.
+    /// Under the same write guard as commits, return an accepted receipt OR
+    /// a terminal absence proof; no historical mutation is executed.
+async fn historical_prepare(
+    State(state):State<AppState>,Path((org,project)):Path<(Uuid,Uuid)>,
+    headers:HeaderMap,Json(body):Json<CommitBody>,
+)->Result<PrivateJson<Value>,IdentityError>{
+    let (mut edit,context)=project_scope(&state,org,project,&headers,Guard::ScopedDenied).await?;
+    if !edit_enrolled(&context)||body.session_id==context.session_id||body.session_id.get_version_num()!=8||
+        body.source_id.is_nil()||!operation_matches(&body.operation_id,body.session_id)||
+        !revision(&body.base_content_revision)||body.base_schema_revision.as_deref().is_none_or(|s|!revision(s))||
+        body.allow_deletes||body.operations.is_empty()||body.operations.len()>16||
+        body.operations.iter().any(|op|op.op_type==OpType::Delete){return Err(missing())}
+    let value=edit.desktop_prepare_historical(context.session_id,body.session_id,body.source_id,CommitRequest{
         operation_id:body.operation_id,base_content_revision:body.base_content_revision,
         base_schema_revision:body.base_schema_revision,acknowledge_native_crs:None,
         summary:"Desktop managed edit".into(),operations:body.operations,

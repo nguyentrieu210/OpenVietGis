@@ -898,3 +898,290 @@ fn desktop_historical_receipt_same_actor_across_native_sessions() {
         "changeset_id":original.changeset_id,"commit_requests":posts.get()
     })).unwrap()).unwrap();
 }
+
+/// Fresh native authority cannot declare absence while an old commit may
+/// still arrive. The explicit server fence retires the old managed project
+/// session under the same lock used for commits, then review can create one
+/// new local intent. The old native OAuth token is intentionally still live.
+#[test]
+#[ignore = "requires isolated real API/PostGIS, loopback TLS and browser consent"]
+fn desktop_historical_fence_and_reviewed_replacement() {
+    use ovg_managed_mobile::{store::Store, sync::HistoricalFence};
+    let f = fixture();
+    let trust = ServerTrust::new(&f.origin, &f.key_id, public_key(&f.public_key_hex)).unwrap();
+    let clock = ClockRef(Rc::new(ProcessClock::new().unwrap()));
+    let mut old = sign_in(&f, 0, f.device_a, false);
+    let package = old
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let scope = package.scope().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fence.db");
+    let key = [82u8; 32];
+    let posts = Rc::new(Cell::new(0));
+    let mut host = observed(
+        &package,
+        &path,
+        key,
+        &mut old,
+        clock.clone(),
+        posts.clone(),
+        true,
+    );
+    host.install_signed_snapshot(package.snapshot().unwrap())
+        .unwrap();
+    let accepted = intent(&mut host, &scope, &f, "fence-original-accepted", 31);
+    host.enqueue(&accepted).unwrap();
+    assert_eq!(host.send(&accepted.operation_id), Err(Error::Unknown));
+    let absent = intent(&mut host, &scope, &f, "fence-original-absent", 32);
+    host.enqueue(&absent).unwrap();
+    drop(host);
+    let mut old_transport = old.transport(&scope).unwrap();
+    assert_eq!(
+        old_transport.request(&Route::Session, None).unwrap().status,
+        200
+    );
+    let old_access = old.access.as_ref().unwrap().clone();
+    let mut fresh = sign_in(&f, 0, f.device_a, false);
+    let next_package = fresh
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let next = next_package.scope().clone();
+    assert_ne!(scope.session, next.session);
+    assert_eq!(scope.subject, next.subject);
+    Store::recover_session(
+        &path,
+        Zeroizing::new(key),
+        &scope,
+        &next,
+        &next_package.lease().unwrap(),
+        &clock.now().unwrap(),
+        next_package.snapshot().unwrap(),
+    )
+    .unwrap();
+    let mut restored = observed(
+        &next_package,
+        &path,
+        key,
+        &mut fresh,
+        clock.clone(),
+        posts.clone(),
+        false,
+    );
+    let mut other = sign_in(&f, 1, f.device_b, false);
+    let other_package = other
+        .bootstrap(
+            f.organization_id,
+            f.project_id,
+            &[f.layer_id],
+            true,
+            &trust,
+            &clock,
+        )
+        .unwrap();
+    let mut other_transport = other.transport(other_package.scope()).unwrap();
+    let prepare = |t: &mut NativeHttps, c: &Commit| {
+        t.request(
+            &Route::HistoricalPrepare,
+            Some(&serde_json::to_vec(c).unwrap()),
+        )
+        .unwrap()
+    };
+    assert_eq!(prepare(&mut other_transport, &absent).status, 404);
+    let mut new_transport = fresh.transport(&next).unwrap();
+    let mut tampered = accepted.clone();
+    tampered.operations[0]["properties"]["name"] = serde_json::json!("wrong-payload");
+    assert_eq!(prepare(&mut new_transport, &tampered).status, 404);
+    assert_eq!(
+        old_transport.request(&Route::Session, None).unwrap().status,
+        200,
+        "wrong proof must not retire old session"
+    );
+    restored.prepare_historical(&accepted.operation_id).unwrap();
+    assert_eq!(
+        restored.recovery_inspect(&accepted.operation_id).unwrap()["state"],
+        "acknowledged"
+    );
+    assert_eq!(
+        old_transport.request(&Route::Session, None).unwrap().status,
+        200,
+        "accepted receipt does not retire old session"
+    );
+    let replacement = intent(&mut restored, &next, &f, "fence-reviewed-replacement", 33);
+    assert_eq!(
+        restored.replace_historical(&absent.operation_id, &replacement),
+        Err(Error::Unknown)
+    );
+    assert!(restored.outbox_status(None, 100).unwrap().is_empty());
+    assert_eq!(
+        restored.reconcile_historical(&absent.operation_id),
+        Err(Error::Unknown)
+    );
+    restored.prepare_historical(&absent.operation_id).unwrap();
+    restored.prepare_historical(&absent.operation_id).unwrap();
+    assert_eq!(
+        restored.recovery_inspect(&absent.operation_id).unwrap()["state"],
+        "not_applied"
+    );
+    let proof = prepare(&mut new_transport, &absent);
+    assert_eq!(proof.status, 200);
+    let proof: HistoricalFence = serde_json::from_slice(&proof.bytes).unwrap();
+    assert_eq!(proof.status, "not_applied");
+    assert_eq!(proof.previous_session, scope.session);
+    // The native credential remains valid, but the old managed session may
+    // neither commit nor bootstrap itself again. Use the archived ID with
+    // current revision as well, so a stale base cannot mask the protection.
+    let mut bypass = absent.clone();
+    bypass.base_content_revision = replacement.base_content_revision.clone();
+    bypass.base_schema_revision = replacement.base_schema_revision.clone();
+    let denied = json_request(
+        &test_agent(&f),
+        Route::Commit.url(&scope).unwrap(),
+        Some(authorization(&old_access).unwrap()),
+        Some(&serde_json::to_vec(&bypass).unwrap()),
+        AUTH_LIMIT,
+    )
+    .unwrap();
+    assert_eq!(denied.status, 403);
+    let bootstrap = checked_origin(&f.origin)
+        .unwrap()
+        .join(&format!(
+            "/api/v1/desktop/organizations/{}/projects/{}/managed/bootstrap",
+            f.organization_id, f.project_id
+        ))
+        .unwrap();
+    let refused=json_request(&test_agent(&f),bootstrap,Some(authorization(&old_access).unwrap()),
+        Some(&serde_json::to_vec(&serde_json::json!({"layers":[f.layer_id],"challenge":Uuid::new_v4().simple().to_string(),"consent":true,"request_edit":true})).unwrap()),AUTH_LIMIT).unwrap();
+    assert_eq!(refused.status, 403);
+    // The generic Web route cannot reuse this exact reserved namespace even
+    // with the authenticated same human and up-to-date source pins.
+    let mut child = Command::new("/opt/toolchains/node26/bin/node")
+        .arg(
+            f.repo_root
+                .join("tests/desktop-server/historical-fence-web.mjs"),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), &bypass).unwrap();
+    let outcome = child.wait_with_output().unwrap();
+    assert!(
+        outcome.status.success(),
+        "reserved namespace Web guard failed"
+    );
+    assert_eq!(
+        String::from_utf8(outcome.stdout).unwrap().trim(),
+        "WEB_NAMESPACE_FENCE_PASS"
+    );
+    let mut stale = replacement.clone();
+    stale.base_content_revision = absent.base_content_revision.clone();
+    assert_ne!(
+        stale.base_content_revision,
+        replacement.base_content_revision
+    );
+    assert_eq!(
+        restored.replace_historical(&absent.operation_id, &stale),
+        Err(Error::Conflict)
+    );
+    let mut retarget = replacement.clone();
+    retarget.operations[0]["feature_id"] = serde_json::json!("other-feature");
+    assert_eq!(
+        restored.replace_historical(&absent.operation_id, &retarget),
+        Err(Error::Conflict)
+    );
+    restored
+        .replace_historical(&absent.operation_id, &replacement)
+        .unwrap();
+    restored
+        .replace_historical(&absent.operation_id, &replacement)
+        .unwrap();
+    let mut duplicate = replacement.clone();
+    duplicate.operation_id = operation_id(&next);
+    assert_eq!(
+        restored.replace_historical(&absent.operation_id, &duplicate),
+        Err(Error::Conflict)
+    );
+    assert_eq!(restored.outbox_status(None, 100).unwrap().len(), 1);
+    assert_eq!(
+        restored.recovery_inspect(&absent.operation_id).unwrap()["intent"],
+        serde_json::to_value(&absent).unwrap()
+    );
+    assert_eq!(
+        restored.recovery_inspect(&absent.operation_id).unwrap()["state"],
+        "superseded"
+    );
+    assert_eq!(
+        posts.get(),
+        1,
+        "preparation and queue do not submit any mutation"
+    );
+    restored.send(&replacement.operation_id).unwrap();
+    assert_eq!(posts.get(), 2);
+    assert_eq!(
+        restored.operation_state(&replacement.operation_id).unwrap(),
+        "acknowledged"
+    );
+    restored.pull().unwrap();
+    assert_eq!(
+        restored
+            .feature(f.layer_id, &f.feature_id)
+            .unwrap()
+            .unwrap()
+            .properties["name"],
+        "fence-reviewed-replacement"
+    );
+    drop(restored);
+    drop(new_transport);
+    drop(old_transport);
+    drop(other_transport);
+    let mut reopened = observed(
+        &next_package,
+        &path,
+        key,
+        &mut fresh,
+        clock.clone(),
+        posts.clone(),
+        false,
+    );
+    assert_eq!(
+        reopened.recovery_inspect(&absent.operation_id).unwrap()["state"],
+        "superseded"
+    );
+    assert_eq!(
+        reopened.recovery_inspect(&absent.operation_id).unwrap()["intent"],
+        serde_json::to_value(&absent).unwrap()
+    );
+    assert_eq!(
+        reopened.operation_state(&replacement.operation_id).unwrap(),
+        "acknowledged"
+    );
+    drop(reopened);
+    old.revoke().unwrap();
+    fresh.revoke().unwrap();
+    other.revoke().unwrap();
+    fs::create_dir_all(&f.evidence_dir).unwrap();
+    fs::write(f.evidence_dir.join("historical-fence.json"),serde_json::to_vec_pretty(&serde_json::json!({
+        "status":"passed","old_session":scope.session,"new_session":next.session,"accepted_id":accepted.operation_id,
+        "absent_id":absent.operation_id,"replacement_id":replacement.operation_id,
+        "wrong_actor_denied":true,"mismatched_accepted_body_denied":true,"old_session_retired":true,
+        "old_token_commit_denied":true,"old_bootstrap_denied":true,"web_namespace_denied":true,
+        "stale_revision_denied":true,"retarget_denied":true,"duplicate_replacement_denied":true,
+        "archive_reopened":true,"commit_requests":posts.get()
+    })).unwrap()).unwrap();
+}

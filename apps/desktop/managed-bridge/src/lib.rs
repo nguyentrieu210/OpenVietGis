@@ -206,6 +206,16 @@ pub enum Command {
     RecoveryReconcile {
         operation: String,
     },
+    RecoveryPrepare {
+        operation: String,
+    },
+    RecoveryReview {
+        operation: String,
+    },
+    RecoveryReplace {
+        operation: String,
+        replacement: Intent,
+    },
     State {
         operation: Uuid,
     },
@@ -259,9 +269,14 @@ impl Command {
             Self::RecoveryList { after, limit } => {
                 (1..=100).contains(limit) && after.as_deref().is_none_or(historical_operation)
             }
-            Self::RecoveryInspect { operation } | Self::RecoveryReconcile { operation } => {
-                historical_operation(operation)
-            }
+            Self::RecoveryReplace {
+                operation,
+                replacement,
+            } => historical_operation(operation) && replacement.valid(),
+            Self::RecoveryInspect { operation }
+            | Self::RecoveryReconcile { operation }
+            | Self::RecoveryPrepare { operation }
+            | Self::RecoveryReview { operation } => historical_operation(operation),
             Self::Outbox { after, limit } => {
                 (1..=100).contains(limit) && after.as_ref().is_none_or(|v| !v.is_nil())
             }

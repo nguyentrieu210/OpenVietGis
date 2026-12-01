@@ -10,6 +10,14 @@ use uuid::Uuid;
 
 use super::{db_error, get, iso, CommitRequest, EditError, EditScope, Permission};
 
+pub(super) fn desktop_operation_session(value:&str)->Option<Uuid>{
+    let rest=value.strip_prefix("desktop-")?;
+    if rest.len()!=73||rest.as_bytes()[36]!=b'-'{return None}
+    let canonical=|s:&str|Uuid::parse_str(s).ok().filter(|id|!id.is_nil()&&id.to_string()==s);
+    let session=canonical(rest.get(..36)?)?;
+    canonical(rest.get(37..)?)?;
+    Some(session)
+}
 const SESSION_NOT_FOUND: &str = "Managed session not found.";
 const ALLOWED_DESKTOP_TOOLS: [&str; 6] = [
     "inspect_project",
@@ -368,7 +376,7 @@ impl EditScope<'_> {
         client_version: String,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Read).await?;
-        if self.credential_id.is_some() || session_id.get_version_num() != 8 {
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 || self.desktop_session!=Some(session_id) {
             return Err(EditError::detail(401, "native human session required"));
         }
         let (organization, project) = self.ids();
@@ -402,7 +410,7 @@ impl EditScope<'_> {
     /// session creation. Desktop wrappers additionally verify credential-bound ID.
     pub async fn desktop_managed_session(&mut self, session_id: Uuid) -> Result<Value, EditError> {
         self.authorize(Permission::Read).await?;
-        if self.credential_id.is_some() || session_id.get_version_num() != 8 {
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 || self.desktop_session!=Some(session_id) {
             return Err(EditError::detail(404, SESSION_NOT_FOUND));
         }
         let row = self.active_session(session_id, false, true).await?;
@@ -971,9 +979,24 @@ impl EditScope<'_> {
         source_id:Uuid,
         request:CommitRequest,
     )->Result<Value,EditError>{
+        self.desktop_historical_proof(current_session,previous_session,source_id,request,false).await
+    }
+    pub async fn desktop_prepare_historical(
+        &mut self,current_session:Uuid,previous_session:Uuid,source_id:Uuid,request:CommitRequest,
+    )->Result<Value,EditError>{
+        // The write guard holds the same organization/project row locks as
+        // Desktop commit. Retire the old managed session and establish
+        // absence in that serialization domain, before returning evidence.
+        if self.guard!=super::Guard::ScopedDenied{return Err(EditError::detail(403,"Desktop recovery write guard required."))}
+        self.authorize(Permission::Edit).await?;
+        self.desktop_historical_proof(current_session,previous_session,source_id,request,true).await
+    }
+    async fn desktop_historical_proof(
+        &mut self,current_session:Uuid,previous_session:Uuid,source_id:Uuid,request:CommitRequest,retire:bool,
+    )->Result<Value,EditError>{
         self.authorize(Permission::Read).await?;
         let not_found=||EditError::detail(404,"Desktop historical receipt not found.");
-        if self.scoped||self.credential_id.is_some()||current_session==previous_session||
+        if self.scoped||self.credential_id.is_some()||self.desktop_session!=Some(current_session)||current_session==previous_session||
             current_session.get_version_num()!=8||previous_session.get_version_num()!=8||
             !request.operation_id.strip_prefix(&format!("desktop-{previous_session}-")).is_some_and(|s|
                 Uuid::parse_str(s).is_ok_and(|id|!id.is_nil()&&id.to_string()==s))||
@@ -989,6 +1012,7 @@ impl EditScope<'_> {
             get::<String>(&old,"mode")?!="managed"||get::<Option<Uuid>>(&old,"binding_id")?.is_some()||
             get::<i64>(&old,"permission_epoch")?!=epoch||
             current["permission_epoch"].as_i64()!=Some(epoch)||
+            (retire&&current["capabilities"]["can_edit"]!=true)||
             object(get(&old,"capabilities")?)["can_edit"]!=true{
             return Err(not_found())
         }
@@ -1019,11 +1043,28 @@ impl EditScope<'_> {
                AND ae.metadata->>'request_sha256'=$6 AND c.operation_count=$7
              ORDER BY e.cursor DESC NULLS LAST LIMIT 1"
         ).bind(organization).bind(project).bind(source_id).bind(&request.operation_id)
-          .bind(self.actor_id).bind(digest).bind(request.operations.len() as i32)
-          .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?
-          .ok_or_else(not_found)?;
+          .bind(self.actor_id).bind(&digest).bind(request.operations.len() as i32)
+          .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         if self.event_counter().await?.1!=epoch{return Err(not_found())}
-        receipt_wire(&row)
+        if let Some(row)=row{return receipt_wire(&row)}
+        if !retire{return Err(not_found())}
+        // Never interpret a digest mismatch or inaccessible receipt as
+        // non-execution. Any existing operation ID in this project blocks
+        // the absence proof (including a row with different source/actor).
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM editing.changesets
+            WHERE organization_id=$1 AND project_id=$2 AND operation_id=$3)")
+            .bind(organization).bind(project).bind(&request.operation_id)
+            .fetch_one(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
+        if exists{return Err(not_found())}
+        let retired:bool=get::<String>(&old,"state")?=="revoked"&&get::<Option<DateTime<Utc>>>(&old,"revoked_at")?.is_some();
+        if !retired{self.revoke_managed_session(previous_session,false).await?;}
+        let row=self.session_row(previous_session).await?;
+        if get::<String>(&row,"state")?!="revoked"||get::<Option<DateTime<Utc>>>(&row,"revoked_at")?.is_none()||self.event_counter().await?.1!=epoch{return Err(not_found())}
+        // Only this explicit user-authorized, serialized session retirement
+        // can establish absence. It cannot be inferred from a GET/404.
+        Ok(json!({"status":"not_applied","operation_id":request.operation_id,
+            "previous_session":previous_session,"source_id":source_id,"permission_epoch":epoch,
+            "request_sha256":digest}))
     }
 
     /// Enqueue an allowlisted typed command for an active opted-in QGIS session.

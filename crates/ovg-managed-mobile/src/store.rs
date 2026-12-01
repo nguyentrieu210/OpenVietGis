@@ -1,5 +1,5 @@
 //! Separate encrypted transaction domain. No automatic retry on ambiguous receipts.
-use super::{Scope,Error,hash,rev,feature_id,lease::{Lease,Clock},sync::{Bootstrap,Delta,Commit,Receipt}};
+use super::{Scope,Error,hash,rev,feature_id,lease::{Lease,Clock},sync::{Bootstrap,Delta,Commit,Receipt,HistoricalFence}};
 use rusqlite::{Connection,params,OptionalExtension,TransactionBehavior};
 use zeroize::Zeroizing;
 use std::path::Path;
@@ -245,7 +245,7 @@ impl Store{
  /// An accepted receipt is the only way to clear historical uncertainty.
  pub fn historical_request(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
   let value=self.recovery_inspect(clock,id)?;
-  if !matches!(value["state"].as_str(),Some("unknown"|"acknowledged"|"queued"|"conflict")){return Err(Error::Conflict);}
+  if !matches!(value["state"].as_str(),Some("unknown"|"acknowledged"|"queued"|"conflict"|"not_applied")){return Err(Error::Conflict);}
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   Ok(db.query_row("SELECT payload FROM recovery_outbox WHERE id=?1",[id],|r|r.get(0))?)
  }
@@ -262,6 +262,75 @@ impl Store{
   if !matches!(state.as_str(),"unknown"|"queued"|"conflict"){return Err(Error::Conflict);}
   tx.execute("UPDATE recovery_outbox SET state='acknowledged',receipt=?1 WHERE id=?2",params![body,r.operation_id])?;
   // Do not advance the active cursor or replace current feature geometry.
+  tx.commit()?;Ok(())
+ }
+
+ /// Store only a terminal non-execution proof obtained by the native
+ /// authenticated transport. The local digest binds this proof to immutable
+ /// archived bytes; no missing receipt or renderer flag may create one.
+ pub fn historical_fence(&mut self,clock:&Clock,proof:&HistoricalFence)->Result<(),Error>{
+  self.guard(clock,true)?;
+  let old=self.recovery_inspect(clock,&proof.operation_id)?;
+  let request:Commit=serde_json::from_value(old["intent"].clone()).map_err(|_|Error::Invalid)?;
+  if proof.status!="not_applied"||proof.previous_session!=request.session_id||
+    proof.previous_session==self.scope.session||proof.source_id!=request.source_id||
+    proof.permission_epoch!=self.lease.claims().permission_epoch||!rev(&proof.request_sha256){return Err(Error::Conflict);}
+  let body=serde_json::to_vec(proof).map_err(|_|Error::Invalid)?;
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let (state,digest):(String,Vec<u8>)=tx.query_row("SELECT state,digest FROM recovery_outbox WHERE id=?1",[&proof.operation_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  if state=="not_applied"{
+   let saved:Option<(Vec<u8>,Vec<u8>)>=tx.query_row("SELECT request_digest,proof FROM recovery_fences WHERE old_id=?1",[&proof.operation_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+   return if saved==Some((digest,body)){Ok(())}else{Err(Error::Conflict)};
+  }
+  if !matches!(state.as_str(),"unknown"|"queued"|"conflict"){return Err(Error::Conflict);}
+  tx.execute("INSERT INTO recovery_fences(old_id,request_digest,original_state,proof) VALUES(?1,?2,?3,?4)",params![proof.operation_id,digest,state,body])?;
+  tx.execute("UPDATE recovery_outbox SET state='not_applied' WHERE id=?1",[&proof.operation_id])?;
+  tx.commit()?;Ok(())
+ }
+ /// One explicit reviewed replacement, in the current session, linked to
+ /// immutable historical provenance. The old bytes are NEVER requeued.
+ pub fn replace_historical(&mut self,clock:&Clock,id:&str,replacement:&Commit)->Result<(),Error>{
+  self.guard(clock,true)?;
+  replacement.validate()?;
+  let prefix=format!("desktop-{}-",self.scope.session);
+  if replacement.session_id!=self.scope.session||replacement.allow_deletes||
+   !replacement.operation_id.strip_prefix(&prefix).is_some_and(|s|Uuid::parse_str(s).is_ok_and(|id|!id.is_nil()&&id.to_string()==s))||
+   replacement.operations.len()>16||id==replacement.operation_id{return Err(Error::Scope);}
+  let body=serde_json::to_vec(replacement).map_err(|_|Error::Invalid)?;
+  if body.len()>65536{return Err(Error::Limit);}
+  let old=self.recovery_inspect(clock,id)?;
+  let original:Commit=serde_json::from_value(old["intent"].clone()).map_err(|_|Error::Invalid)?;
+  if original.source_id!=replacement.source_id||original.session_id==self.scope.session||original.operations.len()!=replacement.operations.len(){return Err(Error::Conflict);}
+  // Review may change geometry/attributes, not introduce unrelated features
+  // or silently convert creation into update/deletion.
+  let targets=|c:&Commit|c.operations.iter().map(|op|(op["op_type"].as_str().unwrap_or("").to_owned(),op["feature_id"].as_str().unwrap_or("").to_owned())).collect::<std::collections::BTreeSet<_>>();
+  if targets(&original)!=targets(replacement)||targets(replacement).len()!=replacement.operations.len(){return Err(Error::Conflict);}
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let source=replacement.source_id.to_string();
+  let (state,old_digest):(String,Vec<u8>)=tx.query_row("SELECT state,digest FROM recovery_outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+  if state=="superseded"{
+   let existing:Option<(String,Vec<u8>)>=tx.query_row("SELECT new_id,replacement_digest FROM recovery_replacements WHERE old_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+   return if existing==Some((replacement.operation_id.clone(),hash(&body).to_vec())){Ok(())}else{Err(Error::Conflict)};
+  }
+  if state!="not_applied"{return Err(Error::Unknown);}
+  let fence:Option<(Vec<u8>,Vec<u8>)>=tx.query_row("SELECT request_digest,proof FROM recovery_fences WHERE old_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+  let (digest,proof)=fence.ok_or(Error::Conflict)?;
+  let proof:HistoricalFence=serde_json::from_slice(&proof).map_err(|_|Error::Invalid)?;
+  if digest!=old_digest||proof.status!="not_applied"||proof.operation_id!=id||proof.previous_session!=original.session_id||proof.source_id!=original.source_id||proof.permission_epoch!=self.lease.claims().permission_epoch||!rev(&proof.request_sha256){return Err(Error::Conflict);}
+  if historical_uncertainty(&tx,&source)?{return Err(Error::Unknown);}
+  let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE source=?1 AND state IN ('sending','unknown'))",[&source],|r|r.get(0))?;
+  if blocked{return Err(Error::Unknown);}
+  let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1))",params![source,replacement.base_content_revision,replacement.base_schema_revision],|r|r.get(0))?;
+  if !valid{return Err(Error::Conflict);}
+  for op in &replacement.operations{
+   let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM features f JOIN layers l ON f.layer=l.layer WHERE l.source=?1 AND f.id=?2)",params![source,op["feature_id"].as_str().ok_or(Error::Invalid)?],|r|r.get(0))?;
+   if present!=(op["op_type"]=="update"){return Err(Error::Conflict);}
+  }
+  let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=?1) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE id=?1)",[&replacement.operation_id],|r|r.get(0))?;
+  if exists{return Err(Error::Conflict);}
+  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![replacement.operation_id,source,body,hash(&body).as_slice()])?;
+  tx.execute("INSERT INTO recovery_replacements(old_id,new_id,replacement_digest) VALUES(?1,?2,?3)",params![id,replacement.operation_id,hash(&body).as_slice()])?;
+  tx.execute("UPDATE recovery_outbox SET state='superseded' WHERE id=?1",[id])?;
   tx.commit()?;Ok(())
  }
 
@@ -425,7 +494,7 @@ pub fn same_recovery_owner(a:&Scope,b:&Scope)->bool{
  a.origin==b.origin&&a.issuer==b.issuer&&a.subject==b.subject&&a.organization==b.organization&&a.project==b.project
 }
 fn ensure_recovery_tables(db:&Connection)->Result<(),Error>{
- db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1))); CREATE TABLE IF NOT EXISTS recovery_outbox(id TEXT PRIMARY KEY,session TEXT NOT NULL,source TEXT NOT NULL,payload BLOB NOT NULL,digest BLOB NOT NULL,state TEXT NOT NULL,receipt BLOB);")?;Ok(())
+ db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1))); CREATE TABLE IF NOT EXISTS recovery_outbox(id TEXT PRIMARY KEY,session TEXT NOT NULL,source TEXT NOT NULL,payload BLOB NOT NULL,digest BLOB NOT NULL,state TEXT NOT NULL,receipt BLOB); CREATE TABLE IF NOT EXISTS recovery_fences(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),request_digest BLOB NOT NULL,original_state TEXT NOT NULL,proof BLOB NOT NULL); CREATE TABLE IF NOT EXISTS recovery_replacements(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),new_id TEXT NOT NULL UNIQUE,replacement_digest BLOB NOT NULL);")?;Ok(())
 }
 fn historical_uncertainty(db:&Connection,source:&str)->Result<bool,Error>{
  Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM recovery_outbox WHERE source=?1 AND state IN ('sending','unknown'))",[source],|r|r.get(0))?)

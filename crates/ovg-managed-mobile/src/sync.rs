@@ -17,6 +17,13 @@ pub struct Change{pub cursor:i64,pub layer_id:Uuid,pub source_id:Uuid,pub conten
 pub struct Delta{pub reset_required:bool,pub next_cursor:i64,pub permission_epoch:i64,pub has_more:bool,pub changes:Vec<Change>}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Receipt{pub status:String,pub operation_id:String,pub source_id:Uuid,pub resulting_content_revision:String,pub event_cursor:i64,pub changeset_id:Uuid,pub operation_count:u32}
+/// Server-certified non-execution after retiring the old project session.
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HistoricalFence{
+ pub status:String,pub operation_id:String,pub previous_session:Uuid,pub source_id:Uuid,
+ pub permission_epoch:i64,pub request_sha256:String,
+}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Commit{pub session_id:Uuid,pub source_id:Uuid,pub base_content_revision:String,pub base_schema_revision:Option<String>,pub operation_id:String,pub allow_deletes:bool,pub operations:Vec<Value>}
 impl Commit{
