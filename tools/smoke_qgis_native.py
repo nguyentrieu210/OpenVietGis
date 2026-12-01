@@ -14,8 +14,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from threading import Event
     from tempfile import TemporaryDirectory
+    from threading import Event
     from time import perf_counter, sleep
     from types import SimpleNamespace
     from unittest.mock import patch
