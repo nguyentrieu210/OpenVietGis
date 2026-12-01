@@ -12,6 +12,8 @@
 
 [SPEC 083 — Component chung, lõi Rust và chức năng theo nền tảng](specs/083-shared-platform/spec.md) đối chiếu R004, R006 và R008–R015 trên Web, Studio và Mobile. Đang triển khai; phụ thuộc hợp đồng engine 064 và các cổng nền tảng 070, 073–077, 080–082.
 
+[SPEC 084 — Unified Frontend: One Product, Two Hosts](specs/084-product-architecture/spec.md) chốt kiến trúc 8 tầng và nền tảng Arco Design cho Web/Desktop, dựa trên SPEC 077/080–083. Frontend Lab thử nghiệm local cổng 8080; không thay thế frontend hiện tại trước khi đạt parity và nghiệm thu. Mobile Flutter giữ renderer native, chia sẻ Core, contract và token ngữ nghĩa. Trạng thái: đặc tả kiến trúc và nền tảng dependency thử nghiệm, chưa nghiệm thu tích hợp.
+
 **Quyết định 2026-11-24:** gộp toàn bộ phạm vi từng dự kiến cho v1.1 vào **v1.0 thống nhất**. Không duy trì một sản phẩm v1.0 rút gọn và một sản phẩm v1.1 song song. Desktop OAuth, đồng bộ QGIS/Web, offline, GIS nâng cao, CAD/3D, raster, AI/MCP, plugin, cộng tác, quản trị bản đồ nền và vận hành đều thuộc mục tiêu này.
 
 Xem [Spec 030](specs/030-v1-unified-release/spec.md) · [Plan](specs/030-v1-unified-release/plan.md) · [Tasks](specs/030-v1-unified-release/tasks.md). **Đây là phạm vi phải hoàn thiện, không phải tuyên bố đã nghiệm thu.** Các bản đang chạy chỉ được thay thế sau khi ứng viên thống nhất vượt cổng release; giữ dữ liệu và bản rollback. Các ID lịch sử dưới đây vẫn dùng để truy vết kỹ thuật.
