@@ -11,6 +11,11 @@ if(version!==CESIUM_RUNTIME_VERSION)throw Error("Update the reviewed Cesium vers
 const target=fileURLToPath(new URL("./public/cesium/"+version+"/",import.meta.url));
 // Use the pinned, prebuilt ESM distribution. Avoid re-bundling the 3D engine.
 if(!existsSync(join(source,"index.js")))throw Error("Install the locked Cesium package first.");
+const prepared=process.env.OVG_VPS_DEV_ASSETS_READY==="1";
+if(prepared){
+ const required=["index.js","Assets","Workers","Widgets","ThirdParty","LICENSE.md","CONTRIBUTORS.md"];
+ if(required.some(name=>!existsSync(join(target,name)))||!existsSync(fileURLToPath(new URL("./public/licenses/h5wasm.txt",import.meta.url))))throw Error("VPS runtime assets are not prepared; run the documented preparation step.");
+}else{
 mkdirSync(target,{recursive:true});
 writeFileSync(join(target,"index.js"),cspCompatibleCesium(readFileSync(join(source,"index.js")),version));
 for(const name of ["Assets","Workers","Widgets","ThirdParty"])cpSync(join(source,name),join(target,name),{recursive:true});
@@ -19,6 +24,7 @@ for(const name of ["LICENSE.md","CONTRIBUTORS.md"])cpSync(join(pkg,name),join(ta
 const hdfLicense=fileURLToPath(new URL("./node_modules/h5wasm/LICENSE.txt",import.meta.url));
 mkdirSync(fileURLToPath(new URL("./public/licenses/",import.meta.url)),{recursive:true});
 cpSync(hdfLicense,fileURLToPath(new URL("./public/licenses/h5wasm.txt",import.meta.url)));
+}
 const retired=fileURLToPath(new URL("../web/",import.meta.url));
 const port=process.env.OPENVIETGIS_API_PROXY_PORT??"8000";
  if(!/^\d{1,5}$/.test(port)||Number(port)<1||Number(port)>65535)throw Error("Invalid loopback API port");

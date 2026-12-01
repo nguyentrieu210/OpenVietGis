@@ -62,3 +62,21 @@ The router smoke uses the actual local server for public routes and the unavaila
 ## Transitional VPS public-site deployment
 
 For an owner-authorized dev migration, build with `VITE_OVG_PUBLIC_CUTOVER=1` and, if the identity issuer uses a different origin (such as dev.openvietgis.cloud), `VITE_OVG_AUTH_TOP_LEVEL=1`. The asset base is /ovg084/. Serve the new HTML only on the public routes, identity dialog routes, /auth/callback and /preview; preserve the existing /app, scoped project, native consent/callback, offline, QGIS, invitation and developer entrypoints. The authentication callback confirms /me, then hands the protected URL back to the existing complete application via a real browser navigation. The new read-only dashboard remains local until its replacement workbench meets parity. Do not rewrite the shared Keycloak issuer, API or cookie configuration. Do not activate the public cutover on live until its release gates pass.
+
+## VPS realtime development (SPEC 084)
+
+The owner-designated DEV endpoint is `https://dev.openvietgis.cloud/`. On VPS1, the active checkout is `/opt/ovg-084-public-40e7188b` on `experiment/084-product-architecture`. Inspect `systemctl show openvietgis-084-dev.service -p WorkingDirectory -p MainPID` and Git status before editing. The service uses `apps/web-next/vite.vps-dev.config.ts`, the existing full Workbench, and the Arco public shell. Both are source-served by one Vite process; React Fast Refresh uses `wss://dev.openvietgis.cloud/__ovg_hmr`. The DEV API remains on loopback 18097 through the existing ingress. The canonical Keycloak realm is shared; its OAuth redirect URI is the DEV callback, not the LIVE application.
+
+For source changes, edit the active VPS checkout and inspect the browser/HMR result. **Do not run the production build or copy dist on every frontend edit.** New source files must be readable by the unprivileged systemd service (use a public-source umask such as 022). Keep secrets, private data and credentials outside this isolated public-code checkout. Only a dependency/configuration change requires a restart or dependency installation. The local frontend lab on 8080 remains a separate optional development entry.
+
+Initial provisioning (or a pinned Cesium dependency change) uses the existing dependency installation and asset preparation:
+
+```sh
+export PATH=/opt/node-v26.13.1/bin:$PATH
+pnpm install --frozen-lockfile --filter @openvietgis/web-next... --filter @openvietgis/frontend-lab...
+OPENVIETGIS_API_PROXY_PORT=18097 node --input-type=module -e 'await import("./apps/web-next/vite.config.ts")'
+```
+
+Prepare permissions for the public-code service, then use the existing systemd unit with `DynamicUser=yes`, a dedicated writable cache, read-only source, and `OVG_VPS_DEV_ASSETS_READY=1`. Its dev-only flags are `VITE_OVG_VPS_DEV=1`, `VITE_OVG_PUBLIC_CUTOVER=1`, and `VITE_OVG_AUTH_TOP_LEVEL=1`. The Nginx DEV ingress proxies HTTP and HMR to 127.0.0.1:18584, retaining the API and canonical identity routes. Keep old hashed assets and offline shell available for already-open tabs. The previous DEV ingress is preserved at `/etc/nginx/sites-available/openvietgis-dev.conf.pre-realtime-084` for a deliberate rollback. The public Workbench is not replaced by the anonymous preview.
+
+The source-dev config is not a production hosting configuration. It intentionally serves public repository source and denies sensitive files/outside paths; LIVE remains on the release-image deployment. HMR, real anonymous login navigation, and a read-only browser session fixture are distinct evidence; do not claim actual account login or complete feature parity from a fixture.

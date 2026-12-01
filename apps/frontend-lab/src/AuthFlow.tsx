@@ -90,7 +90,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
       {mode!=="register"&&<Button type="text" onClick={()=>switchMode("register")}>{t("Đăng ký","Create account")}</Button>}
       {mode!=="forgot-password"&&<Button type="text" onClick={()=>switchMode("forgot-password")}>{t("Quên mật khẩu?","Forgot password?")}</Button>}
     </div>
-    <Button type="text" href="https://openvietgis.cloud/" icon={<IconLaunch/>}>{t("Mở hệ thống chính thức (phiên riêng)","Open official website (separate session)")}</Button>
+    {import.meta.env.VITE_OVG_VPS_DEV!=="1"&&<Button type="text" href="https://openvietgis.cloud/" icon={<IconLaunch/>}>{t("Mở hệ thống chính thức (phiên riêng)","Open official website (separate session)")}</Button>}
    </div>
  </Modal>;
 }
