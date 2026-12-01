@@ -20,11 +20,20 @@ const server=await createServer({root,server:{host:"127.0.0.1",port:0,strictPort
  window.fixtureMount=()=>root.render(React.createElement(OfflineScenePanel,{handle:"fixture-handle",revision:"7",asset,center:[105,10.85]}));
  window.fixtureUnmount=()=>root.render(null);
  window.fixtureMount();
+ // WebAssembly is required by the pinned Cesium codecs; ordinary JS
+ // string compilation must remain forbidden by the same policy.
+ window.fixtureEvalBlocked=false;
+ try{new Function("return 1")();}catch(e){window.fixtureEvalBlocked=e instanceof EvalError;}
+
  `},
  configureServer(vite){vite.middlewares.use("/__spec081_copc",async(_req,res,next)=>{
   try{
    const html=await vite.transformIndexHtml("/__spec081_copc",'<html lang="vi"><head><meta charset="utf-8"><style>body{margin:10px;font:14px system-ui}*{box-sizing:border-box}button{margin:3px}</style></head><body><div id="app"></div><script type="module" src="/@id/'+id+'"></script></body></html>');
-   res.setHeader("Content-Type","text/html; charset=utf-8");res.end(html);
+   res.setHeader("Content-Type","text/html; charset=utf-8");
+   // Match the packaged Desktop policy for executable content; no eval or
+   // inline script escape hatch. Vite's loopback dev client is same-origin.
+   res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' ws:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'");
+   res.end(html);
   }catch(e){next(e)}
  })}
 }]});
@@ -69,6 +78,7 @@ try{
  });
  const a=server.httpServer.address();assert.equal(typeof a,"object");
  await page.goto("http://127.0.0.1:"+a.port+"/__spec081_copc");
+ await page.waitForFunction(()=>window.fixtureEvalBlocked===true,{},{timeout:10000});
  await page.locator("summary").click();
  page.once("dialog",d=>d.accept());
  await page.getByRole("button",{name:"Mở cảnh",exact:true}).click();
@@ -81,7 +91,7 @@ try{
  for(let i=0;i<5;i++){
   const png=await surface.screenshot();
   colors=await page.evaluate(async data=>{
-   const img=await createImageBitmap(await(await fetch("data:image/png;base64,"+data)).blob());
+   const img=await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:"image/png"}));
    const c=document.createElement("canvas");c.width=img.width;c.height=img.height;
    const x=c.getContext("2d");x.drawImage(img,0,0);
    const pixels=x.getImageData(0,0,c.width,c.height).data;let red=0,green=0;
