@@ -1,6 +1,6 @@
-# OpenVietGIS Frontend Lab
+# OpenVietGIS Frontend Lab — SPEC 084
 
-Local-only, clean-slate React / Vite / MapLibre experiment for a future shared Web + Desktop frontend. It does not replace apps/web-next or the packaged Studio.
+Local-only React/Vite experiment for one shared Web + Desktop frontend. It does not replace the current apps/web-next application or packaged Studio.
 
 ## Run
 
@@ -10,6 +10,22 @@ From the repository root:
 pnpm --filter @openvietgis/frontend-lab dev
 ```
 
-Open http://localhost:8080. Vite uses strict port 8080 and binds only to loopback. The API proxy targets a separate local backend at 127.0.0.1:8000, which is not started by this lab. No production session, data, or remote map service is used by the starter.
+- http://localhost:8080/ — new public landing page.
+- http://localhost:8080/app — existing experimental map workspace.
 
-The entry is src/App.tsx. Components and styles may be redesigned without altering the existing frontend. Desktop Tauri packaging and API integration are deliberately not yet wired.
+Vite binds to loopback and uses strict port 8080. The separate API proxy points to 127.0.0.1:8000 and is not used by the landing page. There is no production account, live project or native Tauri integration in this lab.
+
+## Shared foundations
+
+Use the pinned official Arco React components, icons and theme through packages/ui-react and generated Arco tokens from packages/design-tokens. Do not add a competing component or design-token library. The landing page reuses the existing public capability/release registry, brand, approved VietQR and real product screenshots in apps/web-next. Actual sign-in, downloads, documentation and plugin marketplace remain linked to the official product; the local Workbench is explicitly labeled Preview.
+
+## Verify
+
+With the dev server running:
+
+```sh
+pnpm --filter @openvietgis/frontend-lab build
+node apps/frontend-lab/tests/landing-smoke.mjs
+```
+
+The browser smoke uses an installed Playwright Chromium, or Chrome selected by CHROME_PATH (the standard Windows Chrome path is detected). It checks the responsive layout from 320–1920px, actual assets, theme, VI/EN, modal interactions and local workspace navigation. Screenshots go to the ignored test-results directory.

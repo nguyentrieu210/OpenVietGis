@@ -1,10 +1,12 @@
 import {useEffect, useRef, useState} from "react";
+import {Button} from "@openvietgis/ui-react/arco";
+import {IconArrowLeft} from "@openvietgis/ui-react/arco-icons";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 // Shared presentation entry: local web development now; Tauri host adapter later.
 const initialCenter: [number, number] = [106.7, 11];
-export default function App() {
+export default function App({onHome}: {onHome: () => void}) {
   const canvas = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const [layerPanel, setLayerPanel] = useState(true);
@@ -41,13 +43,13 @@ export default function App() {
   return (
     <main className="lab-shell">
       <header className="topbar">
-        <span className="brand">OpenVietGIS</span><span className="lab-label">Frontend Lab</span>
+        <Button type="text" icon={<IconArrowLeft />} onClick={onHome}>Trang chủ</Button><span className="brand">OpenVietGIS</span><span className="lab-label">Frontend Lab</span>
         <span className="spacer" />
         <span className="dev-indicator">LOCAL · 8080</span>
       </header>
       <nav className="toolbar" aria-label="Công cụ bản đồ">
-        <button aria-pressed={layerPanel} onClick={() => setLayerPanel(v => !v)}>Lớp dữ liệu</button>
-        <button disabled={!mapReady} onClick={() => map.current?.easeTo({center: initialCenter, zoom: 6, bearing: 0, pitch: 0})}>Về vị trí mặc định</button>
+        <Button type={layerPanel ? "primary" : "secondary"} aria-pressed={layerPanel} onClick={() => setLayerPanel(v => !v)}>Lớp dữ liệu</Button>
+        <Button disabled={!mapReady} onClick={() => map.current?.easeTo({center: initialCenter, zoom: 6, bearing: 0, pitch: 0})}>Về vị trí mặc định</Button>
         <span className="muted">Không gian thử nghiệm UI Web / Desktop</span>
       </nav>
       <section className="workspace">
