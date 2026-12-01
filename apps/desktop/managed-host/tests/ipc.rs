@@ -40,6 +40,7 @@ struct MockServer {
     posts: Cell<usize>,
     receipt_reads: Cell<usize>,
     receipt: RefCell<Option<Receipt>>,
+    delta: RefCell<Option<serde_json::Value>>,
 }
 struct Offline {
     scope: Scope,
@@ -63,9 +64,11 @@ impl HumanTransport for Offline {
                 "actor_type":"human","mode":"managed","state":"active","revoked_at":null,
                 "permission_epoch":1,"capabilities":{"can_read":true,"can_edit":true,"can_delete":false}
             }),
-            Route::Delta(cursor) => json!({
-                "reset_required":false,"next_cursor":cursor,"permission_epoch":1,
-                "has_more":false,"changes":[]
+            Route::Delta(cursor) => self.server.delta.borrow().clone().unwrap_or_else(|| {
+                json!({
+                    "reset_required":false,"next_cursor":cursor,"permission_epoch":1,
+                    "has_more":false,"changes":[]
+                })
             }),
             Route::Commit => {
                 self.server.posts.set(self.server.posts.get() + 1);
@@ -423,4 +426,227 @@ fn ipc_lost_ack_and_broken_pipe_reopen_recover_without_resending() {
     }
     assert_eq!(fixture.server.posts.get(), 1);
     assert_eq!(fixture.server.receipt_reads.get(), 2);
+}
+
+#[test]
+fn ipc_workbench_restores_raw_input_camera_and_atomically_queues_exact_form() {
+    use ovg_desktop_managed_bridge::workbench::{RawForm, Viewport, WorkspaceState};
+    let fixture = Fixture::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workbench.db");
+    let mut workspace = fixture.open(&path, true).unwrap();
+    let operation = Uuid::from_u128(77);
+    let mut state = WorkspaceState {
+        version: 1,
+        layer: fixture.layer,
+        source: fixture.source,
+        selected_feature: Some("f1".into()),
+        base_content_revision: "a".repeat(64),
+        base_schema_revision: "b".repeat(64),
+        viewport: Viewport {
+            longitude: 106.654321,
+            latitude: 10.789123,
+            zoom: 13.125,
+            bearing: 32.0,
+            pitch: 16.0,
+        },
+        form: Some(RawForm {
+            operation,
+            attributes: "{\"name\":\"raw-đang-nhập".into(),
+            longitude: "-".into(),
+            latitude: "10.".into(),
+        }),
+    };
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 0,
+            state: state.clone()
+        }),
+        Ok(Data::WorkbenchSaved { revision: 1 })
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 0,
+            state: state.clone()
+        }),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSubmit { expected: 1 }),
+        Err(Error::Invalid)
+    ));
+    assert!(
+        matches!(workspace.dispatch(Command::Outbox{after:None,limit:20}),Ok(Data::Outbox{items}) if items.is_empty())
+    );
+    drop(workspace);
+    let mut workspace = fixture.open(&path, false).unwrap();
+    match workspace.dispatch(Command::WorkbenchGet {}).unwrap() {
+        Data::Workbench {
+            revision,
+            state: Some(value),
+            stale: false,
+        } => {
+            assert_eq!(revision, 1);
+            assert_eq!(value, state)
+        }
+        _ => panic!("original raw form and camera not recovered"),
+    }
+    let mut foreign = state.clone();
+    foreign.layer = Uuid::new_v4();
+    assert!(workspace
+        .dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: foreign
+        })
+        .is_err());
+    let mut wrong = state.clone();
+    wrong.source = Uuid::new_v4();
+    assert!(workspace
+        .dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: wrong
+        })
+        .is_err());
+    let mut rebased = state.clone();
+    rebased.base_content_revision = "c".repeat(64);
+    assert!(workspace
+        .dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: rebased
+        })
+        .is_err());
+    let form = state.form.as_mut().unwrap();
+    form.attributes = "{\"name\":\"exact-native-form\",\"raw\":\"-\"}".into();
+    form.longitude = "106.7".into();
+    form.latitude = "10.8".into();
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: state.clone()
+        }),
+        Ok(Data::WorkbenchSaved { revision: 2 })
+    ));
+    assert!(
+        matches!(workspace.dispatch(Command::WorkbenchSubmit{expected:2}),Ok(Data::WorkbenchQueued{revision:3,operation:id}) if id==operation)
+    );
+    assert!(workspace
+        .dispatch(Command::WorkbenchSubmit { expected: 2 })
+        .is_err());
+    assert!(
+        matches!(workspace.dispatch(Command::Outbox{after:None,limit:20}),Ok(Data::Outbox{items}) if items.len()==1)
+    );
+    match workspace.dispatch(Command::Inspect { operation }).unwrap() {
+        Data::Intent { intent } => {
+            let body = serde_json::to_value(intent).unwrap();
+            assert_eq!(body["edits"][0]["properties"]["name"], "exact-native-form");
+            assert_eq!(
+                body["edits"][0]["geometry"]["coordinates"],
+                json!([106.7, 10.8])
+            );
+        }
+        _ => panic!("queued data absent"),
+    }
+    assert!(
+        matches!(workspace.dispatch(Command::WorkbenchGet{}),Ok(Data::Workbench{revision:3,state:Some(value),stale:false}) if value.form.is_none() && value.viewport==state.viewport && value.selected_feature==state.selected_feature)
+    );
+    assert_eq!(
+        fixture.network_attempts.get(),
+        0,
+        "local checkpoint is never network sync"
+    );
+    fixture.active.store(false, Ordering::Release);
+    assert!(workspace.dispatch(Command::WorkbenchGet {}).is_err());
+}
+
+#[test]
+fn ipc_stale_workbench_form_remains_readable_but_never_rebased_or_submitted() {
+    use ovg_desktop_managed_bridge::workbench::{RawForm, Viewport, WorkspaceState};
+    let fixture = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = fixture
+        .open(&dir.path().join("workbench.db"), true)
+        .unwrap();
+    let mut state = WorkspaceState {
+        version: 1,
+        layer: fixture.layer,
+        source: fixture.source,
+        selected_feature: Some("f1".into()),
+        base_content_revision: "a".repeat(64),
+        base_schema_revision: "b".repeat(64),
+        viewport: Viewport {
+            longitude: 106.7,
+            latitude: 10.8,
+            zoom: 9.0,
+            bearing: 0.0,
+            pitch: 0.0,
+        },
+        form: Some(RawForm {
+            operation: Uuid::new_v4(),
+            attributes: "{\"name\":\"not-yet-reviewed\"}".into(),
+            longitude: "106.7".into(),
+            latitude: "10.8".into(),
+        }),
+    };
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 0,
+            state: state.clone()
+        }),
+        Ok(Data::WorkbenchSaved { revision: 1 })
+    ));
+    *fixture.server.delta.borrow_mut() = Some(
+        json!({"reset_required":false,"next_cursor":11,"permission_epoch":1,"has_more":false,"changes":[{
+            "cursor":11,"layer_id":fixture.layer,"source_id":fixture.source,"content_revision":"c".repeat(64),"upserts":[],"removals":[]
+        }]}),
+    );
+    fixture.server.online.set(true);
+    assert!(matches!(
+        workspace.dispatch(Command::Pull {}),
+        Ok(Data::Pulled { has_more: false })
+    ));
+    assert!(
+        matches!(workspace.dispatch(Command::WorkbenchGet{}),Ok(Data::Workbench{revision:1,state:Some(value),stale:true}) if value==state)
+    );
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSubmit { expected: 1 }),
+        Err(Error::Conflict)
+    ));
+    let mut rebased = state.clone();
+    rebased.base_content_revision = "c".repeat(64);
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: rebased
+        }),
+        Err(Error::Conflict)
+    ));
+    state.viewport.zoom = 12.0;
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave {
+            expected: 1,
+            state: state.clone()
+        }),
+        Ok(Data::WorkbenchSaved { revision: 2 })
+    ));
+    assert!(
+        matches!(workspace.dispatch(Command::WorkbenchGet{}),Ok(Data::Workbench{revision:2,state:Some(value),stale:true}) if value==state)
+    );
+    assert!(
+        matches!(workspace.dispatch(Command::Outbox{after:None,limit:10}),Ok(Data::Outbox{items}) if items.is_empty())
+    );
+    state.form = None;
+    state.base_content_revision = "c".repeat(64);
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchSave { expected: 2, state }),
+        Ok(Data::WorkbenchSaved { revision: 3 })
+    ));
+    assert!(matches!(
+        workspace.dispatch(Command::WorkbenchGet {}),
+        Ok(Data::Workbench {
+            revision: 3,
+            stale: false,
+            ..
+        })
+    ));
+    assert_eq!(fixture.server.posts.get(), 0);
 }

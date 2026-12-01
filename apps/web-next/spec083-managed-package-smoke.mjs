@@ -16,7 +16,9 @@ assert.equal(manifest.profile.origin,"https://windows-vault.example.invalid");
 assert.equal(manifest.identifier,"cloud.openvietgis.qa.managed."+namespace);
 const ownerRoot=path.join(process.env.LOCALAPPDATA,manifest.identifier,"standalone");
 assert.equal((await readdir(ownerRoot).catch(error=>{if(error.code==="ENOENT")return [];throw error})).length,0);
-let selectedOperation;
+let selectedOperation,savedCamera,savedCaption,rawOperation;
+const partial="{\"name\":\"qa-incomplete-unsent";
+const readCheckpoint=page=>page.evaluate(()=>window.__TAURI__.core.invoke("desktop_managed_request",{command:{kind:"workbench_get"}}));
 function registry(mode,expectSuccess=true){
  const flag=mode==="Register"?"--managed-protocol-register-qa":"--managed-protocol-unregister-qa";
  const result=spawnSync(exe,[flag],{windowsHide:true,stdio:"pipe",encoding:"utf8",timeout:20000});
@@ -85,13 +87,61 @@ await withStudio(async(page,workbench)=>{
  await workbench.getByRole("button",{name:"f1",exact:true}).click();
  const props=workbench.getByRole("textbox",{name:"Thuộc tính JSON"});
  assert.equal(JSON.parse(await props.inputValue()).rank,14);
+ // Save genuinely incomplete JSON and a partial numeric value, not just
+ // an already queued valid change. Change the actual MapLibre camera.
+ await props.fill(partial);
+ await workbench.getByLabel("Kinh độ",{exact:false}).fill("-");
+ await workbench.getByLabel("Vĩ độ",{exact:false}).fill("10.");
+ const camera=workbench.getByLabel("Vùng nhìn bản đồ",{exact:true});
+ const start=await camera.innerText();
+ const canvas=workbench.getByLabel("Bản đồ bản nháp native đang cấp quyền").locator("canvas.maplibregl-canvas");
+ await expect(canvas).toBeVisible();
+ await canvas.hover();
+ await page.mouse.wheel(0,-480);
+ await expect(camera).not.toHaveText(start,{timeout:10000});
+ await expect(workbench.getByLabel("Trạng thái lưu Workbench")).toHaveText("Đã lưu trạng thái Workbench trên thiết bị");
+ await expect.poll(async()=>{
+   const r=await readCheckpoint(page);return r.state?.form?.attributes;
+ }).toBe(partial);
+ const stored=await readCheckpoint(page);
+ assert.equal(stored.state.form.longitude,"-");assert.equal(stored.state.form.latitude,"10.");
+ assert.equal(stored.state.selected_feature,"f1");assert.equal(stored.stale,false);
+ savedCamera=stored.state.viewport;savedCaption=await camera.innerText();rawOperation=stored.state.form.operation;
+ await expect(workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/})).toHaveCount(0);
+ // Switching the diagnostics drawer must keep the single checkpoint owner.
+ await page.locator(".studio-diagnostics").getByRole("button",{name:"Đóng",exact:true}).click();
+ await expect(workbench).not.toBeVisible();
+ await page.keyboard.press("Control+k");
+ const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill("HELP.DIAGNOSTICS");await input.press("Enter");
+ await expect(props).toHaveValue(partial);
+ await expect(camera).toHaveText(savedCaption);
+ // No normal Close Session: terminate both UI and parent in finally after
+ // the durable acknowledgement, then open a new process and WebView profile.
+});
+await withStudio(async(page,workbench)=>{
+ const props=workbench.getByRole("textbox",{name:"Thuộc tính JSON"});
+ await expect(workbench.getByRole("button",{name:"f1",exact:true})).toHaveAttribute("aria-pressed","true");
+ await expect(props).toHaveValue(partial);
+ await expect(workbench.getByLabel("Kinh độ",{exact:false})).toHaveValue("-");
+ await expect(workbench.getByLabel("Vĩ độ",{exact:false})).toHaveValue("10.");
+ await expect(workbench.getByLabel("Vùng nhìn bản đồ")).toHaveText(savedCaption);
+ const restored=await readCheckpoint(page);assert.deepEqual(restored.state.viewport,savedCamera);assert.equal(restored.state.form.operation,rawOperation);
+ // Incomplete input remains a form and is rejected at explicit submit.
+ await workbench.getByRole("button",{name:"Lưu nháp mã hóa",exact:true}).click();
+ await expect(workbench.getByText("MANAGED_INVALID_REQUEST",{exact:false})).toBeVisible();
+ await expect(props).toHaveValue(partial);
+ await expect(workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/})).toHaveCount(0);
  const edited={name:"Packaged Studio QA edit",rank:15,raw:"-"};
  await props.fill(JSON.stringify(edited));
+ await workbench.getByLabel("Kinh độ",{exact:false}).fill("106.7");
+ await workbench.getByLabel("Vĩ độ",{exact:false}).fill("10.8");
  await workbench.getByRole("button",{name:"Lưu nháp mã hóa",exact:true}).click();
  await expect(workbench.getByText("Đã mã hóa và lưu bản nháp vào hàng chờ trên máy.",{exact:true})).toBeVisible();
  const queued=workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/});
  await expect(queued).toHaveCount(1);
  selectedOperation=await queued.innerText();
+ assert.equal(selectedOperation,rawOperation.slice(0,8)+" · queued");
+ const submitted=await readCheckpoint(page);assert.equal(submitted.state.form,null);assert.deepEqual(submitted.state.viewport,savedCamera);
  await workbench.getByRole("button",{name:"Đóng phiên",exact:true}).click();
  await expect(workbench.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
 });
@@ -99,6 +149,9 @@ await withStudio(async(page,workbench)=>{
  const queued=workbench.getByRole("button",{name:/^[0-9a-f]{8} · queued$/});
  await expect(queued).toHaveCount(1);
  assert.equal(await queued.innerText(),selectedOperation);
+ await expect(workbench.getByRole("button",{name:"f1",exact:true})).toHaveAttribute("aria-pressed","true");
+ await expect(workbench.getByLabel("Vùng nhìn bản đồ")).toHaveText(savedCaption);
+ assert.deepEqual((await readCheckpoint(page)).state.viewport,savedCamera);
  await queued.click();
  await expect(workbench.getByText(/Bản nháp đã lưu:.*Packaged Studio QA edit/)).toBeVisible();
  await expect(workbench.getByText(/Bản nháp đã lưu:.*"raw":"-"/)).toBeVisible();
@@ -106,5 +159,5 @@ await withStudio(async(page,workbench)=>{
  await expect(workbench.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
 });
 }finally{registry("Unregister");}
-await writeFile(path.join(output,"qa-workbench-receipt.json"),JSON.stringify({status:"passed",actual_webview2:true,actual_pinned_sidecar:true,synthetic_signed_fixture:true,distinct_process_reopen:true,offline_renderer:true,queued_edit_survived:true,raw_attribute_survived:true,windows_protocol_activation_reached_native:true,unmatched_callback_rejected:true,transient_registration_removed:true,live_auth:false,release_qualified:false},null,2)+"\n");
+await writeFile(path.join(output,"qa-workbench-receipt.json"),JSON.stringify({status:"passed",actual_webview2:true,actual_pinned_sidecar:true,synthetic_signed_fixture:true,distinct_process_reopen:true,offline_renderer:true,queued_edit_survived:true,raw_attribute_survived:true,unsubmitted_invalid_json_restored:true,partial_coordinate_restored:true,selected_feature_restored:true,viewport_restored:true,drawer_retains_form:true,invalid_submit_refused:true,atomic_form_to_outbox:true,viewport:savedCamera,windows_protocol_activation_reached_native:true,unmatched_callback_rejected:true,transient_registration_removed:true,live_auth:false,release_qualified:false},null,2)+"\n");
 console.log("PACKAGED_MANAGED_WEBVIEW2_OFFLINE_REOPEN_PASS");

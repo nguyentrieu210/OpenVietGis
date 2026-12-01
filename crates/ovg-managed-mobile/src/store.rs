@@ -5,6 +5,11 @@ use zeroize::Zeroizing;
 use std::path::Path;
 use uuid::Uuid;
 const MAX:usize=16*1024*1024;
+/// Small protected UI checkpoint, independent from server features/outbox.
+pub const WORKBENCH_MAX:usize=48*1024;
+const MAX_SAFE_REV:u64=(1u64<<53)-1;
+pub struct WorkbenchRecord {pub revision:u64,pub body:Vec<u8>,pub has_form:bool}
+
 pub struct Store{db:Option<Connection>,scope:Scope,lease:Lease,locked:bool}
 impl Store{
  pub fn open(path:&Path,key:Zeroizing<[u8;32]>,scope:Scope,lease:Lease,clock:&Clock)->Result<Self,Error>{
@@ -34,6 +39,10 @@ impl Store{
   }
   let (stored,epoch,digest):(Vec<u8>,i64,String)=db.query_row("SELECT scope,epoch,package_digest FROM meta WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
   if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch{return Err(Error::Scope);}
+  // Migrate only after authenticated SQLCipher scope/epoch validation.
+  db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1)));")?;
+  let dirty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1)",[],|r|r.get(0))?;
+  if dirty&&!lease.claims().can_edit{return Err(Error::Conflict);}
   if digest!=lease.claims().package_digest{
    // A fresh signed read-only package may replace the same scoped cache.
    // Invalidate the old view before staging; never erase an unsent intent.
@@ -140,16 +149,49 @@ impl Store{
   let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
   Ok(serde_json::json!({"intent":commit,"state":state}))
  }
- pub fn enqueue(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
-  self.guard(clock,true)?;commit.validate()?;
-  if commit.session_id!=self.scope.session{return Err(Error::Scope);}
-  let data=serde_json::to_vec(commit).map_err(|_|Error::Invalid)?;if data.len()>MAX{return Err(Error::Limit);}
+ /// Persist view/form data only within the authenticated SQLCipher scope.
+ /// No caller-selected table, path, identity, or SQL. Revision 0 means empty.
+ pub fn workbench_state(&mut self,clock:&Clock)->Result<Option<WorkbenchRecord>,Error>{
+  self.guard(clock,false)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let ready:bool=db.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
+  if !ready{return Err(Error::Reset);}
+  let row:Option<(i64,i64,bool)>=db.query_row("SELECT revision,length(body),has_form FROM workbench_state WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+  let Some((revision,len,has_form))=row else{return Ok(None)};
+  if revision<=0||revision>MAX_SAFE_REV as i64||len<=0||len as u64>WORKBENCH_MAX as u64{return Err(Error::Invalid);}
+  if has_form&&!self.lease.claims().can_edit{return Err(Error::Conflict);}
+  let body:Vec<u8>=db.query_row("SELECT body FROM workbench_state WHERE id=1",[],|r|r.get(0))?;
+  Ok(Some(WorkbenchRecord{revision:revision as u64,body,has_form}))
+ }
+ pub fn save_workbench_state(&mut self,clock:&Clock,expected:u64,body:&[u8],has_form:bool)->Result<u64,Error>{
+  self.guard(clock,false)?;
+  let can_edit=self.lease.claims().can_edit;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
-  let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
-  if valid==0{return Err(Error::Conflict);}
-  let old:Option<Vec<u8>>=tx.query_row("SELECT digest FROM outbox WHERE id=?1",[&commit.operation_id],|r|r.get(0)).optional()?;
-  if let Some(h)=old{if h==hash(&data){return Ok(());}return Err(Error::Conflict);}
-  tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![commit.operation_id,commit.source_id.to_string(),data,hash(&data).as_slice()])?;tx.commit()?;Ok(())
+  let revision=write_workbench(&tx,expected,body,has_form,can_edit)?;
+  tx.commit()?;Ok(revision)
+ }
+ pub fn enqueue(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
+  self.guard(clock,true)?;
+  let data=checked_commit(commit,&self.scope)?;
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  enqueue_row(&tx,commit,&data)?;
+  tx.commit()?;Ok(())
+ }
+ /// Queue the exact native-validated form and replace the UI checkpoint in
+ /// ONE durable transaction. A stale CAS, conflict or crash cannot erase the
+ /// form while leaving its intent absent, or queue a second copy.
+ pub fn enqueue_workbench(&mut self,clock:&Clock,commit:&Commit,expected:u64,next:&[u8])->Result<u64,Error>{
+  self.guard(clock,true)?;
+  let data=checked_commit(commit,&self.scope)?;
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  if expected==0||expected>=MAX_SAFE_REV{return Err(Error::Conflict);}
+  let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE revision=?1 AND has_form=1)",[expected as i64],|r|r.get(0))?;
+  if !pending{return Err(Error::Conflict);}
+  let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE id=?1)",[&commit.operation_id],|r|r.get(0))?;
+  if exists{return Err(Error::Conflict);}
+  let revision=write_workbench(&tx,expected,next,false,true)?;
+  enqueue_row(&tx,commit,&data)?;
+  tx.commit()?;Ok(revision)
  }
  /// Mark sending before returning bytes. On process death open() changes sending to unknown.
  pub fn begin_send(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
@@ -229,4 +271,33 @@ impl Store{
   // A receipt is not a delta: do not advance cursor or replace base geometry.
   tx.commit()?;Ok(())
  }
+}
+
+// Only private, fixed SQL helpers. Both methods above use the same transaction
+// and scope gate; a caller cannot turn a UI checkpoint into a server write.
+fn write_workbench(tx:&rusqlite::Transaction<'_>,expected:u64,body:&[u8],has_form:bool,can_edit:bool)->Result<u64,Error>{
+ if body.is_empty()||body.len()>WORKBENCH_MAX||expected>=MAX_SAFE_REV{return Err(Error::Limit);}
+ let ready:bool=tx.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
+ if !ready{return Err(Error::Reset);}
+ let previous:Option<(i64,bool)>=tx.query_row("SELECT revision,has_form FROM workbench_state WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+ if previous.map_or(0,|p|p.0)!=expected as i64{return Err(Error::Conflict);}
+ if (has_form||previous.is_some_and(|p|p.1))&&!can_edit{return Err(Error::Conflict);}
+ let revision=expected+1;
+ tx.execute("INSERT INTO workbench_state(id,revision,body,has_form) VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body,has_form=excluded.has_form",params![revision as i64,body,has_form])?;
+ Ok(revision)
+}
+fn checked_commit(commit:&Commit,scope:&Scope)->Result<Vec<u8>,Error>{
+ commit.validate()?;
+ if commit.session_id!=scope.session{return Err(Error::Scope);}
+ let data=serde_json::to_vec(commit).map_err(|_|Error::Invalid)?;
+ if data.len()>MAX{return Err(Error::Limit);}
+ Ok(data)
+}
+fn enqueue_row(tx:&rusqlite::Transaction<'_>,commit:&Commit,data:&[u8])->Result<(),Error>{
+ let valid:i64=tx.query_row("SELECT count(*) FROM layers WHERE source=?1 AND content=?2 AND schema=?3 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![commit.source_id.to_string(),commit.base_content_revision,commit.base_schema_revision],|r|r.get(0))?;
+ if valid==0{return Err(Error::Conflict);}
+ let old:Option<Vec<u8>>=tx.query_row("SELECT digest FROM outbox WHERE id=?1",[&commit.operation_id],|r|r.get(0)).optional()?;
+ if let Some(h)=old{if h==hash(data){return Ok(());}return Err(Error::Conflict);}
+ tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![commit.operation_id,commit.source_id.to_string(),data,hash(data).as_slice()])?;
+ Ok(())
 }

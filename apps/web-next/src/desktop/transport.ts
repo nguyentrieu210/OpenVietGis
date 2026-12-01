@@ -395,8 +395,12 @@ export type ManagedIntent={
  operation:string;layer:string;base_content_revision:string;base_schema_revision:string;
  edits:({op_type:"update";feature_id:string;geometry?:GeoJSON.Geometry;properties?:Record<string,unknown>}|{op_type:"create";feature_id:string;geometry:GeoJSON.Geometry;properties:Record<string,unknown>})[];
 };
+export type ManagedViewport={longitude:number;latitude:number;zoom:number;bearing:number;pitch:number};
+export type ManagedRawForm={operation:string;attributes:string;longitude:string;latitude:string};
+export type ManagedWorkspaceState={version:1;layer:string;source:string;selected_feature:string|null;base_content_revision:string;base_schema_revision:string;viewport:ManagedViewport;form:ManagedRawForm|null};
+export type ManagedWorkbenchRecord={kind:"workbench";revision:number;state:ManagedWorkspaceState|null;stale:boolean};
 export type ManagedCommand=
- |{kind:"status"}|{kind:"layer_pins";layer:string}
+ |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit";expected:number}|{kind:"layer_pins";layer:string}
  |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
  |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}

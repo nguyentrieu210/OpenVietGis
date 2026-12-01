@@ -784,6 +784,12 @@ fn windows_packaged_qa_workbench_uses_pinned_native_child() {
         "Packaged Studio QA edit"
     );
     assert_eq!(draft["intent"]["operations"][0]["properties"]["raw"], "-");
+    let saved = reopened.coordinator().workbench_state().unwrap().unwrap();
+    let view: ovg_desktop_managed_bridge::workbench::WorkspaceState =
+        serde_json::from_slice(&saved.body).unwrap();
+    assert!(!saved.has_form && view.form.is_none());
+    assert_eq!(view.selected_feature.as_deref(), Some("f1"));
+    assert_ne!(view.viewport.zoom, 5.0, "actual camera movement was saved");
     fixture.assert_ciphertext();
     reopened.lock().unwrap();
     println!("WINDOWS_MANAGED_PACKAGED_WORKBENCH_OK");

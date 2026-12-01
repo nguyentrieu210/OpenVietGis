@@ -3,6 +3,7 @@
 //! before serving. This protocol cannot bootstrap authority or select a path,
 //! origin, credential, signing key, SQL statement, clock or another session.
 use crate::{Coordinator, Error, HostClock, HumanTransport, R};
+use ovg_desktop_managed_bridge::workbench::{WorkspaceState, MAX_REVISION};
 use ovg_managed_mobile::sync::{Commit, Feature};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -29,6 +30,14 @@ pub struct Request {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status {},
+    WorkbenchGet {},
+    WorkbenchSave {
+        expected: u64,
+        state: WorkspaceState,
+    },
+    WorkbenchSubmit {
+        expected: u64,
+    },
     LayerPins {
         layer: Uuid,
     },
@@ -200,7 +209,13 @@ impl Intent {
 impl Command {
     fn valid(&self) -> bool {
         match self {
-            Self::Status {} | Self::Pull {} | Self::Close {} | Self::Lock {} => true,
+            Self::Status {}
+            | Self::WorkbenchGet {}
+            | Self::Pull {}
+            | Self::Close {}
+            | Self::Lock {} => true,
+            Self::WorkbenchSave { expected, state } => *expected < MAX_REVISION && state.valid(),
+            Self::WorkbenchSubmit { expected } => (1..MAX_REVISION).contains(expected),
             Self::LayerPins { layer } => !layer.is_nil(),
             Self::Feature { layer, feature } => !layer.is_nil() && feature_id(feature),
             Self::Features {
@@ -294,12 +309,25 @@ pub struct InspectedIntent {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Data {
+    Workbench {
+        revision: u64,
+        state: Option<WorkspaceState>,
+        stale: bool,
+    },
+    WorkbenchSaved {
+        revision: u64,
+    },
+    WorkbenchQueued {
+        revision: u64,
+        operation: Uuid,
+    },
     Status {
         can_edit: bool,
         layers: Vec<Uuid>,
     },
     LayerPins {
         layer: Uuid,
+        source: Uuid,
         content_revision: String,
         schema_revision: String,
     },
@@ -552,6 +580,133 @@ impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
         }
         Ok(stored)
     }
+    fn read_workbench(&mut self) -> R<(u64, Option<WorkspaceState>, bool)> {
+        let Some(record) = self.owner()?.workbench_state()? else {
+            return Ok((0, None, false));
+        };
+        let state: WorkspaceState =
+            serde_json::from_slice(&record.body).map_err(|_| Error::Invalid)?;
+        if !state.valid() || state.form.is_some() != record.has_form {
+            return Err(Error::Invalid);
+        }
+        self.layer(state.layer)?;
+        let stale = self.workbench_stale(&state)?;
+        Ok((record.revision, Some(state), stale))
+    }
+    fn workbench_stale(&mut self, state: &WorkspaceState) -> R<bool> {
+        self.layer(state.layer)?;
+        let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(state.layer)?)
+            .map_err(|_| Error::Invalid)?;
+        if !self.sources.contains(&pins.source_id) {
+            return Err(Error::Locked);
+        }
+        let missing = if let Some(feature) = &state.selected_feature {
+            self.owner()?.feature(state.layer, feature)?.is_none()
+        } else {
+            false
+        };
+        Ok(missing
+            || pins.source_id != state.source
+            || pins.content_revision != state.base_content_revision
+            || pins.schema_revision != state.base_schema_revision)
+    }
+    fn save_workbench(&mut self, expected: u64, state: WorkspaceState) -> R<Data> {
+        let (revision, old, _) = self.read_workbench()?;
+        if revision != expected {
+            return Err(Error::Conflict);
+        }
+        // Retain an already saved stale form verbatim when only camera/input
+        // changes. Never let a stale caller silently retarget its revision.
+        let same_form = old.as_ref().is_some_and(|prior| {
+            prior
+                .form
+                .as_ref()
+                .zip(state.form.as_ref())
+                .is_some_and(|(a, b)| a.operation == b.operation)
+        });
+        if same_form {
+            let prior = old.as_ref().unwrap();
+            if prior.layer != state.layer
+                || prior.source != state.source
+                || prior.selected_feature != state.selected_feature
+                || prior.base_content_revision != state.base_content_revision
+                || prior.base_schema_revision != state.base_schema_revision
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        if self.workbench_stale(&state)? && !same_form {
+            return Err(Error::Conflict);
+        }
+        if state.form.is_some() {
+            if !self.owner()?.edit_allowed()? {
+                return Err(Error::Conflict);
+            }
+        }
+        let body = serde_json::to_vec(&state).map_err(|_| Error::Invalid)?;
+        let revision = self
+            .owner()?
+            .save_workbench_state(expected, &body, state.form.is_some())?;
+        Ok(Data::WorkbenchSaved { revision })
+    }
+    fn submit_workbench(&mut self, expected: u64) -> R<Data> {
+        let (revision, state, stale) = self.read_workbench()?;
+        if revision != expected || stale {
+            return Err(Error::Conflict);
+        }
+        let mut state = state.ok_or(Error::Conflict)?;
+        let form = state.form.take().ok_or(Error::Conflict)?;
+        let feature = state.selected_feature.clone().ok_or(Error::Invalid)?;
+        let base = self
+            .owner()?
+            .feature(state.layer, &feature)?
+            .ok_or(Error::Conflict)?;
+        // Raw values are parsed only here, after explicit submit. Keep the
+        // checkpoint untouched on any invalid input or revision conflict.
+        let properties: Map<String, Value> =
+            serde_json::from_str(&form.attributes).map_err(|_| Error::Invalid)?;
+        let geometry = if base.geometry["type"] == "Point" {
+            let x = form
+                .longitude
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| Error::Invalid)?;
+            let y = form
+                .latitude
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| Error::Invalid)?;
+            Some(Geometry::Point {
+                coordinates: vec![x, y],
+            })
+        } else {
+            if !form.longitude.is_empty() || !form.latitude.is_empty() {
+                return Err(Error::Invalid);
+            }
+            None
+        };
+        let intent = Intent {
+            operation: form.operation,
+            layer: state.layer,
+            base_content_revision: state.base_content_revision.clone(),
+            base_schema_revision: state.base_schema_revision.clone(),
+            edits: vec![Edit::Update {
+                feature_id: feature,
+                geometry,
+                properties: Some(properties),
+            }],
+        };
+        if !intent.valid() {
+            return Err(Error::Invalid);
+        }
+        let commit = self.commit(intent)?;
+        let body = serde_json::to_vec(&state).map_err(|_| Error::Invalid)?;
+        let revision = self.owner()?.enqueue_workbench(&commit, expected, &body)?;
+        Ok(Data::WorkbenchQueued {
+            revision,
+            operation: form.operation,
+        })
+    }
     fn commit(&mut self, intent: Intent) -> R<Commit> {
         self.layer(intent.layer)?;
         let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(intent.layer)?)
@@ -584,6 +739,16 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
             return Err(Error::Invalid);
         }
         match command {
+            Command::WorkbenchGet {} => {
+                let (revision, state, stale) = self.read_workbench()?;
+                Ok(Data::Workbench {
+                    revision,
+                    state,
+                    stale,
+                })
+            }
+            Command::WorkbenchSave { expected, state } => self.save_workbench(expected, state),
+            Command::WorkbenchSubmit { expected } => self.submit_workbench(expected),
             Command::Status {} => Ok(Data::Status {
                 can_edit: self.owner()?.edit_allowed()?,
                 layers: self.layers.iter().copied().collect(),
@@ -594,6 +759,7 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                     .map_err(|_| Error::Invalid)?;
                 Ok(Data::LayerPins {
                     layer,
+                    source: pins.source_id,
                     content_revision: pins.content_revision,
                     schema_revision: pins.schema_revision,
                 })

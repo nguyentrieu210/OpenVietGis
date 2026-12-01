@@ -352,6 +352,33 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let r = self.store.edit_allowed(&c);
         self.store_result(r)
     }
+    pub fn workbench_state(&mut self) -> R<Option<ovg_managed_mobile::store::WorkbenchRecord>> {
+        let c = self.checked_clock()?;
+        let r = self.store.workbench_state(&c);
+        self.store_result(r)
+    }
+    pub fn save_workbench_state(&mut self, expected: u64, body: &[u8], has_form: bool) -> R<u64> {
+        let c = self.checked_clock()?;
+        let r = self
+            .store
+            .save_workbench_state(&c, expected, body, has_form);
+        self.store_result(r)
+    }
+    pub fn enqueue_workbench(&mut self, commit: &Commit, expected: u64, next: &[u8]) -> R<u64> {
+        if commit.allow_deletes
+            || commit.operations.len() != 1
+            || serde_json::to_vec(commit)
+                .map_err(|_| Error::Invalid)?
+                .len()
+                > COMMIT_LIMIT
+            || commit.operations.iter().any(|v| v["op_type"] != "update")
+        {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let r = self.store.enqueue_workbench(&c, commit, expected, next);
+        self.store_result(r)
+    }
     pub fn inspect_intent(&mut self, id: &str) -> R<Value> {
         if !valid_operation(id) {
             return Err(Error::Invalid);

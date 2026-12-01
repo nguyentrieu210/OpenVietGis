@@ -1,9 +1,8 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import * as maplibregl from "maplibre-gl";
-import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedIntent} from "./transport";
+import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "./transport";
+import {ManagedCheckpointWriter,type CheckpointStatus} from "./managed-workbench-state";
 
-// Same trusted Tauri owner window as Studio; the process boundary, not this
-// component, owns the identity, signed grant, SQLCipher key and current scope.
 const safeFeatures=(value:unknown):ManagedFeature[]=>{
  if(!value||typeof value!=="object"||!("features" in value))throw Error("INVALID_MANAGED_REPLY");
  const rows=(value as {features:unknown}).features;
@@ -17,13 +16,25 @@ const safeFeatures=(value:unknown):ManagedFeature[]=>{
  if(checked.length!==rows.length)throw Error("INVALID_MANAGED_REPLY");
  return checked;
 };
-function MapPreview({features,onSelect}:{features:ManagedFeature[];onSelect:(feature:string)=>void}){
- const holder=useRef<HTMLDivElement>(null),map=useRef<maplibregl.Map|null>(null),pick=useRef(onSelect);pick.current=onSelect;
+const initialViewport:ManagedViewport={longitude:106.7,latitude:11,zoom:5,bearing:0,pitch:0};
+const sameCamera=(a:ManagedViewport,b:ManagedViewport)=>Object.keys(a).every(k=>Math.abs(a[k as keyof ManagedViewport]-b[k as keyof ManagedViewport])<1e-7);
+const coordinates=(feature:ManagedFeature|null)=>feature?.geometry.type==="Point"&&Array.isArray(feature.geometry.coordinates)?
+ [String(feature.geometry.coordinates[0]),String(feature.geometry.coordinates[1])]:["",""];
+const originalForm=(feature:ManagedFeature|null):Omit<ManagedRawForm,"operation">=>{
+ const [longitude,latitude]=coordinates(feature);
+ return {attributes:JSON.stringify(feature?.properties??{},null,2),longitude,latitude};
+};
+function MapPreview({features,onSelect,viewport,onViewport,disabled}:{features:ManagedFeature[];onSelect:(feature:string)=>void;viewport:ManagedViewport;onViewport:(view:ManagedViewport)=>void;disabled:boolean}){
+ const holder=useRef<HTMLDivElement>(null),map=useRef<maplibregl.Map|null>(null);
+ const inputs=useRef({onSelect,onViewport,disabled,viewport});
+ inputs.current={onSelect,onViewport,disabled,viewport};
  useEffect(()=>{
   if(!holder.current)return;
+  const camera=inputs.current.viewport;
   const m=new maplibregl.Map({
-   container:holder.current,interactive:true,attributionControl:false,
-   center:[106.7,11],zoom:5,
+   container:holder.current,interactive:true,attributionControl:false,renderWorldCopies:false,
+   center:[camera.longitude,camera.latitude],zoom:camera.zoom,bearing:camera.bearing,pitch:camera.pitch,
+   maxZoom:24,maxPitch:85,
    style:{version:8,sources:{managed:{type:"geojson",data:{type:"FeatureCollection",features:[]}}},layers:[
     {id:"managed-fill",type:"fill",source:"managed",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#2b7a9b","fill-opacity":0.25}},
     {id:"managed-line",type:"line",source:"managed",filter:["==",["geometry-type"],"LineString"],paint:{"line-color":"#2876a1","line-width":2}},
@@ -32,99 +43,180 @@ function MapPreview({features,onSelect}:{features:ManagedFeature[];onSelect:(fea
   });
   map.current=m;
   const onClick=(event:maplibregl.MapMouseEvent)=>{
+   if(inputs.current.disabled||!m.isStyleLoaded())return;
    const hit=m.queryRenderedFeatures(event.point,{layers:["managed-fill","managed-line","managed-point"]})[0];
    const key=hit?.properties?.__managed_feature_id;
-   if(typeof key==="string")pick.current(key);
+   if(typeof key==="string")inputs.current.onSelect(key);
   };
-  m.on("click",onClick);
+  const moved=()=>{
+   if(inputs.current.disabled)return;
+   const center=m.getCenter().wrap();
+   const next={longitude:center.lng,latitude:Math.max(-85.051129,Math.min(85.051129,center.lat)),zoom:m.getZoom(),bearing:((m.getBearing()+180)%360+360)%360-180,pitch:m.getPitch()};
+   if(!sameCamera(next,inputs.current.viewport))inputs.current.onViewport(next);
+  };
+  m.on("click",onClick);m.on("moveend",moved);
   const resize=new ResizeObserver(()=>m.resize());resize.observe(holder.current);
-  return()=>{resize.disconnect();m.off("click",onClick);m.remove();map.current=null};
+  return()=>{resize.disconnect();m.off("click",onClick);m.off("moveend",moved);m.remove();map.current=null};
  },[]);
+ useEffect(()=>{
+  const m=map.current;if(!m)return;
+  const handlers=[m.dragPan,m.dragRotate,m.scrollZoom,m.boxZoom,m.doubleClickZoom,m.keyboard,m.touchZoomRotate];
+  for(const handler of handlers)if(disabled)handler.disable();else handler.enable();
+ },[disabled]);
+ useEffect(()=>{
+  const m=map.current;if(!m)return;
+  const center=m.getCenter().wrap();
+  const current={longitude:center.lng,latitude:center.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()};
+  if(!sameCamera(current,viewport))m.jumpTo({center:[viewport.longitude,viewport.latitude],zoom:viewport.zoom,bearing:viewport.bearing,pitch:viewport.pitch});
+ },[viewport]);
  useEffect(()=>{
   const collection:GeoJSON.FeatureCollection={type:"FeatureCollection",features:features.map(f=>({
    type:"Feature",geometry:f.geometry,properties:{...f.properties,__managed_feature_id:f.feature_id},
   }))};
   const replace=()=>{
    const source=map.current?.getSource("managed") as maplibregl.GeoJSONSource|undefined;
-   if(!source)return;
-   source.setData(collection);
-   // Never send the viewport to remote services; this is a blank local map.
+   if(source)source.setData(collection);
   };
   const m=map.current;if(!m)return;
   if(m.isStyleLoaded())replace();else m.once("load",replace);
+  return()=>{m.off("load",replace)};
  },[features]);
- return <div ref={holder} style={{height:230,minHeight:140,width:"100%",borderRadius:5,overflow:"hidden"}} aria-label="Bản đồ bản nháp native đang cấp quyền"/>;
+ return <>
+  <div ref={holder} style={{height:230,minHeight:140,width:"100%",borderRadius:5,overflow:"hidden"}} aria-label="Bản đồ bản nháp native đang cấp quyền"/>
+  <output aria-label="Vùng nhìn bản đồ" style={{fontSize:12,display:"block"}}>{viewport.longitude.toFixed(7)}, {viewport.latitude.toFixed(7)} · Z {viewport.zoom.toFixed(5)} · B {viewport.bearing.toFixed(5)} · P {viewport.pitch.toFixed(5)}</output>
+ </>;
 }
+type LayerPins={source:string;content_revision:string;schema_revision:string};
+const send=(command:ManagedCommand)=>managedCandidate.request(command);
 export default function ManagedCandidateWorkbench(){
  const [state,setState]=useState<ManagedCandidateStatus|null>(null);
  const [layers,setLayers]=useState<string[]>([]);
  const [canEdit,setCanEdit]=useState(false);
- const [selectedLayer,setSelectedLayer]=useState("");
- const [pins,setPins]=useState<{content_revision:string;schema_revision:string}|null>(null);
+ const [workspace,setWorkspace]=useState<ManagedWorkspaceState|null>(null);
+ const current=useRef<ManagedWorkspaceState|null>(null);
+ const [pins,setPins]=useState<LayerPins|null>(null);
  const [features,setFeatures]=useState<ManagedFeature[]>([]);
  const [selected,setSelected]=useState<ManagedFeature|null>(null);
- const [attrs,setAttrs]=useState("{}"),[lon,setLon]=useState(""),[lat,setLat]=useState("");
+ const [stale,setStale]=useState(false);
  const [outbox,setOutbox]=useState<{operation:string;state:string}[]>([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [saveStatus,setSaveStatus]=useState<CheckpointStatus>("empty");
  const guard=useRef(false),live=useRef(true);
+ const writerRef=useRef<ManagedCheckpointWriter|null>(null);
+ if(!writerRef.current)writerRef.current=new ManagedCheckpointWriter(async(next,expected)=>{
+   const receipt=await send({kind:"workbench_save",expected,state:next});
+   if(receipt.kind!=="workbench_saved"||typeof receipt.revision!=="number")throw Error("INVALID_MANAGED_RECEIPT");
+   return receipt.revision;
+ },(status,reason)=>{if(live.current){setSaveStatus(status);if(reason)setError(String(reason));}});
+ const writer=writerRef.current;
+ const attach=(next:ManagedWorkspaceState|null,revision:number)=>{
+  current.current=next;setWorkspace(next);writer.attach(next,revision);
+ };
+ const change=(next:ManagedWorkspaceState)=>{
+  current.current=next;setWorkspace(next);writer.update(next);
+ };
  const refreshStatus=useCallback(async()=>{const value=await managedCandidate.status();if(live.current)setState(value);return value},[]);
  useEffect(()=>{
   live.current=true;void refreshStatus().catch(e=>setError(String(e)));
   let removed=false,unlisten:(()=>void)|undefined;
   void managedCandidate.onAuthUpdated(()=>{if(!removed)void refreshStatus().catch(e=>setError(String(e)))})
     .then(fn=>{if(removed)fn();else unlisten=fn}).catch(()=>{});
-  return()=>{live.current=false;removed=true;unlisten?.()};
- },[refreshStatus]);
+  const beforeUnload=(event:BeforeUnloadEvent)=>{if(writer.pending()){event.preventDefault();event.returnValue="";}};
+  window.addEventListener("beforeunload",beforeUnload);
+  return()=>{live.current=false;removed=true;unlisten?.();window.removeEventListener("beforeunload",beforeUnload)};
+ },[refreshStatus,writer]);
  const execute=useCallback(async(action:()=>Promise<void>)=>{
   if(guard.current)return;guard.current=true;setBusy(true);setError("");setNotice("");
   try{await action()}catch(e){if(live.current)setError(String(e))}
   finally{guard.current=false;if(live.current)setBusy(false)}
  },[]);
- const send=(command:ManagedCommand)=>managedCandidate.request(command);
  const refreshOutbox=useCallback(async()=>{
   const value=await send({kind:"outbox",after:null,limit:100});
   const rows=value.items;
   if(!Array.isArray(rows)||rows.length>100)throw Error("INVALID_MANAGED_REPLY");
   if(live.current)setOutbox(rows.filter(x=>x&&typeof x.operation==="string"&&typeof x.state==="string"));
  },[]);
- const loadLayer=useCallback(async(layer:string)=>{
+ const readLayer=async(layer:string,feature:string|null)=>{
   const p=await send({kind:"layer_pins",layer});
-  if(typeof p.content_revision!=="string"||typeof p.schema_revision!=="string")throw Error("INVALID_MANAGED_REPLY");
-  const result=await send({kind:"features",layer,after:null,limit:50});
-  if(live.current){setSelectedLayer(layer);setPins({content_revision:p.content_revision,schema_revision:p.schema_revision});setFeatures(safeFeatures(result));setSelected(null)}
- },[]);
- const choose=(feature:ManagedFeature)=>{
-  if(selected&&selected.feature_id!==feature.feature_id&&attrs!==JSON.stringify(selected.properties,null,2)){
-   if(!window.confirm("Bỏ phần nhập chưa lưu?"))return;
+  if(typeof p.source!=="string"||typeof p.content_revision!=="string"||typeof p.schema_revision!=="string")throw Error("INVALID_MANAGED_REPLY");
+  const nextPins={source:p.source,content_revision:p.content_revision,schema_revision:p.schema_revision};
+  const rows=safeFeatures(await send({kind:"features",layer,after:null,limit:50}));
+  let picked=rows.find(f=>f.feature_id===feature)??null;
+  // A previously selected feature may be outside the first page.
+  if(feature&&!picked){
+   const value=await send({kind:"feature",layer,feature});
+   if(value.kind!=="feature")throw Error("INVALID_MANAGED_REPLY");
+   if(value.feature){
+    [picked]=safeFeatures({features:[value.feature]});
+    if(picked?.feature_id!==feature)throw Error("INVALID_MANAGED_REPLY");
+    rows.push(picked);
+   }
   }
-  setSelected(feature);setAttrs(JSON.stringify(feature.properties,null,2));
-  if(feature.geometry.type==="Point"&&Array.isArray(feature.geometry.coordinates)){
-   setLon(String(feature.geometry.coordinates[0]));setLat(String(feature.geometry.coordinates[1]));
-  }else{setLon("");setLat("")}
+  setPins(nextPins);setFeatures(rows);setSelected(picked);
+  return nextPins;
  };
+ const cleanState=(layer:string,p:LayerPins,viewport:ManagedViewport,feature:string|null=null):ManagedWorkspaceState=>({version:1,layer,source:p.source,selected_feature:feature,base_content_revision:p.content_revision,base_schema_revision:p.schema_revision,viewport,form:null});
+ const loadLayer=(layer:string)=>execute(async()=>{
+  const previous=current.current;
+  if(previous?.layer===layer)return;
+  if(previous?.form&&!window.confirm("Bỏ phần nhập dở của đối tượng đang chọn? Bản đã vào hàng chờ vẫn được giữ."))return;
+  await writer.flush();
+  const nextPins=await readLayer(layer,null);
+  change(cleanState(layer,nextPins,previous?.viewport??initialViewport));setStale(false);
+  await writer.flush();
+ });
+ const choose=(feature:ManagedFeature)=>{
+  const previous=current.current;
+  if(!previous||!pins||guard.current||previous.selected_feature===feature.feature_id)return;
+  if(previous.form&&!window.confirm("Bỏ phần nhập dở? Bản đã vào hàng chờ vẫn được giữ."))return;
+  setSelected(feature);setStale(false);
+  change(cleanState(previous.layer,pins,previous.viewport,feature.feature_id));
+ };
+ const editRaw=(key:keyof Omit<ManagedRawForm,"operation">,value:string)=>{
+  const previous=current.current;
+  if(!previous?.selected_feature||!canEdit||guard.current)return;
+  const form=previous.form??{operation:crypto.randomUUID(),...originalForm(selected)};
+  change({...previous,form:{...form,[key]:value}});
+ };
+ const onViewport=(viewport:ManagedViewport)=>{
+  const previous=current.current;if(!previous||guard.current||sameCamera(previous.viewport,viewport))return;
+  change({...previous,viewport});
+ };
+ const discardRaw=()=>execute(async()=>{
+  const previous=current.current;
+  if(!previous?.form||!pins)return;
+  if(!window.confirm("Bỏ bản nhập dở và lấy lại thuộc tính của phiên hiện tại?"))return;
+  await writer.flush();
+  change(cleanState(previous.layer,pins,previous.viewport,selected?.feature_id??null));setStale(false);
+  await writer.flush();
+ });
  const queue=()=>execute(async()=>{
-  if(!pins||!selected||!selectedLayer)throw Error("MANAGED_NOT_OPEN");
+  if(!current.current?.form||stale)throw Error("MANAGED_DRAFT_CONFLICT");
   if(outbox.some(row=>row.state==="queued")&&!window.confirm("Hàng chờ có bản nháp. Tiếp tục ghi một thao tác mới?"))return;
-  const properties:unknown=JSON.parse(attrs);
-  if(!properties||typeof properties!=="object"||Array.isArray(properties))throw Error("INVALID_ATTRIBUTES");
-  const edit:ManagedIntent["edits"][number]={
-   op_type:"update",feature_id:selected.feature_id,properties:properties as Record<string,unknown>,
-  };
-  if(selected.geometry.type==="Point"){
-   const x=Number(lon),y=Number(lat);
-   if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>180||Math.abs(y)>90||!lon.trim()||!lat.trim())throw Error("INVALID_COORDINATES");
-   edit.geometry={type:"Point",coordinates:[x,y]};
-  }
-  const intent:ManagedIntent={operation:crypto.randomUUID(),layer:selectedLayer,
-   base_content_revision:pins.content_revision,base_schema_revision:pins.schema_revision,
-   edits:[edit]};
-  const result=await send({kind:"queue",intent});
-  if(result.kind!=="queued")throw Error("INVALID_MANAGED_REPLY");
+  const revision=await writer.flush();
+  // Native parses the exact persisted form, verifies its original revisions,
+  // and queues it atomically with clearing the raw form. Never retry a submit.
+  const result=await send({kind:"workbench_submit",expected:revision});
+  if(result.kind!=="workbench_queued"||typeof result.revision!=="number"||result.revision!==revision+1)throw Error("INVALID_MANAGED_REPLY");
+  attach({...current.current!,form:null},result.revision);
   await refreshOutbox();setNotice("Đã mã hóa và lưu bản nháp vào hàng chờ trên máy.");
  });
  const openStatus=async(status:Awaited<ReturnType<typeof managedCandidate.resume>>)=>{
   if(status.kind!=="status"||!Array.isArray(status.layers)||status.layers.length<1||status.layers.length>8)throw Error("INVALID_MANAGED_REPLY");
-  setLayers(status.layers);setCanEdit(status.can_edit===true);await refreshOutbox();if(status.layers[0])await loadLayer(status.layers[0]);await refreshStatus();
+  setLayers(status.layers);setCanEdit(status.can_edit===true);
+  const reply=await send({kind:"workbench_get"});
+  if(reply.kind!=="workbench"||typeof reply.revision!=="number"||!Number.isSafeInteger(reply.revision)||reply.revision<0||typeof reply.stale!=="boolean")throw Error("INVALID_MANAGED_REPLY");
+  const saved=reply as unknown as ManagedWorkbenchRecord;
+  if(saved.state){
+   if(!status.layers.includes(saved.state.layer)||saved.state.version!==1)throw Error("INVALID_MANAGED_REPLY");
+   await readLayer(saved.state.layer,saved.state.selected_feature);
+   attach(saved.state,saved.revision);setStale(saved.stale);
+  }else{
+   const p=await readLayer(status.layers[0],null);
+   attach(null,saved.revision);change(cleanState(status.layers[0],p,initialViewport));setStale(false);
+   await writer.flush();
+  }
+  await refreshOutbox();await refreshStatus();
  };
  const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
  const enroll=()=>execute(async()=>{
@@ -134,8 +226,10 @@ export default function ManagedCandidateWorkbench(){
   finally{await refreshStatus();}
  });
  const disconnect=(lock:boolean)=>execute(async()=>{
-  await send({kind:lock?"lock":"close"});setLayers([]);setSelectedLayer("");setPins(null);
-  setFeatures([]);setSelected(null);setOutbox([]);await refreshStatus();
+  // Never acknowledge closing while a newer raw form is not durable.
+  await writer.flush();
+  await send({kind:lock?"lock":"close"});
+  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setStale(false);await refreshStatus();
  });
  const review=(operation:string)=>execute(async()=>{
   const result=await send({kind:"inspect",operation});
@@ -143,6 +237,8 @@ export default function ManagedCandidateWorkbench(){
   if(!intent?.edits?.length)throw Error("MANAGED_DRAFT_NOT_FOUND");
   setNotice("Bản nháp đã lưu: "+JSON.stringify(intent.edits[0]).slice(0,500));
  });
+ const selectedId=workspace?.selected_feature??null;
+ const raw=workspace?.form??originalForm(selected);
  return <section aria-label="Phiên quản lý bản đồ native thử nghiệm" style={{marginTop:12}}>
   <h3>Kho dữ liệu bảo vệ · Thử nghiệm</h3>
   <p>Truy cập do Windows và tiến trình native kiểm soát. Không đồng nghĩa Studio đã được bật cloud. Chỉ dùng dữ liệu thử nghiệm.</p>
@@ -169,17 +265,20 @@ export default function ManagedCandidateWorkbench(){
       <button disabled={busy} onClick={()=>void disconnect(true)}>Khóa phiên</button>
      </>}
     </div>
+    {workspace&&<p aria-label="Trạng thái lưu Workbench" role="status">{saveStatus==="saving"?"Đang lưu trạng thái trên thiết bị…":saveStatus==="saved"?"Đã lưu trạng thái Workbench trên thiết bị":saveStatus==="failed"?"Chưa xác nhận lưu trạng thái. Giữ ứng dụng mở để bảo toàn phần đang nhập.":"Chưa có trạng thái"}</p>}
+    {stale&&<p role="alert">Phiên dữ liệu đã thay đổi. Giữ nguyên bản nhập dở, không tự đổi revision hoặc gửi lên máy chủ. Hãy kiểm tra rồi bỏ bản nhập dở nếu muốn bắt đầu lại.</p>}
     {!!layers.length&&<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>{layers.map((layer,i)=>
-      <button key={layer} disabled={busy} aria-pressed={selectedLayer===layer} onClick={()=>void execute(()=>loadLayer(layer))}>Lớp {i+1}</button>)}</div>}
-    {!!selectedLayer&&<div style={{display:"grid",gridTemplateColumns:"minmax(180px,1fr) minmax(220px,1fr)",gap:10,marginTop:12}}>
-     <div><MapPreview features={features} onSelect={id=>{const f=features.find(f=>f.feature_id===id);if(f)choose(f)}}/>
-      <p>{features.length} đối tượng (trang đầu, tối đa 50)</p>
-      <div style={{maxHeight:170,overflowY:"auto"}}>{features.map(f=><button key={f.feature_id} style={{display:"block",width:"100%",textAlign:"left"}} aria-pressed={selected?.feature_id===f.feature_id} disabled={busy} onClick={()=>choose(f)}>{f.feature_id}</button>)}</div>
+      <button key={layer} disabled={busy} aria-pressed={workspace?.layer===layer} onClick={()=>void loadLayer(layer)}>Lớp {i+1}</button>)}</div>}
+    {workspace&&<div style={{display:"grid",gridTemplateColumns:"minmax(180px,1fr) minmax(220px,1fr)",gap:10,marginTop:12}}>
+     <div><MapPreview features={features} viewport={workspace.viewport} onViewport={onViewport} disabled={busy} onSelect={id=>{const f=features.find(f=>f.feature_id===id);if(f)choose(f)}}/>
+      <p>{features.length} đối tượng (trang đầu và đối tượng đã chọn)</p>
+      <div style={{maxHeight:170,overflowY:"auto"}}>{features.map(f=><button key={f.feature_id} style={{display:"block",width:"100%",textAlign:"left"}} aria-pressed={selectedId===f.feature_id} disabled={busy} onClick={()=>choose(f)}>{f.feature_id}</button>)}</div>
      </div>
      <div><strong>Thuộc tính đối tượng</strong>
-      {selected?<><p>{selected.feature_id}</p><textarea value={attrs} onChange={e=>setAttrs(e.target.value)} rows={6} style={{width:"100%"}} aria-label="Thuộc tính JSON"/>
-       {selected.geometry.type==="Point"&&<div style={{display:"flex",gap:6}}><label>Kinh độ <input type="number" step="any" value={lon} onChange={e=>setLon(e.target.value)}/></label><label>Vĩ độ <input type="number" step="any" value={lat} onChange={e=>setLat(e.target.value)}/></label></div>}
-       <button disabled={busy||!canEdit} onClick={()=>void queue()}>Lưu nháp mã hóa</button></>:<p>Chọn một đối tượng để sửa thuộc tính.</p>}
+      {selectedId?<><p>{selectedId}</p><textarea value={raw.attributes} disabled={busy||!canEdit} onChange={e=>editRaw("attributes",e.target.value)} rows={6} style={{width:"100%"}} aria-label="Thuộc tính JSON"/>
+       {(selected?.geometry.type==="Point"||!!raw.longitude||!!raw.latitude)&&<div style={{display:"flex",gap:6}}><label>Kinh độ <input inputMode="decimal" value={raw.longitude} disabled={busy||!canEdit} onChange={e=>editRaw("longitude",e.target.value)}/></label><label>Vĩ độ <input inputMode="decimal" value={raw.latitude} disabled={busy||!canEdit} onChange={e=>editRaw("latitude",e.target.value)}/></label></div>}
+       <button disabled={busy||!canEdit||!workspace.form||stale||saveStatus==="failed"} onClick={()=>void queue()}>Lưu nháp mã hóa</button>
+       {workspace.form&&<button disabled={busy||saveStatus==="failed"} onClick={()=>void discardRaw()}>Bỏ phần nhập dở</button>}</>:<p>Chọn một đối tượng để sửa thuộc tính.</p>}
      </div>
     </div>}
     {outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}

@@ -136,3 +136,54 @@ fn editable_signed_refresh_retains_uncertain_and_conflicting_queue(){
  assert_eq!(db.inspect_intent(&c,"queued").unwrap()["intent"]["operations"][0]["properties"]["name"],"pending");
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn workbench_checkpoint_and_queue_are_one_sqlcipher_transaction(){
+ let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let mut db=open(&p,&s,&b);
+ assert!(db.save_workbench_state(&c,0,b"not-ready",true).is_err());
+ db.install_snapshot(&c,&b).unwrap();
+ let raw=b"{\"form\":\"raw-incomplete-workbench-secret\",\"longitude\":\"-\"}";
+ assert_eq!(db.save_workbench_state(&c,0,raw,true).unwrap(),1);
+ assert!(matches!(db.save_workbench_state(&c,0,b"stale",false),Err(Error::Conflict)));
+ let op=Commit{session_id:s.session,source_id:src,base_content_revision:"x".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:"workbench-queued".into(),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"valid"}})]};
+ assert!(db.enqueue_workbench(&c,&op,1,b"clean").is_err());
+ assert!(db.outbox_status(&c,None,10).unwrap().is_empty());
+ let row=db.workbench_state(&c).unwrap().unwrap();assert_eq!(row.revision,1);assert_eq!(row.body,raw);assert!(row.has_form);
+ drop(db);
+ let mut db=open(&p,&s,&b);
+ assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,raw);
+ let mut op=op;op.base_content_revision="a".repeat(64);
+ assert_eq!(db.enqueue_workbench(&c,&op,1,b"clean").unwrap(),2);
+ assert!(db.enqueue_workbench(&c,&op,1,b"clean").is_err());
+ assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
+ let row=db.workbench_state(&c).unwrap().unwrap();assert_eq!(row.body,b"clean");assert!(!row.has_form);
+ assert_eq!(db.save_workbench_state(&c,2,raw,true).unwrap(),3);
+ assert!(db.enqueue_workbench(&c,&op,3,b"clean").is_err());
+ assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,raw);
+ drop(db);
+ let wrong=scope();
+ assert!(Store::open(&p,Zeroizing::new([9;32]),wrong.clone(),lease(&wrong,&b),&c).is_err());
+ for entry in std::fs::read_dir(&d).unwrap(){
+  let file=entry.unwrap().path();
+  if file.is_file(){assert!(!std::fs::read(&file).unwrap().windows(b"raw-incomplete-workbench-secret".len()).any(|w|w==b"raw-incomplete-workbench-secret"));}
+ }
+ let mut db=open(&p,&s,&b);
+ let expired=Clock{monotonic_ms:70000,wall_ms:c.wall_ms+70000,..c.clone()};
+ assert!(db.workbench_state(&expired).is_err());
+ std::fs::remove_dir_all(d).unwrap_or(());
+ let _=l;
+}
+
+#[test]
+fn read_only_reopen_cannot_expose_or_clear_saved_edit_form(){
+ let(s,_,_,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
+ let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
+ db.save_workbench_state(&c,0,b"protected-form",true).unwrap();drop(db);
+ let key=SigningKey::from_bytes(&[7;32]);let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(&b),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false};
+ let payload=serde_json::to_vec(&claims).unwrap();
+ let read=Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap();
+ assert!(matches!(Store::open(&p,Zeroizing::new([9;32]),s.clone(),read,&c),Err(Error::Conflict)));
+ let mut db=open(&p,&s,&b);assert_eq!(db.workbench_state(&c).unwrap().unwrap().body,b"protected-form");
+ drop(db);std::fs::remove_dir_all(d).unwrap();
+}

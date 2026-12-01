@@ -4,6 +4,7 @@
 //! enrolled Windows slot. The *child* independently verifies OS authority.
 pub mod auth;
 pub mod enrollment;
+pub mod workbench;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -153,6 +154,14 @@ impl Intent {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status {},
+    WorkbenchGet {},
+    WorkbenchSave {
+        expected: u64,
+        state: workbench::WorkspaceState,
+    },
+    WorkbenchSubmit {
+        expected: u64,
+    },
     LayerPins {
         layer: Uuid,
     },
@@ -198,7 +207,15 @@ pub enum Command {
 impl Command {
     pub fn valid(&self) -> bool {
         match self {
-            Self::Status {} | Self::Pull {} | Self::Close {} | Self::Lock {} => true,
+            Self::Status {}
+            | Self::WorkbenchGet {}
+            | Self::Pull {}
+            | Self::Close {}
+            | Self::Lock {} => true,
+            Self::WorkbenchSave { expected, state } => {
+                *expected < workbench::MAX_REVISION && state.valid()
+            }
+            Self::WorkbenchSubmit { expected } => (1..workbench::MAX_REVISION).contains(expected),
             Self::LayerPins { layer } => !layer.is_nil(),
             Self::Feature { layer, feature } => !layer.is_nil() && valid_feature_id(feature),
             Self::Features {

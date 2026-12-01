@@ -91,3 +91,6 @@
 .ovg-local-layer-tree .qgis-layer-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ovg-local-layer-tree .ovg-gis-symbol{width:24px;height:18px;flex:none}
 .ovg-local-layer-tree button.ovg-v2-button{min-height:22px;padding:2px 4px;margin:0;border:0;background:transparent}
+
+/* Keep the single managed checkpoint owner mounted across drawer switches. */
+.studio-diagnostics[hidden]{display:none!important;}
