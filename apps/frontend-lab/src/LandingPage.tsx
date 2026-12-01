@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState} from "react";
-import {Button, Card, Dropdown, Menu, Modal, Tag} from "@openvietgis/ui-react/arco";
+import {useState} from "react";
+import {Button, Card, Modal, Tag} from "@openvietgis/ui-react/arco";
 import {
   IconApps, IconArrowRight, IconBook, IconCamera, IconClose, IconCode,
   IconCompass, IconDesktop, IconDownload, IconGithub, IconHeart,
@@ -8,7 +8,8 @@ import {
 } from "@openvietgis/ui-react/arco-icons";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 import {content, repository, validRelease} from "../../web-next/src/public-site/release";
-import brand from "../../web-next/public/brand/ovg-icon-192.png?url";
+import {Brand, brandMark as brand} from "./Brand";
+import LandingHeader, {featurePresentation} from "./LandingHeader";
 import gisCapture from "../../web-next/public/brand/product/gis-clean.webp?url";
 import attributeCapture from "../../web-next/public/brand/product/attributes-clean.webp?url";
 import donateQR from "../../web-next/public/brand/donate-qr.png?url";
@@ -20,10 +21,6 @@ const captureData = [
   {id: "gis", src: gisCapture, vi: "Không gian làm việc GIS", en: "GIS workspace", detailVi: "Bản đồ, cây lớp và bộ công cụ trong giao diện thật.", detailEn: "Maps, layer tree and tools in the actual application."},
   {id: "attributes", src: attributeCapture, vi: "Bảng thuộc tính", en: "Attribute table", detailVi: "Dữ liệu không gian và thuộc tính trong cùng không gian làm việc.", detailEn: "Spatial features and attributes in the same workspace."}
 ] as const;
-const featureIcons = {
-  gis: IconCompass, cad: IconTool, "3d": IconApps, photo: IconCamera,
-  field: IconMobile, ai: IconRobot, plugins: IconCode
-};
 const platformNames: Record<string, string> = {web:"Web", desktop:"Desktop", mobile:"Mobile"};
 
 type Props = {
@@ -35,29 +32,8 @@ type Props = {
 export default function LandingPage({preferences, onPreferences, onOpenWorkspace}: Props) {
   const lang = preferences.locale;
   const t = (vi: string, en: string) => lang === "vi" ? vi : en;
-  const [mobileMenu, setMobileMenu] = useState(false);
   const [donate, setDonate] = useState(false);
   const [capture, setCapture] = useState<(typeof captureData)[number] | null>(null);
-  const menuRef = useRef<HTMLButtonElement | null>(null);
-  const nav = [
-    {href:"#features", label:t("Sản phẩm","Product")},
-    {href:"#workflow", label:t("Giao diện","Workspace")},
-    {href:"#platforms", label:t("Tải xuống","Downloads")},
-    {href:"#developers", label:t("Nhà phát triển","Developers")},
-    {href:"#community", label:t("Cộng đồng","Community")}
-  ];
-
-  useEffect(() => {
-    if (!mobileMenu) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenu(false);
-        menuRef.current?.focus();
-      }
-    };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [mobileMenu]);
 
   const available = content.releases.filter(r => validRelease(r));
   const hasStable = available.some(r => r.channel === "stable");
@@ -66,65 +42,9 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
     hasPreview ? t("Preview chưa ký","Unsigned preview") :
       t("Chưa có bộ cài hợp lệ","No verified package");
 
-  const Brand = () => <a className="landing-brand" href="/" aria-label="OpenVietGIS">
-    <img src={brand} alt="" width="36" height="36" />
-    <span>OpenViet<span className="brand-accent">GIS</span></span>
-  </a>;
-
   return <div className="landing">
     <a className="landing-skip" href="#main-content">{t("Chuyển đến nội dung","Skip to content")}</a>
-    <header className="landing-header">
-      <div className="landing-container landing-nav">
-        <Brand />
-        <nav className="landing-main-nav" aria-label={t("Điều hướng chính","Main navigation")}>
-          {nav.map(item => <a key={item.href} href={item.href}>{item.label}</a>)}
-        </nav>
-        <div className="landing-actions">
-          <Button className="landing-github-button" type="text" href={repository}
-            icon={<IconGithub />} aria-label="GitHub" />
-          <Button className="landing-donate-button" type="text" icon={<IconHeart />}
-            onClick={() => setDonate(true)} aria-label={t("Ủng hộ OpenVietGIS","Support OpenVietGIS")}>
-            {t("Ủng hộ","Donate")}
-          </Button>
-          <Dropdown trigger="click" position="br" droplist={
-            <Menu selectedKeys={[preferences.theme]} onClickMenuItem={key => {
-              if (key === "light" || key === "dark" || key === "system")
-                onPreferences({...preferences, theme:key});
-            }}>
-              <Menu.Item key="light">{t("Giao diện sáng","Light")}</Menu.Item>
-              <Menu.Item key="dark">{t("Giao diện tối","Dark")}</Menu.Item>
-              <Menu.Item key="system">{t("Theo hệ thống","System")}</Menu.Item>
-            </Menu>
-          }>
-            <Button type="text" icon={preferences.theme === "dark" ? <IconMoon /> : <IconSun />}
-              aria-label={t("Chọn giao diện sáng tối","Choose color theme")} />
-          </Dropdown>
-          <Button type="text" className="landing-language"
-            aria-label={t("Chuyển sang tiếng Anh","Switch to Vietnamese")}
-            onClick={() => onPreferences({...preferences, locale:lang === "vi" ? "en" : "vi"})}>
-            {lang === "vi" ? "EN" : "VI"}
-          </Button>
-          <Button className="landing-sign-in" type="primary" href={official + "/app"}
-            aria-label={t("Đăng nhập WebGIS chính thức","Sign in to the official WebGIS")}>
-            {t("Đăng nhập","Sign in")}
-          </Button>
-          <Button className="landing-menu-toggle" type="text"
-            icon={mobileMenu ? <IconClose /> : <IconMenu />}
-            aria-label={t("Menu điều hướng","Navigation menu")}
-            aria-expanded={mobileMenu} aria-controls="landing-mobile-nav"
-            ref={menuRef} onClick={() => setMobileMenu(v => !v)} />
-        </div>
-      </div>
-      {mobileMenu && <nav id="landing-mobile-nav" className="landing-mobile-nav"
-        aria-label={t("Điều hướng di động","Mobile navigation")}>
-        {nav.map(item => <a key={item.href} href={item.href} onClick={() => setMobileMenu(false)}>{item.label}</a>)}
-        <a href={repository} onClick={() => setMobileMenu(false)}>GitHub <IconLaunch /></a>
-        <Button type="text" icon={<IconHeart />} onClick={() => {setMobileMenu(false);setDonate(true);}}>
-          {t("Ủng hộ dự án","Support the project")}
-        </Button>
-        <Button type="primary" href={official + "/app"}>{t("Đăng nhập WebGIS","Sign in to WebGIS")}</Button>
-      </nav>}
-    </header>
+    <LandingHeader preferences={preferences} onPreferences={onPreferences} onOpenWorkspace={onOpenWorkspace} onDonate={()=>setDonate(true)} modalBusy={donate||capture!==null}/>
 
     <main id="main-content">
       <section className="landing-hero">
@@ -193,8 +113,8 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
         </div>
         <div className="landing-feature-grid">
           {content.capabilities.map((feature, index) => {
-            const Icon = featureIcons[feature.id as keyof typeof featureIcons] ?? IconApps;
-            return <Card key={feature.id} className={"landing-feature-card" + (index === 0 ? " landing-feature-primary" : "")} bordered={true}>
+            const {icon: Icon, accent} = featurePresentation(feature.id);
+            return <Card key={feature.id} id={"feature-"+feature.id} className={"landing-feature-card ovg-accent" + (index === 0 ? " landing-feature-primary" : "")} data-accent={accent} bordered={true}>
               <div className="feature-icon"><Icon /></div>
               <div className="feature-platforms">{feature.platforms.map(p => platformNames[p] ?? p).join(" · ")}</div>
               <h3>{feature.title[lang]}</h3>
@@ -238,17 +158,17 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
         </div>
         <div className="landing-platform-grid">
           <Card className="landing-platform-card" bordered={true}>
-            <div className="platform-top"><IconPublic /><Tag color="arcoblue">Web</Tag></div>
+            <div className="platform-top ovg-accent" data-accent="arcoblue"><IconPublic /><Tag color="arcoblue">Web</Tag></div>
             <h3>WebGIS</h3><p>{t("Truy cập từ trình duyệt, không cần cài đặt.","Use your browser. No installation needed.")}</p>
             <Button type="primary" href={official + "/app"}>{t("Mở WebGIS chính thức","Open official WebGIS")} <IconArrowRight /></Button>
           </Card>
           <Card className="landing-platform-card" bordered={true}>
-            <div className="platform-top"><IconDesktop /><Tag color={hasStable ? "green" : "gray"}>{desktopStatus}</Tag></div>
+            <div className="platform-top ovg-accent" data-accent="purple"><IconDesktop /><Tag color={hasStable ? "green" : "gray"}>{desktopStatus}</Tag></div>
             <h3>Desktop Studio</h3><p>{t("GIS, CAD và công cụ native. Kiểm tra hệ điều hành, chữ ký và checksum trong trung tâm tải xuống.","GIS, CAD and native tools. Check OS support, signatures and checksums in the download center.")}</p>
             <Button type="outline" href={official + "/download"} icon={<IconDownload />}>{t("Xem bộ cài","Browse downloads")}</Button>
           </Card>
           <Card className="landing-platform-card" bordered={true}>
-            <div className="platform-top"><IconMobile /><Tag color="gray">{t("Đang tích hợp","In integration")}</Tag></div>
+            <div className="platform-top ovg-accent" data-accent="cyan"><IconMobile /><Tag color="gray">{t("Đang tích hợp","In integration")}</Tag></div>
             <h3>Mobile</h3><p>{t("Thu thập dữ liệu, GNSS, khảo sát hiện trường và làm việc offline theo phạm vi đã hỗ trợ.","Field collection, GNSS, surveying and offline workflows within supported scope.")}</p>
             <Button type="outline" href={official + "/download"}>{t("Xem tình trạng","Check availability")} <IconArrowRight /></Button>
           </Card>

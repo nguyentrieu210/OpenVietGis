@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Button} from "@openvietgis/ui-react/arco";
 import {IconArrowLeft} from "@openvietgis/ui-react/arco-icons";
+import {Brand} from "./Brand";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -43,7 +44,7 @@ export default function App({onHome}: {onHome: () => void}) {
   return (
     <main className="lab-shell">
       <header className="topbar">
-        <Button type="text" icon={<IconArrowLeft />} onClick={onHome}>Trang chủ</Button><span className="brand">OpenVietGIS</span><span className="lab-label">Frontend Lab</span>
+        <Button type="text" icon={<IconArrowLeft />} onClick={onHome}>Trang chủ</Button><Brand compact /><span className="lab-label">Frontend Lab</span>
         <span className="spacer" />
         <span className="dev-indicator">LOCAL · 8080</span>
       </header>

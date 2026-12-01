@@ -29,3 +29,16 @@ node apps/frontend-lab/tests/landing-smoke.mjs
 ```
 
 The browser smoke uses an installed Playwright Chromium, or Chrome selected by CHROME_PATH (the standard Windows Chrome path is detected). It checks the responsive layout from 320–1920px, actual assets, theme, VI/EN, modal interactions and local workspace navigation. Screenshots go to the ignored test-results directory.
+
+## Public navigation and identity
+
+The local landing header follows the owner's Arco reference: app switcher, Ctrl/Cmd+K public navigation search, grouped mega menus, real capability content, and upstream palette/motion tokens. Search shares the existing accent-insensitive discovery helper; it does not register or execute GIS commands. The local brand mark is an independently authored folded-map SVG using Arco Blue 6/5 and Cyan 7. Header, footer, local workspace and browser favicon share the new identity. Existing verified product screenshots and the live application's branding are not modified.
+
+Regenerate the local SVG/PNG/ICO and web manifest assets from the single editable mark:
+
+```sh
+node apps/frontend-lab/scripts/generate-brand.mjs
+node apps/frontend-lab/tests/header-smoke.mjs
+```
+
+This is a browser-tested local candidate. The Windows executable icon, native mobile app icons, production identity and authentication migration remain outside this change.
