@@ -65,6 +65,7 @@ export function CoreCommandBar(host:Host){
   if(e.key==="F2"){e.preventDefault();e.stopPropagation();setShowHistory(v=>!v);setHelp(false);return}
   if(e.key==="F3"||e.key==="F8"){const result=latest.current.shortcut?.(e.key);if(result!==undefined){e.preventDefault();e.stopPropagation();report(result)}return}
   if(own)return;
+  if(e.key==="Enter"&&t?.matches("tr[tabindex]"))return;
   if(e.key==="/"&&!button){e.preventDefault();latest.current.focus();return}
   // Enter: finish what is in progress, otherwise open the command line (plain keys are shortcuts).
   if(e.key==="Enter"&&!button&&!latest.current.activePrompt){e.preventDefault();e.stopPropagation();latest.current.focus();return}

@@ -249,13 +249,15 @@ fn mvt_revision_cache_and_workspace_isolation(){
  let tile=h.vector_tile(w.handle,w.handle,1,0,0,0).unwrap();
  assert_eq!(tile,h.vector_tile(w.handle,w.handle,1,0,0,0).unwrap());
  assert!(h.vector_tile(w.handle,Uuid::new_v4(),1,0,0,0).is_err());
- let p=h.attributes(w.handle,"0".into(),100,"".into()).unwrap();
+ assert!(h.attributes(w.handle,"0".into(),1,"".into()).unwrap()["next"].is_null());
+ h.edit(w.handle,Uuid::new_v4(),Uuid::new_v4(),"0".into(),Some("point".into()),vec![104.,10.],json!({})).unwrap();
+ let p=h.attributes(w.handle,"0".into(),1,"".into()).unwrap();
  let cursor=p["next"].as_str().unwrap().to_string();
  h.reshape(w.handle,id,"1".into(),json!({"type":"Point","coordinates":[107.,12.]}),None).unwrap();
  assert!(h.vector_tile(w.handle,w.handle,1,0,0,0).is_err());
  assert!(h.attributes(w.handle,cursor,100,"".into()).is_err());
- assert_ne!(tile,h.vector_tile(w.handle,w.handle,2,0,0,0).unwrap());
- h.close(w.handle).unwrap();assert!(h.vector_tile(w.handle,w.handle,2,0,0,0).is_err());
+ assert_ne!(tile,h.vector_tile(w.handle,w.handle,3,0,0,0).unwrap());
+ h.close(w.handle).unwrap();assert!(h.vector_tile(w.handle,w.handle,3,0,0,0).is_err());
 }
 #[test]
 fn standard_external_gpkg_import_roundtrip(){

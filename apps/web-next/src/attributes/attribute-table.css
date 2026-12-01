@@ -1,0 +1,13 @@
+.ovg-attribute-toolbar,.ovg-attribute-pager{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.ovg-attribute-toolbar input{min-width:8ch;width:16ch}
+.ovg-attribute-scroll{min-width:0;overflow:auto}
+.ovg-attribute-scroll table{width:100%;border-collapse:collapse}
+.ovg-attribute-scroll th,.ovg-attribute-scroll td{text-align:start;padding:3px 6px}
+.ovg-attribute-scroll .live-table-row:focus-visible{outline:2px solid var(--ovg-ui-focus,#1676ac);outline-offset:-2px}
+.ovg-attribute-scroll .live-table-row.selected{background:var(--ovg-ui-selected,#d8eaf4)}
+.ovg-attribute-pager{justify-content:flex-end}
+
+.ovg-attribute-toolbar,.ovg-attribute-pager{padding:4px 6px;background:var(--ovg-ui-panel,#f4f6f5)}
+.ovg-attribute-scroll th,.ovg-attribute-scroll td{border-bottom:1px solid var(--ovg-ui-line,#d4ddd7)}
+.ovg-attribute-scroll th{background:var(--ovg-ui-panel,#f4f6f5)}
+.ovg-attribute-scroll .live-table-row{cursor:pointer}

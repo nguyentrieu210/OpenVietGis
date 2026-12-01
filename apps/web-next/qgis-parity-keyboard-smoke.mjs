@@ -1,3 +1,4 @@
+import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {preview} from "vite";
 import {fileURLToPath} from "node:url";
@@ -15,8 +16,16 @@ try{
  await page.addInitScript(()=>{localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1")});
  if(process.env.OVG_SHELL_ONLY==="1")await page.addInitScript(()=>{const key="ovg-workspace:v1:fixture:fixture-org:fixture-project:camera";if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({center:[106.66,10.76],zoom:14,bearing:20,pitch:30}))});
  page.setDefaultTimeout(12000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.message)});
+ const paired=process.env.OVG_STUDIO_POINT_FIXTURE?JSON.parse(await readFile(process.env.OVG_STUDIO_POINT_FIXTURE,"utf8")):null;
  const org="fixture-org",pid="fixture-project",id="drawing-id",feature={feature_id:"building",geometry_state:"present",attributes:{height_m:25},geometry:{type:"Polygon",coordinates:[[[106.66,10.76],[106.662,10.76],[106.662,10.762],[106.66,10.762],[106.66,10.76]]],coordinate_reference:{code:4326}}};
  const layer={id:"layer1",source_id:"source1",name:"Buildings",lifecycle:"active",capabilities:[{name:"export",available:true,actor_authorized:true},{name:"feature_read",available:true,technical_supported:true,actor_authorized:true},{name:"query",available:true,technical_supported:true,actor_authorized:true},{name:"edit",available:true,technical_supported:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",feature_count:1,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Polygon",fields:[{field_id:"height_m",name:"Height",type:"integer",nullable:true}]}}};
+ if(paired){
+  assert.equal(paired.type,"Feature");
+  assert.equal(paired.geometry.type,"Point");
+  Object.assign(feature,{feature_id:paired.id,attributes:paired.properties,geometry:{...paired.geometry,coordinate_reference:{code:4326}}});
+  layer.name="Mốc nghiệm thu";
+  layer.source.schema={geometry_family:"Point",fields:[{field_id:"name",name:"name",type:"text"},{field_id:"rank",name:"rank",type:"integer"},{field_id:"verified",name:"verified",type:"boolean"}]};
+ }
  const secondLayer={...layer,id:"layer2",source_id:"source2",name:"Second layer",organization_id:org,project_id:pid,layer_revision:1,source:{...layer.source,feature_count:1001}};
  let locatorUnavailable=false,otherOrgDenied=false;
  const raster={id:"12345678-1234-1234-1234-123456789abc",name:"QA DEM",method:"band",width:3,height:3,bands:1,output_bands:1,epsg:3857,bounds:[106.66,10.76,106.662,10.762],maxzoom:12,tile_count:1,byte_size:123,legend:[0,20],stats:{valid:8,nodata:1,min:0,max:20,mean:10,std:8}};
@@ -75,7 +84,7 @@ try{
     }]};
   }
   else if(p.endsWith("/layers/layer2"))body=secondLayer;
-  else if(p.endsWith("/layers"))body={items:[layer,secondLayer],next_after_id:null};
+  else if(p.endsWith("/layers"))body={items:paired?[layer]:[layer,secondLayer],next_after_id:null};
   else if(p.endsWith("/pro/topology")&&m==="POST"){const q=route.request().postDataJSON();assert.equal(q.primary.layer_id,"layer1");body={source_id:"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,requested_count:1,scanned_count:0,skipped_count:1,truncated:false,complete:false,secondary_pin:null,items:[]}}
   else if(p.endsWith("/exports/preview")&&m==="POST"){const q=route.request().postDataJSON();body={...q,source_id:"source1",source_crs:4326,feature_count:1,geometry_family:"Polygon",confirmable:true,preview_fingerprint:"f".repeat(64),field_mappings:[],disclosures:[{code:"DBF_TEST",message:"Chuyển đổi QA cần xác nhận",requires_approval:true,affected_fields:["height_m"]}]}}
   else if(p.endsWith("/exports/confirm")&&m==="POST"){const q=route.request().postDataJSON();binaryRequests.push(q);binaryOp=q.operation_id;assert.deepEqual(q.approved_disclosures,["DBF_TEST"]);if(binaryRequests.length===1)return route.fulfill({status:503,json:{}});body={id:"export-job",operation_id:binaryOp,kind:"export",status:"succeeded",organization_id:org,project_id:pid,target_source_id:"source1",target_layer_id:"layer1",artifact_id:"artifact-test"}}
@@ -100,15 +109,38 @@ try{
  await page.goto(testUrl,{waitUntil:"domcontentloaded"});
 
  const first=page.locator('[data-layer-id="layer1"] .qgis-layer-name'), second=page.locator('[data-layer-id="layer2"] .qgis-layer-name');
- await first.waitFor();await second.waitFor();
- const layerFilter=page.getByRole("textbox",{name:"Lọc lớp theo tên"});
- await layerFilter.fill("BUILDINGS");
- await expect(first).toBeVisible();
- await expect(second).toHaveCount(0);
- await page.getByRole("button",{name:"Xóa lọc lớp",exact:true}).click();
- await expect(layerFilter).toBeFocused();
- await expect(second).toBeVisible();
- if(process.env.OVG_RIBBON_ONLY==="1"){
+ await first.waitFor();
+ if(!paired){
+  await second.waitFor();
+  const layerFilter=page.getByRole("textbox",{name:"Lọc lớp theo tên"});
+  await layerFilter.fill("BUILDINGS");
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await page.getByRole("button",{name:"Xóa lọc lớp",exact:true}).click();
+  await expect(layerFilter).toBeFocused();
+  await expect(second).toBeVisible();
+ }
+ if(paired){
+  await first.click();
+  await page.keyboard.press("Control+k");
+  const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
+  await command.fill("ATTR");await command.press("Enter");
+  const table=page.locator("section.qgis-table");
+  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await table.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).fill(paired.properties.name);
+  const row=table.locator("tbody tr").filter({has:page.getByRole("cell",{name:paired.id,exact:true})});
+  await expect(row).toHaveCount(1);
+  for(const [field,value] of Object.entries(paired.properties)){
+    const column=table.getByRole("columnheader",{name:field,exact:true});
+    const index=await column.evaluate(header=>header.cellIndex);
+    await expect(row.getByRole("cell").nth(index)).toHaveText(String(value));
+  }
+  await row.press("Enter");
+  await expect(row).toHaveClass(/selected/);
+  if(process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT)await table.screenshot({path:process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT});
+  assert.deepEqual(errors,[]);
+  console.log("PASS Chromium attribute table opened and filtered the OGR-verified Studio point by name, UUID, rank and boolean");
+ }else if(process.env.OVG_RIBBON_ONLY==="1"){
   await first.click();
   const ribbon=page.getByTestId("gis-ribbon");
   const layers=ribbon.getByRole("button",{name:"Lớp",exact:true});
@@ -724,5 +756,5 @@ try{
 
  }
  assert.equal(errors.length,0,errors.join("\n"));
- console.log("PASS synthetic Chromium: layer range, context keyboard/focus, Ctrl+K and input Space");
+ console.log("PASS Chromium workspace without page errors");
 }finally{await browser.close();server?.httpServer.close();server?.httpServer.closeAllConnections?.();server?.httpServer.unref()}

@@ -328,13 +328,13 @@ impl Host {
                 if generation!=w.generation.to_string(){return Err("STALE_REVISION")}
                 fid.parse::<i64>().map_err(|_|"INVALID_CURSOR")?
             };
-            let raw=w._store.attribute_page(n,limit,&contains).map_err(store_err)?;
+            let (raw,next_fid)=w._store.attribute_page_with_cursor(n,limit,&contains).map_err(store_err)?;
             if raw.len()>MAX_READ{return Err("RESOURCE_LIMIT")}
             let mut v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             for row in v.as_array_mut().ok_or("INVALID_LOCAL_DATA")?{
                 for field in ["fid","revision"]{let val=row[field].as_u64().ok_or("INVALID_LOCAL_DATA")?;row[field]=json!(val.to_string());}
             }
-            let next=v.as_array().and_then(|r|r.last()).and_then(|r|r["fid"].as_str()).map(|fid|format!("{}:{fid}",w.generation));
+            let next=next_fid.map(|fid|format!("{}:{fid}",w.generation));
             Ok(json!({"generation":w.generation.to_string(),"rows":v,"next":next}))
         })
     }

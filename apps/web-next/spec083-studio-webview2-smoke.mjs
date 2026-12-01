@@ -78,7 +78,7 @@ async function readPoint(page) {
   const table=page.locator(".studio-attributes");
   const row=table.locator("tbody tr");
   await expect(row).toHaveCount(1);
-  await row.getByRole("button").click();
+  await row.press("Enter");
   const geometry=table.getByLabel("Tọa độ hình học GeoJSON");
   await expect(geometry).not.toHaveValue("");
   const raw=table.getByText("Thuộc tính dạng JSON",{exact:true});
@@ -134,6 +134,7 @@ await withStudio(async page => {
   const frame=page.locator(".ovg-workbench-frame");
   await expect(frame.locator("header .ovg-ws-trigger")).toContainText(projectName);
   await expect(page.locator(".studio-attributes tbody tr")).toHaveCount(1);
+  await expect(page.locator(".studio-attributes").getByRole("button",{name:"Trang sau ›"})).toBeDisabled();
   if(process.env.OVG_STUDIO_FRAME_SCREENSHOT)await page.screenshot({path:process.env.OVG_STUDIO_FRAME_SCREENSHOT});
   await frame.getByLabel("Chế độ dự án: Offline").click();
   await expect(frame.getByText("Bản Desktop này lưu trên máy.",{exact:false})).toBeVisible();
@@ -149,6 +150,14 @@ await withStudio(async page => {
   await table.getByLabel("Tên thuộc tính",{exact:true}).fill("name");
   await table.getByRole("button",{name:"Thêm trường"}).click();
   await attrs.fill(editedAttrs.name);
+  const filter=table.getByRole("textbox",{name:"Lọc bảng thuộc tính"});
+  await filter.fill("khong-co-doi-tuong-083");
+  await expect(table.getByRole("status")).toHaveText("Không có đối tượng phù hợp.");
+  await expect(attrs).toHaveValue(editedAttrs.name);
+  await filter.clear();
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(attrs).toHaveValue(editedAttrs.name);
+
   await table.getByLabel("Tên thuộc tính",{exact:true}).fill("rank");
   await table.getByLabel("Kiểu dữ liệu",{exact:true}).selectOption("integer");
   await table.getByRole("button",{name:"Thêm trường"}).click();
@@ -249,6 +258,12 @@ await withStudio(async page => {
   await expect(form.getByLabel("verified",{exact:true})).toHaveCount(0);
   savedPoint=await readPoint(page);
   assert.deepEqual(savedPoint.attributes,{name:"Mốc đã kiểm tra",rank:3,verified:false});
+  if(process.env.OVG_STUDIO_ATTRIBUTE_SCREENSHOT){
+    await form.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).fill(savedPoint.attributes.name);
+    await expect(form.getByRole("cell",{name:savedPoint.id,exact:true})).toBeVisible();
+    await form.screenshot({path:process.env.OVG_STUDIO_ATTRIBUTE_SCREENSHOT});
+    await form.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).clear();
+  }
   console.log("PASS native attribute forms: named fields, numeric bounds, nullable boolean and typed GeoPackage save");
   await page.getByRole("button",{name:"Vẽ điểm",exact:true}).click();
   await page.locator("canvas.maplibregl-canvas:visible").click();
@@ -365,12 +380,12 @@ await withStudio(async page=>{
   await market.getByRole("button",{name:"Thẻ",exact:true}).click();
   const schema=market.getByRole("button",{name:"Kiểm tra schema",exact:true});
   page.once("dialog",d=>d.dismiss());await schema.click();
-  await expect(market.getByRole("table")).toHaveCount(0);
+  await expect(market.getByRole("table"),"Dismissing consent must leave no schema table").toHaveCount(0);
   page.once("dialog",d=>d.accept());await schema.click();
   await expect(market.getByRole("table").getByRole("cell",{name:"Đường tỉnh",exact:true})).toBeVisible();
   await expect(market.getByRole("table").getByRole("cell",{name:"Mốc khảo sát",exact:true})).toBeVisible();
   await catalogSearch.fill("xyz-khong-co");
-  await expect(market.getByRole("table")).toHaveCount(0);
+  await expect(market.getByRole("table"),"Filtering out the plugin must hide its result").toHaveCount(0);
   await market.getByRole("button",{name:"Xóa bộ lọc"}).press("Enter");
   await expect(catalogSearch).toBeFocused();
   await expect(market.getByRole("button",{name:"Thẻ",exact:true})).toHaveAttribute("aria-pressed","true");
@@ -408,5 +423,6 @@ if (process.env.OVG_STUDIO_OGRINFO) {
   assert.equal(feature.geometry.type,"Point");
   assert.equal(feature.geometry.coordinates.length,2);
   feature.geometry.coordinates.forEach((v,i)=>assert.ok(Math.abs(v-savedPoint.geometry.coordinates[i])<1e-11));
+  if(process.env.OVG_STUDIO_POINT_FIXTURE)await writeFile(process.env.OVG_STUDIO_POINT_FIXTURE,JSON.stringify({type:"Feature",id:savedPoint.id,properties:savedPoint.attributes,geometry:feature.geometry}));
   console.log("PASS independent OGR read of native GeoPackage: EPSG:4326, feature UUID, revision and point coordinates");
 }

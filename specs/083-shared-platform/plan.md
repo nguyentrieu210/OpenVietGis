@@ -389,3 +389,13 @@ Hai host dùng `ProjectLayerTree.tsx` để vẽ hàng lớp, ô hiển thị, n
 Trên Web, Chromium kiểm tra lọc và xóa lọc, chọn nhiều lớp bằng bàn phím, menu ngữ cảnh và bảng thuộc tính. Trên Windows, `spec083-studio-webview2-smoke.mjs` tạo lớp “Mốc nghiệm thu”, lọc bằng “moc nghiem”, đổi lớp bằng phím, bật/tắt lớp nền rồi ghi và mở lại đối tượng trong GeoPackage. Hai kịch bản dùng bộ dữ liệu khác nhau. Các nhóm lớp, nguồn raster, công cụ biên tập và nội dung bảng thuộc tính vẫn còn đường triển khai riêng.
 
 Ca cũ `qgis-workspace-smoke.mjs` dừng trước thao tác cây lớp ở bước chờ 300 đối tượng. Fixture trả HTTP 404 cho yêu cầu xác minh quyền dự án. Đây là hạng mục sửa fixture còn mở, ca này chưa đạt.
+
+### Bảng thuộc tính trên cùng một điểm đo
+
+Web và Desktop dùng chung `AttributeTableToolbar`, `AttributeGrid` và `AttributePager`. Từ bảng, người dùng lọc thuộc tính, chọn một dòng bằng chuột hoặc Enter và chuyển trang bằng cùng điều khiển. Lệnh tìm công cụ trên Web nhường phím Enter cho dòng đang có tiêu điểm. Bộ lọc Web làm việc trên dữ liệu đã nạp hoặc trang máy chủ đang xem. Trên Desktop, bộ lọc đọc GeoPackage của lớp đang mở.
+
+Để đối chiếu, chạy `spec083-studio-webview2-smoke.mjs` trên bản QA với OGR và đặt `OVG_STUDIO_POINT_FIXTURE` thành đường dẫn tệp GeoJSON tạm. Ứng dụng tạo và sửa điểm, đóng, mở lại dự án. OGR kiểm tra mã đối tượng, phiên bản, hình học và thuộc tính trên đĩa trước khi ghi tệp. Chạy `qgis-parity-keyboard-smoke.mjs` với cùng tệp để mở bảng Web trong Chromium, lọc theo tên, đọc lại cùng UUID, số nguyên, giá trị boolean và nhấn Enter để chọn điểm. Có thể lưu ảnh hai bảng qua `OVG_STUDIO_ATTRIBUTE_SCREENSHOT` và `OVG_WEB_ATTRIBUTE_SCREENSHOT`. Dữ liệu Web trong phép thử này đi qua API giả lập trên loopback.
+
+Trên Windows, lọc ra trang trống trong khi sửa vẫn giữ nội dung biểu mẫu. Con trỏ trang tiếp trong GeoPackage chỉ xuất hiện khi còn dòng phù hợp. Ca trình duyệt dùng bộ đọc giả lập kiểm tra chuyển tới dòng 101, lùi về trang đầu, đổi bộ lọc khi yêu cầu cũ còn chạy và đọc lại từ đầu khi phiên bản dữ liệu đổi. Luồng sửa trên Web, đồng bộ với máy chủ và phục hồi phiên làm việc sau khi chuyển Online/Offline vẫn cần nghiệm thu riêng.
+
+Trong một lần chạy WebView2, ca chợ plugin thấy một bảng ở bước yêu cầu không có bảng. Lần chạy lại trên kho QA mới đã qua. Hai bước kiểm tra đóng hộp đồng ý và lọc plugin nay có thông báo lỗi riêng để phân biệt nguyên nhân nếu lỗi lặp lại.

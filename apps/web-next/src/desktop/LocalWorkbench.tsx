@@ -1,3 +1,5 @@
+import {AttributeGrid, AttributePager, AttributeTableToolbar} from "../attributes/AttributeTable";
+import {useLocalAttributePage} from "./useLocalAttributePage";
 import {LocalAttributeForm} from "./LocalAttributeForm";
 import {readLocalDraft,validateLocalAttributes,type LocalAttributeDraft} from "./local-attribute-draft";
 import {Modal} from "../studio-ui";
@@ -7,14 +9,14 @@ import {attributeColumns,attributeText} from "./layer-presentation";
 import {previewGeometry,validateDrawing,snapLocalPoint,hasUnsavedFields,type SnapSettings} from "./edit-session";
 import {snapLabel} from "../SnapMath";
 import {observeMapSize,isLayoutResize} from "../map-resize";
-import {Button,Input,Textarea,TableScroll,Select} from "@openvietgis/ui-react";
+import {Button,Input,Textarea,Select} from "@openvietgis/ui-react";
 import {GisIcon,type IconName} from "../GisIcon";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import {desktop,type FeatureRecord,type FeatureRow,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
+import {desktop,type FeatureRecord,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
 
 import {vertices,moveVertex} from "./vertices";
@@ -55,7 +57,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const canvas=useRef<HTMLDivElement>(null);
   const map=useRef<maplibregl.Map|undefined>(undefined);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
-  const [rows,setRows]=useState<FeatureRow[]>([]),[cursor,setCursor]=useState<string|null>("0"),[filter,setFilter]=useState("");
+  const tablePage=useLocalAttributePage(handle);
   const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"}),[geometryText,setGeometryText]=useState("");
   const newFeatureId=useRef<string|undefined>(undefined);
   const [createFields,setCreateFields]=useState<AttributeField[]|null>();
@@ -128,10 +130,6 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     finally{pending.current=false}
   },[handle]);
   const invalidate=useCallback(()=>{loadedBounds.current="";if(!tileMode.current)displayedGenerations.current.delete(handle);snapFeatures.current=[];setSnapAvailable(false);sequence.current++;void refreshMap()},[refreshMap,handle]);
-  const page=useCallback(async(after="0",term="")=>{
-    const v=await desktop.attributes(handle,after,100,term);
-    if(alive.current){setRows(v.rows);setCursor(v.next)}
-  },[handle]);
   const select=useCallback(async(id:string)=>{
     const f=await desktop.feature(handle,id);
     if(alive.current){setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));setGeometryText(JSON.stringify(f.geometry,null,2))}
@@ -162,7 +160,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
-  const afterMutation=async()=>{snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");await page("0",filter);if(tileMode.current)await setVectorTiles(true);else invalidate()};
+  const afterMutation=async()=>{snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
     if(!canvas.current)return;
@@ -199,11 +197,10 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         if(typeof hits[0]?.id==="string"&&hits[0]!.id!==selectedRef.current?.id&&allowDiscard())void run(()=>select(hits[0]!.id as string));
       });
       m.on("error",e=>{if(alive.current)setNotice(String(e.error))});
-      void run(()=>page());
     }catch(e){setNotice(String(e))}
     const stopResize=canvas.current&&m?observeMapSize(canvas.current,m,()=>{if(map.current===m)invalidate()}):undefined;
     return()=>{stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
-  },[handle,invalidate,page,run,select]);
+  },[handle,invalidate,run,select]);
   useEffect(()=>{
     const m=map.current;
     if(!m||!ready||!selected||!vertexMode)return;
@@ -478,13 +475,22 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
   useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);if(id==="workspace.layout")setLayoutOpen(true);else if(id==="edit.undo"&&allowDiscard())void run(async()=>{await desktop.history(handle,false);await afterMutation()});else if(id==="edit.redo"&&allowDiscard())void run(async()=>{await desktop.history(handle,true);await afterMutation()});else if(id==="layer.import_geojson"&&allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()});else if(id==="layer.export_geojson")void run(async()=>{await desktop.exportFile(handle,"geojson")})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,handle,run,afterMutation]);
-  const columns=attributeColumns(rows);
-  const attributes=<div className="ovg-local-table studio-attributes">      <div><label>Tìm thuộc tính <Input value={filter} maxLength={128} onChange={e=>setFilter(e.target.value)}/></label>
-      <Button disabled={busy} onClick={()=>void run(()=>page("0",filter))}>Trang đầu</Button>
-      <Button disabled={busy||!cursor} onClick={()=>void run(()=>page(cursor??"0",filter))}>Trang tiếp</Button></div>
-      <p role="status">{rows.length} đối tượng trên trang · trường thuộc tính của trang hiện tại (tối đa 64 cột)</p><TableScroll className="ovg-local-rows"><table><thead><tr><th>ID</th><th>Revision</th>{columns.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><Button disabled={busy} onClick={()=>{if(!kind&&allowDiscard())void run(()=>select(r.id))}}>{r.id.slice(0,8)}</Button></td><td>{r.revision}</td>{columns.map(c=><td key={c} title={attributeText(r.attributes[c])}>{attributeText(r.attributes[c])}</td>)}</tr>)}</tbody></table></TableScroll>
+  const columns=attributeColumns(tablePage.rows);
+  const attributes=<section className="ovg-local-table studio-attributes" aria-label="Bảng thuộc tính">
+      <AttributeTableToolbar scope={<span>{activeName}</span>}
+        filter={{value:tablePage.query,onChange:tablePage.changeQuery}}
+        summary={tablePage.loading?"Đang tải trang thuộc tính…":tablePage.error?"":tablePage.rows.length+" đối tượng trên trang"}/>
+      {tablePage.error&&<div role="alert">{tablePage.error} <button type="button" onClick={tablePage.refresh}>Thử lại</button></div>}
+      <AttributeGrid rows={tablePage.rows} rowKey={r=>r.id} columnCount={2+columns.length}
+        selected={r=>r.id===selected?.id} canOpen={()=>!busy&&!kind}
+        open={r=>{if(r.id!==selected?.id&&allowDiscard())void run(()=>select(r.id))}}
+        header={<><th>ID đối tượng</th><th>Phiên bản</th>{columns.map(c=><th key={c}>{c}</th>)}</>}
+        cells={r=><><td title={r.id}>{r.id}</td><td>{r.revision}</td>
+          {columns.map(c=><td key={c} title={attributeText(r.attributes[c])}>{attributeText(r.attributes[c])}</td>)}</>}/>
+      {!tablePage.loading&&!tablePage.error&&!tablePage.rows.length&&<p role="status">Không có đối tượng phù hợp.</p>}
+      <AttributePager first={tablePage.previous?tablePage.refresh:undefined} label={"Trang "+tablePage.number} previous={tablePage.previous} next={tablePage.next}/>
       {selected&&<div><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></div>}
-    </div>;
+    </section>;
   const printMap=()=>run(async()=>{
     const m=map.current;
     if(!m)throw Error("Chưa mở bản đồ.");
