@@ -258,6 +258,15 @@ pub enum Command {
     SyncStep {
         allow_upload: bool,
     },
+    ConnectionStatus {},
+    SetOffline {
+        offline: bool,
+    },
+    ConfigureSync {
+        enabled: bool,
+        allow_upload: bool,
+    },
+    SyncTick {},
     Send {
         operation: Uuid,
     },
@@ -275,8 +284,15 @@ impl Command {
             | Self::Pull {}
             | Self::SyncStatus {}
             | Self::SyncStep { .. }
+            | Self::ConnectionStatus {}
+            | Self::SetOffline { .. }
+            | Self::SyncTick {}
             | Self::Close {}
             | Self::Lock {} => true,
+            Self::ConfigureSync {
+                enabled,
+                allow_upload,
+            } => *enabled || !*allow_upload,
             Self::WorkbenchSave { expected, state } => {
                 *expected < workbench::MAX_REVISION && state.valid()
             }

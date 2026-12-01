@@ -40,6 +40,7 @@ impl HostClock for Time {
 struct MockServer {
     online: Cell<bool>,
     deny_session: Cell<bool>,
+    session_status: Cell<Option<u16>>,
     posts: Cell<usize>,
     receipt_reads: Cell<usize>,
     receipt: RefCell<Option<Receipt>>,
@@ -67,6 +68,16 @@ impl HumanTransport for Offline {
                 content_type: String::new(),
                 bytes: vec![],
             });
+        }
+        if matches!(route, Route::Session) {
+            if let Some(status) = self.server.session_status.get() {
+                return Ok(Response {
+                    status,
+                    final_url: route.url(&self.scope)?,
+                    content_type: "application/json".into(),
+                    bytes: vec![],
+                });
+            }
         }
         let value = match route {
             Route::Session => json!({
@@ -1052,4 +1063,297 @@ fn sync_commands_cross_the_existing_framed_bridge_contract() {
     }
     assert_eq!(offset, output.len());
     assert_eq!(f.server.posts.get(), 0);
+}
+
+#[test]
+fn connection_policy_uses_verified_session_manual_offline_and_explicit_upload() {
+    use ovg_managed_mobile::connection::{LinkState, SyncMode};
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    let operation = Uuid::from_u128(70);
+    w.dispatch(Command::Queue {
+        intent: f.edit(operation),
+    })
+    .unwrap();
+    assert!(matches!(w.dispatch(Command::ConnectionStatus {}),
+        Ok(Data::Connection { status }) if status.link == LinkState::Unverified
+            && status.mode == SyncMode::Manual));
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { phase: None, .. })
+    ));
+    assert_eq!(f.network_attempts.get(), 0);
+
+    f.server.online.set(true);
+    w.dispatch(Command::SetOffline { offline: true }).unwrap();
+    assert!(matches!(w.dispatch(Command::Pull {}), Err(Error::Offline)));
+    assert!(matches!(
+        w.dispatch(Command::Send { operation }),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(
+        w.dispatch(Command::ConfigureSync {
+            enabled: true,
+            allow_upload: true
+        }),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { status, phase: None, .. }) if status.link == LinkState::ManualOffline));
+    assert_eq!(f.network_attempts.get(), 0);
+    assert!(matches!(
+        w.dispatch(Command::State { operation }),
+        Ok(Data::State {
+            state: OperationState::Queued,
+            ..
+        })
+    ));
+
+    w.dispatch(Command::SetOffline { offline: false }).unwrap();
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: false,
+    })
+    .unwrap();
+    assert!(matches!(w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { status, phase: Some(SyncPhase::Checked), .. })
+        if status.link == LinkState::Online && status.next_tick_in_ms == Some(15000)));
+    let attempts = f.network_attempts.get();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { phase: None, .. })
+    ));
+    assert_eq!(f.network_attempts.get(), attempts);
+    assert_eq!(f.server.posts.get(), 0);
+
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: true,
+    })
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Err(Error::Unknown)
+    ));
+    assert_eq!(f.server.posts.get(), 1);
+    let delay = match w.dispatch(Command::ConnectionStatus {}).unwrap() {
+        Data::Connection { status } => {
+            assert_eq!(status.link, LinkState::Offline);
+            assert_eq!(status.failures, 1);
+            status.next_tick_in_ms.unwrap()
+        }
+        _ => panic!("expected status"),
+    };
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { phase: None, .. })
+    ));
+    f.time.0.set(f.time.0.get() + delay);
+    assert!(matches!(w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { phase: Some(SyncPhase::ReceiptReconciled), progress: Some(p), .. })
+        if p.awaiting_delta == 1 && p.uncertain == 0));
+    assert_eq!(f.server.posts.get(), 1);
+
+    w.dispatch(Command::SetOffline { offline: true }).unwrap();
+    w.dispatch(Command::SetOffline { offline: false }).unwrap();
+    assert!(matches!(w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { status, phase: None, .. }) if status.mode == SyncMode::Manual));
+    assert_eq!(f.server.posts.get(), 1);
+}
+
+#[test]
+fn automatic_retry_exhaustion_preserves_queue_and_requires_explicit_resume() {
+    use ovg_managed_mobile::connection::{LinkState, SyncHold};
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    let operation = Uuid::from_u128(71);
+    w.dispatch(Command::Queue {
+        intent: f.edit(operation),
+    })
+    .unwrap();
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: true,
+    })
+    .unwrap();
+    for n in 1..=6 {
+        assert!(matches!(
+            w.dispatch(Command::SyncTick {}),
+            Err(Error::Offline)
+        ));
+        let status = match w.dispatch(Command::ConnectionStatus {}).unwrap() {
+            Data::Connection { status } => status,
+            _ => panic!("expected status"),
+        };
+        assert_eq!(status.failures, n);
+        assert_eq!(status.link, LinkState::Offline);
+        if n < 6 {
+            let delay = status.next_tick_in_ms.unwrap();
+            assert!(delay >= 1000);
+            let attempts = f.network_attempts.get();
+            assert!(matches!(
+                w.dispatch(Command::SyncTick {}),
+                Ok(Data::SyncTicked { phase: None, .. })
+            ));
+            assert_eq!(f.network_attempts.get(), attempts);
+            f.time.0.set(f.time.0.get() + delay);
+        } else {
+            assert_eq!(status.hold, Some(SyncHold::RetryExhausted));
+            assert_eq!(status.next_tick_in_ms, None);
+        }
+    }
+    f.server.online.set(true);
+    let attempts = f.network_attempts.get();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { phase: None, .. })
+    ));
+    assert_eq!(f.network_attempts.get(), attempts);
+    assert_eq!(f.server.posts.get(), 0);
+    assert!(matches!(
+        w.dispatch(Command::State { operation }),
+        Ok(Data::State {
+            state: OperationState::Queued,
+            ..
+        })
+    ));
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: false,
+    })
+    .unwrap();
+    assert!(matches!(w.dispatch(Command::SyncTick {}),
+        Ok(Data::SyncTicked { status, phase: Some(SyncPhase::Checked), .. })
+        if status.link == LinkState::Online && status.failures == 0));
+    assert_eq!(f.server.posts.get(), 0);
+    f.server.deny_session.set(true);
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: true,
+    })
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Err(Error::Locked)
+    ));
+    assert!(matches!(
+        w.dispatch(Command::ConnectionStatus {}),
+        Err(Error::Locked)
+    ));
+    assert_eq!(f.server.posts.get(), 0);
+}
+
+#[test]
+fn service_failure_is_distinct_from_network_loss_and_local_authority_survives() {
+    use ovg_managed_mobile::connection::{LinkState, SyncHold};
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    f.server.online.set(true);
+    f.server.session_status.set(Some(503));
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: false,
+    })
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(w.dispatch(Command::ConnectionStatus {}),
+        Ok(Data::Connection { status }) if status.link == LinkState::ServerUnavailable
+            && status.failures == 1 && status.next_tick_in_ms.is_some()));
+    assert!(matches!(
+        w.dispatch(Command::Feature {
+            layer: f.layer,
+            feature: "f1".into()
+        }),
+        Ok(Data::Feature { feature: Some(_) })
+    ));
+    f.server.session_status.set(Some(429));
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: false,
+    })
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(w.dispatch(Command::ConnectionStatus {}),
+        Ok(Data::Connection { status }) if status.link == LinkState::ServerUnavailable));
+    f.server.session_status.set(Some(400));
+    w.dispatch(Command::ConfigureSync {
+        enabled: true,
+        allow_upload: false,
+    })
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::SyncTick {}),
+        Err(Error::Offline)
+    ));
+    assert!(matches!(w.dispatch(Command::ConnectionStatus {}),
+        Ok(Data::Connection { status }) if status.link == LinkState::ProtocolError
+            && status.hold == Some(SyncHold::LocalError)));
+    assert_eq!(f.server.posts.get(), 0);
+}
+
+#[test]
+fn connection_controls_roundtrip_existing_bridge_framing_without_network() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = f.open(&dir.path().join("managed.db"), true).unwrap();
+    use ovg_desktop_managed_bridge::Command as BridgeCommand;
+    let mut input = Vec::new();
+    for (i, command) in [
+        BridgeCommand::ConnectionStatus {},
+        BridgeCommand::ConfigureSync {
+            enabled: true,
+            allow_upload: false,
+        },
+        BridgeCommand::SetOffline { offline: true },
+        BridgeCommand::SyncTick {},
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(command.valid());
+        let body = serde_json::to_vec(&json!({"version":1,"id":i+1,"command":command})).unwrap();
+        input.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        input.extend_from_slice(&body);
+    }
+    assert!(!BridgeCommand::ConfigureSync {
+        enabled: false,
+        allow_upload: true
+    }
+    .valid());
+    let mut output = Vec::new();
+    ovg_desktop_managed_host::ipc::serve(&mut Cursor::new(input), &mut output, &mut w).unwrap();
+    let mut offset = 0;
+    for (index, expected) in [
+        "unverified",
+        "unverified",
+        "manual_offline",
+        "manual_offline",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let len = u32::from_be_bytes(output[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        let reply: serde_json::Value =
+            serde_json::from_slice(&output[offset..offset + len]).unwrap();
+        offset += len;
+        assert_eq!(reply["id"], index + 1);
+        assert_eq!(reply["outcome"]["status"], "ok");
+        assert_eq!(reply["outcome"]["data"]["status"]["link"], expected);
+        if index == 3 {
+            assert_eq!(reply["outcome"]["data"]["kind"], "sync_ticked");
+            assert_eq!(reply["outcome"]["data"]["phase"], serde_json::Value::Null);
+        }
+    }
+    assert_eq!(offset, output.len());
+    assert_eq!(f.network_attempts.get(), 0);
 }

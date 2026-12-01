@@ -4,7 +4,10 @@
 //! origin, credential, signing key, SQL statement, clock or another session.
 use crate::{Coordinator, Error, HostClock, HumanTransport, R};
 use ovg_desktop_managed_bridge::workbench::{RecoveryDraft, WorkspaceState, MAX_REVISION};
-use ovg_managed_mobile::sync::{Commit, Feature, SyncProgress, SyncWork};
+use ovg_managed_mobile::{
+    connection::{ConnectionStatus, LinkState, TickResult},
+    sync::{Commit, Feature, SyncProgress, SyncWork},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -119,6 +122,15 @@ pub enum Command {
     SyncStep {
         allow_upload: bool,
     },
+    ConnectionStatus {},
+    SetOffline {
+        offline: bool,
+    },
+    ConfigureSync {
+        enabled: bool,
+        allow_upload: bool,
+    },
+    SyncTick {},
     Send {
         operation: Uuid,
     },
@@ -262,8 +274,15 @@ impl Command {
             | Self::Pull {}
             | Self::SyncStatus {}
             | Self::SyncStep { .. }
+            | Self::ConnectionStatus {}
+            | Self::SetOffline { .. }
+            | Self::SyncTick {}
             | Self::Close {}
             | Self::Lock {} => true,
+            Self::ConfigureSync {
+                enabled,
+                allow_upload,
+            } => *enabled || !*allow_upload,
             Self::WorkbenchSave { expected, state } => *expected < MAX_REVISION && state.valid(),
             Self::WorkbenchSubmit { expected } => (1..MAX_REVISION).contains(expected),
             Self::Renew { expected } => *expected < MAX_REVISION,
@@ -488,6 +507,14 @@ pub enum Data {
     SyncStepped {
         phase: SyncPhase,
         progress: SyncProgress,
+    },
+    Connection {
+        status: ConnectionStatus,
+    },
+    SyncTicked {
+        status: ConnectionStatus,
+        phase: Option<SyncPhase>,
+        progress: Option<SyncProgress>,
     },
     Done {},
     Closed {},
@@ -750,6 +777,63 @@ impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
         // A successful receipt does not advance the local delta cursor.
         let progress = self.owner()?.sync_plan(&sources, false)?.progress;
         Ok(Data::SyncStepped { phase, progress })
+    }
+
+    fn sync_tick(&mut self) -> R<Data> {
+        let Some(allow_upload) = self.owner()?.sync_due()? else {
+            return Ok(Data::SyncTicked {
+                status: self.owner()?.connection_status()?,
+                phase: None,
+                progress: None,
+            });
+        };
+        match self.sync_step(allow_upload) {
+            Ok(Data::SyncStepped { phase, progress }) => {
+                let result = match phase {
+                    SyncPhase::MoreDelta
+                    | SyncPhase::ReceiptReconciled
+                    | SyncPhase::ReceiptAccepted => TickResult::Progress,
+                    SyncPhase::Checked if progress.uncertain > 0 || progress.awaiting_delta > 0 => {
+                        TickResult::Retry
+                    }
+                    SyncPhase::Checked
+                        if progress.conflicts > 0 || progress.historical_pending > 0 =>
+                    {
+                        TickResult::Review
+                    }
+                    SyncPhase::Checked => TickResult::Idle,
+                };
+                let status = self.owner()?.finish_sync_tick(result)?;
+                Ok(Data::SyncTicked {
+                    status,
+                    phase: Some(phase),
+                    progress: Some(progress),
+                })
+            }
+            Ok(_) => {
+                self.owner()?.finish_sync_tick(TickResult::LocalError)?;
+                Err(Error::Invalid)
+            }
+            Err(error) => {
+                // Authority failures already lock the coordinator; never turn
+                // a revoked session or invalid lease into a retry schedule.
+                if matches!(error, Error::Locked | Error::Reset) {
+                    return Err(error);
+                }
+                let status = self.owner()?.connection_status()?;
+                let result = match error {
+                    Error::Offline if status.link == LinkState::ProtocolError => {
+                        TickResult::LocalError
+                    }
+                    Error::Offline | Error::Unknown => TickResult::Retry,
+                    Error::More => TickResult::Progress,
+                    Error::Conflict => TickResult::Review,
+                    _ => TickResult::LocalError,
+                };
+                self.owner()?.finish_sync_tick(result)?;
+                Err(error)
+            }
+        }
     }
 
     fn read_workbench(&mut self) -> R<(u64, Option<WorkspaceState>, bool)> {
@@ -1304,6 +1388,19 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                 Ok(Data::SyncStatus { progress })
             }
             Command::SyncStep { allow_upload } => self.sync_step(allow_upload),
+            Command::ConnectionStatus {} => Ok(Data::Connection {
+                status: self.owner()?.connection_status()?,
+            }),
+            Command::SetOffline { offline } => Ok(Data::Connection {
+                status: self.owner()?.set_offline(offline)?,
+            }),
+            Command::ConfigureSync {
+                enabled,
+                allow_upload,
+            } => Ok(Data::Connection {
+                status: self.owner()?.configure_sync(enabled, allow_upload)?,
+            }),
+            Command::SyncTick {} => self.sync_tick(),
             Command::Send { operation } => {
                 self.stored_intent(operation)?;
                 let id = self.operation(operation);

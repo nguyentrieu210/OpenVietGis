@@ -12,6 +12,7 @@ pub mod platform;
 pub mod session;
 pub mod transport;
 use ovg_managed_mobile::{
+    connection::{ConnectionController, ConnectionStatus, LinkState, SyncMode, TickResult},
     lease::{Clock, Lease},
     store::Store,
     sync::{Commit, Delta, Feature, HistoricalFence, Receipt},
@@ -160,6 +161,7 @@ pub struct Coordinator<T: HumanTransport, C: HostClock> {
     scope: Scope,
     epoch: i64,
     locked: bool,
+    connection: ConnectionController,
 }
 impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
     pub fn open(
@@ -197,6 +199,9 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 return Err(error);
             }
         };
+        let connection = ConnectionController::new(
+            (scope.session.as_u128() as u64) ^ ((scope.session.as_u128() >> 64) as u64),
+        );
         Ok(Self {
             store,
             transport,
@@ -204,6 +209,7 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
             scope,
             epoch,
             locked: false,
+            connection,
         })
     }
     pub fn install_signed_snapshot(&mut self, bytes: &[u8]) -> R<()> {
@@ -256,6 +262,12 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let c = self.checked_clock()?;
         let guard = self.store.cursor(&c);
         self.store_result(guard)?;
+        if self.connection.manual_offline() {
+            return Err(Error::Offline);
+        }
+        if matches!(&route, Route::Session) {
+            self.connection.checking(c.monotonic_ms);
+        }
         if body.is_some_and(|b| b.len() > LIMIT) {
             return Err(Error::Invalid);
         }
@@ -266,7 +278,14 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 self.lock();
                 return Err(Error::Locked);
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                self.connection.observe_failure(if e == Error::Offline {
+                    LinkState::Offline
+                } else {
+                    LinkState::ProtocolError
+                });
+                return Err(e);
+            }
         };
         let c = self.checked_clock()?;
         let guard = self.store.cursor(&c);
@@ -276,12 +295,18 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
             return Err(Error::Locked);
         }
         if r.bytes.len() > LIMIT {
+            self.connection.observe_failure(LinkState::ProtocolError);
             return Err(Error::Invalid);
         }
         if (200..300).contains(&r.status)
             && r.content_type.split(';').next().map(str::trim) != Some("application/json")
         {
+            self.connection.observe_failure(LinkState::ProtocolError);
             return Err(Error::Invalid);
+        }
+        if r.status == 408 || r.status == 429 || r.status >= 500 {
+            self.connection
+                .observe_failure(LinkState::ServerUnavailable);
         }
         Ok(r)
     }
@@ -292,9 +317,15 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
                 self.lock();
                 return Err(Error::Locked);
             }
+            if !matches!(r.status, 408 | 429 | 500..=599) {
+                self.connection.observe_failure(LinkState::ProtocolError);
+            }
             return Err(Error::Offline);
         }
-        let v: Value = serde_json::from_slice(&r.bytes).map_err(|_| Error::Invalid)?;
+        let v: Value = serde_json::from_slice(&r.bytes).map_err(|_| {
+            self.connection.observe_failure(LinkState::ProtocolError);
+            Error::Invalid
+        })?;
         let id = |k: &str, x: Uuid| v[k].as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(x);
         if !id("id", self.scope.session)
             || !id("organization_id", self.scope.organization)
@@ -312,8 +343,71 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
             self.lock();
             return Err(Error::Locked);
         }
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        self.store_result(remaining)?;
+        self.connection.verified(c.monotonic_ms);
         Ok(())
     }
+
+    // Session-local connection controls. None of them grants authority, resets
+    // an offline lease, performs network I/O or exposes a credential.
+    pub(crate) fn connection_status(&mut self) -> R<ConnectionStatus> {
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        let remaining = self.store_result(remaining)?;
+        Ok(self.connection.status(c.monotonic_ms, remaining))
+    }
+
+    pub(crate) fn set_offline(&mut self, offline: bool) -> R<ConnectionStatus> {
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        self.store_result(remaining)?;
+        self.connection.set_offline(offline, c.monotonic_ms);
+        self.connection_status()
+    }
+
+    pub(crate) fn configure_sync(
+        &mut self,
+        enabled: bool,
+        allow_upload: bool,
+    ) -> R<ConnectionStatus> {
+        if !enabled && allow_upload {
+            return Err(Error::Invalid);
+        }
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        self.store_result(remaining)?;
+        if enabled && self.connection.manual_offline() {
+            return Err(Error::Offline);
+        }
+        if allow_upload && !self.edit_allowed()? {
+            return Err(Error::Invalid);
+        }
+        let mode = match (enabled, allow_upload) {
+            (false, _) => SyncMode::Manual,
+            (true, false) => SyncMode::ReadOnly,
+            (true, true) => SyncMode::Upload,
+        };
+        self.connection.configure(mode, c.monotonic_ms);
+        self.connection_status()
+    }
+
+    pub(crate) fn sync_due(&mut self) -> R<Option<bool>> {
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        self.store_result(remaining)?;
+        Ok(self.connection.due(c.monotonic_ms))
+    }
+
+    pub(crate) fn finish_sync_tick(&mut self, result: TickResult) -> R<ConnectionStatus> {
+        let c = self.checked_clock()?;
+        let remaining = self.store.lease_remaining_ms(&c);
+        self.store_result(remaining)?;
+        self.connection.finish_tick(c.monotonic_ms, result);
+        self.connection_status()
+    }
+
     pub fn pull(&mut self) -> R<bool> {
         let c = self.checked_clock()?;
         let r = self.store.cursor(&c);
@@ -321,9 +415,15 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         self.preflight(false, false)?;
         let r = self.request(Route::Delta(start), None)?;
         if r.status != 200 {
+            if !matches!(r.status, 408 | 429 | 500..=599) {
+                self.connection.observe_failure(LinkState::ProtocolError);
+            }
             return Err(Error::Offline);
         }
-        let d: Delta = serde_json::from_slice(&r.bytes).map_err(|_| Error::Invalid)?;
+        let d: Delta = serde_json::from_slice(&r.bytes).map_err(|_| {
+            self.connection.observe_failure(LinkState::ProtocolError);
+            Error::Invalid
+        })?;
         if d.reset_required || d.permission_epoch != self.epoch {
             self.lock();
             return Err(Error::Reset);
@@ -333,6 +433,8 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
             let e: Error = e.into();
             if matches!(e, Error::Reset | Error::Locked) {
                 self.lock()
+            } else if e == Error::Invalid {
+                self.connection.observe_failure(LinkState::ProtocolError);
             }
             return Err(e);
         }
