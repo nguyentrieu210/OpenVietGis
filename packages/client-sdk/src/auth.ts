@@ -10,6 +10,8 @@ export interface CurrentUser {
   display_name: string;
   email_snapshot: string | null;
   status: "active" | "disabled";
+  identity_provider?: string;
+  identity_management?: { profile_url: string; credentials_url: string; logout_url: string };
 }
 
 export interface IdentityLink {

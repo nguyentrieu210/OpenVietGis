@@ -1,0 +1,23 @@
+{
+  "name": "OpenVietGIS Frontend Lab",
+  "short_name": "OpenVietGIS",
+  "start_url": "../app",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#165DFF",
+  "icons": [
+    {
+      "src": "ovg-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "ovg-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

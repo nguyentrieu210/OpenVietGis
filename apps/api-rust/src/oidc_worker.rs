@@ -163,6 +163,8 @@ def fetch_json(url: str, data: bytes | None = None, headers: dict[str, str] | No
 def op_discover(req: dict) -> dict:
     issuer = req["issuer"].rstrip("/")
     doc = fetch_json(f"{issuer}/.well-known/openid-configuration")
+    if doc.get("issuer") != issuer:
+        raise ValueError("OIDC discovery issuer mismatch")
     for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
         if not isinstance(doc.get(key), str) or not doc[key]:
             raise ValueError(f"missing {key}")

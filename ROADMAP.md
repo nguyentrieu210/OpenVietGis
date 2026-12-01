@@ -1,4 +1,4 @@
-> **2026-12-02 active SPEC baseline:** [084 — Frontend](specs/084-product-architecture/spec.md) and [085 — Rust Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). The historical roadmap below is retained for traceability; links to previous SPECs are pinned to an immutable Git commit, not active requirements. The feature list is not proof of production readiness.
+> **2026-12-02 active SPEC baseline:** [084 — Unified Frontend](specs/084-product-architecture/spec.md) and [085 — Rust Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). Older roadmap details below are historical and linked to immutable Git revisions for traceability, not active SPECs or evidence of release acceptance.
 
 # OpenVietGIS — Roadmap tổng thể
 
@@ -13,6 +13,8 @@
 ## Mục tiêu phát hành duy nhất: v1.0
 
 [SPEC 083 — Component chung, lõi Rust và chức năng theo nền tảng](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/083-shared-platform/spec.md) đối chiếu R004, R006 và R008–R015 trên Web, Studio và Mobile. Đang triển khai; phụ thuộc hợp đồng engine 064 và các cổng nền tảng 070, 073–077, 080–082.
+
+[SPEC 084 — Unified Frontend: One Product, Two Hosts](specs/084-product-architecture/spec.md) chốt kiến trúc 8 tầng và nền tảng Arco Design cho Web/Desktop, dựa trên SPEC 077/080–083. Frontend Lab thử nghiệm local cổng 8080; không thay thế frontend hiện tại trước khi đạt parity và nghiệm thu. Mobile Flutter giữ renderer native, chia sẻ Core, contract và token ngữ nghĩa. Trạng thái: đặc tả kiến trúc và nền tảng dependency thử nghiệm, chưa nghiệm thu tích hợp.
 
 **Quyết định 2026-11-24:** gộp toàn bộ phạm vi từng dự kiến cho v1.1 vào **v1.0 thống nhất**. Không duy trì một sản phẩm v1.0 rút gọn và một sản phẩm v1.1 song song. Desktop OAuth, đồng bộ QGIS/Web, offline, GIS nâng cao, CAD/3D, raster, AI/MCP, plugin, cộng tác, quản trị bản đồ nền và vận hành đều thuộc mục tiêu này.
 
