@@ -30,14 +30,32 @@ pub struct Client {
 }
 impl Client {
     /// Derive the managed namespace only from a verified Desktop credential.
-    pub(crate) fn desktop_managed_id(&self,actor:&MobileActor,org:Uuid,project:Uuid)->Option<Uuid>{
-        if self.audience!="openvietgis-desktop"{return None}
-        let mut hash=Sha256::new();
-        hash.update(b"ovg-desktop-managed-session-v1\0");hash.update(b"openvietgis-desktop\0");
-        hash.update((self.issuer.len() as u32).to_be_bytes());hash.update(self.issuer.as_bytes());
-        for id in [actor.session_id,actor.device_id,actor.user_id,org,project]{hash.update(id.as_bytes())}
-        let mut bytes:[u8;16]=hash.finalize()[..16].try_into().ok()?;
-        bytes[6]=(bytes[6]&15)|0x80;bytes[8]=(bytes[8]&63)|0x80;
+    pub(crate) fn desktop_managed_id(
+        &self,
+        actor: &MobileActor,
+        org: Uuid,
+        project: Uuid,
+    ) -> Option<Uuid> {
+        if self.audience != "openvietgis-desktop" {
+            return None;
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"ovg-desktop-managed-session-v1\0");
+        hash.update(b"openvietgis-desktop\0");
+        hash.update((self.issuer.len() as u32).to_be_bytes());
+        hash.update(self.issuer.as_bytes());
+        for id in [
+            actor.session_id,
+            actor.device_id,
+            actor.user_id,
+            org,
+            project,
+        ] {
+            hash.update(id.as_bytes())
+        }
+        let mut bytes: [u8; 16] = hash.finalize()[..16].try_into().ok()?;
+        bytes[6] = (bytes[6] & 15) | 0x80;
+        bytes[8] = (bytes[8] & 63) | 0x80;
         Some(Uuid::from_bytes(bytes))
     }
     pub fn reviewed(issuer: &str, audience: &str, redirect: &str) -> Result<Self, Error> {

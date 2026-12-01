@@ -97,7 +97,7 @@ export function CoreCommandBar(host:Host){
    if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const n=paletteItems.length;if(n)setPaletteIndex(i=>(i+(e.key==="ArrowDown"?1:n-1))%n)}
    if(e.key==="Enter"){e.preventDefault();const c=paletteItems[paletteIndex];if(c)choosePalette(c)}
   }}/></div>
-  <div className="ovg-palette-results" role="listbox" aria-label="Kết quả tìm lệnh">{paletteItems.map((c,i)=><Button key={c.alias} type="text" role="option" aria-selected={i===paletteIndex} data-active={i===paletteIndex} className="ovg-palette-result" disabled={c.disabled} onClick={()=>choosePalette(c)}><code>{c.alias}</code><span>{c.label}<small>{c.group}{c.disabled?" · "+commandDisabledReason(c):c.hint?" · "+c.hint:""}</small></span></Button>)}{!paletteItems.length&&<p>Không tìm thấy lệnh.</p>}</div>
+  <div className="ovg-palette-results" role="listbox" aria-label="Kết quả tìm lệnh">{paletteItems.map((c,i)=><Button key={c.alias} type="text" role="option" aria-selected={i===paletteIndex} data-active={i===paletteIndex} className="ovg-palette-result" disabled={c.disabled===true} onClick={()=>choosePalette(c)}><code>{c.alias}</code><span>{c.label}<small>{c.group}{c.disabled?" · "+commandDisabledReason(c):c.hint?" · "+c.hint:""}</small></span></Button>)}{!paletteItems.length&&<p>Không tìm thấy lệnh.</p>}</div>
   <div className="ovg-palette-foot">{paletteItems.length} lệnh · ↑ ↓ chọn · Enter thực thi · Esc đóng</div>
  </Modal>}
 

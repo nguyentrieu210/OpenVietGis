@@ -122,8 +122,8 @@ pub struct EditScope<'a> {
     display_name: String,
     credential_id: Option<Uuid>,
     scoped: bool,
-    desktop_session:Option<Uuid>,
-    guard:Guard,
+    desktop_session: Option<Uuid>,
+    guard: Guard,
     organization_status: Option<String>,
     project: Option<(String, Option<Uuid>)>,
 }
@@ -271,11 +271,18 @@ impl<'a> EditScope<'a> {
                 }
                 _ => EditError::detail(401, "authentication required"),
             })?;
-        let desktop=client.desktop_managed_id(&actor,organization_id,project_id);
-        let mut scope=Self::begin_human(
-            pool,organization_id,project_id,actor.user_id,actor.session_id,guard,Some((client,raw)),
-        ).await?;
-        scope.desktop_session=desktop;
+        let desktop = client.desktop_managed_id(&actor, organization_id, project_id);
+        let mut scope = Self::begin_human(
+            pool,
+            organization_id,
+            project_id,
+            actor.user_id,
+            actor.session_id,
+            guard,
+            Some((client, raw)),
+        )
+        .await?;
+        scope.desktop_session = desktop;
         Ok(scope)
     }
 
@@ -414,7 +421,7 @@ impl<'a> EditScope<'a> {
             display_name,
             credential_id: None,
             scoped,
-            desktop_session:None,
+            desktop_session: None,
             guard,
             organization_status,
             project,
@@ -532,7 +539,7 @@ impl<'a> EditScope<'a> {
             display_name,
             credential_id: Some(auth.credential_id),
             scoped: false,
-            desktop_session:None,
+            desktop_session: None,
             guard,
             organization_status,
             project,
@@ -1138,12 +1145,20 @@ impl<'a> EditScope<'a> {
         // Reserve the canonical native Desktop operation namespace across
         // EVERY Rust changeset entry point. A revoked native session cannot
         // bypass its fence through the browser, Mobile or QGIS route.
-        if let Some(session)=managed::desktop_operation_session(&op_id){
-            if self.desktop_session!=Some(session)||!matches!(self.guard,Guard::ScopedDenied)||
-                self.scoped||reverted_from.is_some()||prevent_overlap||request.summary!="Desktop managed edit"{
-                return Err(EditError::detail(403,"Desktop operation namespace requires its current native session."));
+        if let Some(session) = managed::desktop_operation_session(&op_id) {
+            if self.desktop_session != Some(session)
+                || !matches!(self.guard, Guard::ScopedDenied)
+                || self.scoped
+                || reverted_from.is_some()
+                || prevent_overlap
+                || request.summary != "Desktop managed edit"
+            {
+                return Err(EditError::detail(
+                    403,
+                    "Desktop operation namespace requires its current native session.",
+                ));
             }
-            self.active_session(session,false,true).await?;
+            self.active_session(session, false, true).await?;
         }
         let summary: String = py_strip(&request.summary).chars().take(500).collect();
         let summary = if summary.is_empty() {
