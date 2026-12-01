@@ -75,7 +75,7 @@ function Dashboard({preferences,onPreferences,account}:{preferences:Preferences;
  const {signOut}=useSession(),navigate=useNavigate(),location=useLocation();
  const orgs=useRead(()=>listMyOrganizations(apiClient),[] as MyOrganization[],[account.id]);
  const [signing,setSigning]=useState(false),[signError,setSignError]=useState(false);
- const exit=async()=>{setSigning(true);setSignError(false);try{await signOut();navigate("/",{replace:true});}catch{setSignError(true);}finally{setSigning(false);}};
+ const exit=async()=>{setSigning(true);setSignError(false);try{const logoutUrl=await signOut();if(logoutUrl){window.location.replace(logoutUrl);return;}navigate("/",{replace:true});}catch{setSignError(true);}finally{setSigning(false);}};
  return <div className="lab-dashboard">
   <header className="lab-dashboard-header"><Brand/><Tag>Frontend Lab</Tag><span className="lab-header-spacer"/><span className="lab-account-name">{account.display_name}</span><Button type="outline" loading={signing} onClick={()=>void exit()}>Đăng xuất</Button></header>
   <div className="lab-dashboard-body"><aside className="lab-dashboard-sidebar"><div className="lab-sidebar-label">WORKSPACE</div>{[[ "/app",labels.home,IconHome],["/app/projects",labels.projects,IconApps],["/app/account",labels.account,IconUser],["/app/settings",labels.settings,IconSettings],["/app/admin",labels.admin,IconSafe]] .map(([href,label,Icon])=>{const ItemIcon=Icon as typeof IconHome;return <NavLink key={String(href)} end to={String(href)}><ItemIcon/>{String(label)}</NavLink>})}<div className="lab-sidebar-label">OPENVIETGIS</div><Link to="/preview"><IconCompass/>Bản thử nghiệm UI</Link><Link to="/docs"><IconBook/>Tài liệu</Link></aside>

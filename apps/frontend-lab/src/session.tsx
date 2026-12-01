@@ -3,7 +3,7 @@ import {ApiError,getCurrentUser,loadCsrfToken,logout,type CurrentUser} from "@op
 import {apiClient} from "./api";
 import {reconcileSessionActor} from "../../web-next/src/session-actor";
 type SessionState={status:"idle"|"checking"|"anonymous"|"active"|"unavailable"|"disabled";account:CurrentUser|null};
-type Session={state:SessionState;refresh:()=>Promise<SessionState>;signOut:()=>Promise<void>;expire:()=>void};
+type Session={state:SessionState;refresh:()=>Promise<SessionState>;signOut:()=>Promise<string|undefined>;expire:()=>void};
 const Context=createContext<Session|null>(null);
 const initial:SessionState={status:"idle",account:null};
 export function SessionProvider({children}:{children:ReactNode}){
@@ -43,8 +43,9 @@ export function SessionProvider({children}:{children:ReactNode}){
  },[reconcile]);
  const signOut=useCallback(async()=>{
    if(signingOut.current)return;
+   const identityLogout=current.current.account?.identity_management?.logout_url;
    signingOut.current=true;generation.current++;flight.current=null;
-   try{await loadCsrfToken(apiClient);await logout(apiClient);publish({status:"anonymous",account:null});await reconcile(null);}
+   try{await loadCsrfToken(apiClient);await logout(apiClient);publish({status:"anonymous",account:null});await reconcile(null);return identityLogout;}
    catch(e){publish({status:"unavailable",account:null});apiClient.setCsrfToken(undefined);await reconcile(null).catch(()=>{});throw e;}
    finally{signingOut.current=false;}
  },[reconcile]);
