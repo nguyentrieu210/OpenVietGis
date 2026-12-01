@@ -31,7 +31,7 @@ window.__TAURI__={core:{invoke:async(command,args)=>{
   if(command==='desktop_photo_sparse_list')return [{job_id:'flight',model_sha256:model,registered:3,total:4},{job_id:'other',model_sha256:'8'.repeat(64),registered:2,total:5}];
   if(command==='desktop_photo_products')return [];
   if(command==='desktop_photo_alignments')return [{job_id:'alignment',sparse_id:'flight',model_sha256:model,epsg:32648,vertical_datum:'Mốc thử',control_count:4,check_count:3,xy_rmse:0.017,z_rmse:0.032,max_3d:0.079,rejected_controls:['G08']}];
-  if(command==='desktop_photo_gcp_draft')return structuredClone(draft);
+  if(command==='desktop_photo_gcp_draft')return location.search==='?new'?null:structuredClone(draft);
   if(command==='desktop_photo_cameras')return cameras;
   if(command==='desktop_photo_camera_image')return bytes;
   if(command==='desktop_photo_save_gcp_draft'){draft=structuredClone(args.draft);window.savedDraft=draft;return;}
@@ -186,5 +186,21 @@ else {
   assert.equal(payload.marks.filter(m=>m.role==="checkpoint").length,3);
   assert.equal(payload.epsg,32648);
   console.log("PASS marker diagnostics, focus recovery and export of a complete six-marker reference file");
+  await page.goto(origin+"/survey.html?new");
+  await page.getByRole("button",{name:"Mở trình xem ảnh và GCP"}).click();
+  await page.getByText("Hệ tọa độ và ngưỡng kiểm tra",{exact:true}).click();
+  const epsg=page.getByLabel("EPSG",{exact:true});
+  await expect(epsg).toHaveValue("");
+  await expect(page.getByRole("button",{name:"Lưu bản nháp"})).toBeDisabled();
+  await page.getByText("Nhập bảng mốc từ sổ đo",{exact:true}).click();
+  await page.getByLabel("Bảng mốc (tab)").fill(header+first);
+  await page.getByLabel("Datum cao độ").fill("Mốc khảo sát");
+  await expect(apply).toBeDisabled();
+  await epsg.fill("32755");
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await page.getByRole("button",{name:"Lưu bản nháp"}).click();
+  assert.equal((await page.evaluate(()=>window.savedDraft)).epsg,"32755");
+  console.log("PASS new survey requires a supplied metric frame before importing reference coordinates");
  } finally {await browser.close();await server.close();}
 }

@@ -7,7 +7,7 @@ import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
 export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void}){
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
- const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState("32648"),[datum,setDatum]=useState("");
+ const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState(""),[datum,setDatum]=useState("");
  const [threshold,setThreshold]=useState("0.1");
  const [loaded,setLoaded]=useState(false),[saving,setSaving]=useState(false),[saved,setSaved]=useState(""),[draftStatus,setDraftStatus]=useState("");
  const draft:PhotoGcpDraft={version:1,model_sha256:sparse.model_sha256,epsg,datum,threshold,marks:marks.map(m=>({...m,target:m.target.map(n=>Number.isFinite(n)?n:null) as [number|null,number|null,number|null],sigma_m:Number.isFinite(m.sigma_m)?m.sigma_m:null}))};
@@ -16,12 +16,12 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  const dirty=loaded&&serialized!==saved;
  useEffect(()=>{onDirty?.(dirty||saving);return()=>onDirty?.(false)},[dirty,saving,onDirty]);
  useEffect(()=>{let live=true;setLoaded(false);setDraftStatus("Đang đọc bản nháp…");
-  desktop.photoGcpDraft(handle,sparse.job_id).then(d=>{if(!live)return;if(d){
-   if(d.model_sha256!==sparse.model_sha256)throw Error("Bản nháp không khớp mô hình");
-   setEpsg(d.epsg);setDatum(d.datum);setThreshold(d.threshold);
-   setMarks(d.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));
-   setSaved(serialize(d));
-  }else setSaved(JSON.stringify({version:1,model_sha256:sparse.model_sha256,epsg:"32648",datum:"",threshold:"0.1",marks:[]}));
+  desktop.photoGcpDraft(handle,sparse.job_id).then(d=>{if(!live)return;
+   const initial:PhotoGcpDraft=d??{version:1,model_sha256:sparse.model_sha256,epsg:"",datum:"",threshold:"0.1",marks:[]};
+   if(initial.model_sha256!==sparse.model_sha256)throw Error("Bản nháp không khớp mô hình");
+   setEpsg(initial.epsg);setDatum(initial.datum);setThreshold(initial.threshold);
+   setMarks(initial.marks.map(m=>({...m,target:m.target.map(n=>n??NaN) as Mark["target"],sigma_m:m.sigma_m??NaN})));
+   setSaved(serialize(initial));
   setLoaded(true);setDraftStatus(d?"Đã khôi phục bản nháp":"Chưa có bản nháp");
   }).catch(e=>{if(live){setError(String(e));setDraftStatus("Không đọc được bản nháp; không ghi đè")}});return()=>{live=false};
  },[handle,sparse.job_id,sparse.model_sha256]);
@@ -118,7 +118,8 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  })}</div>}
 {!url&&<p role="status">Chọn ảnh đã tái dựng để xem.</p>}</div></div>
  <aside className="studio-survey-control"><h3>Điểm đo trên ảnh</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Chọn một điểm rồi đánh dấu cùng vị trí trên ít nhất 3 ảnh.</p><details><summary>Hệ tọa độ và ngưỡng kiểm tra</summary>
- <label>EPSG <input value={epsg} onChange={e=>setEpsg(e.target.value)}/></label> <label>Datum cao độ <input value={datum} onChange={e=>setDatum(e.target.value)}/></label>
+ <p>Nhập mã WGS 84 / UTM và mốc cao độ ghi trong sổ đo. Nếu sổ dùng hệ cục bộ, cần chuyển tọa độ sang hệ UTM đã xác định trước khi nhập.</p>
+ <label>EPSG <input inputMode="numeric" value={epsg} onChange={e=>setEpsg(e.target.value)}/></label> <label>Datum cao độ <input value={datum} onChange={e=>setDatum(e.target.value)}/></label>
  <label>Ngưỡng kiểm tra (m) <input type="number" min="0.001" step="0.01" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label>
  </details>
  <PhotoReferenceTable marks={marks} epsg={epsg} datum={datum} apply={rows=>{

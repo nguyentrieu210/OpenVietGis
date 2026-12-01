@@ -7,6 +7,7 @@ on:
       - 'crates/ovg-spatial/**'
       - 'providers/photogrammetry/**'
       - 'infra/photogrammetry/**'
+      - 'specs/076-tile-native-photogrammetry/evidence/soil-uav-20-camera-centres.csv'
       - '.github/workflows/spec076-photogrammetry.yml'
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
         with:
           toolchain: 1.85.1
       - run: cargo test --locked -p ovg-processing --lib photogrammetry -- --test-threads=2
+      - run: cargo test --locked -p ovg-processing --test soil_uav_camera_alignment
       - name: Enforce Rust-native photogrammetry sources
         shell: bash
         run: |
