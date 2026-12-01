@@ -1,0 +1,5 @@
+button.ovg-image-marker{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;min-width:0;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;background:transparent;color:white;text-shadow:0 0 2px #172a35,1px 1px #172a35;border:1px solid white;box-shadow:0 0 0 1px #172a35;line-height:1;font-size:18px;z-index:1}
+button.ovg-image-marker[aria-pressed=true]{z-index:2;background:transparent;color:#ffd55b;border:2px solid #ffd55b;outline:1px solid white}
+button.ovg-image-marker:focus-visible{outline:3px solid white;box-shadow:0 0 0 5px #1765ad}
+.ovg-image-marker b{position:absolute;left:100%;margin-left:3px;padding:3px 5px;background:#172a35;color:white;border-radius:3px;font:600 12px/1.2 system-ui;text-shadow:none;white-space:nowrap}
+.ovg-image-marker[aria-pressed=true] b{color:#182b37;background:#ffd55b}

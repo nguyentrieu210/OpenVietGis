@@ -45,7 +45,12 @@ FastAPI cũng gọi binary Rust cho tuyến terrain-preview. Image FastAPI dựn
 
 Sau khi gỡ worker sản phẩm, Git còn theo dõi 755 tệp Python. Mốc này chỉ đếm đường dẫn. Phân tích ảnh raster, nắn ảnh và tính zonal vẫn cần chuyển từng tuyến.
 
-## Kiểm kê và nghiệm thu giao diện QGIS
+## Xem trước TIFF khi đặt điểm khống chế
+
+Trong Workbench GIS, lệnh GEOREF mở **Định vị Raster / Vector**. Khi người dùng chọn TIFF và bấm **Đọc ảnh và kích thước**, API Rust gọi `ovg-raster-worker --inspect` để đọc ảnh, tạo PNG band 1 và trả checksum nguồn. Giới hạn đầu vào là 32 MiB, 2 triệu pixel và 16 band. Worker từ chối ảnh đã có thông tin định vị. Bước giải affine và warp vẫn đi qua bộ xử lý hiện có.
+
+Trên Windows, so 19 TIFF tổng hợp với worker Python trên cùng GDAL. Các ca hợp lệ cho cùng PNG từng byte và cùng metadata. Đã thử mask, NoData, pixel không hữu hạn, ảnh rất hẹp/rộng, nhiều band, ảnh đã gắn CRS, affine hoặc GCP và band phức. Chạy lại kiểm thử CLI bằng `cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml`. Với một API loopback và dự án PostGIS thử, `spec083-terrain-native-smoke.mjs` nhận thêm `OVG_TEST_GEOREF_TIFF` để kiểm lệnh GEOREF, checksum và dịch dấu bằng bàn phím qua Chromium.
+ ## Kiểm kê và nghiệm thu giao diện QGIS
 
 `qgis-parity` thay hai CLI Python của SPEC 065. Đã sửa 96 đường dẫn nguồn bị cũ sau khi tách các thư mục Web. Trên cùng cây nguồn ở Windows, hai bản sinh tệp JSON trùng từng byte, gồm 105 lần khai báo alias, 157 lần khai báo route và 71 tiêu chí. Chế độ kiểm kê xác nhận đủ ánh xạ. Chế độ nghiệm thu vẫn trả mã lỗi 1 và cùng danh sách 71 tiêu chí thiếu bằng chứng. Sau khi chuyển hai CLI, Git còn theo dõi 760 tệp Python. [Lệnh tái lập](../../specs/065-qgis-ux-parity/quickstart.md).
 

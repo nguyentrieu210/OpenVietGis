@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFile} from "node:fs/promises";
 import {chromium, expect} from "@playwright/test";
 import {preview} from "vite";
 
@@ -32,4 +34,26 @@ try{
   await expect(dialog.getByText(`${grid.width}×${grid.height} · ${grid.valid_count} mẫu hợp lệ · ${grid.nodata_count} NoData · ${grid.reference_label}`,{exact:true})).toBeVisible();
   await expect(dialog.getByText(/Cao độ .*–.* m/)).toBeVisible();
   console.log("PASS Workbench DEM grid through authenticated API, PostGIS and native GDAL",grid.width,grid.height,grid.valid_count,grid.nodata_count);
+  if(process.env.OVG_TEST_GEOREF_TIFF){
+    await dialog.getByRole("button",{name:"Đóng địa hình kỹ thuật"}).click();
+    await page.keyboard.press("Control+k");
+    const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
+    await command.fill("GEOREF");await command.press("Enter");
+    const editor=page.getByRole("dialog",{name:"Georeferencer"});
+    const file=await readFile(process.env.OVG_TEST_GEOREF_TIFF);
+    await editor.getByLabel("Ảnh TIFF").setInputFiles({name:"source.tif",mimeType:"image/tiff",buffer:file});
+    const inspecting=page.waitForResponse(r=>r.url().endsWith("/raster/georeference")&&r.request().method()==="POST");
+    await editor.getByRole("button",{name:"Đọc ảnh và kích thước"}).click();
+    const inspected=await inspecting;
+    assert.equal(inspected.status(),200);
+    const result=await inspected.json();
+    assert.equal(result.source_sha256,createHash("sha256").update(file).digest("hex"));
+    await editor.getByLabel("GCP 1 pixel",{exact:true}).fill("2");
+    await editor.getByLabel("GCP 1 line",{exact:true}).fill("2");
+    const marker=editor.getByRole("button",{name:"Điểm khống chế 1 trên ảnh"});
+    await marker.click();await marker.press("ArrowRight");
+    await expect(editor.getByLabel("GCP 1 pixel",{exact:true})).toHaveValue("3");
+    await expect(editor.getByLabel("GCP 1 line",{exact:true})).toHaveValue("2");
+    console.log("PASS Workbench native georeferencing preview and accessible marker positioning",result.width,result.height);
+  }
 }finally{await browser.close();await server.close();}

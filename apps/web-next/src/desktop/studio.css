@@ -58,3 +58,11 @@
 .ovg-studio>.core-command .core-command-list button{text-align:start;display:flex;gap:8px}
 .ovg-studio>.core-command .core-command-list small{display:block;color:var(--ovg-ui-muted)}
 .ovg-studio>.core-command [data-highlight=true]{outline:2px solid var(--ovg-ui-primary);outline-offset:-2px}
+
+.studio-photo-observation{display:grid;gap:6px;padding:10px;margin:8px 0;border:1px solid var(--ovg-ui-line);border-radius:4px;background:var(--ovg-ui-surface)}
+.studio-survey-list .studio-observed-filter{display:flex;align-items:center;gap:6px;margin:8px 0}
+.studio-survey-list .studio-observed-filter input{width:auto;flex:0 0 auto;margin:0}
+.studio-gcp-fields details>summary{cursor:pointer;padding:6px 0}
+.studio-flight-report summary{cursor:pointer;font-weight:600}
+.studio-flight-report dl{display:grid;grid-template-columns:minmax(9rem,2fr) minmax(5rem,1fr);gap:6px 12px}
+.studio-flight-report dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

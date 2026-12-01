@@ -1,3 +1,4 @@
+import {ImageMarker} from "../georeference/ImageMarker";
 import {useEffect,useRef,useState} from "react";
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
@@ -28,15 +29,31 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  useEffect(()=>{onLifecycle?.({save:async()=>!dirty||await saveDraft(),discard:()=>{if(dirty)restoreSaved()}});return()=>onLifecycle?.(null)},[onLifecycle,dirty,loaded,saving,serialized,saved]);
  const dialog=useRef<HTMLDialogElement>(null);
  const [zoom,setZoom]=useState(1),[query,setQuery]=useState("");
- const index=cameras.findIndex(c=>c.id===view);
+ const [observedOnly,setObservedOnly]=useState(false);
+ const mark=marks[selected];
+ const camera=cameras.find(c=>c.id===view);
+ const obs=mark?.images.find(image=>image.view_id===view);
+ const observed=new Set(mark?.images.map(image=>image.view_id));
+ const visible=cameras.filter(c=>c.name.toLowerCase().includes(query.toLowerCase())&&(!observedOnly||observed.has(c.id)));
+ const index=visible.findIndex(c=>c.id===view);
  const choose=(id:number)=>{if(id!==view){setUrl("");setView(id)}setZoom(1)};
- const step=(delta:number)=>{const next=cameras[index+delta];if(next)choose(next.id)};
- const visible=cameras.filter(c=>c.name.toLowerCase().includes(query.toLowerCase()));
-
+ const step=(delta:number)=>{const next=visible[index+delta];if(next)choose(next.id)};
  useEffect(()=>{let live=true;desktop.photoCameras(handle,sparse.job_id).then(v=>{if(live){setCameras(v);setView(v[0]?.id??0)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false}},[handle,sparse.job_id]);
  useEffect(()=>{let live=true;let object="";setUrl("");if(view)desktop.photoCameraImage(handle,sparse.job_id,view).then(b=>{if(live){object=URL.createObjectURL(new Blob([new Uint8Array(b)],{type:"image/jpeg"}));setUrl(object)}}).catch(e=>{if(live)setError(String(e))});return()=>{live=false;if(object)URL.revokeObjectURL(object)}},[handle,sparse.job_id,view]);
- const camera=cameras.find(v=>v.id===view),mark=marks[selected],obs=mark?.images.find(v=>v.view_id===view);
+
  const update=(patch:Partial<Mark>)=>setMarks(v=>v.map((m,i)=>i===selected?{...m,...patch}:m));
+ const place=(x:number,y:number)=>{
+  if(!loaded||saving||!camera||!mark)return;
+  const pixel:[number,number]=[Math.max(0,Math.min(camera.width-1,x)),Math.max(0,Math.min(camera.height-1,y))];
+  const images=obs?mark.images.map(image=>image.view_id===view?{...image,pixel}:image):[...mark.images,{view_id:view,pixel,sigma_px:1}];
+  update({images});
+ };
+ const removeObservation=()=>{
+  if(obs&&mark&&window.confirm("Bỏ vị trí của "+mark.id+" trên "+camera?.name+"?")){
+   update({images:mark.images.filter(image=>image.view_id!==view)});
+   setObservedOnly(false);
+  }
+ };
  const save=()=>{
   const t=Number(threshold),code=Number(epsg);
   if(!Number.isInteger(code)||!((code>=32601&&code<=32660)||(code>=32701&&code<=32760))||!datum.trim()||!Number.isFinite(t)||t<=0||t>10||marks.filter(m=>m.role==="control").length<3||marks.filter(m=>m.role==="checkpoint").length<3||new Set(marks.map(m=>m.id)).size!==marks.length||marks.some(m=>!m.id.trim()||m.images.length<3||!m.target.every(Number.isFinite)||!Number.isFinite(m.sigma_m)||m.sigma_m<=0)){setError("Cần EPSG UTM, datum, ít nhất 3 GCP và 3 checkpoint; mỗi điểm có 3 ảnh trở lên và sai số hợp lệ.");return;}
@@ -46,20 +63,34 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  return <><button type="button" onClick={()=>dialog.current?.showModal()}>Mở trình xem ảnh và GCP</button>
  <dialog ref={dialog} className="studio-survey-dialog" aria-label="Trình xem ảnh khảo sát">
  <header className="studio-survey-header"><strong>Ảnh khảo sát · GCP</strong><span>{cameras.length} ảnh đã tái dựng · {dirty?"Chưa lưu":draftStatus}</span><button disabled={!loaded||saving||!dirty} onClick={()=>void saveDraft()}>{saving?"Đang lưu…":"Lưu bản nháp"}</button><button disabled={!loaded||saving||!dirty} onClick={discardDraft}>Bỏ thay đổi</button><button onClick={()=>dialog.current?.close()}>Đóng</button></header>
- <div className="studio-survey-body"><aside className="studio-survey-list"><h3>Camera / ảnh</h3><input aria-label="Tìm tên ảnh" placeholder="Tìm ảnh…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="studio-survey-camera-list">{visible.map(c=><button key={c.id} aria-pressed={c.id===view} onClick={()=>choose(c.id)}><strong>{c.name}</strong><small>{c.width} × {c.height} px</small></button>)}</div></aside>
- <div className="studio-survey-image"><div className="studio-survey-tools" role="toolbar" aria-label="Điều hướng ảnh"><button disabled={index<=0} onClick={()=>step(-1)}>Ảnh trước</button><button disabled={index<0||index>=cameras.length-1} onClick={()=>step(1)}>Ảnh sau</button><button disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v/1.5))}>Thu nhỏ</button><button disabled={zoom>=8} onClick={()=>setZoom(v=>Math.min(8,v*1.5))}>Phóng to</button><button onClick={()=>setZoom(1)}>Vừa chiều rộng</button><span>{Math.round(zoom*100)}% · {camera?.name??"Chưa chọn ảnh"}</span></div>
+ <div className="studio-survey-body"><aside className="studio-survey-list"><h3>Ảnh khảo sát</h3><input aria-label="Tìm tên ảnh" placeholder="Tìm ảnh…" value={query} onChange={e=>setQuery(e.target.value)}/><label className="studio-observed-filter"><input type="checkbox" disabled={!mark} checked={observedOnly} onChange={e=>setObservedOnly(e.target.checked)}/> Chỉ ảnh đã đánh dấu {mark?.id}</label><div className="studio-survey-camera-list">{!visible.length&&<p>Không có ảnh phù hợp.</p>}{visible.map(c=><button key={c.id} aria-pressed={c.id===view} onClick={()=>choose(c.id)}><strong>{c.name}</strong><small>{observed.has(c.id)?"✓ "+mark?.id+" · ":""}{c.width} × {c.height} px</small></button>)}</div></aside>
+ <div className="studio-survey-image"><div className="studio-survey-tools" role="toolbar" aria-label="Điều hướng ảnh"><button disabled={index<=0} onClick={()=>step(-1)}>Ảnh trước</button><button disabled={!visible.length||index>=visible.length-1} onClick={()=>step(1)}>Ảnh sau</button><button disabled={zoom<=1} onClick={()=>setZoom(v=>Math.max(1,v/1.5))}>Thu nhỏ</button><button disabled={zoom>=8} onClick={()=>setZoom(v=>Math.min(8,v*1.5))}>Phóng to</button><button onClick={()=>setZoom(1)}>Vừa chiều rộng</button><span>{Math.round(zoom*100)}% · {camera?.name??"Chưa chọn ảnh"}</span></div>
  <div className="studio-survey-canvas">
- {url&&camera&&<div className="studio-survey-frame" style={{width:zoom*100+"%"}}><img src={url} alt="Ảnh đã khử méo" style={{display:"block",width:"100%",height:"auto",cursor:mark?"crosshair":"default"}} onClick={e=>{if(!loaded||saving||!mark||!e.currentTarget.complete||e.currentTarget.naturalWidth<1)return;const r=e.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;const x=Math.max(0,Math.min(camera.width-1,(e.clientX-r.left)*camera.width/r.width));const y=Math.max(0,Math.min(camera.height-1,(e.clientY-r.top)*camera.height/r.height));update({images:[...mark.images.filter(v=>v.view_id!==view),{view_id:view,pixel:[x,y],sigma_px:1}]})}}/>{obs&&<span style={{position:"absolute",left:(obs.pixel[0]/camera.width*100)+"%",top:(obs.pixel[1]/camera.height*100)+"%",transform:"translate(-50%,-50%)",color:"#f43f5e",fontSize:24,pointerEvents:"none"}}>+</span>}</div>}
+ {url&&camera&&<div className="studio-survey-frame" style={{width:zoom*100+"%"}}><img src={url} alt="Ảnh đã khử méo" style={{display:"block",width:"100%",height:"auto",cursor:mark?"crosshair":"default"}} onClick={e=>{if(!loaded||saving||!mark||!e.currentTarget.complete||e.currentTarget.naturalWidth<1)return;const r=e.currentTarget.getBoundingClientRect();if(!r.width||!r.height)return;place((e.clientX-r.left)*camera.width/r.width,(e.clientY-r.top)*camera.height/r.height)}}/>
+ {marks.map((point,i)=>{
+  const picked=point.images.find(image=>image.view_id===view);if(!picked)return null;
+  const role=point.role==="control"?"Khống chế":"Kiểm tra độc lập";
+  return <ImageMarker key={i} label={point.id} name={role+" "+point.id+" trên ảnh"} active={selected===i}
+   disabled={!loaded||saving} left={picked.pixel[0]/camera.width*100} top={picked.pixel[1]/camera.height*100}
+   select={()=>setSelected(i)} nudge={(dx,dy)=>place(picked.pixel[0]+dx,picked.pixel[1]+dy)}/>;
+ })}</div>}
 {!url&&<p role="status">Chọn ảnh đã tái dựng để xem.</p>}</div></div>
- <aside className="studio-survey-control"><h3>Điểm khống chế</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Nhập tọa độ khảo sát thật (E,N,Z) và datum. Click cùng một điểm trên ít nhất ba ảnh, sau đó xuất JSON để nhập ở bước kiểm tra GCP. Không dùng tọa độ ước đoán.</p>
+ <aside className="studio-survey-control"><h3>Điểm đo trên ảnh</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Chọn một điểm rồi đánh dấu cùng vị trí trên ít nhất 3 ảnh.</p><details><summary>Hệ tọa độ và ngưỡng kiểm tra</summary>
  <label>EPSG <input value={epsg} onChange={e=>setEpsg(e.target.value)}/></label> <label>Datum cao độ <input value={datum} onChange={e=>setDatum(e.target.value)}/></label>
  <label>Ngưỡng kiểm tra (m) <input type="number" min="0.001" step="0.01" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label>
- <button disabled={marks.length>=512} onClick={()=>{setSelected(marks.length);setMarks(v=>[...v,{id:"P"+(v.length+1),role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
- <select value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
- {mark&&<div><label>ID <input value={mark.id} onChange={e=>update({id:e.target.value})}/></label><label>Vai trò <select value={mark.role} onChange={e=>update({role:e.target.value as Mark["role"]})}><option value="control">Khống chế</option><option value="checkpoint">Kiểm tra độc lập</option></select></label>
+ </details><button disabled={marks.length>=512} onClick={()=>{let n=marks.length+1;while(marks.some(m=>m.id==="P"+n))n++;setSelected(marks.length);setObservedOnly(false);setMarks(v=>[...v,{id:"P"+n,role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
+ <select aria-label="Điểm đang sửa" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
+ {mark&&<div><section className="studio-photo-observation" aria-label="Phép đo trên ảnh">
+ <strong>{mark.id} · {mark.role==="control"?"Khống chế":"Kiểm tra độc lập"}</strong>
+ <span>{mark.images.length} ảnh đã đánh dấu{mark.images.length<3?" · Cần thêm "+(3-mark.images.length)+" ảnh":""}</span>
+ {obs?<><output aria-label="Vị trí trên ảnh">X {obs.pixel[0].toFixed(2)} · Y {obs.pixel[1].toFixed(2)} px</output>
+ <small>Chọn dấu trên ảnh. Dùng phím mũi tên để dịch 1 px, giữ Shift để dịch 10 px.</small>
+ <button type="button" onClick={removeObservation}>Bỏ dấu trên ảnh này</button></>:
+ <button type="button" disabled={!url||!camera} onClick={()=>{if(camera)place((camera.width-1)/2,(camera.height-1)/2)}}>Đặt dấu tại tâm ảnh</button>}
+ </section><label>ID <input value={mark.id} onChange={e=>update({id:e.target.value})}/></label><label>Vai trò <select value={mark.role} onChange={e=>update({role:e.target.value as Mark["role"]})}><option value="control">Khống chế</option><option value="checkpoint">Kiểm tra độc lập</option></select></label>
  {(["E","N","Z"] as const).map((k,i)=><label key={k}>{k} <input type="number" step="any" value={Number.isFinite(mark.target[i])?mark.target[i]:""} onChange={e=>{const t=[...mark.target] as Mark["target"];t[i]=e.target.value===""?NaN:Number(e.target.value);update({target:t})}}/></label>)}
  <label>Sigma (m) <input type="number" step="0.01" value={mark.sigma_m} onChange={e=>update({sigma_m:Number(e.target.value)})}/></label>
- <button onClick={()=>{setMarks(v=>v.filter((_,i)=>i!==selected));setSelected(0)}}>Xóa điểm</button>
+ <button onClick={()=>{if(!window.confirm("Xóa điểm "+mark.id+" và các vị trí đã đánh dấu trên ảnh?"))return;setMarks(v=>v.filter((_,i)=>i!==selected));setSelected(0);setObservedOnly(false)}}>Xóa điểm</button>
  </div>}
  <button disabled={!marks.length} onClick={save}>Xuất JSON GCP</button></fieldset><p role="status">{draftStatus}</p>{error&&<p role="alert">{error}</p>}</aside></div></dialog></>;
 }

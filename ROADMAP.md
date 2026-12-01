@@ -291,7 +291,7 @@ Cross-cutting v1.0 / R001 and R015, preserves R002–R014 contracts. Prerequisit
 
 Child slice of R004/R007/R010 (R005/R008 for derived GIS outputs): OSM-backed place search, reverse geocoding and routing, integrated with the existing locator. Depends on configured provider infrastructure and authorization contracts. Stage: implementation candidate; no production qualification. [Spec](specs/070-geospatial-search-navigation/spec.md) · [Plan](specs/070-geospatial-search-navigation/plan.md) · [Tasks](specs/070-geospatial-search-navigation/tasks.md).
 
-- **R004/R014/R015 — OpenVietGIS Studio Desktop & UAV Photogrammetry**: [SPEC 081](specs/081-professional-desktop-workbench/spec.md). In progress; integrates 074/075/076/077/080, no release qualification.
+- **R004/R014/R015 — OpenVietGIS Studio Desktop & UAV Photogrammetry**: [SPEC 081](specs/081-professional-desktop-workbench/spec.md). In progress; integrates 074/075/076/077/080, no release qualification. Desktop/Web interaction follows the shared Workbench, field collection follows the mobile survey workflow, and photogrammetry acceptance uses [the Metashape Professional comparison in SPEC 083](specs/083-shared-platform/plan.md#đo-ảnh-và-nghiệm-thu-theo-metashape-professional).
 
 ### R014 extension — Universal Plugin Ecosystem (SPEC 075)
 

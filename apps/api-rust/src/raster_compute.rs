@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -210,12 +211,12 @@ async fn worker(
     run_worker(cmd, scratch, seconds, output_limit).await
 }
 
-async fn terrain_grid(scratch: &Scratch, source: &FsPath) -> Result<Value> {
+async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
     let worker = std::env::current_exe()
         .map_err(|_| invalid("Raster worker unavailable"))?
         .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
     let mut cmd = tokio::process::Command::new(worker);
-    cmd.arg(source)
+    cmd.args(args)
         .current_dir(&scratch.0)
         .env_clear()
         .env("HOME", &scratch.0)
@@ -234,7 +235,7 @@ async fn terrain_grid(scratch: &Scratch, source: &FsPath) -> Result<Value> {
             cmd.env(key, value);
         }
     }
-    run_worker(cmd, scratch, 28, 1_000_000).await
+    run_worker(cmd, scratch, 28, output_limit).await
 }
 
 async fn run_worker(
@@ -542,24 +543,33 @@ async fn georeference(
     };
     let scratch = Scratch::create()?;
     let src = scratch.stage("source.tif", source, 32 * MIB).await?;
-    let cfg = scratch.path("georef.json");
-    tokio::fs::write(&cfg, config.to_string())
-        .await
-        .map_err(|_| invalid("Raster workspace unavailable"))?;
     let output = scratch.path("result.tif");
-    let mut result = worker(
-        &scratch,
-        "georeference_worker.py",
-        &[
-            src.to_string_lossy().into_owned(),
-            cfg.to_string_lossy().into_owned(),
-            output.to_string_lossy().into_owned(),
-        ],
-        false,
-        28,
-        4 * MIB,
-    )
-    .await?;
+    let mut result = if mode == "inspect" {
+        native_worker(
+            &scratch,
+            &[OsStr::new("--inspect"), src.as_os_str()],
+            4 * MIB,
+        )
+        .await?
+    } else {
+        let cfg = scratch.path("georef.json");
+        tokio::fs::write(&cfg, config.to_string())
+            .await
+            .map_err(|_| invalid("Raster workspace unavailable"))?;
+        worker(
+            &scratch,
+            "georeference_worker.py",
+            &[
+                src.to_string_lossy().into_owned(),
+                cfg.to_string_lossy().into_owned(),
+                output.to_string_lossy().into_owned(),
+            ],
+            false,
+            28,
+            4 * MIB,
+        )
+        .await?
+    };
     if result["source_sha256"].as_str() != Some(digest.as_str()) {
         return Err(invalid("Raster source digest mismatch"));
     }
@@ -1017,7 +1027,7 @@ async fn terrain(
     read.commit().await?;
     let scratch = Scratch::create()?;
     let source = scratch.stage("source.tif", &data, MAX_INPUT).await?;
-    let mut result = terrain_grid(&scratch, &source).await?;
+    let mut result = native_worker(&scratch, &[source.as_os_str()], 1_000_000).await?;
     let mut read = authorize(&state, &auth, (org, project), false).await?;
     if raster::file_size(&mut read, layer).await?.is_none() {
         return Err(detail(

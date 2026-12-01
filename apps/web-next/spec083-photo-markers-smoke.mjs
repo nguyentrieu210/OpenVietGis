@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import {mkdir,readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {createServer} from "vite";
+import {chromium, expect} from "@playwright/test";
+
+// Real Studio editor with a synthetic three-camera calibration target and local IPC fixture.
+const fixture = `
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import Editor from '/src/desktop/PhotoGcpEditor.tsx';
+import Pipeline from '/src/desktop/PhotoPipeline.tsx';
+import '/src/style.css';
+import '/src/design-system.css';
+import '/src/desktop/desktop.css';
+import '/src/desktop/studio.css';
+const cameras=[1,2,3].map(id=>({id,name:'Flight-'+id+'.jpg',width:800,height:600}));
+const model='7'.repeat(64);
+const marks=['G01','K01'].map((id,i)=>({id,role:i?'checkpoint':'control',target:[500000+i,1200000+i,10],sigma_m:0.03,
+  images:[1,2,3].map(view_id=>({view_id,pixel:[200+i*200,150+i*150],sigma_px:1}))}));
+let draft={version:1,model_sha256:model,epsg:'32648',datum:'Mốc thử',threshold:'0.1',marks};
+const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;
+const ctx=canvas.getContext('2d');ctx.fillStyle='#c4c7c6';ctx.fillRect(0,0,800,600);
+for(let row=0;row<12;row++)for(let col=0;col<16;col++){
+  if((row+col)%2===0){ctx.fillStyle='#697270';ctx.fillRect(col*50,row*50,50,50);}
+}
+const bytes=await (await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'))).arrayBuffer();
+window.__TAURI__={core:{invoke:async(command,args)=>{
+  if(command==='desktop_capabilities')return {photo_sparse:true,photo_dense:false};
+  if(command==='desktop_photo_sparse_list')return [{job_id:'flight',model_sha256:model,registered:3,total:4},{job_id:'other',model_sha256:'8'.repeat(64),registered:2,total:5}];
+  if(command==='desktop_photo_products')return [];
+  if(command==='desktop_photo_alignments')return [{job_id:'alignment',sparse_id:'flight',model_sha256:model,epsg:32648,vertical_datum:'Mốc thử',control_count:4,check_count:3,xy_rmse:0.017,z_rmse:0.032,max_3d:0.079,rejected_controls:['G08']}];
+  if(command==='desktop_photo_gcp_draft')return structuredClone(draft);
+  if(command==='desktop_photo_cameras')return cameras;
+  if(command==='desktop_photo_camera_image')return bytes;
+  if(command==='desktop_photo_save_gcp_draft'){draft=structuredClone(args.draft);window.savedDraft=draft;return;}
+  throw Error(command);
+}}};
+const noop=()=>{};
+createRoot(document.getElementById('root')).render(location.search==='?quality'
+  ?React.createElement(Pipeline,{handle:'survey',hasDataset:true,blocked:false,onBusy:noop,onPreview:noop})
+  :React.createElement(Editor,{handle:'survey',sparse:{job_id:'flight',model_sha256:model}}));
+`;
+const server=await createServer({server:{host:"127.0.0.1",port:Number(process.env.OVG_PHOTO_TEST_PORT??0),strictPort:true},
+  plugins:[{name:"photo-marker-fixture",resolveId(id){if(id==="/photo-fixture.js")return "\0photo-fixture";},
+    load(id){if(id==="\0photo-fixture")return fixture;},configureServer(s){s.middlewares.use("/survey.html",(_req,res)=>{
+      res.setHeader("Content-Type","text/html; charset=utf-8");
+      res.end('<!doctype html><html lang="vi"><meta charset="utf-8"><title>Điểm đo ảnh · Studio</title><body class="ovg-desktop"><main id="root"></main><script type="module" src="/photo-fixture.js"></script></body></html>');
+    });}}]});
+await server.listen();
+const origin="http://127.0.0.1:"+server.httpServer.address().port;
+if(process.env.OVG_PHOTO_TEST_SERVE)console.log(origin+"/survey.html");
+else {
+ const browser=await chromium.launch({headless:true});
+ try {
+  const page=await browser.newPage({viewport:{width:1366,height:850}});
+  await page.goto(origin+"/survey.html");
+  await page.getByRole("button",{name:"Mở trình xem ảnh và GCP"}).click();
+  await expect(page.getByAltText("Ảnh đã khử méo")).toBeVisible();
+  const capture=async name=>{if(process.env.OVG_PHOTO_SCREENSHOTS){await mkdir(process.env.OVG_PHOTO_SCREENSHOTS,{recursive:true});
+    await page.screenshot({path:join(process.env.OVG_PHOTO_SCREENSHOTS,name+".png")});}};
+  const check=page.getByRole("button",{name:"Kiểm tra độc lập K01 trên ảnh"});
+  await check.click();
+  await expect(page.getByLabel("Điểm đang sửa")).toHaveValue("1");
+  await check.press("ArrowRight");
+  await check.press("Shift+ArrowDown");
+  await expect(page.getByLabel("Vị trí trên ảnh")).toHaveText("X 401.00 · Y 310.00 px");
+  await capture("photo-markers");
+  await page.getByRole("button",{name:"Ảnh sau"}).click();
+  await expect(page.getByLabel("Vị trí trên ảnh")).toHaveText("X 400.00 · Y 300.00 px");
+  page.once("dialog",d=>d.dismiss());
+  await page.getByRole("button",{name:"Bỏ dấu trên ảnh này"}).click();
+  await expect(check).toBeVisible();
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Bỏ dấu trên ảnh này"}).click();
+  await expect(check).toHaveCount(0);
+  await expect(page.getByText("2 ảnh đã đánh dấu · Cần thêm 1 ảnh")).toBeVisible();
+  await page.getByRole("checkbox",{name:"Chỉ ảnh đã đánh dấu K01"}).check();
+  await expect(page.getByRole("button",{name:/Flight-2.jpg/})).toHaveCount(0);
+  await page.getByRole("button",{name:"Lưu bản nháp"}).click();
+  const draft=await page.evaluate(()=>window.savedDraft);
+  assert.deepEqual(draft.marks[0].images.map(i=>i.view_id),[1,2,3]);
+  assert.deepEqual(draft.marks[1].images.map(i=>i.view_id),[1,3]);
+  assert.deepEqual(draft.marks[1].images[0].pixel,[401,310]);
+  console.log("PASS selection, nudging, observation filters, removal and saved draft on three synthetic cameras");
+  await page.goto(origin+"/survey.html?quality");
+  const report=page.getByText("Báo cáo kiểm tra độ chính xác",{exact:true});
+  await report.click();
+  await expect(page.getByText("0.079 m",{exact:true})).toBeVisible();
+  await expect(page.getByText("G08",{exact:true})).toBeVisible();
+  await capture("photo-quality");
+  const downloading=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Tải báo cáo JSON"}).click();
+  const download=await downloading;
+  const quality=JSON.parse(await readFile(await download.path(),"utf8"));
+  assert.equal(quality.unit,"metre");
+  assert.equal(quality.alignment.model_sha256,quality.sparse.model_sha256);
+  assert.equal(quality.alignment.sparse_id,quality.sparse.job_id);
+  assert.equal(quality.alignment.max_3d,0.079);
+  assert.deepEqual(quality.alignment.rejected_controls,["G08"]);
+  await page.getByLabel("Mô hình thưa").selectOption("other");
+  await expect(report).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Tạo sản phẩm",exact:true})).toBeDisabled();
+  console.log("PASS quality report tied to sparse reconstruction and unavailable on another model");
+ } finally {await browser.close();await server.close();}
+}

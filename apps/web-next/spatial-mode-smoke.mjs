@@ -150,7 +150,7 @@ try{
  const details=market.locator(".ovg-plugin-details");
  await details.getByRole("heading",{name:/đánh số nhà/i}).waitFor();
  await details.getByText("Không tương thích",{exact:true}).waitFor();
- await details.getByText("Cần phiên bản tương thích.",{exact:true}).waitFor();
+ await details.getByText("Phiên bản trên dự án: v1.0.0. Bản đi kèm Workbench: v2.0.0.",{exact:true}).waitFor();
  assert.equal(await details.getByRole("button",{name:"Mở",exact:true}).count(),0);
  await page.getByRole("dialog",{name:"Chợ ứng dụng"}).getByRole("button",{name:"Đóng",exact:true}).click();
  await modes.getByRole("button",{name:"GIS",exact:true}).waitFor();

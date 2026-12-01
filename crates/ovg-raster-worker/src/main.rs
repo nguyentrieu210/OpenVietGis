@@ -3,6 +3,8 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use serde_json::{json, Value};
 use std::{error::Error, ffi::CString, path::Path, ptr};
 
+mod preview;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MEMORY: usize = 1024 * 1024 * 1024;
 const WORLD: f64 = 20_037_508.342_789_244;
@@ -59,19 +61,23 @@ fn limits() -> Result<std::os::windows::io::OwnedHandle> {
     }
 }
 
-fn source(path: &Path) -> Result<(Dataset, i32)> {
+fn open_tiff(path: &Path, limit: u64) -> Result<Dataset> {
     let info = std::fs::symlink_metadata(path)?;
-    if !info.is_file() || info.len() > 64 * 1024 * 1024 {
+    if !info.is_file() || info.len() > limit {
         return Err("Invalid staged GeoTIFF".into());
     }
-    let ds = Dataset::open_ex(
+    Ok(Dataset::open_ex(
         path,
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_RASTER,
             allowed_drivers: Some(&["GTiff"]),
             ..Default::default()
         },
-    )?;
+    )?)
+}
+
+fn source(path: &Path) -> Result<(Dataset, i32)> {
+    let ds = open_tiff(path, 64 * 1024 * 1024)?;
     let (w, h) = ds.raster_size();
     if w.saturating_mul(h) > 20_000_000 || !(1..=16).contains(&ds.raster_count()) {
         return Err("GeoTIFF must have 1–16 bands and at most 20,000,000 pixels".into());
@@ -256,10 +262,7 @@ fn terrain(path: &Path) -> Result<Value> {
 fn run() -> Result<Value> {
     let _limits = limits()?;
     let mut args = std::env::args_os().skip(1);
-    let path = args.next().ok_or("Expected a staged GeoTIFF")?;
-    if args.next().is_some() {
-        return Err("Expected one staged GeoTIFF".into());
-    }
+    let first = args.next().ok_or("Expected a staged GeoTIFF")?;
     for (key, value) in [
         ("PROJ_NETWORK", "OFF"),
         ("GDAL_NUM_THREADS", "1"),
@@ -272,7 +275,11 @@ fn run() -> Result<Value> {
         gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
         gdal_sys::OSRSetPROJEnableNetwork(0);
     }
-    terrain(Path::new(&path))
+    match (args.next(), args.next()) {
+        (None, None) => terrain(Path::new(&first)),
+        (Some(path), None) if first == "--inspect" => preview::inspect(Path::new(&path)),
+        _ => Err("Expected one staged GeoTIFF".into()),
+    }
 }
 
 fn main() {

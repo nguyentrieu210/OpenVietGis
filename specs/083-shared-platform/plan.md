@@ -32,6 +32,8 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 >
 > Giao cho người dùng nhiệm vụ tìm plugin theo tên tiếng Việt có dấu và không dấu, kiểm nhà phát hành, đọc quyền, cài vào đúng dự án, chạy một lệnh, kiểm kết quả rồi gỡ. Lặp lại trên từng host có hỗ trợ. Với Mobile, thử thao tác một tay trên bản đồ ngoài trời, nhập điểm bằng GNSS, chụp ảnh, lưu khi mất mạng và tìm lại sau khi khởi động lại. Ghi thiết bị, phiên bản VTools Pro dùng đối chiếu, số lần chạm và bước nào người dùng phải nhờ trợ giúp.
 >
+> Ưu tiên UI/UX và luồng nghề nghiệp. Trên Flycam, thực hiện trọn quy trình đo ảnh theo Agisoft Metashape Professional. Người đo phải biết ảnh nào tham gia, điểm nào dùng để khớp, điểm nào kiểm tra độc lập, sai số bao nhiêu mét và sản phẩm thuộc lần xử lý nào. Chọn bước chuyển Rust theo trở ngại đang gặp trong tác vụ đó. Nghiệm thu bằng cách thực hiện quy trình trên bộ ảnh có quyền sử dụng và kiểm tra lại kết quả từ công cụ đối chứng.
+>
 > Chuyển toàn bộ Python do dự án sở hữu sang Rust native. Kiểm kê cả nguồn, migration lịch sử, generator, kiểm thử, đoạn nhúng, subprocess, image và workflow. Ưu tiên đường production, thay cả caller và đối chiếu bằng dữ liệu cũ trước khi gỡ Python. Kiểm lại nâng cấp từ DB hiện hữu, rollback, CRS, quyền, giao thức, artifact và hành vi lỗi. Với SDK bên ngoài bắt buộc interpreter, ghi rõ ràng buộc host và thiết kế điểm tích hợp native. Chỉ đánh dấu hoàn tất khi đã kiểm cả mã được Git theo dõi lẫn môi trường dựng và chạy sản phẩm.
 
 ## Các bước triển khai
@@ -285,3 +287,18 @@ Bài `apps/web-next/spec074-studio-edit-smoke.mjs` chạy Chromium với IPC fix
 Web và Studio dùng chung thành phần danh mục, tìm kiếm, chế độ danh sách/thẻ, quyền và lệnh. Trong Chromium với phản hồi API mô phỏng, nhập `do dac duong` tìm được plugin đối tác, lọc theo trạng thái cài của dự án và thử lại sau khi tải lỗi. Trên Studio Windows đã đóng gói thử, mở danh mục trước khi chọn dự án, từ chối rồi đồng ý chạy lệnh, đọc tên lớp từ schema SQLite và số lớp trong dự án. Các lệnh trên máy dùng plugin đi kèm với Studio. Cài plugin đối tác trên Studio còn mở.
 
 Android/iOS dùng tên hiển thị và tên nhà phát hành từ kết quả tìm kiếm của API Rust. API lọc theo host và phiên bản SDK trước khi trả kết quả. Đã kiểm Flutter analyzer và truy vấn metadata tổng hợp. Bằng chứng thao tác trên điện thoại và cài gói đối tác trên từng host vẫn cần bổ sung.
+
+## Đo ảnh và nghiệm thu theo Metashape Professional
+
+Dùng một chuyến bay và cùng dữ liệu camera, điểm khống chế, điểm kiểm tra, CRS và mốc cao độ cho cả hai bộ công cụ. Lưu phiên bản phần mềm, tham số, phần cứng và sai khác có giải thích. Mốc tính năng dựa trên [bộ công cụ Agisoft Metashape Professional](https://www.agisoft.com/features/professional-edition/) và [hướng dẫn Metashape Pro 2.3](https://www.agisoft.com/pdf/metashape-pro_2_3_en.pdf). Theo dõi phần đã chạy trên host trong [SPEC 076](../076-tile-native-photogrammetry/closure-status.md).
+
+| Nhóm công cụ | Việc người dùng cần làm được | Bằng chứng nghiệm thu |
+|---|---|---|
+| Chuyến bay, camera và căn chỉnh ảnh | Nhập ảnh, xem nhóm camera, hiệu chuẩn, EO/RTK/PPK khi có, xem cặp ảnh và tie points, tìm ảnh bị loại, chạy tiếp sau gián đoạn | Đối chiếu số ảnh đăng ký, mô hình camera, sai số chiếu lại, CRS và phiên bản lần xử lý sau mở lại |
+| Marker và kiểm tra độc lập | Chọn GCP hoặc checkpoint bằng tên ngay trên ảnh, tìm các ảnh có dấu đó, sửa từng phép đo, lưu và đọc báo cáo | So tọa độ pixel, đơn vị, vai trò, số điểm khớp, RMSE mặt bằng/cao độ, sai số 3D lớn nhất và điểm bị loại trên cùng mô hình |
+| Bề mặt và mô hình 3D | Dựng depth maps, đám mây điểm, phân lớp mặt đất, dựng mesh, texture và tiled model | So mật độ/độ phủ, phân loại, lỗ hổng, kích thước, CRS và khả năng mở sản phẩm trong trình xem độc lập |
+| Bản đồ và đo đạc | Tạo DSM/DTM, bình đồ ảnh, chỉnh seamline, xem contour, đo khoảng cách, diện tích và thể tích | So độ phân giải mặt đất, mặt nạ NoData, sai số điểm kiểm tra, đường nối và kết quả đo với dung sai của dự án |
+| Cảm biến và xử lý hàng loạt | Quản lý RGB, ảnh đa phổ/nhiệt hoặc LiDAR khi bộ xử lý hỗ trợ; xử lý theo lô, hủy/khôi phục và xuất báo cáo | Dùng dữ liệu có hiệu chuẩn và đơn vị rõ ràng. Kiểm điều kiện thiếu GPU/provider, hủy giữa chừng và mở lại đúng sản phẩm |
+| Trao đổi đa nền tảng | Mobile ghi mốc, ảnh hiện trường và điểm kiểm tra; Studio xử lý ảnh; Web/Studio cùng xem lớp kết quả và nguồn gốc | Dùng cùng mã điểm, CRS, revision, quyền và tệp sản phẩm khi chuyển host; thử mất mạng trên Mobile và mở lại cả ba host |
+
+Trong Studio, điểm khống chế và điểm kiểm tra hiện có nhãn chọn được trên từng ảnh. Lọc ảnh đã đánh dấu, dịch 1 hoặc 10 pixel bằng bàn phím và bỏ một phép đo chỉ thay bản nháp cho điểm/ảnh được chọn. Báo cáo kiểm tra và tệp JSON tải xuống lấy số liệu từ lần căn chỉnh gắn với đúng mô hình thưa và SHA-256 của mô hình. So chỉ tiêu trên chuyến bay thật, phân loại/biên tập mây điểm, mesh có texture, seamline, đa phổ và nghiệm thu thiết bị vẫn mở.
