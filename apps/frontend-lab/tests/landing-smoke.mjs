@@ -68,7 +68,7 @@ try{
  await page.locator(".landing-full-capture").waitFor({state:"hidden"});
  console.log("Donation QR and real capture dialogs PASS");
  await page.getByRole("button",{name:"Thử giao diện mới"}).click();
- await page.waitForURL("**/app");
+ await page.waitForURL("**/preview");
  await page.locator(".lab-shell").waitFor({timeout:30000});
  await page.getByRole("button",{name:"Trang chủ",exact:true}).click();
  await page.waitForURL(base+"/");

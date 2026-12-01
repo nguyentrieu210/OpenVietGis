@@ -1,4 +1,10 @@
-import {useState} from "react";
+import {lazy,Suspense,useState} from "react";
+import {useLocation,useNavigate} from "react-router-dom";
+import {useSession} from "./session";
+import {isAuthPath,publicRoutes,type AuthMode} from "./route-policy";
+import {Spin} from "@openvietgis/ui-react/arco";
+const PublicPages=lazy(()=>import("./PublicPages"));
+const AuthDialog=lazy(()=>import("./AuthFlow").then(m=>({default:m.AuthDialog})));
 import {Button, Card, Modal, Tag} from "@openvietgis/ui-react/arco";
 import {
   IconApps, IconArrowRight, IconBook, IconCamera, IconClose, IconCode,
@@ -30,6 +36,12 @@ type Props = {
 };
 
 export default function LandingPage({preferences, onPreferences, onOpenWorkspace}: Props) {
+  const location=useLocation(),navigate=useNavigate(),{state}=useSession();
+  const authMode=isAuthPath(location.pathname)?location.pathname.slice(1) as AuthMode:null;
+  const from=location.state?.publicFrom;
+  const background=typeof from==="string"&&publicRoutes.some(p=>p===from.split(/[?#]/)[0])?from:"/";
+  const publicPath=authMode?background.split(/[?#]/)[0]:location.pathname;
+  const home=publicPath==="/";
   const lang = preferences.locale;
   const t = (vi: string, en: string) => lang === "vi" ? vi : en;
   const [donate, setDonate] = useState(false);
@@ -44,9 +56,11 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
 
   return <div className="landing">
     <a className="landing-skip" href="#main-content">{t("Chuyển đến nội dung","Skip to content")}</a>
-    <LandingHeader preferences={preferences} onPreferences={onPreferences} onOpenWorkspace={onOpenWorkspace} onDonate={()=>setDonate(true)} modalBusy={donate||capture!==null}/>
+    <LandingHeader preferences={preferences} onPreferences={onPreferences} onOpenWorkspace={onOpenWorkspace} onDonate={()=>setDonate(true)} modalBusy={donate||capture!==null||!!authMode} authenticated={state.status==="active"}/>
 
     <main id="main-content">
+      {home?<>
+
       <section className="landing-hero">
         <div className="landing-container hero-layout">
           <div className="hero-copy">
@@ -57,7 +71,7 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
               <Button size="large" type="primary" onClick={onOpenWorkspace}>
                 {t("Thử giao diện mới","Try the new workspace")} <IconArrowRight />
               </Button>
-              <Button size="large" type="outline" href="#platforms" icon={<IconDownload />}>
+              <Button size="large" type="outline" href="/download" icon={<IconDownload />}>
                 {t("Tải xuống","Downloads")}
               </Button>
             </div>
@@ -126,7 +140,7 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
           })}
         </div>
         <p className="landing-section-note">{t("Các nhóm chức năng lấy từ danh mục OpenVietGIS hiện có. Mức hỗ trợ tùy bản build, quyền và kết quả nghiệm thu.", "Capabilities follow the existing OpenVietGIS registry. Support varies by build, permissions and qualification.")}</p>
-        <Button type="outline" href={official + "/features"}>{t("Xem toàn bộ tính năng","View all features")} <IconArrowRight /></Button>
+        <Button type="outline" href="/features">{t("Xem toàn bộ tính năng","View all features")} <IconArrowRight /></Button>
       </section>
 
       <section className="landing-section landing-gallery-section" id="workflow">
@@ -160,17 +174,17 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
           <Card className="landing-platform-card" bordered={true}>
             <div className="platform-top ovg-accent" data-accent="arcoblue"><IconPublic /><Tag color="arcoblue">Web</Tag></div>
             <h3>WebGIS</h3><p>{t("Truy cập từ trình duyệt, không cần cài đặt.","Use your browser. No installation needed.")}</p>
-            <Button type="primary" href={official + "/app"}>{t("Mở WebGIS chính thức","Open official WebGIS")} <IconArrowRight /></Button>
+            <Button type="primary" href="/app">{t("Mở WebGIS","Open WebGIS")} <IconArrowRight /></Button>
           </Card>
           <Card className="landing-platform-card" bordered={true}>
             <div className="platform-top ovg-accent" data-accent="purple"><IconDesktop /><Tag color={hasStable ? "green" : "gray"}>{desktopStatus}</Tag></div>
             <h3>Desktop Studio</h3><p>{t("GIS, CAD và công cụ native. Kiểm tra hệ điều hành, chữ ký và checksum trong trung tâm tải xuống.","GIS, CAD and native tools. Check OS support, signatures and checksums in the download center.")}</p>
-            <Button type="outline" href={official + "/download"} icon={<IconDownload />}>{t("Xem bộ cài","Browse downloads")}</Button>
+            <Button type="outline" href="/download" icon={<IconDownload />}>{t("Xem bộ cài","Browse downloads")}</Button>
           </Card>
           <Card className="landing-platform-card" bordered={true}>
             <div className="platform-top ovg-accent" data-accent="cyan"><IconMobile /><Tag color="gray">{t("Đang tích hợp","In integration")}</Tag></div>
             <h3>Mobile</h3><p>{t("Thu thập dữ liệu, GNSS, khảo sát hiện trường và làm việc offline theo phạm vi đã hỗ trợ.","Field collection, GNSS, surveying and offline workflows within supported scope.")}</p>
-            <Button type="outline" href={official + "/download"}>{t("Xem tình trạng","Check availability")} <IconArrowRight /></Button>
+            <Button type="outline" href="/download">{t("Xem tình trạng","Check availability")} <IconArrowRight /></Button>
           </Card>
         </div>
         <p className="landing-section-note">{t("Tải xuống sử dụng trung tâm phát hành chính thức. Bản thử nghiệm không được quảng cáo là Stable.", "Downloads use the official release center. Preview builds are not advertised as Stable.")}</p>
@@ -183,10 +197,10 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
             <h2>{t("Nền tảng mở cho người xây dựng.","An open platform for builders.")}</h2>
             <p>{t("Mở rộng quy trình bằng SDK, plugin và MCP. Kết nối hệ thống hiện có hoặc phát triển module riêng trên hợp đồng chuẩn của OpenVietGIS.", "Extend workflows with SDKs, plugins and MCP. Integrate existing systems or build your own modules on OpenVietGIS contracts.")}</p>
             <div className="hero-actions">
-              <Button type="primary" size="large" href={official + "/docs"} icon={<IconBook />}>{t("Tài liệu phát triển","Developer docs")}</Button>
-              <Button type="outline" size="large" href={official + "/plugins"}>{t("Chợ ứng dụng","Plugin marketplace")} <IconArrowRight /></Button>
+              <Button type="primary" size="large" href="/docs" icon={<IconBook />}>{t("Tài liệu phát triển","Developer docs")}</Button>
+              <Button type="outline" size="large" href="/plugins">{t("Chợ ứng dụng","Plugin marketplace")} <IconArrowRight /></Button>
             </div>
-            <a className="landing-inline-link developer-house" href={official + "/plugins"}>{t("Khám phá plugin Quản lý và đánh số nhà","Explore the House Numbering plugin")} <IconArrowRight /></a>
+            <a className="landing-inline-link developer-house" href="/plugins">{t("Khám phá plugin Quản lý và đánh số nhà","Explore the House Numbering plugin")} <IconArrowRight /></a>
           </div>
           <div className="landing-architecture" aria-label={t("Sơ đồ kiến trúc mục tiêu","Target architecture")}>
             <div className="architecture-title"><IconCode /> OPENVIETGIS / ARCHITECTURE</div>
@@ -214,18 +228,20 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
           </div>
         </div>
       </section>
+      </>:<Suspense fallback={<div className="lab-loading"><Spin tip="OpenVietGIS"/></div>}><PublicPages path={publicPath} lang={lang} onDonate={()=>setDonate(true)}/></Suspense>}
     </main>
 
     <footer className="landing-footer">
       <div className="landing-container footer-grid">
         <div className="footer-brand"><Brand /><p>{t("Nền tảng địa không gian mã nguồn mở. Một lõi, nhiều nền tảng.", "Open-source geospatial platform. One core, multiple platforms.")}</p><small>AGPL-3.0 · {t("Phát triển tại Việt Nam","Built in Vietnam")}</small></div>
-        <div><h3>{t("Sản phẩm","Product")}</h3><a href="#features">{t("Tính năng","Features")}</a><a href="#workflow">{t("Giao diện","Workspace")}</a><a href={official + "/download"}>{t("Tải xuống","Downloads")}</a><a href={official + "/plugins"}>Plugin Marketplace</a></div>
-        <div><h3>{t("Phát triển","Develop")}</h3><a href={official + "/docs"}>{t("Tài liệu","Documentation")}</a><a href={repository}>GitHub</a><a href={doc("ROADMAP.md")}>Roadmap</a><a href={doc("SECURITY.md")}>{t("Bảo mật","Security")}</a></div>
-        <div><h3>{t("Cộng đồng","Community")}</h3><a href={repository + "/issues"}>{t("Gửi phản hồi","Report issues")}</a><a href={doc("CONTRIBUTING.md")}>{t("Đóng góp","Contribute")}</a><a href={doc("LICENSE")}>{t("Giấy phép","License")}</a><Button type="text" size="small" icon={<IconHeart />} onClick={() => setDonate(true)}>{t("Ủng hộ","Donate")}</Button></div>
+        <div><h3>{t("Sản phẩm","Product")}</h3><a href="/features">{t("Tính năng","Features")}</a><a href="/#workflow">{t("Giao diện","Workspace")}</a><a href="/download">{t("Tải xuống","Downloads")}</a><a href="/plugins">Plugin Marketplace</a></div>
+        <div><h3>{t("Phát triển","Develop")}</h3><a href="/docs">{t("Tài liệu","Documentation")}</a><a href={repository}>GitHub</a><a href={doc("ROADMAP.md")}>Roadmap</a><a href={doc("SECURITY.md")}>{t("Bảo mật","Security")}</a></div>
+        <div><h3>{t("Cộng đồng","Community")}</h3><a href="/community">{t("Cộng đồng","Community")}</a><a href="/changelog">Changelog</a><a href={repository + "/issues"}>{t("Gửi phản hồi","Report issues")}</a><a href={doc("CONTRIBUTING.md")}>{t("Đóng góp","Contribute")}</a><a href={doc("LICENSE")}>{t("Giấy phép","License")}</a><Button type="text" size="small" icon={<IconHeart />} onClick={() => setDonate(true)}>{t("Ủng hộ","Donate")}</Button></div>
       </div>
       <div className="landing-container footer-bottom"><span>© OpenVietGIS · Open source</span><span>Frontend Lab · SPEC 084 · Preview</span></div>
     </footer>
 
+    {authMode&&<Suspense fallback={<div className="lab-loading"><Spin tip="OpenVietGIS"/></div>}><AuthDialog mode={authMode} lang={lang} onClose={()=>navigate(background,{replace:true})}/></Suspense>}
     <Modal title={t("Ủng hộ OpenVietGIS","Support OpenVietGIS")} visible={donate}
       onCancel={() => setDonate(false)} footer={null} style={{width:440,maxWidth:"calc(100vw - 32px)"}} focusLock autoFocus escToExit>
       <div className="landing-donation-modal">

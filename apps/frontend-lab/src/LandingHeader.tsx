@@ -5,9 +5,9 @@ import {searchCommands} from "@openvietgis/ui-react/commands/discovery";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 import {content,repository} from "../../web-next/src/public-site/release";
 import {Brand} from "./Brand";
+import {useNavigate,useLocation} from "react-router-dom";
 import "./header.css";
 
-const official="https://openvietgis.cloud";
 const doc=(path:string)=>repository+"/blob/main/"+path;
 type Lang=Preferences["locale"];
 type Copy=Record<Lang,string>;
@@ -22,27 +22,27 @@ const visual={
   plugins:{icon:IconCode,accent:"blue"}
 } as const;
 export function featurePresentation(id:string){return visual[id as keyof typeof visual]??{icon:IconApps,accent:"arcoblue" as const};}
-const capabilities:Entry[]=content.capabilities.map(v=>({id:"feature-"+v.id,title:v.title,description:v.summary,group:product,...featurePresentation(v.id),href:"#feature-"+v.id,keywords:v.platforms.join(" ")}));
+const capabilities:Entry[]=content.capabilities.map(v=>({id:"feature-"+v.id,title:v.title,description:v.summary,group:product,...featurePresentation(v.id),href:"/features#feature-"+v.id,keywords:v.platforms.join(" ")}));
 const platforms:Entry[]=[
- {id:"webgis",title:c("WebGIS","WebGIS"),description:c("Mở bản đồ trên trình duyệt","Open maps in your browser"),group:platform,icon:IconPublic,accent:"arcoblue",href:official+"/app",keywords:"web login đăng nhập"},
- {id:"studio",title:c("Desktop Studio","Desktop Studio"),description:c("GIS, CAD và công cụ native","GIS, CAD and native tools"),group:platform,icon:IconDesktop,accent:"purple",href:"#platforms",keywords:"windows linux macos"},
- {id:"mobile",title:c("Mobile Survey","Mobile Survey"),description:c("Khảo sát và dữ liệu hiện trường","Field survey and data"),group:platform,icon:IconMobile,accent:"cyan",href:"#platforms",keywords:"android ios flutter gps gnss"},
+ {id:"webgis",title:c("WebGIS","WebGIS"),description:c("Mở bản đồ trên trình duyệt","Open maps in your browser"),group:platform,icon:IconPublic,accent:"arcoblue",href:"/app",keywords:"web login đăng nhập"},
+ {id:"studio",title:c("Desktop Studio","Desktop Studio"),description:c("GIS, CAD và công cụ native","GIS, CAD and native tools"),group:platform,icon:IconDesktop,accent:"purple",href:"/download",keywords:"windows linux macos"},
+ {id:"mobile",title:c("Mobile Survey","Mobile Survey"),description:c("Khảo sát và dữ liệu hiện trường","Field survey and data"),group:platform,icon:IconMobile,accent:"cyan",href:"/download",keywords:"android ios flutter gps gnss"},
  {id:"lab",title:c("Frontend Lab","Frontend Lab"),description:c("Thử giao diện mới · Preview","Try the new interface · Preview"),group:platform,icon:IconApps,accent:"arcoblue",action:"workspace",keywords:"workbench local giao diện"},
- {id:"downloads",title:c("Tải xuống","Downloads"),description:c("Kiểm tra bộ cài và phiên bản","Browse installers and releases"),group:platform,icon:IconDownload,accent:"green",href:"#platforms",keywords:"download installer setup"}
+ {id:"downloads",title:c("Tải xuống","Downloads"),description:c("Kiểm tra bộ cài và phiên bản","Browse installers and releases"),group:platform,icon:IconDownload,accent:"green",href:"/download",keywords:"download installer setup"}
 ];
 const developerEntries:Entry[]=[
- {id:"docs",title:c("Tài liệu","Documentation"),description:c("Hướng dẫn sử dụng và phát triển","User and developer guides"),group:developers,icon:IconBook,accent:"arcoblue",href:official+"/docs"},
+ {id:"docs",title:c("Tài liệu","Documentation"),description:c("Hướng dẫn sử dụng và phát triển","User and developer guides"),group:developers,icon:IconBook,accent:"arcoblue",href:"/docs"},
  {id:"quickstart",title:c("Bắt đầu nhanh","Quickstart"),description:c("Khởi chạy và phát triển dự án","Start and develop the project"),group:developers,icon:IconCode,accent:"cyan",href:doc("docs/QUICKSTART.md")},
  {id:"sdk",title:c("Plugin SDK","Plugin SDK"),description:c("Xây dựng tiện ích mở rộng","Build extension modules"),group:developers,icon:IconApps,accent:"purple",href:doc("docs/partner-plugin-sdk.md")},
  {id:"api",title:c("API / MCP","API / MCP"),description:c("Kết nối hệ thống và công cụ","Integrate systems and tools"),group:developers,icon:IconTool,accent:"green",href:doc("docs/developer-integrations.md")},
- {id:"architecture",title:c("Kiến trúc","Architecture"),description:c("Một Core, nhiều nền tảng","One core, multiple platforms"),group:developers,icon:IconBranch,accent:"blue",href:"#developers"},
+ {id:"architecture",title:c("Kiến trúc","Architecture"),description:c("Một Core, nhiều nền tảng","One core, multiple platforms"),group:developers,icon:IconBranch,accent:"blue",href:"/docs"},
  {id:"source",title:c("Mã nguồn GitHub","GitHub source"),description:c("Khám phá mã nguồn mở","Explore the open source"),group:developers,icon:IconGithub,accent:"arcoblue",href:repository}
 ];
 const ecosystemEntries:Entry[]=[
- {id:"market",title:c("Chợ ứng dụng","Plugin Marketplace"),description:c("Khám phá các plugin GIS","Explore GIS extensions"),group:ecosystem,icon:IconApps,accent:"purple",href:official+"/plugins"},
- {id:"house",title:c("Quản lý và đánh số nhà","House Numbering"),description:c("Plugin nghiệp vụ chính thức","Official domain plugin"),group:ecosystem,icon:IconCompass,accent:"cyan",href:official+"/plugins",keywords:"số nhà địa chỉ"},
- {id:"gallery",title:c("Giao diện thực tế","Product gallery"),description:c("Ảnh chụp GIS Studio thật","Actual GIS Studio screenshots"),group:ecosystem,icon:IconCamera,accent:"arcoblue",href:"#workflow"},
- {id:"community",title:c("Cộng đồng","Community"),description:c("Cùng xây dựng OpenVietGIS","Build OpenVietGIS together"),group:ecosystem,icon:IconPublic,accent:"green",href:"#community"},
+ {id:"market",title:c("Chợ ứng dụng","Plugin Marketplace"),description:c("Khám phá các plugin GIS","Explore GIS extensions"),group:ecosystem,icon:IconApps,accent:"purple",href:"/plugins"},
+ {id:"house",title:c("Quản lý và đánh số nhà","House Numbering"),description:c("Plugin nghiệp vụ chính thức","Official domain plugin"),group:ecosystem,icon:IconCompass,accent:"cyan",href:"/plugins",keywords:"số nhà địa chỉ"},
+ {id:"gallery",title:c("Giao diện thực tế","Product gallery"),description:c("Ảnh chụp GIS Studio thật","Actual GIS Studio screenshots"),group:ecosystem,icon:IconCamera,accent:"arcoblue",href:"/#workflow"},
+ {id:"community",title:c("Cộng đồng","Community"),description:c("Cùng xây dựng OpenVietGIS","Build OpenVietGIS together"),group:ecosystem,icon:IconPublic,accent:"green",href:"/community"},
  {id:"feedback",title:c("Báo lỗi và đề xuất","Issues and feedback"),description:c("Gửi phản hồi trên GitHub","Share feedback on GitHub"),group:ecosystem,icon:IconSafe,accent:"orange",href:repository+"/issues"},
  {id:"donate",title:c("Ủng hộ dự án","Support the project"),description:c("Đóng góp tự nguyện","Voluntary donations"),group:ecosystem,icon:IconHeart,accent:"magenta",action:"donate"}
 ];
@@ -54,8 +54,9 @@ const groups:Group[]=[
 ];
 const entries=groups.flatMap(g=>g.entries);
 const shortcuts=["lab","webgis","downloads","docs","market","gallery","feature-gis"];
-type Props={preferences:Preferences;onPreferences:(p:Preferences)=>void;onOpenWorkspace:()=>void;onDonate:()=>void;modalBusy:boolean};
-export default function LandingHeader({preferences,onPreferences,onOpenWorkspace,onDonate,modalBusy}:Props){
+type Props={preferences:Preferences;onPreferences:(p:Preferences)=>void;onOpenWorkspace:()=>void;onDonate:()=>void;modalBusy:boolean;authenticated?:boolean};
+export default function LandingHeader({preferences,onPreferences,onOpenWorkspace,onDonate,modalBusy,authenticated=false}:Props){
+ const navigate=useNavigate(),location=useLocation();
  const lang=preferences.locale,t=(vi:string,en:string)=>lang==="vi"?vi:en;
  const [open,setOpen]=useState<string|null>(null),[search,setSearch]=useState(false),[query,setQuery]=useState(""),[active,setActive]=useState(0),[mobile,setMobile]=useState(false);
  const searchTrigger=useRef<HTMLElement|null>(null),lastTrigger=useRef<HTMLElement|null>(null),restoreSearchFocus=useRef(true);
@@ -82,10 +83,8 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
    setOpen(null);setMobile(false);closeSearch(false);
    if(entry.action==="workspace"){onOpenWorkspace();return;}
    if(entry.action==="donate"){onDonate();return;}
-   if(entry.href?.startsWith("#")){
-      const target=document.getElementById(entry.href.slice(1));
-      if(target){history.pushState(null,"",entry.href);target.scrollIntoView({behavior:reduced?"auto":"smooth",block:"start"});}
-   }else if(entry.href){window.location.assign(entry.href);}
+   if(entry.href?.startsWith("/")&&!entry.href.startsWith("//"))navigate(entry.href);
+   else if(entry.href)window.location.assign(entry.href);
  }
  useEffect(()=>{
    const key=(event:KeyboardEvent)=>{
@@ -144,6 +143,7 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
        icon={switcher?<IconApps/>:undefined}>{!switcher&&<>{group.title[lang]} <IconDown className="ovg-nav-chevron"/></>}</Button>
    </Trigger>;
  }
+ useEffect(()=>{setOpen(null);setMobile(false);setSearch(false);},[location.pathname,location.search]);
  const nav=groups.slice(1);
  return <header className="landing-header ovg-header">
    <div className="landing-container landing-nav">
@@ -153,7 +153,7 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
     </Button>
     <nav className="landing-main-nav" aria-label={t("Điều hướng chính","Main navigation")}>
       {nav.map(g=>renderGroup(g))}
-      <Button className="ovg-nav-trigger ovg-download-nav" type="text" href="#platforms">{t("Tải xuống","Downloads")}</Button>
+      <Button className="ovg-nav-trigger ovg-download-nav" type="text" href="/download">{t("Tải xuống","Downloads")}</Button>
     </nav>
     <div className="landing-actions">
      <Button className="landing-github-button" type="text" href={repository} icon={<IconGithub/>} aria-label="GitHub"/>
@@ -162,17 +162,18 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
       <Button type="text" icon={preferences.theme==="dark"?<IconMoon/>:<IconSun/>} aria-label={t("Chọn giao diện sáng tối","Choose color theme")}/>
      </Dropdown>
      <Button type="text" className="landing-language" aria-label={t("Chuyển sang tiếng Anh","Switch to Vietnamese")} onClick={()=>onPreferences({...preferences,locale:lang==="vi"?"en":"vi"})}>{lang==="vi"?"EN":"VI"}</Button>
-     <Button className="landing-sign-in" type="primary" href={official+"/app"} aria-label={t("Đăng nhập WebGIS chính thức","Sign in to the official WebGIS")}>{t("Đăng nhập","Sign in")}</Button>
+     {!authenticated&&<Button className="landing-register" type="text" href="/register">{t("Đăng ký","Register")}</Button>}
+     <Button className="landing-sign-in" type="primary" href={authenticated?"/app":"/login"} aria-label={authenticated?t("Mở không gian làm việc","Open workspace"):t("Đăng nhập","Sign in")}>{authenticated?t("Mở ứng dụng","Open app"):t("Đăng nhập","Sign in")}</Button>
      <Button className="landing-menu-toggle" type="text" icon={mobile?<IconClose/>:<IconMenu/>} aria-label={t("Menu điều hướng","Navigation menu")} aria-expanded={mobile} aria-controls="landing-mobile-nav"
       onClick={()=>{lastTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setOpen(null);setMobile(v=>!v);}}/>
     </div>
    </div>
    {mobile&&<nav id="landing-mobile-nav" className="landing-mobile-nav" aria-label={t("Điều hướng di động","Mobile navigation")}>
-     {[[ "#features",t("Sản phẩm","Products")],["#workflow",t("Giao diện","Workspace")],["#platforms",t("Tải xuống","Downloads")],["#developers",t("Phát triển","Developers")],["#community",t("Cộng đồng","Community")]].map(([href,label])=><a key={href} href={href} onClick={()=>setMobile(false)}>{label}</a>)}
+     {[[ "/features",t("Sản phẩm","Products")],["/#workflow",t("Giao diện","Workspace")],["/download",t("Tải xuống","Downloads")],["/docs",t("Phát triển","Developers")],["/plugins","Plugin Marketplace"],["/community",t("Cộng đồng","Community")],["/changelog","Changelog"]].map(([href,label])=><a key={href} href={href} onClick={()=>setMobile(false)}>{label}</a>)}
      <a href={repository}>GitHub <IconLaunch/></a>
      <Button type="text" icon={<IconHeart/>} onClick={()=>{setMobile(false);onDonate();}}>{t("Ủng hộ dự án","Support the project")}</Button>
      <Button type="text" onClick={()=>onPreferences({...preferences,locale:lang==="vi"?"en":"vi"})}>{t("English","Tiếng Việt")}</Button>
-     <Button type="primary" href={official+"/app"}>{t("Đăng nhập WebGIS","Sign in to WebGIS")}</Button>
+     {!authenticated&&<Button type="text" href="/register">{t("Đăng ký","Register")}</Button>}<Button type="primary" href={authenticated?"/app":"/login"}>{authenticated?t("Mở ứng dụng","Open app"):t("Đăng nhập WebGIS","Sign in to WebGIS")}</Button>
    </nav>}
    <Modal visible={search} title={t("Tìm kiếm OpenVietGIS","Search OpenVietGIS")} footer={null} closable={false} focusLock escToExit autoFocus={false} alignCenter={false} maskClosable
     className="ovg-public-search-modal" wrapClassName="ovg-public-search-wrap" style={{width:640,maxWidth:"calc(100vw - 24px)",top:"12vh"}} onCancel={()=>closeSearch()}

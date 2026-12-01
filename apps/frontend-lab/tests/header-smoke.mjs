@@ -34,9 +34,10 @@ try{
  await page.getByText("Không tìm thấy kết quả",{exact:true}).waitFor();
  await input.fill("tai xuong");
  await page.keyboard.press("Enter");
- await page.waitForFunction(()=>location.hash==="#platforms");
+ await page.waitForURL("**/download");
  await input.waitFor({state:"hidden"});
- await page.evaluate(()=>{history.replaceState(null,"","/");window.scrollTo(0,0)});
+ await page.getByRole("link",{name:"OpenVietGIS",exact:true}).first().click();
+ await page.waitForURL(base+"/");
  await trigger.click();await input.waitFor({state:"visible"});
  await page.keyboard.press("Escape");await input.waitFor({state:"hidden"});
  await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="Tìm kiếm Ctrl K");

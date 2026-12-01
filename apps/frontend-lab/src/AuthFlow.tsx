@@ -1,0 +1,103 @@
+import {useEffect,useRef,useState} from "react";
+import {Alert,Button,Modal,Spin,Space} from "@openvietgis/ui-react/arco";
+import {IconSafe,IconArrowRight,IconLaunch} from "@openvietgis/ui-react/arco-icons";
+import {useLocation,useNavigate} from "react-router-dom";
+import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
+import {apiClient} from "./api";
+import {Brand} from "./Brand";
+import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,type AuthMode} from "./route-policy";
+import {useSession} from "./session";
+
+type Props={mode:AuthMode;lang:"vi"|"en";onClose:()=>void};
+export function AuthDialog({mode,lang,onClose}:Props){
+ const t=(vi:string,en:string)=>lang==="vi"?vi:en;
+ const navigate=useNavigate(),location=useLocation(),{refresh}=useSession();
+ const destination=safeReturnPath(new URLSearchParams(location.search).get("return_to"));
+ const [providers,setProviders]=useState<IdentityProviderSummary[]>([]),[provider,setProvider]=useState(""),[status,setStatus]=useState<"loading"|"ready"|"error">("loading"),[revision,retry]=useState(0),[notice,setNotice]=useState(""),[height,setHeight]=useState(456);
+ const frame=useRef<HTMLIFrameElement>(null),requested=useRef(false),pending=useRef(false);
+ const title=mode==="login"?t("Đăng nhập","Sign in"):mode==="register"?t("Đăng ký","Create account"):t("Quên mật khẩu","Reset password");
+ useEffect(()=>{
+  let active=true;setStatus("loading");setProvider("");setProviders([]);
+  listIdentityProviders(apiClient).then(items=>{
+   if(!active)return;
+   if(!Array.isArray(items)||!items.length){setStatus("error");return;}
+   setProviders(items);
+   const preferred=items.find(p=>p.id==="keycloak");
+   if(preferred)setProvider(preferred.id);
+   setStatus("ready");
+  }).catch(()=>{if(active)setStatus("error");});
+  return()=>{active=false;};
+ },[revision]);
+ useEffect(()=>{requested.current=false;setHeight(mode==="register"?620:456);},[mode,provider,revision]);
+ useEffect(()=>{setNotice("");},[mode,destination,revision]);
+ useEffect(()=>{
+  let active=true;
+  const receive=async(e:MessageEvent)=>{
+   if(e.origin!==window.location.origin||e.source!==frame.current?.contentWindow||!active)return;
+   if(e.data?.type==="ovg:auth-height"&&typeof e.data.height==="number"&&Number.isFinite(e.data.height))setHeight(Math.max(300,Math.min(1000,e.data.height)));
+   if(e.data?.type==="ovg:social-start")setNotice(t("Đang chuyển đến nhà cung cấp xác thực.","Opening the identity provider."));
+   if(e.data?.type==="ovg:auth-cancelled"){setNotice(t("Đã hủy đăng nhập. Hãy thử lại.","Sign-in cancelled. Please retry."));setProvider("");}
+   if(e.data?.type==="ovg:auth-complete"&&!pending.current){
+    pending.current=true;
+    try{const result=await refresh();if(!active)return;if(result.status==="active")navigate(destination,{replace:true});else setNotice(t("Không xác nhận được phiên từ máy chủ.","Server session could not be confirmed."));}
+    finally{pending.current=false;}
+   }
+  };
+  window.addEventListener("message",receive);return()=>{active=false;window.removeEventListener("message",receive);};
+ },[destination,refresh,navigate,lang]);
+ const loaded=()=>{
+  if(!frame.current||requested.current)return;
+  try{
+   const d=frame.current.contentDocument;if(!d||d.location.origin!==window.location.origin)return;
+   if(mode==="login")return;
+   // Follow Keycloak's own registered recovery/registration action; never submit credentials ourselves.
+   const link=d.querySelector<HTMLAnchorElement>(mode==="register"?"#kc-registration a":"a[href*='/login-actions/reset-credentials']");
+   if(link&&new URL(link.href).origin===window.location.origin){requested.current=true;link.click();}
+   else if(d.querySelector("#kc-form-login"))setNotice(mode==="register"?t("Nhà cung cấp chưa bật đăng ký tự phục vụ.","Self-registration is not enabled."):t("Hãy sử dụng liên kết khôi phục do Keycloak cung cấp.","Use the recovery option provided by Keycloak."));
+  }catch{/* External providers keep their own top-level consent. */}
+ };
+ const switchMode=(next:AuthMode)=>navigate(loginPath(destination,next),{replace:true,state:location.state});
+ return <Modal visible title={title+" · OpenVietGIS"} footer={null} onCancel={onClose} focusLock escToExit
+   className="lab-auth-modal" style={{width:540,maxWidth:"calc(100vw - 24px)"}}>
+   <div className="lab-auth-content">
+    <Brand/>
+    <p className="lab-auth-note"><IconSafe/> {t("Xác thực an toàn bằng dịch vụ danh tính hiện có.","Secure authentication through the existing identity service.")}</p>
+    {status==="loading"?<div className="lab-centered"><Spin tip={t("Đang kết nối dịch vụ xác thực…","Connecting to identity service…")}/></div>:
+    status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Frontend local chưa kết nối API/Keycloak. Không thể đăng nhập cho đến khi dịch vụ được kết nối.","The local frontend is not connected to API/Keycloak. Sign-in requires a working service.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
+    <>{provider==="keycloak"?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
+      {providers.filter(p=>p.id!=="keycloak"||!provider).map(p=>p.id==="keycloak"?<Button key={p.id} type="primary" long onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
+       <Button key={p.id} long href={loginEndpoint(p.id,destination)} icon={<IconArrowRight/>}>{p.display_name}</Button>)}</>}
+    {notice&&<Alert type="info" content={notice}/>}
+    {status==="ready"&&provider&&<Button type="text" href={loginEndpoint(provider,destination)} icon={<IconLaunch/>}>{t("Mở trang xác thực riêng","Open provider in a full page")}</Button>}
+    <div className="lab-auth-links">
+      {mode!=="login"&&<Button type="text" onClick={()=>switchMode("login")}>{t("Đăng nhập","Sign in")}</Button>}
+      {mode!=="register"&&<Button type="text" onClick={()=>switchMode("register")}>{t("Đăng ký","Create account")}</Button>}
+      {mode!=="forgot-password"&&<Button type="text" onClick={()=>switchMode("forgot-password")}>{t("Quên mật khẩu?","Forgot password?")}</Button>}
+    </div>
+    <Button type="text" href="https://openvietgis.cloud/" icon={<IconLaunch/>}>{t("Mở hệ thống chính thức (phiên riêng)","Open official website (separate session)")}</Button>
+   </div>
+ </Modal>;
+}
+
+export function AuthCallback({lang}:{lang:"vi"|"en"}){
+ const {refresh}=useSession(),navigate=useNavigate(),location=useLocation();
+ const t=(vi:string,en:string)=>lang==="vi"?vi:en;
+ const [status,setStatus]=useState<"checking"|"error"|"done">("checking"),[rev,retry]=useState(0);
+ const destination=safeReturnPath(new URLSearchParams(location.search).get("return_to")??(isProtectedPath(location.pathname)?location.pathname+location.search+location.hash:null));
+ useEffect(()=>{
+  let alive=true;
+  const password=new URLSearchParams(location.search).get("password_result");
+  if(password){if(window.parent!==window)window.parent.postMessage({type:"ovg:password-result",result:password},window.location.origin);else navigate("/app/account",{replace:true});return;}
+  refresh().then(result=>{
+    if(!alive)return;
+    if(result.status!=="active"){setStatus("error");return;}
+    setStatus("done");
+    if(window.parent!==window)window.parent.postMessage({type:"ovg:auth-complete"},window.location.origin);
+    else navigate(destination,{replace:true});
+  });
+  return()=>{alive=false;};
+ },[destination,refresh,navigate,rev,location.search]);
+ return <main className="lab-auth-standalone"><Brand/><h1>{t("Hoàn tất xác thực","Complete sign-in")}</h1>
+ {status==="checking"?<Spin tip={t("Đang xác nhận phiên…","Confirming session…")}/>:status==="done"?<Alert type="success" content={t("Máy chủ đã xác nhận phiên đăng nhập.","The server confirmed your session.")}/>:<><Alert type="error" content={t("Không xác minh được phiên đăng nhập.","Could not verify the session.")}/><Space><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button><Button href={loginPath(destination)}>{t("Đăng nhập lại","Sign in again")}</Button></Space></>}
+ </main>;
+}
