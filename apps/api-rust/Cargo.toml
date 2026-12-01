@@ -18,6 +18,7 @@ default = ["house-numbering"]
 e11-candidate = []
 mobile-auth-candidate = []
 desktop-auth-candidate = []
+spec085-rebase-candidate = []
 house-numbering = ["dep:ovg-module-house-numbering", "dep:qrcodegen"]
 
 [dependencies]

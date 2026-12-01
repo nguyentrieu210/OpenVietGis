@@ -76,4 +76,4 @@ Conceptual architecture; not a claim that every host has converged.
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
 
 
-**Active specifications:** [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.
+**Active specifications:** [SPEC 084 — Unified Frontend](specs/084-product-architecture/spec.md) · [SPEC 085 — Unified Rust Backend & Identity/Kanidm](specs/085-native-identity-kanidm/spec.md). Historical specs remain accessible through [the pinned archive](docs/spec-history.md); historical links are not release qualification.

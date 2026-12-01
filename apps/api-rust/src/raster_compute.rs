@@ -1,4 +1,4 @@
-//! E09 compute control plane. GDAL/PROJ/NumPy remain bounded format engines,
+//! E09 compute control plane. GDAL/PROJ run through the bounded Rust raster worker,
 //! while Rust owns authentication, validation, quota, artifacts and transactions.
 
 use axum::body::to_bytes;
@@ -34,9 +34,6 @@ const MIB: usize = 1024 * 1024;
 const MAX_INPUT: usize = 64 * MIB;
 const MAX_COMBINED: usize = 96 * MIB;
 const MAX_OUTPUT: usize = 128 * MIB;
-const WORKER: &str = include_str!("../../api/openvietgis_api/adapters/formats/raster_worker.py");
-const PERSISTENT: &str =
-    include_str!("../../api/openvietgis_api/adapters/formats/persistent_raster_worker.py");
 static GATE: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -167,48 +164,16 @@ pub(crate) fn worker_nonroot() -> bool {
         .is_some_and(|uid| uid != 0)
 }
 
-async fn worker(
+async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
+    native_worker_with_timeout(scratch, args, 28, output_limit).await
+}
+
+async fn native_worker_with_timeout(
     scratch: &Scratch,
-    script: &str,
-    args: &[String],
-    persistent: bool,
+    args: &[&OsStr],
     seconds: u64,
     output_limit: usize,
 ) -> Result<Value> {
-    if !worker_nonroot() {
-        return Err(invalid(
-            "Raster worker requires an unprivileged Linux runtime",
-        ));
-    }
-    for (name, source) in [
-        ("raster_worker.py", WORKER),
-        ("persistent_raster_worker.py", PERSISTENT),
-    ] {
-        tokio::fs::write(scratch.path(name), source)
-            .await
-            .map_err(|_| invalid("Raster worker unavailable"))?;
-    }
-    let mut cmd = tokio::process::Command::new("/usr/bin/python3");
-    cmd.args(["-E", "-s", "-B"])
-        .arg(scratch.path(script))
-        .args(args)
-        .current_dir(&scratch.0)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &scratch.0)
-        .env("LANG", "C.UTF-8")
-        .env("PROJ_NETWORK", "OFF")
-        .env("GDAL_NUM_THREADS", "1")
-        .env("OPENBLAS_NUM_THREADS", "1")
-        .env("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-        .env("GDAL_PAM_ENABLED", "NO");
-    if persistent {
-        cmd.env("OVG_RASTER_PERSIST", "1");
-    }
-    run_worker(cmd, scratch, seconds, output_limit).await
-}
-
-async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
     let worker = std::env::current_exe()
         .map_err(|_| invalid("Raster worker unavailable"))?
         .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
@@ -232,7 +197,7 @@ async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) 
             cmd.env(key, value);
         }
     }
-    run_worker(cmd, scratch, 28, output_limit).await
+    run_worker(cmd, scratch, seconds, output_limit).await
 }
 
 async fn run_worker(
@@ -810,19 +775,18 @@ async fn store(
     )
     .await
     .map_err(|_| invalid("Raster workspace unavailable"))?;
-    let mut metadata = worker(
+    let mut metadata = native_worker_with_timeout(
         &scratch,
-        "persistent_raster_worker.py",
         &[
-            staged[0].clone(),
-            staged[1].clone(),
-            method.to_owned(),
-            a.to_string(),
-            b.to_string(),
-            scratch.0.to_string_lossy().into_owned(),
-            config.to_string_lossy().into_owned(),
+            OsStr::new("--store"),
+            OsStr::new(&staged[0]),
+            OsStr::new(&staged[1]),
+            OsStr::new(method),
+            OsStr::new(&a.to_string()),
+            OsStr::new(&b.to_string()),
+            scratch.0.as_os_str(),
+            config.as_os_str(),
         ],
-        true,
         65,
         4 * MIB,
     )
@@ -935,30 +899,42 @@ async fn report(
     read.commit().await?;
     let scratch = Scratch::create()?;
     let source = scratch.stage("source.tif", &data, MAX_INPUT).await?;
-    let config = scratch.path("config.json");
-    tokio::fs::write(
-        &config,
-        json!({"zones": zones, "interval": interval}).to_string(),
-    )
-    .await
-    .map_err(|_| invalid("Raster workspace unavailable"))?;
-    let result = worker(
-        &scratch,
-        "persistent_raster_worker.py",
-        &[
-            source.to_string_lossy().into_owned(),
-            "-".to_owned(),
-            method.to_owned(),
-            band.to_string(),
-            "1".to_owned(),
-            scratch.0.to_string_lossy().into_owned(),
-            config.to_string_lossy().into_owned(),
-        ],
-        true,
-        65,
-        4_000_000,
-    )
-    .await?;
+    let result = if let Some(interval) = interval {
+        // E09 contour uses the existing bounded native GDAL worker; never
+        // fall back to the interpreter if the native operation fails.
+        native_worker_with_timeout(
+            &scratch,
+            &[
+                OsStr::new("--contour"),
+                source.as_os_str(),
+                OsStr::new(&band.to_string()),
+                OsStr::new(&interval.to_string()),
+            ],
+            65,
+            4_000_000,
+        )
+        .await?
+    } else {
+        let config = scratch.path("config.json");
+        tokio::fs::write(
+            &config,
+            json!({"zones": zones, "interval": null}).to_string(),
+        )
+        .await
+        .map_err(|_| invalid("Raster workspace unavailable"))?;
+        native_worker_with_timeout(
+            &scratch,
+            &[
+                OsStr::new("--zonal"),
+                source.as_os_str(),
+                OsStr::new(&band.to_string()),
+                config.as_os_str(),
+            ],
+            65,
+            4_000_000,
+        )
+        .await?
+    };
     let mut read = authorize(&state, &auth, ids, false).await?;
     if raster::file_size(&mut read, id).await?.is_none() {
         return Err(detail(

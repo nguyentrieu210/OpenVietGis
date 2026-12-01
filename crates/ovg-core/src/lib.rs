@@ -1,5 +1,7 @@
 //! Core domain types, error contracts, and explicit CRS registry for OpenVietGIS.
 
+pub mod cad_placement;
+pub mod collaboration;
 pub mod crs;
 pub mod domain;
 pub mod error;

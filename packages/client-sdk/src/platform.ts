@@ -398,6 +398,8 @@ export function commitChangeset(
     base_content_revision: string;
     base_schema_revision?: string;
     prevent_overlap?: boolean;
+    /** SPEC 085 candidate profile. Use only when explicitly enabled/qualified by the host. */
+    rebase_policy?: "independent-attributes-v1";
     operation_id: string;
     summary: string;
     operations: Array<{
