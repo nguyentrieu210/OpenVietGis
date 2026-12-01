@@ -1,0 +1,26 @@
+# SPEC 085 R2 — Independent attribute rebase, candidate v1
+
+Scope: the Revision & Conflict group, not the full SPEC 085. Governing requirements: [SPEC 085 Revision 2](../../specs/085-unified-rust-native-backend/spec.md), especially 05A, 06, 06A and 09A; inherited SPEC 064/073/074/083. Starting source: 670366d25141fe5e852a3bd7501e06e9eab053e6.
+
+## Contract and safety boundary
+
+- Existing POST /api/v1/organizations/{organization_id}/projects/{project_id}/sources/{source_id}/changesets remains strict by default, with its existing request/receipt/error contract.
+- Development candidate only: build the Rust API with Cargo feature `spec085-rebase-candidate` and submit explicit `"rebase_policy":"independent-attributes-v1"` in the existing body. Default builds reject that field. The SDK type permits an explicit opt-in; no host capability is advertised and no production gateway is changed.
+- v1 covers authenticated unrestricted human Web editors, native WGS84 sources, 1–32 attribute-only updates with complete stable field-ID maps, explicit content/schema pins and at most 32 KiB per submitted field map. No geometry edits, create/delete, scoped accounts, native-managed or service credentials, or combining this profile with prevent_overlap. Legacy operations remain unaffected.
+- The original request (including the policy and original base) is bound to the persisted audit digest before any effective operation is computed. Same operation ID + same original payload replays the stored receipt; different payload/policy conflicts. Unknown operation outcomes use the existing receipt rules, not automatic replacement. Effective committed base is the locked current source revision; audit metadata retains the original submitted base and policy.
+- Under the existing changeset source write lock, verify a continuous opaque revision chain (max 128 links), catalog continuity, audit-pinned schema, complete journal counts and ordinal bounds. Read only targeted feature snapshots, bounded to 256 entries and 32 KiB per historical attribute map. Target create/delete or intervening target geometry changes block. Compare continuous historical snapshots with the current row. Incomplete/unprovable history blocks.
+- Canonical field-map merge in ovg-core keeps independent edits and accepts convergent same values, distinguishes explicit null from missing fields, and reports conflicting fields without partial apply. All effective edits use the existing commit transaction, typed validation, relation checks, feature leases, history, outbox and receipt; no second write path. Existing project/source locks and a fresh web session check are retained; broader concurrent revoke/expiry, ACL and native lease behavior still requires integration qualification.
+- New errors: REBASE_PROFILE_FORBIDDEN (403), REBASE_PROFILE_UNSUPPORTED / REBASE_COMPLETE_SNAPSHOT_REQUIRED (422), REBASE_HISTORY_UNAVAILABLE / FEATURE_REBASE_CONFLICT (409). Existing OPERATION_ID_CONFLICT, STALE_SCHEMA_REVISION, FEATURE_LOCKED, RELATION_CONSTRAINT and NO_MATERIAL_CHANGE still apply. All-redundant merged updates retain existing NO_MATERIAL_CHANGE behavior.
+
+## Verification
+
+Windows Rust 1.85.1 (MSVC), locked offline workspace, candidate working tree based on 670366d2:
+- `cargo test --locked --offline -p ovg-core -p ovg-storage --lib -j 2`: 10 + 68 passed, zero failed.
+- `cargo test --locked --offline -p openvietgis-api-rust --lib editing::tests --features spec085-rebase-candidate -j 2`: 2 passed, zero failed (enabled profile parser and legacy authentication-order regression).
+- `cargo check --locked --offline -p openvietgis-api-rust --features spec085-rebase-candidate -j 2` and default `cargo check --locked --offline -p openvietgis-api-rust -j 2`: passed; existing unused-code/import warnings remain.
+- `cargo test --locked --offline -p ovg-storage --test spec085_attribute_rebase -j 2`: integration test compiled, one test ignored; no database execution. Windows has no local Docker/PostGIS fixture; VPS1 has constrained available resources and existing unrelated QA containers. No live or shared fixture was changed.
+These are targeted source-level tests, not a fresh CI/integrated release result.
+
+Real PostGIS test: `cargo test --locked -p ovg-storage --test spec085_attribute_rebase -- --ignored`. Run only with explicitly isolated disposable migrated database, an editable WGS84 source with E03 schema (code, ward, metric_val, active), no extra relation constraints and two distinct current human editors. Set OVG085_TEST_ISOLATED=1 and OVG085_TEST_RUNTIME_URL, ORG, PROJECT, SOURCE, ACTOR_A, SESSION_A, ACTOR_B, SESSION_B, BASE, SCHEMA (all with the OVG085_TEST_ prefix). Supply current source content and schema pins. The test mutates the fixture; never run on live or shared operational data.
+
+The test checks stale legacy rejection, independent same-feature field merge, distinct-feature rebase, persisted same-ID receipt, changed-payload conflict, failed mixed batch atomicity and unprovable history. The exact database execution, HTTP/PostGIS profile, concurrent real editors, scoped/native offline authorization, topology-changing rebase, device sync, project lifecycle, regions, branching, performance, reverse-host and full integration/CI gates remain open. Do not advertise the capability or enable the candidate for production until qualified.
