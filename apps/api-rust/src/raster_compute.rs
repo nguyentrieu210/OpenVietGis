@@ -462,27 +462,23 @@ async fn analyze(
     let scratch = Scratch::create()?;
     let src = scratch.stage("source.tif", source, 32 * MIB).await?;
     let second = match other {
-        Some(bytes) => scratch
-            .stage("second.tif", bytes, 32 * MIB)
-            .await?
-            .to_string_lossy()
-            .into_owned(),
-        None => "-".to_owned(),
+        Some(bytes) => scratch.stage("second.tif", bytes, 32 * MIB).await?,
+        None => PathBuf::from("-"),
     };
     let output = scratch.path("result.tif");
-    let mut value = worker(
+    let a = a.to_string();
+    let b = b.to_string();
+    let mut value = native_worker(
         &scratch,
-        "raster_worker.py",
         &[
-            src.to_string_lossy().into_owned(),
-            second,
-            method.to_owned(),
-            a.to_string(),
-            b.to_string(),
-            output.to_string_lossy().into_owned(),
+            OsStr::new("--analyze"),
+            src.as_os_str(),
+            second.as_os_str(),
+            OsStr::new(method),
+            OsStr::new(&a),
+            OsStr::new(&b),
+            output.as_os_str(),
         ],
-        false,
-        28,
         4 * MIB,
     )
     .await?;

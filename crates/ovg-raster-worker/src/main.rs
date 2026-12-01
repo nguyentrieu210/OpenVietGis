@@ -3,6 +3,7 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use serde_json::{json, Value};
 use std::{error::Error, ffi::CString, path::Path, ptr};
 
+mod analyze;
 mod georeference;
 mod preview;
 
@@ -277,6 +278,32 @@ fn run() -> Result<Value> {
     unsafe {
         gdal_sys::GDALSetCacheMax64(32 * 1024 * 1024);
         gdal_sys::OSRSetPROJEnableNetwork(0);
+    }
+    if first == "--analyze" {
+        let rest: Vec<_> = args.collect();
+        if rest.len() != 6 {
+            return Err("Expected source, second, method, bands and output".into());
+        }
+        let second = (rest[1] != "-").then(|| Path::new(&rest[1]));
+        let method = rest[2].to_str().ok_or("Unsupported operation")?;
+        let band = |value: &std::ffi::OsStr| -> Result<usize> {
+            let n = value
+                .to_str()
+                .ok_or("Band index outside raster")?
+                .parse::<usize>()?;
+            if !(1..=16).contains(&n) {
+                return Err("Band index outside raster".into());
+            }
+            Ok(n)
+        };
+        return analyze::analyze(
+            Path::new(&rest[0]),
+            second,
+            method,
+            band(&rest[3])?,
+            band(&rest[4])?,
+            Path::new(&rest[5]),
+        );
     }
     match (args.next(), args.next(), args.next(), args.next()) {
         (None, None, None, None) => terrain(Path::new(&first)),

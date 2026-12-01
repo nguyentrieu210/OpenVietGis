@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io, path::Path};
 
-fn percentile(sorted: &[f64], fraction: f64) -> f64 {
+pub(super) fn percentile(sorted: &[f64], fraction: f64) -> f64 {
     let index = (sorted.len() - 1) as f64 * fraction;
     let lower = sorted[index.floor() as usize];
     let upper = sorted[index.ceil() as usize];
