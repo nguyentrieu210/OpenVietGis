@@ -44,7 +44,7 @@ pub fn encode_textured(
         return Err(Error::Invalid);
     }
     drop(decoded);
-    encode_inner(mesh, epsg, max_bytes, Some((jpeg, "image/jpeg")))
+    encode_inner(mesh, epsg, max_bytes, Some((jpeg, "image/jpeg", false)))
 }
 pub(super) fn encode_png_atlas(
     mesh: &Mesh,
@@ -53,13 +53,22 @@ pub(super) fn encode_png_atlas(
     max_bytes: u64,
 ) -> Result<Vec<u8>, Error> {
     // Internal only: caller constructs PNG from bounded validated RGB.
-    encode_inner(mesh, epsg, max_bytes, Some((png, "image/png")))
+    encode_inner(mesh, epsg, max_bytes, Some((png, "image/png", false)))
+}
+/// Internal path for the verified, same-grid RGBA orthomosaic PNG.
+pub(super) fn encode_png_rgba(
+    mesh: &Mesh,
+    epsg: u16,
+    png: &[u8],
+    max_bytes: u64,
+) -> Result<Vec<u8>, Error> {
+    encode_inner(mesh, epsg, max_bytes, Some((png, "image/png", true)))
 }
 fn encode_inner(
     mesh: &Mesh,
     epsg: u16,
     max_bytes: u64,
-    texture: Option<(&[u8], &str)>,
+    texture: Option<(&[u8], &str, bool)>,
 ) -> Result<Vec<u8>, Error> {
     if epsg == 0
         || epsg >= 32767
@@ -121,7 +130,7 @@ fn encode_inner(
             bin.extend(i.to_le_bytes());
         }
     }
-    if let Some((image, _)) = texture {
+    if let Some((image, _, _)) = texture {
         bin.extend(image);
         while bin.len() % 4 != 0 {
             bin.push(0);
@@ -137,7 +146,7 @@ fn encode_inner(
  "accessors":[{"bufferView":0,"componentType":5126,"count":nv,"type":"VEC3","min":lo,"max":hi},
  {"bufferView":1,"componentType":5126,"count":nv,"type":"VEC2"},
  {"bufferView":2,"componentType":5125,"count":ni,"type":"SCALAR"}]});
-    if let Some((_, mime)) = texture {
+    if let Some((_, mime, masked)) = texture {
         doc["extensionsUsed"] = json!(["KHR_materials_unlit"]);
         doc["extensionsRequired"] = json!(["KHR_materials_unlit"]);
         doc["bufferViews"]
@@ -148,6 +157,10 @@ fn encode_inner(
         doc["samplers"] = json!([{"magFilter":9729,"minFilter":9729,"wrapS":33071,"wrapT":33071}]);
         doc["textures"] = json!([{"source":0,"sampler":0}]);
         doc["materials"] = json!([{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":0},"metallicFactor":0.,"roughnessFactor":1.},"extensions":{"KHR_materials_unlit":{}}}]);
+        if masked {
+            doc["materials"][0]["alphaMode"] = json!("MASK");
+            doc["materials"][0]["alphaCutoff"] = json!(0.5);
+        }
         doc["meshes"][0]["primitives"][0]["material"] = json!(0);
     }
     let mut j = serde_json::to_vec(&doc).map_err(|_| Error::Serialization)?;

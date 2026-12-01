@@ -909,6 +909,15 @@ mod native {
                 max_triangles: 128,
                 max_edge_z: 10.,
                 include_3d_tiles: true,
+                texture: true,
+                lod: Some(windows_export::LodPolicy {
+                    steps: 2,
+                    first_cell_m: 2.,
+                    max_displacement_m: 4.,
+                    max_uv_delta: 0.5,
+                    max_work_bytes: 1 << 20,
+                }),
+                las_scale_m: Some(0.001),
             };
             let export = |dest: &Path,
                           surface: &windows_dense::SurfaceReceipt,
@@ -939,7 +948,20 @@ mod native {
             };
             let delivery = temp.0.join("delivery");
             let exported = export(&delivery, &result, export_policy).unwrap();
-            assert_eq!(exported.artifacts.len(), 6);
+            assert!(exported.textured);
+            assert_eq!(exported.las_points, Some(dense.points));
+            assert_eq!(exported.las_scale_m, Some(0.001));
+            assert!(
+                exported.lod_levels >= 2,
+                "safe reduction must produce a coarser level: {}",
+                exported.lod_levels
+            );
+            println!(
+                "texture and LOD fixture: {} levels, {} LAS points",
+                exported.lod_levels,
+                exported.las_points.unwrap()
+            );
+            assert_eq!(exported.artifacts.len(), 8 + exported.lod_levels);
             assert_eq!(exported.ortho_covered, 81);
             assert_eq!(exported.mesh_triangles, 128);
             assert_eq!(exported.epsg, 32648);
@@ -963,12 +985,53 @@ mod native {
             }
             let mesh = fs::read(delivery.join("terrain.glb")).unwrap();
             assert_eq!(&mesh[..4], b"glTF");
+            let glb_doc = |bytes: &[u8]| {
+                let size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+                serde_json::from_slice::<serde_json::Value>(&bytes[20..20 + size]).unwrap()
+            };
+            let doc = glb_doc(&mesh);
+            assert_eq!(doc["images"][0]["mimeType"], "image/png");
+            assert_eq!(doc["materials"][0]["alphaMode"], "MASK");
+            let manifest: crate::photogrammetry::mesh_lod::Manifest =
+                serde_json::from_slice(&fs::read(delivery.join("lod/mesh-lod.json")).unwrap())
+                    .unwrap();
+            assert_eq!(manifest.levels.len(), exported.lod_levels);
+            assert_eq!(
+                manifest.levels[0].sha256,
+                crate::photogrammetry::disk_store::hash(&mesh)
+            );
+            for level in &manifest.levels {
+                let bytes = fs::read(delivery.join("lod/objects").join(&level.sha256)).unwrap();
+                assert_eq!(
+                    crate::photogrammetry::disk_store::hash(&bytes),
+                    level.sha256
+                );
+                assert_eq!(glb_doc(&bytes)["materials"][0]["alphaMode"], "MASK");
+            }
+            let las = fs::read(delivery.join("cloud.las")).unwrap();
+            assert_eq!(&las[..4], b"LASF");
+            assert_eq!(las.len() as u64, 321 + 26 * dense.points);
+            assert_eq!(
+                u32::from_le_bytes(las[107..111].try_into().unwrap()) as u64,
+                dense.points
+            );
+            let x = i32::from_le_bytes(las[321..325].try_into().unwrap());
+            let y = i32::from_le_bytes(las[325..329].try_into().unwrap());
+            assert_eq!(x, 500);
+            assert_eq!(y, -8500);
+            assert_eq!(las[321 + 14], 9);
+            assert_eq!(las[321 + 15], 1);
+
             let tileset: serde_json::Value =
                 serde_json::from_slice(&fs::read(delivery.join("tileset.json")).unwrap()).unwrap();
             let uri = tileset["root"]["children"][0]["content"]["uri"]
                 .as_str()
                 .unwrap();
             assert!(delivery.join(uri).is_file());
+            assert_eq!(
+                glb_doc(&fs::read(delivery.join(uri)).unwrap())["materials"][0]["alphaMode"],
+                "MASK"
+            );
             assert!(delivery.join("export-receipt.json").is_file());
             assert!(!delivery.join(".ortho-work").exists());
             assert!(export(&delivery, &result, export_policy).is_err());

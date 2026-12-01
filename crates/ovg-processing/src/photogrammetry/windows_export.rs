@@ -29,6 +29,14 @@ pub struct Request<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct LodPolicy {
+    pub steps: u8,
+    pub first_cell_m: f64,
+    pub max_displacement_m: f64,
+    pub max_uv_delta: f64,
+    pub max_work_bytes: u64,
+}
+#[derive(Debug, Clone, Copy)]
 pub struct Policy {
     pub render: pipeline::Policy,
     pub images: jpeg_source::Policy,
@@ -39,6 +47,12 @@ pub struct Policy {
     pub max_triangles: usize,
     pub max_edge_z: f32,
     pub include_3d_tiles: bool,
+    /// Drape the exact orthomosaic, including its nodata alpha mask.
+    pub texture: bool,
+    /// Independent safe-reduction ladder; unsafe candidates are skipped.
+    pub lod: Option<LodPolicy>,
+    /// LAS coordinate quantization in metres; not a survey accuracy claim.
+    pub las_scale_m: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -57,6 +71,14 @@ pub enum Error {
     Mesh(super::mesh::Error),
     Glb(super::glb_export::Error),
     Tiles(super::tileset::Error),
+    Texture(super::texture_atlas::Error),
+    Lod(super::mesh_lod::Error),
+    Las(super::las_export::StreamError),
+}
+impl From<super::mesh_lod::Error> for Error {
+    fn from(e: super::mesh_lod::Error) -> Self {
+        Self::Lod(e)
+    }
 }
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
@@ -69,6 +91,8 @@ pub enum Stage {
     Elevation,
     Orthomosaic,
     Mesh,
+    Lod,
+    PointCloud,
     Tiles,
     Complete,
 }
@@ -100,6 +124,14 @@ pub struct Receipt {
     pub ortho_pixels: u64,
     pub mesh_vertices: usize,
     pub mesh_triangles: usize,
+    #[serde(default)]
+    pub textured: bool,
+    #[serde(default)]
+    pub lod_levels: usize,
+    #[serde(default)]
+    pub las_points: Option<u64>,
+    #[serde(default)]
+    pub las_scale_m: Option<f64>,
     pub artifacts: Vec<Artifact>,
 }
 
@@ -177,6 +209,52 @@ fn validate(r: &Request<'_>) -> Result<(), Error> {
     {
         return Err(Error::Limit);
     }
+    let texture_work = if p.texture {
+        n.checked_mul(24)
+            .and_then(|v| v.checked_add(p.max_file_bytes.checked_mul(2)?))
+            .ok_or(Error::Limit)?
+    } else {
+        0
+    };
+    if mesh_mem.checked_add(texture_work).is_none_or(|v| v > host) {
+        return Err(Error::Limit);
+    }
+    if let Some(lod) = p.lod {
+        if !(1..=6).contains(&lod.steps)
+            || !lod.first_cell_m.is_finite()
+            || lod.first_cell_m <= 0.
+            || !lod.max_displacement_m.is_finite()
+            || lod.max_displacement_m <= 0.
+            || !lod.max_uv_delta.is_finite()
+            || !(0. ..=1.).contains(&lod.max_uv_delta)
+            || lod.max_work_bytes == 0
+            || lod.first_cell_m * 2f64.powi(i32::from(lod.steps) - 1) > 100_000.
+        {
+            return Err(Error::Invalid);
+        }
+        if mesh_mem
+            .checked_add(texture_work)
+            .and_then(|v| v.checked_add(lod.max_work_bytes))
+            .is_none_or(|v| v > host)
+        {
+            return Err(Error::Limit);
+        }
+    }
+    if let Some(scale) = p.las_scale_m {
+        if !scale.is_finite() || !(0.000001..=1.).contains(&scale) {
+            return Err(Error::Invalid);
+        }
+        if r.dense.points == 0
+            || r.dense.points > u32::MAX as u64
+            || r.dense
+                .points
+                .checked_mul(26)
+                .and_then(|v| v.checked_add(321))
+                .is_none_or(|v| v > p.max_file_bytes || v > p.max_total_bytes)
+        {
+            return Err(Error::Limit);
+        }
+    }
     Ok(())
 }
 
@@ -200,8 +278,8 @@ pub fn run(
 #[cfg(windows)]
 mod native {
     use super::super::{
-        disk_store, geotiff, glb_export, mesh, mosaic_export, ortho, tileset, windows_dense,
-        windows_worker,
+        disk_store, geotiff, glb_export, las_export, mesh, mesh_lod, mesh_simplify, mosaic_export,
+        ortho, texture_atlas, tileset, windows_dense, windows_worker,
     };
     use super::*;
     use std::{
@@ -365,6 +443,71 @@ mod native {
         deadline: &'a Deadline<'a>,
     }
     impl Writer<'_> {
+        fn admit(&self, size: u64) -> Result<(), Error> {
+            self.deadline.check()?;
+            if size == 0
+                || size > self.policy.max_file_bytes
+                || self
+                    .bytes
+                    .checked_add(size)
+                    .is_none_or(|v| v > self.policy.max_total_bytes)
+            {
+                return Err(Error::Limit);
+            }
+            Ok(())
+        }
+        fn write_las(
+            &mut self,
+            r: &Request<'_>,
+            worker: &Path,
+            grid: ortho::Grid,
+            scale: f64,
+        ) -> Result<u64, Error> {
+            let size = r
+                .dense
+                .points
+                .checked_mul(26)
+                .and_then(|v| v.checked_add(321))
+                .ok_or(Error::Limit)?;
+            self.admit(size)?;
+            let path = self.root.join("cloud.las");
+            let source = worker.join("dense/fused.ply");
+            windows_worker::plain_path(worker, &source, false).map_err(|_| Error::Invalid)?;
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            let receipt = las_export::write_fused(
+                File::open(source)?,
+                &mut file,
+                r.cloud_policy,
+                r.alignment.transform(),
+                r.dense.points,
+                r.surface.epsg,
+                scale,
+                [grid.origin_x, grid.origin_y, f64::from(r.surface.dsm.min_z)],
+                self.policy.max_file_bytes,
+                || self.deadline.check().is_err(),
+            )
+            .map_err(Error::Las)?;
+            file.sync_all()?;
+            drop(file);
+            if receipt.bytes != size {
+                return Err(Error::Invalid);
+            }
+            self.deadline.check()?;
+            let sha = flight::cloud_fingerprint(&path, size, self.deadline.cancel)
+                .map_err(|_| Error::Invalid)?;
+            verify_file(&self.root, &path, size, &sha, self.deadline)?;
+            self.bytes += size;
+            self.artifacts.push(Artifact {
+                path: "cloud.las".into(),
+                bytes: size,
+                sha256: sha,
+            });
+            Ok(receipt.points)
+        }
         fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
             self.deadline.check()?;
             let size = bytes.len() as u64;
@@ -529,6 +672,20 @@ mod native {
             return Err(Error::Invalid);
         }
         w.write("orthomosaic.tif", &mosaic)?;
+        let png = if p.texture {
+            Some(
+                texture_atlas::rgba_png(
+                    grid.width,
+                    grid.height,
+                    &mosaic[304..],
+                    p.max_file_bytes,
+                    || d.check().is_err(),
+                )
+                .map_err(Error::Texture)?,
+            )
+        } else {
+            None
+        };
         drop(mosaic);
         drop(store);
         // Only remove our own fresh internal scratch after the assembled output is verified.
@@ -545,15 +702,91 @@ mod native {
             p.max_edge_z,
         )
         .map_err(Error::Mesh)?;
-        let glb = glb_export::encode(&mesh, s.epsg, p.max_file_bytes).map_err(Error::Glb)?;
+        let encode_mesh = |m: &mesh::Mesh| {
+            match &png {
+                Some(image) => glb_export::encode_png_rgba(m, s.epsg, image, p.max_file_bytes),
+                None => glb_export::encode(m, s.epsg, p.max_file_bytes),
+            }
+            .map_err(Error::Glb)
+        };
+        let glb = encode_mesh(&mesh)?;
         w.write("terrain.glb", &glb)?;
+        let base_hash = disk_store::hash(&glb);
         drop(glb);
         progress(Stage::Mesh, 1, 1);
+        let mut lod_levels = 0usize;
+        if let Some(policy) = p.lod {
+            d.check()?;
+            progress(Stage::Lod, 0, u64::from(policy.steps) + 1);
+            let policies: Vec<_> = (0..policy.steps)
+                .map(|i| mesh_simplify::Policy {
+                    cell_size: policy.first_cell_m * 2f64.powi(i32::from(i)),
+                    max_displacement: policy.max_displacement_m,
+                    max_uv_delta: policy.max_uv_delta,
+                    min_normal_cos: 0.5,
+                    feature_normal_cos: 0.8,
+                    max_vertices: p.max_vertices,
+                    max_triangles: p.max_triangles,
+                    max_work_bytes: policy.max_work_bytes,
+                })
+                .collect();
+            fs::create_dir(output.join("lod"))?;
+            fs::create_dir(output.join("lod/objects"))?;
+            let mut manifest = mesh_lod::Manifest {
+                version: 1,
+                input_sha256: base_hash,
+                epsg: s.epsg,
+                origin: mesh.origin,
+                levels: vec![],
+            };
+            mesh_lod::visit_levels::<Error>(
+                &mesh,
+                &policies,
+                || d.check().is_err(),
+                |m, error| {
+                    let bytes = encode_mesh(m)?;
+                    let sha = disk_store::hash(&bytes);
+                    w.write(&format!("lod/objects/{sha}"), &bytes)?;
+                    manifest.levels.push(mesh_lod::Level {
+                        level: manifest.levels.len() as u32,
+                        vertices: m.vertices.len() as u64,
+                        triangles: m.triangles.len() as u64,
+                        max_displacement: error,
+                        sha256: sha,
+                        bytes: bytes.len() as u64,
+                    });
+                    progress(
+                        Stage::Lod,
+                        manifest.levels.len() as u64,
+                        u64::from(policy.steps) + 1,
+                    );
+                    Ok(())
+                },
+            )?;
+            lod_levels = manifest.levels.len();
+            w.write(
+                "lod/mesh-lod.json",
+                &serde_json::to_vec(&manifest).map_err(|_| Error::Invalid)?,
+            )?;
+        }
+        let las_points = if let Some(scale) = p.las_scale_m {
+            progress(Stage::PointCloud, 0, r.dense.points);
+            let count = w.write_las(&r, &worker, grid, scale)?;
+            progress(Stage::PointCloud, count, r.dense.points);
+            Some(count)
+        } else {
+            None
+        };
         if p.include_3d_tiles {
             d.check()?;
             progress(Stage::Tiles, 0, 1);
-            let (leaf, glb) =
-                tileset::terrain_leaf(&mesh, s.epsg, p.max_file_bytes).map_err(Error::Tiles)?;
+            let (leaf, glb) = match &png {
+                Some(image) => {
+                    tileset::terrain_leaf_textured(&mesh, s.epsg, p.max_file_bytes, image)
+                }
+                None => tileset::terrain_leaf(&mesh, s.epsg, p.max_file_bytes),
+            }
+            .map_err(Error::Tiles)?;
             let json = tileset::build(
                 std::slice::from_ref(&leaf),
                 usize::try_from(p.max_file_bytes.min(1 << 20)).map_err(|_| Error::Limit)?,
@@ -582,6 +815,10 @@ mod native {
             ortho_pixels: rendered.pixels,
             mesh_vertices: mesh.vertices.len(),
             mesh_triangles: mesh.triangles.len(),
+            textured: p.texture,
+            lod_levels,
+            las_points,
+            las_scale_m: p.las_scale_m,
             artifacts: w.artifacts.clone(),
         };
         drop(mesh);

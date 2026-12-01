@@ -636,10 +636,11 @@ fn run_step(
     run_step_inner(
         root,
         binary,
-        step,
+        &step.args,
         memory,
         max_processes,
         timeout,
+        None,
         None,
         cancelled,
     )
@@ -666,24 +667,87 @@ pub(super) fn run_cuda_step(
     run_step_inner(
         root,
         binary,
-        step,
+        &step.args,
         memory,
         max_processes,
         timeout,
         Some(gpu_uuid),
+        None,
         cancelled,
     )
 }
 
 #[cfg(windows)]
+fn pdal_gdal_data(runtime: &Path) -> Result<std::path::PathBuf, Error> {
+    let base = runtime.join("share/gdal");
+    if base.exists() {
+        plain_path(runtime, &base, true)?;
+        return Ok(base);
+    }
+    // QGIS standalone/OSGeo installation layout.
+    for dir in [
+        "apps",
+        "apps/gdal",
+        "apps/gdal/share",
+        "apps/gdal/share/gdal",
+    ] {
+        plain_path(runtime, &runtime.join(dir), true)?;
+    }
+    Ok(runtime.join("apps/gdal/share/gdal"))
+}
+
+/// Trusted, fixed PDAL pipelines only. External provider dependency/ACL and
+/// network/disk qualification remains a host responsibility.
+#[cfg(windows)]
+pub(super) fn run_pdal_pipeline(
+    root: &Path,
+    binary: &Path,
+    runtime: &Path,
+    decode: bool,
+    limits: Limits,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    let runtime = runtime.canonicalize()?;
+    plain_path(&runtime, &runtime, true)?;
+    let bin = runtime.join("bin");
+    plain_path(&runtime, &bin, true)?;
+    if binary != bin.join("pdal.exe").canonicalize()? {
+        return Err(Error::Invalid);
+    }
+    for name in ["share", "share/proj"] {
+        plain_path(&runtime, &runtime.join(name), true)?;
+    }
+    pdal_gdal_data(&runtime)?;
+    plain_path(&runtime, &runtime.join("share/proj/proj.db"), false)?;
+    let name = if decode {
+        "decode.json"
+    } else {
+        "compress.json"
+    };
+    plain_path(root, &root.join(name), false)?;
+    let args = [OsString::from("pipeline"), OsString::from(name)];
+    run_step_inner(
+        root,
+        binary,
+        &args,
+        limits.address_space_bytes,
+        16,
+        limits.timeout,
+        None,
+        Some(&runtime),
+        cancelled,
+    )
+}
+#[cfg(windows)]
 fn run_step_inner(
     root: &Path,
     binary: &Path,
-    step: &colmap::Step,
+    args: &[OsString],
     memory: u64,
     max_processes: u32,
     timeout: std::time::Duration,
     gpu_uuid: Option<&str>,
+    pdal_runtime: Option<&Path>,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
     use std::{os::windows::ffi::OsStrExt, ptr::null, time::Instant};
@@ -721,7 +785,7 @@ fn run_step_inner(
     }
     let mem = usize::try_from(memory).map_err(|_| Error::Limit)?;
     let mut command = quote(&binary.as_os_str().encode_wide().collect::<Vec<_>>())?;
-    for a in &step.args {
+    for a in args {
         command.push(32);
         let a = localize_work_path(root, a)?;
         command.extend(quote(&a.encode_wide().collect::<Vec<_>>())?);
@@ -754,11 +818,30 @@ fn run_step_inner(
     if let Some(gpu) = gpu_uuid {
         variables.push(("CUDA_VISIBLE_DEVICES", OsString::from(gpu)));
     }
+    if let Some(runtime) = pdal_runtime {
+        // Do not inherit developer shell, plugin, network or unrelated PATH settings.
+        let path = std::env::join_paths([runtime.join("bin"), system_path.join("System32")])
+            .map_err(|_| Error::Invalid)?;
+        variables.extend([
+            ("GDAL_DATA", pdal_gdal_data(runtime)?.into_os_string()),
+            ("GDAL_DRIVER_PATH", OsString::from("disable")),
+            ("PATH", path),
+            ("PROJ_DATA", runtime.join("share/proj").into_os_string()),
+            ("PROJ_NETWORK", OsString::from("OFF")),
+            // PDAL requires a home directory; keep caches inside this job.
+            ("HOME", temp.as_os_str().to_owned()),
+            ("USERPROFILE", temp.as_os_str().to_owned()),
+            ("APPDATA", temp.as_os_str().to_owned()),
+            ("LOCALAPPDATA", temp.as_os_str().to_owned()),
+            ("PROJ_USER_WRITABLE_DIRECTORY", temp.as_os_str().to_owned()),
+        ]);
+    }
     variables.extend([
         ("SystemRoot", system),
         ("TEMP", temp.as_os_str().to_owned()),
         ("TMP", temp.as_os_str().to_owned()),
     ]);
+    variables.sort_by_key(|(key, _)| key.to_ascii_uppercase());
     for (key, value) in variables {
         env.extend(key.encode_utf16());
         env.push(61);

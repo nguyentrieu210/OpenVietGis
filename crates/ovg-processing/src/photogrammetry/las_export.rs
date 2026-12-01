@@ -25,6 +25,78 @@ fn quantize(x: f64, offset: f64, scale: f64) -> Result<i32, Error> {
     }
     Ok(q as i32)
 }
+fn header(count: u32, epsg: u16, scale: f64, offset: [f64; 3]) -> Vec<u8> {
+    let mut out = vec![0u8; OFFSET];
+    put(&mut out, 0, b"LASF");
+    out[24] = 1;
+    out[25] = 2;
+    text(&mut out, 26, 32, "OpenVietGIS");
+    text(&mut out, 58, 32, "OVG Photogrammetry");
+    put(&mut out, 94, &(HEADER as u16).to_le_bytes());
+    put(&mut out, 96, &(OFFSET as u32).to_le_bytes());
+    put(&mut out, 100, &1u32.to_le_bytes());
+    out[104] = 2;
+    put(&mut out, 105, &(RECORD as u16).to_le_bytes());
+    put(&mut out, 107, &count.to_le_bytes());
+    put(&mut out, 111, &count.to_le_bytes());
+    for i in 0..3 {
+        put(&mut out, 131 + i * 8, &scale.to_le_bytes());
+        put(&mut out, 155 + i * 8, &offset[i].to_le_bytes());
+    }
+    // GeoTIFF GeoKeyDirectoryTag VLR: projected, PixelIsPoint, EPSG, metres.
+    text(&mut out, HEADER + 2, 16, "LASF_Projection");
+    put(&mut out, HEADER + 18, &34735u16.to_le_bytes());
+    put(&mut out, HEADER + 20, &40u16.to_le_bytes());
+    text(&mut out, HEADER + 22, 32, "GeoKeyDirectoryTag");
+    for (i, k) in [
+        1u16, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 2, 3072, 0, 1, epsg, 3076, 0, 1, 9001,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        put(&mut out, HEADER + 54 + i * 2, &k.to_le_bytes());
+    }
+    out
+}
+fn row(
+    xyz: [f64; 3],
+    rgb: Option<[u8; 3]>,
+    scale: f64,
+    offset: [f64; 3],
+    lo: &mut [f64; 3],
+    hi: &mut [f64; 3],
+) -> Result<[u8; RECORD], Error> {
+    if !xyz.iter().all(|v| v.is_finite()) {
+        return Err(Error::Invalid);
+    }
+    let mut row = [0u8; RECORD];
+    for i in 0..3 {
+        let q = quantize(xyz[i], offset[i], scale)?;
+        let v = f64::from(q) * scale + offset[i];
+        if !v.is_finite() {
+            return Err(Error::CoordinateOverflow);
+        }
+        lo[i] = lo[i].min(v);
+        hi[i] = hi[i].max(v);
+        put(&mut row, i * 4, &q.to_le_bytes());
+    }
+    // Photogrammetric points: no measured LiDAR return/intensity.
+    row[14] = 9;
+    row[15] = 1;
+    if let Some(rgb) = rgb {
+        for (i, v) in rgb.into_iter().enumerate() {
+            put(&mut row, 20 + i * 2, &(u16::from(v) * 257).to_le_bytes());
+        }
+    }
+    Ok(row)
+}
+fn finish_header(out: &mut [u8], lo: [f64; 3], hi: [f64; 3]) {
+    for i in 0..3 {
+        put(out, 179 + i * 16, &hi[i].to_le_bytes());
+        put(out, 187 + i * 16, &lo[i].to_le_bytes());
+    }
+}
+
 pub fn encode(
     points: &[Point],
     epsg: u16,
@@ -49,37 +121,7 @@ pub fn encode(
     if points.len() > 5_000_000 || len as u64 > max_bytes || len > 256 * 1024 * 1024 {
         return Err(Error::Limit);
     }
-    let mut out = vec![0u8; OFFSET];
-    put(&mut out, 0, b"LASF");
-    out[24] = 1;
-    out[25] = 2;
-    text(&mut out, 26, 32, "OpenVietGIS");
-    text(&mut out, 58, 32, "OVG Photogrammetry");
-    put(&mut out, 94, &(HEADER as u16).to_le_bytes());
-    put(&mut out, 96, &(OFFSET as u32).to_le_bytes());
-    put(&mut out, 100, &1u32.to_le_bytes());
-    out[104] = 2;
-    put(&mut out, 105, &(RECORD as u16).to_le_bytes());
-    let count = points.len() as u32;
-    put(&mut out, 107, &count.to_le_bytes());
-    put(&mut out, 111, &count.to_le_bytes());
-    for i in 0..3 {
-        put(&mut out, 131 + i * 8, &scale.to_le_bytes());
-        put(&mut out, 155 + i * 8, &offset[i].to_le_bytes());
-    }
-    // GeoTIFF GeoKeyDirectoryTag VLR: projected, PixelIsPoint, EPSG, metres.
-    text(&mut out, HEADER + 2, 16, "LASF_Projection");
-    put(&mut out, HEADER + 18, &34735u16.to_le_bytes());
-    put(&mut out, HEADER + 20, &40u16.to_le_bytes());
-    text(&mut out, HEADER + 22, 32, "GeoKeyDirectoryTag");
-    for (i, k) in [
-        1u16, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 2, 3072, 0, 1, epsg, 3076, 0, 1, 9001,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        put(&mut out, HEADER + 54 + i * 2, &k.to_le_bytes());
-    }
+    let mut out = header(points.len() as u32, epsg, scale, offset);
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     out.reserve(len - OFFSET);
@@ -90,34 +132,143 @@ pub fn encode(
         {
             return Err(Error::Invalid);
         }
-        let mut row = [0u8; RECORD];
-        for i in 0..3 {
-            let q = quantize(p.xyz[i], offset[i], scale)?;
-            let v = f64::from(q) * scale + offset[i];
-            if !v.is_finite() {
-                return Err(Error::CoordinateOverflow);
-            }
-            lo[i] = lo[i].min(v);
-            hi[i] = hi[i].max(v);
-            put(&mut row, i * 4, &q.to_le_bytes());
-        }
-        // Photogrammetric points are not LiDAR returns: single-return placeholder,
-        // classification unclassified, intensity unavailable. Confidence is not intensity.
-        row[14] = 9;
-        row[15] = 1;
-        if let Some(rgb) = p.rgb {
-            for (i, v) in rgb.into_iter().enumerate() {
-                put(&mut row, 20 + i * 2, &(u16::from(v) * 257).to_le_bytes());
-            }
-        }
-        out.extend(row);
+        out.extend(row(p.xyz, p.rgb, scale, offset, &mut lo, &mut hi)?);
     }
-    for i in 0..3 {
-        put(&mut out, 179 + i * 16, &hi[i].to_le_bytes());
-        put(&mut out, 187 + i * 16, &lo[i].to_le_bytes());
-    }
+    finish_header(&mut out, lo, hi);
     Ok(out)
 }
+
+/// Streaming fused-cloud export. The caller supplies an empty private seekable
+/// writer (e.g. create_new file), and must discard it on ANY error. No full
+/// point array is allocated; header counts/bounds are back-patched only after
+/// every input row passes validation.
+#[derive(Debug)]
+pub enum StreamError {
+    Invalid,
+    Limit,
+    Cancelled,
+    Coordinate(Error),
+    Cloud(super::fused_ply::Error),
+    Io(std::io::Error),
+}
+impl From<std::io::Error> for StreamError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamReceipt {
+    pub points: u64,
+    pub bytes: u64,
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+pub fn write_fused(
+    reader: impl std::io::Read,
+    mut output: impl std::io::Write + std::io::Seek,
+    cloud: super::fused_ply::Policy,
+    alignment: super::colmap_model::Alignment,
+    expected_count: u64,
+    epsg: u16,
+    scale: f64,
+    offset: [f64; 3],
+    max_bytes: u64,
+    mut stop: impl FnMut() -> bool,
+) -> Result<StreamReceipt, StreamError> {
+    use std::io::SeekFrom;
+    if expected_count == 0
+        || expected_count > u32::MAX as u64
+        || expected_count > cloud.max_points
+        || !((32601..=32660).contains(&epsg) || (32701..=32760).contains(&epsg))
+        || !scale.is_finite()
+        || scale <= 0.
+        || !offset.iter().all(|v| v.is_finite())
+        || !super::cloud_dsm::valid_alignment(alignment)
+    {
+        return Err(StreamError::Invalid);
+    }
+    let bytes = expected_count
+        .checked_mul(RECORD as u64)
+        .and_then(|n| n.checked_add(OFFSET as u64))
+        .filter(|n| *n <= max_bytes)
+        .ok_or(StreamError::Limit)?;
+    if stop() {
+        return Err(StreamError::Cancelled);
+    }
+    if output.seek(SeekFrom::End(0))? != 0 {
+        return Err(StreamError::Invalid);
+    }
+    let mut head = header(expected_count as u32, epsg, scale, offset);
+    output.write_all(&head)?;
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    let mut count = 0u64;
+    let mut deferred = None;
+    // Buffer only a fixed number of LAS records for efficient disk IO.
+    let mut batch = Vec::with_capacity(64 * 1024);
+    let summary = super::fused_ply::visit_rgb(reader, cloud, &mut stop, |xyz, rgb| {
+        if count >= expected_count {
+            return Err(super::fused_ply::Error::Limit);
+        }
+        let xyz = std::array::from_fn(|i| {
+            alignment.offset[i]
+                + alignment.scale
+                    * (0..3)
+                        .map(|j| alignment.rotation[i][j] * xyz[j])
+                        .sum::<f64>()
+        });
+        let record = match row(xyz, Some(rgb), scale, offset, &mut lo, &mut hi) {
+            Ok(v) => v,
+            Err(e) => {
+                deferred = Some(StreamError::Coordinate(e));
+                return Err(super::fused_ply::Error::Invalid);
+            }
+        };
+        batch.extend(record);
+        if batch.len() >= 64 * 1024 - RECORD {
+            if let Err(e) = output.write_all(&batch) {
+                deferred = Some(StreamError::Io(e));
+                return Err(super::fused_ply::Error::Invalid);
+            }
+            batch.clear();
+        }
+        count += 1;
+        Ok(())
+    });
+    if let Some(e) = deferred {
+        return Err(e);
+    }
+    let summary = summary.map_err(|e| {
+        if matches!(e, super::fused_ply::Error::Cancelled) {
+            StreamError::Cancelled
+        } else {
+            StreamError::Cloud(e)
+        }
+    })?;
+    if count != expected_count || summary.count != expected_count {
+        return Err(StreamError::Invalid);
+    }
+    if stop() {
+        return Err(StreamError::Cancelled);
+    }
+    output.write_all(&batch)?;
+    finish_header(&mut head, lo, hi);
+    output.seek(SeekFrom::Start(0))?;
+    output.write_all(&head)?;
+    output.flush()?;
+    if output.seek(SeekFrom::End(0))? != bytes {
+        return Err(StreamError::Invalid);
+    }
+    if stop() {
+        return Err(StreamError::Cancelled);
+    }
+    Ok(StreamReceipt {
+        points: count,
+        bytes,
+        min: lo,
+        max: hi,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +304,134 @@ mod tests {
             encode(&[point()], 32648, 0.001, [0.; 3], 100),
             Err(Error::Limit)
         );
+    }
+    #[test]
+    fn streams_exact_projected_cloud_and_rejects_incomplete_inputs() {
+        use std::io::Cursor;
+        let mut ply=b"ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n".to_vec();
+        for (xyz, rgb) in [
+            ([1f32, 2., 3.], [255, 0, 128]),
+            ([-1., -2., 4.], [10, 20, 30]),
+        ] {
+            for v in xyz {
+                ply.extend(v.to_le_bytes());
+            }
+            ply.extend(rgb);
+        }
+        let a = super::super::colmap_model::Alignment {
+            scale: 2.,
+            rotation: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            offset: [500000., 1200000., 100.],
+        };
+        let p = super::super::fused_ply::Policy {
+            max_points: 10,
+            max_bytes: 4096,
+            max_abs_coordinate: 100.,
+        };
+        let mut out = Cursor::new(Vec::new());
+        let receipt = write_fused(
+            ply.as_slice(),
+            &mut out,
+            p,
+            a,
+            2,
+            32648,
+            0.001,
+            a.offset,
+            1024,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(receipt.min, [499998., 1199996., 106.]);
+        assert_eq!(receipt.max, [500002., 1200004., 108.]);
+        let expected = encode(
+            &[
+                Point {
+                    xyz: [500002., 1200004., 106.],
+                    rgb: Some([255, 0, 128]),
+                    confidence: 1.,
+                },
+                Point {
+                    xyz: [499998., 1199996., 108.],
+                    rgb: Some([10, 20, 30]),
+                    confidence: 1.,
+                },
+            ],
+            32648,
+            0.001,
+            a.offset,
+            1024,
+        )
+        .unwrap();
+        assert_eq!(out.into_inner(), expected);
+        assert!(write_fused(
+            &ply[..ply.len() - 1],
+            Cursor::new(Vec::new()),
+            p,
+            a,
+            2,
+            32648,
+            0.001,
+            a.offset,
+            1024,
+            || false
+        )
+        .is_err());
+        assert!(write_fused(
+            ply.as_slice(),
+            Cursor::new(Vec::new()),
+            p,
+            a,
+            3,
+            32648,
+            0.001,
+            a.offset,
+            1024,
+            || false
+        )
+        .is_err());
+        assert!(matches!(
+            write_fused(
+                ply.as_slice(),
+                Cursor::new(Vec::new()),
+                p,
+                a,
+                2,
+                32648,
+                0.001,
+                a.offset,
+                100,
+                || false
+            ),
+            Err(StreamError::Limit)
+        ));
+        assert!(matches!(
+            write_fused(
+                ply.as_slice(),
+                Cursor::new(Vec::new()),
+                p,
+                a,
+                2,
+                32648,
+                0.001,
+                a.offset,
+                1024,
+                || true
+            ),
+            Err(StreamError::Cancelled)
+        ));
+        assert!(write_fused(
+            ply.as_slice(),
+            Cursor::new(vec![1]),
+            p,
+            a,
+            2,
+            32648,
+            0.001,
+            a.offset,
+            1024,
+            || false
+        )
+        .is_err());
     }
 }
