@@ -9,12 +9,12 @@
 - Imported Superpowers: systematic-debugging (with reference docs), test-driven-development, verification-before-completion, using-git-worktrees.
 - Imported Matt Pocock: codebase-design (and reference docs).
 - Imported ECC: rust-patterns, react-patterns, contract-first, security-review.
-- Curated OpenVietGIS: ovg-architecture-gate, ovg-code-review, ovg-ui-ux-review, ovg-gis-contracts, ovg-flutter-mobile, ovg-code-simplicity.
+- Curated OpenVietGIS: ovg-spec-convergence (mandatory SPEC-first plus repair loop), ovg-architecture-gate, ovg-code-review, ovg-ui-ux-review, ovg-gis-contracts, ovg-flutter-mobile, ovg-code-simplicity.
 - UI/UX Pro Max selected references and CSV datasets (React, Flutter, Three.js and UX guidelines) are included under ovg-ui-ux-review; its upstream CLI/plugin runtime is **not** installed.
 
 ## Routing
 
-1. Any implementation: read AGENTS.md/CLAUDE.md and run ovg-architecture-gate (read-only), then codebase-design as necessary.
+1. Any implementation: read AGENTS.md/CLAUDE.md and run **ovg-spec-convergence preflight** (entire original requirement and full SPEC 084/085 as relevant), then ovg-architecture-gate and codebase-design as needed. Prior to a completion report, run ovg-spec-convergence's full-scope comparison; fix safe in-scope gaps and recheck until fully verified or explicitly blocked.
 2. Bug: systematic-debugging; change of behavior: test-driven-development if applicable; keep the repo CI/release policy unchanged.
 3. Rust Native/backend: rust-patterns, contract-first, ovg-gis-contracts and rust-native reviewer.
 4. React Web/Desktop: react-patterns, ovg-ui-ux-review and React reviewer.

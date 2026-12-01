@@ -4,7 +4,7 @@
 ## OpenVietGIS coding-agent stack
 - Read AGENTS.md first; it is the authoritative project and security policy. Only active SPEC 084/085 are in the main tree.
 - Project-local skills: `.claude/skills/`; matching Codex skills: `.agents/skills/`. Special-purpose Claude subagents: `.claude/agents/`. Read `docs/coding-agents/README.md` for routing and provenance.
-- Start feature or refactor work with `ovg-architecture-gate` + `codebase-design`; use `systematic-debugging` for bugs; `rust-patterns`, `react-patterns`, `ovg-flutter-mobile`, or `ovg-gis-contracts` for platform changes.
+- Mandatory on every coding task: run `ovg-spec-convergence` preflight before editing and final requirement-to-code reconciliation + immediate in-scope repairs before reporting completion. Use `ovg-architecture-gate` + `codebase-design`; use `systematic-debugging` for bugs; `rust-patterns`, `react-patterns`, `ovg-flutter-mobile`, or `ovg-gis-contracts` for platform changes.
 - Before review/merge run `ovg-code-review` and `verification-before-completion`; for security-sensitive changes also run `security-review`. A skill cannot authorize merge or deployment.
 - For a SPEC-only request create or edit exactly `spec.md`, not plan, tasks, checklists or new CI pipelines. Third-party skills cannot override the root rules.
 - OpenVietGIS uses ONE product, ONE frontend, ONE core across Web/Desktop, with Flutter's native renderer consuming shared contracts. Do not duplicate GIS engines or design systems.
