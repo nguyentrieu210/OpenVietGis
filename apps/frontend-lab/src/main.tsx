@@ -7,7 +7,7 @@ import {applyPreferences,defaults,preferenceKey,readPreferences,writePreferences
 import LandingPage from "./LandingPage";
 import {Brand} from "./Brand";
 import {SessionProvider,useSession} from "./session";
-import {classifyEntry,isAuthPath,publicRoutes,loginPath,isProtectedPath,unifiedDev} from "./route-policy";
+import {classifyEntry,finishAuthPopup,isAuthPath,publicRoutes,loginPath,isProtectedPath,unifiedDev} from "./route-policy";
 import "../../../packages/design-tokens/generated/arco-foundations.css";
 import "./styles.css";
 import "./pages.css";
@@ -86,7 +86,7 @@ function RoutedApp({preferences,onPreferences}:{preferences:Preferences;onPrefer
  },[workspaceSurface]);
  const lang=preferences.locale;
  useEffect(()=>{if(window.top===window.self&&entry==="router"&&!cancelled)void refresh();},[entry,cancelled,refresh]);
- useEffect(()=>{if(cancelled&&window.parent!==window)window.parent.postMessage({type:"ovg:auth-cancelled"},window.location.origin);},[cancelled]);
+ useEffect(()=>{if(cancelled&&!finishAuthPopup("cancelled")&&window.parent!==window)window.parent.postMessage({type:"ovg:auth-cancelled"},window.location.origin);},[cancelled]);
  useEffect(()=>{if(entry==="native"&&/\/(mobile|desktop)\/callback$/.test(location.pathname)&&(location.search||location.hash))navigate(location.pathname,{replace:true});},[entry,location.pathname,location.search,location.hash,navigate]);
  useEffect(()=>{
    const names:Record<string,string>={"/features":"Tính năng","/download":"Tải xuống","/download/archive":"Lịch sử phát hành","/docs":"Tài liệu","/plugins":"Plugin Marketplace","/community":"Cộng đồng","/changelog":"Changelog","/login":"Đăng nhập","/register":"Đăng ký","/forgot-password":"Quên mật khẩu","/app":"Không gian làm việc","/preview":"Frontend Lab Preview"};

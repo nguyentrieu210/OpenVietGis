@@ -5,7 +5,7 @@ import {useLocation,useNavigate} from "react-router-dom";
 import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {apiClient} from "./api";
 import {Brand} from "./Brand";
-import {isProtectedPath,loginEndpoint,loginPath,safeReturnPath,topLevelAuth,type AuthMode} from "./route-policy";
+import {authPopupChannel,authPopupKey,finishAuthPopup,isProtectedPath,loginEndpoint,loginPath,safeReturnPath,topLevelAuth,type AuthMode} from "./route-policy";
 import {useSession} from "./session";
 
 type Props={mode:AuthMode;lang:"vi"|"en";onClose:()=>void};
@@ -15,6 +15,11 @@ export function AuthDialog({mode,lang,onClose}:Props){
  const destination=safeReturnPath(new URLSearchParams(location.search).get("return_to"));
  const [providers,setProviders]=useState<IdentityProviderSummary[]>([]),[provider,setProvider]=useState(""),[status,setStatus]=useState<"loading"|"ready"|"error">("loading"),[revision,retry]=useState(0),[notice,setNotice]=useState(""),[height,setHeight]=useState(456);
  const frame=useRef<HTMLIFrameElement>(null),requested=useRef(false),pending=useRef(false);
+ const popup=useRef<Window|null>(null);
+ const [flow,setFlow]=useState<{id:string;provider:string}|null>(null);
+ const [fallback,setFallback]=useState("");
+ const google=providers.find(p=>p.id==="google");
+ const kanidm=providers.find(p=>p.id==="kanidm");
  const title=mode==="login"?t("Đăng nhập","Sign in"):mode==="register"?t("Đăng ký","Create account"):t("Quên mật khẩu","Reset password");
  useEffect(()=>{
   let active=true;setStatus("loading");setProvider("");setProviders([]);
@@ -29,22 +34,8 @@ export function AuthDialog({mode,lang,onClose}:Props){
     if(verified.status==="active"){navigate(destination,{replace:true});return;}
    }
 
-   // The DEV issuer is on a different origin; avoid a redundant modal step
-   // and use a genuine top-level OIDC navigation. Keep provider choice if
-   // multiple providers are configured. Never treat a UI action as a session.
-   if((topLevelAuth||preferred?.id!=="keycloak")&&mode==="login"&&items.length===1&&preferred&&window.top===window.self){
-    const session=await refresh();
-    if(!active)return;
-    if(session.status==="active"){
-     navigate(destination,{replace:true});
-     return;
-    }
-    if(session.status!=="disabled"){
-     window.location.replace(loginEndpoint(preferred.id,destination));
-     return;
-    }
-    setNotice(t("Tài khoản hoặc quyền truy cập đã bị từ chối. Có thể thử đăng nhập bằng tài khoản khác.","Account access was denied. You may sign in with a different account."));
-   }
+   // Show the chooser even when only one provider is available. External
+   // identity navigation is always an explicit user action, not a mount effect.
    if(preferred?.id==="keycloak"&&!topLevelAuth)setProvider(preferred.id);
    setStatus("ready");
   }).catch(()=>{if(active)setStatus("error");});
@@ -67,6 +58,56 @@ export function AuthDialog({mode,lang,onClose}:Props){
   };
   window.addEventListener("message",receive);return()=>{active=false;window.removeEventListener("message",receive);};
  },[destination,refresh,navigate,lang]);
+ const startPopup=(id:string)=>{
+  if(flow||!providers.some(p=>p.id===id))return;
+  setNotice("");setFallback("");
+  const destinationUrl=loginEndpoint(id,destination);
+  const handle=window.open("about:blank","_blank","popup,width=500,height=720");
+  if(!handle){
+   setFallback(destinationUrl);
+   setNotice(t("Trình duyệt đã chặn cửa sổ đăng nhập. Bạn có thể tiếp tục bằng trang xác thực riêng.","The sign-in window was blocked. Continue on the provider page."));
+   return;
+  }
+  const flowId=crypto.randomUUID();
+  try{
+   handle.sessionStorage.setItem(authPopupKey,flowId);
+   // External IdPs must never gain control of the original application tab.
+   handle.opener=null;
+   popup.current=handle;
+   setFlow({id:flowId,provider:id});
+   handle.location.replace(loginEndpoint(id,destination,flowId));
+  }catch{
+   try{handle.close();}catch{}
+   popup.current=null;setFlow(null);setFallback(destinationUrl);
+   setNotice(t("Không mở được cửa sổ xác thực. Hãy tiếp tục bằng trang riêng.","Could not open sign-in window. Continue on the provider page."));
+  }
+ };
+ useEffect(()=>{
+  if(!flow)return;
+  let active=true,checking=false;
+  const channel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel(authPopupChannel(flow.id)):null;
+  const check=async()=>{
+   if(!active||checking)return;
+   checking=true;
+   try{
+    // Popup messages are hints only; access always requires a real API session.
+    const session=await refresh();
+    if(!active)return;
+    if(session.status==="active"){setFlow(null);navigate(destination,{replace:true});}
+    else if(session.status==="disabled"){setFlow(null);setNotice(t("Tài khoản hoặc quyền truy cập đã bị từ chối.","Account access was denied."));}
+   }finally{checking=false;}
+  };
+  if(channel)channel.onmessage=e=>{
+   if(!active)return;
+   if(e.data?.type==="complete")void check();
+   else if(e.data?.type==="cancelled"){setFlow(null);setNotice(t("Đã hủy đăng nhập. Hãy thử lại.","Sign-in cancelled. Please retry."));}
+  };
+  const focus=()=>void check();
+  const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void check();},3000);
+  const expiry=window.setTimeout(()=>{if(active){setFlow(null);setNotice(t("Phiên xác thực đã hết hạn. Vui lòng thử lại.","Sign-in expired. Please try again."));}},600000);
+  window.addEventListener("focus",focus);
+  return()=>{active=false;channel?.close();window.clearInterval(timer);window.clearTimeout(expiry);window.removeEventListener("focus",focus);try{popup.current?.close();}catch{}popup.current=null;};
+ },[flow,destination,refresh,navigate,lang]);
  const loaded=()=>{
   if(!frame.current||requested.current)return;
   try{
@@ -86,9 +127,17 @@ export function AuthDialog({mode,lang,onClose}:Props){
     <p className="lab-auth-note"><IconSafe/> {t("Xác thực an toàn bằng dịch vụ danh tính hiện có.","Secure authentication through the existing identity service.")}</p>
     {status==="loading"?<div className="lab-centered"><Spin tip={t("Đang kết nối dịch vụ xác thực…","Connecting to identity service…")}/></div>:
     status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Không kết nối được dịch vụ API/xác thực. Vui lòng thử lại.","Cannot connect to API or identity service. Please retry.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
-    <>{topLevelAuth&&<Alert type="info" content={mode==="register"?t("Tài khoản Kanidm cần được cấp hoặc kích hoạt; nếu nhà cung cấp cho phép đăng ký, thực hiện trên trang xác thực.","Kanidm accounts must be provisioned or activated. Register on the provider page only if supported."):mode==="forgot-password"?t("Sử dụng chức năng khôi phục của nhà cung cấp nếu có, hoặc liên hệ quản trị viên.","Use the provider recovery option if available, or contact your administrator."):t("Xác thực trên trang nhà cung cấp, sau đó quay về hệ thống.","Authenticate on the provider page and return to the application.")}/>}{provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
-      {providers.filter(p=>p.id!=="keycloak"||!provider).map(p=>p.id==="keycloak"&&!topLevelAuth?<Button key={p.id} type="primary" long onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
-       <Button key={p.id} type={p.id==="keycloak"?"primary":"secondary"} long href={loginEndpoint(p.id,destination)} icon={<IconArrowRight/>}>{p.id==="keycloak"?t("Tiếp tục đến trang xác thực OpenVietGIS","Continue to OpenVietGIS sign-in"):p.display_name}</Button>)}</>}
+    <>
+      {mode==="register"&&kanidm&&<Alert type="info" content={t("Tài khoản Kanidm cần được quản trị viên cấp và kích hoạt. Nếu Google được cấu hình, bạn có thể sử dụng Google để đăng nhập.","Kanidm accounts require administrator enrollment. If Google is configured, you can sign in with Google.")}/>}
+      {mode==="forgot-password"&&kanidm&&<Alert type="info" content={t("Để khôi phục tài khoản Kanidm, liên hệ quản trị viên. Không nhập mật khẩu trên OpenVietGIS.","Contact your administrator to recover a Kanidm account. Do not enter passwords on OpenVietGIS.")}/>}
+      {mode!=="forgot-password"&&<Button type="outline" size="large" long disabled={!google||!!flow} loading={flow?.provider==="google"} onClick={()=>startPopup("google")}>{t("Đăng nhập với Google","Sign in with Google")}</Button>}
+      {mode!=="forgot-password"&&!google&&<small className="lab-auth-provider-status">{t("Google chưa được cấu hình trên máy chủ.","Google sign-in is not configured on the server.")}</small>}
+      {provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
+      {providers.filter(p=>p.id!=="google"&&(p.id!=="keycloak"||!provider)).map(p=>p.id==="keycloak"&&!topLevelAuth?<Button key={p.id} type="primary" long disabled={!!flow} onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
+       mode==="forgot-password"&&p.id==="kanidm"?null:<Button key={p.id} type="primary" size="large" long disabled={!!flow} loading={flow?.provider===p.id} onClick={()=>startPopup(p.id)} icon={<IconArrowRight/>}>{p.id==="kanidm"?t("Đăng nhập bằng tài khoản OpenVietGIS","Sign in with OpenVietGIS account"):p.display_name}</Button>)}
+      {flow&&<><p className="lab-auth-note" role="status">{t("Hoàn tất xác thực trong cửa sổ vừa mở. Trang này sẽ tự cập nhật sau khi máy chủ xác nhận phiên.","Complete sign-in in the new window. This page updates after the server confirms your session.")}</p><Button type="text" onClick={()=>{setFlow(null);setNotice(t("Đã dừng chờ xác thực.","Stopped waiting for sign-in."));}}>{t("Hủy","Cancel")}</Button></>}
+      {!!fallback&&<Button type="text" href={fallback} icon={<IconLaunch/>}>{t("Tiếp tục trong trang xác thực riêng","Continue on provider page")}</Button>}
+    </>}
     {notice&&<Alert type="info" content={notice}/>}
     {status==="ready"&&provider&&<Button type="text" href={loginEndpoint(provider,destination)} icon={<IconLaunch/>}>{t("Mở trang xác thực riêng","Open provider in a full page")}</Button>}
     <div className="lab-auth-links">
@@ -114,6 +163,7 @@ export function AuthCallback({lang}:{lang:"vi"|"en"}){
     if(!alive)return;
     if(result.status!=="active"){setStatus("error");return;}
     setStatus("done");
+    if(finishAuthPopup("complete",new URLSearchParams(location.search).get("auth_popup")))return;
     if(window.parent!==window)window.parent.postMessage({type:"ovg:auth-complete"},window.location.origin);
     else navigate(destination,{replace:true});
   });
