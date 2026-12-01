@@ -68,7 +68,15 @@ async function withStudio(check){
   await input.press("Enter");
   const workbench=page.getByRole("region",{name:"Phiên quản lý bản đồ native thử nghiệm"});
   await expect(workbench).toBeVisible();
-  await check(page,workbench);
+  try{await check(page,workbench)}catch(error){
+   // Keep test diagnostics restricted to this synthetic fixture and fixed
+   // error names. Never print a URL, browser page body, token or credential.
+   const alerts=await workbench.getByRole("alert").allTextContents().catch(()=>[]);
+   const fixed=alerts.flatMap(t=>t.match(/MANAGED_[A-Z_]+/g)??[]);
+   const buttons=await workbench.getByRole("button").allTextContents().catch(()=>[]);
+   console.error("ONLINE_QA_UI_FAILURE "+JSON.stringify({stage,errors:fixed,buttons:buttons.map(t=>t.trim()).filter(t=>t.length<=90).slice(0,30)}));
+   throw error;
+  }
  }finally{
   if(connection)await closeOwnedBrowser(connection.browser);
   if(app.exitCode===null)app.kill();
@@ -175,22 +183,30 @@ try{
   assert.equal(oldFirst.state,"unknown");assert.equal(oldAbsent.state,"queued");
   first=oldFirst.operation_id;absent=oldAbsent.operation_id;
   mark("historical_receipt_and_fence");
+  mark("reconcile_accepted");
   await archivedRow(w,first,"unknown").getByRole("button",{name:"Đối soát biên nhận",exact:true}).click();
   await expect(archivedRow(w,first,"acknowledged")).toBeVisible();
+  mark("missing_receipt");
   await archivedRow(w,absent,"queued").getByRole("button",{name:"Đối soát biên nhận",exact:true}).click();
   await expect(w.getByText("Chưa có biên nhận xác thực khớp thao tác. Giữ nguyên trạng thái; không được tự gửi lại.",{exact:true})).toBeVisible();
+  mark("retire_old_session");
   await archivedRow(w,absent,"queued").getByRole("button",{name:"Khóa phiên cũ và xác minh",exact:true}).click();
   await expect(archivedRow(w,absent,"not_applied")).toBeVisible();
+  mark("open_replacement_review");
   await archivedRow(w,absent,"not_applied").getByRole("button",{name:"Soạn bản thay thế",exact:true}).click();
   const panel=w.getByRole("region",{name:"Đối chiếu bản thay thế",exact:true});
   await expect(panel).toBeVisible();
-  assert.equal(JSON.parse(await panel.getByLabel("Dữ liệu hiện tại",{exact:true}).inputValue())[0].properties.name,"online-qa-accepted");
+  mark("read_current_comparison");
+  assert.equal(JSON.parse(await panel.locator("label").filter({hasText:/^Dữ liệu hiện tại/}).locator("textarea").inputValue())[0].properties.name,"online-qa-accepted");
   const editor=panel.getByLabel("Nội dung thay thế",{exact:true}),edits=JSON.parse(await editor.inputValue());
   assert.equal(edits[0].properties.name,"online-qa-never-sent");
   edits[0].properties={name:"online-qa-reviewed-replacement",rank:33};
+  mark("edit_replacement");
   await editor.fill(JSON.stringify(edits));
   await expect(panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true})).toBeDisabled();
+  mark("confirm_replacement");
   await panel.getByRole("checkbox").check();
+  mark("queue_replacement");
   await panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true}).click();
   await expect(archivedRow(w,absent,"superseded")).toBeVisible();
   const queue=await invoke(page,{kind:"outbox",after:null,limit:100});
