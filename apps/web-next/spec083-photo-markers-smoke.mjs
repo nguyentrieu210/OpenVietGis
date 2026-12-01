@@ -106,6 +106,44 @@ else {
   assert.deepEqual(imported.marks[0],draft.marks[0]);
   assert.deepEqual(imported.marks[1],{...draft.marks[1],target:[500010,1200020,16.8],sigma_m:0.04});
   assert.deepEqual(imported.marks[2],{id:"K02",role:"control",target:[500030,1200030,18],sigma_m:0.02,images:[]});
+  const book=process.env.OVG_PHOTO_MOBILE_BOOK?JSON.parse(await readFile(process.env.OVG_PHOTO_MOBILE_BOOK,"utf8")):
+    {type:"FeatureCollection",features:[
+      {type:"Feature",geometry:{type:"Point",coordinates:[105.0002,10.85]},properties:{name:"K01",altitude_m:81,accuracy_m:6.5,photo_ref_version:1,photo_id:"K01",photo_role:"checkpoint",photo_epsg:32648,photo_datum:"Mốc thử",photo_e:500021.125,photo_n:1200031.25,photo_z:17.125,photo_sigma_m:0.025}},
+      {type:"Feature",geometry:{type:"Point",coordinates:[105.0002,10.85]},properties:{name:"GPS only"}}]};
+  const file=page.getByLabel("Mở GeoJSON từ Mobile");
+  const selectBook=async b=>file.setInputFiles({name:"khao-sat.geojson",mimeType:"application/geo+json",buffer:Buffer.from(JSON.stringify(b))});
+  const mixed=structuredClone(book);
+  if(!mixed.features.some(f=>f.properties.photo_ref_version===undefined))
+    mixed.features.push({type:"Feature",geometry:{type:"Point",coordinates:[105,11]},properties:{name:"GPS only"}});
+  const wrong=structuredClone(mixed);
+  wrong.features.find(f=>f.properties.photo_ref_version).properties.photo_datum="Mốc khác";
+  await selectBook(wrong);
+  await expect(page.getByRole("alert")).toContainText("Mốc khác");
+  await expect(apply).toBeDisabled();
+  const wrongZone=structuredClone(book);
+  wrongZone.features.find(f=>f.properties.photo_ref_version).properties.photo_epsg=32649;
+  await selectBook(wrongZone);
+  await expect(page.getByRole("alert")).toContainText("EPSG:32649");
+  await expect(apply).toBeDisabled();
+  const gpsOnly=structuredClone(book);
+  const props=gpsOnly.features.find(f=>f.properties.photo_ref_version).properties;
+  delete props.photo_sigma_m;
+  props.accuracy_m=6.5;
+  await selectBook(gpsOnly);
+  await expect(page.getByRole("alert")).toContainText("độ lệch chuẩn");
+  await expect(apply).toBeDisabled();
+  await selectBook(mixed);
+  await expect(page.getByText("1 đối tượng ngoài sổ mốc được bỏ qua.")).toBeVisible();
+  await selectBook(book);
+  await expect(page.getByText("0 mốc mới · 1 mốc cập nhật")).toBeVisible();
+  await page.getByText("Xem số liệu từng mốc",{exact:true}).click();
+  await expect(page.getByText("Z 17.125 m · σ 0.025 m")).toBeVisible();
+  await capture("photo-mobile-book");
+  await apply.click();
+  await page.getByRole("button",{name:"Lưu bản nháp"}).click();
+  const fromMobile=await page.evaluate(()=>window.savedDraft);
+  assert.deepEqual(fromMobile.marks[1],{...imported.marks[1],target:[500021.125,1200031.25,17.125],sigma_m:0.025});
+  console.log("PASS Mobile GeoJSON survey reference with independent height, uncertainty, role and preserved image observations");
   console.log("PASS atomic reference table import and preservation of measured photo coordinates");
   console.log("PASS selection, nudging, observation filters, removal and saved draft on three synthetic cameras");
   await page.goto(origin+"/survey.html?quality");

@@ -315,3 +315,10 @@ Trong Studio, điểm khống chế và điểm kiểm tra hiện có nhãn ch�
 | Xử lý nhiều máy, hàng đợi từ xa, tích hợp plugin | Từ Workbench gửi một lô có nhiều khối ảnh, xem tiến độ, hủy hoặc chạy tiếp sau mất kết nối. Đối chiếu quyền theo dự án, phiên bản plugin và checksum khi nhận kết quả. |
 
 Danh mục mở rộng lấy từ [Agisoft Metashape Professional](https://www.agisoft.com/features/professional-edition/). Ghi phiên bản và bộ dữ liệu đối chứng riêng cho từng công cụ.
+
+### Chuyển sổ mốc từ Mobile sang Studio Flycam
+
+1. Chọn điểm trên bản đồ cục bộ của Mobile, mở **Mốc đo ảnh** và nhập mã, vai trò, EPSG WGS 84 UTM, mốc cao độ, E/N/Z và độ lệch chuẩn từ sổ khảo sát. Vị trí WGS 84 của điểm trên bản đồ, cao độ và độ chính xác do điện thoại báo vẫn là các quan sát riêng. Lưu dùng revision của điểm đã mở.
+2. Trong **Khảo sát GPS**, chọn **Chia sẻ sổ mốc Flycam** rồi chọn nhóm EPSG và mốc cao độ. Tệp GeoJSON chứa vị trí bản đồ và các trường sổ mốc của nhóm được chọn. Các thuộc tính khác và các điểm GPS thông thường nằm ngoài bản chia sẻ này. Giới hạn ảnh chụp dữ liệu của bộ xuất Mobile hiện tại là 4.096 đối tượng và 16 MiB cho toàn bộ dự án.
+3. Trong trình xem GCP của Studio, mở **Nhập bảng mốc từ sổ đo → Mở GeoJSON từ Mobile**. Kiểm số mốc mới/cập nhật và xem số liệu từng mốc trước khi áp dụng. Mô hình và sổ phải khớp cả EPSG lẫn mốc cao độ. Một mốc sai làm dừng cả lần nhập. Mốc trùng mã với bản nháp giữ các tọa độ pixel trên ảnh.
+4. Để tái lập phép thử, đặt biến môi trường `OVG_PHOTO_MOBILE_BOOK` thành cùng một đường dẫn GeoJSON thử mới cho cả hai lệnh. Trong host Flutter đã tạo bindings và build thư viện Rust, chạy `flutter test --no-pub test/native_edit_test.dart`. Sau đó tại `apps/web-next`, chạy `node spec083-photo-markers-smoke.mjs`. Bài Flutter nhập checkpoint K01, thử lại sau lỗi ghi, mở lại kho native và xuất sổ đã lọc. Chromium đọc chính tệp này, đối chiếu XYZ, sigma, vai trò và hai phép đo ảnh trước khi lưu bản nháp. Cần nghiệm thu thêm hộp chia sẻ hệ điều hành trên điện thoại thật và xử lý chuyến bay bằng Studio đã đóng gói.

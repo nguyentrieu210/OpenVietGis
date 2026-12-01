@@ -11,6 +11,7 @@ import 'package:openvietgis_mobile/features/map/local_tile_server.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 import 'package:openvietgis_mobile/features/survey/survey_form.dart';
 import 'package:openvietgis_mobile/features/survey/save_waypoint.dart';
+import 'package:openvietgis_mobile/features/survey/photo_reference_form.dart';
 import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
 import 'package:openvietgis_mobile/features/map/survey_gps_panel.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
@@ -282,6 +283,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       final action=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         ListTile(title:Text(vi?'Đối tượng đã chọn':'Selected feature'),subtitle:Text('${d.type} · ${d.vertexCount} · $id')),
         ListTile(leading:const Icon(Icons.info_outline),title:Text(vi?'Thông tin thuộc tính':'Attributes'),onTap:()=>Navigator.pop(sheet,'info')),
+        if(d.type=='Point')ListTile(leading:const Icon(Icons.flag_outlined),title:Text(vi?'Mốc đo ảnh':'Photo survey marker'),onTap:()=>Navigator.pop(sheet,'photo')),
         ListTile(leading:const Icon(Icons.edit_location_alt_outlined),title:Text(vi?'Chỉnh sửa đỉnh':'Edit vertices'),subtitle:Text(vi?'Giữ nguyên cấu trúc phần/vòng':'Preserve parts and rings'),onTap:()=>Navigator.pop(sheet,'edit')),
         ListTile(leading:const Icon(Icons.call_split),enabled:d.type=='LineString'&&d.paths.single.length>2,title:Text(vi?'Tách đường tại đỉnh':'Split line at vertex'),onTap:d.type=='LineString'&&d.paths.single.length>2?()=>Navigator.pop(sheet,'split'):null),
         ListTile(leading:const Icon(Icons.merge_type),enabled:d.type=='LineString',title:Text(vi?'Nối hai đường':'Merge lines'),onTap:d.type=='LineString'?()=>Navigator.pop(sheet,'merge'):null),
@@ -295,6 +297,18 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           _vertices..clear()..addAll(d.paths.first.map((p)=>LatLng(p[1],p[0])));
         });
         widget.onDraftChanged?.call(true);await _preview();
+      }else if(action=='photo'){
+        final original=Map<String,dynamic>.from(detail['attributes'] as Map);
+        if(original.containsKey('photo_ref_version')&&original['photo_ref_version']!=1){
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Phiên bản sổ mốc chưa được hỗ trợ.':'Unsupported marker version.')));return;
+        }
+        final saved=await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>PhotoReferenceForm(attributes:original,vi:vi,save:(attrs)async{
+          if(!mounted||scope!=c.selected||_selected!=id)throw StateError('WORKSPACE_CHANGED');
+          await c.updateAttributes(id,revision,jsonEncode(attrs));
+        }));
+        if(mounted&&saved==true&&scope==c.selected){ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content:Text(vi?'Đã lưu mốc đo ảnh.':'Photo survey marker saved.'),
+          action:widget.onSurvey==null?null:SnackBarAction(label:vi?'Sổ khảo sát':'Survey book',onPressed:widget.onSurvey!)));}
       }else if(action=='info'){
         await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(title:Text(vi?'Thuộc tính':'Attributes'),content:SingleChildScrollView(child:SelectableText(const JsonEncoder.withIndent('  ').convert(detail['attributes']))),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(vi?'Đóng':'Close'))]));
       }else if(action=='delete'){

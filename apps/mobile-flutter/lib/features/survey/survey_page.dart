@@ -8,6 +8,8 @@ import 'package:openvietgis_ui/openvietgis_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 import 'package:openvietgis_mobile/features/survey/save_waypoint.dart';
+import 'package:openvietgis_mobile/features/survey/photo_survey_book.dart';
+import 'package:openvietgis_mobile/features/workspace/export_cache.dart';
 import 'package:openvietgis_mobile/features/survey/gnss_tcp_page.dart';
 import 'package:openvietgis_mobile/features/survey/ntrip_page.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
@@ -114,6 +116,36 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      final file=await File('${dir.path}/track.gpx').writeAsString(xml,flush:true);await Share.shareXFiles([XFile(file.path,mimeType:'application/gpx+xml')]);
    }catch(e){if(mounted)setState(()=>_error=e.toString());}
  }
+ Future<void> _shareMarkers(BuildContext anchor)async{
+   if(_busy)return;
+   final c=widget.controller,vi=c.vi,scope=c.selected,epoch=c.dataEpoch;
+   setState((){_busy=true;_error=null;});
+   try{
+     final books=photoSurveyBooks(await c.exportGeojson());
+     if(!mounted||scope!=c.selected||epoch!=c.dataEpoch)return;
+     if(books.isEmpty){
+       setState(()=>_error=vi?'Chọn một điểm trên bản đồ và mở Mốc đo ảnh để lập sổ.':'Select a map point and open Photo survey marker to create a survey book.');
+       return;
+     }
+     final frame=await showDialog<SurveyFrame>(context:context,builder:(d)=>SimpleDialog(
+       title:Text(vi?'Chọn sổ mốc để chia sẻ':'Choose a survey book to share'),
+       children:[
+         for(final group in books.entries)ListTile(
+           title:Text('EPSG:${group.key.epsg} · ${group.key.datum}'),
+           subtitle:Text('${group.value.length} ${vi?"mốc":"markers"}'),
+           trailing:const Icon(Icons.share),onTap:()=>Navigator.pop(d,group.key)),
+         TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
+       ]));
+     if(frame==null||!mounted||scope!=c.selected||epoch!=c.dataEpoch)return;
+     final json=jsonEncode({'type':'FeatureCollection','features':books[frame]});
+     final file=await stageGeojsonExport(await getTemporaryDirectory(),json,surveyEpsg:frame.epsg);
+     if(!anchor.mounted||scope!=c.selected||epoch!=c.dataEpoch)return;
+     final box=anchor.findRenderObject() as RenderBox;
+     await Share.shareXFiles([XFile(file.path,mimeType:'application/geo+json')],
+       sharePositionOrigin:box.localToGlobal(Offset.zero)&box.size);
+   }catch(_){if(mounted)setState(()=>_error=vi?'Không thể xuất sổ mốc. Kiểm tra dữ liệu và giới hạn xuất GeoJSON của dự án.':'Could not export the survey book. Check marker data and the project GeoJSON export limit.');}
+   finally{if(mounted)setState(()=>_busy=false);}
+ }
  Future<void> _inspectNmea()async{
    final vi=widget.controller.vi;
    final input=TextEditingController();
@@ -152,6 +184,7 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
      Text(vi?'Chỉ lấy vị trí khi yêu cầu. Track dừng khi rời ứng dụng; không ghi nền hoặc gửi lên máy chủ.':'Location is requested explicitly. Tracks pause on leaving the app; no background recording or upload.'),
      if(_error!=null)Text(_error!),
      OvgButton(label:vi?'Lấy vị trí':'Get fix',onPressed:_busy?null:_read,busy:_busy),
+     Builder(builder:(anchor)=>OutlinedButton.icon(onPressed:_busy?null:()=>_shareMarkers(anchor),icon:const Icon(Icons.flag_outlined),label:Text(vi?'Chia sẻ sổ mốc Flycam':'Share photo survey book'))),
      OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const NtripPage())),icon:const Icon(Icons.router),label:Text(vi?'NTRIP · hiệu chỉnh RTCM3':'NTRIP · RTCM3 corrections')),
      OutlinedButton.icon(onPressed:_busy||_recording?null:_inspectNmea,icon:const Icon(Icons.satellite_alt),label:Text(vi?'Kiểm tra câu GNSS NMEA':'Inspect GNSS NMEA')),
      OutlinedButton.icon(onPressed:_busy||_recording?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>GnssTcpPage(controller:widget.controller))),icon:const Icon(Icons.wifi),label:Text(vi?'GNSS ngoài qua Wi-Fi/LAN':'External GNSS over Wi-Fi/LAN')),

@@ -69,3 +69,5 @@
 .studio-reference-table label{display:grid;gap:4px;margin-top:8px}
 .studio-reference-table textarea{box-sizing:border-box;width:100%;padding:6px;tab-size:3;resize:vertical;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px;font-family:monospace}
 .studio-reference-table[open]{padding-bottom:8px}
+.studio-reference-preview{list-style:none;margin:0;padding:0;max-height:13rem;overflow:auto}
+.studio-reference-preview li{padding:6px;border-bottom:1px solid var(--ovg-ui-line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
