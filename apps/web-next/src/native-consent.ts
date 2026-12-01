@@ -36,6 +36,24 @@ export function nativeCallback(target:NativeConsentTarget,origin:string,request:
  // Fragment keeps the one-use code out of HTTP request paths and referrers.
  return origin+nativeConsentProfiles[target].callback+"#"+new URLSearchParams({code:value.code,state:request.state,iss:origin});
 }
+// Only the explicit Desktop profile leaves the browser through the Windows
+// custom URI handler. The API redirect_uri remains the reviewed HTTPS
+// /desktop/callback. A one-use code is transported in the URI fragment and is
+// rechecked by the native pending PKCE/issuer gate after OS delivery.
+export function desktopAppCallback(callback:string,origin:string):string{
+ checkedOrigin(origin);
+ const url=new URL(callback);
+ if(url.origin!==origin||url.pathname!=="/desktop/callback"||url.search||!url.hash||url.username||url.password)throw Error("INVALID_DESKTOP_CALLBACK");
+ const params=new URLSearchParams(url.hash.slice(1));
+ const keys=["code","state","iss"];
+ if([...params.keys()].length!==keys.length||keys.some(key=>params.getAll(key).length!==1)||
+   !/^ovg_mc_[A-Za-z0-9_-]{43}$/.test(params.get("code")!)||
+   !token(params.get("state")!)||params.get("iss")!==origin)throw Error("INVALID_DESKTOP_CALLBACK");
+ return "openvietgis-desktop://auth/callback#"+new URLSearchParams({
+  code:params.get("code")!,state:params.get("state")!,iss:origin
+ });
+}
+
 export async function grantNativeConsent(target:NativeConsentTarget,origin:string,request:NativeConsent,fetcher:typeof fetch=fetch):Promise<string>{
  checkedOrigin(origin);checkRequest(target,request);
  const profile=nativeConsentProfiles[target];

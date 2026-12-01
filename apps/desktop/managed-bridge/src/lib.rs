@@ -2,6 +2,7 @@
 //! token, server trust, filesystem path, or auth bootstrap IPC exposed to JS.
 //! The native app selects an installed binary by a build-pinned SHA256 and an
 //! enrolled Windows slot. The *child* independently verifies OS authority.
+pub mod auth;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};

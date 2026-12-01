@@ -13,7 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 native-cad = []
-managed-candidate = []
+managed-candidate = ["dep:tauri-plugin-deep-link", "dep:tauri-plugin-single-instance"]
 remote-range = ["ovg-native-providers/remote-range"]
 remote-copc = ["remote-range", "ovg-native-providers/remote-copc"]
 default = []
@@ -49,3 +49,9 @@ ovg-processing = { path = "../../../crates/ovg-processing" }
 
 # Process-only IPC adapter: deliberately cannot link SQLCipher/bundled SQLite.
 ovg-desktop-managed-bridge = { path = "../managed-bridge" }
+
+# Windows deep-link and single-instance are compiled only into a deliberate
+# managed-candidate build. Pin to Rust-1.89-compatible versions.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-deep-link = { version = "=2.4.4", optional = true }
+tauri-plugin-single-instance = { version = "=2.3.5", features = ["deep-link"], optional = true }

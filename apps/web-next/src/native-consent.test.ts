@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {grantNativeConsent,nativeCallback,parseNativeConsent,type NativeConsentTarget} from "./native-consent";
+import {desktopAppCallback,grantNativeConsent,nativeCallback,parseNativeConsent,type NativeConsentTarget} from "./native-consent";
 
 const origin="https://gis.example.invalid";
 const device="12345678-1234-1234-1234-123456789abc";
@@ -106,5 +106,32 @@ describe.each(["mobile","desktop"] as const)("%s fixed native consent profile",t
   expect(()=>nativeCallback(target,origin,request,grant)).toThrow("INVALID_NATIVE_REQUEST");
   await expect(grantNativeConsent(target,origin,request,fetcher)).rejects.toThrow("INVALID_NATIVE_REQUEST");
   expect(fetcher).not.toHaveBeenCalled();
+ });
+});
+
+
+describe("Desktop native OS return link",()=>{
+ const code="ovg_mc_"+"a".repeat(43);
+ const callback=origin+"/desktop/callback#"+new URLSearchParams({code,state,iss:origin});
+ it("preserves only the exact grant/state/issuer in the desktop custom scheme",()=>{
+  const next=desktopAppCallback(callback,origin);
+  const url=new URL(next);
+  expect(url.protocol).toBe("openvietgis-desktop:");
+  expect(url.host).toBe("auth");
+  expect(url.pathname).toBe("/callback");
+  expect(url.search).toBe("");
+  expect(Object.fromEntries(new URLSearchParams(url.hash.slice(1)))).toEqual({code,state,iss:origin});
+ });
+ it.each([
+  callback.replace("/desktop/callback","/mobile/callback"),
+  callback.replace("ovg_mc_","ovg_ma_"),
+  callback.replace("state=","state=bad"),
+  callback.replace("gis.example.invalid","other.example.invalid"),
+  callback.replace("#","?"),
+  callback+"&code=ovg_mc_"+"a".repeat(43),
+  callback+"&next=https%3A%2F%2Fevil.invalid",
+  origin+"/desktop/callback#",
+ ])("rejects malformed or non-Desktop callback %s",bad=>{
+  expect(()=>desktopAppCallback(bad,origin)).toThrow("INVALID_DESKTOP_CALLBACK");
  });
 });

@@ -384,6 +384,8 @@ export const nativeCad={
 export type ManagedCandidateStatus={
  candidate_enabled:boolean;enrolled:boolean;connected:boolean;
  qualified_for_release:boolean;reason:string;
+ authorization_status:"not_authorized"|"waiting_for_browser"|"callback_validated";
+ native_login_configured:boolean;
 };
 export type ManagedPoint={type:"Point";coordinates:[number,number]};
 export type ManagedFeature={
@@ -401,6 +403,9 @@ export type ManagedCommand=
  |{kind:"pull"|"close"|"lock"};
 export const managedCandidate={
  status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),
+ beginLogin:()=>host().core.invoke<"WAITING_FOR_BROWSER">("desktop_managed_begin_login"),
+ cancelLogin:()=>host().core.invoke<void>("desktop_managed_cancel_login"),
+ onAuthUpdated:(fn:()=>void)=>host().event?.listen<string>("desktop-managed-auth-updated",()=>fn())??Promise.resolve(()=>{}),
  resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_resume"),
  request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
 };

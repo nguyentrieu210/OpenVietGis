@@ -68,7 +68,13 @@ export default function ManagedCandidateWorkbench(){
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const guard=useRef(false),live=useRef(true);
  const refreshStatus=useCallback(async()=>{const value=await managedCandidate.status();if(live.current)setState(value);return value},[]);
- useEffect(()=>{live.current=true;void refreshStatus().catch(e=>setError(String(e)));return()=>{live.current=false}},[refreshStatus]);
+ useEffect(()=>{
+  live.current=true;void refreshStatus().catch(e=>setError(String(e)));
+  let removed=false,unlisten:(()=>void)|undefined;
+  void managedCandidate.onAuthUpdated(()=>{if(!removed)void refreshStatus().catch(e=>setError(String(e)))})
+    .then(fn=>{if(removed)fn();else unlisten=fn}).catch(()=>{});
+  return()=>{live.current=false;removed=true;unlisten?.()};
+ },[refreshStatus]);
  const execute=useCallback(async(action:()=>Promise<void>)=>{
   if(guard.current)return;guard.current=true;setBusy(true);setError("");setNotice("");
   try{await action()}catch(e){if(live.current)setError(String(e))}
@@ -137,8 +143,18 @@ export default function ManagedCandidateWorkbench(){
   {!state?<p role="status">Đang kiểm tra host…</p>:!state.candidate_enabled?
    <p>Chưa bật trên bản phát hành; cần EXE được pin hash và phiên đã cấp quyền.</p>:<>
     <p>{state.connected?"Đang mở phiên bảo vệ":state.enrolled?"Đã tìm thấy phiên native":"Chưa cấp quyền trên máy này"}</p>
+    {state.authorization_status==="waiting_for_browser"&&<p role="status">Đang chờ mã một lần từ trình duyệt Windows.</p>}
+    {state.authorization_status==="callback_validated"&&<p role="status">Callback PKCE đã được xác minh ở native; chưa đổi lấy token hoặc cấp quyền dữ liệu.</p>}
     <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-     {!state.connected?<button disabled={!state.enrolled||busy} onClick={()=>void reopen()}>Mở lại phiên native</button>:<>
+     {!state.connected?<><button disabled={!state.enrolled||busy} onClick={()=>void reopen()}>Mở lại phiên native</button>
+      {state.native_login_configured&&<button disabled={busy||state.authorization_status==="waiting_for_browser"} onClick={()=>void execute(async()=>{
+        await managedCandidate.beginLogin();await refreshStatus();
+        setNotice("Đã mở trình duyệt hệ thống. Xác minh callback trước khi tạo phiên bảo vệ.");
+      })}>Thử cấp quyền qua trình duyệt Windows</button>}
+      {state.authorization_status!=="not_authorized"&&<button disabled={busy} onClick={()=>void execute(async()=>{
+        await managedCandidate.cancelLogin();await refreshStatus();
+      })}>Hủy xác thực</button>}
+     </>:<>
       <button disabled={busy} onClick={()=>void execute(refreshOutbox)}>Làm mới hàng chờ</button>
       <button disabled={busy} onClick={()=>void disconnect(false)}>Đóng phiên</button>
       <button disabled={busy} onClick={()=>void disconnect(true)}>Khóa phiên</button>

@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from "react";
 import {getCurrentUser,listIdentityProviders,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {apiClient} from "./workbenches/app/api";
 import {Brand} from "./Brand";
-import {grantNativeConsent,nativeConsentProfiles,parseNativeConsent,type NativeConsent,type NativeConsentTarget} from "./native-consent";
+import {desktopAppCallback,grantNativeConsent,nativeConsentProfiles,parseNativeConsent,type NativeConsent,type NativeConsentTarget} from "./native-consent";
 
 function NativeConsentPage({target}:{target:NativeConsentTarget}){
  const profile=nativeConsentProfiles[target];
@@ -26,7 +26,7 @@ function NativeConsentPage({target}:{target:NativeConsentTarget}){
   issued.current=true;setBusy(true);setError("");
   try{
    const next=await grantNativeConsent(target,location.origin,request);
-   if(alive.current)setCallback(next);
+   if(alive.current)setCallback(target==="desktop"?desktopAppCallback(next,location.origin):next);
   }catch{if(alive.current)setError("Không cấp được quyền "+profile.name+". Hãy bắt đầu lại từ ứng dụng; không tự thử lại yêu cầu cấp mã.")}
   finally{if(alive.current)setBusy(false)}
  }
