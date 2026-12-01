@@ -761,6 +761,156 @@ mod native {
                 Err(AlignmentError::Solver(flight::Error::Checkpoint))
             ));
 
+            // Synthetic fused cloud only: exercises actual host snapshot, receipt,
+            // GCP-bound DSM/DTM production and tamper rejection, not real CUDA.
+            use crate::photogrammetry::{cloud_dsm, fused_ply, ortho, pmf, windows_dense};
+            let dense_proof =
+                windows_dense::inspect_snapshot(&scope, limits(), 1 << 20, &cancel).unwrap();
+            let dense_root = temp.0.join("dense-worker");
+            windows_dense::stage_snapshot(
+                &scope,
+                &dense_proof,
+                &dense_root,
+                limits(),
+                1 << 20,
+                &cancel,
+            )
+            .unwrap();
+            let cloud = dense_root.join("dense/fused.ply");
+            let mut points = Vec::<[f32; 3]>::new();
+            // The GCP fixture maps p to [500000,1200000,100]+2*p.
+            for y in 0..9 {
+                for x in 0..9 {
+                    points.push([(x as f32 + 0.5) / 2., (y as f32 + 0.5) / 2., 5.]);
+                    if (3..6).contains(&x) && (3..6).contains(&y) {
+                        points.push([(x as f32 + 0.5) / 2., (y as f32 + 0.5) / 2., 8.]);
+                    }
+                }
+            }
+            let mut ply=format!("ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n",points.len()).into_bytes();
+            for point in &points {
+                for v in point {
+                    ply.extend(v.to_le_bytes());
+                }
+                ply.extend([0, 0, 0]);
+            }
+            fs::write(&cloud, &ply).unwrap();
+            let cloud_policy = fused_ply::Policy {
+                max_points: 1000,
+                max_bytes: 1 << 20,
+                max_abs_coordinate: 100.,
+            };
+            let summary = fused_ply::verify(ply.as_slice(), cloud_policy, || false).unwrap();
+            let dense = windows_dense::DenseReceipt {
+                sparse_id: scope.id,
+                model_sha256: dense_proof.model_sha256.clone(),
+                snapshot_sha256: dense_proof.snapshot_sha256.clone(),
+                provider_sha256: "f".repeat(64),
+                gpu_uuid: "GPU-12345678-1234-1234-1234-123456789abc".into(),
+                cloud_sha256: flight::cloud_fingerprint(&cloud, 1 << 20, &cancel).unwrap(),
+                cloud_bytes: ply.len() as u64,
+                points: summary.count,
+                min: summary.min,
+                max: summary.max,
+                normals: summary.normals,
+            };
+            fs::write(
+                dense_root.join("dense-receipt.json"),
+                serde_json::to_vec(&dense).unwrap(),
+            )
+            .unwrap();
+            let grid = ortho::Grid {
+                origin_x: 500000.,
+                origin_y: 1200009.,
+                gsd: 1.,
+                width: 9,
+                height: 9,
+            };
+            let surface = cloud_dsm::Policy {
+                cloud: cloud_policy,
+                min_points: 1,
+                min_coverage: 1.,
+                max_work_bytes: 1 << 20,
+                min_z: 0.,
+                max_z: 1000.,
+            };
+            let ground = pmf::Policy {
+                max_radius: 4,
+                initial_threshold_m: 0.2,
+                slope: 0.1,
+                max_threshold_m: 1.,
+                max_work_bytes: 1 << 20,
+                max_cell_passes: 10000,
+            };
+            let build =
+                |output: &Path, receipt: &windows_dense::DenseReceipt, ground: pmf::Policy| {
+                    windows_dense::build_surfaces(
+                        windows_dense::SurfaceRequest {
+                            scope: &scope,
+                            proof: &dense_proof,
+                            dense: receipt,
+                            alignment: &aligned,
+                            worker: &dense_root,
+                            output,
+                            grid,
+                            dsm_policy: surface,
+                            dtm_policy: surface,
+                            ground,
+                            limits: limits(),
+                            budget: crate::photogrammetry::Budget {
+                                host_bytes: 1 << 30,
+                                device_bytes: 0,
+                                scratch_bytes: 1 << 20,
+                                threads: 2,
+                            },
+                        },
+                        &cancel,
+                    )
+                };
+            let output = temp.0.join("terrain");
+            let result = build(&output, &dense, ground).unwrap();
+            assert_eq!(result.epsg, 32648);
+            assert_eq!(result.dsm.covered, 81);
+            assert_eq!(result.dtm.covered, 81);
+            assert!(output.join("surface-receipt.json").is_file());
+            let values = |name: &str| {
+                fs::read(output.join(name))
+                    .unwrap()
+                    .chunks_exact(4)
+                    .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+                    .collect::<Vec<_>>()
+            };
+            let dsm = values("dsm.raw");
+            let dtm = values("dtm.raw");
+            assert!((dsm[40] - 116.).abs() < 0.001);
+            assert!((dtm[40] - 110.).abs() < 0.001);
+            assert_ne!(result.dsm.sha256, result.dtm.sha256);
+            assert!(build(&output, &dense, ground).is_err());
+            let wrong = windows_dense::DenseReceipt {
+                model_sha256: "0".repeat(64),
+                ..dense.clone()
+            };
+            let denied = temp.0.join("wrong-model");
+            assert!(build(&denied, &wrong, ground).is_err());
+            assert!(!denied.exists());
+            let failed = temp.0.join("failed-dtm");
+            assert!(build(
+                &failed,
+                &dense,
+                pmf::Policy {
+                    max_radius: 0,
+                    ..ground
+                }
+            )
+            .is_err());
+            assert!(!failed.join("surface-receipt.json").exists());
+            let mut tampered = ply.clone();
+            *tampered.last_mut().unwrap() = 1;
+            fs::write(&cloud, tampered).unwrap();
+            let denied = temp.0.join("changed-cloud");
+            assert!(build(&denied, &dense, ground).is_err());
+            assert!(!denied.exists());
+
             // Desktop receives the same five receipt fields (no new capability claims).
             let raw: serde_json::Value =
                 serde_json::from_slice(&fs::read(root.join(RECEIPT)).unwrap()).unwrap();

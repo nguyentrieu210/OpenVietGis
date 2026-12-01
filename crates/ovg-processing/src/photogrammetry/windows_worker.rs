@@ -610,6 +610,19 @@ pub fn prepare_ortho_candidate(
     }
 }
 
+pub(super) fn valid_gpu_uuid(value: &str) -> bool {
+    value.strip_prefix("GPU-").is_some_and(|s| {
+        s.len() == 36
+            && s.bytes().enumerate().all(|(i, b)| {
+                if [8, 13, 18, 23].contains(&i) {
+                    b == b'-'
+                } else {
+                    b.is_ascii_hexdigit()
+                }
+            })
+    })
+}
+
 #[cfg(windows)]
 fn run_step(
     root: &Path,
@@ -618,6 +631,59 @@ fn run_step(
     memory: u64,
     max_processes: u32,
     timeout: std::time::Duration,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    run_step_inner(
+        root,
+        binary,
+        step,
+        memory,
+        max_processes,
+        timeout,
+        None,
+        cancelled,
+    )
+}
+
+/// Only a trusted host may call this candidate. CUDA_VISIBLE_DEVICES is a
+/// selection hint, not a security boundary; host isolation remains mandatory.
+#[cfg(windows)]
+pub(super) fn run_cuda_step(
+    root: &Path,
+    binary: &Path,
+    step: &colmap::Step,
+    memory: u64,
+    max_processes: u32,
+    timeout: std::time::Duration,
+    gpu_uuid: &str,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    if !valid_gpu_uuid(gpu_uuid)
+        || !matches!(step.stage, colmap::Stage::Depth | colmap::Stage::Fuse)
+    {
+        return Err(Error::Invalid);
+    }
+    run_step_inner(
+        root,
+        binary,
+        step,
+        memory,
+        max_processes,
+        timeout,
+        Some(gpu_uuid),
+        cancelled,
+    )
+}
+
+#[cfg(windows)]
+fn run_step_inner(
+    root: &Path,
+    binary: &Path,
+    step: &colmap::Step,
+    memory: u64,
+    max_processes: u32,
+    timeout: std::time::Duration,
+    gpu_uuid: Option<&str>,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
     use std::{os::windows::ffi::OsStrExt, ptr::null, time::Instant};
@@ -684,11 +750,16 @@ fn run_step(
     std::fs::create_dir_all(&temp)?;
     plain_path(root, &temp, true)?;
     let mut env = Vec::<u16>::new();
-    for (key, value) in [
+    let mut variables = Vec::new();
+    if let Some(gpu) = gpu_uuid {
+        variables.push(("CUDA_VISIBLE_DEVICES", OsString::from(gpu)));
+    }
+    variables.extend([
         ("SystemRoot", system),
         ("TEMP", temp.as_os_str().to_owned()),
         ("TMP", temp.as_os_str().to_owned()),
-    ] {
+    ]);
+    for (key, value) in variables {
         env.extend(key.encode_utf16());
         env.push(61);
         let v: Vec<_> = value.encode_wide().collect();

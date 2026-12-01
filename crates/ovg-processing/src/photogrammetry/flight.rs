@@ -433,6 +433,21 @@ pub struct QualifiedAlignment {
     vertical_datum: String,
     pub report: super::control_network::Report,
 }
+impl QualifiedAlignment {
+    /// Provenance of the solved local-to-metric transform.
+    pub fn model_sha256(&self) -> &str {
+        &self.model_sha256
+    }
+    pub fn epsg(&self) -> u16 {
+        self.epsg
+    }
+    pub fn vertical_datum(&self) -> &str {
+        &self.vertical_datum
+    }
+    pub(super) fn transform(&self) -> colmap_model::Alignment {
+        self.alignment
+    }
+}
 pub fn qualify_alignment(
     flight: &PreparedFlight,
     expected_model: &str,
