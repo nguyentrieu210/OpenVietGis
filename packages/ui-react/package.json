@@ -20,7 +20,10 @@
     "./data/window": "./src/data/window.ts",
     "./commands/discovery": "./src/commands/discovery.ts",
     "./compat.css": "./src/compat.css",
-    "./workbench": "./src/workbench.tsx"
+    "./workbench": "./src/workbench.tsx",
+    "./arco": "./src/arco.ts",
+    "./arco-icons": "./src/arco-icons.ts",
+    "./arco-theme": "./src/arco-theme.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -28,6 +31,7 @@
     "test": "playwright test"
   },
   "dependencies": {
+    "@arco-design/web-react": "2.66.18",
     "@base-ui/react": "1.9.0",
     "@tanstack/react-table": "8.21.3",
     "@tanstack/react-virtual": "3.14.28",

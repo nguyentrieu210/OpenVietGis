@@ -18,17 +18,17 @@ const hue=(id:string)=>"hsl("+[...id].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,0
 type Msg={id:string;author_id:string;author_name:string;body:string;created_at:string;recipient_id?:string|null};
 type Member={id:string;display_name:string};
 type Burst={id:string;e:string;x:number;d:number;t:number;r:number};
-type Props={projectName?:string;client:ApiClient;org:string;pid:string;map:RefObject<ml.Map|null>;peers:Peer[];accountId:string;canWrite:boolean};
+type Props={compactDefault?:boolean;projectName?:string;client:ApiClient;org:string;pid:string;map:RefObject<ml.Map|null>;peers:Peer[];accountId:string;canWrite:boolean};
 const sortMsgs=(l:Msg[])=>l.slice().sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id));
 const makeBurst=(id:string,e:string):Burst[]=>Array.from({length:14},(_,k)=>({id:id+":"+k,e,x:Math.round(Math.random()*90-45),d:+(k*0.09+Math.random()*0.2).toFixed(2),t:+(2.2+Math.random()*1.2).toFixed(2),r:Math.round(Math.random()*40-20)}));
 
-export function MapChat({projectName,client,org,pid,map,peers,accountId,canWrite}:Props){
+export function MapChat({compactDefault=false,projectName,client,org,pid,map,peers,accountId,canWrite}:Props){
  const [orgDrafts]=useState(createOrgDraftStore);
  const [orgChat,setOrgChat]=useState(false),[legacyHistory,setLegacyHistory]=useState(false);
  const base="/organizations/"+org+"/projects/"+pid+"/collaboration";
  const [railMin,setRailMin]=useState(()=>{try{return localStorage.getItem("ovg:chat-rail-min")==="1"}catch{return false}});
  const foldRail=(v:boolean)=>{setRailMin(v);if(v){setOpen(false);setOrgChat(false)}try{localStorage.setItem("ovg:chat-rail-min",v?"1":"0")}catch{/* storage unavailable */}};
- const [size,setSize]=useState<number>(()=>{try{const v=Number(localStorage.getItem("ovg:chat-size-level"));return v>=0&&v<=2?v:1}catch{return 1}}),[pickEmoji,setPickEmoji]=useState(false),[photos,setPhotos]=useState<Record<string,string>>({}),[people,setPeople]=useState(false),[who,setWho]=useState(""),[room,setRoom]=useState(""),[open,setOpen]=useState(()=>{try{return localStorage.getItem("ovg:chat-open")!=="0"}catch{return true}});
+ const [size,setSize]=useState<number>(()=>{try{const v=Number(localStorage.getItem("ovg:chat-size-level"));return v>=0&&v<=2?v:1}catch{return 1}}),[pickEmoji,setPickEmoji]=useState(false),[photos,setPhotos]=useState<Record<string,string>>({}),[people,setPeople]=useState(false),[who,setWho]=useState(""),[room,setRoom]=useState(""),[open,setOpen]=useState(()=>{try{const v=localStorage.getItem("ovg:chat-open");return v===null?!compactDefault:v!=="0"}catch{return !compactDefault}});
  const [logs,setLogs]=useState<Record<string,Msg[]>>({}),[members,setMembers]=useState<Member[]>([]),[unread,setUnread]=useState<Record<string,number>>({});
  const [bubbles,setBubbles]=useState<Msg[]>([]),[bursts,setBursts]=useState<Burst[]>([]),[typing,setTyping]=useState<{x:number;y:number}|null>(null),[text,setText]=useState(""),[draft,setDraft]=useState("");
  const seen=useRef(new Set<string>()),primed=useRef(new Set<string>()),mouse=useRef({x:0,y:0}),view=useRef({room:"",open});view.current={room,open};

@@ -344,16 +344,29 @@ struct CurrentUserResponse {
     identity_management: Option<IdentityManagement>,
 }
 
-async fn get_me(State(state): State<AppState>, session: HumanSession) -> PrivateJson<CurrentUserResponse> {
-    let identity_provider = state.config.oidc_providers.iter()
+async fn get_me(
+    State(state): State<AppState>,
+    session: HumanSession,
+) -> PrivateJson<CurrentUserResponse> {
+    let identity_provider = state
+        .config
+        .oidc_providers
+        .iter()
         .find(|(_, provider)| provider.issuer == session.verified.issuer())
         .map(|(id, _)| id.clone());
-    let identity_management = state.config.oidc_providers.get("kanidm")
+    let identity_management = state
+        .config
+        .oidc_providers
+        .get("kanidm")
         .filter(|provider| provider.issuer == session.verified.issuer())
         .and_then(kanidm_management);
     (
         [(header::CACHE_CONTROL, "no-store, private")],
-        Json(CurrentUserResponse { user: session.verified.into_user(), identity_provider, identity_management }),
+        Json(CurrentUserResponse {
+            user: session.verified.into_user(),
+            identity_provider,
+            identity_management,
+        }),
     )
 }
 
