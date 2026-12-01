@@ -204,7 +204,14 @@ try{
   await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toHaveCount(0);
   await manager.getByRole("tab",{name:"Chưa cài",exact:true}).click();
   await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toBeVisible();
-  await manager.getByRole("tab",{name:"Tất cả",exact:true}).click();
+  await findApp.fill("zz-no-matching-plugin");
+  await manager.getByRole("button",{name:"Xóa bộ lọc"}).press("Enter");
+  await expect(findApp).toHaveValue("");
+  await expect(findApp).toBeFocused();
+  await expect(manager.getByRole("tab",{name:"Tất cả",exact:true})).toHaveAttribute("aria-selected","true");
+  await findApp.fill("GIS Core");
+  await expect(manager.getByRole("button",{name:/GIS Core/})).toHaveAttribute("aria-pressed","true");
+  await expect(manager.getByRole("button",{name:"Mở bản đồ",exact:true})).toBeVisible();
   await findApp.fill("so nha");
   await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
   await findApp.fill("house_numbering");

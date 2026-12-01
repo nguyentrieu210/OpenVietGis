@@ -1,6 +1,8 @@
 /* App market */
 .ovg-market{display:grid;gap:10px;min-width:0;width:100%;max-width:100%}
 .ovg-market-top{display:grid;gap:10px}
+.ovg-market-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ovg-market-search input{flex:1 1 12rem}
 .ovg-market-top input{height:36px;padding:0 12px;border:1px solid #d3dbe1;border-radius:8px;font-size:13.5px}
 .ovg-market-top input:focus{outline:0;border-color:#1565a9;box-shadow:0 0 0 3px #1565a926}
 .ovg-market-cats{display:flex;flex-wrap:wrap;gap:6px}

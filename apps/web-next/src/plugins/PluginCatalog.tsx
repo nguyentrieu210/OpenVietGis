@@ -1,4 +1,4 @@
-import {useState, type ReactNode} from "react";
+import {useId, useState, type ReactNode} from "react";
 import {Button, Input, Tabs} from "../ui/primitives";
 import {matchesPlugin} from "./catalog-search";
 import type {Manifest} from "../official-module-registry";
@@ -37,6 +37,7 @@ export function PluginCatalog<T extends Manifest>({installed,isActive,status,act
   const [category, setCategory] = useState("Tất cả");
   const [view, setView] = useState<"list" | "cards">("list");
   const [selected, setSelected] = useState("");
+  const searchId = useId();
   const categories = ["Tất cả", "Đã cài", "Chưa cài", ...new Set(installed.map(m => m.listing?.category ?? "Khác")), ...(openIntegrations ? ["Kết nối"] : [])];
   const matches = (text: string) => matchesPlugin(query,[text]);
   const apps = installed.filter(m => {
@@ -46,8 +47,9 @@ export function PluginCatalog<T extends Manifest>({installed,isActive,status,act
       (category === "Đã cài" && active) || (category === "Chưa cài" && !active);
     return inGroup && matches([m.display_name, m.extension_key, group, m.description, m.listing?.summary, m.version, ...(m.commands ?? []).map(c=>c.label)].join(" "));
   });
-  const detail = apps.find(m => m.extension_key === selected) ?? apps[0];
   const showCore = core && (category === "Tất cả" || category === "Đã cài") && matches("GIS Core");
+  const coreSelected = !!showCore && (selected === "@core" || !apps.length);
+  const detail = coreSelected ? undefined : apps.find(m => m.extension_key === selected) ?? apps[0];
   const showConnectors = openIntegrations && (category === "Tất cả" || category === "Kết nối") &&
     matches("Kết nối phần mềm QGIS AutoCAD PostGIS Địa chính 3D");
 
@@ -57,7 +59,12 @@ export function PluginCatalog<T extends Manifest>({installed,isActive,status,act
         <Button aria-pressed={view === "list"} onClick={() => setView("list")}>Danh sách</Button>
         <Button aria-pressed={view === "cards"} onClick={() => setView("cards")}>Thẻ</Button>
       </div>
-      <Input type="search" placeholder="Tìm ứng dụng…" aria-label="Tìm ứng dụng" maxLength={200} value={query} onChange={e => setQuery(e.target.value)}/>
+      <div className="ovg-market-search">
+        <Input id={searchId} type="search" placeholder="Tìm ứng dụng…" aria-label="Tìm ứng dụng" maxLength={200} value={query} onChange={e => setQuery(e.target.value)}/>
+        {(query || category !== "Tất cả") && <Button onClick={()=>{
+          setQuery(""); setCategory("Tất cả"); document.getElementById(searchId)?.focus();
+        }}>Xóa bộ lọc</Button>}
+      </div>
       <Tabs tabs={categories.map(c => [c,c] as const)} tab={category} set={setCategory} className="ovg-market-cats" label="Lọc ứng dụng"/>
     </div>
     {category !== "Kết nối" && view === "list" && <div className="ovg-plugin-manager">
@@ -66,13 +73,16 @@ export function PluginCatalog<T extends Manifest>({installed,isActive,status,act
           <span className="ovg-plugin-list-status" aria-hidden="true">{isActive(m) ? (status(m) === "Không tương thích" ? "!" : "✓") : "○"}</span>
           <span>{m.display_name}<small>{status(m)} · v{m.version}</small></span>
         </button>)}
-        {!apps.length && <p>Không tìm thấy plugin trong danh mục này.</p>}
+        {showCore && <button type="button" aria-pressed={coreSelected} onClick={()=>setSelected("@core")}>
+          <span aria-hidden="true">✓</span><span>GIS Core<small>{core.active?"Đang dùng":"Có sẵn"}</small></span></button>}
+        {!apps.length && !showCore && <p>Không tìm thấy plugin {sourceLabel.toLocaleLowerCase("vi")} phù hợp.</p>}
       </div>
       <div className="ovg-plugin-details ovg:min-w-0">{detail && <>
         <h3>{detail.display_name}</h3><p>{detail.listing?.summary ?? detail.description}</p>
         <dl><dt>Phiên bản</dt><dd>{detail.version}</dd><dt>Nguồn</dt><dd>{sourceLabel}</dd><dt>Trạng thái</dt><dd>{status(detail)}</dd></dl>
         <ModuleDetails manifest={detail}/>{actions(detail)}
-      </>}</div>
+      </>}{coreSelected && core && <><h3>GIS Core</h3><p>Bản đồ, lớp dữ liệu, thuộc tính, nhập và biên tập</p>
+        <Button onClick={core.open}>Mở bản đồ</Button></>}</div>
     </div>}
     {category !== "Kết nối" && view === "cards" && <div className="ovg-market-grid">
       {showCore && <article className="ovg-app">
