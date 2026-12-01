@@ -3,7 +3,7 @@
 //! before serving. This protocol cannot bootstrap authority or select a path,
 //! origin, credential, signing key, SQL statement, clock or another session.
 use crate::{Coordinator, Error, HostClock, HumanTransport, R};
-use ovg_desktop_managed_bridge::workbench::{WorkspaceState, MAX_REVISION};
+use ovg_desktop_managed_bridge::workbench::{RecoveryDraft, WorkspaceState, MAX_REVISION};
 use ovg_managed_mobile::sync::{Commit, Feature};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -77,6 +77,25 @@ pub enum Command {
         operation: String,
         replacement: Intent,
     },
+    RecoveryDraftGet {},
+    RecoveryDraftBegin {
+        operation: String,
+        expected: u64,
+    },
+    RecoveryDraftSave {
+        expected: u64,
+        raw: String,
+    },
+    RecoveryDraftRecheck {
+        expected: u64,
+    },
+    RecoveryDraftDiscard {
+        expected: u64,
+    },
+    RecoveryDraftSubmit {
+        expected: u64,
+    },
+
     State {
         operation: Uuid,
     },
@@ -257,6 +276,20 @@ impl Command {
                         .as_deref()
                         .is_none_or(ovg_desktop_managed_bridge::historical_operation)
             }
+            Self::RecoveryDraftGet {} => true,
+            Self::RecoveryDraftBegin {
+                operation,
+                expected,
+            } => {
+                ovg_desktop_managed_bridge::historical_operation(operation)
+                    && *expected < MAX_REVISION
+            }
+            Self::RecoveryDraftSave { expected, raw } => {
+                (1..MAX_REVISION).contains(expected) && raw.len() <= 32 * 1024
+            }
+            Self::RecoveryDraftRecheck { expected }
+            | Self::RecoveryDraftDiscard { expected }
+            | Self::RecoveryDraftSubmit { expected } => (1..MAX_REVISION).contains(expected),
             Self::RecoveryReplace {
                 operation,
                 replacement,
@@ -396,6 +429,20 @@ pub enum Data {
     RecoveryIntent {
         intent: Commit,
         state: OperationState,
+    },
+    RecoveryDraft {
+        revision: u64,
+        draft: Option<RecoveryDraft>,
+        stale: bool,
+        original: Option<Commit>,
+        current: Vec<Option<Feature>>,
+    },
+    RecoveryDraftSaved {
+        revision: u64,
+    },
+    RecoveryDraftQueued {
+        revision: u64,
+        operation: Uuid,
     },
     RecoveryReview {
         layer: Uuid,
@@ -780,6 +827,95 @@ impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
             operation: form.operation,
         })
     }
+    fn review_historical_local(
+        &mut self,
+        operation: &str,
+    ) -> R<(Uuid, Pins, Commit, Vec<Option<Feature>>)> {
+        let value = self.owner()?.recovery_inspect(operation)?;
+        let stored: StoredIntent = serde_json::from_value(value).map_err(|_| Error::Invalid)?;
+        if stored.state != OperationState::NotApplied
+            || !self.sources.contains(&stored.intent.source_id)
+            || stored.intent.session_id == self.session
+            || stored.intent.operation_id != operation
+            || stored.intent.allow_deletes
+            || stored.intent.operations.len() > 16
+        {
+            return Err(Error::Conflict);
+        }
+        let mut found = None;
+        let layers: Vec<Uuid> = self.layers.iter().copied().collect();
+        for layer in layers {
+            let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(layer)?)
+                .map_err(|_| Error::Invalid)?;
+            if pins.source_id == stored.intent.source_id {
+                found = Some((layer, pins));
+                break;
+            }
+        }
+        let (layer, pins) = found.ok_or(Error::Locked)?;
+        let mut current = Vec::with_capacity(stored.intent.operations.len());
+        for op in &stored.intent.operations {
+            let edit: Edit = serde_json::from_value(op.clone()).map_err(|_| Error::Invalid)?;
+            if !edit.valid() {
+                return Err(Error::Invalid);
+            }
+            let id = op["feature_id"].as_str().ok_or(Error::Invalid)?;
+            current.push(self.owner()?.feature(layer, id)?);
+        }
+        Ok((layer, pins, stored.intent, current))
+    }
+    fn read_recovery_draft(&mut self) -> R<(u64, Option<RecoveryDraft>)> {
+        let record = self.owner()?.recovery_draft()?;
+        let draft = record
+            .draft
+            .map(|(id, body)| -> R<RecoveryDraft> {
+                let draft: RecoveryDraft =
+                    serde_json::from_slice(&body).map_err(|_| Error::Invalid)?;
+                if !draft.valid() || draft.old_id != id {
+                    return Err(Error::Locked);
+                }
+                Ok(draft)
+            })
+            .transpose()?;
+        Ok((record.revision, draft))
+    }
+    fn persist_recovery_draft(&mut self, expected: u64, draft: &RecoveryDraft) -> R<u64> {
+        if !draft.valid() {
+            return Err(Error::Invalid);
+        }
+        let (layer, pins, _, _) = self.review_historical_local(&draft.old_id)?;
+        if layer != draft.layer || pins.source_id != draft.source {
+            return Err(Error::Conflict);
+        }
+        let body = serde_json::to_vec(draft).map_err(|_| Error::Invalid)?;
+        self.owner()?
+            .save_recovery_draft(expected, &draft.old_id, &body)
+    }
+    fn recovery_draft_data(&mut self) -> R<Data> {
+        let (revision, draft) = self.read_recovery_draft()?;
+        let Some(draft) = draft else {
+            return Ok(Data::RecoveryDraft {
+                revision,
+                draft: None,
+                stale: false,
+                original: None,
+                current: vec![],
+            });
+        };
+        let (layer, pins, original, current) = self.review_historical_local(&draft.old_id)?;
+        if layer != draft.layer || pins.source_id != draft.source {
+            return Err(Error::Locked);
+        }
+        let stale = pins.content_revision != draft.base_content_revision
+            || pins.schema_revision != draft.base_schema_revision;
+        Ok(Data::RecoveryDraft {
+            revision,
+            draft: Some(draft),
+            stale,
+            original: Some(original),
+            current,
+        })
+    }
     fn commit(&mut self, intent: Intent) -> R<Commit> {
         self.layer(intent.layer)?;
         let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(intent.layer)?)
@@ -891,46 +1027,115 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                 if self.owner()?.pull()? {
                     return Err(Error::More);
                 }
-                let value = self.owner()?.recovery_inspect(&operation)?;
-                let stored: StoredIntent =
-                    serde_json::from_value(value).map_err(|_| Error::Invalid)?;
-                if stored.state != OperationState::NotApplied
-                    || !self.sources.contains(&stored.intent.source_id)
-                    || stored.intent.session_id == self.session
-                    || stored.intent.operation_id != operation
-                    || stored.intent.allow_deletes
-                    || stored.intent.operations.len() > 16
-                {
-                    return Err(Error::Conflict);
-                }
-                let mut layer_pins = None;
-                let layers: Vec<Uuid> = self.layers.iter().copied().collect();
-                for layer in layers {
-                    let pins: Pins = serde_json::from_value(self.owner()?.layer_pins(layer)?)
-                        .map_err(|_| Error::Invalid)?;
-                    if pins.source_id == stored.intent.source_id {
-                        layer_pins = Some((layer, pins));
-                        break;
-                    }
-                }
-                let (layer, pins) = layer_pins.ok_or(Error::Locked)?;
-                let mut current = Vec::with_capacity(stored.intent.operations.len());
-                for op in &stored.intent.operations {
-                    let edit: Edit =
-                        serde_json::from_value(op.clone()).map_err(|_| Error::Invalid)?;
-                    if !edit.valid() {
-                        return Err(Error::Invalid);
-                    }
-                    let id = op["feature_id"].as_str().ok_or(Error::Invalid)?;
-                    current.push(self.owner()?.feature(layer, id)?);
-                }
+                let (layer, pins, original, current) = self.review_historical_local(&operation)?;
                 Ok(Data::RecoveryReview {
                     layer,
                     source: pins.source_id,
                     base_content_revision: pins.content_revision,
                     base_schema_revision: pins.schema_revision,
-                    original: stored.intent,
+                    original,
                     current,
+                })
+            }
+            Command::RecoveryDraftGet {} => self.recovery_draft_data(),
+            Command::RecoveryDraftBegin {
+                operation,
+                expected,
+            } => {
+                let (revision, draft) = self.read_recovery_draft()?;
+                if revision != expected || draft.is_some() {
+                    return Err(Error::Conflict);
+                }
+                if !self.owner()?.edit_allowed()? {
+                    return Err(Error::Conflict);
+                }
+                if self.owner()?.pull()? {
+                    return Err(Error::More);
+                }
+                let (layer, pins, original, _) = self.review_historical_local(&operation)?;
+                let draft = RecoveryDraft {
+                    version: 1,
+                    old_id: operation,
+                    operation: Uuid::new_v4(),
+                    layer,
+                    source: pins.source_id,
+                    base_content_revision: pins.content_revision,
+                    base_schema_revision: pins.schema_revision,
+                    raw_edits: serde_json::to_string_pretty(&original.operations)
+                        .map_err(|_| Error::Invalid)?,
+                };
+                self.persist_recovery_draft(expected, &draft)?;
+                self.recovery_draft_data()
+            }
+            Command::RecoveryDraftSave { expected, raw } => {
+                let (revision, draft) = self.read_recovery_draft()?;
+                if revision != expected {
+                    return Err(Error::Conflict);
+                }
+                let mut draft = draft.ok_or(Error::Conflict)?;
+                draft.raw_edits = raw;
+                let revision = self.persist_recovery_draft(expected, &draft)?;
+                Ok(Data::RecoveryDraftSaved { revision })
+            }
+            Command::RecoveryDraftRecheck { expected } => {
+                let (revision, draft) = self.read_recovery_draft()?;
+                if revision != expected {
+                    return Err(Error::Conflict);
+                }
+                let mut draft = draft.ok_or(Error::Conflict)?;
+                if self.owner()?.pull()? {
+                    return Err(Error::More);
+                }
+                let (layer, pins, _, _) = self.review_historical_local(&draft.old_id)?;
+                if layer != draft.layer || pins.source_id != draft.source {
+                    return Err(Error::Conflict);
+                }
+                // Only explicit recheck updates reviewed pins; the user must
+                // compare again. Neither raw bytes nor operation ID change.
+                draft.base_content_revision = pins.content_revision;
+                draft.base_schema_revision = pins.schema_revision;
+                self.persist_recovery_draft(expected, &draft)?;
+                self.recovery_draft_data()
+            }
+            Command::RecoveryDraftDiscard { expected } => {
+                let revision = self.owner()?.discard_recovery_draft(expected)?;
+                Ok(Data::RecoveryDraftSaved { revision })
+            }
+            Command::RecoveryDraftSubmit { expected } => {
+                let (revision, draft) = self.read_recovery_draft()?;
+                if revision != expected {
+                    return Err(Error::Conflict);
+                }
+                let draft = draft.ok_or(Error::Conflict)?;
+                let (layer, pins, _, _) = self.review_historical_local(&draft.old_id)?;
+                if layer != draft.layer
+                    || pins.source_id != draft.source
+                    || pins.content_revision != draft.base_content_revision
+                    || pins.schema_revision != draft.base_schema_revision
+                {
+                    return Err(Error::Conflict);
+                }
+                let edits: Vec<Edit> =
+                    serde_json::from_str(&draft.raw_edits).map_err(|_| Error::Invalid)?;
+                let intent = Intent {
+                    operation: draft.operation,
+                    layer: draft.layer,
+                    base_content_revision: draft.base_content_revision,
+                    base_schema_revision: draft.base_schema_revision,
+                    edits,
+                };
+                if !intent.valid() {
+                    return Err(Error::Invalid);
+                }
+                let commit = self.commit(intent)?;
+                // Recheck live permission/revision and convert exact saved
+                // raw edits + archive link + tombstone in one transaction.
+                let revision =
+                    self.owner()?
+                        .submit_recovery_draft(&draft.old_id, &commit, expected)?;
+                Ok(Data::RecoveryDraftQueued {
+                    revision,
+                    operation: draft.operation,
                 })
             }
             Command::RecoveryReplace {

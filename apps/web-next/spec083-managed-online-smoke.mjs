@@ -142,7 +142,8 @@ async function queue(page,w,name,rank){
  await expect(outboxRow(w,id,"queued")).toBeVisible();
  return id;
 }
-let first,absent,replacement,rawCheckpoint,serverEvidence;
+let first,absent,replacement,rawCheckpoint,replacementCheckpoint,reviewedEdits,serverEvidence;
+const incompleteReplacement='[{"op_type":"update","feature_id":"f1","properties":{"name":"qa-unfinished-replacement';
 const partial="{\"name\":\"online-qa-incomplete";
 async function safeRemove(target,expectedParent){
  assert.equal(path.dirname(target),expectedParent);
@@ -200,18 +201,58 @@ try{
   assert.equal(JSON.parse(await panel.locator("label").filter({hasText:/^Dữ liệu hiện tại/}).locator("textarea").inputValue())[0].properties.name,"online-qa-accepted");
   const editor=panel.getByLabel("Nội dung thay thế",{exact:true}),edits=JSON.parse(await editor.inputValue());
   assert.equal(edits[0].properties.name,"online-qa-never-sent");
-  edits[0].properties={name:"online-qa-reviewed-replacement",rank:33};
+  reviewedEdits=edits;
+  mark("save_incomplete_replacement");
+  await editor.fill(incompleteReplacement);
+  await expect(panel.getByLabel("Trạng thái lưu bản thay thế")).toHaveText("Đã lưu bản thay thế trên thiết bị");
+  replacementCheckpoint=await invoke(page,{kind:"recovery_draft_get"});
+  assert.equal(replacementCheckpoint.draft.raw_edits,incompleteReplacement);
+  assert.equal(replacementCheckpoint.draft.old_id,absent);
+  await panel.getByRole("checkbox").check();
+  await panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true}).click();
+  await expect(w.getByRole("alert").filter({hasText:"MANAGED_INVALID_REQUEST"})).toBeVisible();
+  assert.equal((await invoke(page,{kind:"recovery_draft_get"})).draft.raw_edits,incompleteReplacement);
+  assert.equal((await invoke(page,{kind:"outbox",after:null,limit:100})).items.length,0);
+  // Confirm again, but close normally instead of submitting. Consent is
+  // deliberately ephemeral: the next process must require a fresh click.
+  await panel.getByRole("checkbox").check();
+  await w.getByRole("button",{name:"Đóng phiên",exact:true}).click();
+  await expect(w.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
+ });
+ mark("third_process_restore_replacement_editor");
+ await withStudio(async(page,w)=>{
+  await w.getByRole("button",{name:"Mở lại phiên native",exact:true}).click();
+  await expect(w.getByText("Đang mở phiên bảo vệ",{exact:true})).toBeVisible({timeout:15000});
+  const panel=w.getByRole("region",{name:"Đối chiếu bản thay thế",exact:true});
+  await expect(panel).toBeVisible();
+  const editor=panel.getByLabel("Nội dung thay thế",{exact:true});
+  await expect(editor).toHaveValue(incompleteReplacement);
+  await expect(panel.getByRole("checkbox")).not.toBeChecked();
+  await expect(panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true})).toBeDisabled();
+  const restored=await invoke(page,{kind:"recovery_draft_get"});
+  assert.deepEqual(restored.draft,replacementCheckpoint.draft);
+  assert.equal(restored.revision,replacementCheckpoint.revision);
+  await expect(props(w)).toHaveValue(partial);
+  mark("recheck_replacement");
+  await panel.getByRole("button",{name:"Cập nhật đối chiếu",exact:true}).click();
+  await expect(w.getByText("Đã tải dữ liệu hiện tại. Nội dung đang soạn vẫn giữ nguyên; cần đối chiếu và xác nhận lại.",{exact:true})).toBeVisible();
+  await expect(editor).toHaveValue(incompleteReplacement);
+  await expect(panel.getByRole("checkbox")).not.toBeChecked();
+  reviewedEdits[0].properties={name:"online-qa-reviewed-replacement",rank:33};
   mark("edit_replacement");
-  await editor.fill(JSON.stringify(edits));
+  await editor.fill(JSON.stringify(reviewedEdits));
+  await expect(panel.getByLabel("Trạng thái lưu bản thay thế")).toHaveText("Đã lưu bản thay thế trên thiết bị");
   await expect(panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true})).toBeDisabled();
   mark("confirm_replacement");
   await panel.getByRole("checkbox").check();
   mark("queue_replacement");
   await panel.getByRole("button",{name:"Lưu bản thay thế vào hàng chờ",exact:true}).click();
   await expect(archivedRow(w,absent,"superseded")).toBeVisible();
-  const queue=await invoke(page,{kind:"outbox",after:null,limit:100});
-  assert.equal(queue.items.length,1);replacement=queue.items[0].operation;
-  assert.notEqual(replacement,absent.slice(-36));assert.equal(queue.items[0].state,"queued");
+  const queued=await invoke(page,{kind:"outbox",after:null,limit:100});
+  assert.equal(queued.items.length,1);replacement=queued.items[0].operation;
+  assert.equal(replacement,replacementCheckpoint.draft.operation);
+  assert.notEqual(replacement,absent.slice(-36));assert.equal(queued.items[0].state,"queued");
+  assert.equal((await invoke(page,{kind:"recovery_draft_get"})).draft,null);
   assert.equal(service.evidence().counts.commit_requests,1);
   mark("send_reviewed_replacement");
   await outboxRow(w,replacement,"queued").getByRole("button",{name:"Gửi thao tác",exact:true}).click();
@@ -225,7 +266,7 @@ try{
   await w.getByRole("button",{name:"Đóng phiên",exact:true}).click();
   await expect(w.getByRole("button",{name:"Mở lại phiên native",exact:true})).toBeVisible();
  });
- mark("third_process_resume");
+ mark("fourth_process_resume");
  await withStudio(async(page,w)=>{
   await w.getByRole("button",{name:"Mở lại phiên native",exact:true}).click();
   await expect(w.getByText("Đang mở phiên bảo vệ",{exact:true})).toBeVisible({timeout:15000});
@@ -235,6 +276,7 @@ try{
   await expect(outboxRow(w,replacement,"acknowledged")).toBeVisible();
   const final=await invoke(page,{kind:"feature",layer:profile.layers[0],feature:"f1"});
   assert.equal(final.feature.properties.rank,33);
+  assert.equal((await invoke(page,{kind:"recovery_draft_get"})).draft,null);
   await w.getByRole("button",{name:"Khóa phiên",exact:true}).click();
   await expect(w.getByRole("button",{name:"Đăng nhập lại để khôi phục kho cũ",exact:true})).toBeVisible();
  });
@@ -273,6 +315,6 @@ await writeFile(path.join(output,"qa-online-receipt.json"),JSON.stringify({
  status:"passed",actual_webview2:true,actual_external_windows_browser:true,callback_modes:callbackMode,
  native_https:true,pkce_exchange_count:2,synthetic_https_service:true,production_oauth:false,postgis:false,
  lost_ack_reconciled:true,never_sent_fenced:true,reviewed_replacement_once:true,raw_form_recovered:true,
- three_process_sessions:true,encrypted_store:true,fixture_cleaned:true,release_qualified:false,server:serverEvidence
+ four_process_sessions:true,replacement_raw_restored:true,replacement_confirmation_reset:true,atomic_replacement_queue:true,encrypted_store:true,fixture_cleaned:true,release_qualified:false,server:serverEvidence
 },null,2)+"\n");
 console.log("PACKAGED_MANAGED_WINDOWS_ONLINE_QA_PASS");

@@ -79,7 +79,13 @@ impl HumanTransport for Offline {
                     "has_more":false,"changes":[]
                 })
             }),
-            Route::HistoricalReceipt | Route::HistoricalPrepare => return Err(Error::Offline),
+            Route::HistoricalReceipt => return Err(Error::Offline),
+            Route::HistoricalPrepare => {
+                let c: Commit = serde_json::from_slice(body.unwrap()).unwrap();
+                assert_ne!(c.session_id, self.scope.session);
+                json!({"status":"not_applied","operation_id":c.operation_id,"previous_session":c.session_id,
+                    "source_id":c.source_id,"permission_epoch":1,"request_sha256":"d".repeat(64)})
+            }
             Route::Commit => {
                 self.server.posts.set(self.server.posts.get() + 1);
                 let commit: Commit = serde_json::from_slice(body.unwrap()).unwrap();
@@ -174,11 +180,7 @@ impl Fixture {
     fn open(&self, path: &Path, install: bool) -> Result<BoundWorkspace<Offline, Time>, Error> {
         BoundWorkspace::new(self.open_coordinator(path, install)?, &[self.layer])
     }
-    fn open_coordinator(
-        &self,
-        path: &Path,
-        install: bool,
-    ) -> Result<Coordinator<Offline, Time>, Error> {
+    fn lease(&self) -> Lease {
         let key = SigningKey::from_bytes(&[31; 32]);
         let claims = Claims {
             version: 1,
@@ -196,7 +198,7 @@ impl Fixture {
             monotonic_ms: 100,
             wall_ms: 1_700_000_000_100,
         };
-        let lease = Lease::verify(
+        Lease::verify(
             &payload,
             &key.sign(&payload).to_bytes(),
             &key.verifying_key(),
@@ -205,7 +207,14 @@ impl Fixture {
             1000,
             anchor,
         )
-        .unwrap();
+        .unwrap()
+    }
+    fn open_coordinator(
+        &self,
+        path: &Path,
+        install: bool,
+    ) -> Result<Coordinator<Offline, Time>, Error> {
+        let lease = self.lease();
         let mut coordinator = Coordinator::open(
             path,
             Zeroizing::new([29; 32]),
@@ -696,4 +705,171 @@ fn renewal_preflight_is_read_only_and_offline_preserves_exact_checkpoint() {
     assert!(owner.prepare_renewal(1).is_err());
     assert_eq!(f.network_attempts.get(), 3);
     assert_eq!(f.server.posts.get(), 0);
+}
+
+#[test]
+fn ipc_replacement_draft_recovers_raw_json_rechecks_revision_and_queues_exact_once() {
+    use ovg_managed_mobile::store::Store;
+    let mut f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("recovery-draft.db");
+    let old_scope = f.scope.clone();
+    let old_uuid = Uuid::from_u128(45);
+    let old_id = format!("desktop-{}-{old_uuid}", old_scope.session);
+    let mut w = f.open(&path, true).unwrap();
+    assert!(matches!(
+        w.dispatch(Command::Queue {
+            intent: f.edit(old_uuid)
+        }),
+        Ok(Data::Queued { .. })
+    ));
+    drop(w);
+    f.scope.session = Uuid::new_v4();
+    f.scope.device = Uuid::new_v4();
+    Store::recover_session(
+        &path,
+        Zeroizing::new([29; 32]),
+        &old_scope,
+        &f.scope,
+        &f.lease(),
+        &f.time.now().unwrap(),
+        &f.snapshot,
+    )
+    .unwrap();
+    let mut w = f.open(&path, false).unwrap();
+    f.server.online.set(true);
+    w.dispatch(Command::RecoveryPrepare {
+        operation: old_id.clone(),
+    })
+    .unwrap();
+    let original = match w
+        .dispatch(Command::RecoveryDraftBegin {
+            operation: old_id.clone(),
+            expected: 0,
+        })
+        .unwrap()
+    {
+        Data::RecoveryDraft {
+            revision: 1,
+            draft: Some(draft),
+            stale: false,
+            ..
+        } => draft,
+        _ => panic!("no durable recovery draft"),
+    };
+    let raw = "[{\"op_type\":\"update\",\"properties\":{\"name\":\"raw-replacement-secret";
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftSave {
+            expected: 1,
+            raw: raw.into()
+        }),
+        Ok(Data::RecoveryDraftSaved { revision: 2 })
+    ));
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftSave {
+            expected: 1,
+            raw: "stale".into()
+        }),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftSubmit { expected: 2 }),
+        Err(Error::Invalid)
+    ));
+    assert!(
+        matches!(w.dispatch(Command::Outbox{after:None,limit:20}),Ok(Data::Outbox{items}) if items.is_empty())
+    );
+    drop(w);
+    f.server.online.set(false);
+    let mut w = f.open(&path, false).unwrap();
+    let attempts = f.network_attempts.get();
+    match w.dispatch(Command::RecoveryDraftGet {}).unwrap() {
+        Data::RecoveryDraft {
+            revision: 2,
+            draft: Some(draft),
+            stale: false,
+            ..
+        } => {
+            assert_eq!(draft.raw_edits, raw);
+            assert_eq!(draft.operation, original.operation);
+            assert_eq!(draft.old_id, old_id);
+        }
+        _ => panic!("raw draft not restored offline"),
+    }
+    assert_eq!(f.network_attempts.get(), attempts);
+    let valid = serde_json::to_string(&vec![
+        json!({"op_type":"update","feature_id":"f1","properties":{"name":"reviewed-replacement"}}),
+    ])
+    .unwrap();
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftSave {
+            expected: 2,
+            raw: valid.clone()
+        }),
+        Ok(Data::RecoveryDraftSaved { revision: 3 })
+    ));
+    f.server.online.set(true);
+    *f.server.delta.borrow_mut() = Some(
+        json!({"reset_required":false,"next_cursor":11,"permission_epoch":1,"has_more":false,"changes":[{
+            "cursor":11,"layer_id":f.layer,"source_id":f.source,"content_revision":"c".repeat(64),"upserts":[],"removals":[]
+        }]}),
+    );
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftSubmit { expected: 3 }),
+        Err(Error::Conflict)
+    ));
+    *f.server.delta.borrow_mut() = None;
+    match w.dispatch(Command::RecoveryDraftGet {}).unwrap() {
+        Data::RecoveryDraft {
+            revision: 3,
+            draft: Some(draft),
+            stale: true,
+            ..
+        } => assert_eq!(draft.raw_edits, valid),
+        _ => panic!("stale form must remain intact"),
+    }
+    assert!(
+        matches!(w.dispatch(Command::RecoveryDraftRecheck{expected:3}),Ok(Data::RecoveryDraft{revision:4,draft:Some(draft),stale:false,..}) if draft.raw_edits==valid && draft.operation==original.operation && draft.base_content_revision=="c".repeat(64))
+    );
+    assert!(
+        matches!(w.dispatch(Command::RecoveryDraftSubmit{expected:4}),Ok(Data::RecoveryDraftQueued{revision:5,operation}) if operation==original.operation)
+    );
+    assert!(w
+        .dispatch(Command::RecoveryDraftSave {
+            expected: 4,
+            raw: valid.clone()
+        })
+        .is_err());
+    assert!(w
+        .dispatch(Command::RecoveryDraftSubmit { expected: 4 })
+        .is_err());
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftGet {}),
+        Ok(Data::RecoveryDraft {
+            revision: 5,
+            draft: None,
+            ..
+        })
+    ));
+    assert!(
+        matches!(w.dispatch(Command::Outbox{after:None,limit:20}),Ok(Data::Outbox{items}) if items.len()==1)
+    );
+    assert_eq!(f.server.posts.get(), 0);
+    drop(w);
+    let mut w = f.open(&path, false).unwrap();
+    assert!(matches!(
+        w.dispatch(Command::RecoveryDraftGet {}),
+        Ok(Data::RecoveryDraft {
+            revision: 5,
+            draft: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        w.dispatch(Command::RecoveryInspect { operation: old_id }),
+        Ok(Data::RecoveryIntent {
+            state: OperationState::Superseded,
+            ..
+        })
+    ));
 }

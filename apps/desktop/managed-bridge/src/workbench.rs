@@ -66,6 +66,33 @@ impl WorkspaceState {
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_STATE)
     }
 }
+/// A separate, bounded checkpoint for one historical replacement editor.
+/// Confirmation is intentionally NOT persisted. Raw JSON may be incomplete.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryDraft {
+    pub version: u8,
+    pub old_id: String,
+    pub operation: Uuid,
+    pub layer: Uuid,
+    pub source: Uuid,
+    pub base_content_revision: String,
+    pub base_schema_revision: String,
+    pub raw_edits: String,
+}
+impl RecoveryDraft {
+    pub fn valid(&self) -> bool {
+        self.version == 1
+            && super::historical_operation(&self.old_id)
+            && !self.operation.is_nil()
+            && !self.layer.is_nil()
+            && !self.source.is_nil()
+            && super::revision(&self.base_content_revision)
+            && super::revision(&self.base_schema_revision)
+            && self.raw_edits.len() <= 32 * 1024
+            && serde_json::to_vec(self).is_ok_and(|b| b.len() <= MAX_STATE)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

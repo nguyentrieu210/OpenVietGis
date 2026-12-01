@@ -9,6 +9,7 @@ const MAX:usize=16*1024*1024;
 pub const WORKBENCH_MAX:usize=48*1024;
 const MAX_SAFE_REV:u64=(1u64<<53)-1;
 pub struct WorkbenchRecord {pub revision:u64,pub body:Vec<u8>,pub has_form:bool}
+pub struct RecoveryDraftRecord {pub revision:u64,pub draft:Option<(String,Vec<u8>)>}
 
 pub struct Store{db:Option<Connection>,scope:Scope,lease:Lease,locked:bool}
 impl Store{
@@ -26,7 +27,7 @@ impl Store{
   if stored!=scope.digest()?||epoch!=lease.claims().permission_epoch{return Err(Error::Scope);}
   // Migrate only after authenticated SQLCipher scope/epoch validation.
   ensure_recovery_tables(&db)?;
-  let dirty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
+  let dirty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM recovery_draft WHERE old_id IS NOT NULL) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
   if dirty&&!lease.claims().can_edit{return Err(Error::Conflict);}
   if digest!=lease.claims().package_digest{
    // A fresh signed read-only package may replace the same scoped cache.
@@ -189,7 +190,7 @@ impl Store{
   };
   if old_pins!=pins{return Err(Error::Scope);}
   ensure_recovery_tables(&tx)?;
-  let protected:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
+  let protected:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM recovery_draft WHERE old_id IS NOT NULL) OR EXISTS(SELECT 1 FROM outbox WHERE state NOT IN ('acknowledged','discarded','superseded')) OR EXISTS(SELECT 1 FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded'))",[],|r|r.get(0))?;
   if protected&&!lease.claims().can_edit{return Err(Error::Conflict);}
   // Validate original operation bytes before copying. Bound the accumulated
   // archive instead of deleting unresolved rows to make space.
@@ -287,9 +288,43 @@ impl Store{
   tx.execute("UPDATE recovery_outbox SET state='not_applied' WHERE id=?1",[&proof.operation_id])?;
   tx.commit()?;Ok(())
  }
+ /// A tombstone retains the monotonically increasing revision after
+ /// clearing a draft. A stale IPC save cannot recreate the old editor.
+ pub fn recovery_draft(&mut self,clock:&Clock)->Result<RecoveryDraftRecord,Error>{
+  self.guard(clock,false)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let record=read_recovery_draft(db)?;
+  if record.draft.is_some()&&!self.lease.claims().can_edit{return Err(Error::Conflict);}
+  Ok(record)
+ }
+ pub fn save_recovery_draft(&mut self,clock:&Clock,expected:u64,old_id:&str,body:&[u8])->Result<u64,Error>{
+  self.guard(clock,true)?;
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let record=read_recovery_draft(&tx)?;
+  if record.revision!=expected||record.draft.as_ref().is_some_and(|(id,_)|id!=old_id){return Err(Error::Conflict);}
+  if body.is_empty()||body.len()>WORKBENCH_MAX{return Err(Error::Limit);}
+  let allowed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM recovery_outbox o JOIN recovery_fences f ON o.id=f.old_id WHERE o.id=?1 AND o.state='not_applied' AND o.digest=f.request_digest AND EXISTS(SELECT 1 FROM layers WHERE source=o.source))",[old_id],|r|r.get(0))?;
+  if !allowed{return Err(Error::Conflict);}
+  let revision=write_recovery_draft(&tx,expected,Some((old_id,body)))?;
+  tx.commit()?;Ok(revision)
+ }
+ pub fn discard_recovery_draft(&mut self,clock:&Clock,expected:u64)->Result<u64,Error>{
+  self.guard(clock,true)?;
+  let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let record=read_recovery_draft(&tx)?;
+  if record.revision!=expected||record.draft.is_none(){return Err(Error::Conflict);}
+  let revision=write_recovery_draft(&tx,expected,None)?;
+  tx.commit()?;Ok(revision)
+ }
  /// One explicit reviewed replacement, in the current session, linked to
  /// immutable historical provenance. The old bytes are NEVER requeued.
  pub fn replace_historical(&mut self,clock:&Clock,id:&str,replacement:&Commit)->Result<(),Error>{
+  self.replace_historical_inner(clock,id,replacement,None).map(|_|())
+ }
+ pub fn submit_recovery_draft(&mut self,clock:&Clock,id:&str,replacement:&Commit,expected:u64)->Result<u64,Error>{
+  self.replace_historical_inner(clock,id,replacement,Some(expected))?.ok_or(Error::Invalid)
+ }
+ fn replace_historical_inner(&mut self,clock:&Clock,id:&str,replacement:&Commit,draft_revision:Option<u64>)->Result<Option<u64>,Error>{
   self.guard(clock,true)?;
   replacement.validate()?;
   let prefix=format!("desktop-{}-",self.scope.session);
@@ -306,11 +341,15 @@ impl Store{
   let targets=|c:&Commit|c.operations.iter().map(|op|(op["op_type"].as_str().unwrap_or("").to_owned(),op["feature_id"].as_str().unwrap_or("").to_owned())).collect::<std::collections::BTreeSet<_>>();
   if targets(&original)!=targets(replacement)||targets(replacement).len()!=replacement.operations.len(){return Err(Error::Conflict);}
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  let draft=read_recovery_draft(&tx)?;
+  if let Some(expected)=draft_revision{
+   if draft.revision!=expected||draft.draft.as_ref().is_none_or(|(old,_)|old!=id){return Err(Error::Conflict);}
+  }else if draft.draft.as_ref().is_some_and(|(old,_)|old==id){return Err(Error::Conflict);}
   let source=replacement.source_id.to_string();
   let (state,old_digest):(String,Vec<u8>)=tx.query_row("SELECT state,digest FROM recovery_outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
   if state=="superseded"{
    let existing:Option<(String,Vec<u8>)>=tx.query_row("SELECT new_id,replacement_digest FROM recovery_replacements WHERE old_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-   return if existing==Some((replacement.operation_id.clone(),hash(&body).to_vec())){Ok(())}else{Err(Error::Conflict)};
+   return if draft_revision.is_none()&&existing==Some((replacement.operation_id.clone(),hash(&body).to_vec())){Ok(None)}else{Err(Error::Conflict)};
   }
   if state!="not_applied"{return Err(Error::Unknown);}
   let fence:Option<(Vec<u8>,Vec<u8>)>=tx.query_row("SELECT request_digest,proof FROM recovery_fences WHERE old_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
@@ -331,7 +370,8 @@ impl Store{
   tx.execute("INSERT INTO outbox VALUES(?1,?2,?3,?4,'queued',NULL)",params![replacement.operation_id,source,body,hash(&body).as_slice()])?;
   tx.execute("INSERT INTO recovery_replacements(old_id,new_id,replacement_digest) VALUES(?1,?2,?3)",params![id,replacement.operation_id,hash(&body).as_slice()])?;
   tx.execute("UPDATE recovery_outbox SET state='superseded' WHERE id=?1",[id])?;
-  tx.commit()?;Ok(())
+  let revision=if let Some(expected)=draft_revision{Some(write_recovery_draft(&tx,expected,None)?)}else{None};
+  tx.commit()?;Ok(revision)
  }
 
  /// Persist view/form data only within the authenticated SQLCipher scope.
@@ -494,7 +534,31 @@ pub fn same_recovery_owner(a:&Scope,b:&Scope)->bool{
  a.origin==b.origin&&a.issuer==b.issuer&&a.subject==b.subject&&a.organization==b.organization&&a.project==b.project
 }
 fn ensure_recovery_tables(db:&Connection)->Result<(),Error>{
- db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1))); CREATE TABLE IF NOT EXISTS recovery_outbox(id TEXT PRIMARY KEY,session TEXT NOT NULL,source TEXT NOT NULL,payload BLOB NOT NULL,digest BLOB NOT NULL,state TEXT NOT NULL,receipt BLOB); CREATE TABLE IF NOT EXISTS recovery_fences(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),request_digest BLOB NOT NULL,original_state TEXT NOT NULL,proof BLOB NOT NULL); CREATE TABLE IF NOT EXISTS recovery_replacements(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),new_id TEXT NOT NULL UNIQUE,replacement_digest BLOB NOT NULL);")?;Ok(())
+ db.execute_batch("CREATE TABLE IF NOT EXISTS workbench_state(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>0), body BLOB NOT NULL, has_form INTEGER NOT NULL CHECK(has_form IN (0,1))); CREATE TABLE IF NOT EXISTS recovery_outbox(id TEXT PRIMARY KEY,session TEXT NOT NULL,source TEXT NOT NULL,payload BLOB NOT NULL,digest BLOB NOT NULL,state TEXT NOT NULL,receipt BLOB); CREATE TABLE IF NOT EXISTS recovery_fences(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),request_digest BLOB NOT NULL,original_state TEXT NOT NULL,proof BLOB NOT NULL); CREATE TABLE IF NOT EXISTS recovery_replacements(old_id TEXT PRIMARY KEY REFERENCES recovery_outbox(id),new_id TEXT NOT NULL UNIQUE,replacement_digest BLOB NOT NULL); CREATE TABLE IF NOT EXISTS recovery_draft(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL CHECK(revision>0),old_id TEXT REFERENCES recovery_outbox(id),body BLOB,CHECK((old_id IS NULL)=(body IS NULL)));")?;Ok(())
+}
+fn read_recovery_draft(db:&Connection)->Result<RecoveryDraftRecord,Error>{
+ let ready:bool=db.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
+ if !ready{return Err(Error::Reset);}
+ let row:Option<(i64,Option<String>,Option<i64>)>=db.query_row("SELECT revision,old_id,length(body) FROM recovery_draft WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+ let Some((revision,id,len))=row else{return Ok(RecoveryDraftRecord{revision:0,draft:None})};
+ if revision<=0||revision>MAX_SAFE_REV as i64{return Err(Error::Invalid);}
+ let draft=match(id,len){
+  (None,None)=>None,
+  (Some(id),Some(len)) if !id.is_empty()&&id.len()<=128&&len>0&&len as u64<=WORKBENCH_MAX as u64=>{
+   let body=db.query_row("SELECT body FROM recovery_draft WHERE id=1",[],|r|r.get(0))?;
+   Some((id,body))
+  },
+  _=>return Err(Error::Invalid),
+ };
+ Ok(RecoveryDraftRecord{revision:revision as u64,draft})
+}
+fn write_recovery_draft(tx:&rusqlite::Transaction<'_>,expected:u64,draft:Option<(&str,&[u8])>)->Result<u64,Error>{
+ if expected>=MAX_SAFE_REV{return Err(Error::Limit);}
+ if read_recovery_draft(tx)?.revision!=expected{return Err(Error::Conflict);}
+ let revision=expected+1;
+ let (id,body)=match draft{Some((id,body))=>(Some(id),Some(body)),None=>(None,None)};
+ tx.execute("INSERT INTO recovery_draft(id,revision,old_id,body) VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,old_id=excluded.old_id,body=excluded.body",params![revision as i64,id,body])?;
+ Ok(revision)
 }
 fn historical_uncertainty(db:&Connection,source:&str)->Result<bool,Error>{
  Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM recovery_outbox WHERE source=?1 AND state IN ('sending','unknown'))",[source],|r|r.get(0))?)

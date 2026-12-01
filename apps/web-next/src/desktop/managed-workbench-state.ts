@@ -3,21 +3,21 @@ import type {ManagedWorkspaceState} from "./transport";
 // One coalescing writer. No browser storage, no automatic replay after an
 // uncertain native response. All revisions are native CAS receipts.
 export type CheckpointStatus="empty"|"saving"|"saved"|"failed";
-export class ManagedCheckpointWriter {
- private latest:ManagedWorkspaceState|null=null;
+export class ManagedCheckpointWriter<T=ManagedWorkspaceState> {
+ private latest:T|null=null;
  private revision=0;
  private version=0;
  private persisted=0;
  private running:Promise<void>|null=null;
  private failure:unknown=null;
- constructor(private write:(state:ManagedWorkspaceState,expected:number)=>Promise<number>,
+ constructor(private write:(state:T,expected:number)=>Promise<number>,
    private notify:(status:CheckpointStatus,error?:unknown)=>void){}
- attach(state:ManagedWorkspaceState|null,revision:number){
+ attach(state:T|null,revision:number){
   if(this.running)throw Error("WORKBENCH_WRITE_IN_PROGRESS");
   this.latest=state;this.revision=revision;this.version=0;this.persisted=0;this.failure=null;
-  this.notify(state?"saved":"empty");
+  this.notify(state!==null?"saved":"empty");
  }
- update(state:ManagedWorkspaceState){
+ update(state:T){
   this.latest=state;this.version++;
   if(this.failure!==null)return; // Retain the unsaved input; never silently retry.
   if(!this.running){
@@ -29,7 +29,7 @@ export class ManagedCheckpointWriter {
  private async drain(){
   while(this.persisted!==this.version){
    const latest=this.latest,version=this.version,expected=this.revision;
-   if(!latest)throw Error("WORKBENCH_STATE_MISSING");
+   if(latest===null)throw Error("WORKBENCH_STATE_MISSING");
    const next=await this.write(latest,expected);
    if(!Number.isSafeInteger(next)||next!==expected+1)throw Error("WORKBENCH_RECEIPT_INVALID");
    this.revision=next;this.persisted=version;

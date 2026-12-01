@@ -216,6 +216,25 @@ pub enum Command {
         operation: String,
         replacement: Intent,
     },
+    RecoveryDraftGet {},
+    RecoveryDraftBegin {
+        operation: String,
+        expected: u64,
+    },
+    RecoveryDraftSave {
+        expected: u64,
+        raw: String,
+    },
+    RecoveryDraftRecheck {
+        expected: u64,
+    },
+    RecoveryDraftDiscard {
+        expected: u64,
+    },
+    RecoveryDraftSubmit {
+        expected: u64,
+    },
+
     State {
         operation: Uuid,
     },
@@ -268,6 +287,19 @@ impl Command {
             }
             Self::RecoveryList { after, limit } => {
                 (1..=100).contains(limit) && after.as_deref().is_none_or(historical_operation)
+            }
+            Self::RecoveryDraftGet {} => true,
+            Self::RecoveryDraftBegin {
+                operation,
+                expected,
+            } => historical_operation(operation) && *expected < workbench::MAX_REVISION,
+            Self::RecoveryDraftSave { expected, raw } => {
+                (1..workbench::MAX_REVISION).contains(expected) && raw.len() <= 32 * 1024
+            }
+            Self::RecoveryDraftRecheck { expected }
+            | Self::RecoveryDraftDiscard { expected }
+            | Self::RecoveryDraftSubmit { expected } => {
+                (1..workbench::MAX_REVISION).contains(expected)
             }
             Self::RecoveryReplace {
                 operation,

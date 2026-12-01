@@ -29,3 +29,11 @@ describe("managed native checkpoint writer",()=>{
   writer.attach(null,0);writer.update(state("{"));await expect(writer.flush()).rejects.toThrow("WORKBENCH_RECEIPT_INVALID");expect(writer.pending()).toBe(true);
  });
 });
+
+it("persists an empty raw replacement string as data rather than a missing draft",async()=>{
+ const write=vi.fn().mockResolvedValue(8),notify=vi.fn();
+ const writer=new ManagedCheckpointWriter<string>(write,notify);
+ writer.attach("unfinished",7);writer.update("");
+ expect(await writer.flush()).toBe(8);expect(write).toHaveBeenCalledWith("",7);
+ writer.attach("",8);expect(notify).toHaveBeenLastCalledWith("saved");
+});

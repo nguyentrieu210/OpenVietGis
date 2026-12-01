@@ -331,3 +331,46 @@ fn historical_replacement_requires_terminal_proof_and_preserves_original_and_lin
  assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
  drop(db);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn recovery_draft_survives_same_owner_session_rollover_and_atomic_conversion(){
+ use ovg_managed_mobile::sync::HistoricalFence;
+ let(s,_,src,b)=fixture();let d=temp();let p=d.join("replacement-draft.db");let c=clock();
+ let make=|scope:&Scope,id:Uuid,revision:&str|Commit{session_id:scope.session,source_id:src,base_content_revision:revision.repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("desktop-{}-{id}",scope.session),allow_deletes:false,operations:vec![json!({"op_type":"update","feature_id":"feature1","properties":{"name":"reviewed"}})]};
+ let old=make(&s,Uuid::from_u128(1),"a");let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();db.enqueue(&c,&old).unwrap();drop(db);
+ let mut next=s.clone();next.session=Uuid::new_v4();
+ Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&lease(&next,&b),&c,&b).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&b),&c).unwrap();
+ let raw=b"partial-replacement-protected-text";
+ assert!(db.save_recovery_draft(&c,0,&old.operation_id,raw).is_err());
+ let proof=HistoricalFence{status:"not_applied".into(),operation_id:old.operation_id.clone(),previous_session:s.session,source_id:src,permission_epoch:1,request_sha256:"d".repeat(64)};
+ db.historical_fence(&c,&proof).unwrap();
+ assert_eq!(db.save_recovery_draft(&c,0,&old.operation_id,raw).unwrap(),1);
+ assert!(db.save_recovery_draft(&c,0,&old.operation_id,b"stale").is_err());
+ assert!(db.discard_recovery_draft(&c,0).is_err());
+ assert!(db.save_recovery_draft(&c,1,&old.operation_id,&vec![1;49*1024]).is_err());
+ drop(db);
+ let mut third=next.clone();third.session=Uuid::new_v4();third.device=Uuid::new_v4();
+ Store::recover_session(&p,Zeroizing::new([9;32]),&next,&third,&lease(&third,&b),&c,&b).unwrap();
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),third.clone(),lease(&third,&b),&c).unwrap();
+ let draft=db.recovery_draft(&c).unwrap();assert_eq!(draft.revision,1);assert_eq!(draft.draft,Some((old.operation_id.clone(),raw.to_vec())));
+ let replacement=make(&third,Uuid::from_u128(2),"a");
+ assert!(db.replace_historical(&c,&old.operation_id,&replacement).is_err());
+ let stale=make(&third,Uuid::from_u128(2),"c");
+ assert!(db.submit_recovery_draft(&c,&old.operation_id,&stale,1).is_err());
+ assert!(db.outbox_status(&c,None,10).unwrap().is_empty());
+ assert_eq!(db.recovery_draft(&c).unwrap().draft,Some((old.operation_id.clone(),raw.to_vec())));
+ assert_eq!(db.submit_recovery_draft(&c,&old.operation_id,&replacement,1).unwrap(),2);
+ assert_eq!(db.recovery_draft(&c).unwrap().revision,2);assert!(db.recovery_draft(&c).unwrap().draft.is_none());
+ assert!(db.save_recovery_draft(&c,1,&old.operation_id,raw).is_err());
+ assert!(db.submit_recovery_draft(&c,&old.operation_id,&replacement,1).is_err());
+ assert_eq!(db.outbox_status(&c,None,10).unwrap().len(),1);
+ drop(db);
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),third.clone(),lease(&third,&b),&c).unwrap();
+ assert_eq!(db.recovery_draft(&c).unwrap().revision,2);
+ assert!(db.recovery_draft(&c).unwrap().draft.is_none());
+ assert_eq!(db.recovery_inspect(&c,&old.operation_id).unwrap()["state"],"superseded");
+ drop(db);
+ for entry in std::fs::read_dir(&d).unwrap(){let p=entry.unwrap().path();if p.is_file(){assert!(!std::fs::read(p).unwrap().windows(raw.len()).any(|v|v==raw))}}
+ std::fs::remove_dir_all(d).unwrap();
+}

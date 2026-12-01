@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import * as maplibregl from "maplibre-gl";
-import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedIntent,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "./transport";
+import {managedCandidate,type ManagedCandidateStatus,type ManagedCommand,type ManagedFeature,type ManagedViewport,type ManagedWorkspaceState,type ManagedRawForm,type ManagedWorkbenchRecord} from "./transport";
 import {ManagedCheckpointWriter,type CheckpointStatus} from "./managed-workbench-state";
 
 const safeFeatures=(value:unknown):ManagedFeature[]=>{
@@ -105,7 +105,7 @@ export default function ManagedCandidateWorkbench(){
  const [recoveryReview,setRecoveryReview]=useState("");
  const [replacementDraft,setReplacementDraft]=useState<{
   oldId:string;operation:string;layer:string;content:string;schema:string;
-  original:string;current:string;edits:string;reviewed:boolean
+  original:string;current:string;edits:string;reviewed:boolean;stale:boolean
  }|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const [saveStatus,setSaveStatus]=useState<CheckpointStatus>("empty");
@@ -117,6 +117,29 @@ export default function ManagedCandidateWorkbench(){
    return receipt.revision;
  },(status,reason)=>{if(live.current){setSaveStatus(status);if(reason)setError(String(reason));}});
  const writer=writerRef.current;
+
+ const [replacementSaveStatus,setReplacementSaveStatus]=useState<CheckpointStatus>("empty");
+ const replacementWriterRef=useRef<ManagedCheckpointWriter<string>|null>(null);
+ if(!replacementWriterRef.current)replacementWriterRef.current=new ManagedCheckpointWriter<string>(async(raw,expected)=>{
+   const receipt=await send({kind:"recovery_draft_save",expected,raw});
+   if(receipt.kind!=="recovery_draft_saved"||typeof receipt.revision!=="number")throw Error("INVALID_RECOVERY_DRAFT_RECEIPT");
+   return receipt.revision;
+ },(status,reason)=>{if(live.current){setReplacementSaveStatus(status);if(reason)setError(String(reason));}});
+ const replacementWriter=replacementWriterRef.current;
+ const attachReplacement=(reply:Record<string,unknown>)=>{
+  if(reply.kind!=="recovery_draft"||typeof reply.revision!=="number"||!Number.isSafeInteger(reply.revision)||reply.revision<0||typeof reply.stale!=="boolean")throw Error("INVALID_RECOVERY_DRAFT_REPLY");
+  if(reply.draft===null){replacementWriter.attach(null,reply.revision);setReplacementDraft(null);return}
+  const d=reply.draft as {version?:number;old_id?:string;operation?:string;layer?:string;base_content_revision?:string;base_schema_revision?:string;raw_edits?:string};
+  const original=reply.original as {operation_id?:string;operations?:unknown[]}|undefined;
+  if(!d||d.version!==1||typeof d.old_id!=="string"||typeof d.operation!=="string"||typeof d.layer!=="string"||
+    typeof d.base_content_revision!=="string"||typeof d.base_schema_revision!=="string"||typeof d.raw_edits!=="string"||
+    original?.operation_id!==d.old_id||!Array.isArray(original.operations)||!Array.isArray(reply.current)||reply.current.length!==original.operations.length)throw Error("INVALID_RECOVERY_DRAFT_REPLY");
+  replacementWriter.attach(d.raw_edits,reply.revision);
+  // A prior click is never a new review confirmation after restart/recheck.
+  setReplacementDraft({oldId:d.old_id,operation:d.operation,layer:d.layer,content:d.base_content_revision,schema:d.base_schema_revision,
+   original:JSON.stringify(original.operations,null,2),current:JSON.stringify(reply.current,null,2),edits:d.raw_edits,reviewed:false,stale:reply.stale});
+ };
+ const clearReplacement=()=>{replacementWriter.attach(null,0);setReplacementDraft(null)};
  const attach=(next:ManagedWorkspaceState|null,revision:number)=>{
   current.current=next;setWorkspace(next);writer.attach(next,revision);
  };
@@ -129,10 +152,10 @@ export default function ManagedCandidateWorkbench(){
   let removed=false,unlisten:(()=>void)|undefined;
   void managedCandidate.onAuthUpdated(()=>{if(!removed)void refreshStatus().catch(e=>setError(String(e)))})
     .then(fn=>{if(removed)fn();else unlisten=fn}).catch(()=>{});
-  const beforeUnload=(event:BeforeUnloadEvent)=>{if(writer.pending()){event.preventDefault();event.returnValue="";}};
+  const beforeUnload=(event:BeforeUnloadEvent)=>{if(writer.pending()||replacementWriter.pending()){event.preventDefault();event.returnValue="";}};
   window.addEventListener("beforeunload",beforeUnload);
   return()=>{live.current=false;removed=true;unlisten?.();window.removeEventListener("beforeunload",beforeUnload)};
- },[refreshStatus,writer]);
+ },[refreshStatus,writer,replacementWriter]);
  // Native checks the original signed anchor. UI heartbeat is display-only:
  // it never extends a lease or requests a refresh token automatically.
  useEffect(()=>{
@@ -205,33 +228,60 @@ export default function ManagedCandidateWorkbench(){
  });
  const beginReplacement=(operation:string)=>execute(async()=>{
   if(!canEdit)return;
-  if(replacementDraft&&!window.confirm("Bỏ phần soạn bản thay thế chưa lưu?"))return;
+  if(replacementDraft){
+   setNotice("Đã có bản thay thế được lưu. Hoàn tất hoặc hủy bản hiện tại trước khi mở thao tác khác.");
+   return;
+  }
   await writer.flush();
-  const value=await send({kind:"recovery_review",operation});
-  if(value.kind!=="recovery_review"||typeof value.layer!=="string"||typeof value.base_content_revision!=="string"||typeof value.base_schema_revision!=="string"||
-    !value.original||typeof value.original!=="object"||!Array.isArray(value.current))throw Error("INVALID_MANAGED_REPLY");
-  const original=value.original as {operations?:unknown[];operation_id?:string};
-  if(original.operation_id!==operation||!Array.isArray(original.operations)||!original.operations.length||original.operations.length>16||
-      value.current.length!==original.operations.length)throw Error("INVALID_MANAGED_REPLY");
-  setReplacementDraft({oldId:operation,operation:crypto.randomUUID(),layer:value.layer,
-    content:value.base_content_revision,schema:value.base_schema_revision,
-    original:JSON.stringify(original.operations,null,2),current:JSON.stringify(value.current,null,2),
-    edits:JSON.stringify(original.operations,null,2),reviewed:false});
+  const expected=await replacementWriter.flush();
+  attachReplacement(await send({kind:"recovery_draft_begin",operation,expected}));
+ });
+ const updateReplacement=(raw:string)=>{
+  if(!replacementDraft||guard.current||!canEdit)return;
+  const bytes=new TextEncoder();
+  if(bytes.encode(raw).length>32*1024||bytes.encode(JSON.stringify(raw)).length>47*1024){
+   setError("Nội dung bản thay thế vượt giới hạn lưu trữ 32 KiB. Bản trước vẫn được giữ.");return;
+  }
+  setReplacementDraft({...replacementDraft,edits:raw,reviewed:false});
+  replacementWriter.update(raw);
+ };
+ const recheckReplacement=()=>execute(async()=>{
+  if(!replacementDraft||!canEdit)return;
+  await writer.flush();
+  const expected=await replacementWriter.flush();
+  attachReplacement(await send({kind:"recovery_draft_recheck",expected}));
+  setNotice("Đã tải dữ liệu hiện tại. Nội dung đang soạn vẫn giữ nguyên; cần đối chiếu và xác nhận lại.");
+ });
+ const discardReplacement=()=>execute(async()=>{
+  if(!replacementDraft||!window.confirm("Bỏ bản thay thế đang soạn? Thao tác gốc vẫn được giữ nguyên."))return;
+  const expected=await replacementWriter.flush();
+  const result=await send({kind:"recovery_draft_discard",expected});
+  if(result.kind!=="recovery_draft_saved"||result.revision!==expected+1)throw Error("INVALID_RECOVERY_DRAFT_RECEIPT");
+  replacementWriter.attach(null,expected+1);setReplacementDraft(null);
  });
  const saveReplacement=()=>execute(async()=>{
   const draft=replacementDraft;
-  if(!draft||!draft.reviewed||!canEdit)return;
+  if(!draft||!draft.reviewed||draft.stale||!canEdit)return;
   await writer.flush();
-  const edits=JSON.parse(draft.edits);
-  if(!Array.isArray(edits)||!edits.length||edits.length>16)throw Error("Bản thay thế phải chứa từ 1 đến 16 thao tác hợp lệ.");
-  // Use the exact reviewed revision and the stable new UUID. Native checks
-  // the same source/targets, current pins and terminal proof again.
-  const replacement:ManagedIntent={operation:draft.operation,layer:draft.layer,
-   base_content_revision:draft.content,base_schema_revision:draft.schema,edits};
-  const result=await send({kind:"recovery_replace",operation:draft.oldId,replacement});
-  if(result.kind!=="queued"||result.operation!==draft.operation)throw Error("INVALID_MANAGED_REPLY");
-  setReplacementDraft(null);await refreshRecovery();await refreshOutbox();
-  setNotice("Đã lưu bản thay thế vào hàng chờ với mã mới. Thao tác gốc vẫn được giữ để đối soát; chưa gửi lên máy chủ.");
+  const expected=await replacementWriter.flush();
+  // Native parses the persisted raw JSON, checks the reviewed revision
+  // against live authority, and queues with the archive link + tombstone
+  // atomically. No renderer can change the saved source, target or ID.
+  try{
+   const result=await send({kind:"recovery_draft_submit",expected});
+   if(result.kind!=="recovery_draft_queued"||result.operation!==draft.operation||result.revision!==expected+1)throw Error("INVALID_RECOVERY_DRAFT_RECEIPT");
+   replacementWriter.attach(null,expected+1);setReplacementDraft(null);await refreshRecovery();await refreshOutbox();
+   setNotice("Đã lưu bản thay thế vào hàng chờ với mã mới. Thao tác gốc vẫn được giữ để đối soát; chưa gửi lên máy chủ.");
+  }catch(e){
+   // A conflict may have advanced the local cache during the native pull.
+   // Keep exact raw bytes and require a new explicit comparison.
+   setReplacementDraft(d=>d?{...d,reviewed:false}:d);
+   if(String(e).includes("MANAGED_CONFLICT")){
+    attachReplacement(await send({kind:"recovery_draft_get"}));
+    setNotice("Dữ liệu đã thay đổi. Bản thay thế vẫn được lưu; cập nhật đối chiếu trước khi xác nhận.");
+   }
+   throw e;
+  }
  });
  const readLayer=async(layer:string,feature:string|null)=>{
   const p=await send({kind:"layer_pins",layer});
@@ -314,11 +364,12 @@ export default function ManagedCandidateWorkbench(){
    attach(null,saved.revision);change(cleanState(status.layers[0],p,initialViewport));setStale(false);
    await writer.flush();
   }
-  await refreshOutbox();await refreshRecovery();await refreshStatus();
+  await refreshOutbox();await refreshRecovery();
+  attachReplacement(await send({kind:"recovery_draft_get"}));await refreshStatus();
  };
  const reopen=()=>execute(async()=>openStatus(await managedCandidate.resume()));
  const renew=()=>execute(async()=>{
-  const revision=await writer.flush();
+  const revision=await writer.flush();await replacementWriter.flush();
   try{
    const result=await send({kind:"renew",expected:revision});
    await openStatus(result as Awaited<ReturnType<typeof managedCandidate.resume>>);
@@ -334,7 +385,7 @@ export default function ManagedCandidateWorkbench(){
      // All form edits were durable before attempting rotation. Do not
      // continue showing protected data from a now-invalid generation.
      attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);
-     setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setReplacementDraft(null);setCanEdit(false);setLeaseRemaining(null);setStale(false);
+     setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");clearReplacement();setCanEdit(false);setLeaseRemaining(null);setStale(false);
      if(!next)setState(null);
      setNotice("Phiên đã khóa. Dữ liệu đã lưu vẫn nằm trong kho mã hóa; không tạo kho mới.");
     }
@@ -351,11 +402,10 @@ export default function ManagedCandidateWorkbench(){
   finally{await refreshStatus();}
  });
  const disconnect=(lock:boolean)=>execute(async()=>{
-  if(replacementDraft&&!window.confirm("Bản thay thế đang soạn chưa lưu. Đóng phiên và bỏ phần soạn này?"))return;
-  // Never acknowledge closing while a newer raw form is not durable.
-  await writer.flush();
+  // Both independent checkpoints must be durable before closing.
+  await writer.flush();await replacementWriter.flush();
   await send({kind:lock?"lock":"close"});
-  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setReplacementDraft(null);setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
+  attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");clearReplacement();setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
  // Sync is always explicit. Refresh the signed local snapshot and its
  // stale-form flag, never clear/rebase an incomplete raw form implicitly.
@@ -466,15 +516,18 @@ export default function ManagedCandidateWorkbench(){
      {recoveryMore&&<button disabled={busy} onClick={()=>void execute(()=>refreshRecovery(true))}>Xem thêm</button>}
      {recoveryReview&&<textarea aria-label="Nội dung thao tác phiên trước" rows={8} readOnly value={recoveryReview} style={{width:"100%"}}/>}
      {replacementDraft&&<section aria-label="Đối chiếu bản thay thế" style={{marginTop:8,border:"1px solid var(--studio-border, #b4bbc3)",padding:8,borderRadius:5}}>
-      <p>Phiên cũ đã khóa. So sánh nội dung gốc với đối tượng hiện tại; bản đang soạn chỉ được lưu khi xác nhận.</p>
+      <p>Phiên cũ đã khóa. Nội dung đang soạn tự lưu trong kho mã hóa, nhưng chưa tạo thao tác. Phải xác nhận lại sau khi mở lại hoặc cập nhật đối chiếu.</p>
+      <p role="status" aria-label="Trạng thái lưu bản thay thế">{replacementSaveStatus==="saving"?"Đang lưu bản thay thế…":replacementSaveStatus==="saved"?"Đã lưu bản thay thế trên thiết bị":replacementSaveStatus==="failed"?"Chưa xác nhận lưu bản thay thế. Giữ ứng dụng mở.":"Chưa có bản thay thế"}</p>
+      {replacementDraft.stale&&<p role="alert">Revision đã thay đổi. Nội dung đang soạn vẫn được giữ; cập nhật đối chiếu trước khi lưu vào hàng chờ.</p>}
+      <button disabled={busy||!canEdit||replacementSaveStatus==="failed"} onClick={()=>void recheckReplacement()}>Cập nhật đối chiếu</button>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8}}>
        <label>Thao tác gốc<textarea readOnly value={replacementDraft.original} rows={8} style={{width:"100%"}}/></label>
        <label>Dữ liệu hiện tại<textarea readOnly value={replacementDraft.current} rows={8} style={{width:"100%"}}/></label>
       </div>
-      <label>Nội dung thay thế<textarea aria-label="Nội dung thay thế" disabled={busy} rows={8} style={{width:"100%"}} value={replacementDraft.edits} onChange={e=>setReplacementDraft(d=>d?{...d,edits:e.target.value,reviewed:false}:d)}/></label>
-      <label style={{display:"block"}}><input type="checkbox" checked={replacementDraft.reviewed} disabled={busy} onChange={e=>setReplacementDraft(d=>d?{...d,reviewed:e.target.checked}:d)}/> Tôi đã đối chiếu dữ liệu hiện tại và đồng ý tạo thao tác mới.</label>
-      <button disabled={busy||!replacementDraft.reviewed||!canEdit||saveStatus==="failed"} onClick={()=>void saveReplacement()}>Lưu bản thay thế vào hàng chờ</button>
-      <button disabled={busy} onClick={()=>{if(window.confirm("Bỏ bản thay thế chưa lưu?"))setReplacementDraft(null)}}>Hủy soạn</button>
+      <label>Nội dung thay thế<textarea aria-label="Nội dung thay thế" disabled={busy} rows={8} style={{width:"100%"}} value={replacementDraft.edits} onChange={e=>updateReplacement(e.target.value)}/></label>
+      <label style={{display:"block"}}><input type="checkbox" checked={replacementDraft.reviewed} disabled={busy||replacementDraft.stale||replacementSaveStatus==="failed"} onChange={e=>setReplacementDraft(d=>d?{...d,reviewed:e.target.checked}:d)}/> Tôi đã đối chiếu dữ liệu hiện tại và đồng ý tạo thao tác mới.</label>
+      <button disabled={busy||!replacementDraft.reviewed||replacementDraft.stale||!canEdit||saveStatus==="failed"||replacementSaveStatus==="failed"} onClick={()=>void saveReplacement()}>Lưu bản thay thế vào hàng chờ</button>
+      <button disabled={busy||replacementSaveStatus==="failed"} onClick={()=>void discardReplacement()}>Hủy soạn</button>
      </section>}
     </section>}
     {state.connected&&outbox.length>0&&<section aria-label="Thao tác chờ đồng bộ" style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><div key={item.operation} style={{display:"flex",gap:6,marginTop:4,alignItems:"center"}}>

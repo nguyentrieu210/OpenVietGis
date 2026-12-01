@@ -603,7 +603,35 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         };
         self.store_result(result)
     }
-    pub fn replace_historical(&mut self, id: &str, replacement: &Commit) -> R<()> {
+    pub fn recovery_draft(&mut self) -> R<ovg_managed_mobile::store::RecoveryDraftRecord> {
+        let c = self.checked_clock()?;
+        let result = self.store.recovery_draft(&c);
+        self.store_result(result)
+    }
+    pub fn save_recovery_draft(&mut self, expected: u64, id: &str, body: &[u8]) -> R<u64> {
+        let c = self.checked_clock()?;
+        let result = self.store.save_recovery_draft(&c, expected, id, body);
+        self.store_result(result)
+    }
+    pub fn discard_recovery_draft(&mut self, expected: u64) -> R<u64> {
+        let c = self.checked_clock()?;
+        let result = self.store.discard_recovery_draft(&c, expected);
+        self.store_result(result)
+    }
+    pub fn submit_recovery_draft(
+        &mut self,
+        id: &str,
+        replacement: &Commit,
+        expected: u64,
+    ) -> R<u64> {
+        self.check_historical_replacement(id, replacement)?;
+        let c = self.checked_clock()?;
+        let result = self
+            .store
+            .submit_recovery_draft(&c, id, replacement, expected);
+        self.store_result(result)
+    }
+    fn check_historical_replacement(&mut self, id: &str, replacement: &Commit) -> R<()> {
         if !ovg_desktop_managed_bridge::historical_operation(id)
             || replacement.allow_deletes
             || replacement.operations.len() > 16
@@ -623,6 +651,10 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         if self.pull()? {
             return Err(Error::More);
         }
+        Ok(())
+    }
+    pub fn replace_historical(&mut self, id: &str, replacement: &Commit) -> R<()> {
+        self.check_historical_replacement(id, replacement)?;
         let c = self.checked_clock()?;
         let result = self.store.replace_historical(&c, id, replacement);
         self.store_result(result)

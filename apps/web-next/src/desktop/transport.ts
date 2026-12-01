@@ -404,6 +404,9 @@ export type ManagedCommand=
  |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
  |{kind:"recovery_list";after:string|null;limit:number}|{kind:"recovery_inspect"|"recovery_reconcile"|"recovery_prepare"|"recovery_review";operation:string}
  |{kind:"recovery_replace";operation:string;replacement:ManagedIntent}
+ |{kind:"recovery_draft_get"}|{kind:"recovery_draft_begin";operation:string;expected:number}
+ |{kind:"recovery_draft_save";expected:number;raw:string}
+ |{kind:"recovery_draft_recheck"|"recovery_draft_discard"|"recovery_draft_submit";expected:number}
  |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
  |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
  |{kind:"pull"|"close"|"lock"};
