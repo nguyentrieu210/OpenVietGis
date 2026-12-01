@@ -22,7 +22,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    if(!active)return;
    if(!Array.isArray(items)||!items.length){setStatus("error");return;}
    setProviders(items);
-   const preferred=items.find(p=>p.id==="keycloak");
+   const preferred=items.find(p=>p.id==="kanidm")??items.find(p=>p.id==="keycloak")??items[0];
    if(mode==="login"&&window.top===window.self){
     const verified=await refresh();
     if(!active)return;
@@ -32,7 +32,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    // The DEV issuer is on a different origin; avoid a redundant modal step
    // and use a genuine top-level OIDC navigation. Keep provider choice if
    // multiple providers are configured. Never treat a UI action as a session.
-   if(topLevelAuth&&mode==="login"&&items.length===1&&preferred&&window.top===window.self){
+   if((topLevelAuth||preferred?.id!=="keycloak")&&mode==="login"&&items.length===1&&preferred&&window.top===window.self){
     const session=await refresh();
     if(!active)return;
     if(session.status==="active"){
@@ -45,7 +45,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
     }
     setNotice(t("Tài khoản hoặc quyền truy cập đã bị từ chối. Có thể thử đăng nhập bằng tài khoản khác.","Account access was denied. You may sign in with a different account."));
    }
-   if(preferred&&!topLevelAuth)setProvider(preferred.id);
+   if(preferred?.id==="keycloak"&&!topLevelAuth)setProvider(preferred.id);
    setStatus("ready");
   }).catch(()=>{if(active)setStatus("error");});
   return()=>{active=false;};
@@ -85,8 +85,8 @@ export function AuthDialog({mode,lang,onClose}:Props){
     <Brand/>
     <p className="lab-auth-note"><IconSafe/> {t("Xác thực an toàn bằng dịch vụ danh tính hiện có.","Secure authentication through the existing identity service.")}</p>
     {status==="loading"?<div className="lab-centered"><Spin tip={t("Đang kết nối dịch vụ xác thực…","Connecting to identity service…")}/></div>:
-    status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Không kết nối được dịch vụ API/Keycloak. Vui lòng thử lại.","Cannot connect to API/Keycloak. Please retry.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
-    <>{topLevelAuth&&<Alert type="info" content={mode==="register"?t("Tiếp tục đến Keycloak và chọn đăng ký tài khoản.","Continue to Keycloak and choose registration."):mode==="forgot-password"?t("Tiếp tục đến Keycloak và chọn quên mật khẩu.","Continue to Keycloak and choose password recovery."):t("Xác thực trên trang nhà cung cấp, sau đó quay về hệ thống.","Authenticate on the provider page and return to the application.")}/>}{provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
+    status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Không kết nối được dịch vụ API/xác thực. Vui lòng thử lại.","Cannot connect to API or identity service. Please retry.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
+    <>{topLevelAuth&&<Alert type="info" content={mode==="register"?t("Tài khoản Kanidm cần được cấp hoặc kích hoạt; nếu nhà cung cấp cho phép đăng ký, thực hiện trên trang xác thực.","Kanidm accounts must be provisioned or activated. Register on the provider page only if supported."):mode==="forgot-password"?t("Sử dụng chức năng khôi phục của nhà cung cấp nếu có, hoặc liên hệ quản trị viên.","Use the provider recovery option if available, or contact your administrator."):t("Xác thực trên trang nhà cung cấp, sau đó quay về hệ thống.","Authenticate on the provider page and return to the application.")}/>}{provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
       {providers.filter(p=>p.id!=="keycloak"||!provider).map(p=>p.id==="keycloak"&&!topLevelAuth?<Button key={p.id} type="primary" long onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
        <Button key={p.id} type={p.id==="keycloak"?"primary":"secondary"} long href={loginEndpoint(p.id,destination)} icon={<IconArrowRight/>}>{p.id==="keycloak"?t("Tiếp tục đến trang xác thực OpenVietGIS","Continue to OpenVietGIS sign-in"):p.display_name}</Button>)}</>}
     {notice&&<Alert type="info" content={notice}/>}

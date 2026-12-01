@@ -23,7 +23,7 @@ export default function UnifiedWorkspace(){
  useEffect(()=>{captureHouseQrFocus(location.search);},[location.search]);
  const actor=state.account;
  if(!actor||state.status!=="active")return null;
- const exit=async()=>{await signOut();navigate("/",{replace:true});};
+ const exit=async()=>{const logoutUrl=await signOut();if(logoutUrl){window.location.replace(logoutUrl);return;}navigate("/",{replace:true});};
  const lost=()=>{expire();navigate("/login",{replace:true});};
  return <div className="ovg-unified-workspace" data-router-owner="spec084">
   {invitation?<InviteAccept client={apiClient} user={actor} invite={invitation} onDone={(org,project)=>{setInvitation(null);setPreferred({...preferred,org,project:project??""});navigate("/app/organizations/"+encodeURIComponent(org)+"/projects"+(project?"/"+encodeURIComponent(project)+"/spatial":""),{replace:true});}} onCancel={()=>setInvitation(null)} onSignOut={exit}/>:

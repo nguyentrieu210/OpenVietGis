@@ -1,12 +1,13 @@
 //! Native HTTP/OAuth candidate. The legacy production service remains in place
 //! until real consumer and permission-parity gates pass.
 use axum::{Router, extract::{State,Path,DefaultBodyLimit}, body::Bytes, http::{HeaderMap,StatusCode,header}, response::{IntoResponse,Response}, routing::{get,post}, Json};
-use jsonwebtoken::{decode,decode_header,Algorithm,DecodingKey,Validation,jwk::JwkSet};
+use jsonwebtoken::{decode,decode_header,Algorithm,DecodingKey,Validation,jwk::{JwkSet,AlgorithmParameters,EllipticCurve,KeyAlgorithm,PublicKeyUse}};
 use openvietgis_mcp_rust::{Store,Owner,Error,CommandState,tools::{Registry,dispatch}};
 use serde::{Deserialize,Deserializer,de::{self,Visitor,MapAccess,SeqAccess}};
 use serde_json::{Value,json,Map};
 use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Duration},collections::HashSet,fmt};
 use uuid::Uuid;
+use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 const ORIGIN:&str="https://openvietgis.cloud";
 const ISSUER:&str="https://openvietgis.cloud/realms/openvietgis";
 const RESOURCE:&str="https://openvietgis.cloud/mcp";
@@ -15,7 +16,31 @@ const JWKS:&str="http://127.0.0.1:18080/realms/openvietgis/protocol/openid-conne
 const CLIENTS:[&str;2]=["openvietgis-mcp-chatgpt","openvietgis-mcp-claude"];
 const PROTOCOLS:[&str;4]=["2025-03-26","2025-06-18","2025-11-25","2026-07-28"];
 #[derive(Clone)]
-struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,jwks:Arc<tokio::sync::Mutex<Option<(Instant,JwkSet)>>>,core:String,jwks_url:String}
+struct OAuthIssuer {
+    issuer:String,
+    audience:String,
+    jwks_url:String,
+    kanidm_client:Option<String>,
+    cache:Arc<tokio::sync::Mutex<Option<(Instant,JwkSet)>>>,
+}
+impl OAuthIssuer {
+    fn new(issuer:String,audience:String,jwks_url:String,kanidm_client:Option<String>)->Self{
+        Self{issuer,audience,jwks_url,kanidm_client,cache:Arc::new(tokio::sync::Mutex::new(None))}
+    }
+}
+#[derive(Clone)]
+struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>}
+impl App {
+    fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
+        let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
+        if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.path()!="/"||url.query().is_some()||url.fragment().is_some(){return Err("invalid Kanidm origin")}
+        if browser_client.is_empty()||browser_client.len()>128||!browser_client.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||CLIENTS.contains(&browser_client){return Err("invalid distinct browser OAuth client")}
+        let root=url.as_str().trim_end_matches('/');
+        self.browser_issuer=format!("{root}/oauth2/openid/{browser_client}");
+        self.issuers=CLIENTS.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),(*id).into(),format!("{issuer}/public_key.jwk"),Some((*id).into()))}).collect();
+        Ok(())
+    }
+}
 impl App{
     fn now(&self)->u64{self.clock.elapsed().as_millis().try_into().unwrap_or(u64::MAX)}
     fn store(&self)->Result<MutexGuard<'_,Store>,Failure>{self.store.lock().map_err(|_|Failure::new(503,"Workspace store unavailable"))}
@@ -86,26 +111,45 @@ fn parse(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
     Ok(v)
 }
 #[derive(Deserialize)]
-struct Claims{iss:String,sub:String,azp:String,scope:String,typ:String,exp:u64,iat:u64}
+struct Claims{iss:String,sub:String,azp:Option<String>,client_id:Option<String>,scope:String,typ:Option<String>,exp:u64,iat:u64}
 async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     let err=||Failure::new(401,"Invalid OAuth token");
     let token=hdr(h,"authorization").strip_prefix("Bearer ").filter(|v|!v.is_empty()&&v.len()<=12000).ok_or_else(err)?;
+    // Untrusted issuer is used ONLY to choose a preconfigured trust profile, never a network URL.
+    let raw=B64URL.decode(token.split('.').nth(1).ok_or_else(err)?).map_err(|_|err())?;
+    let route=serde_json::from_slice::<Strict>(&raw).map_err(|_|err())?.0;
+    let profile=app.issuers.iter().find(|p|route["iss"].as_str()==Some(p.issuer.as_str())).ok_or_else(err)?;
     let head=decode_header(token).map_err(|_|err())?;
-    if head.alg!=Algorithm::RS256{return Err(err())}
-    let kid=head.kid.ok_or_else(err)?;
-    let mut cache=app.jwks.lock().await;
+    let algorithm=if profile.kanidm_client.is_some(){Algorithm::ES256}else{Algorithm::RS256};
+    if head.alg!=algorithm||head.jku.is_some()||head.jwk.is_some()||head.x5u.is_some(){return Err(err())}
+    if profile.kanidm_client.is_some()&&head.typ.as_deref()!=Some("at+jwt"){return Err(err())}
+    let kid=head.kid.filter(|k|!k.is_empty()&&k.len()<=256).ok_or_else(err)?;
+    let mut cache=profile.cache.lock().await;
     if cache.as_ref().is_none_or(|(t,k)|t.elapsed()>Duration::from_secs(300)||k.find(&kid).is_none()){
-        // Bound key refreshes on unknown kid as well as normal cache expiry.
         if cache.as_ref().is_some_and(|(t,k)|t.elapsed()<Duration::from_secs(5)&&k.find(&kid).is_none()){return Err(err())}
-        let keys=app.http.get(&app.jwks_url).send().await.map_err(|_|err())?.error_for_status().map_err(|_|err())?.json::<JwkSet>().await.map_err(|_|err())?;
+        let mut r=app.http.get(&profile.jwks_url).send().await.map_err(|_|err())?.error_for_status().map_err(|_|err())?;
+        let mut bytes=Vec::new();while let Some(chunk)=r.chunk().await.map_err(|_|err())?{if chunk.len()>131072usize.saturating_sub(bytes.len()){return Err(err())}bytes.extend_from_slice(&chunk)}
+        let keys: JwkSet=serde_json::from_slice(&bytes).map_err(|_|err())?;
+        if keys.keys.is_empty()||keys.keys.len()>32{return Err(err())}
+        let mut ids=HashSet::new();if keys.keys.iter().filter_map(|k|k.common.key_id.as_deref()).any(|id|!ids.insert(id)){return Err(err())}
         *cache=Some((Instant::now(),keys));
     }
     let jwk=cache.as_ref().and_then(|(_,k)|k.find(&kid)).ok_or_else(err)?;
+    if jwk.common.public_key_use.as_ref().is_some_and(|u|*u!=PublicKeyUse::Signature){return Err(err())}
+    match (&jwk.algorithm,algorithm,jwk.common.key_algorithm){
+        (AlgorithmParameters::EllipticCurve(k),Algorithm::ES256,Some(KeyAlgorithm::ES256)) if k.curve==EllipticCurve::P256=>{},
+        (AlgorithmParameters::RSA(_),Algorithm::RS256,None|Some(KeyAlgorithm::RS256))=>{},
+        _=>return Err(err()),
+    }
     let key=DecodingKey::from_jwk(jwk).map_err(|_|err())?;drop(cache);
-    let mut v=Validation::new(Algorithm::RS256);
-    v.set_audience(&[RESOURCE]);v.set_issuer(&[ISSUER]);v.set_required_spec_claims(&["exp","iat","iss","aud","sub"]);v.leeway=0;
+    let mut v=Validation::new(algorithm);
+    v.set_audience(&[&profile.audience]);v.set_issuer(&[&profile.issuer]);v.set_required_spec_claims(&["exp","iat","iss","aud","sub"]);v.leeway=0;v.validate_nbf=true;
     let claims=decode::<Claims>(token,&key,&v).map_err(|_|err())?.claims;
-    if claims.iss!=ISSUER||claims.typ!="Bearer"||!CLIENTS.contains(&claims.azp.as_str())||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
+    let client_ok=match profile.kanidm_client.as_deref(){
+        Some(client)=>claims.client_id.as_deref()==Some(client)&&Uuid::parse_str(&claims.sub).is_ok(),
+        None=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|CLIENTS.contains(&azp)),
+    };
+    if claims.iss!=profile.issuer||!client_ok||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
     Ok(claims)
 }
 fn browser_guard(h:&HeaderMap)->Result<String,Failure>{
@@ -124,8 +168,8 @@ async fn identity(app:&App,cookie:&str,org:Uuid,project:Uuid)->Result<Owner,Fail
     let access_path=format!("/organizations/{org}/projects/{project}/access/mine");
     let (me,links,access)=tokio::try_join!(get(app,cookie,"/me"),get(app,cookie,"/me/identity-links"),get(app,cookie,&access_path))?;
     if me["status"]!="active"||access["restricted"]!=false{return Err(Failure::new(403,"Unrestricted project read access required"))}
-    let subjects:HashSet<_>=links.as_array().ok_or(Failure::new(403,"Identity links unavailable"))?.iter().filter(|x|x["issuer"]==ISSUER).filter_map(|x|x["subject"].as_str()).collect();
-    if subjects.len()!=1{return Err(Failure::new(403,"Exactly one linked Keycloak identity required"))}
+    let subjects:HashSet<_>=links.as_array().ok_or(Failure::new(403,"Identity links unavailable"))?.iter().filter(|x|x["issuer"]==app.browser_issuer.as_str()).filter_map(|x|x["subject"].as_str()).collect();
+    if subjects.len()!=1{return Err(Failure::new(403,"Exactly one linked identity from the configured identity provider required"))}
     let subject=subjects.into_iter().next().unwrap_or_default().to_string();
     let user_id=uuid(&me["id"]).map_err(|_|Failure::new(403,"Invalid GIS identity"))?;
     Ok(Owner{user_id,subject,organization_id:org,project_id:project})
@@ -166,7 +210,7 @@ async fn browser_command(State(app):State<App>,Path((id,cid,action)):Path<(Uuid,
         _=>return Err(Failure::new(404,"Unknown action"))
     };Ok(respond(200,r))
 }
-async fn metadata()->Response{respond(200,json!({"resource":RESOURCE,"authorization_servers":[ISSUER],"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
+async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource":RESOURCE,"authorization_servers":app.issuers.iter().map(|p|p.issuer.as_str()).collect::<Vec<_>>(),"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
 fn rpc(id:Value,v:Value)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"result":v}))}
 fn rpc_error(id:Value,code:i64,msg:&str)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))}
 fn tool_result(v:Value,error:bool)->Value{json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v,"isError":error})}
@@ -468,7 +512,7 @@ async fn mcp_get(State(app):State<App>,h:HeaderMap)->Response{
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 fn app(core:String,jwks_url:String)->Result<App,reqwest::Error>{
-    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),jwks:Arc::new(tokio::sync::Mutex::new(None)),core,jwks_url})
+    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:ISSUER.into(),issuers:vec![OAuthIssuer::new(ISSUER.into(),RESOURCE.into(),jwks_url,None)]})
 }
 fn routes(app:App)->Router{
     Router::new()
@@ -487,7 +531,12 @@ fn routes(app:App)->Router{
 }
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
-    let app=app(CORE.into(),JWKS.into())?;
+    let mut app=app(CORE.into(),JWKS.into())?;
+    if let Some(origin)=std::env::var_os("OVG_MCP_KANIDM_ORIGIN"){
+        let origin=origin.into_string().map_err(|_|"invalid Kanidm origin encoding")?;
+        let browser=std::env::var("OVG_MCP_KANIDM_BROWSER_CLIENT").map_err(|_|"Kanidm browser client required")?;
+        app.configure_kanidm(&origin,&browser)?;
+    }
     // Separate loopback candidate port, never shadow the production relay.
     let listener=tokio::net::TcpListener::bind("127.0.0.1:9188").await?;
     println!("native MCP candidate listening on loopback :9188");
@@ -525,6 +574,29 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     async fn browser(client:&reqwest::Client,url:&str,path:&str,token:Option<&str>,data:Value)->reqwest::Response{
         let req=client.post(format!("{url}/ai-copilot/sessions{path}")).header("host","openvietgis.cloud").header("origin",ORIGIN).header("x-ovg-ai","1").header("cookie","ovg_session=test-cookie");
         let req=if let Some(t)=token{req.header("x-ovg-bridge",t)}else{req};req.json(&data).send().await.unwrap()
+    }
+    #[tokio::test]
+    async fn kanidm_access_tokens_are_bound_to_dedicated_mcp_clients() {
+        // Synthetic P-256 fixture only; never a deployed key.
+        let private=B64URL.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrGLPM6NqREu0NwxB0WOpeBv5nY_lBEIcFzzmILeREhahRANCAARCxKOk1-YmMLOye51mxqc_Xkp0jbRLrW6flNuUpWOgfti9RBOujbwAaS_fCWJROxaAXk8NFIw-seqfPdt9uK4Z").unwrap();
+        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":"QsSjpNfmJjCzsnudZsanP15KdI20S61un5TblKVjoH4","y":"2L1EE66NvABpL98JYlE7FoBeTw0UjD6x6p892324rhk"}]});
+        let (keys,keys_task)=serve(Router::new().route("/jwks",get(move||{let j=jwks.clone();async move{Json(j)}}))).await;
+        let mut service=app("http://127.0.0.1:1/api/v1".into(),format!("{keys}/jwks")).unwrap();
+        assert!(service.configure_kanidm("http://identity.invalid","openvietgis-web").is_err());
+        assert!(service.configure_kanidm("https://identity.invalid","openvietgis-mcp-chatgpt").is_err());
+        service.configure_kanidm("https://identity.invalid","openvietgis-web").unwrap();
+        assert_eq!(service.browser_issuer,"https://identity.invalid/oauth2/openid/openvietgis-web");
+        assert_eq!(service.issuers.len(),2);
+        // Only the JWKS transport is local in this synthetic fixture.
+        for p in &mut service.issuers{p.jwks_url=format!("{keys}/jwks");}
+        let issuer=service.issuers[0].issuer.clone();let now=unix_now();
+        let claims=json!({"iss":issuer,"sub":Uuid::new_v4(),"aud":CLIENTS[0],"client_id":CLIENTS[0],"scope":"openid gis:live","iat":now,"nbf":now,"exp":now+900});
+        let sign=|c:&Value,typ:&str|{let mut h=Header::new(Algorithm::ES256);h.kid=Some("ec-test".into());h.typ=Some(typ.into());encode(&h,c,&EncodingKey::from_ec_der(&private)).unwrap()};
+        let headers=|token:String|{let mut h=HeaderMap::new();h.insert(header::AUTHORIZATION,header::HeaderValue::from_str(&format!("Bearer {token}")).unwrap());h};
+        assert!(verify(&service,&headers(sign(&claims,"at+jwt"))).await.is_ok());
+        assert!(verify(&service,&headers(sign(&claims,"JWT"))).await.is_err());
+        for (field,bad) in [("iss",json!(service.browser_issuer)),("aud",json!("finance-web")),("client_id",json!(CLIENTS[1])),("scope",json!("openid")),("sub",json!("not-a-uuid")),("exp",json!(now)),("nbf",json!(now+900))]{let mut c=claims.clone();c[field]=bad;assert!(verify(&service,&headers(sign(&c,"at+jwt"))).await.is_err(),"accepted {field}");}
+        keys_task.abort();
     }
     #[tokio::test]
     async fn signed_oauth_and_multi_project_browser_roundtrip(){
