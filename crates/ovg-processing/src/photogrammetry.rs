@@ -101,6 +101,7 @@ pub mod tsdf;
 pub mod tsdf_blocks;
 pub mod tsdf_source;
 pub mod vertical_grid;
+pub mod windows_job;
 pub mod windows_worker;
 pub mod xyz;
 pub mod xyz_cache;

@@ -199,7 +199,11 @@ pub struct PreparedCandidate {
 }
 
 #[cfg(windows)]
-fn plain_path(root: &Path, path: &Path, directory: bool) -> Result<std::fs::Metadata, Error> {
+pub(super) fn plain_path(
+    root: &Path,
+    path: &Path,
+    directory: bool,
+) -> Result<std::fs::Metadata, Error> {
     use std::os::windows::fs::MetadataExt;
     let meta = std::fs::symlink_metadata(path)?;
     if meta.file_attributes() & 0x400 != 0
@@ -216,7 +220,7 @@ fn plain_path(root: &Path, path: &Path, directory: bool) -> Result<std::fs::Meta
 }
 
 #[cfg(windows)]
-fn check_input(
+pub(super) fn check_input(
     root: &Path,
     count: u32,
     bytes: u64,
@@ -359,7 +363,7 @@ pub fn sparse_model_fingerprint(
 }
 
 #[cfg(windows)]
-fn validate_prepared_output(
+pub(super) fn validate_prepared_output(
     root: &Path,
     count: u32,
     limits: Limits,

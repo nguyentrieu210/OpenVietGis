@@ -88,7 +88,7 @@ fn digest(path: &Path, cap: u64, cancel: &AtomicBool) -> Result<String, Error> {
     }
     Ok(format!("{:x}", h.finalize()))
 }
-fn model_index(root: &Path) -> Result<u32, Error> {
+pub(super) fn model_index(root: &Path) -> Result<u32, Error> {
     let mut models = Vec::new();
     for e in fs::read_dir(root.join("sparse"))? {
         let e = e?;
