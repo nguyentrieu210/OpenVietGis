@@ -64,8 +64,10 @@
 .studio-survey-list .studio-observed-filter input{width:auto;flex:0 0 auto;margin:0}
 .studio-gcp-fields details>summary{cursor:pointer;padding:6px 0}
 .studio-flight-report summary{cursor:pointer;font-weight:600}
-.studio-flight-report dl{display:grid;grid-template-columns:minmax(9rem,2fr) minmax(5rem,1fr);gap:6px 12px}
-.studio-flight-report dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.studio-report-scroll{max-width:100%;overflow:auto;margin-block:8px}
+.studio-flight-report table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.studio-flight-report th,.studio-flight-report td{padding:5px 6px;text-align:start;vertical-align:top;border-bottom:1px solid var(--ovg-ui-line);overflow-wrap:anywhere}
+.studio-flight-report th[scope="row"]{font-weight:500}
 .studio-reference-table label{display:grid;gap:4px;margin-top:8px}
 .studio-reference-table textarea{box-sizing:border-box;width:100%;padding:6px;tab-size:3;resize:vertical;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px;font-family:monospace}
 .studio-reference-table[open]{padding-bottom:8px}

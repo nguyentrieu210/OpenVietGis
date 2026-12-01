@@ -353,3 +353,11 @@ Ca Windows WebView2 thêm hai trường vào một mốc bằng biểu mẫu, th
 Từ bản đồ Studio chọn **Vẽ điểm**, đặt vị trí và chọn **Ghi đối tượng**. Hộp thoại lấy định nghĩa trường trực tiếp từ lớp GeoPackage đang mở. Nút **Trở lại bản đồ** giữ tọa độ và thuộc tính đã nhập. Nếu chọn **Lưu dự án** khi thuộc tính còn sai, Studio trở lại biểu mẫu để sửa. Phần nội dung có thể cuộn riêng, còn hai nút nằm ở chân hộp thoại phía trên các bảng của Workbench.
 
 Bài `spec083-studio-webview2-smoke.mjs` trên EXE Windows Tauri dev kiểm trường bắt buộc, thử rank bằng 6 khi giá trị lớn nhất là 5, trở lại bản đồ rồi lưu dự án. Bài thử kiểm nút quay lại nhận được nhấp chuột tại vị trí hiển thị và bảng vẫn chỉ có một đối tượng. Sau khi sửa rank thành 4 và tạo, OGR đọc trực tiếp GeoPackage có thêm đúng một điểm với name “Mốc mới”, rank 4 và revision 1. Bài Chromium `spec074-studio-edit-smoke.mjs` kiểm thao tác ghi qua hộp thoại với lớp tự do và tọa độ bắt điểm.
+
+### Đối chiếu hai lần căn chỉnh và mở lại ảnh có mốc bị loại
+
+Trong **Flycam → Điểm khống chế và kiểm tra → Báo cáo kiểm tra độ chính xác**, mục **Đối chiếu với** đặt hai kết quả của cùng mô hình cạnh nhau. Cả mã lần dựng và SHA-256 của mô hình phải khớp. Mỗi cột ghi hệ tọa độ, mốc cao độ, số mốc khống chế và kiểm tra, RMSE mặt bằng và cao độ, sai số 3D lớn nhất và mã mốc bị loại. Hai lần có thể dùng hai sổ mốc khác nhau. Nút tải xuất báo cáo của lần đang chọn.
+
+Chọn mã mốc bị loại để mở mốc trong bản nháp hiện tại. Trình xem chọn ảnh đã đánh dấu, lọc danh sách ảnh theo mốc và đưa tiêu điểm tới ô chọn điểm. Người dùng có thể dịch dấu trên một ảnh rồi lưu bản nháp. Nếu mã đã mất, bị trùng hoặc đã đổi vai trò, Studio báo lý do ngay ở báo cáo. Điều chỉnh bản nháp có hiệu lực trong lần xử lý tiếp theo sau khi xuất GCP và chạy lại căn chỉnh.
+
+Bài Chromium `apps/web-next/spec083-photo-markers-smoke.mjs` dùng ba ảnh tổng hợp và IPC mô phỏng. Bài thử mở G02 bằng bàn phím sau khi đã lọc Flight-1, xác nhận Flight-2 có dấu, dịch 1 px rồi kiểm Flight-3 giữ tọa độ cũ. Bài thử cũng đối chiếu hai lần có số checkpoint và mốc cao độ khác nhau, loại kết quả sai SHA, tải lại JSON và so với số liệu gốc. Nghiệm thu trên chuyến bay có checkpoint khảo sát độc lập còn mở.

@@ -1,11 +1,12 @@
 import {ImageMarker} from "../georeference/ImageMarker";
 import PhotoReferenceTable from "./PhotoReferenceTable";
 import {reference,validPhotoFrame} from "./photoSurveyBook";
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useImperativeHandle,useMemo,useRef,useState,type Ref} from "react";
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
-export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void}){
+export type PhotoMarkReview={openControl:(id:string)=>string};
+export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,reviewRef}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;reviewRef?:Ref<PhotoMarkReview>}){
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
  const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState(""),[datum,setDatum]=useState("");
  const [threshold,setThreshold]=useState("0.1");
@@ -58,6 +59,20 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  };
  const [review,setReview]=useState(false);
  const markerSelect=useRef<HTMLSelectElement>(null);
+ useImperativeHandle(reviewRef,()=>({openControl(id){
+  if(!loaded||saving)return "Chưa thể mở mốc. "+draftStatus;
+  const matches=marks.filter(m=>m.id===id);
+  if(!matches.length)return "Bản nháp hiện tại không có mốc "+id+". Kiểm tra mã trong sổ mốc đã dùng để căn chỉnh.";
+  if(matches.length>1)return "Mã "+id+" bị trùng trong bản nháp. Mở trình xem GCP để kiểm tra các mã.";
+  const point=matches[0];
+  if(point.role!=="control")return "Mốc "+id+" hiện là điểm kiểm tra độc lập trong bản nháp. Kiểm tra vai trò trong sổ mốc.";
+  const measured=cameras.find(c=>point.images.some(i=>i.view_id===c.id));
+  if(!measured&&point.images.length)return "Chưa mở được ảnh đã đánh dấu của "+id+". Kiểm tra danh sách ảnh trong trình xem GCP.";
+  setSelected(marks.indexOf(point));setQuery("");setObservedOnly(!!measured);
+  if(measured)choose(measured.id);
+  dialog.current?.showModal();markerSelect.current?.focus();
+  return "";
+ }}));
  const issues=useMemo(()=>{
  const result:{message:string;index?:number;cameraId?:number}[]=[];
  const cameraById=new Map(cameras.map(c=>[c.id,c]));

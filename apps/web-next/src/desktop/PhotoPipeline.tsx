@@ -1,24 +1,12 @@
 import {useEffect,useRef,useState,useId} from "react";
 import {Button} from "../ui/primitives";
-import PhotoGcpEditor from "./PhotoGcpEditor";
+import PhotoGcpEditor,{type PhotoMarkReview} from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
+import PhotoAccuracyReport from "./PhotoAccuracyReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
-function exportQualityReport(model:PhotoSparseReceipt,alignment:PhotoAlignmentReceipt) {
- const {job_id,sparse_id,model_sha256,epsg,vertical_datum,control_count,check_count,
-  xy_rmse,z_rmse,max_3d,rejected_controls}=alignment;
- const report={schema:"openvietgis.photo.accuracy.v1",unit:"metre",
-  sparse:{job_id:model.job_id,input_sha256:model.input_sha256,model_sha256:model.model_sha256,registered:model.registered,total:model.total},
-  alignment:{job_id,sparse_id,model_sha256,epsg,vertical_datum,control_count,check_count,xy_rmse,z_rmse,max_3d,rejected_controls}};
- const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
- const link=document.createElement("a");
- link.href=url;
- link.download="kiem-tra-do-anh-"+alignment.job_id+".json";
- link.click();
- setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
 export function parseGrid(grid:typeof defaultGrid){
  const g={origin_x:Number(grid.origin_x),origin_y:Number(grid.origin_y),gsd:Number(grid.gsd),width:Number(grid.width),height:Number(grid.height),min_coverage:Number(grid.min_coverage)};
  if(Object.values(grid).some(v=>!v.trim())||!Object.values(g).every(Number.isFinite)||!Number.isInteger(g.width)||!Number.isInteger(g.height)||g.width<=0||g.height<=0||g.width*g.height>16000000||g.gsd<=0||g.min_coverage<=0||g.min_coverage>1)throw Error("Lưới xử lý không hợp lệ");
@@ -31,6 +19,8 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  const [view,setView]=useState<"none"|"cloud"|"terrain">("none"),[dtm,setDtm]=useState(false),[tiles,setTiles]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
  const request=useRef<string|null>(null),alive=useRef(true);
  const viewer=useRef<HTMLDialogElement>(null);
+ const markReview=useRef<PhotoMarkReview>(null);
+
  const stagePrefix=useId();
  const [draftDirty,setDraftDirty]=useState(false);
  useEffect(()=>{onDraftDirty?.(draftDirty);return()=>onDraftDirty?.(false)},[draftDirty,onDraftDirty]);
@@ -54,19 +44,12 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {sparse.length>0&&<label>Mô hình thưa <select value={sparseId} disabled={busy||draftDirty} onChange={e=>setSparseId(e.target.value)}>{sparse.map((r,i)=><option key={r.job_id} value={r.job_id}>Mô hình {i+1} · {r.registered}/{r.total} ảnh</option>)}</select></label>}
  </section>
  <section id={stagePrefix+"-gcp"}><h3>Điểm khống chế và kiểm tra</h3><p>GCP và checkpoint độc lập; engine hiện hỗ trợ UTM. VN-2000/RTK/PPK chưa được xác nhận trong luồng này.</p>
- {currentSparse&&<PhotoGcpEditor key={sparseId} handle={handle} sparse={currentSparse} onDirty={setDraftDirty} onLifecycle={onDraftLifecycle}/>}
+ {currentSparse&&<PhotoGcpEditor key={sparseId} handle={handle} sparse={currentSparse} onDirty={setDraftDirty} onLifecycle={onDraftLifecycle} reviewRef={markReview}/>}
  <Button disabled={busy||!currentSparse} onClick={()=>void run("Kiểm tra GCP",async id=>{const r=await desktop.photoAlign(handle,id,sparseId);if(r)setAlignmentId(r.job_id)})}>Nhập GCP JSON và căn chỉnh</Button>
  {matchingAlignments.length>0&&<label>Kết quả căn chỉnh <select value={currentAlignment?.job_id??""} disabled={busy} onChange={e=>setAlignmentId(e.target.value)}>{matchingAlignments.map((r,i)=><option key={r.job_id} value={r.job_id}>Căn chỉnh {i+1} · EPSG:{r.epsg}</option>)}</select></label>}
- {currentAlignment&&currentSparse&&<details className="studio-flight-report"><summary>Báo cáo kiểm tra độ chính xác</summary>
- <dl><dt>Ảnh đã căn chỉnh</dt><dd>{currentSparse.registered} / {currentSparse.total}</dd>
- <dt>Hệ tọa độ · mốc cao độ</dt><dd>EPSG:{currentAlignment.epsg} · {currentAlignment.vertical_datum}</dd>
- <dt>Điểm khống chế dùng để khớp</dt><dd>{currentAlignment.control_count}</dd>
- <dt>Điểm kiểm tra độc lập</dt><dd>{currentAlignment.check_count}</dd>
- <dt>RMSE mặt bằng (XY)</dt><dd>{currentAlignment.xy_rmse.toFixed(3)} m</dd>
- <dt>RMSE cao độ (Z)</dt><dd>{currentAlignment.z_rmse.toFixed(3)} m</dd>
- <dt>Sai số 3D lớn nhất tại điểm kiểm tra</dt><dd>{currentAlignment.max_3d.toFixed(3)} m</dd>
- <dt>Điểm khống chế bị loại</dt><dd>{currentAlignment.rejected_controls.join(", ")||"Không có"}</dd></dl>
- <Button onClick={()=>exportQualityReport(currentSparse,currentAlignment)}>Tải báo cáo JSON</Button></details>}
+ {currentAlignment&&currentSparse&&<PhotoAccuracyReport key={currentSparse.job_id+":"+currentAlignment.job_id} model={currentSparse}
+  current={currentAlignment} alignments={matchingAlignments} busy={busy}
+  reviewControl={id=>markReview.current?.openControl(id)??"Trình xem ảnh đang tải."}/>}
  </section>
  <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>GPU dense chưa khả dụng trên host này.</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
