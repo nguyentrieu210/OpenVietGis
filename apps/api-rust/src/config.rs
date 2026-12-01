@@ -17,6 +17,11 @@ pub struct OidcProvider {
     pub client_id: String,
     #[serde(default)]
     pub client_secret: Option<String>,
+    /// SPEC 085 issuer migration: refuse sign-in for an issuer/subject that is
+    /// not already linked instead of creating a new internal user. Enable for
+    /// a replacement issuer until its reviewed subject migration is applied.
+    #[serde(default)]
+    pub require_existing_link: bool,
 }
 
 #[derive(Clone)]

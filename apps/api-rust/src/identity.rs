@@ -29,6 +29,7 @@ use crate::{ApiError, AppState};
 #[cfg(feature = "desktop-auth-candidate")]
 mod desktop;
 pub(crate) mod kanidm;
+pub mod migration;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
 
@@ -1066,7 +1067,14 @@ async fn complete_login(
         };
     }
 
-    match identity::complete_oidc_login(db, &claims, state.config.session_ttl_seconds).await {
+    match identity::complete_oidc_login(
+        db,
+        &claims,
+        state.config.session_ttl_seconds,
+        !provider_cfg.require_existing_link,
+    )
+    .await
+    {
         Ok(login) => {
             let dest = format!("{web_base}{}", safe_return_to(Some(&tx.return_to)));
             let session_cookie = format_cookie(

@@ -353,6 +353,7 @@ pub async fn complete_oidc_login(
     pool: &DbPool,
     claims: &ExternalIdentityClaims,
     session_ttl_seconds: i64,
+    create_unlinked_users: bool,
 ) -> Result<LoginOutcome, OidcIdentityError> {
     let mut tx = pool.inner().begin().await.map_err(db_error)?;
     lock_external_identity(&mut tx, &claims.issuer, &claims.subject).await?;
@@ -360,6 +361,12 @@ pub async fn complete_oidc_login(
     let now = Utc::now();
     let existing = find_external_identity_row(&mut tx, &claims.issuer, &claims.subject).await?;
     let (user_id, identity_link_id) = match existing {
+        // Fail closed: no duplicate internal user for an unmigrated subject.
+        None if !create_unlinked_users => {
+            return Err(OidcIdentityError::Conflict(
+                "external identity is not linked to an existing account",
+            ));
+        }
         None => {
             let user_id = Uuid::new_v4();
             let link_id = Uuid::new_v4();
