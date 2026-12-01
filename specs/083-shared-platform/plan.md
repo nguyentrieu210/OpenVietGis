@@ -34,6 +34,8 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 >
 > Ưu tiên UI/UX và luồng nghề nghiệp. Trên Flycam, thực hiện trọn quy trình đo ảnh theo Agisoft Metashape Professional. Người đo phải biết ảnh nào tham gia, điểm nào dùng để khớp, điểm nào kiểm tra độc lập, sai số bao nhiêu mét và sản phẩm thuộc lần xử lý nào. Chọn bước chuyển Rust theo trở ngại đang gặp trong tác vụ đó. Nghiệm thu bằng cách thực hiện quy trình trên bộ ảnh có quyền sử dụng và kiểm tra lại kết quả từ công cụ đối chứng.
 >
+> Giao cho tổ khảo sát một chuyến bay từ đầu tới cuối. Trên Mobile, ghi và chia sẻ sổ mốc. Trong Studio, nạp ảnh và sổ mốc, đánh dấu cùng một mốc trên nhiều ảnh, đưa một số mốc sang nhóm kiểm tra độc lập rồi chạy căn chỉnh. Cho kỹ thuật viên tìm điểm có sai số lớn, mở đúng ảnh để sửa và so báo cáo giữa hai lần chạy. Từ cùng Workbench trên Web và Desktop, mở bình đồ và mô hình cao độ, kiểm CRS và đo lại một đoạn chuẩn. Với công cụ chuyên sâu do plugin cung cấp, thử tìm trong chợ, đọc yêu cầu về dữ liệu và phần cứng, cài vào dự án rồi chạy lệnh trên dữ liệu mẫu. Ghi rõ bước nào đã có giao diện, bước nào đã tạo sản phẩm có thể kiểm tra và bước nào còn cần triển khai.
+>
 > Chuyển toàn bộ Python do dự án sở hữu sang Rust native. Kiểm kê cả nguồn, migration lịch sử, generator, kiểm thử, đoạn nhúng, subprocess, image và workflow. Ưu tiên đường production, thay cả caller và đối chiếu bằng dữ liệu cũ trước khi gỡ Python. Kiểm lại nâng cấp từ DB hiện hữu, rollback, CRS, quyền, giao thức, artifact và hành vi lỗi. Với SDK bên ngoài bắt buộc interpreter, ghi rõ ràng buộc host và thiết kế điểm tích hợp native. Chỉ đánh dấu hoàn tất khi đã kiểm cả mã được Git theo dõi lẫn môi trường dựng và chạy sản phẩm.
 
 ## Các bước triển khai
@@ -313,6 +315,11 @@ Trong Studio, điểm khống chế và điểm kiểm tra hiện có nhãn ch�
 | Ảnh đa phổ/nhiệt, panorama, số hóa stereo, mô hình nhiều thời điểm | Chuẩn bị dữ liệu và phần cứng cho từng chế độ. Với đa phổ, so chỉ số NDVI tại pixel kiểm tra. Với stereo và nhiều thời điểm, so tọa độ và thời điểm thu. |
 | Trích đường dây điện và xuất đường 3D | Kiểm đường bị bỏ sót hoặc nhận nhầm so với tuyến khảo sát và mở lại polyline 3D trong CAD/GIS. |
 | Xử lý nhiều máy, hàng đợi từ xa, tích hợp plugin | Từ Workbench gửi một lô có nhiều khối ảnh, xem tiến độ, hủy hoặc chạy tiếp sau mất kết nối. Đối chiếu quyền theo dự án, phiên bản plugin và checksum khi nhận kết quả. |
+| Ảnh phim quét và hiệu chuẩn bằng dấu khung | Đặt và sửa dấu khung trên bản quét có số liệu hiệu chuẩn. Mở lại dự án, so tọa độ dấu và sai số chiếu lại trên ảnh giữ riêng. |
+| Bình đồ công trình, hiệu chỉnh màu và xuất theo ô | Chọn hình chiếu phẳng hoặc hình trụ, xem hai ảnh chồng phủ, kiểm vùng có vật thể di chuyển. Ghép các ô đã xuất trong một trình GIS độc lập và đối chiếu ranh, độ phân giải và vị trí chi tiết. |
+| Đổi mốc cao độ bằng lưới geoid | Chọn lưới và đơn vị cao độ cho sản phẩm. So cao độ kết quả với mốc thủy chuẩn độc lập. Kiểm thông báo khi bộ lưới chưa có trên máy. |
+| Bình đồ đa kênh và chỉ số thực vật | Chọn đúng dải đỏ và cận hồng ngoại, tính NDVI rồi xuất raster giữ tham chiếu không gian. So giá trị pixel với phép tính độc lập, kể cả pixel NoData và mẫu có mẫu số bằng không. |
+| Texture HDR/UDIM và công bố mô hình phân cấp | Kiểm đúng vật liệu ở ranh ô texture bằng trình xem 3D độc lập. Mở mô hình phân cấp trong Cesium, kiểm vị trí, mức chi tiết và quyền truy cập sau công bố. |
 
 Danh mục mở rộng lấy từ [Agisoft Metashape Professional](https://www.agisoft.com/features/professional-edition/). Ghi phiên bản và bộ dữ liệu đối chứng riêng cho từng công cụ.
 
@@ -340,3 +347,9 @@ Ca WebView2 trong `apps/web-next/spec083-studio-webview2-smoke.mjs` nhập thu�
 Web và Studio dùng chung thành phần nhập văn bản, số và boolean. Trên Studio, chọn đối tượng ở bảng thuộc tính để mở biểu mẫu. Kho Rust trả về định nghĩa trường của chính lớp đang mở. Biểu mẫu hiển thị cả trường tùy chọn chưa có giá trị, kiểm kiểu, giới hạn và cho phân biệt NULL với false. Lớp tự do cho thêm thuộc tính theo tên và kiểu. Mục **Thuộc tính dạng JSON** cho phép xem, sửa dữ liệu lồng nhau.
 
 Ca Windows WebView2 thêm hai trường vào một mốc bằng biểu mẫu, thử nhập 2.5 vào trường số nguyên, sửa lại thành 2 rồi lưu cùng tọa độ. Sau khi thử undo/redo và khởi động lại, bài thử áp cấu trúc trường cho lớp qua IPC Rust, kiểm giới hạn rank từ 1 đến 5 và đặt verified từ NULL thành false. OGR đọc lại GeoPackage và đối chiếu kiểu cùng giá trị của ba thuộc tính. Bài Chromium Web dùng API mô phỏng để thử sửa trường số, nhập lại sau lỗi lưu và tạo đối tượng với trường nullable. Chạy `apps/web-next/spec083-studio-webview2-smoke.mjs` và `apps/web-next/qgis-parity-keyboard-smoke.mjs`. Nghiệm thu luồng Web với PostGIS và các bản cài phát hành vẫn mở.
+
+### Tạo đối tượng trên lớp có trường bắt buộc
+
+Từ bản đồ Studio chọn **Vẽ điểm**, đặt vị trí và chọn **Ghi đối tượng**. Hộp thoại lấy định nghĩa trường trực tiếp từ lớp GeoPackage đang mở. Nút **Trở lại bản đồ** giữ tọa độ và thuộc tính đã nhập. Nếu chọn **Lưu dự án** khi thuộc tính còn sai, Studio trở lại biểu mẫu để sửa. Phần nội dung có thể cuộn riêng, còn hai nút nằm ở chân hộp thoại phía trên các bảng của Workbench.
+
+Bài `spec083-studio-webview2-smoke.mjs` trên EXE Windows Tauri dev kiểm trường bắt buộc, thử rank bằng 6 khi giá trị lớn nhất là 5, trở lại bản đồ rồi lưu dự án. Bài thử kiểm nút quay lại nhận được nhấp chuột tại vị trí hiển thị và bảng vẫn chỉ có một đối tượng. Sau khi sửa rank thành 4 và tạo, OGR đọc trực tiếp GeoPackage có thêm đúng một điểm với name “Mốc mới”, rank 4 và revision 1. Bài Chromium `spec074-studio-edit-smoke.mjs` kiểm thao tác ghi qua hộp thoại với lớp tự do và tọa độ bắt điểm.

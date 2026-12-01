@@ -1,7 +1,19 @@
 import {describe,expect,it} from "vitest";
-import {localField,readLocalDraft,type FieldDraft} from "./local-attribute-draft";
+import {localField,readLocalDraft,validateLocalAttributes,type FieldDraft} from "./local-attribute-draft";
 
 describe("local attribute edits",()=>{
+  it("checks required fields on a new feature, including the raw JSON path",()=>{
+    const name={...localField("name","text"),required:true};
+    const rank={...localField("rank","integer"),required:true,min:1,max:5};
+    const flag=localField("verified","boolean");
+    const schema=[name,rank,flag];
+    expect([...validateLocalAttributes(schema,{}).keys()]).toEqual(["name","rank"]);
+    expect([...validateLocalAttributes(schema,{name:"A",rank:"2",other:1}).keys()]).toEqual(["other","rank"]);
+    expect(validateLocalAttributes(schema,{name:"A",rank:6}).has("rank")).toBe(true);
+    expect(validateLocalAttributes(schema,{name:"A",rank:2,verified:false}).size).toBe(0);
+    expect(validateLocalAttributes(schema,{name:"A",rank:2,verified:null}).size).toBe(0);
+    expect(validateLocalAttributes(null,{any_key:[1,2]}).size).toBe(0);
+  });
   const text='{"metadata":{"quality":2},"missing":null}';
   function read(...values:FieldDraft[]){
     return readLocalDraft({text,edits:new Map(values.map(v=>[v.field.name,v]))});

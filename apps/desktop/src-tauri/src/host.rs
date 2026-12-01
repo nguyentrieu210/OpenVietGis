@@ -7,6 +7,9 @@ use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
+fn read_attribute_schema(store:&LocalStore)->Result<Value>{
+    serde_json::from_str(&store.attribute_schema_json().map_err(store_err)?).map_err(|_|"INVALID_LOCAL_DATA")
+}
 const QUOTA: u64 = 512 * 1024 * 1024;
 const MAX_PROJECTS: usize = 64;
 const MAX_OPEN: usize = 8;
@@ -342,7 +345,7 @@ impl Host {
             let mut v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             let rev=v["revision"].as_u64().ok_or("INVALID_LOCAL_DATA")?;
             v["revision"]=json!(rev.to_string());
-            v["fields"]=serde_json::from_str(&w._store.attribute_schema_json().map_err(store_err)?).map_err(|_|"INVALID_LOCAL_DATA")?;
+            v["fields"]=read_attribute_schema(&w._store)?;
             Ok(v)
         })
     }
@@ -484,6 +487,9 @@ impl Host {
             let ids:Vec<_>=self.list_layers_for(w.project)?.iter().map(|l|l.id).collect();
             crate::project_state::save(&self.root.join(w.project.to_string()),&ids,state,expected)
         })
+    }
+    pub fn attribute_schema(&self,handle:Uuid)->Result<Value>{
+        self.read(handle,|w|read_attribute_schema(&w._store))
     }
     pub fn set_schema(&self,handle:Uuid,fields:Vec<ovg_mobile_engine::attributes::Field>)->Result<()>{
         self.mutate(handle,|s|s.set_attribute_schema(&fields).map_err(store_err))

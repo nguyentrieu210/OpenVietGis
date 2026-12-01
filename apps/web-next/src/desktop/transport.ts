@@ -117,6 +117,7 @@ export const desktop={
   directClose:(handle:string,grant:string)=>host().core.invoke<void>("desktop_direct_close",{handle,grant}),
   projectState:(handle:string)=>host().core.invoke<ProjectState>("desktop_project_state",{handle}),
   saveProjectState:(handle:string,state:ProjectState)=>host().core.invoke<ProjectState>("desktop_save_project_state",{handle,state,expected:state.revision}),
+  attributeSchema:(handle:string)=>host().core.invoke<AttributeField[]|null>("desktop_attribute_schema",{handle}),
   setSchema:(handle:string,fields:AttributeField[],confirmed:boolean)=>host().core.invoke<void>("desktop_set_schema",{handle,fields,confirmed}),
   listLayers:(handle:string)=>host().core.invoke<LayerInfo[]>("desktop_list_layers",{handle}),
   createLayer:(handle:string,name:string,grant:string|null=null,table:string|null=null,preserveSchema?:boolean)=>host().core.invoke<LayerInfo>("desktop_create_layer",{handle,name,grant,table,...(preserveSchema===undefined?{}:{preserveSchema})}),

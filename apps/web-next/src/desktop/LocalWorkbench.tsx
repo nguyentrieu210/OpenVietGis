@@ -1,5 +1,6 @@
 import {LocalAttributeForm} from "./LocalAttributeForm";
-import {readLocalDraft,type LocalAttributeDraft} from "./local-attribute-draft";
+import {readLocalDraft,validateLocalAttributes,type LocalAttributeDraft} from "./local-attribute-draft";
+import {Modal} from "../studio-ui";
 import {MapScaleControl} from "../MapScaleControl";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import {attributeColumns,attributeText} from "./layer-presentation";
@@ -56,6 +57,9 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [rows,setRows]=useState<FeatureRow[]>([]),[cursor,setCursor]=useState<string|null>("0"),[filter,setFilter]=useState("");
   const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"}),[geometryText,setGeometryText]=useState("");
+  const newFeatureId=useRef<string|undefined>(undefined);
+  const [createFields,setCreateFields]=useState<AttributeField[]|null>();
+  const [createError,setCreateError]=useState("");
   const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
   const [vertexMode,setVertexMode]=useState(false);
   const vertexMarkers=useRef<maplibregl.Marker[]>([]);
@@ -65,6 +69,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const styleReady=useRef(false);
   const parsedAttributes=useMemo(()=>readLocalDraft(attributeDraft),[attributeDraft]);
   const attrs=parsedAttributes.text;
+  const createIssues=useMemo(()=>createFields&&!parsedAttributes.problem
+    ?validateLocalAttributes(createFields,JSON.parse(attrs)):new Map<string,string>(),[createFields,parsedAttributes.problem,attrs]);
   const setAttrs=(text:string)=>setAttributeDraft({text});
   const [asset,setAsset]=useState<AssetInfo>(),[assetPreview,setAssetPreview]=useState("");
   const cad=useRef<AssetInfo|undefined>(undefined);
@@ -136,8 +142,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     try{await f()}catch(e){if(alive.current)setNotice(String(e))}
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[]);
-  const clearDraft=()=>{draft.current=[];mode.current=undefined;setKind(undefined);setCount(0);draftSource()?.setData(empty())};
-  const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");setGeometryText("");setVertexMode(false);clearDraft();mode.current=k;setKind(k)};
+  const clearDraft=()=>{if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");draft.current=[];mode.current=undefined;setKind(undefined);setCount(0);draftSource()?.setData(empty())};
+  const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");setGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();mode.current=k;setKind(k)};
   const setVectorTiles=async(on:boolean)=>{
     const m=map.current;if(!m||!styleReady.current)return;
     for(const suffix of ["fill","line","point"])if(m.getLayer("mvt-"+suffix))m.removeLayer("mvt-"+suffix);
@@ -402,11 +408,23 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     if(m?.getSource("offline-raster"))m.removeSource("offline-raster");
     await desktop.closeRaster(handle);setRaster(undefined);
   });
-  const commit=()=>run(async()=>{
-    const k=mode.current;if(!k)return;validateDrawing(k,draft.current);
-    await desktop.edit(handle,{command:crypto.randomUUID(),id:crypto.randomUUID(),revision:"0",kind:k,xy:[...draft.current],attributes:{}});
-    clearDraft();await afterMutation();
+  const reviewDrawing=()=>run(async()=>{
+    if(!mode.current)return;
+    validateDrawing(mode.current,draft.current);
+    const fields=await desktop.attributeSchema(handle);
+    if(alive.current){setCreateError("");setCreateFields(fields)}
   });
+  const saveDrawing=async(fields:AttributeField[]|null)=>{
+    const k=mode.current,id=newFeatureId.current;
+    if(!k||!id)throw Error("Chưa có đối tượng đang vẽ.");
+    validateDrawing(k,draft.current);
+    if(parsedAttributes.problem)throw Error(parsedAttributes.problem);
+    const attributes=JSON.parse(attrs);
+    const issue=validateLocalAttributes(fields,attributes).entries().next().value;
+    if(issue)throw Error(issue.join(" · "));
+    await desktop.edit(handle,{command:crypto.randomUUID(),id,revision:"0",kind:k,xy:[...draft.current],attributes});
+    await afterMutation();
+  };
   const saveSelected=async()=>{
     if(!selected)return;
     if(parsedAttributes.problem)throw Error(parsedAttributes.problem);
@@ -442,15 +460,20 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     working.current=true;setBusy(true);
     try{
       if(mode.current){
-        const k=mode.current;validateDrawing(k,draft.current);
-        await desktop.edit(handle,{command:crypto.randomUUID(),id:crypto.randomUUID(),revision:"0",kind:k,xy:[...draft.current],attributes:{}});clearDraft();await afterMutation();return true;
+        validateDrawing(mode.current,draft.current);
+        const fields=createFields===undefined?await desktop.attributeSchema(handle):createFields;
+        try{await saveDrawing(fields)}catch(error){
+          if(alive.current&&mode.current){setCreateFields(fields);setCreateError(String(error))}
+          throw error;
+        }
+        return true;
       }
       if(selected&&dirtyFields){await saveSelected();return true}
       if(vertexMode){setVertexMode(false);return true}
       return true;
     }catch(e){if(alive.current)setNotice(String(e));return false}
     finally{working.current=false;if(alive.current)setBusy(false)}
-  },[handle,selected,dirtyFields,attrs,parsedAttributes.problem,geometryText,vertexMode]);
+  },[handle,selected,dirtyFields,attrs,parsedAttributes.problem,geometryText,vertexMode,createFields]);
   const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
@@ -497,12 +520,25 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const ribbon=    <div className="studio-ribbon" role="toolbar" aria-label="Công cụ bản đồ">
       <div className="studio-ribbon-group"><span>Tệp</span><Button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã lưu dữ liệu")})} title="Lưu dữ liệu" aria-label="Lưu dữ liệu"><StudioToolIcon name="save"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})}} title="Nhập GeoJSON" aria-label="Nhập GeoJSON"><StudioToolIcon name="import"/></Button></div>
       <div className="studio-ribbon-group"><span>Điều hướng</span><Button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></Button><Button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></Button><Button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></Button></div>
-      <div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><Button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></Button>)}<Button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void commit()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></Button><Button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></Button></div>
+      <div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><Button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></Button>)}<Button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void reviewDrawing()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></Button><Button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></Button></div>
       <div className="studio-ribbon-group"><span>Bắt điểm</span><Button disabled={!ready||tiles} aria-pressed={snap.enabled&&!tiles} className="studio-snap-toggle" title="Bắt điểm lớp đang sửa (hình học gốc)" onClick={()=>setSnap(s=>({...s,enabled:!s.enabled}))}>Snap</Button>{snap.enabled&&!tiles&&<><Select aria-label="Chế độ snapping" value={snap.mode} onChange={e=>setSnap(s=>({...s,mode:e.target.value as SnapSettings["mode"]}))}><option value="smart">Thông minh</option><option value="both">Đỉnh và cạnh</option><option value="vertex">Đỉnh</option><option value="edge">Cạnh</option><option value="midpoint">Trung điểm</option><option value="intersection">Giao điểm</option></Select><Select aria-label="Dung sai snapping" value={snap.tolerance} onChange={e=>setSnap(s=>({...s,tolerance:Number(e.target.value)}))}>{[4,6,10,15,20,25].map(n=><option key={n} value={n}>{n}px</option>)}</Select></>}</div>
       <div className="studio-ribbon-group"><span>Lịch sử</span><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{await desktop.history(handle,false);await afterMutation()})}} title="Hoàn tác" aria-label="Hoàn tác"><StudioToolIcon name="undo"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{await desktop.history(handle,true);await afterMutation()})}} title="Làm lại" aria-label="Làm lại"><StudioToolIcon name="redo"/></Button></div>
       <Button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</Button>
     </div>;
   return <section className="ovg-local-workbench studio-gis-workbench">
+    {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="studio-feature-dialog">
+      <Modal title="Tạo đối tượng GIS" close={()=>{if(!working.current)setCreateFields(undefined)}} footer={<>
+        <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
+        <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
+          try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}
+        })}>Tạo đối tượng</Button>
+      </>}>
+      <p>{activeName} · {{point:"Điểm",line:"Đường",polygon:"Vùng"}[kind]}</p>
+      <LocalAttributeForm record={{id:newFeatureId.current,fields:createFields}} draft={attributeDraft} parsed={parsedAttributes}
+        disabled={busy} fieldErrors={createIssues} change={value=>{setCreateError("");setAttributeDraft(value)}}/>
+      {createError&&!parsedAttributes.problem&&!createIssues.size&&<p role="alert">{createError}</p>}
+      {Array.from(createIssues).filter(([name])=>!createFields?.some(f=>f.name===name)).map(([name,error])=><p role="alert" key={name}>{name} · {error}</p>)}
+      </Modal></div>,document.body)}
     {toolbarHost?createPortal(ribbon,toolbarHost):ribbon}
     {layoutOpen&&<section className="ovg-local-tools" aria-label="In bản đồ GeoPackage">
       <label>Tiêu đề bản đồ <Input value={printTitle} maxLength={100} onChange={e=>setPrintTitle(e.target.value)}/></label>

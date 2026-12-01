@@ -5,11 +5,12 @@ import type {AttributeField,FeatureRecord} from "./transport";
 import {localField,type FieldDraft,type LocalAttributeDraft,type readLocalDraft} from "./local-attribute-draft";
 
 type Props={
-  record:FeatureRecord; draft:LocalAttributeDraft; parsed:ReturnType<typeof readLocalDraft>;
+  record:Pick<FeatureRecord,"id"|"fields">; draft:LocalAttributeDraft; parsed:ReturnType<typeof readLocalDraft>;
+  fieldErrors?:ReadonlyMap<string,string>;
   disabled:boolean; change:(draft:LocalAttributeDraft)=>void;
 };
 
-export function LocalAttributeForm({record,draft,parsed,disabled,change}:Props){
+export function LocalAttributeForm({record,draft,parsed,disabled,change,fieldErrors}:Props){
   const uid=useId();
   const [name,setName]=useState(""),[kind,setKind]=useState<AttributeField["kind"]>("text");
   const fields=new Map(record.fields?.map(f=>[f.name,f]));
@@ -28,13 +29,14 @@ export function LocalAttributeForm({record,draft,parsed,disabled,change}:Props){
         const value=Object.hasOwn(parsed.base!,field.name)?parsed.base![field.name]:undefined;
         const edit=draft.edits?.get(field.name)??{field,raw:value==null?"":String(value),nil:value==null&&!field.required};
         const id=uid+i;
+        const error=parsed.errors.get(field.name)??fieldErrors?.get(field.name);
         return <div key={field.name} className="ovg-form-field">
           <label htmlFor={id}>{field.name}{field.required?" *":""}</label>
           <AttributeInput id={id} name={field.name} type={field.kind} value={edit.raw} disabled={edit.nil}
             multiline={field.kind==="text"&&edit.raw.includes("\n")} onChange={raw=>update({...edit,raw,nil:false})}/>
           {!field.required&&<label><input type="checkbox" aria-label={"NULL "+field.name} checked={edit.nil}
             onChange={e=>update({...edit,nil:e.target.checked})}/> NULL</label>}
-          {parsed.errors.has(field.name)&&<small role="alert">{parsed.errors.get(field.name)}</small>}
+          {error&&<small role="alert">{error}</small>}
         </div>;
       })}
       {!record.fields&&<details><summary>Thêm thuộc tính</summary>
