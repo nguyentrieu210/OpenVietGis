@@ -45,6 +45,12 @@ FastAPI cũng gọi binary Rust cho tuyến terrain-preview. Image FastAPI dựn
 
 Sau khi gỡ worker sản phẩm, Git còn theo dõi 755 tệp Python. Mốc này chỉ đếm đường dẫn. Phân tích ảnh raster, nắn ảnh và tính zonal vẫn cần chuyển từng tuyến.
 
+## Tạo đường đồng mức E09 — ứng viên nhánh backend native
+
+Baseline `e58dc615`. Tuyến POST raster/reports với method contour gọi `ovg-raster-worker --contour SOURCE BAND INTERVAL` trực tiếp từ Rust API, không fallback Python. Giữ quyền đọc/CSRF và kiểm tra lại quyền sau tính toán, hợp đồng GeoJSON EPSG:4326, quy ước physical Float32/NoData, giới hạn 1 triệu pixel, 100 mức, 50.000 đỉnh, 10.000 feature và thời hạn 65 giây. Báo cáo zonal, xử lý raster lưu bền và FastAPI tham chiếu vẫn dùng đường cũ.
+
+Kiểm thử ứng viên trên VPS1: Rust 1.85.1, GDAL 3.10.3, thực thi không phải root; 11 bài worker pass, 4 bài oracle cũ bỏ qua trong lượt chạy thường. So riêng 6 ca với persistent_raster_worker.py từ baseline (WGS84, Web Mercator, UTM hai bán cầu, scale/offset, mask, NoData, từ chối khoảng quá nhỏ và raster rỗng): 6/6 pass, cùng cấu trúc và thứ tự feature, sai số tọa độ tuyệt đối tối đa 1.42e-14. Lệnh tái lập kiểm worker: `cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml` dưới người dùng thường có GDAL phù hợp. Chưa nghiệm thu HTTP/PostGIS, API workspace check chưa hoàn tất, chưa có CI tổng hợp hoặc bằng chứng release. Không đóng A2/A4 của SPEC 083 hay tuyên bố E09 hoàn tất.
+
 ## Xem trước TIFF khi đặt điểm khống chế
 
 Trong Workbench GIS, lệnh GEOREF mở **Định vị Raster / Vector**. Khi người dùng chọn TIFF và bấm **Đọc ảnh và kích thước**, API Rust gọi `ovg-raster-worker --inspect` để đọc ảnh, tạo PNG band 1 và trả checksum nguồn. Giới hạn đầu vào là 32 MiB, 2 triệu pixel và 16 band. Worker từ chối ảnh đã có thông tin định vị. Bước giải affine và warp vẫn đi qua bộ xử lý hiện có.

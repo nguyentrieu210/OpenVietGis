@@ -54,14 +54,20 @@ fn reference(epsg: u32) -> Result<SpatialRef> {
 
 impl Input {
     fn open(path: &Path) -> Result<Self> {
-        let ds = open_tiff(path, 32 * 1024 * 1024)?;
+        Self::open_with_limits(path, 32 * 1024 * 1024, PIXELS, "2,000,000")
+    }
+
+    fn open_with_limits(path: &Path, bytes: u64, pixels: usize, pixel_label: &str) -> Result<Self> {
+        let ds = open_tiff(path, bytes)?;
         let (w, h) = ds.raster_size();
         if w == 0
             || h == 0
-            || w.saturating_mul(h) > PIXELS
+            || w.saturating_mul(h) > pixels
             || !(1..=16).contains(&ds.raster_count())
         {
-            return Err("GeoTIFF must have 1–16 bands and at most 2,000,000 pixels".into());
+            return Err(
+                format!("GeoTIFF must have 1–16 bands and at most {pixel_label} pixels").into(),
+            );
         }
         let geo = ds
             .geo_transform()
@@ -445,4 +451,113 @@ pub(super) fn analyze(
         json!({"width":w,"height":h,"bands":input.ds.raster_count(),"epsg":input.epsg,
       "stats":stats,"legend":[lo,hi],"corners":corners,"png":image}),
     )
+}
+
+/// E09 stored-raster contour report. The Float32 physical band, NoData
+/// convention, contour base, limits and WGS84 output match the legacy worker.
+pub(super) fn contour(source: &Path, index: usize, interval: f64) -> Result<Value> {
+    use gdal::vector::{LayerAccess, LayerOptions, OGRFieldType, OGRwkbGeometryType};
+
+    if !interval.is_finite() || interval <= 0. {
+        return Err("Contour interval must be positive".into());
+    }
+    let input = Input::open_with_limits(source, 64 * 1024 * 1024, 20_000_000, "20,000,000")?;
+    let (w, h) = input.ds.raster_size();
+    if w.saturating_mul(h) > 1_000_000 {
+        return Err("Contour limited to 1 million pixels; resample first".into());
+    }
+    let (values, valid) = input.band(index)?;
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let physical: Vec<f32> = values
+        .into_iter()
+        .zip(valid)
+        .map(|(v, ok)| {
+            let q = if ok && v.abs() <= f32::MAX as f64 && v != NODATA as f64 {
+                v as f32
+            } else {
+                NODATA
+            };
+            if q != NODATA {
+                lo = lo.min(q as f64);
+                hi = hi.max(q as f64);
+            }
+            q
+        })
+        .collect();
+    if !lo.is_finite() {
+        return Err("No valid pixels".into());
+    }
+    if (hi - lo) / interval > 100. {
+        return Err("Maximum 100 contour levels; increase interval".into());
+    }
+    if lo.abs().max(hi.abs()) / interval > 1e8 {
+        return Err("Contour elevation/interval ratio too large".into());
+    }
+
+    // A memory raster holds at most one million physical Float32 pixels.
+    let mut raster =
+        DriverManager::get_driver_by_name("MEM")?.create_with_band_type::<f32, _>("", w, h, 1)?;
+    raster.set_geo_transform(&input.geo)?;
+    raster.set_spatial_ref(&input.srs)?;
+    let mut band = raster.rasterband(1)?;
+    band.set_no_data_value(Some(NODATA as f64))?;
+    band.write((0, 0), (w, h), &mut Buffer::new((w, h), physical))?;
+    let mut vector = DriverManager::get_driver_by_name("Memory")?.create_vector_only("")?;
+    let mut layer = vector.create_layer(LayerOptions {
+        name: "contours",
+        srs: Some(&input.srs),
+        ty: OGRwkbGeometryType::wkbLineString,
+        options: None,
+    })?;
+    layer.create_defn_fields(&[("elevation", OGRFieldType::OFTReal)])?;
+    // SAFETY: both GDAL handles are owned by live datasets throughout the
+    // synchronous native call. No fixed levels or progress callbacks are used.
+    let status = unsafe {
+        gdal_sys::GDALContourGenerate(
+            band.c_rasterband(),
+            interval,
+            0.,
+            0,
+            ptr::null_mut(),
+            1,
+            NODATA as f64,
+            layer.c_layer(),
+            -1,
+            0,
+            None,
+            ptr::null_mut(),
+        )
+    };
+    if status != gdal_sys::CPLErr::CE_None {
+        return Err("Contour generation failed".into());
+    }
+    let transform = CoordTransform::new(&input.srs, &reference(4326)?)?;
+    let mut vertices = 0usize;
+    let mut features = Vec::new();
+    for feature in layer.features() {
+        let Some(geometry) = feature.geometry().filter(|g| !g.is_empty()) else {
+            continue;
+        };
+        vertices += geometry.point_count();
+        if vertices > 50_000 || features.len() >= 10_000 {
+            return Err("Contour result too complex; increase interval or resample".into());
+        }
+        let geometry = geometry
+            .transform(&transform)
+            .map_err(|_| "Contour reprojection failed")?;
+        let geometry: Value = serde_json::from_str(&geometry.json()?)?;
+        let elevation = feature
+            .field_as_double(0)?
+            .ok_or("Missing contour elevation")?;
+        if !elevation.is_finite() {
+            return Err("Invalid contour elevation".into());
+        }
+        features.push(json!({
+            "type": "Feature",
+            "geometry": geometry,
+            "properties": {"elevation": elevation}
+        }));
+    }
+    Ok(json!({"method":"contour","geojson":{"type":"FeatureCollection","features":features}}))
 }

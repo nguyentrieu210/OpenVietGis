@@ -13,14 +13,18 @@ const WORLD: f64 = 20_037_508.342_789_244;
 const MAX_SIDE: usize = 128;
 
 #[cfg(unix)]
-fn limits() -> Result<()> {
+fn limits(persistent: bool) -> Result<()> {
     // This child only decodes local staged data; mirror the existing unprivileged worker limits.
     if unsafe { libc::geteuid() } == 0 {
         return Err("Unprivileged raster worker required".into());
     }
     for (which, soft, hard) in [
         (libc::RLIMIT_AS, MEMORY, MEMORY),
-        (libc::RLIMIT_CPU, 22, 24),
+        (
+            libc::RLIMIT_CPU,
+            if persistent { 55 } else { 22 },
+            if persistent { 60 } else { 24 },
+        ),
         (libc::RLIMIT_FSIZE, 32 * 1024 * 1024, 32 * 1024 * 1024),
     ] {
         let limit = libc::rlimit {
@@ -35,7 +39,7 @@ fn limits() -> Result<()> {
 }
 
 #[cfg(windows)]
-fn limits() -> Result<std::os::windows::io::OwnedHandle> {
+fn limits(persistent: bool) -> Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     // Keep the job alive throughout GDAL decoding. The handles belong to this child process.
@@ -49,7 +53,8 @@ fn limits() -> Result<std::os::windows::io::OwnedHandle> {
         info.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
         info.ProcessMemoryLimit = MEMORY;
-        info.BasicLimitInformation.PerProcessUserTimeLimit = 24 * 10_000_000;
+        info.BasicLimitInformation.PerProcessUserTimeLimit =
+            (if persistent { 60 } else { 24 }) * 10_000_000;
         if SetInformationJobObject(
             raw,
             JobObjectExtendedLimitInformation,
@@ -263,9 +268,9 @@ fn terrain(path: &Path) -> Result<Value> {
 }
 
 fn run() -> Result<Value> {
-    let _limits = limits()?;
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("Expected a staged GeoTIFF")?;
+    let _limits = limits(first == "--contour")?;
     for (key, value) in [
         ("PROJ_NETWORK", "OFF"),
         ("GDAL_NUM_THREADS", "1"),
@@ -312,6 +317,19 @@ fn run() -> Result<Value> {
         }
         (Some(source), Some(config), Some(output), None) if first == "--solve" => {
             georeference::solve(Path::new(&source), Path::new(&config), Path::new(&output))
+        }
+        (Some(source), Some(band), Some(interval), None) if first == "--contour" => {
+            let band = band
+                .to_str()
+                .ok_or("Band index outside raster")?
+                .parse::<usize>()
+                .map_err(|_| "Band index outside raster")?;
+            let interval = interval
+                .to_str()
+                .ok_or("Contour interval must be positive")?
+                .parse::<f64>()
+                .map_err(|_| "Contour interval must be positive")?;
+            analyze::contour(Path::new(&source), band, interval)
         }
         _ => Err("Expected a staged GeoTIFF or bounded GCP solve".into()),
     }
