@@ -34,6 +34,91 @@ pub(crate) fn agent() -> Agent {
         .build()
         .into()
 }
+/// Only an explicitly built isolated Windows QA package can map its
+/// reserved .invalid issuer to loopback. Native TLS still verifies the
+/// hostname, validity and certificate chain against the build-pinned CA.
+pub(crate) fn deployment_agent() -> R<Agent> {
+    if option_env!("OVG_MANAGED_QA_LOOPBACK").is_none() {
+        return Ok(agent());
+    }
+    #[cfg(all(windows, debug_assertions))]
+    {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ovg_desktop_managed_bridge::enrollment::EnrollmentProfile;
+        use ureq::{
+            config::Config,
+            http::Uri,
+            tls::{Certificate, RootCerts, TlsConfig},
+            unversioned::{
+                resolver::{ResolvedSocketAddrs, Resolver},
+                transport::{DefaultConnector, NextTimeout},
+            },
+        };
+        #[derive(Debug)]
+        struct Loopback {
+            host: String,
+            port: u16,
+        }
+        impl Resolver for Loopback {
+            fn resolve(
+                &self,
+                uri: &Uri,
+                _: &Config,
+                _: NextTimeout,
+            ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+                if uri.scheme_str() != Some("https")
+                    || uri.host() != Some(self.host.as_str())
+                    || uri.port_u16().is_some_and(|p| p != 443)
+                {
+                    return Err(ureq::Error::HostNotFound);
+                }
+                let mut result = self.empty();
+                result.push(std::net::SocketAddr::from(([127, 0, 0, 1], self.port)));
+                Ok(result)
+            }
+        }
+        let profile = EnrollmentProfile::configured().map_err(|_| Error::Locked)?;
+        let qa = profile.qa_loopback().ok_or(Error::Locked)?;
+        let host = url::Url::parse(&profile.origin)
+            .map_err(|_| Error::Locked)?
+            .host_str()
+            .ok_or(Error::Locked)?
+            .to_owned();
+        if !host.ends_with(".invalid") {
+            return Err(Error::Locked);
+        }
+        let pem = STANDARD
+            .decode(&qa.ca_pem_base64)
+            .map_err(|_| Error::Locked)?;
+        let ca = Certificate::from_pem(&pem).map_err(|_| Error::Locked)?;
+        let config = Agent::config_builder()
+            .https_only(true)
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .timeout_connect(Some(Duration::from_secs(8)))
+            .max_response_header_size(32 * 1024)
+            .max_idle_connections(0)
+            .max_idle_connections_per_host(0)
+            .tls_config(
+                TlsConfig::builder()
+                    .root_certs(RootCerts::new_with_certs(&[ca]))
+                    .build(),
+            )
+            .build();
+        return Ok(Agent::with_parts(
+            config,
+            DefaultConnector::default(),
+            Loopback {
+                host,
+                port: qa.port,
+            },
+        ));
+    }
+    #[cfg(not(all(windows, debug_assertions)))]
+    Err(Error::Locked)
+}
 fn read_limit(mut reader: impl Read, limit: usize) -> R<Vec<u8>> {
     let mut bytes = Vec::new();
     reader

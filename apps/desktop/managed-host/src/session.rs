@@ -83,7 +83,7 @@ struct RefreshBody<'a> {
 }
 impl NativeSession {
     pub fn exchange(exchange: Exchange) -> R<Self> {
-        Self::exchange_using(exchange, agent())
+        Self::exchange_using(exchange, crate::transport::deployment_agent()?)
     }
     fn exchange_using(exchange: Exchange, agent: Agent) -> R<Self> {
         let started = Instant::now();

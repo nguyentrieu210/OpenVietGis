@@ -773,7 +773,7 @@ impl Credentials {
             lifetime: Duration::from_millis(remaining),
             initial_wall: now.wall_ms,
             last_wall: now.wall_ms,
-            agent: agent(),
+            agent: crate::transport::deployment_agent()?,
             authority,
         };
         session.remaining()?;

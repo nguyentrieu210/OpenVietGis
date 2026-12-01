@@ -357,6 +357,50 @@ export default function ManagedCandidateWorkbench(){
   await send({kind:lock?"lock":"close"});
   attach(null,0);setLayers([]);setPins(null);setFeatures([]);setSelected(null);setOutbox([]);setRecovered([]);setRecoveryMore(false);setRecoveryReview("");setReplacementDraft(null);setCanEdit(false);setLeaseRemaining(null);setStale(false);await refreshStatus();
  });
+ // Sync is always explicit. Refresh the signed local snapshot and its
+ // stale-form flag, never clear/rebase an incomplete raw form implicitly.
+ const syncCurrent=async()=>{
+  const result=await send({kind:"pull"});
+  if(result.kind!=="pulled"||typeof result.has_more!=="boolean")throw Error("INVALID_MANAGED_REPLY");
+  const active=current.current;
+  if(active){
+   const nextPins=await readLayer(active.layer,active.selected_feature);
+   const record=await send({kind:"workbench_get"});
+   if(record.kind!=="workbench"||typeof record.stale!=="boolean")throw Error("INVALID_MANAGED_REPLY");
+   if(active.form)setStale(record.stale);
+   else{
+    const selectedId=active.selected_feature;
+    const exists=selectedId?await send({kind:"feature",layer:active.layer,feature:selectedId}):null;
+    const next=cleanState(active.layer,nextPins,active.viewport,exists?.feature?selectedId:null);
+    change(next);await writer.flush();setStale(false);
+   }
+  }
+  if(result.has_more)setNotice("Còn trang dữ liệu chưa tải; tiếp tục đồng bộ trước khi gửi.");
+  return result.has_more;
+ };
+ const pullNow=()=>execute(async()=>{
+  if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi làm mới revision.");
+  await writer.flush();
+  if(!await syncCurrent())setNotice("Đã cập nhật dữ liệu từ máy chủ.");
+  await refreshOutbox();await refreshRecovery();
+ });
+ const submitOperation=(operation:string,recovering:boolean)=>execute(async()=>{
+  if(replacementDraft)throw Error("Hoàn tất hoặc hủy phần soạn bản thay thế trước khi đồng bộ.");
+  if(!recovering&&(!canEdit||!window.confirm("Gửi đúng thao tác đã lưu lên máy chủ? Nếu mất phản hồi, hệ thống chỉ đối soát biên nhận, không gửi lại.")))return;
+  await writer.flush();
+  try{
+   const result=await send({kind:recovering?"recover":"send",operation});
+   if(result.kind!=="done")throw Error("INVALID_MANAGED_REPLY");
+   await syncCurrent();
+   setNotice(recovering?"Đã xác nhận biên nhận của thao tác.":"Máy chủ đã xác nhận thao tác.");
+  }catch(e){
+   if(String(e).includes("MANAGED_UNKNOWN"))setNotice("Chưa xác định kết quả. Chỉ đối soát biên nhận, không gửi lại thao tác.");
+   throw e;
+  }finally{
+   await refreshStatus().catch(()=>null);
+   await refreshOutbox().catch(()=>{});
+  }
+ });
  const review=(operation:string)=>execute(async()=>{
   const result=await send({kind:"inspect",operation});
   const intent=result.intent as {edits?:Array<{properties?:Record<string,unknown>;geometry?:GeoJSON.Geometry}>}|undefined;
@@ -388,6 +432,7 @@ export default function ManagedCandidateWorkbench(){
      </>:<>
       <button disabled={busy||saveStatus==="failed"} onClick={()=>void renew()}>Gia hạn phiên trực tuyến</button>
       <button disabled={busy} onClick={()=>void execute(refreshOutbox)}>Làm mới hàng chờ</button>
+      <button disabled={busy||saveStatus==="failed"||!!replacementDraft} onClick={()=>void pullNow()}>Đồng bộ dữ liệu mới</button>
       <button disabled={busy} onClick={()=>void disconnect(false)}>Đóng phiên</button>
       <button disabled={busy} onClick={()=>void disconnect(true)}>Khóa phiên</button>
      </>}
@@ -432,7 +477,11 @@ export default function ManagedCandidateWorkbench(){
       <button disabled={busy} onClick={()=>{if(window.confirm("Bỏ bản thay thế chưa lưu?"))setReplacementDraft(null)}}>Hủy soạn</button>
      </section>}
     </section>}
-    {state.connected&&outbox.length>0&&<div style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><button key={item.operation} style={{display:"block",textAlign:"left"}} onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>)}</div>}
+    {state.connected&&outbox.length>0&&<section aria-label="Thao tác chờ đồng bộ" style={{marginTop:8}}><strong>Thao tác chờ đồng bộ</strong>{outbox.map(item=><div key={item.operation} style={{display:"flex",gap:6,marginTop:4,alignItems:"center"}}>
+     <button onClick={()=>void review(item.operation)} disabled={busy}>{item.operation.slice(0,8)} · {item.state}</button>
+     {item.state==="queued"&&<button disabled={busy||!canEdit||saveStatus==="failed"||!!replacementDraft} onClick={()=>void submitOperation(item.operation,false)}>Gửi thao tác</button>}
+     {item.state==="unknown"&&<button disabled={busy||saveStatus==="failed"||!!replacementDraft} onClick={()=>void submitOperation(item.operation,true)}>Kiểm tra biên nhận</button>}
+    </div>)}</section>}
    </>}
   {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
  </section>;

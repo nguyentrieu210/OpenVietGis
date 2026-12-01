@@ -156,7 +156,7 @@ pub fn desktop_managed_begin_login(
     Bridge::verify_profile(&sidecar_path(&window)?,sha,&profile).map_err(str::to_owned)?;
     let target = state.authorization.begin(&profile.origin, uuid::Uuid::new_v4())
         .map_err(str::to_owned)?;
-    if let Err(error) = open_system_browser(target.as_str()) {
+    if let Err(error) = launch_authorization_browser(&profile,target.as_str()) {
         state.authorization.cancel();
         return Err(error.to_owned());
     }
@@ -196,6 +196,40 @@ pub fn desktop_managed_cancel_login(
     let mut mode=state.login_recovery.lock().map_err(|_|"MANAGED_AUTH_LOCKED")?;
     state.authorization.cancel();mode.take();
     Ok(())
+}
+
+fn launch_authorization_browser(profile:&EnrollmentProfile,url:&str)->Result<(),&'static str>{
+    if profile.qa_loopback().is_none(){return open_system_browser(url)}
+    #[cfg(all(windows,debug_assertions))]
+    {
+        use std::{fs,path::Path,process::{Command as ProcessCommand,Stdio},os::windows::fs::MetadataExt};
+        let qa=profile.qa_loopback().ok_or("MANAGED_QA_LOOPBACK")?;
+        let ns=profile.qa_namespace().ok_or("MANAGED_QA_LOOPBACK")?;
+        // Only the exact locally approved browser binary and a NEW private
+        // QA browser profile; no normal user cookies, CA or DNS changes.
+        let browser=Path::new(&qa.browser_exe);
+        ovg_desktop_managed_bridge::trusted_binary(browser,&qa.browser_sha256)?;
+        let host=profile.origin.strip_prefix("https://").ok_or("MANAGED_QA_LOOPBACK")?;
+        if !host.ends_with(".invalid")||!url.starts_with(&format!("{}/desktop/authorize?",profile.origin)){return Err("MANAGED_QA_LOOPBACK")}
+        let root=std::env::temp_dir().join(format!("OpenVietGIS-QA-Browser-{ns}"));
+        if !root.exists(){fs::create_dir(&root).map_err(|_|"MANAGED_QA_BROWSER_STORAGE")?;}
+        let meta=fs::symlink_metadata(&root).map_err(|_|"MANAGED_QA_BROWSER_STORAGE")?;
+        if !meta.is_dir()||meta.file_attributes()&0x400!=0{return Err("MANAGED_QA_BROWSER_STORAGE")}
+        let profile_dir=root.join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&profile_dir).map_err(|_|"MANAGED_QA_BROWSER_STORAGE")?;
+        ProcessCommand::new(browser)
+            .arg(format!("--user-data-dir={}",profile_dir.display()))
+            .args(["--remote-debugging-port=0","--remote-debugging-address=127.0.0.1",
+                "--no-first-run","--no-default-browser-check","--disable-sync","--disable-background-networking",
+                "--no-proxy-server","--disable-component-update"])
+            .arg(format!("--host-resolver-rules=MAP {host}:443 127.0.0.1:{}, MAP * ~NOTFOUND, EXCLUDE localhost",qa.port))
+            .arg(format!("--ignore-certificate-errors-spki-list={}",qa.leaf_spki_sha256))
+            .arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+            .map_err(|_|"MANAGED_QA_BROWSER_UNAVAILABLE")?;
+        return Ok(())
+    }
+    #[cfg(not(all(windows,debug_assertions)))]
+    Err("MANAGED_QA_LOOPBACK")
 }
 
 #[cfg(windows)]

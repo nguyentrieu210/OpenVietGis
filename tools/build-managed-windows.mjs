@@ -30,7 +30,7 @@ function run(exe,args,{cwd=root,extra={},capture=false,timeout=30*60_000}={}){
 function validateProfile(value){
  if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Invalid profile");
  const keys=["origin","key_id","public_key_hex","organization_id","project_id","layers","allow_edit"];
- if(Object.keys(value).some(k=>![...keys,"qa_namespace"].includes(k))||keys.some(k=>!Object.hasOwn(value,k)))throw Error("Profile must contain only public pinned deployment fields");
+ if(Object.keys(value).some(k=>![...keys,"qa_namespace","qa_loopback"].includes(k))||keys.some(k=>!Object.hasOwn(value,k)))throw Error("Profile must contain only public pinned deployment fields");
  const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)&&!/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(v);
  const url=new URL(value.origin);
  if(typeof value.origin!=="string"||value.origin.length>512||url.protocol!=="https:"||url.origin!==value.origin||url.port||url.username||url.password||
@@ -43,12 +43,21 @@ function validateProfile(value){
    if(typeof value.qa_namespace!=="string"||!/^[0-9a-f]{32}$/.test(value.qa_namespace)||/^0+$/.test(value.qa_namespace)||!url.hostname.endsWith(".invalid"))
      throw Error("QA requires a distinct namespace and reserved .invalid issuer");
  }else if(url.hostname.endsWith(".invalid"))throw Error("Reserved .invalid fixture must be isolated");
+ if(value.qa_loopback!==undefined){
+  const q=value.qa_loopback,fields=["port","ca_pem_base64","leaf_spki_sha256","browser_exe","browser_sha256"];
+  if(!value.qa_namespace||!q||Object.keys(q).length!==fields.length||fields.some(k=>!Object.hasOwn(q,k))||
+     !Number.isInteger(q.port)||q.port<1024||q.port>65535||
+     typeof q.ca_pem_base64!=="string"||q.ca_pem_base64.length>16384||
+     typeof q.leaf_spki_sha256!=="string"||Buffer.from(q.leaf_spki_sha256,"base64").length!==32||
+     typeof q.browser_exe!=="string"||!path.isAbsolute(q.browser_exe)||!existsSync(q.browser_exe)||
+     typeof q.browser_sha256!=="string"||hashFile(q.browser_exe)!==q.browser_sha256)throw Error("Invalid isolated QA loopback profile");
+ }
  return {...value,layers:[...value.layers].sort()};
 }
 function profileEnvironment(p){
  return {OVG_MANAGED_SERVER_ORIGIN:p.origin,OVG_MANAGED_SERVER_KEY_ID:p.key_id,OVG_MANAGED_SERVER_PUBLIC_KEY_HEX:p.public_key_hex,
   OVG_MANAGED_ORGANIZATION_ID:p.organization_id,OVG_MANAGED_PROJECT_ID:p.project_id,OVG_MANAGED_LAYER_IDS:p.layers.join(","),
-  OVG_MANAGED_ALLOW_EDIT:p.allow_edit?"1":"0",...(p.qa_namespace?{OVG_MANAGED_QA_NAMESPACE:p.qa_namespace}:{})};
+  OVG_MANAGED_ALLOW_EDIT:p.allow_edit?"1":"0",...(p.qa_namespace?{OVG_MANAGED_QA_NAMESPACE:p.qa_namespace}:{}),...(p.qa_loopback?{OVG_MANAGED_QA_LOOPBACK:JSON.stringify(p.qa_loopback)}:{})};
 }
 function manifestForWeb(dir){
  const rows=[];
@@ -82,11 +91,15 @@ function preflight(exe){
  return data;
 }
 const [profileFile,output,...flags]=process.argv.slice(2);
-if(!profileFile||!path.isAbsolute(profileFile)||!output||flags.some(f=>f!=="--qa-smoke"))throw Error("Usage: node tools/build-managed-windows.mjs ABSOLUTE_PUBLIC_PROFILE.json NEW_OUTPUT_DIRECTORY [--qa-smoke]");
+if(!profileFile||!path.isAbsolute(profileFile)||!output||flags.some(f=>!["--qa-smoke","--qa-online"].includes(f))||flags.length>1)throw Error("Usage: node tools/build-managed-windows.mjs ABSOLUTE_PUBLIC_PROFILE.json NEW_OUTPUT_DIRECTORY [--qa-smoke|--qa-online]");
 if(process.platform!=="win32"||process.arch!=="x64")throw Error("Run on Windows x64/MSVC");
 const profile=validateProfile(JSON.parse(readFileSync(profileFile,"utf8")));
 const qa=!!profile.qa_namespace;
 if(flags.includes("--qa-smoke")&&!qa)throw Error("UI fixture never runs with a normal profile");
+if(!!profile.qa_loopback!==flags.includes("--qa-online"))throw Error("Online loopback pins are permitted only for an explicit --qa-online test build");
+const fixtureDir=process.env.OVG_MANAGED_QA_TLS_FIXTURE;
+if(profile.qa_loopback&&(!fixtureDir||!path.isAbsolute(fixtureDir)||!existsSync(path.join(fixtureDir,"leaf.key"))))throw Error("Disposable TLS fixture required for online QA");
+
 if(run("git",["status","--porcelain","--untracked-files=no"],{capture:true}).trim())throw Error("Commit all intended tracked changes first; never build unknown source");
 const commit=run("git",["rev-parse","HEAD"],{capture:true}).trim();
 const tree=run("git",["rev-parse","HEAD^{tree}"],{capture:true}).trim();
@@ -120,7 +133,7 @@ assert.equal(receipt.parent.qa_namespace,profile.qa_namespace??null);
 assert.equal(run("git",["rev-parse","HEAD"],{capture:true}).trim(),commit);
 assert.equal(run("git",["status","--porcelain","--untracked-files=no"],{capture:true}).trim(),"");
 for(const file of lockPaths)assert.equal(hashFile(file),locks[path.relative(root,file).split(path.sep).join("/")],"Dependency lock changed during build");
-const manifest={format:1,release_qualified:false,mode:qa?"offline-qa":"managed-candidate",signing:"not-signed",installer:"portable-only",
+const manifest={format:1,release_qualified:false,mode:profile.qa_loopback?"online-qa":qa?"offline-qa":"managed-candidate",signing:"not-signed",installer:"portable-only",
  commit,tree,identifier,rust:version,profile,identity:receipt.parent,frontend,lockfiles:locks,
  files:{"OpenVietGIS-Studio.exe":{bytes:statSync(studio).size,sha256:hashFile(studio)},
  "managed/OpenVietGIS-ManagedHost.exe":{bytes:statSync(native).size,sha256:sidecarHash}},
@@ -137,5 +150,9 @@ if(flags.includes("--qa-smoke")){
  run(executable,["--exact","session::vault::tests::windows_packaged_qa_workbench_uses_pinned_native_child","--ignored","--test-threads=1","--nocapture"],{extra:testEnv,timeout:240000});
  manifest.qa_smoke="passed";
  publish();
+}
+if(flags.includes("--qa-online")){
+ run(process.execPath,[path.join(web,"spec083-managed-online-smoke.mjs")],{extra:{OVG_MANAGED_QA_EXE:studio,OVG_MANAGED_QA_EVIDENCE:out,OVG_MANAGED_QA_TLS_FIXTURE:fixtureDir},timeout:240000});
+ manifest.qa_smoke="passed";publish();
 }
 console.log(JSON.stringify({status:"candidate-built",out,commit,qa,identity:receipt.parent,qa_smoke:manifest.qa_smoke,release_qualified:false}));

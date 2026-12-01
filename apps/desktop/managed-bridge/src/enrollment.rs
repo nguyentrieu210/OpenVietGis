@@ -2,7 +2,10 @@
 //! process. The browser and renderer cannot provision trust, select an issuer,
 //! pass credentials or supply a filesystem path.
 use crate::Result;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,6 +34,46 @@ pub struct EnrollmentProfile {
     pub layers: Vec<Uuid>,
     pub request_edit: bool,
     qa_namespace: Option<String>,
+    qa_loopback: Option<QaLoopback>,
+}
+
+/// Debug Windows QA only. All fields are PUBLIC build pins; no server
+/// private key, credentials, runtime resolver or arbitrary proxy.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QaLoopback {
+    pub port: u16,
+    pub ca_pem_base64: String,
+    pub leaf_spki_sha256: String,
+    pub browser_exe: String,
+    pub browser_sha256: String,
+}
+impl QaLoopback {
+    fn valid(&self) -> bool {
+        let decoded = STANDARD.decode(&self.ca_pem_base64);
+        self.port >= 1024
+            && self.ca_pem_base64.len() <= 16384
+            && decoded.is_ok_and(|b| {
+                b.len() <= 12288
+                    && b.starts_with(b"-----BEGIN CERTIFICATE-----")
+                    && b.windows(27)
+                        .filter(|v| *v == b"-----BEGIN CERTIFICATE-----")
+                        .count()
+                        == 1
+                    && !b.windows(11).any(|v| v == b"PRIVATE KEY")
+                    && STANDARD.encode(&b) == self.ca_pem_base64
+            })
+            && STANDARD
+                .decode(&self.leaf_spki_sha256)
+                .is_ok_and(|b| b.len() == 32 && STANDARD.encode(&b) == self.leaf_spki_sha256)
+            && self.browser_exe.len() <= 512
+            && !self.browser_exe.contains(['"', '\0', '\r', '\n'])
+            && self.browser_sha256.len() == 64
+            && self
+                .browser_sha256
+                .bytes()
+                .all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,6 +145,7 @@ impl EnrollmentProfile {
             layers: unique.into_iter().collect(),
             request_edit: edit == "1",
             qa_namespace: None,
+            qa_loopback: None,
         })
     }
 
@@ -117,6 +161,7 @@ impl EnrollmentProfile {
             option_env!("OVG_MANAGED_LAYER_IDS"),
             option_env!("OVG_MANAGED_ALLOW_EDIT"),
             option_env!("OVG_MANAGED_QA_NAMESPACE"),
+            option_env!("OVG_MANAGED_QA_LOOPBACK"),
         ]
         .iter()
         .any(Option::is_some)
@@ -135,7 +180,7 @@ impl EnrollmentProfile {
             option_env!("OVG_MANAGED_LAYER_IDS").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
             option_env!("OVG_MANAGED_ALLOW_EDIT").ok_or("MANAGED_ENROLLMENT_NOT_CONFIGURED")?,
         )?;
-        match option_env!("OVG_MANAGED_QA_NAMESPACE") {
+        let mut profile = match option_env!("OVG_MANAGED_QA_NAMESPACE") {
             Some(namespace) => profile.with_qa_namespace(namespace),
             None if url::Url::parse(&profile.origin)
                 .ok()
@@ -145,7 +190,24 @@ impl EnrollmentProfile {
                 Err("MANAGED_QA_NAMESPACE")
             }
             None => Ok(profile),
+        }?;
+        if let Some(raw) = option_env!("OVG_MANAGED_QA_LOOPBACK") {
+            if !cfg!(all(windows, debug_assertions)) || raw.len() > 18000 {
+                return Err("MANAGED_QA_LOOPBACK");
+            }
+            let qa: QaLoopback = serde_json::from_str(raw).map_err(|_| "MANAGED_QA_LOOPBACK")?;
+            if profile.qa_namespace.is_none()
+                || !qa.valid()
+                || !std::path::Path::new(&qa.browser_exe).is_absolute()
+            {
+                return Err("MANAGED_QA_LOOPBACK");
+            }
+            profile.qa_loopback = Some(qa);
         }
+        Ok(profile)
+    }
+    pub fn qa_loopback(&self) -> Option<&QaLoopback> {
+        self.qa_loopback.as_ref()
     }
 
     /// QA may only use a reserved, non-public .invalid DNS suffix and a
@@ -217,6 +279,12 @@ impl EnrollmentProfile {
         if let Some(ns) = &self.qa_namespace {
             h.update(b"qa-namespace\0");
             h.update(ns.as_bytes());
+        }
+        if let Some(qa) = &self.qa_loopback {
+            h.update(b"qa-loopback-v1\0");
+            let bytes = serde_json::to_vec(qa).expect("serializable public pins");
+            h.update((bytes.len() as u32).to_be_bytes());
+            h.update(bytes);
         }
         format!("{:x}", h.finalize())
     }
