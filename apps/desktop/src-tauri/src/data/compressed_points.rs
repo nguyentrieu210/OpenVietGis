@@ -1,5 +1,7 @@
 //! Local LAZ/COPC provider. Opens immutable private staging files per bounded read.
 use std::{fs,io::{Read,Seek,SeekFrom,Cursor},path::Path,sync::atomic::{AtomicBool,Ordering},collections::{HashSet,BTreeSet}};
+#[path="copc_scene.rs"]
+pub mod copc_scene;
 type Result<T>=std::result::Result<T,&'static str>;
 const MAX:u64=512*1024*1024;
 const POINTS:u64=2048;
@@ -9,7 +11,7 @@ const MAX_CHUNKS:u32=1_000_000;
 #[derive(Debug)]
 struct Chunk{first:u64,count:u64,offset:u64,bytes:u64}
 struct Indexed{header:las::Header,vlr:laz::LazVlr,chunks:Vec<Chunk>}
-pub struct Cloud{file:tempfile::NamedTempFile,count:u64,copc:Option<CopcIndex>,index:Option<Indexed>}
+pub struct Cloud{scene:Option<copc_scene::Scene>,file:tempfile::NamedTempFile,count:u64,copc:Option<CopcIndex>,index:Option<Indexed>}
 impl Indexed{
  fn open(path:&Path,header:las::Header,size:u64)->Result<Self>{
   let vlr=header.laz_vlr().map_err(|_|"INVALID_LAZ")?;
@@ -151,9 +153,16 @@ impl Cloud{
   if count==0||count>100_000_000{return Err("RESOURCE_LIMIT")}
   let index=if header.point_format().is_compressed{Some(Indexed::open(file.path(),header,size)?)}else{None};
   let copc=if copc{Some(CopcIndex::open(file.path(),index.as_ref().ok_or("INVALID_COPC")?,size)?)}else{None};
-  Ok(Self{file,count,copc,index})
+  let scene=if copc.is_some(){index.as_ref().and_then(|i|copc_scene::Scene::open(file.path(),size,&i.header).ok())}else{None};
+  Ok(Self{scene,file,count,copc,index})
  }
  pub fn count(&self)->u64{self.count}
+ pub fn scene_metadata(&self,epsg:u32)->Option<copc_scene::Metadata>{
+  self.scene.as_ref()?.metadata(epsg).ok()
+ }
+ pub fn scene_view(&mut self,epsg:u32,request:copc_scene::Request,cancel:&AtomicBool)->Result<Vec<u8>>{
+  self.scene.as_mut().ok_or("COPC_STREAM_PROFILE_UNSUPPORTED")?.run(epsg,request,cancel)
+ }
  pub fn chunk(&self,n:u32)->Result<Vec<u8>>{
   let offset=u64::from(n)*POINTS;if offset>=self.count{return Err("INVALID_CHUNK")}
   if let Some(index)=&self.index{return index.range(self.file.path(),offset,(self.count-offset).min(POINTS))}
@@ -255,6 +264,49 @@ mod tests{
   w.write_point(las::Point{x:1.,y:2.,z:3.,..Default::default()}).unwrap();w.close().unwrap();drop(w);
   let mut f=fs::OpenOptions::new().read(true).write(true).open(&p).unwrap();let h=las::raw::Header::read_from(&mut f).unwrap();f.seek(SeekFrom::Start(u64::from(h.offset_to_point_data))).unwrap();let mut b=[0;8];f.read_exact(&mut b).unwrap();f.seek(SeekFrom::Start(u64::from_le_bytes(b)+4)).unwrap();std::io::Write::write_all(&mut f,&u32::MAX.to_le_bytes()).unwrap();drop(f);
   assert!(matches!(Cloud::open(&p,false),Err("LAZ_CHUNK_TABLE_LIMIT")));
+ }
+
+ #[test]
+ #[ignore = "requires immutable local PDAL RGB UTM fixture from photogrammetry_windows_compression"]
+ fn spec081_native_copc_scene_rgb_utm(){
+  use copc_scene::Request;
+  let path=std::env::var_os("OVG_SPEC081_COPC_FIXTURE").expect("set fixture path");
+  let mut cloud=Cloud::open(Path::new(&path),true).expect("open private COPC snapshot");
+  assert!(cloud.count()>100000);
+  let meta=cloud.scene_metadata(32648).expect("qualified UTM RGB scene");
+  assert!(meta.has_rgb);assert!(cloud.scene_metadata(32649).is_none());
+  let [x,y]=meta.center;
+  let session=uuid::Uuid::new_v4();let cancel=AtomicBool::new(false);
+  let bounds=[x-0.0002,y-0.0002,-12000.,x+0.0002,y+0.0002,100000.];
+  let read=|id,generation,bounds,assert_ellipsoid|Request::Read{session:id,generation,bounds,width:1024,height:768,assert_ellipsoid};
+  let get_u32=|bytes:&[u8],i:usize|u32::from_le_bytes(bytes[i..i+4].try_into().unwrap());
+  let get_u64=|bytes:&[u8],i:usize|u64::from_le_bytes(bytes[i..i+8].try_into().unwrap());
+  assert!(cloud.scene_view(32648,read(session,1,bounds,false),&cancel).is_err());
+  let first=cloud.scene_view(32648,read(session,1,bounds,true),&cancel).unwrap();
+  assert_eq!(&first[..4],b"OVGC");
+  let count=get_u32(&first,12);assert!(count>0&&count<=16384);
+  assert_eq!(first.len(),56+count as usize*32);
+  assert_eq!(get_u32(&first,8)&2,2);
+  assert!(get_u64(&first,40)>0);assert!(get_u64(&first,48)<=8<<20);
+  for row in first[56..].chunks_exact(32){
+   let p:[f64;3]=std::array::from_fn(|k|f64::from_le_bytes(row[k*8..k*8+8].try_into().unwrap()));
+   assert!((0..3).all(|k|p[k]>=bounds[k]&&p[k]<=bounds[k+3]));
+  }
+  let again=cloud.scene_view(32648,read(session,2,bounds,true),&cancel).unwrap();
+  assert_eq!(first[56..],again[56..]);assert!(get_u32(&again,32)>0);
+  assert!(cloud.scene_view(32648,read(session,1,bounds,true),&cancel).is_err());
+  cancel.store(true,Ordering::Release);
+  assert_eq!(cloud.scene_view(32648,read(session,3,bounds,true),&cancel),Err("CANCELLED"));
+  cancel.store(false,Ordering::Release);
+  let outside=[20.,10.,-12000.,20.01,10.01,100000.];
+  let empty=cloud.scene_view(32648,read(session,4,outside,true),&cancel).unwrap();
+  assert_eq!(empty.len(),56);assert_eq!(get_u32(&empty,12),0);
+  assert!(cloud.scene_view(32648,Request::Release{session},&cancel).unwrap().is_empty());
+  assert_eq!(cloud.scene_view(32648,read(session,5,bounds,true),&cancel),Err("STALE_COPC_VIEW"));
+  let id=uuid::Uuid::new_v4();
+  assert!(cloud.scene_view(32648,Request::Release{session:id},&cancel).is_ok());
+  assert_eq!(cloud.scene_view(32648,read(id,1,bounds,true),&cancel),Err("STALE_COPC_VIEW"));
+  println!("SPEC081 native private COPC snapshot: {count} projected RGB points, {} cache hits, bounded packet {} bytes",get_u32(&again,32),first.len());
  }
 
 }

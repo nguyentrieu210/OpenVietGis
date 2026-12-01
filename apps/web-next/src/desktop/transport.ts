@@ -252,11 +252,25 @@ export const unified={
  schema:(handle:string,layer:string,fields:AttributeField[],expected:string)=>host().core.invoke<string>("unified_schema",{handle,layer,fields,expected}),
 };
 
+export type CopcSceneMetadata={version:1;center:[number,number];zoom:number;has_rgb:boolean;source_epsg:number;max_points:number};
+export type CopcSceneRequest={kind:"read";session:string;generation:number;bounds:[number,number,number,number,number,number];width:number;height:number;assert_ellipsoid:true}|{kind:"release";session:string};
 export type UnifiedAssetKind="cad"|"las"|"laz"|"copc"|"glb"|"mbtiles"|"tiff"|"tiles3d";
-export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];tileset?:unknown}|null};
+export type UnifiedAsset={id:string;kind:UnifiedAssetKind;count:number;epsg:number|null;metadata:{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];tileset?:unknown;copc_scene?:CopcSceneMetadata}|null};
 export type AssetRead={chunk?:number;bbox?:[number,number,number,number];bounds?:[number,number,number,number,number,number];level?:number;tile?:[number,number,number];band?:number;pixel?:[number,number,number,number];shape?:[number,number]};
 export type PersistentAsset={id:string;kind:UnifiedAssetKind|"cad-native-dwg"|"cad-native-dxf";epsg:number|null;bytes:number;sha256:string};
 export const unifiedAssets={
+ copcView:async(handle:string,id:string,expected:string,copcView:CopcSceneRequest,signal:AbortSignal)=>{
+  signal.throwIfAborted();const requestId=crypto.randomUUID();
+  const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
+  signal.addEventListener("abort",cancel,{once:true});
+  try{
+   const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_scene_asset",{handle,id,expected,chunk:0,requestId,bounds:null,level:null,copcView});
+   signal.throwIfAborted();
+   const length=raw instanceof ArrayBuffer?raw.byteLength:raw.length;
+   if(length>56+16384*32)throw Error("RESOURCE_LIMIT");
+   return raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;
+  }finally{signal.removeEventListener("abort",cancel)}
+ },
  scene:async(handle:string,id:string,expected:string,chunk:number,signal:AbortSignal,spatial?:{bounds:[number,number,number,number,number,number];level:number})=>{
   if(signal.aborted)throw new DOMException("Aborted","AbortError");const requestId=crypto.randomUUID();
   const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};

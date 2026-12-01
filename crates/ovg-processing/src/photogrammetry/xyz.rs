@@ -10,7 +10,8 @@ pub enum Error {
     Cancelled,
     Store(disk_store::Error),
 }
-fn forward(epsg: u16, lon: f64, lat: f64) -> Option<[f64; 2]> {
+/// WGS84 UTM forward preview, within the supported zone and hemisphere.
+pub fn forward(epsg: u16, lon: f64, lat: f64) -> Option<[f64; 2]> {
     let (zone, south) = match epsg {
         32601..=32660 => (epsg - 32600, false),
         32701..=32760 => (epsg - 32700, true),
