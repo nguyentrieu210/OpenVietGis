@@ -22,4 +22,5 @@ zeroize = "=1.8.1"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+ovg-desktop-managed-bridge = { path = "../managed-bridge" }
 tempfile = "3"

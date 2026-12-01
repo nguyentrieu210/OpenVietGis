@@ -508,11 +508,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovg-desktop-managed-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "ovg-desktop-managed-host"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "ovg-desktop-managed-bridge",
  "ovg-managed-mobile",
  "serde",
  "serde_json",

@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 native-cad = []
+managed-candidate = []
 remote-range = ["ovg-native-providers/remote-range"]
 remote-copc = ["remote-range", "ovg-native-providers/remote-copc"]
 default = []
@@ -45,3 +46,6 @@ ovg-native-providers = { path = "../../../crates/ovg-native-providers" }
 sha2 = "0.10"
 
 ovg-processing = { path = "../../../crates/ovg-processing" }
+
+# Process-only IPC adapter: deliberately cannot link SQLCipher/bundled SQLite.
+ovg-desktop-managed-bridge = { path = "../managed-bridge" }

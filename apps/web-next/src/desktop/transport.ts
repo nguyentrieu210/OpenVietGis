@@ -377,3 +377,30 @@ export const nativeCad={
  convert:(handle:string,requestId:string)=>host().core.invoke<{bytes:number;sha256:string;format:"dwg"|"dxf"}|null>("native_cad_convert",{handle,requestId}),
  cancel:remoteTiff.cancel
 };
+
+// Isolated managed-host candidate. This is NOT a cloud/managed capability flag:
+// the packaged Studio release retains managed=false until enrollment, system
+// browser callback, and complete Workbench acceptance are qualified.
+export type ManagedCandidateStatus={
+ candidate_enabled:boolean;enrolled:boolean;connected:boolean;
+ qualified_for_release:boolean;reason:string;
+};
+export type ManagedPoint={type:"Point";coordinates:[number,number]};
+export type ManagedFeature={
+ feature_id:string; geometry:GeoJSON.Geometry; properties:Record<string,unknown>; content_revision:string;
+};
+export type ManagedIntent={
+ operation:string;layer:string;base_content_revision:string;base_schema_revision:string;
+ edits:({op_type:"update";feature_id:string;geometry?:GeoJSON.Geometry;properties?:Record<string,unknown>}|{op_type:"create";feature_id:string;geometry:GeoJSON.Geometry;properties:Record<string,unknown>})[];
+};
+export type ManagedCommand=
+ |{kind:"status"}|{kind:"layer_pins";layer:string}
+ |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
+ |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
+ |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
+ |{kind:"pull"|"close"|"lock"};
+export const managedCandidate={
+ status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),
+ resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean}>("desktop_managed_resume"),
+ request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
+};

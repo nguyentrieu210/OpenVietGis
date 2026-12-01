@@ -615,3 +615,53 @@ fn windows_registered_sidecar_reopens_offline_over_real_inherited_pipes() {
     assert!(denied.stdout.is_empty());
     println!("WINDOWS_MANAGED_SIDECAR_RESTART_OK");
 }
+
+// Full Tauri-side byte protocol against the actual Windows native EXE. Tests
+// run only with a reviewed build path; signer/credentials remain synthetic.
+#[test]
+#[ignore = "requires actual Windows native EXE in OVG_DESKTOP_SIDECAR_TEST_EXE"]
+fn windows_actual_parent_bridge_reopens_real_native_exe() {
+    use ovg_desktop_managed_bridge::{Bridge, Command as BridgeCommand, enrolled_slot};
+    let exe = PathBuf::from(
+        std::env::var_os("OVG_DESKTOP_SIDECAR_TEST_EXE").expect("reviewed binary path"),
+    );
+    assert!(exe.is_absolute() && exe.is_file());
+    let sha = format!("{:x}", Sha256::digest(&fs::read(&exe).unwrap()));
+    let fixture = Fixture::registered();
+    let _cleanup = RegisteredCleanup(fixture.root.clone());
+    let original = read_file(&fixture.root.join(STATE)).err();
+    assert!(original.is_some());
+    drop(fixture.install());
+    let registry_root = platform::managed_root().unwrap();
+    assert_eq!(enrolled_slot(&registry_root).unwrap(), fixture.slot);
+    let checkpoint = read_file(&fixture.root.join(STATE)).unwrap();
+
+    let bridge = Bridge::default();
+    let first = bridge.resume(&exe, &sha, fixture.slot).unwrap();
+    assert_eq!(first["kind"], "status");
+    let intent: BridgeCommand = serde_json::from_value(json!({
+      "kind":"queue",
+      "intent":{
+        "operation":operation(),"layer":layer(),
+        "base_content_revision":"a".repeat(64),"base_schema_revision":"b".repeat(64),
+        "edits":[{
+          "op_type":"update","feature_id":"f1",
+          "geometry":{"type":"Point","coordinates":[106.7,10.8]},
+          "properties":{"name":DRAFT_NAME,"raw":"-","rank":15}
+        }]
+      }
+    })).unwrap();
+    assert_eq!(bridge.request(intent).unwrap()["kind"],"queued");
+    bridge.close(); // Forced native process termination; no credential replay.
+
+    let reopened = Bridge::default();
+    assert_eq!(reopened.resume(&exe, &sha, fixture.slot).unwrap()["kind"],"status");
+    let inspected = reopened.request(BridgeCommand::Inspect{operation:operation()}).unwrap();
+    assert_eq!(inspected["intent"]["state"],"queued");
+    assert_eq!(inspected["intent"]["edits"][0]["properties"]["raw"],"-");
+    assert_eq!(inspected["intent"]["edits"][0]["geometry"]["coordinates"],json!([106.7,10.8]));
+    assert_eq!(reopened.request(BridgeCommand::Lock{}).unwrap()["kind"],"closed");
+    fs::write(fixture.root.join(STATE), &*checkpoint).unwrap();
+    let denied = Bridge::default().resume(&exe, &sha, fixture.slot);
+    assert!(denied.is_err(),"old encrypted authority may not reopen through parent");
+}
