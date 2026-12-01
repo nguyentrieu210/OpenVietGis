@@ -16,7 +16,7 @@ from tests.integration.spatial.test_features import _setup
 from tests.integration.spatial.test_sources import _client
 
 ROOT = Path(__file__).resolve().parents[5]
-CONTRACT = ROOT / "specs/004-map-workspace/contracts/map-workspace-api.yaml"
+CONTRACT = ROOT / "contracts/openapi/map-workspace-api.yaml"
 
 
 def _validate(schema: str, response) -> dict:

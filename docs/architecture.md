@@ -76,7 +76,7 @@ Core must build and run when `modules/` is empty or absent.
   and links to the feature specifications; provisional future labels are not implemented features.
 - `.specify/memory/constitution.md`: non-negotiable project laws.
 - `docs/adr/`: consequential but replaceable technical decisions.
-- `specs/`: feature WHAT/WHY, plan, contracts, tasks, and validation guidance.
+- `specs/`: active WHAT/WHY requirements for SPEC 084 (Frontend/Product) and SPEC 085 (Rust Identity). Historical specs are pinned at Git branch `archive/specs-before-084-20261202`; live machine-readable contracts and regression fixtures live outside the specs tree.
 - runtime source: implementation only.
 
 Before creating a feature, read [Product](product.md) and its entry in the [Roadmap](../ROADMAP.md).

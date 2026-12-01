@@ -7,7 +7,7 @@
 - Context7: trước khi dùng API của thư viện/framework, tra đúng phiên bản đang khai báo trong manifest/lockfile. Với GIS ưu tiên kiểm tra tài liệu MapLibre, PostGIS, GDAL/OGR, GeoServer, FastAPI/SQLAlchemy hoặc stack thực tế được chọn.
 - Modern Web Guidance: áp dụng cho frontend web/PWA; không áp máy móc cho backend, SQL hay tooling GIS.
 - Graphify: đồ thị mã ở `graphify-out/` và không commit. Khi đã có mã nguồn, hỏi đồ thị trước khi lục tệp; sau thay đổi lớn chạy `graphify update .`.
-- Quy trình: tính năng mới đi qua Spec Kit `/speckit-constitution` → `/speckit-specify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-implement` → `/speckit-converge`. Dùng `/speckit-clarify`, `/speckit-checklist`, `/speckit-analyze` khi cần.
+- Quy trình theo yêu cầu chủ sở hữu 02/12/2026: nếu chỉ được giao viết SPEC thì tạo/sửa `spec.md` duy nhất, không sinh plan/tasks/checklist/CI. Khi được giao triển khai, vẫn phải giữ toàn bộ kiểm tra tích hợp, review và điều kiện nghiệm thu phù hợp.
 - Trước khi gộp nhánh chạy `/code-review`; trước khi deploy chạy `/security-review`.
 - OpenVietGIS là nền GIS dùng chung. Core không được phụ thuộc ngược vào module nghiệp vụ cụ thể như Số nhà; module được phép dùng Core.
 <!-- claude-setup:project:end -->
@@ -16,13 +16,12 @@
 ## Product and roadmap workflow
 
 - Before opening or planning a feature, read `docs/product.md`, `ROADMAP.md`, the Constitution,
-  and the relevant Accepted ADRs. Choose a roadmap entry whose required contracts/prerequisites
+  and the relevant Accepted ADRs. Active main-tree specs are 084 and 085; earlier specs are pinned in `archive/specs-before-084-20261202`. Choose a roadmap entry whose required contracts/prerequisites
   are ready; do not invent the next feature solely from its branch number.
 - Keep roadmap IDs R001-R015 stable. Future labels 003-015 are provisional capability groups,
   not pre-created specs. Split large groups into linked child slices before implementation.
 - Every new feature spec names its parent roadmap and entry ID in Input/summary; update the
-  roadmap's feature link, dependencies, stage, and evidence. Existing 001/002 have companion
-  `roadmap-reference.md` files; retain those when maintaining traceability.
+  roadmap's feature link, dependencies, stage, and evidence. Historical 001/002 requirements are available only via the pinned archive, not as active main-tree planning artifacts.
 - Update the roadmap first when scope/dependencies change, then reconcile affected specs/ADRs.
   Product and roadmap documents do not silently amend the Constitution or accepted feature intent.
 - Mark done only with implementation, required validation, and convergence evidence. Specify/plan

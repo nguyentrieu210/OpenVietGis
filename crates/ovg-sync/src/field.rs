@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn fixture_parity() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../../specs/064-rust-platform/evidence/e13-fixtures.json"
+            "../../../fixtures/rust-platform/e13-fixtures.json"
         ))
         .unwrap();
         for case in fixture["cases"].as_array().unwrap() {

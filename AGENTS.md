@@ -1,6 +1,11 @@
 # OpenVietGIS agent engineering rules
 
-Read CLAUDE.md, the Constitution, active SPEC/plan/tasks, contracts and acceptance matrix first.
+Read CLAUDE.md, the Constitution, active SPEC 084/085, canonical contracts and applicable acceptance evidence first. Historical requirements are accessible at archive/specs-before-084-20261202, not as active main-tree SPECs.
+
+## Canonical SPEC and frontend policy (owner request, 2026-12-02)
+- Only `specs/084-product-architecture/spec.md` (Frontend/Product) and `specs/085-native-identity-kanidm/spec.md` (Rust Identity) are active. Historical SPECs were removed from main documentation but retained immutably in `archive/specs-before-084-20261202`; refer to the archive for inherited accepted contracts and regression obligations, not as permission to skip gates.
+- Before reporting Frontend work complete, check the real React Web/Desktop Workbench, shared design tokens/components, Dockview drag/resize/focus/camera/draft, keyboard, responsive viewports and applicable Flutter contract changes. Distinguish source, build, real-host regression and deployment. Do not claim the Kanidm/Keycloak cutover until SPEC 085 real identity migration and security gates pass.
+- Write only `spec.md` when asked for a SPEC; do not auto-generate plan/tasks/checklist/CI solely for documentation.
 
 ## CI and release policy (owner request)
 - Implement the complete assigned scope before full integration CI. Work-in-progress PRs remain Draft; run focused checks for changed code, plus any mandatory module-specific gates. Do not use a skipped full workflow as qualification evidence.

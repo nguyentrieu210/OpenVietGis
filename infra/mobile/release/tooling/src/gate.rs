@@ -169,7 +169,7 @@ pub fn run(a: Inputs) -> Result<u8> {
 mod tests {
     use super::*;
     const MATRIX: &str =
-        include_str!("../../../../../specs/073-native-mobile-platform/execution-matrix.md");
+        include_str!("../../../../../tests/fixtures/legacy-mobile/execution-matrix.md");
     #[test]
     fn duplicate_matrix_or_invalid_records() {
         assert!(matrix(&format!("{MATRIX}\n- [ ] T001.1 duplicate")).is_err());

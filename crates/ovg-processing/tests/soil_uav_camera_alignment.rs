@@ -5,7 +5,7 @@ use ovg_processing::photogrammetry::{alignment3d, survey::Control};
 #[test]
 fn held_out_camera_centres_agree_with_independent_svd() {
     let centres = include_str!(
-        "../../../specs/076-tile-native-photogrammetry/evidence/soil-uav-20-camera-centres.csv"
+        "../../../fixtures/photogrammetry/soil-uav-20-camera-centres.csv"
     );
     let (mut fit, mut held_out) = (Vec::new(), Vec::new());
     for (index, row) in centres.lines().skip(1).enumerate() {
