@@ -59,7 +59,16 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
  const lang=preferences.locale,t=(vi:string,en:string)=>lang==="vi"?vi:en;
  const [open,setOpen]=useState<string|null>(null),[search,setSearch]=useState(false),[query,setQuery]=useState(""),[active,setActive]=useState(0),[mobile,setMobile]=useState(false);
  const searchTrigger=useRef<HTMLElement|null>(null),lastTrigger=useRef<HTMLElement|null>(null),restoreSearchFocus=useRef(true);
- const reduced=preferences.motion==="reduce"||window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+ const [hoverCapable,setHoverCapable]=useState(()=>window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+ const [systemReduced,setSystemReduced]=useState(()=>window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+ useEffect(()=>{
+   const hover=window.matchMedia("(hover: hover) and (pointer: fine)");
+   const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
+   const sync=()=>{setHoverCapable(hover.matches);setSystemReduced(motion.matches);};
+   hover.addEventListener("change",sync);motion.addEventListener("change",sync);
+   return()=>{hover.removeEventListener("change",sync);motion.removeEventListener("change",sync);};
+ },[]);
+ const reduced=preferences.motion==="reduce"||systemReduced;
  const isMac=/Mac|iPhone|iPad/i.test(navigator.platform);
  const results=useMemo(()=>query.trim()?searchCommands(entries.map(entry=>({entry,alias:entry.id,label:entry.title[lang],group:entry.group[lang],hint:entry.title.vi+" "+entry.title.en+" "+entry.description.vi+" "+entry.description.en+" "+(entry.keywords??"")})),query,{},12).map(result=>result.entry):shortcuts.flatMap(id=>entries.filter(e=>e.id===id)),[query,lang]);
  function openSearch(){
@@ -87,7 +96,7 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
      }
      if(event.key==="Escape"&&search){event.preventDefault();event.stopPropagation();closeSearch();return;}
      if(event.key==="Escape"&&!search&&!modalBusy&&(open||mobile)){
-       event.preventDefault();setOpen(null);setMobile(false);lastTrigger.current?.focus();
+       event.preventDefault();event.stopPropagation();setOpen(null);setMobile(false);lastTrigger.current?.focus();
      }
    };
    window.addEventListener("keydown",key,true);
@@ -114,10 +123,13 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
  }
  function renderGroup(group:Group,switcher=false){
    const expanded=open===group.id;
-   return <Trigger key={group.id} trigger="click" position={switcher?"bl":"br"} popupAlign={{bottom:10}} autoFitPosition
-     boundaryDistance={{left:12,bottom:12}} popupVisible={expanded} onVisibleChange={value=>setOpen(prev=>value?group.id:prev===group.id?null:prev)}
-     className="ovg-mega-popup" classNames="ovg-mega-motion" duration={reduced?0:{enter:200,exit:180,appear:200}}
-     clickOutsideToClose escToClose
+   return <Trigger key={group.id} trigger={hoverCapable?["hover","click"]:"click"} position={switcher?"bl":"br"} popupAlign={{bottom:10}} autoFitPosition
+     boundaryDistance={{left:12,bottom:12}} popupVisible={expanded}
+     onVisibleChange={value=>{if(value&&(search||modalBusy))return;setOpen(prev=>value?group.id:prev===group.id?null:prev);}}
+     mouseEnterDelay={0} mouseLeaveDelay={240} popupHoverStay mouseLeaveToClose
+     clickToClose={!hoverCapable} clickOutsideToClose
+     onClickOutside={()=>setOpen(prev=>prev===group.id?null:prev)} escToClose
+     className="ovg-mega-popup" classNames="ovg-mega-motion" duration={reduced?0:{enter:300,exit:200,appear:300}}
      popup={()=> <div className={"ovg-mega-panel"+(switcher?" ovg-app-panel":"")} id={"ovg-menu-"+group.id} role="region" aria-label={group.title[lang]}>
        <div className="ovg-mega-heading"><strong>{group.title[lang]}</strong><span>{group.description[lang]}</span></div>
        <div className="ovg-mega-grid" onKeyDown={menuKeys}>{group.entries.map((entry,i)=><button key={entry.id} type="button" className="ovg-mega-item ovg-accent"
@@ -126,7 +138,7 @@ export default function LandingHeader({preferences,onPreferences,onOpenWorkspace
        </button>)}</div>
      </div>}>
       <Button type="text" className={switcher?"ovg-app-switcher":"ovg-nav-trigger"} aria-label={group.title[lang]} aria-expanded={expanded} aria-controls={"ovg-menu-"+group.id}
-       onMouseEnter={()=>{if(open&&open!==group.id&&!search)setOpen(group.id);}}
+       onMouseEnter={e=>{if(hoverCapable)lastTrigger.current=e.currentTarget;}}
        onFocus={()=>{lastTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;}}
        onKeyDown={e=>{if(e.key==="ArrowDown"){e.preventDefault();setOpen(group.id);setTimeout(()=>document.querySelector<HTMLButtonElement>("#ovg-menu-"+group.id+" .ovg-mega-item")?.focus(),reduced?0:80);}}}
        icon={switcher?<IconApps/>:undefined}>{!switcher&&<>{group.title[lang]} <IconDown className="ovg-nav-chevron"/></>}</Button>

@@ -28,7 +28,7 @@
 .ovg-mega-heading span{font-size:12px;color:var(--color-text-2)}
 .ovg-mega-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
 .ovg-mega-item,.ovg-search-result{display:flex;align-items:center;gap:10px;border:0;border-radius:var(--border-radius-medium);background:transparent;color:var(--color-text-1);font-family:inherit;text-align:left;cursor:pointer;min-width:0;transition:background var(--ovg-ui-motion-fast),color var(--ovg-ui-motion-fast)}
-.ovg-mega-item{padding:12px 8px;min-height:68px;width:100%;animation:ovg-item-in var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1) both;animation-delay:calc(var(--entry-index,0) * 16ms)}
+.ovg-mega-item{padding:12px 8px;min-height:68px;width:100%;animation:ovg-item-in var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1) both;animation-delay:calc(var(--entry-index,0) * 20ms)}
 .ovg-mega-item:hover,.ovg-mega-item:focus-visible,.ovg-search-result:hover,.ovg-search-result[aria-selected=true]{background:var(--color-fill-2)}
 .ovg-accent{--feature-rgb:var(--arcoblue-6);--feature-bg:var(--arcoblue-1)}
 .ovg-accent[data-accent=cyan]{--feature-rgb:var(--cyan-6);--feature-bg:var(--cyan-1)}
@@ -44,10 +44,11 @@
 .ovg-entry-arrow{color:rgb(var(--primary-6));opacity:0;transform:translateX(-4px);flex:none;font-size:13px;transition:opacity var(--ovg-ui-motion-fast),transform var(--ovg-ui-motion-normal)}
 .ovg-mega-item:hover .ovg-entry-arrow,.ovg-mega-item:focus-visible .ovg-entry-arrow,.ovg-search-result[aria-selected=true] .ovg-entry-arrow{opacity:1;transform:none}
 .ovg-mega-item:hover .ovg-entry-icon{transform:translateY(-2px)}
-.ovg-mega-motion-enter,.ovg-mega-motion-appear{opacity:0;transform:translateY(-8px) scale(.98);transform-origin:top center}
-.ovg-mega-motion-enter-active,.ovg-mega-motion-appear-active{opacity:1;transform:translateY(0) scale(1);transition:opacity var(--ovg-ui-motion-normal),transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1)}
+/* Animate Arco's actual popup element. Keep the hover bridge usable during entry. */
+.ovg-mega-motion-enter,.ovg-mega-motion-appear{opacity:0;transform:translateY(-14px) scale(.965);transform-origin:top center}
+.ovg-mega-motion-enter-active,.ovg-mega-motion-appear-active{opacity:1;transform:translateY(0) scale(1);transform-origin:top center;transition:opacity var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1),transform var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1);pointer-events:auto!important}
 .ovg-mega-motion-exit{opacity:1;transform:translateY(0) scale(1);transform-origin:top center}
-.ovg-mega-motion-exit-active{opacity:0;transform:translateY(-6px) scale(.98);transition:opacity var(--ovg-ui-motion-normal),transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1);pointer-events:none}
+.ovg-mega-motion-exit-active{opacity:0;transform:translateY(-10px) scale(.98);transform-origin:top center;transition:opacity var(--ovg-ui-motion-normal),transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1);pointer-events:none!important}
 @keyframes ovg-item-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
 .ovg-public-search-modal .arco-modal-content{padding:0!important}
 .ovg-public-search-modal{border-radius:var(--border-radius-large);overflow:hidden}
