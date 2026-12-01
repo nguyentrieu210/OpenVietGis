@@ -20,6 +20,8 @@ try{
  const modal=p.getByRole("dialog").filter({hasText:"Đăng nhập · OpenVietGIS"});
  const google=modal.getByRole("button",{name:"Đăng nhập với Google",exact:true});
  await google.waitFor();assert.equal(await google.isDisabled(),true);
+ assert.equal(await modal.getByRole("button",{name:"Đăng nhập bằng tài khoản OpenVietGIS",exact:true}).count(),0);
+ assert.equal(await modal.locator('a[href*="/auth/login/kanidm"]').count(),0);
  await p.waitForTimeout(700);assert.equal(new URL(p.url()).origin,origin);assert.equal(new URL(p.url()).pathname,"/login");
  assert.equal(context.pages().length,1);
  await p.keyboard.press("Escape");await modal.waitFor({state:"hidden"});
@@ -28,6 +30,8 @@ try{
  providerAvailable=true;
  await p.goto(base+"/login?return_to="+encodeURIComponent("/app/projects"),{waitUntil:"domcontentloaded"});
  await google.waitFor();assert(await google.isEnabled());
+ assert.equal(await modal.getByRole("button",{name:"Đăng nhập bằng tài khoản OpenVietGIS",exact:true}).count(),0);
+ assert.equal(await modal.locator('a[href*="/auth/login/kanidm"]').count(),0);
  const created=context.waitForEvent("page");await google.click();const popup=await created;
  await popup.getByRole("heading",{name:"Provider route fixture - no authentication"}).waitFor({timeout:10000}).catch(async e=>{console.error("Popup path",new URL(popup.url()).pathname,"route captured",!!googleRequest,"closed",popup.isClosed());throw e;});
  assert.equal(googleRequest.pathname,"/api/v1/auth/login/google");
