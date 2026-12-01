@@ -10,7 +10,7 @@ Read the root `AGENTS.md` first. Its mandatory architecture and CI/release rules
 ## Review procedure
 
 1. Establish the actual Git branch, HEAD, dirty files, available main reference, and relevant parallel changes. Refresh remote information when available without modifying another worktree; state when the remote or another branch could not be inspected.
-2. Read the Constitution, CLAUDE.md, product/roadmap, relevant accepted ADRs and specs, and the approved product architecture. Do not assume that a newly numbered spec exists or has been approved.
+2. **Before any implementation**, reopen and read the entire original user request with approved follow-ups and the **full applicable original SPEC** plus referenced accepted contracts/inherited relevant obligations, not only a summary or latest subsection. Read the Constitution, CLAUDE.md, product/roadmap, accepted ADRs, active SPEC 084/085 as applicable, and the approved product architecture. Invoke `ovg-spec-convergence` even if skill discovery is unavailable. Do not assume that a newly numbered spec exists or has been approved.
 3. Search before creating: use tracked-file searches (git grep, rg, or equivalent), inspect imports, route/command/panel IDs, existing tests, package ownership, API/IPC contracts, database migrations and matching Web/Desktop functionality. Identify actual paths and symbols rather than relying on naming similarity alone.
 4. Map the feature to one canonical owner: shared React UI, shared contract, shared Rust Core, Web HTTP adapter, Desktop Tauri/native adapter, or Flutter-specific renderer. Prefer extending or extracting the existing implementation. Do not duplicate the workbench or reimplement existing GIS/CAD/3D algorithms.
 5. Check the proposed change for:
