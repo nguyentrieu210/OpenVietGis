@@ -80,3 +80,17 @@ OPENVIETGIS_API_PROXY_PORT=18097 node --input-type=module -e 'await import("./ap
 Prepare permissions for the public-code service, then use the existing systemd unit with `DynamicUser=yes`, a dedicated writable cache, read-only source, and `OVG_VPS_DEV_ASSETS_READY=1`. Its dev-only flags are `VITE_OVG_VPS_DEV=1`, `VITE_OVG_PUBLIC_CUTOVER=0`, and `VITE_OVG_AUTH_TOP_LEVEL=0`. The former public-only cutover is no longer the active DEV runtime. The Nginx DEV ingress proxies HTTP and HMR to 127.0.0.1:18584, retaining the API and canonical identity routes. Keep old hashed assets and offline shell available for already-open tabs. The previous DEV ingress is preserved at `/etc/nginx/sites-available/openvietgis-dev.conf.pre-realtime-084` for a deliberate rollback. The protected Workbench is not replaced by the anonymous preview. The DEV auth ingress includes /etc/nginx/snippets/openvietgis-084-dev-auth.conf; preserve the narrow Location/HTML browser URL rewrites, never rewrite token payloads or issuer claims. Previous config: /etc/nginx/sites-available/openvietgis-dev.conf.pre-dev-auth-084.
 
 The source-dev config is not a production hosting configuration. It intentionally serves public repository source and denies sensitive files/outside paths; LIVE remains on the release-image deployment. HMR, actual DEV same-origin credential form navigation, and a read-only browser session fixture through the single Router are distinct evidence; do not claim actual account login, external social-provider qualification or complete feature parity from a fixture.
+
+## Adaptive Workbench — DEV implementation slice
+
+The approved workbench layout uses a compact left activity rail (Home, GIS, CAD, Flycam, 3D, Data, Layout, Plugin, AI), contextual menus and tools, Browser above Layers, and the existing map/drawing/scene canvas and Dockview workspace. The real account menu sits at the bottom of the rail. On the SPEC 084 DEV host this is integrated into ProjectWorkbenchFrame and LiveStudio, not a separate preview, router or second renderer. ModeCoordinator continues to enforce renderer transitions and editing/capability guards; GIS-based work areas filter the existing command catalog and remember the area within the existing user/project scope. Data-source browser entries open the existing source manager or integrations. The GIS command palette uses the existing CoreCommand host execution path and Arco controls.
+
+Focused browser regression on the active DEV source server:
+
+```sh
+OVG_TEST_LOOPBACK=1 node apps/frontend-lab/tests/adaptive-workbench-smoke.mjs
+node --test apps/web-next/command-search.test.mjs apps/web-next/dock-sizing.test.mjs
+pnpm --filter @openvietgis/frontend-lab typecheck
+```
+
+The browser test uses read-only intercepted API fixtures and the real workbench components. It checks contextual GIS work areas, preserved map DOM across CAD/GIS, the account menu, source manager, command palette and responsive widths. External map resources are blocked; this is not a real-data GIS, 3D renderer, identity, offline or native packaged-host acceptance test. CAD/3D retain their existing specialist tools; Flycam currently exposes existing raster tools rather than a new photogrammetry engine. Separate automatic layout profiles for every work area, universal CAD/3D palette, full dedicated editors and the integrated browser remain subsequent work. The DEV flag does not qualify a production or Desktop release. Authentication, backend and LIVE deployment remain unchanged.
