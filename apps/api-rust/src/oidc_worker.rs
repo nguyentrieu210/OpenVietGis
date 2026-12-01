@@ -1,11 +1,25 @@
-//! Bounded OIDC discovery, token exchange, and ID token verification worker.
+//! Native OIDC discovery, code exchange and signed ID-token verification.
+//! The existing auth-session API and provider allowlist remain the authority;
+//! untrusted token headers never select a key URL or an issuer.
 
-use std::process::Stdio;
+use std::collections::HashSet;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use jsonwebtoken::jwk::{
+    AlgorithmParameters, Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse,
+};
+use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use reqwest::{Client, RequestBuilder};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_METADATA_BYTES: usize = 32 * 1024;
+const MAX_TOKEN_BYTES: usize = 64 * 1024;
+const MAX_JWKS_BYTES: usize = 128 * 1024;
+const MAX_JWT_CHARS: usize = 16 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct OidcMetadata {
@@ -14,7 +28,7 @@ pub(crate) struct OidcMetadata {
     pub(crate) jwks_uri: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub(crate) struct VerifiedOidcClaims {
     pub(crate) issuer: String,
     pub(crate) subject: String,
@@ -29,275 +43,281 @@ pub(crate) enum OidcWorkerError {
     Internal(String),
 }
 
-#[derive(Deserialize)]
-struct WorkerReply<T> {
-    ok: bool,
-    error: Option<String>,
-    data: Option<T>,
+type Result<T> = std::result::Result<T, OidcWorkerError>;
+
+fn invalid(reason: &'static str) -> OidcWorkerError {
+    OidcWorkerError::InvalidResponse(reason.to_owned())
 }
 
-const WORKER_TIMEOUT: Duration = Duration::from_secs(15);
+fn client() -> Result<Client> {
+    Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .connect_timeout(Duration::from_secs(5))
+        // A discovery document may name other HTTPS hosts (Google does),
+        // but neither discovery nor token/JWKS requests may follow redirects.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| OidcWorkerError::Internal("cannot create OIDC HTTP client".to_owned()))
+}
 
-const WORKER_SCRIPT: &str = r#"
-import base64
-import hmac
-import hashlib
-import json
-import os
-import subprocess
-import sys
-import tempfile
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
+fn checked_endpoint(raw: &str) -> Result<Url> {
+    let url = Url::parse(raw).map_err(|_| invalid("invalid OIDC URL"))?;
+    if url.username() != "" || url.password().is_some() || url.fragment().is_some() {
+        return Err(invalid("OIDC endpoint contains unsupported URL components"));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| invalid("OIDC endpoint has no host"))?;
+    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err(invalid("OIDC endpoint must use HTTPS"));
+    }
+    Ok(url)
+}
 
+async fn fetch_json<T: DeserializeOwned>(request: RequestBuilder, max_bytes: usize) -> Result<T> {
+    let mut response = request
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|_| invalid("OIDC provider request failed"))?;
+    if !response.status().is_success() {
+        return Err(invalid("OIDC provider returned an error"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| invalid("invalid OIDC provider response"))?
+    {
+        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+            return Err(invalid("OIDC provider response too large"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid("invalid OIDC provider JSON"))
+}
 
-def b64u_decode(data: str) -> bytes:
-    pad = (-len(data)) % 4
-    return base64.urlsafe_b64decode(data + ("=" * pad))
+pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata> {
+    tokio::time::timeout(TOTAL_TIMEOUT, async {
+        let issuer = issuer.trim_end_matches('/');
+        checked_endpoint(issuer)?;
+        let document_url = checked_endpoint(&format!("{issuer}/.well-known/openid-configuration"))?;
+        let provider: Value = fetch_json(client()?.get(document_url), MAX_METADATA_BYTES).await?;
+        if provider.get("issuer").and_then(Value::as_str) != Some(issuer) {
+            return Err(invalid("OIDC discovery issuer mismatch"));
+        }
+        let field = |name: &str| -> Result<String> {
+            let value = provider
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| invalid("missing OIDC discovery endpoint"))?;
+            checked_endpoint(value)?;
+            Ok(value.to_owned())
+        };
+        Ok(OidcMetadata {
+            authorization_endpoint: field("authorization_endpoint")?,
+            token_endpoint: field("token_endpoint")?,
+            jwks_uri: field("jwks_uri")?,
+        })
+    })
+    .await
+    .map_err(|_| invalid("OIDC discovery timed out"))?
+}
 
-
-def der_len(n: int) -> bytes:
-    if n < 0x80:
-        return bytes([n])
-    raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
-    return bytes([0x80 | len(raw)]) + raw
-
-
-def der_tlv(tag: int, val: bytes) -> bytes:
-    return bytes([tag]) + der_len(len(val)) + val
-
-
-def der_int(raw: bytes) -> bytes:
-    stripped = raw.lstrip(b"\x00") or b"\x00"
-    if stripped[0] & 0x80:
-        stripped = b"\x00" + stripped
-    return der_tlv(0x02, stripped)
-
-
-def rsa_spki_pem(n_b64: str, e_b64: str) -> bytes:
-    n_der = der_int(b64u_decode(n_b64))
-    e_der = der_int(b64u_decode(e_b64))
-    pub_seq = der_tlv(0x30, n_der + e_der)
-    # rsaEncryption OID 1.2.840.113549.1.1.1 + NULL
-    alg_id = der_tlv(0x30, b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00")
-    bit_str = der_tlv(0x03, b"\x00" + pub_seq)
-    spki = der_tlv(0x30, alg_id + bit_str)
-    b64 = base64.encodebytes(spki).decode("ascii")
-    return f"-----BEGIN PUBLIC KEY-----\n{b64}-----END PUBLIC KEY-----\n".encode("ascii")
-
-
-def ec_spki_pem(crv: str, x_b64: str, y_b64: str) -> tuple[bytes, int]:
-    if crv == "P-256":
-        coord_len = 32
-        crv_oid = b"\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07"
-    elif crv == "P-384":
-        coord_len = 48
-        crv_oid = b"\x06\x05\x2b\x81\x04\x00\x22"
-    else:
-        raise ValueError(f"unsupported EC curve: {crv}")
-    x = b64u_decode(x_b64).rjust(coord_len, b"\x00")
-    y = b64u_decode(y_b64).rjust(coord_len, b"\x00")
-    ec_oid = b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01"
-    alg_id = der_tlv(0x30, ec_oid + crv_oid)
-    point = b"\x04" + x + y
-    bit_str = der_tlv(0x03, b"\x00" + point)
-    spki = der_tlv(0x30, alg_id + bit_str)
-    b64 = base64.encodebytes(spki).decode("ascii")
-    return (
-        f"-----BEGIN PUBLIC KEY-----\n{b64}-----END PUBLIC KEY-----\n".encode("ascii"),
-        coord_len,
+fn allowed_algorithm(alg: Algorithm) -> bool {
+    matches!(
+        alg,
+        Algorithm::HS256
+            | Algorithm::HS384
+            | Algorithm::HS512
+            | Algorithm::RS256
+            | Algorithm::RS384
+            | Algorithm::RS512
+            | Algorithm::ES256
+            | Algorithm::ES384
     )
+}
 
+fn jwk_matches(jwk: &Jwk, algorithm: Algorithm, kid: Option<&str>) -> bool {
+    if jwk
+        .common
+        .public_key_use
+        .as_ref()
+        .is_some_and(|use_| *use_ != PublicKeyUse::Signature)
+        || jwk
+            .common
+            .key_operations
+            .as_ref()
+            .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
+        || kid.is_some_and(|kid| jwk.common.key_id.as_deref() != Some(kid))
+    {
+        return false;
+    }
 
-def verify_openssl(pem: bytes, digest_flag: str, signing_input: bytes, der_sig: bytes) -> bool:
-    with tempfile.TemporaryDirectory() as tmp:
-        pem_path = os.path.join(tmp, "key.pem")
-        sig_path = os.path.join(tmp, "sig.bin")
-        with open(pem_path, "wb") as fh:
-            fh.write(pem)
-        with open(sig_path, "wb") as fh:
-            fh.write(der_sig)
-        proc = subprocess.run(
-            ["/usr/bin/openssl", "dgst", digest_flag, "-verify", pem_path, "-signature", sig_path],
-            input=signing_input,
-            capture_output=True,
-            timeout=5,
+    matches!(
+        (algorithm, &jwk.algorithm, jwk.common.key_algorithm),
+        (
+            Algorithm::RS256,
+            AlgorithmParameters::RSA(_),
+            None | Some(KeyAlgorithm::RS256)
+        ) | (
+            Algorithm::RS384,
+            AlgorithmParameters::RSA(_),
+            None | Some(KeyAlgorithm::RS384)
+        ) | (
+            Algorithm::RS512,
+            AlgorithmParameters::RSA(_),
+            None | Some(KeyAlgorithm::RS512)
+        ) | (
+            Algorithm::ES256,
+            AlgorithmParameters::EllipticCurve(_),
+            None | Some(KeyAlgorithm::ES256)
+        ) | (
+            Algorithm::ES384,
+            AlgorithmParameters::EllipticCurve(_),
+            None | Some(KeyAlgorithm::ES384)
         )
-        return proc.returncode == 0
+    )
+}
 
-
-def verify_jws_signature(jwk: dict, alg: str, signing_input: bytes, sig: bytes) -> bool:
-    if alg in {"RS256", "RS384", "RS512"}:
-        if jwk.get("kty") != "RSA":
-            return False
-        digest_flag = {"RS256": "-sha256", "RS384": "-sha384", "RS512": "-sha512"}[alg]
-        pem = rsa_spki_pem(jwk["n"], jwk["e"])
-        return verify_openssl(pem, digest_flag, signing_input, sig)
-    if alg in {"ES256", "ES384"}:
-        if jwk.get("kty") != "EC":
-            return False
-        expected_crv, digest_flag = ("P-256", "-sha256") if alg == "ES256" else ("P-384", "-sha384")
-        if jwk.get("crv") != expected_crv:
-            return False
-        pem, coord_len = ec_spki_pem(expected_crv, jwk["x"], jwk["y"])
-        if len(sig) != coord_len * 2:
-            return False
-        r_der = der_int(sig[:coord_len])
-        s_der = der_int(sig[coord_len:])
-        der_sig = der_tlv(0x30, r_der + s_der)
-        return verify_openssl(pem, digest_flag, signing_input, der_sig)
-    return False
-
-
-def fetch_json(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> dict:
-    req_headers = {"Accept": "application/json"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(url, data=data, headers=req_headers)
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def op_discover(req: dict) -> dict:
-    issuer = req["issuer"].rstrip("/")
-    doc = fetch_json(f"{issuer}/.well-known/openid-configuration")
-    if doc.get("issuer") != issuer:
-        raise ValueError("OIDC discovery issuer mismatch")
-    for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
-        if not isinstance(doc.get(key), str) or not doc[key]:
-            raise ValueError(f"missing {key}")
-    return {
-        "authorization_endpoint": doc["authorization_endpoint"],
-        "token_endpoint": doc["token_endpoint"],
-        "jwks_uri": doc["jwks_uri"],
+fn verified_claims(
+    token: &str,
+    key: &DecodingKey,
+    algorithm: Algorithm,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+) -> Result<VerifiedOidcClaims> {
+    let mut validation = Validation::new(algorithm);
+    validation.set_issuer(&[issuer]);
+    validation.set_audience(&[client_id]);
+    validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+    validation.leeway = 60;
+    validation.validate_nbf = true;
+    let claims = decode::<Value>(token, key, &validation)
+        .map_err(|_| invalid("OIDC ID token signature or claims invalid"))?
+        .claims;
+    let subject = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .filter(|subject| !subject.is_empty())
+        .ok_or_else(|| invalid("missing OIDC subject"))?;
+    if claims.get("iss").and_then(Value::as_str) != Some(issuer)
+        || claims.get("nonce").and_then(Value::as_str) != Some(nonce)
+    {
+        return Err(invalid("OIDC issuer or nonce mismatch"));
     }
 
-
-def op_exchange(req: dict) -> dict:
-    form = {
-        "grant_type": "authorization_code",
-        "code": req["code"],
-        "redirect_uri": req["redirect_uri"],
-        "code_verifier": req["code_verifier"],
+    // The audience MUST contain our client. Multiple audiences require azp
+    // to identify the authorized party, preventing cross-client token reuse.
+    let audiences = match claims.get("aud") {
+        Some(Value::String(value)) if value == client_id => 1,
+        Some(Value::Array(values))
+            if values.iter().all(Value::is_string)
+                && values.iter().any(|value| value.as_str() == Some(client_id)) =>
+        {
+            values.len()
+        }
+        _ => return Err(invalid("invalid OIDC audience")),
+    };
+    let authorized_party = claims.get("azp").and_then(Value::as_str);
+    if (audiences > 1 && authorized_party != Some(client_id))
+        || authorized_party.is_some_and(|party| party != client_id)
+    {
+        return Err(invalid("invalid OIDC authorized party"));
     }
-    headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    secret = req.get("client_secret")
-    if secret:
-        raw_creds = (
-            urllib.parse.quote(req["client_id"], safe="")
-            + ":"
-            + urllib.parse.quote(secret, safe="")
-        )
-        headers["Authorization"] = "Basic " + base64.b64encode(raw_creds.encode("utf-8")).decode("ascii")
-    else:
-        form["client_id"] = req["client_id"]
-
-    body = urllib.parse.urlencode(form).encode("utf-8")
-    token_resp = fetch_json(req["token_endpoint"], data=body, headers=headers)
-    id_token = token_resp.get("id_token")
-    if not isinstance(id_token, str) or not id_token:
-        raise ValueError("missing id_token")
-
-    parts = id_token.split(".")
-    if len(parts) != 3:
-        raise ValueError("malformed JWT")
-    header = json.loads(b64u_decode(parts[0]).decode("utf-8"))
-    claims = json.loads(b64u_decode(parts[1]).decode("utf-8"))
-    sig = b64u_decode(parts[2])
-    signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
-
-    alg = header.get("alg")
-    if not isinstance(alg, str) or alg == "none":
-        raise ValueError("invalid JWT alg")
-
-    if alg in {"HS256", "HS384", "HS512"}:
-        if not secret:
-            raise ValueError("missing client_secret for HS*")
-        digestmod = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}[alg]
-        expected_sig = hmac.new(secret.encode("utf-8"), signing_input, digestmod).digest()
-        if not hmac.compare_digest(expected_sig, sig):
-            raise ValueError("invalid HMAC ID token signature")
-    else:
-        jwks = fetch_json(req["jwks_uri"])
-        keys = jwks.get("keys")
-        if not isinstance(keys, list):
-            raise ValueError("invalid JWKS")
-        kid = header.get("kid")
-        candidates = [
-            k for k in keys
-            if isinstance(k, dict)
-            and k.get("use", "sig") == "sig"
-            and (kid is None or k.get("kid") == kid)
-        ]
-        if not any(verify_jws_signature(k, alg, signing_input, sig) for k in candidates):
-            raise ValueError("invalid ID token signature")
-
-    now = time.time()
-    exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or now > float(exp) + 60:
-        raise ValueError("expired ID token")
-    nbf = claims.get("nbf")
-    if nbf is not None and (not isinstance(nbf, (int, float)) or now + 60 < float(nbf)):
-        raise ValueError("ID token not yet valid")
-
-    if claims.get("iss") != req["expected_issuer"]:
-        raise ValueError("invalid provider issuer")
-    sub = claims.get("sub")
-    if not isinstance(sub, str) or not sub:
-        raise ValueError("invalid provider subject")
-    aud = claims.get("aud")
-    client_id = req["client_id"]
-    if isinstance(aud, str):
-        if aud != client_id:
-            raise ValueError("invalid aud")
-    elif isinstance(aud, list):
-        if client_id not in aud:
-            raise ValueError("invalid aud")
-        if len(aud) > 1 and claims.get("azp") not in (None, client_id):
-            raise ValueError("invalid azp")
-    else:
-        raise ValueError("missing aud")
-    if claims.get("nonce") != req["expected_nonce"]:
-        raise ValueError("invalid nonce")
-
-    email = claims.get("email")
-    display_name = claims.get("name") or claims.get("preferred_username") or email or sub
-    return {
-        "issuer": req["expected_issuer"],
-        "subject": sub,
-        "display_name": str(display_name),
-        "email": str(email) if email is not None else None,
-        "email_verified": claims.get("email_verified") is True,
+    if claims.get("iat").is_some_and(|value| {
+        value
+            .as_i64()
+            .is_none_or(|issued| issued > chrono::Utc::now().timestamp() + 60)
+    }) {
+        return Err(invalid("invalid OIDC issued-at time"));
     }
 
+    let email = claims
+        .get("email")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let display_name = ["name", "preferred_username", "email"]
+        .iter()
+        .filter_map(|key| claims.get(*key).and_then(Value::as_str))
+        .find(|value| !value.is_empty())
+        .unwrap_or(subject)
+        .to_owned();
+    Ok(VerifiedOidcClaims {
+        issuer: issuer.to_owned(),
+        subject: subject.to_owned(),
+        display_name,
+        email,
+        email_verified: claims.get("email_verified") == Some(&Value::Bool(true)),
+    })
+}
 
-def main() -> None:
-    try:
-        req = json.loads(sys.stdin.read())
-        op = req.get("op")
-        if op == "discover":
-            data = op_discover(req)
-        elif op == "exchange":
-            data = op_exchange(req)
-        else:
-            raise ValueError(f"unsupported op: {op}")
-        sys.stdout.write(json.dumps({"ok": True, "data": data}))
-    except Exception as exc:
-        sys.stdout.write(json.dumps({"ok": False, "error": str(exc)}))
+fn verify_id_token(
+    token: &str,
+    secret: Option<&str>,
+    jwks: Option<&JwkSet>,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+) -> Result<VerifiedOidcClaims> {
+    if token.is_empty() || token.len() > MAX_JWT_CHARS {
+        return Err(invalid("invalid OIDC ID token size"));
+    }
+    let header = decode_header(token).map_err(|_| invalid("invalid OIDC JWT header"))?;
+    if !allowed_algorithm(header.alg)
+        || header.jku.is_some()
+        || header.jwk.is_some()
+        || header.x5u.is_some()
+        || header
+            .kid
+            .as_deref()
+            .is_some_and(|kid| kid.is_empty() || kid.len() > 256)
+    {
+        return Err(invalid("unsupported OIDC ID token header"));
+    }
+    if matches!(
+        header.alg,
+        Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512
+    ) {
+        let secret = secret
+            .filter(|secret| !secret.is_empty())
+            .ok_or_else(|| invalid("missing OIDC HMAC secret"))?;
+        return verified_claims(
+            token,
+            &DecodingKey::from_secret(secret.as_bytes()),
+            header.alg,
+            issuer,
+            client_id,
+            nonce,
+        );
+    }
 
-
-if __name__ == "__main__":
-    main()
-"#;
-
-pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata, OidcWorkerError> {
-    let payload = serde_json::json!({
-        "op": "discover",
-        "issuer": issuer,
-    });
-    run_worker(&payload).await
+    let jwks = jwks.ok_or_else(|| invalid("missing OIDC verification keys"))?;
+    if jwks.keys.is_empty() || jwks.keys.len() > 32 {
+        return Err(invalid("invalid OIDC JWKS size"));
+    }
+    let mut key_ids = HashSet::new();
+    for key in &jwks.keys {
+        if let Some(kid) = key.common.key_id.as_deref() {
+            if kid.is_empty() || kid.len() > 256 || !key_ids.insert(kid) {
+                return Err(invalid("duplicate or invalid OIDC key IDs"));
+            }
+        }
+    }
+    for jwk in &jwks.keys {
+        if !jwk_matches(jwk, header.alg, header.kid.as_deref()) {
+            continue;
+        }
+        if let Ok(key) = DecodingKey::from_jwk(jwk) {
+            if let Ok(claims) = verified_claims(token, &key, header.alg, issuer, client_id, nonce) {
+                return Ok(claims);
+            }
+        }
+    }
+    Err(invalid("OIDC ID token signature or claims invalid"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,69 +331,200 @@ pub(crate) async fn exchange_and_verify(
     jwks_uri: &str,
     expected_issuer: &str,
     expected_nonce: &str,
-) -> Result<VerifiedOidcClaims, OidcWorkerError> {
-    let payload = serde_json::json!({
-        "op": "exchange",
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "code_verifier": code_verifier,
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "token_endpoint": token_endpoint,
-        "jwks_uri": jwks_uri,
-        "expected_issuer": expected_issuer,
-        "expected_nonce": expected_nonce,
-    });
-    run_worker(&payload).await
+) -> Result<VerifiedOidcClaims> {
+    tokio::time::timeout(TOTAL_TIMEOUT, async {
+        let client = client()?;
+        let token_endpoint = checked_endpoint(token_endpoint)?;
+        let jwks_uri = checked_endpoint(jwks_uri)?;
+        let secret = client_secret.filter(|value| !value.is_empty());
+        let mut parameters = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", code_verifier),
+        ];
+        if secret.is_none() {
+            parameters.push(("client_id", client_id));
+        }
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(parameters)
+            .finish();
+        let mut request = client
+            .post(token_endpoint)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(body);
+        if let Some(secret) = secret {
+            let encoded = format!(
+                "{}:{}",
+                url::form_urlencoded::byte_serialize(client_id.as_bytes()).collect::<String>(),
+                url::form_urlencoded::byte_serialize(secret.as_bytes()).collect::<String>()
+            );
+            let credential = base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                encoded.as_bytes(),
+            );
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                format!("Basic {credential}"),
+            );
+        }
+        let tokens: Value = fetch_json(request, MAX_TOKEN_BYTES).await?;
+        let token = tokens
+            .get("id_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| invalid("missing OIDC ID token"))?;
+        let header = decode_header(token).map_err(|_| invalid("invalid OIDC JWT header"))?;
+        let jwks = if matches!(
+            header.alg,
+            Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512
+        ) {
+            None
+        } else {
+            Some(fetch_json::<JwkSet>(client.get(jwks_uri), MAX_JWKS_BYTES).await?)
+        };
+        verify_id_token(
+            token,
+            secret,
+            jwks.as_ref(),
+            expected_issuer,
+            client_id,
+            expected_nonce,
+        )
+    })
+    .await
+    .map_err(|_| invalid("OIDC exchange timed out"))?
 }
 
-async fn run_worker<T: for<'de> Deserialize<'de>>(
-    payload: &serde_json::Value,
-) -> Result<T, OidcWorkerError> {
-    let input = serde_json::to_vec(payload)
-        .map_err(|err| OidcWorkerError::Internal(format!("serialize oidc request: {err}")))?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    use serde_json::json;
 
-    let mut child = Command::new("/usr/bin/python3")
-        .args(["-E", "-s", "-B", "-c", WORKER_SCRIPT])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|err| OidcWorkerError::Internal(format!("spawn oidc worker: {err}")))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(&input)
-            .await
-            .map_err(|err| OidcWorkerError::Internal(format!("write oidc stdin: {err}")))?;
+    fn token(aud: Value, nonce: &str, issuer: &str, exp_delta: i64) -> String {
+        let now = chrono::Utc::now().timestamp();
+        encode(
+            &Header::new(Algorithm::HS256),
+            &json!({
+                "iss": issuer,
+                "sub": "subject-123",
+                "aud": aud,
+                "nonce": nonce,
+                "name": "Test User",
+                "email": "test@example.invalid",
+                "email_verified": true,
+                "iat": now,
+                "nbf": now - 1,
+                "exp": now + exp_delta
+            }),
+            &EncodingKey::from_secret(b"test-secret"),
+        )
+        .unwrap()
     }
 
-    let output = tokio::time::timeout(WORKER_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| OidcWorkerError::InvalidResponse("OIDC worker timed out".to_string()))?
-        .map_err(|err| OidcWorkerError::Internal(format!("wait oidc worker: {err}")))?;
+    #[test]
+    fn native_hmac_id_token_positive_and_negative_claims() {
+        let valid = token(
+            json!("client-id"),
+            "nonce-123",
+            "https://issuer.example",
+            300,
+        );
+        let result = verify_id_token(
+            &valid,
+            Some("test-secret"),
+            None,
+            "https://issuer.example",
+            "client-id",
+            "nonce-123",
+        )
+        .unwrap();
+        assert_eq!(result.subject, "subject-123");
+        assert_eq!(result.display_name, "Test User");
+        assert!(result.email_verified);
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(OidcWorkerError::InvalidResponse(format!(
-            "OIDC worker failed: {stderr}"
-        )));
+        for (jwt, secret, issuer, audience, nonce) in [
+            (
+                valid.as_str(),
+                Some("wrong-secret"),
+                "https://issuer.example",
+                "client-id",
+                "nonce-123",
+            ),
+            (
+                valid.as_str(),
+                Some("test-secret"),
+                "https://wrong.example",
+                "client-id",
+                "nonce-123",
+            ),
+            (
+                valid.as_str(),
+                Some("test-secret"),
+                "https://issuer.example",
+                "other-client",
+                "nonce-123",
+            ),
+            (
+                valid.as_str(),
+                Some("test-secret"),
+                "https://issuer.example",
+                "client-id",
+                "wrong-nonce",
+            ),
+        ] {
+            assert!(verify_id_token(jwt, secret, None, issuer, audience, nonce).is_err());
+        }
+        let expired = token(
+            json!("client-id"),
+            "nonce-123",
+            "https://issuer.example",
+            -300,
+        );
+        assert!(verify_id_token(
+            &expired,
+            Some("test-secret"),
+            None,
+            "https://issuer.example",
+            "client-id",
+            "nonce-123"
+        )
+        .is_err());
+
+        let another = token(
+            json!(["client-id", "another-client"]),
+            "nonce-123",
+            "https://issuer.example",
+            300,
+        );
+        assert!(verify_id_token(
+            &another,
+            Some("test-secret"),
+            None,
+            "https://issuer.example",
+            "client-id",
+            "nonce-123"
+        )
+        .is_err());
     }
 
-    let reply: WorkerReply<T> = serde_json::from_slice(&output.stdout).map_err(|err| {
-        OidcWorkerError::InvalidResponse(format!("invalid OIDC worker JSON: {err}"))
-    })?;
-
-    if !reply.ok {
-        return Err(OidcWorkerError::InvalidResponse(
-            reply
-                .error
-                .unwrap_or_else(|| "invalid OIDC response".to_string()),
-        ));
+    #[test]
+    fn rejects_unsafe_discovery_urls_and_untrusted_jwt_headers() {
+        for raw in [
+            "http://example.com",
+            "file:///etc/passwd",
+            "https://user:pass@example.com",
+            "https://example.com/#fragment",
+            "javascript:alert(1)",
+        ] {
+            assert!(checked_endpoint(raw).is_err(), "{raw}");
+        }
+        assert!(checked_endpoint("https://accounts.google.com").is_ok());
+        assert!(checked_endpoint("http://localhost:443").is_ok());
+        assert!(verify_id_token("none", None, None, "issuer", "client", "nonce").is_err());
     }
-
-    reply
-        .data
-        .ok_or_else(|| OidcWorkerError::InvalidResponse("missing OIDC worker payload".to_string()))
 }
