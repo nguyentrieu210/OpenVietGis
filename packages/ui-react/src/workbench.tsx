@@ -251,3 +251,6 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench">{controls}
  <div ref={bodyRef} className="ovg-workbench-body" data-layout-locked={effectiveLock}><DockviewReact disableAutoResizing components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={workbenchTheme} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={stableTabMenu} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }
+// Web and Desktop reference the same panel definitions.
+export {sharedPanel,SHARED_PANEL_IDS} from "./workbench-panels";
+export type {SharedPanelId} from "./workbench-panels";

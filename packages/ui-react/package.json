@@ -20,7 +20,8 @@
     "./data/window": "./src/data/window.ts",
     "./commands/discovery": "./src/commands/discovery.ts",
     "./compat.css": "./src/compat.css",
-    "./workbench": "./src/workbench.tsx"
+    "./workbench": "./src/workbench.tsx",
+    "./workbench-panels": "./src/workbench-panels.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
