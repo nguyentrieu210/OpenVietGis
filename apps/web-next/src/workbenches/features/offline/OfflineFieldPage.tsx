@@ -5,6 +5,7 @@ import { ApiError, createOfflinePackage, getCurrentUser, getSpatialFeature, getS
 import { Link, useParams } from "react-router-dom";
 import { apiClient } from "../../app/api";
 import { OfflineMap } from "./OfflineMap";
+import { ProjectStorageMode, ProjectWorkbenchFrame, projectModePath } from "../../../ProjectWorkbenchFrame";
 import { activeOfflineActor, installRecord, listLocalPackages, lockLocalScope, lockOfflineActor, makeRecord,
   normalizeField, observeOnlineActor, queueDraft, removeRecord, saveRecord,
   unlockOfflineActor, verifyRecord, verifySyncReceipt, wireDrafts,
@@ -30,6 +31,16 @@ function DraftEditor({ snapshot, draft, id, save, disabled }: {
   const [capture, setCapture] = useState<Draft["capture"]>(draft?.capture);
   const [error, setError] = useState("");
   const isNew = draft?.op_type === "create" || id === "new-point";
+  const changed=snapshot.fields.some(f=>values[f.field_id]!==String(base[f.field_id]??"")||
+    nulls[f.field_id]!==Boolean(f.nullable&&base[f.field_id]==null))||
+    x!==(draft?.geometry?.coordinates[0].toString()??"")||y!==(draft?.geometry?.coordinates[1].toString()??"")||
+    capture?.time!==draft?.capture?.time||capture?.accuracy!==draft?.capture?.accuracy;
+  useEffect(()=>{
+    if(!changed)return;
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
+    window.addEventListener("beforeunload",warn);
+    return ()=>window.removeEventListener("beforeunload",warn);
+  },[changed]);
   function manual(axis: "x" | "y", val: string) {
     (axis === "x" ? setX : setY)(val); setCapture(undefined);
   }
@@ -141,11 +152,11 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled }: {
   </>;
 }
 
-export function OfflineFieldPage() {
+export function OfflineFieldPage({standalone=false}:{standalone?:boolean}={}) {
   const { organizationId: org = "", projectId: prj = "" } = useParams();
-  return <ScopedOfflinePage key={org+":"+prj} org={org} prj={prj}/>;
+  return <ScopedOfflinePage key={org+":"+prj} org={org} prj={prj} standalone={standalone}/>;
 }
-function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
+function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalone:boolean}) {
   const [online, setOnline] = useState(navigator.onLine);
   const [shellReady, setShellReady] = useState(Boolean(navigator.serviceWorker?.controller));
   const [actor, setActor] = useState<string | null>(null);
@@ -332,7 +343,7 @@ function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
     });
   }
 
-  return <main className="offline-page" data-testid="offline-field-page">
+  const content=<main className="offline-page" data-testid="offline-field-page">
     <h1>Khảo sát ngoại tuyến</h1>
     <p><strong data-testid="offline-connectivity">{online ? "Trực tuyến" : "Mất kết nối"}</strong> · {actor ? (online ? "Đã xác minh tài khoản" : "Đã mở khóa dữ liệu trên máy") : "Dữ liệu đang khóa"} · Ứng dụng ngoại tuyến <strong data-testid="offline-shell">{shellReady ? "đã sẵn sàng" : "chưa sẵn sàng"}</strong></p>
     <details><summary>Điều kiện lưu trên thiết bị</summary><p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p></details>
@@ -382,4 +393,8 @@ function ScopedOfflinePage({org,prj}:{org:string;prj:string}) {
       <button type="button" onClick={()=>{++generation.current;currentActor.current=null;lockOfflineActor();setActor(null);setSnapshot(null);setRecords([]);}}>Khóa thiết bị ngoại tuyến</button>
     </section>}
   </main>;
+  return standalone?<ProjectWorkbenchFrame className="ovg-offline-workbench"
+    project={<strong className="ovg-offline-project" title={prj}>{prj}</strong>}
+    storage={<ProjectStorageMode mode="offline" switchHref={online?projectModePath("online",org,prj):undefined} reason="Kết nối mạng để mở dự án trên máy chủ."/>}>
+    {content}</ProjectWorkbenchFrame>:content;
 }

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { join, extname } from "node:path";
 const root = fileURLToPath(new URL("../../apps/web-next/dist/", import.meta.url));
 const files = new Map([["/index.html","index.html"],["/offline-shell-sw.js","offline-shell-sw.js"]]);
+files.set("/brand/ovg-mark.png","brand/ovg-mark.png");
 for (const name of await readdir(join(root,"assets"))) files.set("/assets/"+name, join("assets",name));
 const mime = {".html":"text/html; charset=utf-8",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".png":"image/png",".svg":"image/svg+xml"};
 const expires = new Date(Date.now()+3600_000).toISOString();

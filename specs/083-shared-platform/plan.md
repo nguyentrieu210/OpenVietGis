@@ -4,6 +4,8 @@ Baseline main b7c44880421a86da2a0650799af61d858e41df8a. Nhánh tích hợp codex
 
 ## Prompt triển khai từ trạng thái hiện tại
 
+> Web và Desktop phải mở cùng một Workbench. Dùng chung cây thành phần giao diện, lệnh, bảng lớp, canvas, bảng thuộc tính và chợ plugin. Chọn nơi lưu và chế độ Online/Offline ở cấp dự án. Adapter máy chủ làm việc trong đúng tổ chức và quyền dự án. Adapter cục bộ ghi vào kho trên thiết bị. Khi đổi chế độ, giữ lớp, đối tượng đang chọn, vùng nhìn và các bản chỉnh chưa gửi. Kiểm chuyển cả hai chiều, mất mạng trong lúc ghi, xung đột revision và đóng/mở lại. Chỉ công nhận một luồng đã dùng chung sau khi đi qua hai đường vào thực tế và đối chiếu cả trạng thái lẫn dữ liệu.
+
 > Tiếp quản OpenVietGIS trên HEAD thực tế. Mục tiêu là hoàn thành toàn bộ phạm vi v1 đã duyệt cho Web, Studio desktop và Mobile. Dùng QGIS làm mốc cho biên tập, CRS, xử lý và in bản đồ, MapInfo cho trao đổi bảng và truy vấn không gian, AutoCAD cho hình học CAD, đơn vị, bắt điểm và khả năng mở lại bản vẽ. Với mỗi phép so sánh, chốt phiên bản, định dạng, thao tác và dung sai từ SPEC trước khi kết luận tương thích.
 >
 > Đọc CLAUDE.md, Constitution, roadmap, SPEC, plan, tasks, contract và ma trận nghiệm thu. Kiểm tra main, các PR và SHA thực tế. Với từng yêu cầu, ghi trong ma trận có sẵn nền tảng chịu trách nhiệm, điểm vào người dùng, dữ liệu thử, kết quả chuẩn, bằng chứng hiện có và phần còn thiếu. Phân biệt đã viết mã, đã chạy trên host, đã đối chiếu độc lập và đã đủ điều kiện phát hành. Ghi rõ mục đang bị chặn và điều kiện để kiểm lại.
@@ -371,3 +373,11 @@ Rust lấy các chênh lệch từ chính phép tính RMSE và sai số lớn nh
 Bài `spec083-photo-markers-smoke.mjs` dùng ba ảnh tổng hợp, mở đúng ảnh của checkpoint K07, kiểm thứ tự, chiều sai lệch, tệp JSON và cách hiển thị báo cáo cũ. Ca Rust desktop `alignment_receipts_reopen_with_and_without_per_point_errors` kiểm việc đọc lại biên nhận cũ và biên nhận có 509 checkpoint.
 
 Trên Windows, bài WebView2 mở hai biên nhận mẫu từ kho dự án bằng IPC Rust, tìm đúng K02 và so ba thành phần với khoảng cách 0,050 m. Hộp thoại dùng chiều rộng cửa sổ Studio để các con số đọc được trọn vẹn khi bảng Flycam đang gắn ở cột hẹp.
+
+### Khung dự án và chế độ lưu dùng chung
+
+Web, Studio Windows và trang khảo sát ngoại tuyến của Web dùng `ProjectWorkbenchFrame`. Bộ chọn dự án Web và Desktop dùng cùng nút hiển thị phạm vi và tên dự án. Cả hai kho dùng cùng định nghĩa cho panel bản đồ, cây lớp bên trái và bảng thuộc tính phía dưới. Mỗi host tiếp tục đọc bố cục đã lưu theo phạm vi dự án của mình.
+
+Trong bản Web, chọn **Online → Mở gói khảo sát offline** rồi **Offline → Mở dự án online** để trở lại đúng tổ chức và dự án. Gói đã tải được đọc trên thiết bị khi trình duyệt mất mạng. Kiểm tải lại, sửa đối tượng, nối mạng và nhận biên nhận trong `tests/offline-client/r013-client.spec.ts`. Nút mở chế độ thuộc dự án đang chọn, còn trạng thái kết nối mạng được hiển thị trong trang khảo sát. Trên bản Studio standalone, kho cục bộ đang hoạt động. Host hiện khai báo managed và cloud đều tắt.
+
+Còn cần hợp nhất nội dung cây lớp, các thanh công cụ và biểu mẫu trong panel, giữ vùng nhìn và đối tượng đang chọn khi chuyển giữa hai chế độ trên Web, và nối adapter dự án máy chủ cho Desktop. Việc đọc được bản ghi trên máy và kết quả bài thử với dịch vụ mô phỏng chưa nghiệm thu chuyển Online/Offline giữa hai thiết bị.

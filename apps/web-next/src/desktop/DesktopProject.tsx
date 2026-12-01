@@ -7,6 +7,7 @@ import LocalWorkbench from "./LocalWorkbench";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
+import {projectMapPanels} from "../project-map-panels";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioMode,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
 import {desktop,type LayerInfo,type ProjectState,type ViewState,type LayerStyle} from "./transport";
 const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode;attributeRef:(el:HTMLDivElement|null)=>void}>({layers:null,map:null,photo:null,attributeRef:()=>{}});
@@ -16,10 +17,8 @@ function PhotoDock(){return <div className="studio-dock-panel">{useContext(Studi
 function AttributesDock(){return <div className="studio-dock-panel studio-attribute-host" ref={useContext(StudioPanels).attributeRef}/>}
 const defaultPanels=["map","layers","inspector"];
 const panels:PanelSpec[]=[
- {id:"map",title:"Bản đồ",render:MapDock,persistent:true},
- {id:"layers",title:"Lớp & dữ liệu",render:LayersDock,persistent:true,placement:"left",initialWidth:260},
+ ...projectMapPanels(MapDock,LayersDock,AttributesDock,true),
  {id:"inspector",title:"Xử lý ảnh Flycam",render:PhotoDock,persistent:true,placement:"within",referencePanel:"layers"},
- {id:"attributes",title:"Bảng thuộc tính",render:AttributesDock,placement:"below",referencePanel:"map",initialHeight:220}
 ];
 export default function DesktopProject({rootHandle,projectId,mode,onActivity,onLifecycle,onStatus}:{rootHandle:string;projectId:string;mode:StudioMode;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;onStatus?:(status:StudioMapStatus)=>void}){
  const [toolbarHost,setToolbarHost]=useState<HTMLDivElement|null>(null);

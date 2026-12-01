@@ -20,11 +20,12 @@ import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 export type AdvancedMode="cad"|"scene"|"analysis"|"layout"|"plugins";
-type Props={docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void};
+type Props={docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void;onProjectChange?:(id:string|undefined)=>void};
 type Session={opened:Opened;catalog:UnifiedCatalog;assets:PersistentAsset[]};
 
 export default function UnifiedWorkbench(props:Props){
  const [session,setSession]=useState<Session>();
+ useEffect(()=>{props.onProjectChange?.(session?.opened.id);return()=>props.onProjectChange?.(undefined)},[props.onProjectChange,session?.opened.id]);
  const owner=useRef<Opened|undefined>(undefined);
  const mounted=useRef(true);
  useEffect(()=>{

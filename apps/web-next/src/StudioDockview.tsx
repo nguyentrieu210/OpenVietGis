@@ -7,6 +7,7 @@ import {apiClient} from "./workbenches/app/api";
 import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
 import type {StudioDockContribution} from "./studio-contract";
 import "./studio-dockview.css";
+import {projectMapPanels} from "./project-map-panels";
 type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
@@ -15,10 +16,8 @@ type Contribution={pluginId:string;panels:readonly StudioDockContribution[]};
 const SlotsContext=createContext<ReadonlyMap<string,ReactNode>>(new Map());
 const Slot=({api}:PanelProps)=>{const slots=useContext(SlotsContext);const content=slots.get(api.id);return <div className="ovg-studio-dock-slot" data-slot={api.id}>{api.id.startsWith("plugin:")?<PluginDockHost>{content}</PluginDockHost>:content}</div>};
 const corePanels:PanelSpec[]=[
- {id:"map",title:"Bản đồ",render:Slot,persistent:true},
- {id:"layers",title:"Lớp",render:Slot,placement:"left",initialWidth:250},
+ ...projectMapPanels(Slot,Slot,Slot),
  {id:"inspector",title:"Thông tin",render:Slot,placement:"right",initialWidth:300},
- {id:"attributes",title:"Thuộc tính",render:Slot,placement:"below",initialHeight:220},
  {id:"comparison",document:true,title:"Bản đồ so sánh",render:Slot,placement:"right",initialWidth:460},
  {id:"comparison2",document:true,title:"Bản đồ so sánh 2",render:Slot,placement:"below",referencePanel:"comparison",initialHeight:300},
  {id:"comparison3",document:true,title:"Bản đồ so sánh 3",render:Slot,placement:"within",referencePanel:"comparison2"},

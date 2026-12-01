@@ -120,6 +120,14 @@ try{
   await search.fill("view.attributes");
   await search.press("Enter");
   await expect(page.locator("section.qgis-table")).toBeVisible();
+  if(process.env.OVG_WEB_FRAME_SCREENSHOT){
+   await page.setViewportSize({width:1280,height:800});
+   await page.screenshot({path:process.env.OVG_WEB_FRAME_SCREENSHOT});
+  }
+  const storage=page.getByLabel("Chế độ dự án: Online");
+  expect(await storage.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
+  const header=page.locator(".ovg-project-header");
+  expect(await header.evaluate(el=>el.getBoundingClientRect().height<=112&&el.querySelector(".top-right").getBoundingClientRect().right<=innerWidth)).toBe(true);
   assert.deepEqual(errors,[]);
   const previousUrl=page.url();
   const openPicker=async()=>{
@@ -155,6 +163,15 @@ try{
   await projectSearch.fill("other-project");
   await projectSearch.press("Enter");
   await expect(page.locator(".ovg-ws-trigger")).toContainText("Bản đồ Đường tỉnh");
+  const frame=page.locator(".ovg-workbench-frame");
+  await frame.getByLabel("Chế độ dự án: Online").click();
+  await frame.getByRole("link",{name:"Mở gói khảo sát offline"}).click();
+  await expect(page).toHaveURL(/\/offline-field\/other-org\/other-project$/);
+  await expect(frame.getByRole("heading",{name:"Khảo sát ngoại tuyến"})).toBeVisible();
+  await frame.getByLabel("Chế độ dự án: Offline").click();
+  await frame.getByRole("link",{name:"Mở dự án online"}).click();
+  await expect(page).toHaveURL(/\/app\/organizations\/other-org\/projects\/other-project\/spatial$/);
+  await expect(frame.locator(".ovg-ws-trigger")).toContainText("Bản đồ Đường tỉnh");
   assert.equal(new URL(page.url()).pathname,"/app/organizations/other-org/projects/other-project/spatial");
   assert.deepEqual(errors,[]);
   console.log("PASS Web ribbon: layer menu, keyboard focus, unaccented search and attribute table by command ID");

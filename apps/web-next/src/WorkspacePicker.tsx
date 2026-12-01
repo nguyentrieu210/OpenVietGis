@@ -1,5 +1,6 @@
 import {useEffect,useState} from "react";
 import {GisIcon} from "./GisIcon";
+import {ProjectSwitcherButton} from "./ProjectWorkbenchFrame";
 import {hue,ProjectOpenDialog,type ProjectItem} from "./ProjectOpenDialog";
 
 type Props={
@@ -44,7 +45,7 @@ function OrganizationProjects(p:Props){
 export function WorkspacePicker(p:Props){
   const org=p.orgs.find(o=>o.id===p.org),project=p.projects.find(x=>x.id===p.project);
   return <div className="ovg-workspace-picker">
-    <button type="button" className="ovg-picker-trigger ovg-ws-trigger" aria-haspopup="dialog" aria-expanded={p.open} title="Đổi tổ chức hoặc dự án" onClick={()=>p.setOpen(true)}><span className="org">{org?.name??"Chọn tổ chức"}</span><span className="ovg-workspace-divider">/</span><b>{project?.name??"Chọn dự án"}</b><GisIcon name="chevron" size={12}/></button>
+    <ProjectSwitcherButton scope={org?.name??"Chọn tổ chức"} name={project?.name??"Chọn dự án"} open={p.open} title="Đổi tổ chức hoặc dự án" onClick={()=>p.setOpen(true)}/>
     <button type="button" className="ovg-access-shortcut" title="Phân quyền tổ chức và dự án" aria-label="Phân quyền tổ chức và dự án" disabled={!p.org} onClick={p.permissions}><GisIcon name="lock" size={15}/><span>Phân quyền</span></button>
     {p.open&&<OrganizationProjects {...p}/>}
   </div>;

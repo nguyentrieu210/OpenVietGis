@@ -59,6 +59,11 @@ test("verified package remains readable and draft survives real browser disconne
   await page.getByRole("button",{name:"Khóa thiết bị ngoại tuyến"}).click();
   await context.setOffline(true);
   await page.reload();
+  const brand=page.locator(".ovg-project-header .brand-mark");
+  await expect.poll(()=>brand.evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await page.getByLabel("Chế độ dự án: Offline").click();
+  await expect(page.getByText("Kết nối mạng để mở dự án trên máy chủ.")).toBeVisible();
+  await expect(page.getByRole("link",{name:"Mở dự án online"})).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("chưa được mở khóa ngoại tuyến");
   await expect(page.getByTestId("offline-map")).not.toBeVisible();
 });

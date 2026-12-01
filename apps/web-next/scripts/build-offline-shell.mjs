@@ -7,7 +7,7 @@ import { offlineAssets } from "./offline-assets.mjs";
 
 const dist = resolve("dist");
 const manifest = JSON.parse(await readFile(resolve(dist, ".vite/manifest.json"), "utf8"));
-const assetNames = offlineAssets(manifest);
+const assetNames = [...offlineAssets(manifest),"/brand/ovg-mark.png"];
 for (const asset of assetNames) if (!(await stat(resolve(dist, asset.slice(1)))).isFile()) throw Error("Missing offline asset: "+asset);
 if (!assetNames.length) throw new Error("Offline shell requires built assets");
 const index = await readFile(resolve(dist, "index.html"));

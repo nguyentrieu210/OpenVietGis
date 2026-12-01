@@ -109,6 +109,13 @@ await withStudio(async page => {
   await expect(page.getByRole("button",{name:"Vẽ điểm",exact:true})).toBeEnabled();
   await command(page,"ATTR");
   await expect(page.locator(".studio-attribute-host")).toBeVisible();
+  const frame=page.locator(".ovg-workbench-frame");
+  await expect(frame.locator("header .ovg-ws-trigger")).toContainText(projectName);
+  await expect(page.locator(".studio-attributes tbody tr")).toHaveCount(1);
+  if(process.env.OVG_STUDIO_FRAME_SCREENSHOT)await page.screenshot({path:process.env.OVG_STUDIO_FRAME_SCREENSHOT});
+  await frame.getByLabel("Chế độ dự án: Offline").click();
+  await expect(frame.getByText("Bản Desktop này lưu trên máy.",{exact:false})).toBeVisible();
+  await frame.getByLabel("Chế độ dự án: Offline").click();
   const original=await readPoint(page);
   const table=page.locator(".studio-attributes");
   const attrs=table.getByRole("textbox",{name:"name",exact:true});
