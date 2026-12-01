@@ -1,0 +1,39 @@
+import {describe, expect, it} from "vitest";
+import {processingRequest, processingSignature, validProcessingDistance, validateProcessingRequest} from "./processing-form";
+
+const cap = (id: string) => ({id, enabled: true});
+
+describe("SPEC 081 standalone processing form", () => {
+  const left=[{layer:"layer-1", feature:"feature-1"}];
+  const right=[{layer:"layer-2", feature:"feature-2"}];
+  it("validates projected buffer distance and rejects empty or oversized values",()=>{
+    expect(validProcessingDistance("100")).toBe(100);
+    for(const invalid of ["", "  ", "-1", "0", "Infinity", "NaN", "100001"]) {
+      expect(validProcessingDistance(invalid)).toBeNull();
+    }
+    expect(validateProcessingRequest(processingRequest("buffer",left,[],"Buffer","100"),cap("buffer"))).toBeNull();
+    expect(validateProcessingRequest(processingRequest("buffer",left,[],"Buffer","0"),cap("buffer"))).toContain("Khoảng đệm");
+  });
+  it("requires set B for overlay and refuses it for buffer or dissolve",()=>{
+    for (const op of ["clip","union","intersect","spatial_join"] as const) {
+      expect(validateProcessingRequest(processingRequest(op,left,[],"Result",""),cap(op))).toContain("đối tượng B");
+      expect(validateProcessingRequest(processingRequest(op,left,right,"Result",""),cap(op))).toBeNull();
+    }
+    expect(validateProcessingRequest(processingRequest("dissolve",left,right,"Result",""),cap("dissolve"))).toContain("không nhận");
+  });
+  it("rejects duplicate features, missing names and unavailable providers",()=>{
+    expect(validateProcessingRequest(processingRequest("buffer",left.concat(left),[],"Result","5"),cap("buffer"))).toContain("bị lặp");
+    const many=Array.from({length:17},(_,i)=>({layer:"layer",feature:String(i)}));
+    expect(validateProcessingRequest(processingRequest("buffer",many,[],"Result","5"),cap("buffer"))).toContain("16");
+    expect(validateProcessingRequest(processingRequest("buffer",left,[]," ","5"),cap("buffer"))).toContain("Tên lớp");
+    expect(validateProcessingRequest(processingRequest("buffer",left,[],"Đ".repeat(129),"5"),cap("buffer"))).toContain("Tên lớp");
+    expect(validateProcessingRequest(processingRequest("buffer",left,[],"Result","5"),{id:"buffer",enabled:false})).toContain("chưa khả dụng");
+  });
+  it("binds previews to project, revision and exact request values",()=>{
+    const a=processingRequest("buffer",left,[],"Result","10");
+    expect(processingSignature("one","10",a)).toBe(processingSignature("one","10",{...a}));
+    expect(processingSignature("two","10",a)).not.toBe(processingSignature("one","10",a));
+    expect(processingSignature("one","11",a)).not.toBe(processingSignature("one","10",a));
+    expect(processingSignature("one","10",processingRequest("buffer",left,[],"Result","20"))).not.toBe(processingSignature("one","10",a));
+  });
+});
