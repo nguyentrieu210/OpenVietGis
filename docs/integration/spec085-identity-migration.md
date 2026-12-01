@@ -15,6 +15,12 @@ Baseline: main 9303412e (PR #165). Governing: SPEC 085 Part A §1–3, AGENTS.md
 - `rollback <receipt.json> <operator-user-id>`: removes only links whose ID, user, target issuer and subject still match the receipt, through the existing `identity.unlink_identity` function (keeps its last-identity guard); the existing FK cascade ends sessions issued through those links. Audited per link; repeat is a no-op.
 - Uses `DATABASE_URL` with the restricted runtime role. No schema migration, no new table, no Keycloak data, configuration or session is read or modified.
 
+Limitation: where the reviewed native identity candidate schema (`contracts/mobile/mobile-identity-candidate.sql`) is installed, `mobile_sessions.web_session_id` has no `ON DELETE` action. Rolling back a link whose browser session already issued a Desktop/Mobile session therefore aborts the whole rollback transaction (nothing partial). The existing self-service unlink has the same limitation.
+
+## Multi-device logout (Part A §1)
+
+`POST /auth/logout-all` (contract `logoutAllSessions` in `contracts/openapi/auth-session-api.yaml`, SDK `logoutAllSessions`, generated types regenerated with openapi-typescript 7.13.0, additive diff only). Same CSRF check and cookie clearing as `/auth/logout`. Revokes every unrevoked `identity.web_sessions` row of the caller and, only when the native candidate table exists, every `identity.mobile_sessions` row; native sessions are in any case valid only while their parent browser session is unrevoked. One platform-level audit event `identity.sessions_revoked` with the counts. Does not end the identity-provider session and does not delete Standalone data or encrypted Managed stores. Real-database test: `crates/ovg-storage/tests/spec085_logout_all.rs` (ignored by default; compiled, not yet executed).
+
 ## Intended cutover order (owner-controlled; not performed)
 
 1. Provision Kanidm accounts; export the operator mapping. 2. Configure the Kanidm provider with `require_existing_link: true`. 3. `plan`, review counts/findings, `apply` with the reviewed digest, keep the receipt. 4. Users reauthenticate through Kanidm and resolve to their existing internal user. 5. Unmapped accounts stay on Keycloak or are linked through the existing self-service link flow. Offline leases/replicas issued under the old issuer are not reused (AGENTS.md); they revalidate through the existing fenced recovery.

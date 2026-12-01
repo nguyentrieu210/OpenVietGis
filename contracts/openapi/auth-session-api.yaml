@@ -140,6 +140,23 @@ paths:
         "204": { description: Application session revoked and cookie cleared }
         "401": { description: No valid session }
         "403": { description: CSRF validation failed }
+  /auth/logout-all:
+    post:
+      operationId: logoutAllSessions
+      description: >-
+        Sign out on every device. Revokes all application sessions of the current user,
+        including Desktop/Mobile native sessions derived from them, and clears this
+        browser's cookie. Audited. Does not end the external identity-provider session
+        and does not delete local Standalone data or encrypted Managed stores; native
+        hosts lock protected data on their next authority check.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfHeader"
+      responses:
+        "204": { description: All application sessions revoked and cookie cleared }
+        "401": { description: No valid session }
+        "403": { description: CSRF validation failed }
   /me:
     get:
       operationId: getCurrentUser

@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/providers", get(list_identity_providers))
         .route("/auth/logout", post(logout))
+        .route("/auth/logout-all", post(logout_all))
         .route("/organizations", post(create_organization))
         .route(&format!("{ORG}/members"), get(list_members))
         .route(
@@ -320,9 +321,31 @@ async fn logout(
     session: HumanSession,
     headers: HeaderMap,
 ) -> Result<Response> {
+    end_sessions(state, session, headers, false).await
+}
+
+/// Sign out on every device: all browser and native sessions of the user.
+async fn logout_all(
+    State(state): State<AppState>,
+    session: HumanSession,
+    headers: HeaderMap,
+) -> Result<Response> {
+    end_sessions(state, session, headers, true).await
+}
+
+async fn end_sessions(
+    state: AppState,
+    session: HumanSession,
+    headers: HeaderMap,
+    all_devices: bool,
+) -> Result<Response> {
     require_csrf(&state, &session, &headers)?;
     let mut tx = begin(&state, &session).await?;
-    tx.revoke_session(session.session_id()).await?;
+    if all_devices {
+        tx.revoke_all_sessions().await?;
+    } else {
+        tx.revoke_session(session.session_id()).await?;
+    }
     tx.commit().await?;
 
     let config = &state.config;

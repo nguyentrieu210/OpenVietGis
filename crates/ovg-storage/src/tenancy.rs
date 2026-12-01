@@ -1561,6 +1561,58 @@ impl TenantTx {
         Ok(())
     }
 
+    /// SPEC 085 multi-device logout: revoke every browser session of the actor.
+    /// Desktop/Mobile native sessions are valid only while their parent browser
+    /// session is unrevoked; they are also revoked explicitly. Audited at
+    /// platform level (no tenant). Returns (browser, native) revoked counts.
+    pub async fn revoke_all_sessions(&mut self) -> Result<(u64, u64), AppError> {
+        self.bind(None).await?;
+        let browser = sqlx::query(
+            "UPDATE identity.web_sessions SET revoked_at = now()
+             WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(self.actor_id)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?
+        .rows_affected();
+        // Native sessions exist only where the reviewed mobile/desktop identity
+        // candidate schema is installed; without it there is nothing to revoke.
+        let native_schema: bool =
+            sqlx::query_scalar("SELECT to_regclass('identity.mobile_sessions') IS NOT NULL")
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        let native = if native_schema {
+            sqlx::query(
+                "UPDATE identity.mobile_sessions SET revoked_at = clock_timestamp()
+                 WHERE user_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(self.actor_id)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db_error)?
+            .rows_affected()
+        } else {
+            0
+        };
+        sqlx::query(
+            "INSERT INTO audit.audit_events (
+                 id, organization_id, actor_type, actor_id, actor_display_snapshot,
+                 action, resource_type, resource_id, outcome, metadata, created_at
+             ) VALUES ($1, NULL, 'human', $2, $3, 'identity.sessions_revoked',
+                       'user', $2, 'success', $4, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(self.actor_id)
+        .bind(&self.display_name)
+        .bind(serde_json::json!({"browser_sessions": browser, "native_sessions": native}))
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok((browser, native))
+    }
+
     /// Port of `require_member_context` for a human: active membership only (no
     /// organization status check), then bind the tenant scope.
     pub async fn member_scope(&mut self, organization_id: Uuid) -> Result<(), AppError> {
