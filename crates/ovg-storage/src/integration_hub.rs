@@ -134,6 +134,32 @@ pub async fn accessible_layers(
     read: &mut ProjectRead<'_>,
     scoped_access: bool,
 ) -> Result<Vec<LayerAccessRow>, AppError> {
+    list_accessible_layers(
+        read.organization_id(),
+        read.project_id(),
+        scoped_access,
+        read.transaction(),
+    )
+    .await
+}
+
+pub async fn accessible_service_layers(
+    scope: &mut EditScope<'_>,
+) -> Result<Vec<LayerAccessRow>, AppError> {
+    list_accessible_layers(
+        scope.organization_id(),
+        scope.project_id(),
+        scope.is_scoped(),
+        scope.tx_mut(),
+    )
+    .await
+}
+async fn list_accessible_layers(
+    org: Uuid,
+    project: Uuid,
+    scoped_access: bool,
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<Vec<LayerAccessRow>, AppError> {
     let rows = sqlx::query(
         "SELECT
             l.id AS layer_id,
@@ -163,10 +189,10 @@ pub async fn accessible_layers(
          ORDER BY l.name ASC,l.id ASC
          LIMIT 1000",
     )
-    .bind(read.organization_id())
-    .bind(read.project_id())
+    .bind(org)
+    .bind(project)
     .bind(scoped_access)
-    .fetch_all(&mut **read.transaction())
+    .fetch_all(&mut **tx)
     .await
     .map_err(db_error)?;
 

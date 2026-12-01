@@ -21,6 +21,7 @@ on:
       - "tests/spec065/**"
       - "fixtures/qgis-parity/**"
       - "tools/benchmark/rust-platform/**"
+      - "tools/qgis-parity/**"
       - "specs/064-rust-platform/contracts/engines/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -41,6 +42,7 @@ on:
       - "tests/spec065/**"
       - "fixtures/qgis-parity/**"
       - "tools/benchmark/rust-platform/**"
+      - "tools/qgis-parity/**"
       - "specs/064-rust-platform/contracts/engines/**"
 
 concurrency:
@@ -169,7 +171,30 @@ jobs:
         run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
 
       - name: Install SQLite and GDAL format engines
-        run: sudo apt-get update && sudo apt-get install -y sqlite3 python3-gdal python3-numpy python3-pil python3-pyshp
+        run: sudo apt-get update && sudo apt-get install -y sqlite3 libgdal-dev python3-gdal python3-numpy python3-pil python3-pyshp
+
+      - name: Read the independent DEM oracle from the pre-migration baseline
+        uses: actions/checkout@v4
+        with:
+          ref: b7c44880421a86da2a0650799af61d858e41df8a
+          path: .terrain-reference
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/api/openvietgis_api/adapters/formats/raster_worker.py
+            /apps/api/openvietgis_api/adapters/formats/terrain_worker.py
+            /apps/api/openvietgis_api/adapters/formats/georeference_worker.py
+          persist-credentials: false
+
+      - name: Build native terrain worker next to API and compare projected DEM grids
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          OVG_TERRAIN_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/terrain_worker.py
+          OVG_GEOREF_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/georeference_worker.py
+          OVG_ANALYZE_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/raster_worker.py
+        run: |
+          cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
+          cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml -- --include-ignored
+          echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
 
       - name: Build Rust API candidate
         run: cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
@@ -280,6 +305,9 @@ jobs:
           uv run --project apps/api python tests/rust-parity/e15_house_numbering_writes.py \
             --candidate target/debug/openvietgis-api-rust \
             2>&1 | tee dist/parity/e15-writes.log
+          uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
+            --candidate target/debug/openvietgis-api-rust --native-imports-only --xlsx-30k --native-exports-only --shapefile-30k \
+            2>&1 | tee dist/parity/e15-native-exports.log
           uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
             --candidate target/debug/openvietgis-api-rust \
             2>&1 | tee dist/parity/e15-full-parity.log

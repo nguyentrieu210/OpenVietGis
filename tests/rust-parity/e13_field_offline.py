@@ -311,6 +311,16 @@ def main() -> int:
                     rep_r = rust.post(f"{base_r}/field/packages/{pid_r}/sync", headers=csrf_a, json=sync_payload_create)
                     compare("E13 sync idempotent replay 201", rep_o, rep_r, norm=norm_sync, expect_status=201)
                     require(rep_r.json()["id"] == s1_r.json()["id"], "replay batch id changed")
+                    for client, base, package, original in (
+                        (rust, base_o, pid_o, s1_o),
+                        (oracle, base_r, pid_r, s1_r),
+                    ):
+                        replay = client.post(
+                            f"{base}/field/packages/{package}/sync", headers=csrf_a, json=sync_payload_create
+                        )
+                        require(replay.status_code == 201 and replay.json() == original.json(),
+                                "cross-runtime replay changed the committed receipt")
+                    print("PASS E13 bidirectional replay of the same persisted receipt", flush=True)
 
                     # Reuse operation_id with different content -> 409
                     conflict_payload = {

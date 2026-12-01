@@ -4,7 +4,7 @@
 //! print preview/export manifests, and deterministic PNG/PDF print output.
 
 mod designer;
-mod renderer;
+pub(crate) mod renderer;
 
 use std::collections::{BTreeMap, HashSet};
 

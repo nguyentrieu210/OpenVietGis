@@ -398,7 +398,7 @@ class HouseNumberingExportService:
         return output
 
     def _encode(
-        self, records: list[dict[str, Any]], output_format: str
+        self, records: list[dict[str, Any]], output_format: str, fields: list[str] | None = None
     ) -> tuple[bytes, str, str]:
         if output_format == "csv":
             visible = (
@@ -454,44 +454,79 @@ class HouseNumberingExportService:
             doc.write(stream)
             return stream.getvalue().encode("utf-8"), "dxf", "application/dxf"
         if output_format == "shapefile_zip":
+            spatial = [
+                r
+                for r in records
+                if r.get("_native_x") is not None and r.get("_native_y") is not None
+            ]
+            codes = {r.get("_native_crs") for r in spatial}
+            prj = ""
+            if codes:
+                if len(codes) == 1:
+                    srid = next(iter(codes))
+                    if isinstance(srid, int) and srid > 0:
+                        prj = (
+                            self.session.execute(
+                                text(
+                                    "SELECT srtext FROM spatial_ref_sys WHERE srid=:srid"
+                                ),
+                                {"srid": srid},
+                            ).scalar_one_or_none()
+                            or ""
+                        )
+                if not prj.strip():
+                    raise PlatformValidationError(
+                        "Shapefile points require one known coordinate system",
+                        code="EXPORT_CRS",
+                    )
+            visible = [
+                k
+                for k in (
+                    fields if fields is not None else (records[0] if records else [])
+                )
+                if not k.startswith("_")
+            ]
+            names = [
+                k[:10]
+                .upper()
+                .replace(" ", "_")
+                .encode("utf-8")[:10]
+                .decode("utf-8", "ignore")
+                for k in visible
+            ]
+            if (
+                not names
+                or any(not n or "\x00" in n for n in names)
+                or len(set(names)) != len(names)
+            ):
+                raise PlatformValidationError(
+                    "Shapefile requires distinct DBF names within 10 bytes",
+                    code="EXPORT_DBF_FIELDS",
+                )
             shp, shx, dbf = io.BytesIO(), io.BytesIO(), io.BytesIO()
             writer = shapefile.Writer(
                 shp=shp, shx=shx, dbf=dbf, shapeType=shapefile.POINT
             )
-            visible = (
-                [key for key in records[0] if not key.startswith("_")]
-                if records
-                else []
-            )
-            for key in visible:
-                writer.field(key[:10].upper(), "C", size=254)
-            for record in records:
-                x, y = record.get("_native_x"), record.get("_native_y")
-                if x is None or y is None:
-                    continue
-                writer.point(float(x), float(y))
-                writer.record(*[str(record.get(key) or "")[:254] for key in visible])
-            writer.close()
-            srid = next(
-                (r.get("_native_crs") for r in records if r.get("_native_crs")), None
-            )
-            prj = ""
-            if srid:
-                prj = (
-                    self.session.execute(
-                        text(
-                            "SELECT COALESCE(srtext,'') FROM spatial_ref_sys WHERE srid=:srid"
-                        ),
-                        {"srid": int(srid)},
-                    ).scalar_one_or_none()
-                    or ""
+            for name in names:
+                writer.field(name, "C", size=254)
+            for record in spatial:
+                writer.point(float(record["_native_x"]), float(record["_native_y"]))
+                writer.record(
+                    *[
+                        str(record.get(key) or "")
+                        .encode("utf-8")[:254]
+                        .decode("utf-8", "ignore")
+                        for key in visible
+                    ]
                 )
+            writer.close()
             archive_data = io.BytesIO()
             with zipfile.ZipFile(archive_data, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("house_numbers.shp", shp.getvalue())
                 archive.writestr("house_numbers.shx", shx.getvalue())
                 archive.writestr("house_numbers.dbf", dbf.getvalue())
                 archive.writestr("house_numbers.prj", prj)
+                archive.writestr("house_numbers.cpg", "UTF-8")
             return archive_data.getvalue(), "zip", "application/zip"
         raise PlatformValidationError("unsupported export format")
 
@@ -511,7 +546,7 @@ class HouseNumberingExportService:
             records = self._private_records(fields, purpose or "")
         else:
             records = self._public_records(fields)
-        data, ext, content_type = self._encode(records, output_format)
+        data, ext, content_type = self._encode(records, output_format, fields)
         artifact = put_module_artifact(
             self.context,
             namespace=(
@@ -536,7 +571,7 @@ class HouseNumberingExportService:
             },
         )
         self.session.commit()
-        return {
+        receipt = {
             "artifact_id": str(artifact.id),
             "filename": artifact.filename,
             "content_type": artifact.content_type,
@@ -545,6 +580,12 @@ class HouseNumberingExportService:
             "record_count": len(records),
             "include_private": include_private,
         }
+        if output_format == "shapefile_zip":
+            receipt["feature_count"] = sum(
+                r.get("_native_x") is not None and r.get("_native_y") is not None
+                for r in records
+            )
+        return receipt
 
     def download(self, artifact_id: UUID) -> tuple[dict[str, Any], bytes]:
         self.repo.prepare("read")

@@ -4,8 +4,72 @@ use openvietgis_api_rust::{build_router, init_tracing, AppConfig, AppState};
 use ovg_storage::DbPool;
 use tokio::net::TcpListener;
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--house-numbering-import")) {
+        if args.next().is_some() {
+            return Err("unexpected import argument".into());
+        }
+        #[cfg(feature = "house-numbering")]
+        return openvietgis_api_rust::house_numbering_import_cli();
+        #[cfg(not(feature = "house-numbering"))]
+        return Err("house-numbering module is disabled".into());
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--house-numbering-export")) {
+        if args.next().is_some() {
+            return Err("unexpected export argument".into());
+        }
+        #[cfg(feature = "house-numbering")]
+        return openvietgis_api_rust::house_numbering_export_cli();
+        #[cfg(not(feature = "house-numbering"))]
+        return Err("house-numbering module is disabled".into());
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--cad-adapter")) {
+        let interpreter = args.next().ok_or("missing CAD interpreter")?;
+        if args.next().is_some() {
+            return Err("unexpected CAD adapter argument".into());
+        }
+        return openvietgis_api_rust::cad_adapter_cli(std::path::Path::new(&interpreter));
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--connector-transfer")) {
+        let dir = args.next().ok_or("missing connector working directory")?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return openvietgis_api_rust::connector_transfer_cli(std::path::Path::new(&dir));
+    }
+    let shapefile = mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-shapefile"));
+    if shapefile || mode.as_deref() == Some(std::ffi::OsStr::new("--inspect-geopackage")) {
+        let request = args.next().ok_or("missing inspection request")?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        let path = std::path::Path::new(&request);
+        return if shapefile {
+            openvietgis_api_rust::inspect_shapefile_request(path)
+        } else {
+            openvietgis_api_rust::inspect_file_request(path)
+        };
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--read-field-snapshot")) {
+        let path = args.next().ok_or("missing GeoPackage")?;
+        let digest = args.next().ok_or("missing digest")?;
+        if args.next().is_some() {
+            return Err("unexpected argument".into());
+        }
+        return openvietgis_api_rust::field_snapshot::write_verified(
+            std::path::Path::new(&path),
+            digest.to_str().ok_or("invalid digest")?,
+            std::io::stdout().lock(),
+        );
+    }
+    openvietgis_api_rust::field_snapshot::register_current_server()?;
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env();
     init_tracing(config.log_json);
 

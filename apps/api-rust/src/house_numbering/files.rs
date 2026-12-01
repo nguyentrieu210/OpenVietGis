@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use uuid::Uuid;
 
-const MAX_IMPORT: usize = 25 * 1024 * 1024;
+pub(super) const MAX_IMPORT: usize = 25 * 1024 * 1024;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
@@ -237,30 +237,52 @@ async fn import_evidence(
             ));
         }
     }
-    let result = super::file_codec::run(
-        &json!({"action":"parse","format":format,"fingerprint_options":
-        {"source_format":format,"origin":origin,"mapping":mapping,"source_crs":source_crs}}),
-        Some(data),
-        true,
-    )
-    .await?;
-    let parsed: Value = serde_json::from_slice(&result)
-        .map_err(|_| AppError::internal("invalid import codec output"))?;
-    let fp = parsed["fingerprint"]
-        .as_str()
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| AppError::internal("invalid import fingerprint"))?;
-    let rows = parsed["rows"]
-        .as_array()
-        .filter(|r| r.len() <= 50000)
-        .ok_or_else(|| AppError::internal("invalid import rows"))?;
-    if let Some(batch) = store::import_lock(&mut edit, fp).await? {
+    let options =
+        json!({"source_format":format,"origin":origin,"mapping":mapping,"source_crs":source_crs});
+    let mut canonical = String::new();
+    crate::transfers::codec::push_canonical(&mut canonical, &options);
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::new()
+            .chain_update(data)
+            .chain_update([0])
+            .chain_update(canonical.as_bytes())
+            .finalize()
+    );
+    if let Some(batch) = store::import_lock(&mut edit, &fingerprint).await? {
         edit.commit().await?;
         return Ok((
             StatusCode::CREATED,
             Json(json!({"batch":batch,"replayed":true,"rejections":[]})),
         ));
     }
+    let result =
+        super::file_codec::run(&json!({"action":"parse","format":format}), Some(data), true)
+            .await?;
+    let parsed: Value = serde_json::from_slice(&result)
+        .map_err(|_| AppError::internal("invalid import codec output"))?;
+    let rows = parsed["rows"]
+        .as_array()
+        .filter(|r| r.len() <= 50000)
+        .ok_or_else(|| AppError::internal("invalid import rows"))?;
+    let row_numbers: Option<Vec<u32>> = if matches!(format, "csv" | "xlsx" | "shapefile_zip") {
+        let numbers = parsed["row_numbers"]
+            .as_array()
+            .filter(|numbers| numbers.len() == rows.len())
+            .ok_or_else(|| AppError::internal("invalid import row numbers"))?;
+        Some(
+            numbers
+                .iter()
+                .map(|n| {
+                    n.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| AppError::internal("invalid import row number"))
+                })
+                .collect::<Result<_, _>>()?,
+        )
+    } else {
+        None
+    };
     let artifact = PendingArtifact::create(
         &state.config.artifact_store_dir,
         &edit,
@@ -275,7 +297,7 @@ async fn import_evidence(
         audit_actor(&auth),
         store::ImportEvidence {
             filename,
-            fingerprint: fp,
+            fingerprint: &fingerprint,
             format,
             origin,
             source_crs,
@@ -284,6 +306,7 @@ async fn import_evidence(
             default_confidence,
             encoding: &parsed["encoding"],
             rows,
+            row_numbers: row_numbers.as_deref(),
             artifact_id: artifact.id,
         },
     )
@@ -538,7 +561,13 @@ async fn create_export(
     )
     .await?;
     let count = rows.len();
-    let bytes=super::file_codec::run(&json!({"action":"export","rows":rows,"fields":request.fields,"format":request.output_format,"prj":prj}),None,false).await?;
+    let point_count = (request.output_format == "shapefile_zip").then(|| {
+        rows.iter()
+            .filter(|r| !r["_native_x"].is_null() && !r["_native_y"].is_null())
+            .count()
+    });
+    let payload = json!({"action":"export","rows":rows,"fields":request.fields,"format":request.output_format,"prj":prj});
+    let bytes = super::file_codec::run(&payload, None, false).await?;
     let namespace = if request.include_private {
         "house-numbering-private-exports"
     } else {
@@ -560,13 +589,12 @@ async fn create_export(
     store::audit_export(&mut read,audit_actor(&auth),artifact.id,json!({"format":request.output_format,"fields":request.fields,"include_private":request.include_private,"record_count":count,"sha256":artifact.sha})).await?;
     read.commit().await?;
     let meta = artifact.finish();
-    Ok((
-        StatusCode::CREATED,
-        Json(
-            json!({"artifact_id":meta["id"],"filename":meta["filename"],"content_type":meta["content_type"],
-        "byte_size":meta["byte_size"],"sha256":meta["sha256"],"record_count":count,"include_private":request.include_private}),
-        ),
-    ))
+    let mut receipt = json!({"artifact_id":meta["id"],"filename":meta["filename"],"content_type":meta["content_type"],
+        "byte_size":meta["byte_size"],"sha256":meta["sha256"],"record_count":count,"include_private":request.include_private});
+    if let Some(points) = point_count {
+        receipt["feature_count"] = json!(points);
+    }
+    Ok((StatusCode::CREATED, Json(receipt)))
 }
 
 async fn packet(
@@ -598,16 +626,8 @@ async fn packet(
     if rows.is_empty() {
         return Err(invalid("EMPTY_PROPOSAL", "Proposal has no items"));
     }
-    if kind == "plates"
-        && (proposal["status"] != "approved"
-            || proposal["rule_status"] != "authoritative"
-            || proposal["authority_ref"].as_str().is_none_or(str::is_empty))
-    {
-        return Err(AppError::conflict(
-            "APPROVAL_REQUIRED",
-            "Approved proposal and authoritative rule are required",
-        )
-        .into());
+    if kind == "plates" {
+        super::file_codec::check_plate_approval(&proposal)?;
     }
     if matches!(kind, "appendix" | "plates") {
         let start = usize::try_from(offset)
@@ -625,19 +645,8 @@ async fn packet(
             });
         }
     }
-    if kind == "plates"
-        && rows.iter().any(|r| {
-            r["number_kind"] != "approved"
-                || !r["retired_at"].is_null()
-                || r["building_state"] != "active"
-                || r["number_text"] != r["proposed_number"]
-        })
-    {
-        return Err(AppError::conflict(
-            "STALE_APPROVAL",
-            "An approved number was changed or retired",
-        )
-        .into());
+    if kind == "plates" {
+        super::file_codec::check_plate_numbers(&rows)?;
     }
     let bytes=super::file_codec::run(&json!({"action":"packet","proposal":proposal,"rows":rows,"kind":kind,"org":org,"project":project}),None,false).await?;
     read.commit().await?;

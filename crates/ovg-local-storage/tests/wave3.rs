@@ -35,3 +35,41 @@ fn track_segments_recover_and_gpx(){
  s.track_state(t,"finish").unwrap();assert!(s.append_fix(t,&f).is_err());let g=s.track_gpx(t).unwrap();
  assert_eq!(g.matches("<trkseg>").count(),2);assert!(g.contains("A &amp; B"));assert!(g.contains("2023-11-14T22:13:20.000Z"));drop(s);std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn attribute_cursor_only_points_to_another_matching_row() {
+    let dir = temp();
+    let store = LocalStore::open(&dir.join("pages.gpkg"), 64 * 1024 * 1024).unwrap();
+    let edit = |name: &str| Edit {
+        feature_id: Uuid::new_v4(), expected_revision: 0,
+        wkb: Some(edit::draft("point", &[106., 10.]).unwrap()), attributes: json!({"name":name})
+    };
+    store.commit_edit(Uuid::new_v4(), &[edit("Mốc A"), edit("Loại khác"), edit("Mốc B")]).unwrap();
+    let (first, next) = store.attribute_page_with_cursor(0, 1, "Mốc").unwrap();
+    let first: Vec<Value> = serde_json::from_str(&first).unwrap();
+    assert_eq!(first[0]["attributes"]["name"], "Mốc A");
+    let (last, end) = store.attribute_page_with_cursor(next.unwrap(), 1, "Mốc").unwrap();
+    let last: Vec<Value> = serde_json::from_str(&last).unwrap();
+    assert_eq!(last[0]["attributes"]["name"], "Mốc B");
+    assert_eq!(end, None);
+    assert_eq!(store.attribute_page_with_cursor(0, 2, "Mốc").unwrap().1, None);
+    assert_eq!(store.attribute_page_with_cursor(0, 100, "Mốc").unwrap().1, None);
+    assert_eq!(store.attribute_page_with_cursor(0, 100, "absent").unwrap(), ("[]".into(), None));
+    // The byte cap may split a page even when its row limit is not reached.
+    let payload = "x".repeat(240_000);
+    for index in 0..5 {
+        let mut row = edit("payload");
+        row.attributes = json!({"name": "payload", "index": index, "data": payload});
+        store.commit_edit(Uuid::new_v4(), &[row]).unwrap();
+    }
+    let (rows, next) = store.attribute_page_with_cursor(0, 100, "payload").unwrap();
+    let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+    assert_eq!(rows.len(), 4);
+    let (rows, end) = store.attribute_page_with_cursor(next.unwrap(), 100, "payload").unwrap();
+    let rows: Vec<Value> = serde_json::from_str(&rows).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["attributes"]["index"], 4);
+    assert_eq!(end, None);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}

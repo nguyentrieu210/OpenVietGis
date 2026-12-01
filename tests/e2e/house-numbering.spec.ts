@@ -50,7 +50,7 @@ test("House Numbering official module lifecycle and seven UI journeys", async ({
 
   // US3 — proposal workflow surface.
   await page.getByRole("button", { name: "Phương án", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Tạo draft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tạo dự thảo" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Trình duyệt" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Phê duyệt" })).toBeVisible();
 

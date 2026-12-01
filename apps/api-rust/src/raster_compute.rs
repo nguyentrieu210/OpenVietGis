@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -36,9 +37,6 @@ const MAX_OUTPUT: usize = 128 * MIB;
 const WORKER: &str = include_str!("../../api/openvietgis_api/adapters/formats/raster_worker.py");
 const PERSISTENT: &str =
     include_str!("../../api/openvietgis_api/adapters/formats/persistent_raster_worker.py");
-const GEOREF: &str =
-    include_str!("../../api/openvietgis_api/adapters/formats/georeference_worker.py");
-const TERRAIN: &str = include_str!("../../api/openvietgis_api/adapters/formats/terrain_worker.py");
 static GATE: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn router() -> Router<AppState> {
@@ -185,8 +183,6 @@ async fn worker(
     for (name, source) in [
         ("raster_worker.py", WORKER),
         ("persistent_raster_worker.py", PERSISTENT),
-        ("terrain_worker.py", TERRAIN),
-        ("georeference_worker.py", GEOREF),
     ] {
         tokio::fs::write(scratch.path(name), source)
             .await
@@ -205,14 +201,50 @@ async fn worker(
         .env("GDAL_NUM_THREADS", "1")
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-        .env("GDAL_PAM_ENABLED", "NO")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .env("GDAL_PAM_ENABLED", "NO");
     if persistent {
         cmd.env("OVG_RASTER_PERSIST", "1");
     }
+    run_worker(cmd, scratch, seconds, output_limit).await
+}
+
+async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
+    let worker = std::env::current_exe()
+        .map_err(|_| invalid("Raster worker unavailable"))?
+        .with_file_name(format!("ovg-raster-worker{}", std::env::consts::EXE_SUFFIX));
+    let mut cmd = tokio::process::Command::new(worker);
+    cmd.args(args)
+        .current_dir(&scratch.0)
+        .env_clear()
+        .env("HOME", &scratch.0)
+        .env("LANG", "C.UTF-8")
+        .env("OPENBLAS_NUM_THREADS", "1")
+        .env("OMP_NUM_THREADS", "1");
+    // Deployment-owned paths locate the native GDAL/PROJ resources. No request fields become environment variables.
+    for key in ["GDAL_DATA", "PROJ_DATA", "PROJ_LIB"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    run_worker(cmd, scratch, 28, output_limit).await
+}
+
+async fn run_worker(
+    mut cmd: tokio::process::Command,
+    scratch: &Scratch,
+    seconds: u64,
+    output_limit: usize,
+) -> Result<Value> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     let mut child = cmd
         .spawn()
         .map_err(|_| invalid("Raster worker unavailable or resource limit exceeded"))?;
@@ -430,27 +462,23 @@ async fn analyze(
     let scratch = Scratch::create()?;
     let src = scratch.stage("source.tif", source, 32 * MIB).await?;
     let second = match other {
-        Some(bytes) => scratch
-            .stage("second.tif", bytes, 32 * MIB)
-            .await?
-            .to_string_lossy()
-            .into_owned(),
-        None => "-".to_owned(),
+        Some(bytes) => scratch.stage("second.tif", bytes, 32 * MIB).await?,
+        None => PathBuf::from("-"),
     };
     let output = scratch.path("result.tif");
-    let mut value = worker(
+    let a = a.to_string();
+    let b = b.to_string();
+    let mut value = native_worker(
         &scratch,
-        "raster_worker.py",
         &[
-            src.to_string_lossy().into_owned(),
-            second,
-            method.to_owned(),
-            a.to_string(),
-            b.to_string(),
-            output.to_string_lossy().into_owned(),
+            OsStr::new("--analyze"),
+            src.as_os_str(),
+            second.as_os_str(),
+            OsStr::new(method),
+            OsStr::new(&a),
+            OsStr::new(&b),
+            output.as_os_str(),
         ],
-        false,
-        28,
         4 * MIB,
     )
     .await?;
@@ -508,24 +536,31 @@ async fn georeference(
     };
     let scratch = Scratch::create()?;
     let src = scratch.stage("source.tif", source, 32 * MIB).await?;
-    let cfg = scratch.path("georef.json");
-    tokio::fs::write(&cfg, config.to_string())
-        .await
-        .map_err(|_| invalid("Raster workspace unavailable"))?;
     let output = scratch.path("result.tif");
-    let mut result = worker(
-        &scratch,
-        "georeference_worker.py",
-        &[
-            src.to_string_lossy().into_owned(),
-            cfg.to_string_lossy().into_owned(),
-            output.to_string_lossy().into_owned(),
-        ],
-        false,
-        28,
-        4 * MIB,
-    )
-    .await?;
+    let mut result = if mode == "inspect" {
+        native_worker(
+            &scratch,
+            &[OsStr::new("--inspect"), src.as_os_str()],
+            4 * MIB,
+        )
+        .await?
+    } else {
+        let cfg = scratch.path("georef.json");
+        tokio::fs::write(&cfg, config.to_string())
+            .await
+            .map_err(|_| invalid("Raster workspace unavailable"))?;
+        native_worker(
+            &scratch,
+            &[
+                OsStr::new("--solve"),
+                src.as_os_str(),
+                cfg.as_os_str(),
+                output.as_os_str(),
+            ],
+            4 * MIB,
+        )
+        .await?
+    };
     if result["source_sha256"].as_str() != Some(digest.as_str()) {
         return Err(invalid("Raster source digest mismatch"));
     }
@@ -983,15 +1018,7 @@ async fn terrain(
     read.commit().await?;
     let scratch = Scratch::create()?;
     let source = scratch.stage("source.tif", &data, MAX_INPUT).await?;
-    let mut result = worker(
-        &scratch,
-        "terrain_worker.py",
-        &[source.to_string_lossy().into_owned()],
-        false,
-        28,
-        1_000_000,
-    )
-    .await?;
+    let mut result = native_worker(&scratch, &[source.as_os_str()], 1_000_000).await?;
     let mut read = authorize(&state, &auth, (org, project), false).await?;
     if raster::file_size(&mut read, layer).await?.is_none() {
         return Err(detail(

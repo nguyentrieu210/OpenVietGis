@@ -1,6 +1,5 @@
 import {useEffect,useRef,useState} from "react";
 import {attachDeveloperV2,decideDeveloperV2,exportDeveloperV2,getDeveloperV2,listDeveloperV2,loadCsrfToken,withdrawDeveloperV2,type ApiClient,type DeveloperState,type DeveloperV2Submission} from "@openvietgis/client-sdk";
-import signerUrl from "../../../../packages/plugin-sdk/contribution_sign.py?url&no-inline";
 
 function download(name:string,value:string){
  const url=URL.createObjectURL(new Blob([value],{type:"application/octet-stream"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -20,7 +19,14 @@ export function DeveloperV2Panel({client,state,review}:{client:ApiClient;state:D
  const exportBundle=()=>{if(!detail)return;void run(async current=>{const r=await exportDeveloperV2(client,detail.submission_id);if(current()){download("publisher-bundle.json",JSON.stringify(r.bundle,null,2));download("publisher-public.txt",r.publisher_public_key+"\n");setMessage("Đã xuất gói đã duyệt. Ký review và catalog ngoại tuyến trước khi phát hành.")}})};
  return <section className="publisher-panel"><h2>{review?"Kiểm duyệt declarative v2":"Gói plugin declarative v2"}</h2>
  <p>Gói không chứa mã thực thi tải về. Hồ sơ được gắn với đúng manifest v1, ký bằng Ed25519. Không tải khóa riêng lên website.</p>
- <a className="publisher-link" href={signerUrl} download="contribution_sign.py">Tải công cụ ký v2</a>
+ <details><summary>Ký gói v2 trên máy</summary>
+ <p>Trong thư mục mã nguồn OpenVietGIS, cài công cụ vào máy một lần.</p>
+ <pre>cargo install --locked --path tools/plugin-key-rotation-rust --bin marketplace-sign</pre>
+ {review ? <><p>Dùng khóa của đơn vị duyệt để ký gói đã kiểm tra. Dùng cùng số kỳ phát hành khi ghép các gói vào catalog.</p>
+ <pre>{"marketplace-sign review publisher-bundle.json publisher-public.txt operator.pem 2 reviewed.json\nmarketplace-sign assemble operator.pem 2 catalog.json reviewed.json"}</pre></>
+ : <><p>Đặt các tài nguyên khai báo trong thư mục assets. Gửi tệp publisher-bundle.json được tạo ở bước này.</p>
+ <pre>marketplace-sign publisher envelope.json manifest.json contribution.json assets publisher-private.pem publisher-bundle.json</pre></>}
+ </details>
  {!review&&state.publisher&&<><label>Hồ sơ manifest v1<select value={parent} disabled={busy} onChange={e=>setParent(e.target.value)}><option value="">Chọn phiên bản</option>{state.submissions.filter(r=>r.status==="pending"||r.status==="approved").map(r=><option key={r.id} value={r.id}>{r.manifest.extension_key} · {r.manifest.version}</option>)}</select></label>
  <label>Gói JSON đã ký<textarea rows={5} maxLength={524288} value={bundle} disabled={busy} onChange={e=>setBundle(e.target.value)}/></label>
  <label>Chọn tệp bundle<input type="file" accept=".json,application/json" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];if(file&&file.size<=524288)setBundle(await file.text());else setMessage("Giới hạn gói 512 KiB.");e.target.value=""}}/></label>

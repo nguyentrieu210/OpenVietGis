@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
-import 'package:openvietgis_plugin_sdk/src/universal_runtime.dart';
-import 'package:openvietgis_plugin_sdk/src/universal_session.dart';
+import 'package:openvietgis_plugin_sdk/universal.dart';
 import 'package:openvietgis_plugin_renderer/universal_panel.dart';
 import 'package:openvietgis_mobile/features/cloud/mobile_signin.dart';
 

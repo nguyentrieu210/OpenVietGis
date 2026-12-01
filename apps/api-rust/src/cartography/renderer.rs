@@ -822,14 +822,14 @@ fn coord_seq(value: &Value, to_px: &dyn Fn(f64, f64) -> (f64, f64)) -> Vec<(f64,
 
 // ----- Pure-Rust RGB Canvas & Primitives -----
 
-struct Canvas {
+pub(crate) struct Canvas {
     width: usize,
     height: usize,
-    rgb: Vec<u8>,
+    pub(crate) rgb: Vec<u8>,
 }
 
 impl Canvas {
-    fn new(width: u32, height: u32, bg: [u8; 3]) -> Self {
+    pub(crate) fn new(width: u32, height: u32, bg: [u8; 3]) -> Self {
         let w = width as usize;
         let h = height as usize;
         let mut rgb = Vec::with_capacity(w * h * 3);
@@ -922,7 +922,7 @@ impl Canvas {
         }
     }
 
-    fn stroke_circle(
+    pub(crate) fn stroke_circle(
         &mut self,
         cx: f64,
         cy: f64,
@@ -947,7 +947,7 @@ impl Canvas {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_line(
+    pub(crate) fn draw_line(
         &mut self,
         x0: f64,
         y0: f64,
@@ -1072,8 +1072,20 @@ impl Canvas {
         color: [u8; 3],
         clip: Option<[i32; 4]>,
     ) {
+        self.draw_text_at_size(x, y, text, color, TEXT_EM_PX, clip);
+    }
+
+    pub(crate) fn draw_text_at_size(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: [u8; 3],
+        size: f32,
+        clip: Option<[i32; 4]>,
+    ) {
         let font = text_font();
-        let (glyphs, _) = layout_text(&font, text, x as f32, y as f32);
+        let (glyphs, _) = layout_text(&font, text, x as f32, y as f32, size);
         for glyph in glyphs {
             let Some(outlined) = font.outline_glyph(glyph) else {
                 continue;
@@ -1134,9 +1146,9 @@ fn text_font() -> FontRef<'static> {
 
 /// Lays out `text` with its top (ascender) at `y`, like Pillow's default "la" anchor.
 /// Returns positioned glyphs and the caret x after the last glyph.
-fn layout_text(font: &FontRef<'_>, text: &str, x: f32, y: f32) -> (Vec<Glyph>, f32) {
+fn layout_text(font: &FontRef<'_>, text: &str, x: f32, y: f32, size: f32) -> (Vec<Glyph>, f32) {
     let upem = font.units_per_em().unwrap_or(1000.0);
-    let scaled = font.as_scaled(PxScale::from(TEXT_EM_PX * font.height_unscaled() / upem));
+    let scaled = font.as_scaled(PxScale::from(size * font.height_unscaled() / upem));
     let baseline = y + scaled.ascent();
     let mut caret = x;
     let mut prev: Option<GlyphId> = None;
@@ -1154,7 +1166,9 @@ fn layout_text(font: &FontRef<'_>, text: &str, x: f32, y: f32) -> (Vec<Glyph>, f
 }
 
 fn text_width(text: &str) -> i32 {
-    layout_text(&text_font(), text, 0.0, 0.0).1.ceil() as i32
+    layout_text(&text_font(), text, 0.0, 0.0, TEXT_EM_PX)
+        .1
+        .ceil() as i32
 }
 
 // ----- PNG and PDF encoders -----
@@ -1173,7 +1187,7 @@ fn push_png_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-fn encode_png(width: u32, height: u32, dpi: u16, rgb: &[u8]) -> Vec<u8> {
+pub(crate) fn encode_png(width: u32, height: u32, dpi: u16, rgb: &[u8]) -> Vec<u8> {
     let row_bytes = width as usize * 3;
     let mut scanlines = Vec::with_capacity((row_bytes + 1) * height as usize);
     for row in rgb.chunks_exact(row_bytes) {

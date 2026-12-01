@@ -1,8 +1,6 @@
-//! Native-only HTTPS candidate. Access credentials must be supplied by the
-//! reviewed human auth host, never IPC. No refresh or retry of writes here.
-//! A valid token *shape* is not proof of identity; the server must authenticate it.
-use crate::{Error, HumanTransport, Response, Route, LIMIT, R};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+//! Native-only HTTPS. Credentials are supplied by the trusted human auth host,
+//! never renderer IPC. Fixed route owners decide every URL and request shape.
+use crate::{authority::Authority, Error, HumanTransport, Response, Route, LIMIT, R};
 use ovg_managed_mobile::{sync::Commit, Scope};
 use std::{
     io::Read,
@@ -20,17 +18,9 @@ pub struct NativeHttps {
     wall_expiry: i64,
     last_wall: i64,
     agent: Agent,
+    authority: Authority,
 }
-fn valid_access(raw: &str) -> bool {
-    raw.strip_prefix("ovg_ma_").is_some_and(|v| {
-        v.len() == 43
-            && URL_SAFE_NO_PAD
-                .decode(v)
-                .ok()
-                .is_some_and(|b| b.len() == 32)
-    })
-}
-fn agent() -> Agent {
+pub(crate) fn agent() -> Agent {
     Agent::config_builder()
         .https_only(true)
         .proxy(None)
@@ -44,29 +34,219 @@ fn agent() -> Agent {
         .build()
         .into()
 }
-fn limited_read(mut reader: impl Read) -> R<Vec<u8>> {
+/// Only an explicitly built isolated Windows QA package can map its
+/// reserved .invalid issuer to loopback. Native TLS still verifies the
+/// hostname, validity and certificate chain against the build-pinned CA.
+pub(crate) fn deployment_agent() -> R<Agent> {
+    if option_env!("OVG_MANAGED_QA_LOOPBACK").is_none() {
+        return Ok(agent());
+    }
+    #[cfg(all(windows, debug_assertions))]
+    {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ovg_desktop_managed_bridge::enrollment::EnrollmentProfile;
+        use ureq::{
+            config::Config,
+            http::Uri,
+            tls::{Certificate, RootCerts, TlsConfig},
+            unversioned::{
+                resolver::{ResolvedSocketAddrs, Resolver},
+                transport::{DefaultConnector, NextTimeout},
+            },
+        };
+        #[derive(Debug)]
+        struct Loopback {
+            host: String,
+            port: u16,
+        }
+        impl Resolver for Loopback {
+            fn resolve(
+                &self,
+                uri: &Uri,
+                _: &Config,
+                _: NextTimeout,
+            ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+                if uri.scheme_str() != Some("https")
+                    || uri.host() != Some(self.host.as_str())
+                    || uri.port_u16().is_some_and(|p| p != 443)
+                {
+                    return Err(ureq::Error::HostNotFound);
+                }
+                let mut result = self.empty();
+                result.push(std::net::SocketAddr::from(([127, 0, 0, 1], self.port)));
+                Ok(result)
+            }
+        }
+        let profile = EnrollmentProfile::configured().map_err(|_| Error::Locked)?;
+        let qa = profile.qa_loopback().ok_or(Error::Locked)?;
+        let host = url::Url::parse(&profile.origin)
+            .map_err(|_| Error::Locked)?
+            .host_str()
+            .ok_or(Error::Locked)?
+            .to_owned();
+        if !host.ends_with(".invalid") {
+            return Err(Error::Locked);
+        }
+        let pem = STANDARD
+            .decode(&qa.ca_pem_base64)
+            .map_err(|_| Error::Locked)?;
+        let ca = Certificate::from_pem(&pem).map_err(|_| Error::Locked)?;
+        let config = Agent::config_builder()
+            .https_only(true)
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .timeout_connect(Some(Duration::from_secs(8)))
+            .max_response_header_size(32 * 1024)
+            .max_idle_connections(0)
+            .max_idle_connections_per_host(0)
+            .tls_config(
+                TlsConfig::builder()
+                    .root_certs(RootCerts::new_with_certs(&[ca]))
+                    .build(),
+            )
+            .build();
+        return Ok(Agent::with_parts(
+            config,
+            DefaultConnector::default(),
+            Loopback {
+                host,
+                port: qa.port,
+            },
+        ));
+    }
+    #[cfg(not(all(windows, debug_assertions)))]
+    Err(Error::Locked)
+}
+fn read_limit(mut reader: impl Read, limit: usize) -> R<Vec<u8>> {
     let mut bytes = Vec::new();
     reader
         .by_ref()
-        .take((LIMIT + 1) as u64)
+        .take((limit + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::Offline)?;
-    if bytes.len() > LIMIT {
+    if bytes.len() > limit {
         return Err(Error::Invalid);
     }
     Ok(bytes)
 }
+#[cfg(test)]
+fn limited_read(reader: impl Read) -> R<Vec<u8>> {
+    read_limit(reader, LIMIT)
+}
+pub(crate) fn authorization(token: &str) -> R<HeaderValue> {
+    if !crate::auth::opaque(token, "ovg_ma_") {
+        return Err(Error::Invalid);
+    }
+    let raw = Zeroizing::new(format!("Bearer {token}"));
+    let mut value = HeaderValue::from_str(&raw).map_err(|_| Error::Invalid)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+/// Private helper: callers construct only fixed auth or scoped managed routes.
+/// No redirects, cookies, proxy, retries, arbitrary headers or error-body echo.
+pub(crate) fn json_request(
+    agent: &Agent,
+    url: url::Url,
+    auth: Option<HeaderValue>,
+    body: Option<&[u8]>,
+    limit: usize,
+) -> R<Response> {
+    if limit > LIMIT || body.is_some_and(|b| b.len() > LIMIT) {
+        return Err(Error::Invalid);
+    }
+    let response = match body {
+        Some(bytes) => {
+            let mut request = agent
+                .post(url.as_str())
+                .header("accept", "application/json")
+                .header("accept-encoding", "identity")
+                .header("content-type", "application/json")
+                .header("connection", "close");
+            if let Some(auth) = auth {
+                request = request.header(header::AUTHORIZATION, auth);
+            }
+            request.send(bytes)
+        }
+        None => {
+            let mut request = agent
+                .get(url.as_str())
+                .header("accept", "application/json")
+                .header("accept-encoding", "identity")
+                .header("connection", "close");
+            if let Some(auth) = auth {
+                request = request.header(header::AUTHORIZATION, auth);
+            }
+            request.call()
+        }
+    };
+    let mut response = response.map_err(|_| Error::Offline)?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Ok(Response {
+            status,
+            final_url: url,
+            content_type: String::new(),
+            bytes: Vec::new(),
+        });
+    }
+    if response
+        .headers()
+        .get("content-encoding")
+        .is_some_and(|v| v != "identity")
+        || response.headers().get("content-length").is_some_and(|v| {
+            v.to_str()
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .is_none_or(|n| n > limit)
+        })
+    {
+        return Err(Error::Invalid);
+    }
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
+        })
+    {
+        return Err(Error::Invalid);
+    }
+    let bytes = read_limit(response.body_mut().as_reader(), limit)?;
+    Ok(Response {
+        status,
+        final_url: url,
+        content_type: "application/json".into(),
+        bytes,
+    })
+}
 impl NativeHttps {
-    /// Only after trusted host exchange, nonce/issuer/audience and subject/device
-    /// validation. The lifetime is a conservative bound supplied by that host.
-    /// There is no constructor reachable from a WebView or command-line token.
+    /// Only after native exchange validates issuer/audience and subject/device.
+    /// The lifetime is a conservative bound supplied by that host.
     pub fn from_verified_host(
         scope: Scope,
         token: Zeroizing<String>,
         lifetime: Duration,
     ) -> R<Self> {
+        Self::with_agent(scope, token, lifetime, agent(), Authority::default())
+    }
+    pub(crate) fn with_agent(
+        scope: Scope,
+        token: Zeroizing<String>,
+        lifetime: Duration,
+        agent: Agent,
+        authority: Authority,
+    ) -> R<Self> {
         scope.validate()?;
-        if !valid_access(&token) || lifetime.is_zero() || lifetime > Duration::from_secs(600) {
+        if !authority.active()
+            || !crate::auth::opaque(&token, "ovg_ma_")
+            || lifetime.is_zero()
+            || lifetime > Duration::from_secs(600)
+        {
             return Err(Error::Invalid);
         }
         let w = crate::clock::wall()?;
@@ -78,19 +258,24 @@ impl NativeHttps {
                 .checked_add(i64::try_from(lifetime.as_millis()).map_err(|_| Error::Invalid)?)
                 .ok_or(Error::Invalid)?,
             last_wall: w,
-            agent: agent(),
+            agent,
+            authority,
         })
     }
     fn check_expiry(&mut self) -> R<()> {
+        if !self.active() {
+            self.invalidate();
+            return Err(Error::Locked);
+        }
         let w = match crate::clock::wall() {
             Ok(w) => w,
             Err(_) => {
-                self.close();
+                self.invalidate();
                 return Err(Error::Locked);
             }
         };
         if Instant::now() >= self.expires || w < self.last_wall || w >= self.wall_expiry {
-            self.close();
+            self.invalidate();
             return Err(Error::Locked);
         }
         self.last_wall = w;
@@ -98,11 +283,7 @@ impl NativeHttps {
     }
     fn authorization(&mut self) -> R<HeaderValue> {
         self.check_expiry()?;
-        let t = self.token.as_ref().ok_or(Error::Locked)?;
-        let raw = Zeroizing::new(format!("Bearer {}", t.as_str()));
-        let mut h = HeaderValue::from_str(&raw).map_err(|_| Error::Invalid)?;
-        h.set_sensitive(true);
-        Ok(h)
+        authorization(self.token.as_ref().ok_or(Error::Locked)?)
     }
 }
 impl HumanTransport for NativeHttps {
@@ -112,97 +293,63 @@ impl HumanTransport for NativeHttps {
     fn close(&mut self) {
         self.token.take();
     }
+    fn active(&self) -> bool {
+        self.authority.active() && self.token.is_some()
+    }
+    fn invalidate(&mut self) {
+        self.authority.invalidate();
+        self.close();
+    }
     fn request(&mut self, route: &Route, body: Option<&[u8]>) -> R<Response> {
         let url = route.url(&self.scope)?;
-        // Validate exact persisted commit bytes without reserializing them.
+        // Inspect exact durable commit bytes without reserializing them.
         match (route, body) {
-            (Route::Commit, Some(b)) if b.len() <= LIMIT => {
+            (Route::Commit, Some(b)) if b.len() <= crate::COMMIT_LIMIT => {
                 let c: Commit = serde_json::from_slice(b).map_err(|_| Error::Invalid)?;
                 c.validate()?;
                 if c.session_id != self.scope.session
                     || c.allow_deletes
+                    || c.operations.len() > 16
                     || c.operations.iter().any(|o| o["op_type"] == "delete")
                 {
                     return Err(Error::Invalid);
                 }
             }
-            (Route::Commit, _) | (_, Some(_)) => return Err(Error::Invalid),
+            (Route::HistoricalReceipt | Route::HistoricalPrepare, Some(b))
+                if b.len() <= crate::COMMIT_LIMIT =>
+            {
+                let c: Commit = serde_json::from_slice(b).map_err(|_| Error::Invalid)?;
+                c.validate()?;
+                if c.session_id == self.scope.session
+                    || !c
+                        .operation_id
+                        .starts_with(&format!("desktop-{}-", c.session_id))
+                    || !ovg_desktop_managed_bridge::historical_operation(&c.operation_id)
+                    || c.allow_deletes
+                    || c.operations.len() > 16
+                    || c.operations.iter().any(|o| o["op_type"] == "delete")
+                {
+                    return Err(Error::Invalid);
+                }
+            }
+            (Route::Commit | Route::HistoricalReceipt | Route::HistoricalPrepare, _)
+            | (_, Some(_)) => return Err(Error::Invalid),
             _ => {}
         }
         let auth = self.authorization()?;
-        let resp = match body {
-            Some(b) => self
-                .agent
-                .post(url.as_str())
-                .header(header::AUTHORIZATION, auth)
-                .header("accept", "application/json")
-                .header("accept-encoding", "identity")
-                .header("content-type", "application/json")
-                .header("connection", "close")
-                .send(b),
-            None => self
-                .agent
-                .get(url.as_str())
-                .header(header::AUTHORIZATION, auth)
-                .header("accept", "application/json")
-                .header("accept-encoding", "identity")
-                .header("connection", "close")
-                .call(),
-        };
-        let mut resp = resp.map_err(|_| Error::Offline)?;
-        let status = resp.status().as_u16();
-        // Redirects were disabled before sending. Never consume an error body,
-        // including a redirect location, or expose untrusted server text to callers.
-        if !(200..300).contains(&status) {
-            if matches!(status, 300..=399 | 401 | 403 | 410) {
-                self.close()
-            }
-            return Ok(Response {
-                status,
-                final_url: url,
-                content_type: String::new(),
-                bytes: vec![],
-            });
+        let response = json_request(&self.agent, url, Some(auth), body, LIMIT)?;
+        if matches!(response.status, 300..=399 | 401 | 403 | 410) {
+            self.invalidate();
+        } else {
+            self.check_expiry()?;
         }
-        if resp
-            .headers()
-            .get("content-encoding")
-            .is_some_and(|v| v != "identity")
-        {
-            return Err(Error::Invalid);
-        }
-        let ct = resp
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| {
-                v.split(';')
-                    .next()
-                    .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
-            })
-            .ok_or(Error::Invalid)?;
-        let _ = ct;
-        if resp.headers().get("content-length").is_some_and(|v| {
-            v.to_str()
-                .ok()
-                .and_then(|s| s.parse::<usize>().ok())
-                .is_none_or(|n| n > LIMIT)
-        }) {
-            return Err(Error::Invalid);
-        }
-        let bytes = limited_read(resp.body_mut().as_reader())?;
-        self.check_expiry()?;
-        Ok(Response {
-            status,
-            final_url: url,
-            content_type: "application/json".into(),
-            bytes,
-        })
+        Ok(response)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use uuid::Uuid;
     fn scope() -> Scope {
         Scope {
@@ -276,6 +423,7 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tls_tests {
     use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use std::{
         io::{BufRead, BufReader},
         path::Path,

@@ -12,6 +12,8 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 ovg-managed-mobile = { path = "../../../crates/ovg-managed-mobile" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+ed25519-dalek = "=2.1.1"
 sha2 = "0.10"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -19,6 +21,7 @@ url = "=2.5.4"
 zeroize = "=1.8.1"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 
+ovg-desktop-managed-bridge = { path = "../managed-bridge" }
+
 [dev-dependencies]
-ed25519-dalek = "=2.1.1"
 tempfile = "3"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -40,9 +41,9 @@ def _pkg_wire(p: OfflinePackageRecord) -> dict[str, Any]:
         "feature_count": p.feature_count,
         "sha256": p.sha256,
         "byte_size": p.byte_size,
-        "expires_at": p.expires_at.isoformat(),
-        "revoked_at": p.revoked_at.isoformat() if p.revoked_at else None,
-        "created_at": p.created_at.isoformat(),
+        "expires_at": p.expires_at.astimezone(UTC).isoformat(),
+        "revoked_at": p.revoked_at.astimezone(UTC).isoformat() if p.revoked_at else None,
+        "created_at": p.created_at.astimezone(UTC).isoformat(),
     }
 
 
@@ -56,7 +57,7 @@ def _sync_wire(s: SyncBatchRecord) -> dict[str, Any]:
         "applied_changeset_ids": s.applied_changeset_ids,
         "conflicts": s.conflicts,
         "operation_receipts": s.operation_receipts,
-        "created_at": s.created_at.isoformat(),
+        "created_at": s.created_at.astimezone(UTC).isoformat(),
     }
 
 

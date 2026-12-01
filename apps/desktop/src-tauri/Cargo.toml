@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 native-cad = []
+managed-candidate = ["dep:tauri-plugin-single-instance", "dep:winreg"]
 remote-range = ["ovg-native-providers/remote-range"]
 remote-copc = ["remote-range", "ovg-native-providers/remote-copc"]
 default = []
@@ -45,3 +46,12 @@ ovg-native-providers = { path = "../../../crates/ovg-native-providers", features
 sha2 = "0.10"
 
 ovg-processing = { path = "../../../crates/ovg-processing" }
+
+# Process-only IPC adapter: deliberately cannot link SQLCipher/bundled SQLite.
+ovg-desktop-managed-bridge = { path = "../managed-bridge" }
+
+# Windows receives the OS callback as native-only forwarded argv. Do not
+# use the deep-link plugin: it emits raw callback URLs into the WebView.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = { version = "=2.3.5", optional = true }
+winreg = { version = "=0.56.0", optional = true }

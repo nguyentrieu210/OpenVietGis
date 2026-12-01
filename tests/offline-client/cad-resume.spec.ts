@@ -59,7 +59,7 @@ test("default GIS does not eagerly initialize CAD or fetch the optional Cesium e
  await expect(page.locator(".maplibregl-canvas")).toBeVisible();
  expect(requests).toContain(project+"/layers");
  expect(requests).not.toContain(project+"/cad/documents");
- const cesium=buildManifest["../../packages/spatial-workspace/src/cesium3d.ts"]?.file;
+ const cesium=Object.values(buildManifest).find(entry=>entry.file.startsWith("assets/cesium3d-")&&entry.file.endsWith(".js"))?.file;
  expect(cesium).toBeTruthy();
  expect(loaded.has("/"+cesium)).toBe(false);
 });
@@ -88,7 +88,9 @@ test("session expiry clears the previous actor spatial cache before returning to
  });
  state.denyMe=true;
  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
- await expect(page.locator(".landing-page")).toBeVisible();
+ await expect(page.locator("main").getByRole("heading",{level:1})).toContainText("OpenVietGIS");
+ await expect(page.getByRole("button",{name:"Đăng nhập",exact:true})).toBeVisible();
+ await expect(page.locator(".ovg-spatial-workspace")).toHaveCount(0);
  await expect.poll(()=>page.evaluate(async()=>await new Promise<number>((resolve,reject)=>{
    const r=indexedDB.open("ovg-spatial-cache-v1");
    r.onsuccess=()=>{const tx=r.result.transaction("layers","readonly"),q=tx.objectStore("layers").count();q.onsuccess=()=>{r.result.close();resolve(q.result)};q.onerror=()=>reject(q.error)};

@@ -7,6 +7,9 @@ use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
+fn read_attribute_schema(store:&LocalStore)->Result<Value>{
+    serde_json::from_str(&store.attribute_schema_json().map_err(store_err)?).map_err(|_|"INVALID_LOCAL_DATA")
+}
 const QUOTA: u64 = 512 * 1024 * 1024;
 const MAX_PROJECTS: usize = 64;
 const MAX_OPEN: usize = 8;
@@ -194,7 +197,7 @@ impl Host {
             out.sort_by(|a,b|a.name.cmp(&b.name));Ok(out)
     }
     pub fn list_layers(&self,handle:Uuid)->Result<Vec<LayerInfo>>{self.read(handle,|w|self.list_layers_for(w.project))}
-    pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String)>)->Result<LayerInfo>{
+    pub fn create_layer(&self,handle:Uuid,name:String,catalog:Option<(Uuid,String,bool)>)->Result<LayerInfo>{
         if name.trim().is_empty()||name.len()>256{return Err("INVALID_LAYER_NAME")}
         let mut s=self.lock()?;let w=s.open.get_mut(&handle).ok_or("STALE_HANDLE")?;
         if w.layer.is_some(){return Err("ROOT_WORKSPACE_REQUIRED")}
@@ -202,7 +205,7 @@ impl Host {
         let dir=self.layers_dir(project);fs::create_dir_all(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?;real_dir(&dir)?;
         let n=fs::read_dir(&dir).map_err(|_|"STORAGE_UNAVAILABLE")?.take(33).count();
         if n>=32{return Err("RESOURCE_LIMIT")}
-        let (source_epsg,source_table)=if let Some((grant,table))=&catalog{
+        let (source_epsg,source_table)=if let Some((grant,table,_))=&catalog{
             let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
             let l=c.layers.iter().find(|l|&l.table==table).ok_or("LAYER_NOT_FOUND")?;
             (Some(l.epsg),Some(l.table.clone()))
@@ -212,9 +215,9 @@ impl Host {
         let p=stage.path().join("workspace.gpkg");
         {
             let store=LocalStore::open(&p,QUOTA).map_err(store_err)?;
-            if let Some((grant,table))=&catalog{
+            if let Some((grant,table,preserve_schema))=&catalog{
                 let (_,c)=w.catalog.as_ref().filter(|(id,_)|id==grant).ok_or("STALE_HANDLE")?;
-                c.import(&store,table)?;
+                if *preserve_schema{c.import_with_schema(&store,table)?;}else{c.import(&store,table)?;}
             }
             store.checkpoint().map_err(store_err)?;
         }
@@ -297,6 +300,18 @@ impl Host {
         self.read(handle,|w|{let p=self.root.join(w.project.to_string());real_dir(&p)?;Ok(p)})
     }
     pub fn generation(&self,handle:Uuid)->Result<String>{self.read(handle,|w|Ok(w.generation.to_string()))}
+    pub fn with_layout_layers<T>(&self, active:Uuid, layers:&[(Uuid,String)], publish:impl FnOnce()->Result<T>)->Result<T>{
+        if layers.is_empty() || layers.len()>MAX_OPEN || !layers.iter().any(|(id,_)|*id==active){return Err("INVALID_LAYOUT_LAYERS")}
+        let state=self.lock()?;
+        let project=state.open.get(&active).ok_or("STALE_HANDLE")?.project;
+        let mut seen=std::collections::HashSet::new();
+        for (id,revision) in layers {
+            let layer=state.open.get(id).ok_or("STALE_HANDLE")?;
+            if layer.project!=project || !seen.insert(*id){return Err("INVALID_LAYOUT_LAYERS")}
+            if revision.parse::<u64>().ok()!=Some(layer.generation){return Err("REVISION_CONFLICT")}
+        }
+        publish()
+    }
     pub fn viewport(&self,handle:Uuid,bbox:[f64;4])->Result<Viewport>{
         if bbox.iter().any(|x|!x.is_finite())||bbox[0]< -180.||bbox[2]>180.||bbox[1]< -90.||bbox[3]>90.||bbox[0]>bbox[2]||bbox[1]>bbox[3]{return Err("INVALID_BBOX")}
         self.read(handle,|w|{
@@ -313,13 +328,13 @@ impl Host {
                 if generation!=w.generation.to_string(){return Err("STALE_REVISION")}
                 fid.parse::<i64>().map_err(|_|"INVALID_CURSOR")?
             };
-            let raw=w._store.attribute_page(n,limit,&contains).map_err(store_err)?;
+            let (raw,next_fid)=w._store.attribute_page_with_cursor(n,limit,&contains).map_err(store_err)?;
             if raw.len()>MAX_READ{return Err("RESOURCE_LIMIT")}
             let mut v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             for row in v.as_array_mut().ok_or("INVALID_LOCAL_DATA")?{
                 for field in ["fid","revision"]{let val=row[field].as_u64().ok_or("INVALID_LOCAL_DATA")?;row[field]=json!(val.to_string());}
             }
-            let next=v.as_array().and_then(|r|r.last()).and_then(|r|r["fid"].as_str()).map(|fid|format!("{}:{fid}",w.generation));
+            let next=next_fid.map(|fid|format!("{}:{fid}",w.generation));
             Ok(json!({"generation":w.generation.to_string(),"rows":v,"next":next}))
         })
     }
@@ -329,7 +344,9 @@ impl Host {
             if raw.len()>MAX_READ{return Err("RESOURCE_LIMIT")}
             let mut v:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             let rev=v["revision"].as_u64().ok_or("INVALID_LOCAL_DATA")?;
-            v["revision"]=json!(rev.to_string());Ok(v)
+            v["revision"]=json!(rev.to_string());
+            v["fields"]=read_attribute_schema(&w._store)?;
+            Ok(v)
         })
     }
     pub fn edit(&self,handle:Uuid,command:Uuid,id:Uuid,revision:String,kind:Option<String>,xy:Vec<f64>,attrs:Value)->Result<()>{
@@ -338,8 +355,9 @@ impl Host {
         let wkb=match kind {Some(k)=>Some(ovg_mobile_engine::edit::draft(&k,&xy).map_err(err)?),None if xy.is_empty()=>None,_=>return Err("INVALID_BATCH")};
         self.mutate(handle,|s|s.commit_edit(command,&[Edit{feature_id:id,expected_revision,wkb,attributes:attrs}]).map_err(store_err))
     }
-    pub fn reshape(&self,handle:Uuid,id:Uuid,revision:String,geometry:Value)->Result<()>{
+    pub fn reshape(&self,handle:Uuid,id:Uuid,revision:String,geometry:Value,attributes:Option<Value>)->Result<()>{
         let rev=revision.parse::<u64>().map_err(|_|"INVALID_REVISION")?;
+        if attributes.as_ref().is_some_and(|a|!a.is_object()||a.to_string().len()>256*1024){return Err("RESOURCE_LIMIT")}
         if geometry.to_string().len()>1024*1024{return Err("RESOURCE_LIMIT")}
         let kind=geometry["type"].as_str().ok_or("INVALID_GEOMETRY")?;
         if !matches!(kind,"Point"|"MultiPoint"|"LineString"|"MultiLineString"|"Polygon"|"MultiPolygon"){return Err("UNSUPPORTED_GEOMETRY")}
@@ -358,7 +376,8 @@ impl Host {
             let raw=s.feature_json(id).map_err(store_err)?;
             let feature:Value=serde_json::from_str(&raw).map_err(|_|"INVALID_LOCAL_DATA")?;
             if feature["revision"].as_u64()!=Some(rev){return Err("REVISION_CONFLICT")}
-            s.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:rev,wkb:Some(bytes),attributes:feature["attributes"].clone()}]).map_err(store_err)
+            let attributes=attributes.unwrap_or_else(||feature["attributes"].clone());
+            s.commit_edit(Uuid::new_v4(),&[Edit{feature_id:id,expected_revision:rev,wkb:Some(bytes),attributes}]).map_err(store_err)
         })
     }
     pub fn update_attributes(&self,handle:Uuid,id:Uuid,revision:String,attrs:Value)->Result<()>{
@@ -404,6 +423,13 @@ impl Host {
     pub fn snapshot(&self,handle:Uuid,path:&Path)->Result<()>{
         if path.exists(){return Err("DESTINATION_EXISTS")}
         self.read(handle,|w|w._store.export_snapshot(path).map_err(store_err))
+    }
+    pub fn export_feature_layer(&self,handle:Uuid,path:&Path)->Result<()>{
+        if path.exists(){return Err("DESTINATION_EXISTS")}
+        self.read(handle,|w|w._store.export_feature_layer(path).map_err(|e|match e{
+            StoreError::Unsupported=>"UNSUPPORTED_GPKG_ATTRIBUTE_TYPE_OR_NAME",
+            other=>store_err(other),
+        }))
     }
     pub fn export_geojson(&self,handle:Uuid,path:&Path)->Result<()>{
         self.read(handle,|w|{
@@ -461,6 +487,9 @@ impl Host {
             let ids:Vec<_>=self.list_layers_for(w.project)?.iter().map(|l|l.id).collect();
             crate::project_state::save(&self.root.join(w.project.to_string()),&ids,state,expected)
         })
+    }
+    pub fn attribute_schema(&self,handle:Uuid)->Result<Value>{
+        self.read(handle,|w|read_attribute_schema(&w._store))
     }
     pub fn set_schema(&self,handle:Uuid,fields:Vec<ovg_mobile_engine::attributes::Field>)->Result<()>{
         self.mutate(handle,|s|s.set_attribute_schema(&fields).map_err(store_err))

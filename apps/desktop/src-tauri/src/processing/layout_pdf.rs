@@ -48,6 +48,17 @@ pub fn encode(jpeg:&[u8])->R<Vec<u8>>{
  pdf.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
  Ok(pdf)
 }
+pub fn save_new(path: &std::path::Path, pdf: &[u8]) -> R<()> {
+ use std::io::Write;
+ if !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("pdf")) {
+  return Err("UNSUPPORTED_FORMAT")
+ }
+ let mut stage = tempfile::NamedTempFile::new_in(path.parent().ok_or("INVALID_STORAGE")?).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ stage.write_all(pdf).and_then(|_|stage.as_file().sync_all()).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ stage.persist_noclobber(path).map_err(|_|"DESTINATION_UNAVAILABLE")?;
+ Ok(())
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;

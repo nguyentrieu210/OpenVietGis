@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: ELF negative tests
-        run: cd infra/mobile/native && python3 -m unittest -v test_verify_elf
+      - name: Test native candidate evidence tooling
+        run: cargo test --locked --manifest-path infra/mobile/release/tooling/Cargo.toml
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with:
           distribution: temurin
@@ -59,7 +59,7 @@ jobs:
           cp "$RUNNER_TEMP/ovg-installed/vcpkg/status" "$out/vcpkg-status"
           cp infra/mobile/toolchain/qualification.json "$out/"
           git rev-parse HEAD > "$out/commit.txt"
-          python3 infra/mobile/native/verify_elf.py "$out/ovg_native_probe" "$out/ovg_raster_test" "$out/libc++_shared.so" > "$out/elf.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- verify-elf "$out/ovg_native_probe" "$out/ovg_raster_test" "$out/libc++_shared.so" > "$out/elf.json"
           (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -116,7 +116,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
           mkdir -p "$RUNNER_TEMP/map-elf"
           unzip -q "$apk" 'lib/arm64-v8a/*.so' -d "$RUNNER_TEMP/map-elf"
-          python3 infra/mobile/native/verify_elf.py "$RUNNER_TEMP/map-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/map-elf.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- verify-elf "$RUNNER_TEMP/map-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/map-elf.json"
           sha256sum "$apk" > "$RUNNER_TEMP/map-apk.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

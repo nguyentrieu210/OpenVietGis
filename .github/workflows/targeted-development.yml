@@ -117,6 +117,7 @@ jobs:
         run: |
           pnpm exec playwright install --with-deps chromium
           pnpm --filter @openvietgis/ui-react test
+          pnpm --filter @openvietgis/web-next exec node spec083-cad-snap-smoke.mjs
   python:
     needs: scope
     if: needs.scope.outputs.python == 'true'

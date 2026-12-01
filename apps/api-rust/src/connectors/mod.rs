@@ -2,6 +2,8 @@
 pub mod bindings;
 pub mod catalog;
 pub mod http;
+mod native_export;
+mod native_sync;
 pub mod profile;
 pub mod provider_policy;
 mod transfer;

@@ -8,6 +8,7 @@ void main(){
   await tester.tap(find.text('Save'));expect(count,1);
   await tester.pumpWidget(MaterialApp(home:Scaffold(body:OvgButton(label:'Save',busy:true,onPressed:()=>count++))));
   expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,isNull);
+  expect(find.bySemanticsLabel('Save'), findsOneWidget);
  });
  test('mobile command registry enforces platform, document and binding',()async{
   var ran=0;final r=OvgCommandRegistry(platform:'mobile',documentType:'gis',handlers:{'view.attributes':()async{ran++;}});

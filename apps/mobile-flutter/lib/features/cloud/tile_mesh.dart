@@ -67,8 +67,12 @@ List<String> tileUris(Map<String,dynamic> manifest){
    if(uri is String&&uri.length<=256&&uri.endsWith('.glb')&&uri.split('/').every((s)=>RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(s)&&s!='.'&&s!='..'))out.add(uri);
    if(out.length>1000)throw StateError('TILESET_LIMIT');
   }
-  content(node['content']);final contents=node['contents'];if(contents is List){for(final v in contents)content(v);}
-  final children=node['children'];if(children is List){for(final c in children)visit(c,depth+1);}
+  content(node['content']);final contents=node['contents'];if(contents is List){for(final v in contents) {
+    content(v);
+  }}
+  final children=node['children'];if(children is List){for(final c in children) {
+    visit(c,depth+1);
+  }}
  }
  visit(manifest['root'],0);return out.toList();
 }

@@ -58,19 +58,23 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/packages/flutter-plugin-sdk" vendor/flutter-plugin-sdk
           cp -R "$GITHUB_WORKSPACE/packages/ui-flutter" vendor/openvietgis_ui
           cp -R "$GITHUB_WORKSPACE/packages/design-tokens" vendor/design-tokens
-          python3 -c 'from pathlib import Path; p=Path("pubspec.yaml"); p.write_text(p.read_text().replace("../../packages/dart-sdk","vendor/openvietgis_sdk").replace("../../packages/ui-flutter","vendor/openvietgis_ui").replace("../../packages/flutter-plugin-sdk","vendor/flutter-plugin-sdk"))'
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- vendor-pubspec "$PWD"
           cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/
           mkdir -p test
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/test/"*.dart test/
-          python3 "$GITHUB_WORKSPACE/infra/mobile/prepare-native-host.py" "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
+          cargo test --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- media-provider "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- local-tiles "$PWD"
           flutter pub get
           flutter_rust_bridge_codegen generate
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-frb-android-sdk.py" rust_builder/android/build.gradle
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-arm64-packaging.py" android/app/build.gradle.kts
-          python3 "$GITHUB_WORKSPACE/infra/mobile/enable-survey-permissions.py" android/app/src/main/AndroidManifest.xml
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-cargokit-gradle.py" rust_builder/cargokit/gradle/plugin.gradle
+          rustc --edition=2021 "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template"
+          rustc --edition=2021 --test "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template" compile-sdk rust_builder/android/build.gradle
+          "$RUNNER_TEMP/android-template" arm64 android/app/build.gradle.kts
+          "$RUNNER_TEMP/android-template" survey-permissions android/app/src/main/AndroidManifest.xml
+          "$RUNNER_TEMP/android-template" cargokit rust_builder/cargokit/gradle/plugin.gradle
           # Remove only generated example tests; the checked-in real tests replace them.
           find integration_test -maxdepth 1 -type f -name '*_test.dart' -delete || true
       - name: Analyze and test Flutter shell and native bridge
@@ -78,7 +82,7 @@ jobs:
           set -euxo pipefail
           cd "$RUNNER_TEMP/openvietgis_mobile"
           cargo metadata --manifest-path rust/Cargo.toml --format-version 1 > "$RUNNER_TEMP/unified-graph.json"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/check-unified-graph.py" "$RUNNER_TEMP/unified-graph.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- check-graph "$RUNNER_TEMP/unified-graph.json"
           cargo test --manifest-path rust/Cargo.toml
           cargo build --release --manifest-path rust/Cargo.toml
           flutter analyze lib test
@@ -92,13 +96,13 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
           mkdir -p "$RUNNER_TEMP/w1-elf"
           unzip -q "$apk" 'lib/arm64-v8a/*.so' -d "$RUNNER_TEMP/w1-elf"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/native/verify_elf.py" "$RUNNER_TEMP/w1-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/w1-elf.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- verify-elf "$RUNNER_TEMP/w1-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/w1-elf.json"
           sha256sum "$apk" > "$RUNNER_TEMP/w1-apk.sha256"
           mkdir -p "$RUNNER_TEMP/release-evidence"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/release/android/inspect_candidate.py" --apk "$apk" --tools "$ANDROID_HOME/build-tools/36.0.0" --commit "$GITHUB_SHA" --kind debug-candidate --out "$RUNNER_TEMP/release-evidence"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- inspect-candidate --apk "$apk" --tools "$ANDROID_HOME/build-tools/36.0.0" --commit "$GITHUB_SHA" --kind debug-candidate --out "$RUNNER_TEMP/release-evidence"
           cargo metadata --locked --manifest-path rust/Cargo.toml --format-version 1 > "$RUNNER_TEMP/release-evidence/cargo-metadata.json"
           dart pub deps --json > "$RUNNER_TEMP/release-evidence/pub-deps.json"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/release/android/dependency_inventory.py" --cargo "$RUNNER_TEMP/release-evidence/cargo-metadata.json" --cargo-lock rust/Cargo.lock --dart "$RUNNER_TEMP/release-evidence/pub-deps.json" --pub-lock pubspec.lock --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/release-evidence/partial-sbom.cdx.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- dependency-inventory --cargo "$RUNNER_TEMP/release-evidence/cargo-metadata.json" --cargo-lock rust/Cargo.lock --dart "$RUNNER_TEMP/release-evidence/pub-deps.json" --pub-lock pubspec.lock --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/release-evidence/partial-sbom.cdx.json"
           flutter --version --machine > "$RUNNER_TEMP/release-evidence/flutter-version.json"
           rustc --version --verbose > "$RUNNER_TEMP/release-evidence/rust-version.txt"
           cp "$GITHUB_WORKSPACE/LICENSE" "$RUNNER_TEMP/release-evidence/LICENSE"

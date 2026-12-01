@@ -9,6 +9,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -132,7 +133,7 @@ def test_initialize_creates_separate_durable_baseline_and_editable_workfile(asse
 
 def test_non_conflicting_both_directions_merged_then_committed(assets, tmp_path):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS' WHERE ovg_feature_id='A-001'")
     gpkg(wire.current, a_rank=9, b_x=10.0)
     wire.revision = REV_B
@@ -162,7 +163,7 @@ def test_non_conflicting_both_directions_merged_then_committed(assets, tmp_path)
 
 def test_concurrent_edit_blocks_both_directions_before_writes(assets):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='Local' WHERE ovg_feature_id='A-001'")
     gpkg(wire.current, a_name="Remote")
     wire.revision = REV_B
@@ -190,7 +191,7 @@ def test_changed_local_file_and_wrong_confirmation_are_denied(assets):
     preview = sync.preview_workspace(config, root)
     with pytest.raises(sync.WorkspaceConflict, match="human confirmation"):
         sync.commit_workspace(config, preview, confirmed_digest="wrong")
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='new after preview'")
     with pytest.raises(sync.WorkspaceConflict, match="changed since preview"):
         sync.commit_workspace(config, preview, confirmed_digest=preview.digest)
@@ -211,7 +212,7 @@ def test_remote_only_pull_does_not_require_server_write(assets):
 
 def test_network_ack_loss_stops_new_sync_and_recovers_after_remote_convergence(assets):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='From QGIS' WHERE ovg_feature_id='A-001'")
     preview = sync.preview_workspace(config, root)
     assert len(preview.to_server) == 1
@@ -230,12 +231,12 @@ def test_network_ack_loss_stops_new_sync_and_recovers_after_remote_convergence(a
 
 def test_gpkg_integrity_checks_blank_and_duplicate_ids_and_crs(assets):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET ovg_feature_id='' WHERE ovg_feature_id='A-001'")
     with pytest.raises(sync.WorkspaceConflict, match="Blank/invalid"):
         sync.preview_workspace(config, root)
     shutil.copy2(root / "baseline.gpkg", root / "working.gpkg")
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET ovg_feature_id='A-001' WHERE ovg_feature_id='B-002'")
     with pytest.raises(sync.WorkspaceConflict, match="Duplicate"):
         sync.preview_workspace(config, root)
@@ -244,11 +245,11 @@ def test_two_sided_geometry_conflict_and_no_push(assets):
     root, wire, config = assets
     local_alternative = gpkg(root / "local-geom.gpkg", a_x=5.0)
     gpkg(wire.current, a_x=6.0)
-    with sqlite3.connect(local_alternative) as source:
+    with closing(sqlite3.connect(local_alternative)) as source, source:
         local_blob = source.execute(
             "SELECT geom FROM parcels WHERE ovg_feature_id='A-001'"
         ).fetchone()[0]
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute(
             "UPDATE parcels SET geom=? WHERE ovg_feature_id='A-001'", (local_blob,)
         )
@@ -261,7 +262,7 @@ def test_two_sided_geometry_conflict_and_no_push(assets):
 
 def test_remote_revision_moved_after_preview_fails_closed(assets, monkeypatch):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS' WHERE ovg_feature_id='A-001'")
     preview = sync.preview_workspace(config, root)
 
@@ -281,7 +282,7 @@ def test_remote_revision_moved_after_preview_fails_closed(assets, monkeypatch):
 
 def test_unknown_response_does_not_silently_recover_wrong_remote(assets):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS' WHERE ovg_feature_id='A-001'")
     preview = sync.preview_workspace(config, root)
     wire.fail_push = True
@@ -297,7 +298,7 @@ def test_unknown_response_does_not_silently_recover_wrong_remote(assets):
 
 def test_recovery_rejects_another_tenant_even_with_valid_local_files(assets):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS' WHERE ovg_feature_id='A-001'")
     preview = sync.preview_workspace(config, root)
     wire.fail_push = True
@@ -313,7 +314,7 @@ def test_recovery_rejects_another_tenant_even_with_valid_local_files(assets):
 
 def test_revision_extraction_rejects_invalid_geopackage_srid(assets):
     root, _wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE gpkg_spatial_ref_sys SET organization='NOT_EPSG' WHERE srs_id=5899")
     with pytest.raises(sync.WorkspaceConflict, match="not verified EPSG"):
         sync.preview_workspace(config, root)
@@ -321,7 +322,7 @@ def test_revision_extraction_rejects_invalid_geopackage_srid(assets):
 
 def test_http_403_sync_never_retries_and_verified_recovery_preserves_local(assets, monkeypatch):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS unsent' WHERE ovg_feature_id='A-001'")
     before = sync.read_dataset(root / "working.gpkg")
     preview = sync.preview_workspace(config, root)
@@ -350,7 +351,7 @@ def test_http_403_sync_never_retries_and_verified_recovery_preserves_local(asset
 
 def test_denied_pending_recovery_fails_closed_on_remote_change(assets, monkeypatch):
     root, wire, config = assets
-    with sqlite3.connect(root / "working.gpkg") as conn:
+    with closing(sqlite3.connect(root / "working.gpkg")) as conn, conn:
         conn.execute("UPDATE parcels SET name='QGIS unsent' WHERE ovg_feature_id='A-001'")
     preview = sync.preview_workspace(config, root)
 

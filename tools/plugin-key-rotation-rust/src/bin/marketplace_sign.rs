@@ -13,6 +13,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+#[path = "../catalog_v1.rs"]
+mod catalog_v1;
+#[path = "../contribution.rs"]
+mod contribution;
+#[path = "../strict_value.rs"]
+mod strict_value;
 #[path = "../trust_policy.rs"]
 mod trust_policy;
 
@@ -50,7 +56,8 @@ fn public_key(key: &SigningKey) -> String {
 }
 
 fn canonical(value: &Value) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(value).map_err(|_| "cannot encode signing payload".into())
+    ovg_module_sdk::marketplace_v1::marketplace_canonical(value)
+        .map_err(|_| "cannot encode signing payload".into())
 }
 
 fn sign(key: &SigningKey, payload: &Value) -> Result<String, String> {
@@ -235,6 +242,17 @@ fn run() -> Result<(), String> {
         .and_then(|value| value.to_str())
         .ok_or(usage())?;
     match (mode, args.len()) {
+        ("--help" | "-h", 1) => {
+            println!(
+                "{}\n{}\n{}",
+                usage(),
+                catalog_v1::USAGE,
+                contribution::USAGE
+            );
+            Ok(())
+        }
+        ("merge-reviewed" | "publish-reviewed", _) => catalog_v1::run(mode, &args[1..]),
+        ("publisher" | "review" | "assemble", _) => contribution::run(mode, &args[1..]),
         ("keygen", 3) => keygen(Path::new(&args[1]), Path::new(&args[2])),
         ("publisher-proof", 6) => publisher_proof(
             args[1].to_str().ok_or("user UUID is not UTF-8")?,

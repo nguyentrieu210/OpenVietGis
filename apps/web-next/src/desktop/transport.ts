@@ -10,7 +10,7 @@ export type Poll = {status:"pending"} | {status:"complete";xy:number[]};
 export type AssetInfo={id:string;kind:"cad"|"las"|"laz"|"copc"|"glb";count:number;epsg:number|null};
 export type Attributes = Record<string,unknown>;
 export type FeatureRow = {fid:string;id:string;revision:string;attributes:Attributes};
-export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown};
+export type FeatureRecord = {id:string;revision:string;attributes:Attributes;geometry:unknown;fields?:AttributeField[]|null};
 export type Viewport = {generation:string;data:GeoJSON.FeatureCollection;truncated:boolean};
 export type EditInput = {command:string;id:string;revision:string;kind:"point"|"line"|"polygon"|null;xy:number[];attributes:Attributes};
 type Unlisten = () => void;
@@ -26,7 +26,8 @@ export type PhotoCamera={id:number;name:string;width:number;height:number};
 export type PhotoProduct={job_id:string;alignment_id:string;model_sha256:string;epsg:number;vertical_datum:string;grid:PhotoDenseGrid;cloud_sha256:string;cloud_bytes:number;points:number;dsm_sha256:string};
 export type PhotoCloudPreview={frame:string;points:[number,number,number,number,number,number][];total:number};
 export type PhotoDenseGrid={origin_x:number;origin_y:number;gsd:number;width:number;height:number;min_coverage:number};
-export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:string;epsg:number;vertical_datum:string;control_count:number;check_count:number;xy_rmse:number;z_rmse:number;max_3d:number;rejected_controls:string[]};
+export type PhotoCheckpointResidual={id:string;delta_m:[number,number,number];distance_m:number};
+export type PhotoAlignmentReceipt={job_id:string;sparse_id:string;model_sha256:string;epsg:number;vertical_datum:string;control_count:number;check_count:number;xy_rmse:number;z_rmse:number;max_3d:number;rejected_controls:string[];checkpoint_residuals?:PhotoCheckpointResidual[]};
 export type PhotoSparseProgress={phase:number;completed:number;total:number};
 export type PhotoSparseReceipt={job_id:string;input_sha256:string;model_sha256:string;registered:number;total:number};
 export type PhotoInventory={count:number;bytes:number;pixels:number;gps_count:number;metadata_errors:number;non_default_orientation:number;min_width:number;max_width:number;min_height:number;max_height:number};
@@ -41,6 +42,7 @@ export type DetachedPayload={title:string;project:string;mode:string;status:stri
 export type LocalPluginManifest={extension_key:string;version:string;api_compatibility:string;display_name:string;description:string;permissions:string[];commands:{id:string;label:string;required_permission:string}[];capabilities:string[]};
 export type ConnectedStatus={managed:boolean;cloud:boolean;reason:string;standalone_fallback:boolean;plugin_catalog:string;managed_candidate?:{isolated_sqlcipher:boolean;pkce_candidate:boolean;sync_coordinator:boolean;network_transport:boolean;os_keystore:boolean;identity_routes:boolean;real_two_client:boolean}};
 export const localPlugins={
+ catalog:()=>host().core.invoke<LocalPluginManifest[]>("desktop_plugin_catalog"),
  status:()=>host().core.invoke<ConnectedStatus>("desktop_connected_status"),
  manifest:(handle:string)=>host().core.invoke<LocalPluginManifest>("desktop_plugin_manifest",{handle}),
  run:(handle:string,expected:string,key:string,version:string,command:string,consent:boolean)=>host().core.invoke<{revision:string;data:unknown}>("desktop_plugin_run",{handle,expected,key,version,command,consent}),
@@ -117,9 +119,10 @@ export const desktop={
   directClose:(handle:string,grant:string)=>host().core.invoke<void>("desktop_direct_close",{handle,grant}),
   projectState:(handle:string)=>host().core.invoke<ProjectState>("desktop_project_state",{handle}),
   saveProjectState:(handle:string,state:ProjectState)=>host().core.invoke<ProjectState>("desktop_save_project_state",{handle,state,expected:state.revision}),
+  attributeSchema:(handle:string)=>host().core.invoke<AttributeField[]|null>("desktop_attribute_schema",{handle}),
   setSchema:(handle:string,fields:AttributeField[],confirmed:boolean)=>host().core.invoke<void>("desktop_set_schema",{handle,fields,confirmed}),
   listLayers:(handle:string)=>host().core.invoke<LayerInfo[]>("desktop_list_layers",{handle}),
-  createLayer:(handle:string,name:string,grant:string|null=null,table:string|null=null)=>host().core.invoke<LayerInfo>("desktop_create_layer",{handle,name,grant,table}),
+  createLayer:(handle:string,name:string,grant:string|null=null,table:string|null=null,preserveSchema?:boolean)=>host().core.invoke<LayerInfo>("desktop_create_layer",{handle,name,grant,table,...(preserveSchema===undefined?{}:{preserveSchema})}),
   openLayer:(handle:string,layer:string)=>host().core.invoke<Opened>("desktop_open_layer",{handle,layer}),
   list:()=>host().core.invoke<Project[]>("desktop_list"),
   exportUnifiedCandidate:(handle:string)=>host().core.invoke<{layer:string;live:number;tombstones:number;journal:number;history:number;sha256:string}[]|null>("desktop_export_unified_candidate",{handle}),
@@ -147,6 +150,7 @@ export const desktop={
   feature:(handle:string,id:string)=>host().core.invoke<FeatureRecord>("desktop_feature",{handle,id}),
   edit:(handle:string,edit:EditInput)=>host().core.invoke<void>("desktop_edit",{handle,edit}),
   reshape:(handle:string,id:string,revision:string,geometry:unknown)=>host().core.invoke<void>("desktop_reshape",{handle,id,revision,geometry}),
+  updateFeature:(handle:string,id:string,revision:string,geometry:unknown,attributes:Attributes)=>host().core.invoke<void>("desktop_update_feature",{handle,id,revision,geometry,attributes}),
   updateAttributes:(handle:string,id:string,revision:string,attributes:Attributes)=>host().core.invoke<void>("desktop_update_attributes",{handle,id,revision,attributes}),
   history:(handle:string,redo:boolean)=>host().core.invoke<boolean>("desktop_history",{handle,redo}),
   checkpoint:(handle:string)=>host().core.invoke<void>("desktop_checkpoint",{handle}),
@@ -157,7 +161,8 @@ export const desktop={
   importCSV:(handle:string,options:{x:string;y:string;epsg:number;delimiter:","|";"|"tab"})=>host().core.invoke<number|null>("desktop_import_csv",{handle,options}),
   compactLayer:(handle:string)=>host().core.invoke<boolean>("desktop_compact_layer",{handle}),
   importGeoJSON:(handle:string)=>host().core.invoke<number|null>("desktop_import_geojson",{handle}),
-  exportFile:(handle:string,format:"geojson"|"gpkg")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
+  exportFile:(handle:string,format:"geojson"|"gpkg"|"gpkg_layer")=>host().core.invoke<boolean>("desktop_export",{handle,format}),
+  exportLayoutPdf:(handle:string,layers:[string,string][],jpeg:number[])=>host().core.invoke<boolean>("desktop_export_layout_pdf",{handle,layers,jpeg}),
   openAsset:(handle:string,kind:"cad"|"las"|"laz"|"copc"|"glb",epsg:number|null)=>host().core.invoke<AssetInfo|null>("desktop_open_asset",{handle,kind,epsg}),
   cadViewport:async(handle:string,id:string,bbox:[number,number,number,number]):Promise<GeoJSON.FeatureCollection>=>{
     const raw=await host().core.invoke<ArrayBuffer|number[]>("desktop_cad_viewport",{handle,id,bbox});
@@ -370,7 +375,7 @@ export const nativeCad={
  linkReconcile:(handle:string,layer:string,expected:string,automatic:boolean)=>host().core.invoke<{direction:"unchanged"|"cad_to_gis"|"gis_to_cad";asset:string;revision:string}>("native_cad_link_reconcile",{handle,layer,expected,automatic,operation:crypto.randomUUID()}),
  syncLayer:(handle:string,layer:string,asset:string,child:string|null,expected:string)=>host().core.invoke<{revision?:string;features?:number;asset?:string;sha256?:string}>("native_cad_sync_layer",{handle,layer,asset,child,expected,operation:crypto.randomUUID(),assertWgs84:true}),
  reshape:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:CadEdit)=>host().core.invoke<PersistentAsset>("native_cad_reshape",{handle,asset,expected,sha256,entity,edit}),
- preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
+ preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];unit_code?:number|null;coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
  canvas:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;features:CadCanvasFeature[]}>("native_cad_canvas",{handle,asset,expected,assertWgs84:true}),
  canvasCommit:(handle:string,asset:string,expected:string,sha256:string,entity:string,geometry:CadCanvasFeature["geometry"])=>host().core.invoke<PersistentAsset>("native_cad_canvas_commit",{handle,asset,expected,sha256,entity,geometry,assertWgs84:true}),
  gisToDxf:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<PersistentAsset>("native_cad_gis_to_dxf",{handle,layer,feature,expected,assertWgs84:true}),
@@ -386,4 +391,46 @@ export const nativeCad={
  status:()=>host().core.invoke<{available:boolean;source_revision:string;mode:string}>("native_cad_status"),
  convert:(handle:string,requestId:string)=>host().core.invoke<{bytes:number;sha256:string;format:"dwg"|"dxf"}|null>("native_cad_convert",{handle,requestId}),
  cancel:remoteTiff.cancel
+};
+
+// Isolated managed-host candidate. This is NOT a cloud/managed capability flag:
+// the packaged Studio release retains managed=false until enrollment, system
+// browser callback, and complete Workbench acceptance are qualified.
+export type ManagedCandidateStatus={
+ candidate_enabled:boolean;enrolled:boolean;connected:boolean;
+ qualified_for_release:boolean;reason:string;
+ authorization_status:"not_authorized"|"waiting_for_browser"|"callback_validated";
+ native_login_configured:boolean;enrollment_available:boolean;recovery_available:boolean;project_id:string|null;request_edit:boolean;os_callback_count:number;
+};
+export type ManagedPoint={type:"Point";coordinates:[number,number]};
+export type ManagedFeature={
+ feature_id:string; geometry:GeoJSON.Geometry; properties:Record<string,unknown>; content_revision:string;
+};
+export type ManagedIntent={
+ operation:string;layer:string;base_content_revision:string;base_schema_revision:string;
+ edits:({op_type:"update";feature_id:string;geometry?:GeoJSON.Geometry;properties?:Record<string,unknown>}|{op_type:"create";feature_id:string;geometry:GeoJSON.Geometry;properties:Record<string,unknown>})[];
+};
+export type ManagedViewport={longitude:number;latitude:number;zoom:number;bearing:number;pitch:number};
+export type ManagedRawForm={operation:string;attributes:string;longitude:string;latitude:string};
+export type ManagedWorkspaceState={version:1;layer:string;source:string;selected_feature:string|null;base_content_revision:string;base_schema_revision:string;viewport:ManagedViewport;form:ManagedRawForm|null};
+export type ManagedWorkbenchRecord={kind:"workbench";revision:number;state:ManagedWorkspaceState|null;stale:boolean};
+export type ManagedCommand=
+ |{kind:"status"|"workbench_get"}|{kind:"workbench_save";expected:number;state:ManagedWorkspaceState}|{kind:"workbench_submit"|"renew";expected:number}|{kind:"layer_pins";layer:string}
+ |{kind:"feature";layer:string;feature:string}|{kind:"features";layer:string;after:string|null;limit:number}
+ |{kind:"recovery_list";after:string|null;limit:number}|{kind:"recovery_inspect"|"recovery_reconcile"|"recovery_prepare"|"recovery_review";operation:string}
+ |{kind:"recovery_replace";operation:string;replacement:ManagedIntent}
+ |{kind:"recovery_draft_get"}|{kind:"recovery_draft_begin";operation:string;expected:number}
+ |{kind:"recovery_draft_save";expected:number;raw:string}
+ |{kind:"recovery_draft_recheck"|"recovery_draft_discard"|"recovery_draft_submit";expected:number}
+ |{kind:"outbox";after:string|null;limit:number}|{kind:"inspect"|"state"|"discard"|"send"|"recover";operation:string}
+ |{kind:"queue";intent:ManagedIntent}|{kind:"replace_conflict";operation:string;replacement:ManagedIntent}
+ |{kind:"pull"|"close"|"lock"};
+export const managedCandidate={
+ status:()=>host().core.invoke<ManagedCandidateStatus>("desktop_managed_candidate_status"),
+ beginLogin:()=>host().core.invoke<"WAITING_FOR_BROWSER">("desktop_managed_begin_login"),
+ completeEnrollment:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_complete_enrollment"),
+ cancelLogin:()=>host().core.invoke<void>("desktop_managed_cancel_login"),
+ onAuthUpdated:(fn:()=>void)=>host().event?.listen<string>("desktop-managed-auth-updated",()=>fn())??Promise.resolve(()=>{}),
+ resume:()=>host().core.invoke<{kind:"status";layers:string[];can_edit:boolean;lease_remaining_ms:number}>("desktop_managed_resume"),
+ request:(command:ManagedCommand)=>host().core.invoke<Record<string,unknown>>("desktop_managed_request",{command}),
 };

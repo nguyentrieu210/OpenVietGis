@@ -2,7 +2,7 @@ name: SPEC 073 Flutter Rust Bridge qualification
 on:
   push:
     branches: ["073-native-mobile-platform"]
-    paths: ["infra/mobile/bridge-spike/**", ".github/workflows/spec073-bridge.yml"]
+    paths: ["infra/mobile/bridge-spike/**", "infra/mobile/release/tooling/**", ".github/workflows/spec073-bridge.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,8 +56,11 @@ jobs:
           PY
           flutter pub add material_ui:1.11.1
           flutter_rust_bridge_codegen generate
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-frb-android-sdk.py" rust_builder/android/build.gradle
-          python3 "$GITHUB_WORKSPACE/infra/mobile/patch-cargokit-gradle.py" rust_builder/cargokit/gradle/plugin.gradle
+          rustc --edition=2021 "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template"
+          rustc --edition=2021 --test "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template-tests"
+          "$RUNNER_TEMP/android-template" compile-sdk rust_builder/android/build.gradle
+          "$RUNNER_TEMP/android-template" cargokit rust_builder/cargokit/gradle/plugin.gradle
       - name: Execute Rust and Dart native bridge tests
         run: |
           set -euxo pipefail
@@ -74,7 +77,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
           mkdir -p "$RUNNER_TEMP/bridge-elf"
           unzip -q "$apk" 'lib/arm64-v8a/*.so' -d "$RUNNER_TEMP/bridge-elf"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/native/verify_elf.py" "$RUNNER_TEMP/bridge-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/bridge-elf.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- verify-elf "$RUNNER_TEMP/bridge-elf"/lib/arm64-v8a/*.so > "$RUNNER_TEMP/bridge-elf.json"
           sha256sum "$apk" > "$RUNNER_TEMP/bridge-apk.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

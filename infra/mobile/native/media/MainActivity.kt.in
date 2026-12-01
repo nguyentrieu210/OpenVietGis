@@ -1,0 +1,34 @@
+package @PACKAGE@
+
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import org.openvietgis.secure.MediaKeys
+import org.openvietgis.secure.GnssSerial
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private var gnss: GnssSerial? = null
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        gnss?.dispose()
+        gnss = GnssSerial(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openvietgis/gnss_serial"))
+        MediaKeys.attach(this)
+        try {
+            System.loadLibrary("@LIBRARY@")
+            MediaKeys(applicationContext).install()
+        } catch (_: LinkageError) {
+            // Provider remains unavailable, never a fallback key.
+        } catch (_: Exception) {
+            // Provider remains unavailable.
+        }
+    }
+    override fun onStop() {
+        gnss?.close()
+        MediaKeys.dismissPreview()
+        super.onStop()
+    }
+    override fun onDestroy() {
+        gnss?.dispose()
+        super.onDestroy()
+    }
+}

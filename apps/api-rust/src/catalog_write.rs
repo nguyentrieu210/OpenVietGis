@@ -139,7 +139,7 @@ async fn authenticate_json(
     Ok((actor, parts.headers, raw_json))
 }
 
-fn edit_to_catalog_error(err: EditError) -> CatalogError {
+pub(crate) fn edit_to_catalog_error(err: EditError) -> CatalogError {
     match err {
         EditError::InvalidRequest => CatalogError::InvalidRequest,
         EditError::Detail(status, msg) => CatalogError::Detail(

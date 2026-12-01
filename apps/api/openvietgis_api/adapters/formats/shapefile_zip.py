@@ -582,7 +582,8 @@ def write_shapefile_zip(
         for m in field_mappings:
             v = attrs.get(m.field_id)
             if v is None:
-                rec.append(None)
+                # pyshp 3.1 writes positional None as the literal "None" in character fields.
+                rec.append("" if m.type in (FieldType.TEXT, FieldType.TIMESTAMP) else None)
             elif m.type == FieldType.DECIMAL:
                 with localcontext() as ctx:
                     ctx.prec=50

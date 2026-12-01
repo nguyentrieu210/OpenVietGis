@@ -1,0 +1,567 @@
+{
+  "members": [
+    {
+      "name": "moc",
+      "eligible": true,
+      "reason": null,
+      "geometry_family": "Point",
+      "dimensions": "XY",
+      "feature_count": 2,
+      "detected_crs": 4326,
+      "detected_encoding": null,
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ]
+    },
+    {
+      "name": "ranh",
+      "eligible": true,
+      "reason": null,
+      "geometry_family": "Polygon",
+      "dimensions": "XY",
+      "feature_count": 1,
+      "detected_crs": 4326,
+      "detected_encoding": "utf-8",
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ]
+    },
+    {
+      "name": "thieu",
+      "eligible": false,
+      "reason": "Incomplete Shapefile set; missing: shx, dbf.",
+      "geometry_family": "unknown",
+      "dimensions": "unknown",
+      "feature_count": 0,
+      "detected_crs": null,
+      "detected_encoding": null,
+      "fields": []
+    },
+    {
+      "name": "tuyen",
+      "eligible": true,
+      "reason": null,
+      "geometry_family": "LineString",
+      "dimensions": "XY",
+      "feature_count": 2,
+      "detected_crs": 4326,
+      "detected_encoding": "cp1252",
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ]
+    }
+  ],
+  "parsed": {
+    "moc": {
+      "member_name": "moc",
+      "geometry_family": "Point",
+      "dimensions": "XY",
+      "detected_crs": 4326,
+      "detected_encoding": null,
+      "requires_encoding_resolution": true,
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ],
+      "findings": [],
+      "extent": {
+        "min_x": 106.6,
+        "min_y": 10.7,
+        "max_x": 106.69999999999999,
+        "max_y": 10.799999999999999,
+        "crs_code": 4326
+      },
+      "features": [
+        {
+          "feature_id": "A-1",
+          "attributes": {
+            "Ten": "ÐaÌ",
+            "Do_cao": "12.375",
+            "Kiem_tra": false,
+            "Ngay": "2024-02-29",
+            "So": 0
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.6,
+              10.7
+            ]
+          }
+        },
+        {
+          "feature_id": "feat-000002",
+          "attributes": {
+            "Ten": "Ðông",
+            "Do_cao": null,
+            "Kiem_tra": null,
+            "Ngay": null,
+            "So": 1
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.69999999999999,
+              10.799999999999999
+            ]
+          }
+        }
+      ]
+    },
+    "moc-chosen": {
+      "member_name": "moc",
+      "geometry_family": "Point",
+      "dimensions": "XY",
+      "detected_crs": 4326,
+      "detected_encoding": "windows-1258",
+      "requires_encoding_resolution": false,
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ],
+      "findings": [],
+      "extent": {
+        "min_x": 106.6,
+        "min_y": 10.7,
+        "max_x": 106.69999999999999,
+        "max_y": 10.799999999999999,
+        "crs_code": 4326
+      },
+      "features": [
+        {
+          "feature_id": "A-1",
+          "attributes": {
+            "Ten": "Đà",
+            "Do_cao": "12.375",
+            "Kiem_tra": false,
+            "Ngay": "2024-02-29",
+            "So": 0
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.6,
+              10.7
+            ]
+          }
+        },
+        {
+          "feature_id": "feat-000002",
+          "attributes": {
+            "Ten": "Đông",
+            "Do_cao": null,
+            "Kiem_tra": null,
+            "Ngay": null,
+            "So": 1
+          },
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              106.69999999999999,
+              10.799999999999999
+            ]
+          }
+        }
+      ]
+    },
+    "ranh": {
+      "member_name": "ranh",
+      "geometry_family": "Polygon",
+      "dimensions": "XY",
+      "detected_crs": 4326,
+      "detected_encoding": "utf-8",
+      "requires_encoding_resolution": false,
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ],
+      "findings": [],
+      "extent": {
+        "min_x": 1.0,
+        "min_y": 1.0,
+        "max_x": 9.0,
+        "max_y": 9.0,
+        "crs_code": 4326
+      },
+      "features": [
+        {
+          "feature_id": "R-1",
+          "attributes": {
+            "Ten": "Ranh",
+            "Do_cao": "-10.0",
+            "Kiem_tra": true,
+            "Ngay": null,
+            "So": 12
+          },
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  1.0,
+                  1.0
+                ],
+                [
+                  1.0,
+                  9.0
+                ],
+                [
+                  9.0,
+                  9.0
+                ],
+                [
+                  9.0,
+                  1.0
+                ],
+                [
+                  1.0,
+                  1.0
+                ]
+              ],
+              [
+                [
+                  2.0,
+                  2.0
+                ],
+                [
+                  3.0,
+                  2.0
+                ],
+                [
+                  3.0,
+                  3.0
+                ],
+                [
+                  2.0,
+                  2.0
+                ]
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    "tuyen": {
+      "member_name": "tuyen",
+      "geometry_family": "LineString",
+      "dimensions": "XY",
+      "detected_crs": 4326,
+      "detected_encoding": "cp1252",
+      "requires_encoding_resolution": false,
+      "fields": [
+        {
+          "field_id": "Ten",
+          "name": "Ten",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 0,
+          "source_name": "Ten"
+        },
+        {
+          "field_id": "Do_cao",
+          "name": "Do_cao",
+          "type": "decimal",
+          "nullable": true,
+          "ordinal": 1,
+          "source_name": "Do_cao"
+        },
+        {
+          "field_id": "Kiem_tra",
+          "name": "Kiem_tra",
+          "type": "boolean",
+          "nullable": true,
+          "ordinal": 2,
+          "source_name": "Kiem_tra"
+        },
+        {
+          "field_id": "Ngay",
+          "name": "Ngay",
+          "type": "text",
+          "nullable": true,
+          "ordinal": 3,
+          "source_name": "Ngay"
+        },
+        {
+          "field_id": "So",
+          "name": "So",
+          "type": "integer",
+          "nullable": true,
+          "ordinal": 4,
+          "source_name": "So"
+        }
+      ],
+      "findings": [
+        {
+          "severity": "error",
+          "code": "UNSUPPORTED_GEOMETRY",
+          "message": "Multipart LineString is unsupported.",
+          "feature_index": 1,
+          "field_name": null
+        }
+      ],
+      "extent": {
+        "min_x": 0.0,
+        "min_y": 0.0,
+        "max_x": 1.0,
+        "max_y": 1.0,
+        "crs_code": 4326
+      },
+      "features": [
+        {
+          "feature_id": "L-1",
+          "attributes": {
+            "Ten": "Café",
+            "Do_cao": "0.0001",
+            "Kiem_tra": true,
+            "Ngay": null,
+            "So": -3
+          },
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                1.0,
+                1.0
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

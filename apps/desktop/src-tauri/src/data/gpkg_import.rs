@@ -1,6 +1,7 @@
 //! Read-only, bounded standard GeoPackage XY/EPSG:4326 single-feature-table import.
 use rusqlite::{Connection,OpenFlags,OptionalExtension,types::ValueRef};
 use ovg_local_storage::{LocalStore,Mutation};
+use ovg_mobile_engine::attributes::{Field, Kind};
 use ovg_spatial::{parse_xy_wkb,encode_wkb,ValidationLimits,to_geojson,parse_geojson,PortableTransformKernel,TransformBackend,Coord2D};
 use serde::Serialize;
 use serde_json::{Value,Map,json};
@@ -107,13 +108,42 @@ impl Catalog{
    sql(db.pragma_update(None,"trusted_schema","OFF"))?;
    let layers=layers(&db)?;drop(db);Ok(Self{file,layers})
  }
- pub fn import(&self,store:&LocalStore,table:&str)->Result<u32>{import_layer(store,self.file.path(),Some(table))}
+ pub fn import(&self,store:&LocalStore,table:&str)->Result<u32>{import_layer(store,self.file.path(),Some(table),false)}
+ /// The caller creates a private staged layer and publishes it only after success.
+ pub fn import_with_schema(&self,store:&LocalStore,table:&str)->Result<u32>{import_layer(store,self.file.path(),Some(table),true)}
 }
 pub fn import(store:&LocalStore,path:&Path)->Result<u32>{
  let snapshot=sqlite_snapshot(path,256*1024*1024)?;
- import_layer(store,snapshot.path(),None)
+ import_layer(store,snapshot.path(),None,false)
 }
-pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<u32>{
+fn source_fields(tx:&rusqlite::Transaction<'_>,table:&str,geometry:&str)->Result<Vec<Field>> {
+ let mut query=sql(tx.prepare("SELECT name,type,\"notnull\",pk FROM pragma_table_info(?1) ORDER BY cid"))?;
+ let mut rows=sql(query.query([table]))?;
+ let mut fields=Vec::new();
+ while let Some(row)=sql(rows.next())? {
+  let name:String=sql(row.get(0))?;
+  if name==geometry{continue}
+  let declared:String=sql(row.get(1))?;
+  let normalized=declared.trim().to_ascii_uppercase();
+  let mut max_length=None;
+  let kind=match normalized.as_str(){
+   "INT"|"INTEGER"|"TINYINT"|"SMALLINT"|"MEDIUMINT"=>Kind::Integer,
+   "REAL"|"DOUBLE"|"FLOAT"=>Kind::Number,
+   "BOOLEAN"=>Kind::Boolean,
+   "TEXT"=>Kind::Text,
+   text if text.starts_with("TEXT(")&&text.ends_with(')')=>{
+    max_length=Some(text[5..text.len()-1].trim().parse().map_err(|_|"UNSUPPORTED_SOURCE_FIELD_TYPE")?);
+    Kind::Text
+   }
+   _=>return Err("UNSUPPORTED_SOURCE_FIELD_TYPE"),
+  };
+  let required=sql(row.get::<_,bool>(2))? || sql(row.get::<_,i32>(3))?>0;
+  fields.push(Field{name,kind,required,max_length,min:None,max:None});
+ }
+ ovg_mobile_engine::attributes::validate_schema(&fields).map_err(|_|"UNSUPPORTED_SOURCE_SCHEMA")?;
+ Ok(fields)
+}
+fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>,preserve_schema:bool)->Result<u32>{
  let meta=std::fs::symlink_metadata(path).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if !meta.file_type().is_file()||meta.len()>256*1024*1024{return Err("RESOURCE_LIMIT")}
  let mut db=sql(Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX))?;
@@ -134,6 +164,14 @@ pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<
  let genuine:i64=sql(tx.query_row("SELECT count(*) FROM sqlite_master WHERE name=?1 AND type='table' AND upper(ltrim(sql)) LIKE 'CREATE TABLE%'",[&table],|r|r.get(0)))?;
  if genuine!=1{return Err("UNSUPPORTED_TABLE")}
  let own:i64=sql(tx.query_row("SELECT count(*) FROM sqlite_master WHERE name='ovg_local_metadata' AND type='table'",[],|r|r.get(0)))?;
+ let fields=if preserve_schema {
+   if own==1&&table=="features" {
+     let has_schema:bool=sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ovg_attribute_schema')",[],|r|r.get(0)))?;
+     let raw:Option<String>=if has_schema{sql(tx.query_row("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1",[],|r|r.get(0)).optional())?}else{None};
+     raw.map(|s|serde_json::from_str::<Vec<Field>>(&s).map_err(|_|"INVALID_SOURCE_SCHEMA")).transpose()?
+   }else{Some(source_fields(&tx,&table,&column)?)}
+ }else{None};
+ let booleans:std::collections::HashSet<&str>=fields.iter().flatten().filter(|f|matches!(f.kind,Kind::Boolean)).map(|f|f.name.as_str()).collect();
  let mut q=sql(tx.prepare(&format!("SELECT * FROM {} LIMIT 4097",ident(&table)?)))?;
  let names:Vec<String>=q.column_names().map(|s|s.to_string()).collect();
  if names.len()>256{return Err("RESOURCE_LIMIT")}
@@ -151,7 +189,7 @@ pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<
        if name=="attributes"{if let ValueRef::Text(b)=v{if b.len()>256*1024{return Err("RESOURCE_LIMIT")}attrs=serde_json::from_slice::<Map<String,Value>>(b).map_err(|_|"INVALID_ATTRIBUTES")?;}else{return Err("INVALID_ATTRIBUTES")}continue}
        if matches!(name.as_str(),"fid"|"revision"){continue}
      }
-     let val=match v{ValueRef::Null=>Value::Null,ValueRef::Integer(n)=>json!(n),ValueRef::Real(n) if n.is_finite()=>json!(n),ValueRef::Text(b) if b.len()<=256*1024=>json!(std::str::from_utf8(b).map_err(|_|"INVALID_ATTRIBUTES")?),_=>return Err("UNSUPPORTED_ATTRIBUTE")};
+     let val=match v{ValueRef::Null=>Value::Null,ValueRef::Integer(n @ (0|1)) if booleans.contains(name.as_str())=>json!(n==1),ValueRef::Integer(n)=>json!(n),ValueRef::Real(n) if n.is_finite()=>json!(n),ValueRef::Text(b) if b.len()<=256*1024=>json!(std::str::from_utf8(b).map_err(|_|"INVALID_ATTRIBUTES")?),_=>return Err("UNSUPPORTED_ATTRIBUTE")};
      attrs.insert(name.clone(),val);
    }
    let attributes=Value::Object(attrs);
@@ -160,6 +198,7 @@ pub fn import_layer(store:&LocalStore,path:&Path,selected:Option<&str>)->Result<
    mutations.push(Mutation{operation_id:Uuid::new_v4(),feature_id:id,expected_revision:0,wkb:Some(geom),attributes});
  }
  drop(rows);drop(q);sql(tx.commit())?;
+ if let Some(fields)=fields{store.set_attribute_schema(&fields).map_err(|_|"UNSUPPORTED_SOURCE_SCHEMA")?;}
  if mutations.is_empty(){return Ok(0)}
  let count=mutations.len() as u32;
  store.apply_batch(&mutations).map_err(|_|"IMPORT_TRANSACTION_FAILED")?;Ok(count)

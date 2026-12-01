@@ -8,6 +8,8 @@ pub mod declarative;
 pub mod entitlement;
 pub mod host_profile;
 pub mod license;
+pub mod marketplace_v1;
+pub mod partner_manifest;
 pub mod payment_offer;
 pub mod release_v2;
 pub mod settlement;

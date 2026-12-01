@@ -1,0 +1,448 @@
+//! Bounded uploaded GeoTIFF analysis. Mirrors the existing E09 wire
+//! contract without executing the Python raster worker. All inputs are local
+//! staged TIFFs; CRS/grid validation precedes any calculation or output.
+use super::{open_tiff, preview::percentile, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use gdal::{
+    raster::{Buffer, ColorInterpretation, RasterCreationOptions},
+    spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
+    Dataset, DriverManager,
+};
+use serde_json::{json, Value};
+use std::{ffi::CString, path::Path, ptr};
+
+const PIXELS: usize = 2_000_000;
+const NODATA: f32 = -9999.;
+const PREVIEW_SIDE: usize = 512;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Method {
+    Band,
+    Ndvi,
+    Ndwi,
+    Ndbi,
+    Hillshade,
+}
+impl Method {
+    fn parse(value: &str) -> Result<Self> {
+        Ok(match value {
+            "band" => Self::Band,
+            "ndvi" => Self::Ndvi,
+            "ndwi" => Self::Ndwi,
+            "ndbi" => Self::Ndbi,
+            "hillshade" => Self::Hillshade,
+            _ => return Err("Unsupported operation".into()),
+        })
+    }
+    fn index(self) -> bool {
+        matches!(self, Self::Ndvi | Self::Ndwi | Self::Ndbi)
+    }
+}
+
+struct Input {
+    ds: Dataset,
+    geo: [f64; 6],
+    srs: SpatialRef,
+    epsg: i32,
+}
+
+fn reference(epsg: u32) -> Result<SpatialRef> {
+    let mut srs = SpatialRef::from_epsg(epsg)?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    Ok(srs)
+}
+
+impl Input {
+    fn open(path: &Path) -> Result<Self> {
+        let ds = open_tiff(path, 32 * 1024 * 1024)?;
+        let (w, h) = ds.raster_size();
+        if w == 0
+            || h == 0
+            || w.saturating_mul(h) > PIXELS
+            || !(1..=16).contains(&ds.raster_count())
+        {
+            return Err("GeoTIFF must have 1–16 bands and at most 2,000,000 pixels".into());
+        }
+        let geo = ds
+            .geo_transform()
+            .ok()
+            .filter(|a| {
+                a.iter().all(|v| v.is_finite())
+                    && a[1] > 0.
+                    && a[5] < 0.
+                    && a[2] == 0.
+                    && a[4] == 0.
+            })
+            .ok_or("North-up GeoTIFF with valid affine georeferencing required")?;
+        let mut srs = ds.spatial_ref().map_err(|_| "CRS is missing")?;
+        srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        let _ = srs.auto_identify_epsg();
+        let epsg = srs.auth_code().unwrap_or(0);
+        if !matches!(epsg,4326|3857|32601..=32660|32701..=32760) {
+            return Err("Only WGS84 geographic, Web Mercator and WGS84 UTM are supported".into());
+        }
+        if srs != reference(epsg as u32)? {
+            return Err("CRS definition does not match its EPSG code".into());
+        }
+        Ok(Self { ds, geo, srs, epsg })
+    }
+
+    fn same_grid(&self, other: &Self) -> bool {
+        self.ds.raster_size() == other.ds.raster_size()
+            && self.srs == other.srs
+            && self
+                .geo
+                .iter()
+                .zip(other.geo)
+                .all(|(a, b)| (a - b).abs() <= 1e-8)
+    }
+
+    fn band(&self, index: usize) -> Result<(Vec<f64>, Vec<bool>)> {
+        if !(1..=self.ds.raster_count()).contains(&index) {
+            return Err("Band index outside raster".into());
+        }
+        let band = self.ds.rasterband(index)?;
+        if unsafe {
+            gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband()))
+        } != 0
+        {
+            return Err("Complex-valued bands are unsupported".into());
+        }
+        let raw = band.read_band_as::<f64>()?;
+        let mask = band.open_mask_band()?.read_band_as::<u8>()?;
+        let (scale, offset, nodata) = (
+            band.scale().unwrap_or(1.),
+            band.offset().unwrap_or(0.),
+            band.no_data_value(),
+        );
+        let mut values = Vec::with_capacity(raw.data().len());
+        let mut valid = Vec::with_capacity(raw.data().len());
+        for (&r, &m) in raw.data().iter().zip(mask.data()) {
+            let v = r * scale + offset;
+            valid.push(r.is_finite() && m != 0 && nodata != Some(r) && v.is_finite());
+            values.push(v);
+        }
+        Ok((values, valid))
+    }
+}
+
+fn hillshade(input: &Input, x: &[f64], valid: &mut Vec<bool>) -> Result<Vec<f64>> {
+    let (w, h) = input.ds.raster_size();
+    if input.epsg == 4326 || (input.srs.linear_units() - 1.).abs() > 1e-9 || w.min(h) < 3 {
+        return Err("Hillshade requires a projected DEM in metres, at least 3×3".into());
+    }
+    let previous = valid.clone();
+    let mut result = Vec::with_capacity(x.len());
+    let zenith = 45f64.to_radians();
+    let azimuth = 315f64.to_radians();
+    for row in 0..h {
+        for col in 0..w {
+            let i = row * w + col;
+            let left = if col > 0 { i - 1 } else { i };
+            let right = if col + 1 < w { i + 1 } else { i };
+            let top = if row > 0 { i - w } else { i };
+            let bottom = if row + 1 < h { i + w } else { i };
+            valid[i] = previous[i]
+                && previous[left]
+                && previous[right]
+                && previous[top]
+                && previous[bottom];
+            let dx = (x[right] - x[left]) / (input.geo[1] * (right - left) as f64);
+            let dy = (x[bottom] - x[top]) / (input.geo[5].abs() * ((bottom - top) / w) as f64);
+            let slope = dx.hypot(dy).atan();
+            let aspect = (-dx).atan2(dy);
+            let shade = 255.
+                * (zenith.cos() * slope.cos()
+                    + zenith.sin() * slope.sin() * (azimuth - aspect).cos());
+            // Preserve non-finite results for the common validity gate.
+            result.push(if shade.is_finite() {
+                shade.max(0.)
+            } else {
+                shade
+            });
+        }
+    }
+    Ok(result)
+}
+
+fn calculation(
+    input: &Input,
+    second: Option<&Path>,
+    method: Method,
+    a: usize,
+    b: usize,
+) -> Result<(Vec<f32>, Vec<f64>)> {
+    let (mut x, mut valid) = input.band(a)?;
+    if method.index() {
+        let other = second.map(Input::open).transpose()?;
+        if other.as_ref().is_some_and(|s| !input.same_grid(s)) {
+            return Err("Bands must use the same CRS, extent, resolution and pixel grid".into());
+        }
+        let (y, v2) = other.as_ref().unwrap_or(input).band(b)?;
+        for i in 0..x.len() {
+            let total = x[i] + y[i];
+            valid[i] &= v2[i] && total.is_finite() && total.abs() > 1e-12;
+            x[i] = if valid[i] { (x[i] - y[i]) / total } else { 0. };
+        }
+    } else if method == Method::Hillshade {
+        x = hillshade(input, &x, &mut valid)?;
+    }
+    let mut pixels = Vec::with_capacity(x.len());
+    let mut samples = Vec::with_capacity(x.len());
+    for (v, good) in x.into_iter().zip(valid) {
+        if good && v.is_finite() && v.abs() <= f32::MAX as f64 && v != NODATA as f64 {
+            let f = v as f32;
+            // Legacy output uses -9999 as its Float32 sentinel. Never count
+            // a value that rounds to that sentinel as a valid output sample.
+            if f != NODATA {
+                pixels.push(f);
+                samples.push(f as f64);
+                continue;
+            }
+        }
+        pixels.push(NODATA);
+    }
+    if samples.is_empty() {
+        return Err("No valid pixels after masking NoData and invalid values".into());
+    }
+    Ok((pixels, samples))
+}
+
+fn preview_bounds(source: &Dataset) -> Result<[f64; 4]> {
+    let mercator = reference(3857)?;
+    let wkt = CString::new(mercator.to_wkt()?)?;
+    let raw = unsafe {
+        gdal_sys::GDALAutoCreateWarpedVRT(
+            source.c_dataset(),
+            ptr::null(),
+            wkt.as_ptr(),
+            gdal_sys::GDALResampleAlg::GRA_NearestNeighbour,
+            0.,
+            ptr::null(),
+        )
+    };
+    if raw.is_null() {
+        return Err("Raster extent outside Web Mercator map domain".into());
+    }
+    let vrt = unsafe { Dataset::from_c_dataset(raw) };
+    let geo = vrt.geo_transform()?;
+    let (w, h) = vrt.raster_size();
+    let bounds = [
+        geo[0],
+        geo[3] + h as f64 * geo[5],
+        geo[0] + w as f64 * geo[1],
+        geo[3],
+    ];
+    if !bounds
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= 20_037_508.35)
+        || bounds[0] >= bounds[2]
+        || bounds[1] >= bounds[3]
+    {
+        return Err("Raster extent outside Web Mercator map domain".into());
+    }
+    Ok(bounds)
+}
+
+fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
+    let mut args = vec![
+        "-of".into(),
+        "MEM".into(),
+        "-t_srs".into(),
+        "EPSG:3857".into(),
+        "-te".into(),
+    ];
+    args.extend(bounds.map(|x| x.to_string()));
+    args.extend(
+        [
+            "-ts",
+            "512",
+            "512",
+            "-r",
+            "near",
+            "-srcnodata",
+            "-9999",
+            "-dstnodata",
+            "-9999",
+        ]
+        .map(str::to_owned),
+    );
+    let args = args
+        .into_iter()
+        .map(CString::new)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut argv = args
+        .iter()
+        .map(|a| a.as_ptr().cast_mut())
+        .collect::<Vec<_>>();
+    argv.push(ptr::null_mut());
+    // GDAL's synchronous utility API borrows the source and argument buffers.
+    unsafe {
+        let opts = gdal_sys::GDALWarpAppOptionsNew(argv.as_mut_ptr(), ptr::null_mut());
+        if opts.is_null() {
+            return Err("Cannot render raster preview".into());
+        }
+        let mut src = source.c_dataset();
+        let mut usage = 0;
+        let raw = gdal_sys::GDALWarp(c"".as_ptr(), ptr::null_mut(), 1, &mut src, opts, &mut usage);
+        gdal_sys::GDALWarpAppOptionsFree(opts);
+        if raw.is_null() {
+            return Err("Cannot render raster preview".into());
+        }
+        let result = Dataset::from_c_dataset(raw);
+        if usage != 0 || result.raster_size() != (PREVIEW_SIDE, PREVIEW_SIDE) {
+            return Err("Cannot render raster preview".into());
+        }
+        Ok(result)
+    }
+}
+
+fn rgba(q: &[f32], method: Method, lo: f64, hi: f64) -> [Vec<u8>; 4] {
+    let mut out = std::array::from_fn(|_| Vec::with_capacity(q.len()));
+    let span = hi - lo;
+    let ramp = if method == Method::Ndvi {
+        [[165., 42., 42.], [252., 242., 161.], [24., 134., 65.]]
+    } else {
+        [[193., 76., 49.], [244., 244., 232.], [30., 102., 174.]]
+    };
+    for &value in q {
+        let good = value.is_finite() && value != NODATA;
+        // NumPy's Float32 array/scalar calculation stays Float32 for normal
+        // display ranges. Use a wider divisor only when the span cannot fit.
+        let (fraction, wide) = if !good {
+            (0., false)
+        } else if span > f32::MAX as f64 {
+            ((((value - lo as f32) as f64) / span).clamp(0., 1.), true)
+        } else {
+            (
+                ((value - lo as f32) / (span as f32)).clamp(0., 1.) as f64,
+                false,
+            )
+        };
+        for k in 0..3 {
+            let color = if method.index() {
+                let (a, b, delta) = if fraction <= 0.5 {
+                    (ramp[0][k], ramp[1][k], fraction)
+                } else {
+                    (ramp[1][k], ramp[2][k], fraction - 0.5)
+                };
+                (a + (b - a) * 2. * delta) as u8
+            } else if wide {
+                (fraction * 255.) as u8
+            } else {
+                ((fraction as f32) * 255.) as u8
+            };
+            out[k].push(color);
+        }
+        out[3].push(if good { 255 } else { 0 });
+    }
+    out
+}
+
+fn png(source: &Dataset, bounds: [f64; 4], method: Method, lo: f64, hi: f64) -> Result<String> {
+    let grid = preview_grid(source, bounds)?;
+    let values = grid.rasterband(1)?.read_band_as::<f32>()?;
+    let pixels = rgba(values.data(), method, lo, hi);
+    let size = (PREVIEW_SIDE, PREVIEW_SIDE);
+    let image = DriverManager::get_driver_by_name("MEM")?
+        .create_with_band_type::<u8, _>("", size.0, size.1, 4)?;
+    for (i, (data, interpretation)) in pixels
+        .into_iter()
+        .zip([
+            ColorInterpretation::RedBand,
+            ColorInterpretation::GreenBand,
+            ColorInterpretation::BlueBand,
+            ColorInterpretation::AlphaBand,
+        ])
+        .enumerate()
+    {
+        let mut band = image.rasterband(i + 1)?;
+        band.write((0, 0), size, &mut Buffer::new(size, data))?;
+        band.set_color_interpretation(interpretation)?;
+    }
+    let path = "/vsimem/analysis-result.png";
+    image
+        .create_copy(
+            &DriverManager::get_driver_by_name("PNG")?,
+            path,
+            &Default::default(),
+        )?
+        .close()?;
+    Ok(STANDARD.encode(gdal::vsi::get_vsi_mem_file_bytes_owned(path)?))
+}
+
+pub(super) fn analyze(
+    source: &Path,
+    second: Option<&Path>,
+    method: &str,
+    a: usize,
+    b: usize,
+    output: &Path,
+) -> Result<Value> {
+    let method = Method::parse(method)?;
+    if second.is_some() && !method.index() {
+        return Err("Second file is supported for index calculations only".into());
+    }
+    if output.exists() || std::fs::symlink_metadata(output).is_ok() {
+        return Err("Output must be a new staged file".into());
+    }
+    let input = Input::open(source)?;
+    let (w, h) = input.ds.raster_size();
+    let (pixels, mut samples) = calculation(&input, second, method, a, b)?;
+    // Statistics are over the exact stored Float32 values, not the pre-cast
+    // doubles, as required by the existing response contract.
+    let count = samples.len();
+    let mean = samples.iter().sum::<f64>() / count as f64;
+    let std = (samples.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / count as f64).sqrt();
+    samples.sort_unstable_by(f64::total_cmp);
+    let stats = json!({"valid":count,"nodata":w*h-count,"min":samples[0],"max":samples[count-1],"mean":mean,"std":std});
+    let (lo, mut hi) = if method.index() {
+        (-1., 1.)
+    } else if method == Method::Hillshade {
+        (0., 255.)
+    } else {
+        (percentile(&samples, 0.02), percentile(&samples, 0.98))
+    };
+    if hi <= lo {
+        hi = lo + 1.;
+    }
+    let options = RasterCreationOptions::from_iter(["COMPRESS=DEFLATE", "TILED=YES"]);
+    let mut out = DriverManager::get_driver_by_name("GTiff")?
+        .create_with_band_type_with_options::<f32, _>(output, w, h, 1, &options)?;
+    out.set_geo_transform(&input.geo)?;
+    out.set_spatial_ref(&input.srs)?;
+    {
+        let mut band = out.rasterband(1)?;
+        band.set_no_data_value(Some(NODATA as f64))?;
+        band.write((0, 0), (w, h), &mut Buffer::new((w, h), pixels))?;
+    }
+    out.flush_cache()?;
+    let bounds = preview_bounds(&out)?;
+    let image = png(&out, bounds, method, lo, hi)?;
+    let [xmin, ymin, xmax, ymax] = bounds;
+    let mut xs = [xmin, xmax, xmax, xmin];
+    let mut ys = [ymax, ymax, ymin, ymin];
+    CoordTransform::new(&reference(3857)?, &reference(4326)?)?.transform_coords(
+        &mut xs,
+        &mut ys,
+        &mut [],
+    )?;
+    let corners = std::array::from_fn::<_, 4, _>(|i| [xs[i], ys[i]]);
+    out.close()?;
+    // Reopen the exact staged artifact before reporting success.
+    let checked = open_tiff(output, 16 * 1024 * 1024)?;
+    let mut srs = checked.spatial_ref()?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    if checked.raster_size() != (w, h)
+        || checked.raster_count() != 1
+        || srs != input.srs
+        || checked.geo_transform()? != input.geo
+        || checked.rasterband(1)?.no_data_value() != Some(NODATA as f64)
+    {
+        return Err("Raster output verification failed".into());
+    }
+    Ok(
+        json!({"width":w,"height":h,"bands":input.ds.raster_count(),"epsg":input.epsg,
+      "stats":stats,"legend":[lo,hi],"corners":corners,"png":image}),
+    )
+}

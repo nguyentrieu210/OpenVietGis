@@ -2,8 +2,8 @@
 
 import json
 import os
-import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 from openvietgis_api.adapters.http.raster import (
     MAX_UPLOAD,
     WHERE,
-    WORKER,
     RasterWorkerOptions,
     gate,
     raster_scope,
@@ -31,7 +30,6 @@ from openvietgis_api.domains.authorization.permissions import Permission
 
 router = APIRouter(tags=["terrain-preview"])
 BASE = "/organizations/{organization_id}/projects/{project_id}/raster/layers"
-TERRAIN = WORKER.with_name("terrain_worker.py")
 
 
 class TerrainProfile(BaseModel):
@@ -85,33 +83,36 @@ def terrain_preview(
             src = root / "source.tif"
             src.write_bytes(data)
             src.chmod(0o644)
-            for script in (WORKER, TERRAIN):
-                shutil.copyfile(script, root / script.name)
-                (root / script.name).chmod(0o644)
+            worker = Path(
+                os.environ.get("OVG_RASTER_WORKER", "/usr/local/bin/ovg-raster-worker")
+            )
+            if not worker.is_absolute():
+                raise HTTPException(422, "Terrain worker unavailable or timed out")
             opts: RasterWorkerOptions = {}
-            if os.geteuid() == 0:
+            if sys.platform != "win32" and os.geteuid() == 0:
                 import pwd
 
                 nobody = pwd.getpwnam("nobody")
                 os.chown(root, nobody.pw_uid, nobody.pw_gid)
                 opts = {"user": nobody.pw_uid, "group": nobody.pw_gid, "extra_groups": []}
             try:
+                env = {"HOME": str(root), "LANG": "C.UTF-8", "PROJ_NETWORK": "OFF"}
+                for key in ("GDAL_DATA", "PROJ_DATA", "PROJ_LIB"):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
+                if os.name == "nt":
+                    for key in ("PATH", "SystemRoot"):
+                        if key in os.environ:
+                            env[key] = os.environ[key]
                 proc = subprocess.run(
-                    ["/usr/bin/python3", str(root / TERRAIN.name), str(src)],
+                    [str(worker), str(src)],
                     cwd=root,
-                    env={
-                        "PATH": "/usr/bin:/bin",
-                        "HOME": str(root),
-                        "LANG": "C.UTF-8",
-                        "PROJ_NETWORK": "OFF",
-                        "GDAL_NUM_THREADS": "1",
-                        "OPENBLAS_NUM_THREADS": "1",
-                        "PYTHONDONTWRITEBYTECODE": "1",
-                    },
+                    env=env,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     timeout=28,
-                    umask=0o077,
+                    umask=0o077 if os.name == "posix" else -1,
                     **opts,
                 )
             except (OSError, subprocess.TimeoutExpired) as exc:

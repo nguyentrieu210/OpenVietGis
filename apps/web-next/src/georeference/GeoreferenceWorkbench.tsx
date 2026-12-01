@@ -1,6 +1,7 @@
+import {ImageMarker} from "./ImageMarker";
 import {useEffect,useRef,useState} from "react";
 import type {RefObject} from "react";
-import {ApiClient,loadCsrfToken} from "@openvietgis/client-sdk";
+import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
 import * as ml from "../map-surface";
 import {VectorGeoreferencePanel} from "./VectorGeoreferencePanel";
 import {sha256,validatePreview,validateGcps,validateGeoref,georefBlob,mapTarget,type Gcp,type GeorefPreview,type GeorefResult,type GeorefWarpMethod} from "./georeference-contract";
@@ -9,6 +10,17 @@ const blank=():PointDraft=>({id:crypto.randomUUID(),pixel:"",line:"",x:"",y:""})
 const parse=(p:PointDraft):Gcp=>[p.pixel,p.line,p.x,p.y].map(s=>s.trim()===""?NaN:Number(s)) as Gcp;
 const layerId="ovg-georeference-footprint";
 const fmt=(n:number)=>n.toLocaleString("vi-VN",{maximumSignificantDigits:8});
+async function georeferenceError(error:unknown) {
+ if(!(error instanceof ApiError))return error instanceof Error?error.message:String(error);
+ const {detail,message}=await error.readPayload();
+ if(detail==="Only unreferenced TIFF input is accepted; existing georeferencing is not overwritten"){
+  return "Ảnh đã có thông tin định vị. Hãy mở ảnh như một lớp raster, hoặc chọn TIFF chưa định vị để đặt điểm khống chế.";
+ }
+ if(detail==="Raster limit: 2 million pixels, 1–16 bands")return "Chọn ảnh từ 2 × 2 pixel, tối đa 2 triệu pixel và từ 1 đến 16 band.";
+ if(detail==="Complex-valued raster is unsupported")return "Hãy chọn TIFF có các band giá trị thực để đặt điểm khống chế.";
+ if(error.status===429)return "Bộ xử lý ảnh đang bận. Bạn có thể thử lại với ảnh và các điểm đang nhập.";
+ return detail??message??error.message;
+}
 export function GeoreferenceWorkbench({client,org,pid,map,ready,close,onBusy}:{client:ApiClient;org:string;pid:string;map:RefObject<ml.Map|null>;ready:boolean;close:()=>void;onBusy:(b:boolean)=>void}){
  const [file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<GeorefPreview|null>(null),[points,setPoints]=useState<PointDraft[]>(()=>[blank(),blank(),blank()]),[active,setActive]=useState(0),[epsg,setEpsg]=useState(4326),[result,setResult]=useState<GeorefResult|null>(null),[blob,setBlob]=useState<Blob|null>(null),[accepted,setAccepted]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [warp,setWarp]=useState<GeorefWarpMethod>("none");
@@ -16,7 +28,7 @@ export function GeoreferenceWorkbench({client,org,pid,map,ready,close,onBusy}:{c
  useEffect(()=>()=>{++generation.current;abort.current?.abort();onBusy(false)},[org,pid]);
  useEffect(()=>{onBusy(busy)},[busy,onBusy]);
  const invalidate=()=>{++generation.current;setResult(null);setBlob(null);setAccepted(false);setError("")};
- const update=(index:number,delta:Partial<PointDraft>)=>{invalidate();setPoints(old=>old.map((p,i)=>i===index?{...p,...delta}:p))};
+ const update=(index:number,delta:Partial<PointDraft>)=>{if(running.current)return;invalidate();setPoints(old=>old.map((p,i)=>i===index?{...p,...delta}:p))};
  const request=async(mode:"inspect"|"solve")=>{
   if(running.current||!file)return;
   if(!/\.tiff?$/i.test(file.name)||file.size<=0||file.size>32*1024*1024){setError("Chọn TIFF tối đa 32 MiB.");return}
@@ -31,8 +43,8 @@ export function GeoreferenceWorkbench({client,org,pid,map,ready,close,onBusy}:{c
    if(ctrl.signal.aborted||seq!==generation.current)return;
    if(mode==="inspect"){const p=validatePreview(raw,digest);if(p.mode!=="inspect")throw Error("Phản hồi không phải xem trước.");setPreview(p)}
    else {const r=validateGeoref(raw,preview!,gcps,epsg,warp),verified=await georefBlob(r);if(ctrl.signal.aborted||seq!==generation.current)return;setResult(r);setBlob(verified)}
-  }catch(e){if(!ctrl.signal.aborted&&seq===generation.current)setError(e instanceof Error?e.message:String(e))}
-  finally{running.current=false;if(!ctrl.signal.aborted&&seq===generation.current)setBusy(false)}
+  }catch(e){const message=await georeferenceError(e);if(!ctrl.signal.aborted&&seq===generation.current)setError(message)}
+  finally{running.current=false;if(!ctrl.signal.aborted)setBusy(false)}
  };
  const pickTarget=()=>{try{const c=map.current?.getCenter().wrap();if(!c)throw Error("Bản đồ chưa sẵn sàng.");const [x,y]=mapTarget(c.lng,c.lat,epsg);update(active,{x:String(x),y:String(y)})}catch(e){setError(String(e))}};
  useEffect(()=>{const m=map.current;if(!m||!ready||!result)return;
@@ -45,9 +57,11 @@ export function GeoreferenceWorkbench({client,org,pid,map,ready,close,onBusy}:{c
  return <aside className="panel pro-dock raster-workbench" role="dialog" aria-label="Georeferencer"><header><div><small>GIS CORE · GCP / AFFINE</small><b>Định vị Raster / Vector</b></div><button aria-label="Đóng Georeferencer" disabled={busy} onClick={close}>✕</button></header><div className="pro-dock-body">
  <p className="pro-note">TIFF chưa có định vị, tối đa 2 triệu pixel / 16 band. GCP dùng tọa độ góc pixel (0,0 ở góc trên trái), phép affine bậc 1. Không ghi đè ảnh đã có CRS, mặc định không nội suy lại ảnh.</p>
  <fieldset disabled={busy}><label>Ảnh TIFF<input type="file" accept=".tif,.tiff,image/tiff" onChange={e=>{invalidate();setFile(e.target.files?.[0]??null);setPreview(null);setPoints([blank(),blank(),blank()]);setActive(0)}}/></label><button disabled={!file} onClick={()=>void request("inspect")}>Đọc ảnh và kích thước</button>
- {preview&&<><p>{preview.width} × {preview.height} · {preview.bands} band · Band 1 xem trước</p><div className="georef-image" style={{position:"relative",width:"100%"}}><img src={"data:image/png;base64,"+preview.png} alt="Ảnh nguồn để đặt điểm GCP" style={{display:"block",width:"100%",cursor:"crosshair"}} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();update(active,{pixel:((e.clientX-r.left)/r.width*preview.width).toFixed(3),line:((e.clientY-r.top)/r.height*preview.height).toFixed(3)})}}/>{points.map((p,i)=>{const [x,y]=parse(p);return Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=preview.width&&y>=0&&y<=preview.height?<span key={p.id} style={{position:"absolute",left:(100*x/preview.width)+"%",top:(100*y/preview.height)+"%",transform:"translate(-50%,-50%)",pointerEvents:"none",background:i===active?"#e65427":"#1765ad",color:"white",borderRadius:"50%",padding:"2px 5px"}}>{i+1}</span>:null})}</div>
+ {preview&&<><p>{preview.width} × {preview.height} · {preview.bands} band · Band 1 xem trước</p><div className="georef-image" style={{position:"relative",width:"100%"}}><img src={"data:image/png;base64,"+preview.png} alt="Ảnh nguồn để đặt điểm GCP" style={{display:"block",width:"100%",cursor:"crosshair"}} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();update(active,{pixel:((e.clientX-r.left)/r.width*preview.width).toFixed(3),line:((e.clientY-r.top)/r.height*preview.height).toFixed(3)})}}/>{points.map((p,i)=>{const [x,y]=parse(p);return Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&x<=preview.width&&y>=0&&y<=preview.height?<ImageMarker key={p.id} label={String(i+1)} name={"Điểm khống chế "+(i+1)+" trên ảnh"} active={i===active} disabled={busy}
+ left={100*x/preview.width} top={100*y/preview.height} select={()=>setActive(i)}
+ nudge={(dx,dy)=>update(i,{pixel:String(Math.max(0,Math.min(preview.width,x+dx))),line:String(Math.max(0,Math.min(preview.height,y+dy)))})}/>:null})}</div>
  <label>CRS đích<select value={epsg} onChange={e=>{invalidate();setEpsg(Number(e.target.value));setPoints(old=>old.map(p=>({...p,x:"",y:""})))}}><option value={4326}>EPSG:4326 · kinh/vĩ độ (°)</option><option value={3857}>EPSG:3857 · Web Mercator (m chiếu)</option></select></label>
- <p>Chọn điểm đang sửa, bấm trên ảnh hoặc nhập pixel/line. Pan bản đồ tới điểm tương ứng rồi lấy tâm bản đồ, hoặc nhập tọa độ đích chính xác.</p>
+ <p>Chọn điểm đang sửa và bấm lên ảnh để đặt. Chọn dấu rồi dùng phím mũi tên để dịch 1 px, giữ Shift để dịch 10 px. Có thể nhập trực tiếp tọa độ ảnh và tọa độ đích.</p>
  {points.map((p,i)=><fieldset key={p.id} className="georef-point"><legend><button type="button" aria-pressed={active===i} onClick={()=>setActive(i)}>GCP {i+1}</button>{points.length>3&&<button type="button" onClick={()=>{invalidate();setPoints(old=>old.filter(x=>x.id!==p.id));setActive(0)}}>Xóa</button>}</legend>{(["pixel","line","x","y"] as const).map((key,j)=><label key={key}>{["Pixel X","Line Y","Tọa độ X","Tọa độ Y"][j]}<input aria-label={"GCP "+(i+1)+" "+key} inputMode="decimal" value={p[key]} onChange={e=>update(i,{[key]:e.target.value})}/></label>)}{result&&<small>Sai số {fmt(result.residuals[i]??0)} {epsg===4326?"°":"m chiếu"} · {fmt(result.pixel_residuals[i]??0)} px</small>}</fieldset>)}
  <div className="live-actions"><button type="button" disabled={points.length>=32} onClick={()=>{invalidate();setActive(points.length);setPoints(old=>[...old,blank()])}}>＋ GCP</button><button type="button" onClick={pickTarget}>Lấy tọa độ tâm bản đồ cho GCP {active+1}</button></div>
  <label>Lưới đầu ra<select value={warp} onChange={e=>{invalidate();setWarp(e.target.value as GeorefWarpMethod)}}><option value="none">Giữ pixel gốc (affine)</option><option value="nearest">North-up · Nearest</option><option value="bilinear">North-up · Bilinear</option></select></label>{warp!=="none"&&<small>Warp chỉ hỗ trợ các band đồng nhất, chung NoData hữu hạn, không mask riêng hoặc palette. Bilinear làm thay đổi giá trị pixel.</small>}

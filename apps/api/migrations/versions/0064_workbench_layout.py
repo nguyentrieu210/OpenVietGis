@@ -38,7 +38,10 @@ def upgrade():
             AND NOT gis_access.scoped(organization_id,project_id)
         )
     """)
-    op.execute("GRANT SELECT, INSERT, UPDATE ON workspace.personal_workbench_layouts TO openvietgis_runtime")
+    op.execute(
+        "GRANT SELECT, INSERT, UPDATE ON workspace.personal_workbench_layouts "
+        "TO openvietgis_runtime"
+    )
 
 
 def downgrade():

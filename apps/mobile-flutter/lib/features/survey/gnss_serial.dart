@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:flutter/services.dart';
 class GnssSerial {
  static const _channel=MethodChannel('openvietgis/gnss_serial');

@@ -1,13 +1,12 @@
 //! Bounded Python worker for E10 CAD/DXF parsing, serialization, georeference fitting, and native delta.
 
-use axum::http::StatusCode;
+use crate::connectors::transfer_worker::WorkDir;
 use ovg_storage::editing::EditError;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use uuid::Uuid;
 
 const MODULES: &[(&str, &str)] = &[
     (
@@ -66,14 +65,10 @@ const PACKAGE_INITS: &[&str] = &[
 
 const DRIVER: &str = r####"import hashlib
 import json
-import resource
 import sys
 from copy import deepcopy
 from pathlib import Path
 from uuid import UUID
-
-resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
-resource.setrlimit(resource.RLIMIT_CPU, (20, 24))
 
 from openvietgis_api.adapters.cad.dxf_codec import parse_dxf_2d, write_dxf_2d
 from openvietgis_api.adapters.cad.native_delta import cad_to_gis_preview, gis_to_cad_preview
@@ -236,23 +231,6 @@ try:
             )
         )
 
-    elif action == "write_dxf":
-        dxf_bytes = write_dxf_2d(
-            req["features"],
-            layer_name=req["layer_name"],
-            units=CadUnit(req["units"]),
-        )
-        Path(req["output_path"]).write_bytes(dxf_bytes)
-        print(
-            json.dumps(
-                {
-                    "ok": True,
-                    "sha256": hashlib.sha256(dxf_bytes).hexdigest(),
-                    "byte_size": len(dxf_bytes),
-                }
-            )
-        )
-
     elif action == "export_georef_draft":
         original = Path(req["original_path"]).read_bytes()
         doc_id = UUID(req["document_id"])
@@ -404,13 +382,6 @@ const WORKERS: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(20);
 static SEM: Semaphore = Semaphore::const_new(WORKERS);
 
-struct WorkDir(PathBuf);
-impl Drop for WorkDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn python_executable() -> PathBuf {
     if let Ok(explicit) = std::env::var("OPENVIETGIS_CAD_PYTHON") {
         let p = PathBuf::from(explicit);
@@ -419,7 +390,12 @@ fn python_executable() -> PathBuf {
         }
     }
     if let Ok(venv) = std::env::var("VIRTUAL_ENV") {
-        let candidate = PathBuf::from(venv).join("bin").join("python3");
+        let executable = if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python3"
+        };
+        let candidate = PathBuf::from(venv).join(executable);
         if candidate.is_file() {
             return candidate;
         }
@@ -427,10 +403,45 @@ fn python_executable() -> PathBuf {
     PathBuf::from("/usr/bin/python3")
 }
 
+/// Start the remaining CAD format adapter only after the OS budget is active.
+/// Its working directory and environment are set by the server before launch.
+pub fn cad_adapter_cli(interpreter: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if !interpreter.is_absolute() {
+        return Err("CAD interpreter path must be absolute".into());
+    }
+    let mut cmd = std::process::Command::new(interpreter);
+    cmd.args(["-B", "-s", "driver.py", "req.json"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        crate::transfers::inspection_file::limits::unix_limits(20, None)?;
+        Err(cmd.exec().into())
+    }
+    #[cfg(windows)]
+    {
+        // Descendants join this job on creation. Keep the handle alive until exit:
+        // cancelling the waiting wrapper also terminates its interpreter.
+        let _job = crate::transfers::inspection_file::limits::windows_job(20, true)?;
+        let status = cmd.status()?;
+        std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
 pub(crate) async fn run_parse_dxf(payload: &[u8], mut req: Value) -> Result<Value, EditError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e10-parse-{}", Uuid::new_v4())));
-    tokio::fs::create_dir_all(&work.0)
-        .await
+    if req["georef"].is_null() {
+        req["action"] = Value::String("inspect_cad".to_owned());
+        let result = crate::connectors::transfer_worker::run_report(payload, req.clone())
+            .await
+            .map_err(|e| match e.code {
+                Some(code) => EditError::validation(code, e.message),
+                None if e.status.as_u16() == 500 => EditError::Internal(e.message),
+                None => EditError::detail(e.status.as_u16(), e.message),
+            })?;
+        if result["requires_format_adapter"] != true {
+            return Ok(result);
+        }
+    }
+    let work = WorkDir::create("e10-parse")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
     let payload_path = work.0.join("input.dxf");
     tokio::fs::write(&payload_path, payload)
@@ -441,30 +452,11 @@ pub(crate) async fn run_parse_dxf(payload: &[u8], mut req: Value) -> Result<Valu
     invoke(&work.0, req).await
 }
 
-pub(crate) async fn run_write_dxf(mut req: Value) -> Result<(Vec<u8>, String, i64), EditError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e10-write-{}", Uuid::new_v4())));
-    tokio::fs::create_dir_all(&work.0)
-        .await
-        .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
-    let out_path = work.0.join("output.dxf");
-    req["action"] = Value::String("write_dxf".to_owned());
-    req["output_path"] = Value::String(out_path.to_string_lossy().into_owned());
-    let meta = invoke(&work.0, req).await?;
-    let bytes = tokio::fs::read(&out_path)
-        .await
-        .map_err(|err| EditError::Internal(format!("read dxf output: {err}")))?;
-    let sha256 = meta["sha256"].as_str().unwrap_or_default().to_owned();
-    let byte_size = meta["byte_size"].as_i64().unwrap_or(bytes.len() as i64);
-    Ok((bytes, sha256, byte_size))
-}
-
 pub(crate) async fn run_export_georef_draft(
     original: &[u8],
     mut req: Value,
 ) -> Result<(Value, Vec<u8>), EditError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e10-draft-{}", Uuid::new_v4())));
-    tokio::fs::create_dir_all(&work.0)
-        .await
+    let work = WorkDir::create("e10-draft")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
     let orig_path = work.0.join("original.dxf");
     let out_path = work.0.join("draft.dxf");
@@ -486,9 +478,7 @@ pub(crate) async fn run_preview_native_import(
     candidate: &[u8],
     mut req: Value,
 ) -> Result<Value, EditError> {
-    let work = WorkDir(std::env::temp_dir().join(format!("ovg-e10-delta-{}", Uuid::new_v4())));
-    tokio::fs::create_dir_all(&work.0)
-        .await
+    let work = WorkDir::create("e10-delta")
         .map_err(|err| EditError::Internal(format!("create cad work dir: {err}")))?;
     let orig_path = work.0.join("original.dxf");
     let cand_path = work.0.join("candidate.dxf");
@@ -544,18 +534,35 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, EditError> {
         .await
         .map_err(|err| EditError::Internal(format!("write cad driver.py: {err}")))?;
 
-    let py = python_executable();
-    let mut cmd = tokio::process::Command::new(py);
-    cmd.arg("-B")
-        .arg(&drv_path)
-        .arg(&req_path)
+    let exe = crate::field_snapshot::reader_executable()
+        .map_err(|err| EditError::Internal(err.to_string()))?;
+    let py = std::path::absolute(python_executable())
+        .map_err(|err| EditError::Internal(err.to_string()))?;
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.arg("--cad-adapter")
+        .arg(py)
+        .current_dir(work_dir)
         .env_clear()
+        .env("PYTHONUTF8", "1")
+        .env("HOME", work_dir)
+        .env("XDG_CONFIG_HOME", work_dir)
+        .env("OPENBLAS_NUM_THREADS", "1")
         .env("PYTHONPATH", work_dir)
-        .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin");
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+        cmd.env("TMP", work_dir)
+            .env("TEMP", work_dir)
+            .env("USERPROFILE", work_dir);
+    }
 
     let out = tokio::time::timeout(TIMEOUT, cmd.output())
         .await
@@ -591,7 +598,7 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, EditError> {
             let details = val.get("details").cloned().filter(|v| !v.is_null());
             return Err(EditError::Platform {
                 status,
-                code: leak_static_code(code),
+                code: cad_code(code),
                 message,
                 details,
             });
@@ -599,11 +606,10 @@ async fn invoke(work_dir: &Path, request: Value) -> Result<Value, EditError> {
     }
 
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let _ = StatusCode::INTERNAL_SERVER_ERROR;
     Err(EditError::Internal(format!("CAD worker failed: {stderr}")))
 }
 
-fn leak_static_code(code: &str) -> &'static str {
+pub(crate) fn cad_code(code: &str) -> &'static str {
     match code {
         "CAD_FORMAT_UNSUPPORTED" => "CAD_FORMAT_UNSUPPORTED",
         "UNGEOREFERENCED_CAD_REJECTED" => "UNGEOREFERENCED_CAD_REJECTED",
@@ -634,6 +640,9 @@ fn leak_static_code(code: &str) -> &'static str {
         "CAD_FEATURE_LIMIT" => "CAD_FEATURE_LIMIT",
         "CAD_SPLINE_UNSUPPORTED" => "CAD_SPLINE_UNSUPPORTED",
         "CAD_CURVE_UNSUPPORTED" => "CAD_CURVE_UNSUPPORTED",
+        "CAD_CURVE_TOLERANCE_REQUIRED" => "CAD_CURVE_TOLERANCE_REQUIRED",
+        "EMPTY_CAD_IMPORT" => "EMPTY_CAD_IMPORT",
+        "INVALID_CAD_TOLERANCE" => "INVALID_CAD_TOLERANCE",
         _ => "VALIDATION_ERROR",
     }
 }

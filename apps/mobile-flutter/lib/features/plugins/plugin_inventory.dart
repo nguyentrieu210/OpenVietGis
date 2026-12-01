@@ -31,8 +31,22 @@ class PluginInventory{
   final active=await client.projectActivations();
   return parse(registered,active,client.scope);
  }
- List<Map<String,dynamic>> forRelease(String extension,String version){
-  final ids=manifests.where((m)=>m['extension_key']==extension&&m['version']==version).map((m)=>m['id']).toSet();
-  return activations.where((a)=>ids.contains(a['manifest_id'])&&a['extension_key']==extension).toList(growable:false);
+ String releaseStatus(String extension,String version){
+  final registered={for(final m in manifests.where((m)=>m['extension_key']==extension)) m['id']:m};
+  final states=<String>[];
+  for(final a in activations.where((a)=>a['extension_key']==extension)){
+   final manifest=registered[a['manifest_id']];
+   final reported=a['manifest_version'];
+   final actual=reported??manifest?['version'];
+   if(actual is! String||actual.isEmpty||(reported!=null&&manifest!=null&&reported!=manifest['version'])){
+    states.add('Chưa xác minh được phiên bản trong dự án');
+    continue;
+   }
+   final status=switch(a['status']){'active'=>'Đang bật','disabled'=>'Đã tắt',_=>'Trạng thái chưa xác định'};
+   states.add('$status v$actual trong dự án${actual==version?"":" · Đang xem v$version"}');
+  }
+  if(states.isNotEmpty)return states.join('\n');
+  if(registered.values.any((m)=>m['version']==version))return 'Đã đăng ký v$version trong tổ chức · Chưa bật trong dự án';
+  return 'Chưa đăng ký v$version trong tổ chức';
  }
 }

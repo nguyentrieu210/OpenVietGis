@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   unsigned-ios:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: "2"
@@ -46,21 +46,14 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/packages/flutter-plugin-sdk" vendor/flutter-plugin-sdk
           cp -R "$GITHUB_WORKSPACE/packages/ui-flutter" vendor/openvietgis_ui
           cp -R "$GITHUB_WORKSPACE/packages/design-tokens" vendor/design-tokens
-          python3 -c 'from pathlib import Path; p=Path("pubspec.yaml"); p.write_text(p.read_text().replace("../../packages/dart-sdk","vendor/openvietgis_sdk").replace("../../packages/ui-flutter","vendor/openvietgis_ui").replace("../../packages/flutter-plugin-sdk","vendor/flutter-plugin-sdk"))'
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- vendor-pubspec "$PWD"
           cp -R "$GITHUB_WORKSPACE/apps/mobile-flutter/lib/." lib/
           mkdir -p test
           cp "$GITHUB_WORKSPACE/apps/mobile-flutter/test/"*.dart test/
-          python3 - <<'PY'
-          import plistlib
-          from pathlib import Path
-          p=Path("ios/Runner/Info.plist")
-          data=plistlib.loads(p.read_bytes())
-          data["NSLocationWhenInUseUsageDescription"]="Record foreground survey position when you choose GPS survey."
-          p.write_bytes(plistlib.dumps(data))
-          PY
-          python3 "$GITHUB_WORKSPACE/infra/mobile/prepare-native-host.py" "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/install-media-provider.py" "$GITHUB_WORKSPACE" "$PWD"
-          python3 "$GITHUB_WORKSPACE/infra/mobile/enable-local-tile-bridge.py" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- ios "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- prepare "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- media-provider "$GITHUB_WORKSPACE" "$PWD"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/build-tools/Cargo.toml" -- local-tiles "$PWD"
           flutter pub get
           flutter_rust_bridge_codegen generate
           flutter analyze lib test

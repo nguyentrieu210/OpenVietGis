@@ -10,6 +10,14 @@ use uuid::Uuid;
 
 use super::{db_error, get, iso, CommitRequest, EditError, EditScope, Permission};
 
+pub(super) fn desktop_operation_session(value:&str)->Option<Uuid>{
+    let rest=value.strip_prefix("desktop-")?;
+    if rest.len()!=73||rest.as_bytes()[36]!=b'-'{return None}
+    let canonical=|s:&str|Uuid::parse_str(s).ok().filter(|id|!id.is_nil()&&id.to_string()==s);
+    let session=canonical(rest.get(..36)?)?;
+    canonical(rest.get(37..)?)?;
+    Some(session)
+}
 const SESSION_NOT_FOUND: &str = "Managed session not found.";
 const ALLOWED_DESKTOP_TOOLS: [&str; 6] = [
     "inspect_project",
@@ -247,6 +255,15 @@ impl EditScope<'_> {
     }
 
     pub async fn create_managed_session(&mut self, new: NewSession) -> Result<Value, EditError> {
+        self.create_managed_session_with_id(new, Uuid::new_v4())
+            .await
+    }
+
+    async fn create_managed_session_with_id(
+        &mut self,
+        new: NewSession,
+        id: Uuid,
+    ) -> Result<Value, EditError> {
         self.authorize(Permission::Read).await?;
         let (organization, project) = self.ids();
         if let Some(binding_id) = new.binding_id {
@@ -293,7 +310,6 @@ impl EditScope<'_> {
         let can_edit = self.granted(Permission::Edit).await?;
         let (last_cursor, epoch, _) = self.event_counter().await?;
         let at = now();
-        let id = Uuid::new_v4();
         let capabilities = json!({
             "can_read": true,
             "can_edit": can_edit,
@@ -347,6 +363,69 @@ impl EditScope<'_> {
         )
         .await?;
         session_wire(&row, Some(last_cursor))
+    }
+
+    /// The Desktop route owner derives this UUIDv8 from the verified native
+    /// credential and tenant scope. Never accept a caller-selected identifier.
+    /// The write guard serializes first enrollment; repeat bootstrap cannot
+    /// revive a revoked, expired or stale-epoch managed session.
+    pub async fn ensure_desktop_managed_session(
+        &mut self,
+        session_id: Uuid,
+        device_label: String,
+        client_version: String,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 || self.desktop_session!=Some(session_id) {
+            return Err(EditError::detail(401, "native human session required"));
+        }
+        let (organization, project) = self.ids();
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM integration_hub.managed_sessions
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3)",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(session_id)
+        .fetch_one(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        if !exists {
+            self.create_managed_session_with_id(
+                NewSession {
+                    binding_id: None,
+                    device_label,
+                    client_version,
+                    mode: "managed".into(),
+                    expires_in_hours: 24,
+                },
+                session_id,
+            )
+            .await?;
+        }
+        self.desktop_managed_session(session_id).await
+    }
+
+    /// Current authority, not merely the capability snapshot recorded at
+    /// session creation. Desktop wrappers additionally verify credential-bound ID.
+    pub async fn desktop_managed_session(&mut self, session_id: Uuid) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
+        if self.credential_id.is_some() || session_id.get_version_num() != 8 || self.desktop_session!=Some(session_id) {
+            return Err(EditError::detail(404, SESSION_NOT_FOUND));
+        }
+        let row = self.active_session(session_id, false, true).await?;
+        let cursor = self.event_counter().await?.0;
+        let mut wire = session_wire(&row, Some(cursor))?;
+        let writable = self
+            .project
+            .as_ref()
+            .is_some_and(|(status, _)| status == "active");
+        let can_edit = wire["capabilities"]["can_edit"] == true
+            && writable
+            && self.granted(Permission::Edit).await?;
+        wire["capabilities"]["can_edit"] = Value::Bool(can_edit);
+        wire["capabilities"]["can_delete"] = Value::Bool(false);
+        Ok(wire)
     }
 
     pub async fn list_managed_sessions(&mut self) -> Result<Value, EditError> {
@@ -886,6 +965,106 @@ impl EditScope<'_> {
         .map_err(db_error)?
         .ok_or_else(|| EditError::detail(404, "Commit receipt not found for this operation_id."))?;
         receipt_wire(&row)
+    }
+
+    /// Read-only proof of a previously accepted Desktop commit. The caller
+    /// is already bound to a fresh native session by the Desktop route. The
+    /// old session may be expired/revoked, but its owner and permission epoch
+    /// must still match. No old authority is revived, and a missing receipt
+    /// never establishes that a commit did not happen.
+    pub async fn desktop_historical_receipt(
+        &mut self,
+        current_session:Uuid,
+        previous_session:Uuid,
+        source_id:Uuid,
+        request:CommitRequest,
+    )->Result<Value,EditError>{
+        self.desktop_historical_proof(current_session,previous_session,source_id,request,false).await
+    }
+    pub async fn desktop_prepare_historical(
+        &mut self,current_session:Uuid,previous_session:Uuid,source_id:Uuid,request:CommitRequest,
+    )->Result<Value,EditError>{
+        // The write guard holds the same organization/project row locks as
+        // Desktop commit. Retire the old managed session and establish
+        // absence in that serialization domain, before returning evidence.
+        if self.guard!=super::Guard::ScopedDenied{return Err(EditError::detail(403,"Desktop recovery write guard required."))}
+        self.authorize(Permission::Edit).await?;
+        self.desktop_historical_proof(current_session,previous_session,source_id,request,true).await
+    }
+    async fn desktop_historical_proof(
+        &mut self,current_session:Uuid,previous_session:Uuid,source_id:Uuid,request:CommitRequest,retire:bool,
+    )->Result<Value,EditError>{
+        self.authorize(Permission::Read).await?;
+        let not_found=||EditError::detail(404,"Desktop historical receipt not found.");
+        if self.scoped||self.credential_id.is_some()||self.desktop_session!=Some(current_session)||current_session==previous_session||
+            current_session.get_version_num()!=8||previous_session.get_version_num()!=8||
+            !request.operation_id.strip_prefix(&format!("desktop-{previous_session}-")).is_some_and(|s|
+                Uuid::parse_str(s).is_ok_and(|id|!id.is_nil()&&id.to_string()==s))||
+            request.summary!="Desktop managed edit"||request.acknowledge_native_crs.is_some()||
+            request.operations.is_empty()||request.operations.len()>16||
+            request.operations.iter().any(|o|o.op_type.as_str()=="delete"){
+            return Err(not_found())
+        }
+        let current=self.desktop_managed_session(current_session).await?;
+        let epoch=self.event_counter().await?.1;
+        let old=self.session_row(previous_session).await?;
+        if !self.owns(&old)?||get::<String>(&old,"actor_type")?!="human"||
+            get::<String>(&old,"mode")?!="managed"||get::<Option<Uuid>>(&old,"binding_id")?.is_some()||
+            get::<i64>(&old,"permission_epoch")?!=epoch||
+            current["permission_epoch"].as_i64()!=Some(epoch)||
+            (retire&&current["capabilities"]["can_edit"]!=true)||
+            object(get(&old,"capabilities")?)["can_edit"]!=true{
+            return Err(not_found())
+        }
+        let (organization,project)=self.ids();
+        // No filtered GIS account, inaccessible or replaced non-WGS84 source.
+        let active:bool=sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3
+             AND lifecycle='active' AND stored_crs=4326)"
+        ).bind(organization).bind(project).bind(source_id)
+          .fetch_one(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
+        if !active{return Err(not_found())}
+        let digest=super::domain::request_digest(
+            &request.base_content_revision,request.base_schema_revision.as_deref(),
+            &request.summary,&request.operations,None,
+        )?;
+        let row=sqlx::query(
+            "SELECT c.id,c.source_id,c.operation_id,c.resulting_content_revision,
+                    c.operation_count,c.audit_event_id,c.created_at,e.cursor
+             FROM editing.changesets c
+             JOIN audit.audit_events ae ON ae.organization_id=c.organization_id AND ae.id=c.audit_event_id
+             LEFT JOIN integration_hub.project_events e ON e.organization_id=c.organization_id
+                AND e.project_id=c.project_id AND e.changeset_id=c.id
+             WHERE c.organization_id=$1 AND c.project_id=$2 AND c.source_id=$3
+               AND c.operation_id=$4 AND c.actor_id=$5 AND c.actor_type='human'
+               AND c.summary='Desktop managed edit' AND c.reverted_from_changeset_id IS NULL
+               AND ae.actor_id=$5 AND ae.actor_type='human'
+               AND ae.metadata->>'request_sha256'=$6 AND c.operation_count=$7
+             ORDER BY e.cursor DESC NULLS LAST LIMIT 1"
+        ).bind(organization).bind(project).bind(source_id).bind(&request.operation_id)
+          .bind(self.actor_id).bind(&digest).bind(request.operations.len() as i32)
+          .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
+        if self.event_counter().await?.1!=epoch{return Err(not_found())}
+        if let Some(row)=row{return receipt_wire(&row)}
+        if !retire{return Err(not_found())}
+        // Never interpret a digest mismatch or inaccessible receipt as
+        // non-execution. Any existing operation ID in this project blocks
+        // the absence proof (including a row with different source/actor).
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM editing.changesets
+            WHERE organization_id=$1 AND project_id=$2 AND operation_id=$3)")
+            .bind(organization).bind(project).bind(&request.operation_id)
+            .fetch_one(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
+        if exists{return Err(not_found())}
+        let retired:bool=get::<String>(&old,"state")?=="revoked"&&get::<Option<DateTime<Utc>>>(&old,"revoked_at")?.is_some();
+        if !retired{self.revoke_managed_session(previous_session,false).await?;}
+        let row=self.session_row(previous_session).await?;
+        if get::<String>(&row,"state")?!="revoked"||get::<Option<DateTime<Utc>>>(&row,"revoked_at")?.is_none()||self.event_counter().await?.1!=epoch{return Err(not_found())}
+        // Only this explicit user-authorized, serialized session retirement
+        // can establish absence. It cannot be inferred from a GET/404.
+        Ok(json!({"status":"not_applied","operation_id":request.operation_id,
+            "previous_session":previous_session,"source_id":source_id,"permission_epoch":epoch,
+            "request_sha256":digest}))
     }
 
     /// Enqueue an allowlisted typed command for an active opted-in QGIS session.

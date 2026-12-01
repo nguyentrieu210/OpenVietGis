@@ -88,9 +88,214 @@ def _norm_native(body):
     return out
 
 
+def _check_export(oracle, rust, base, headers):
+    """A legacy project must export from the Rust route without a CAD interpreter."""
+    points = [(100.25, 200.75), (110.5, 210.5), (120.0, 201.25)]
+    for family in ("Point", "LineString", "Polygon"):
+        drawing = ezdxf.new("R2010")
+        drawing.units = 6
+        if family == "Point":
+            drawing.modelspace().add_point(points[0])
+        else:
+            drawing.modelspace().add_lwpolyline(points, close=family == "Polygon")
+        stream = io.StringIO()
+        drawing.write(stream)
+        payload = stream.getvalue().encode("utf-8")
+        files = {"file": ("survey.dxf", payload, "application/dxf")}
+        data = {"units": "meter", "crs_code": "3857"}
+        inspection = oracle.post(f"{base}/cad/inspect", headers=headers, files=files, data=data)
+        require(inspection.status_code == 200, f"fixture inspect failed {inspection.text}")
+        imported = oracle.post(f"{base}/cad/import", headers=headers, files=files, data={
+            **data, "layer_name": f"Đo đạc {family}", "acknowledge_loss": "true",
+            "expected_sha256": inspection.json()["sha256"],
+            "expected_inspection_fingerprint": inspection.json()["inspection_fingerprint"],
+        })
+        require(imported.status_code == 201, f"fixture import failed {imported.text}")
+        body = {"layer_id": imported.json()["layer_id"], "units": "meter",
+                "expected_content_revision": imported.json()["content_revision"], "acknowledge_attribute_loss": True}
+        route = f"{base}/cad/export"
+        for change in ({"expected_content_revision": "0" * 64}, {"acknowledge_attribute_loss": False}):
+            ref = oracle.post(route, headers=headers, json={**body, **change})
+            got = rust.post(route, headers=headers, json={**body, **change})
+            require(ref.status_code == got.status_code and ref.status_code in (409, 422), "export guard mismatch")
+        for unit, code, scale in (("meter", 6, 1), ("centimeter", 5, 100), ("millimeter", 4, 1000)):
+            results = []
+            for client in (oracle, rust):
+                response = client.post(route, headers=headers, json={**body, "units": unit})
+                require(response.status_code == 200, f"{family}/{unit} export failed: {response.text[:180]}")
+                require(response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest(), "wrong DXF checksum")
+                doc = ezdxf.read(io.StringIO(response.content.decode("utf-8")))
+                require(doc.dxfversion == "AC1024" and doc.units == code, "wrong DXF version/units")
+                audit = doc.audit()
+                require(not audit.errors and not audit.fixes, f"CAD reader had to repair {family}/{unit}: {audit.errors + audit.fixes}")
+                entity, = doc.modelspace()
+                require(entity.dxf.owner == doc.modelspace().block_record_handle and doc.layers.has_entry(entity.dxf.layer), "missing model-space owner or layer")
+                coords = [tuple(entity.dxf.location)[:2]] if family == "Point" else entity.get_points("xy")
+                results.append((entity.dxftype(), entity.dxf.layer, list(coords), bool(getattr(entity, "closed", False))))
+            require(results[0] == results[1], f"reference mismatch {family}/{unit}")
+            expected = points[:1] if family == "Point" else points + (points[:1] if family == "Polygon" else [])
+            require(results[1][2] == [(x * scale, y * scale) for x, y in expected], "DXF coordinate scaling mismatch")
+            print(f"PASS E10 native DXF {family}/{unit}, opens without repairs, layer and coordinates preserved")
+
+
+def check_native_inspection(binary, directory):
+    """Compare the bounded Rust reader directly, including geometry it will publish."""
+    import json
+    import math
+    import re
+    import subprocess
+
+    from openvietgis_api.adapters.cad.dxf_codec import parse_dxf_2d
+    from openvietgis_api.domains.cad.domain import CadUnit
+    from openvietgis_api.domains.editing.domain import geometry_to_wkt
+    from openvietgis_api.domains.platform_errors import PlatformDomainError
+
+    work = directory / "native-inspect"
+    work.mkdir()
+
+    def inspect(doc, unit="meter", tolerance=None):
+        buf = io.StringIO()
+        doc.write(buf)
+        data = buf.getvalue().encode("utf-8")
+        request = {
+            "action": "inspect_cad",
+            "units": unit,
+            "crs_code": 3857,
+            "curve_tolerance_m": tolerance,
+        }
+        (work / "request.json").write_text(json.dumps(request), encoding="utf-8")
+        (work / "upload").write_bytes(data)
+        result = subprocess.run(
+            [str(binary), "--connector-transfer", str(work)],
+            capture_output=True,
+            check=True,
+        )
+        meta = json.loads(result.stdout)
+        try:
+            family, rows, summary, losses = parse_dxf_2d(
+                data, units=CadUnit(unit), curve_tolerance_m=tolerance
+            )
+        except PlatformDomainError as exc:
+            require(
+                not meta["ok"]
+                and meta["code"] == exc.code
+                and meta["message"] == exc.message,
+                f"native error mismatch {meta} / {exc}",
+            )
+            return
+        require(meta["ok"], f"native inspection failed {meta}")
+        report = json.loads((work / "result").read_bytes())
+        require(
+            report.get("ok") and report["family"] == family,
+            f"native decoder did not handle fixture {family}",
+        )
+        summary["spatial_mapping"] = (
+            "caller_asserted_projected_grid_xy_scaled_to_meters"
+        )
+        require(
+            report["entity_summary"] == summary, "entity mapping differs from reference"
+        )
+        actual_loss = report["loss_report"]
+        for actual, expected in zip(
+            actual_loss["curve_details"], losses["curve_details"], strict=True
+        ):
+            a = actual.pop("max_chord_deviation_grid_m")
+            b = expected.pop("max_chord_deviation_grid_m")
+            require(
+                math.isclose(a, b, rel_tol=1e-13, abs_tol=1e-15),
+                "curve deviation bound differs",
+            )
+        require(actual_loss == losses, "native loss report mismatch")
+        require(len(rows) == len(report["features"]), "native feature count mismatch")
+        for row, actual in zip(rows, report["features"], strict=True):
+            require(
+                row["feature_id"] == actual["feature_id"]
+                and row["attributes"] == actual["attributes"],
+                "feature identity changed",
+            )
+            number = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+            a, b = actual["wkt"], geometry_to_wkt(row["geometry"])
+            require(
+                re.sub(number, "#", a) == re.sub(number, "#", b),
+                "DXF coordinate order or nesting changed",
+            )
+            require(
+                all(
+                    abs(float(x) - float(y)) <= 1e-9
+                    for x, y in zip(
+                        re.findall(number, a), re.findall(number, b), strict=True
+                    )
+                ),
+                "DXF coordinates differ",
+            )
+        profile = [
+            "dxf-2d-bounded-v1",
+            hashlib.sha256(data).hexdigest(),
+            unit,
+            3857,
+            tolerance,
+        ]
+        require(
+            report["inspection_fingerprint"]
+            == hashlib.sha256(json.dumps(profile).encode()).hexdigest(),
+            "receipt drift",
+        )
+
+    for version in ("R2010", "R2013", "R2018"):
+        doc = ezdxf.new(version)
+        doc.units = 4
+        space = doc.modelspace()
+        space.add_point((1000, 2500), dxfattribs={"layer": "Đường_đo"})
+        space.add_line((10, 30), (20, 40))
+        space.add_text("ghi chú")
+        inspect(doc, "millimeter")
+        inspect(doc, "meter")
+        space.add_circle((100, 500), radius=500)
+        inspect(doc, "millimeter")
+        inspect(doc, "millimeter", 0.025)
+    for name in (
+        "arc",
+        "circle",
+        "bulge",
+        "closed",
+        "width",
+        "3d",
+        "extrusion",
+        "empty",
+        "degenerate",
+    ):
+        doc = ezdxf.new("R2010")
+        doc.units = 6
+        space = doc.modelspace()
+        if name == "arc":
+            space.add_arc((100, 100), 3, 351, 20)
+        if name == "circle":
+            space.add_circle((100, 100), 3)
+        if name == "bulge":
+            space.add_lwpolyline([(0, 0, -0.5), (10, 10, 0)], format="xyb")
+        if name == "closed":
+            space.add_lwpolyline(
+                [(0, 0, 0.6), (20, 0, 0), (0, 20, 0)], format="xyb", close=True
+            )
+        if name == "width":
+            space.add_lwpolyline([(0, 0), (1, 1)], dxfattribs={"const_width": 1})
+        if name == "3d":
+            space.add_line((0, 1, 1), (3, 2, 0))
+        if name == "extrusion":
+            space.add_point((0, 0), dxfattribs={"extrusion": (0, 1, 0)})
+        if name == "degenerate":
+            space.add_line((1, 1), (1, 1))
+        inspect(doc, tolerance=0.02)
+    print(
+        "PASS native DXF versions, units, mixed layers, stable receipt, curves, ring closure and rejection cases"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument("--browser", action="store_true", help="Exercise CAD import in the web Workbench against the candidate")
+    ap.add_argument("--export-only", action="store_true", help="Exercise only the native CAD export route against a legacy project")
     args = ap.parse_args()
     binary = args.candidate.resolve()
     require(binary.is_file(), f"candidate binary not found: {binary}")
@@ -103,6 +308,8 @@ def main() -> int:
             artifacts.mkdir()
             parity.configure_python(owner_url, runtime_url, artifacts)
             os.environ["OPENVIETGIS_CAD_PYTHON"] = sys.executable
+            if not args.export_only:
+                check_native_inspection(binary, work)
             baseline.run_alembic_upgrade(owner_url, runtime_url)
             f = baseline.seed_benchmark_database(
                 owner_url,
@@ -134,6 +341,9 @@ def main() -> int:
                     TestClient(app, raise_server_exceptions=False) as oracle,
                     parity.rust_client(binary, runtime_url, work) as rust,
                 ):
+                    _check_export(oracle, rust, base_o, csrf_a)
+                    if args.export_only:
+                        return 0
                     # 1. /cad/inspect negative + valid
                     offline_helpers.compare(
                         "E10 inspect 4326 rejected 422",
@@ -164,6 +374,7 @@ def main() -> int:
                         data={"units": "meter", "crs_code": "3857"},
                     )
                     offline_helpers.compare("E10 cad/inspect 200", ins_o, ins_r, norm=_norm_inspect, expect_status=200)
+                    require(ins_o.json()["inspection_fingerprint"] == ins_r.json()["inspection_fingerprint"], "cross-version preview fingerprint differs")
 
                     # 2. /cad/import loss-ack required 422 + valid 201 + dwg 422
                     offline_helpers.compare(
@@ -205,7 +416,7 @@ def main() -> int:
                             "layer_name": "CAD Survey",
                             "acknowledge_loss": "true",
                             "expected_sha256": ins_r.json()["sha256"],
-                            "expected_inspection_fingerprint": ins_r.json()["inspection_fingerprint"],
+                            "expected_inspection_fingerprint": ins_o.json()["inspection_fingerprint"],
                         },
                     )
                     offline_helpers.compare("E10 cad/import 201", imp_o, imp_r, norm=_norm_import, expect_status=201)
@@ -392,6 +603,35 @@ def main() -> int:
                     )
                     offline_helpers.compare("E10 preview-native-import 200", pn_o, pn_r, norm=_norm_native, expect_status=200)
                     require(len(pn_r.json()["operations"]) == 1, f"expected 1 native delta op, got {pn_r.json()}")
+                    if args.browser:
+                        import subprocess
+
+                        doc = ezdxf.new("R2010")
+                        doc.units = 6
+                        space = doc.modelspace()
+                        for x in (11872000, 11872050):
+                            space.add_point((x, 1204000), dxfattribs={"layer": "Mốc"})
+                        for i in range(26):
+                            space.add_text(
+                                f"Ghi chú {i}", dxfattribs={"layer": "Chú thích"}
+                            )
+                        file = work / "khao-sat.dxf"
+                        doc.saveas(file)
+                        env = {
+                            **os.environ,
+                            "OVG_IMPORT_ORG": org_id,
+                            "OVG_IMPORT_PROJECT": proj_r,
+                            "OVG_IMPORT_SESSION": f["session_a_token"],
+                            "OVG_CAD_INPUT": str(file),
+                            "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port),
+                        }
+                        subprocess.run(
+                            ["node", "spec083-cad-import-smoke.mjs"],
+                            cwd=ROOT / "apps/web-next",
+                            env=env,
+                            check=True,
+                            timeout=150,
+                        )
             finally:
                 get_engine().dispose()
 

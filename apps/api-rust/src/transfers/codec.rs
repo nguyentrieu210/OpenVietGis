@@ -149,6 +149,30 @@ pub fn push_canonical(out: &mut String, value: &Value) {
     }
 }
 
+pub(crate) fn decode_text(bytes: &[u8], enc: &str) -> Option<String> {
+    match enc {
+        "utf-8" => std::str::from_utf8(bytes).ok().map(str::to_string),
+        "latin-1" => Some(bytes.iter().map(|&b| char::from(b)).collect()),
+        "windows-1258" | "cp1252" => {
+            let viet = enc == "windows-1258";
+            if bytes.iter().any(|b| {
+                matches!(b, 0x81 | 0x8d | 0x8f | 0x90 | 0x9d)
+                    || (viet && matches!(b, 0x8a | 0x8e | 0x9a | 0x9e))
+            }) {
+                return None;
+            }
+            let page = if viet {
+                encoding_rs::WINDOWS_1258
+            } else {
+                encoding_rs::WINDOWS_1252
+            };
+            page.decode_without_bom_handling_and_without_replacement(bytes)
+                .map(|s| s.into_owned())
+        }
+        _ => None,
+    }
+}
+
 /// `canonical_fingerprint` / `canonical_manifest_digest`.
 #[must_use]
 pub fn fingerprint(value: &Value) -> String {
@@ -206,7 +230,7 @@ fn valid_field_id(id: &str) -> bool {
 }
 
 /// `sanitize_field_id`.
-fn sanitize_field_id(raw: &str, used: &mut Vec<String>, ordinal: usize) -> String {
+pub(super) fn sanitize_field_id(raw: &str, used: &mut Vec<String>, ordinal: usize) -> String {
     let mut candidate = String::new();
     let mut in_run = false;
     for c in raw.trim().chars() {
@@ -353,9 +377,11 @@ impl<'de> Visitor<'de> for JVisitor {
 
 // ----- geometry -----
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", content = "coordinates")]
 pub enum Geom {
     Point([f64; 2]),
+    #[serde(rename = "LineString")]
     Line(Vec<[f64; 2]>),
     Polygon(Vec<Vec<[f64; 2]>>),
 }
@@ -743,7 +769,7 @@ pub struct Field {
 }
 
 impl Field {
-    fn wire(&self) -> Value {
+    pub(super) fn wire(&self) -> Value {
         json!({
             "field_id": self.field_id,
             "name": self.name,
@@ -764,7 +790,11 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn new(code: &'static str, message: impl Into<String>, index: Option<usize>) -> Self {
+    pub(super) fn new(
+        code: &'static str,
+        message: impl Into<String>,
+        index: Option<usize>,
+    ) -> Self {
         Self {
             code,
             message: message.into(),
@@ -773,7 +803,7 @@ impl Finding {
         }
     }
 
-    fn wire(&self) -> Value {
+    pub(super) fn wire(&self) -> Value {
         json!({
             "severity": "error",
             "code": self.code,
@@ -928,9 +958,9 @@ fn digits(s: &str) -> bool {
 }
 
 /// `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$` (ASCII digits).
-fn is_iso_ts(s: &str) -> bool {
+pub(super) fn is_iso_ts(s: &str) -> bool {
     let b = s.as_bytes();
-    if b.len() < 20 {
+    if b.len() < 20 || !s.is_ascii() {
         return false;
     }
     let fixed = digits(&s[0..4])
@@ -970,7 +1000,7 @@ fn is_dec_str(s: &str) -> bool {
         .is_some_and(|(int, frac)| digits(int) && digits(frac))
 }
 
-fn is_feature_id(s: &str) -> bool {
+pub(super) fn is_feature_id(s: &str) -> bool {
     (1..=128).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -1385,7 +1415,7 @@ pub struct Inspection {
 }
 
 /// `normalize_encoding`.
-pub(super) fn normalize_encoding(raw: &str) -> Option<&'static str> {
+pub(crate) fn normalize_encoding(raw: &str) -> Option<&'static str> {
     match raw.trim().to_lowercase().replace('_', "-").as_str() {
         "utf8" | "utf-8" | "utf-8-sig" => Some("utf-8"),
         "windows-1258" | "cp1258" | "1258" => Some("windows-1258"),
@@ -2055,6 +2085,7 @@ pub fn content_digest(
 
 // ----- export planning and GeoJSON writer -----
 
+#[derive(serde::Deserialize)]
 pub struct Mapping {
     pub field_id: String,
     pub source_name: String,
@@ -2286,6 +2317,17 @@ pub fn push_geojson_feature(
     mappings: &[Mapping],
     attributes: &Value,
 ) -> Result<()> {
+    push_mapped_feature(out, feature_id, geom, mappings, attributes, false)
+}
+
+pub(crate) fn push_mapped_feature(
+    out: &mut String,
+    feature_id: &str,
+    geom: &Geom,
+    mappings: &[Mapping],
+    attributes: &Value,
+    wide_numbers: bool,
+) -> Result<()> {
     let string = |s: &str| serde_json::to_string(s).unwrap_or_default();
     out.push_str("{\"type\": \"Feature\", \"id\": ");
     out.push_str(&string(feature_id));
@@ -2306,6 +2348,13 @@ pub fn push_geojson_feature(
             Some(Value::String(s)) => out.push_str(&string(s)),
             Some(Value::Number(n)) if n.as_i64().is_some_and(|i| i32::try_from(i).is_ok()) => {
                 let _ = write!(out, "{n}");
+            }
+            Some(Value::Number(n)) if wide_numbers => {
+                if n.is_f64() {
+                    push_float(out, n.as_f64().unwrap())
+                } else {
+                    let _ = write!(out, "{n}");
+                }
             }
             Some(_) => {
                 return Err(TransferError::internal(

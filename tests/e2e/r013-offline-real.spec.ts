@@ -100,6 +100,14 @@ test("R013 real OIDC + PostGIS: disconnected durable group, lost server acknowle
   await expect(p.getByTestId("offline-connectivity")).toContainText("Mất kết nối");
   await openPack(p,"R013 real pack A");
   await expect(p.getByText("Hàng đợi bản nháp · 2",{exact:true})).toBeVisible();
+  const localLayer=p.getByRole("checkbox",{name:/Điểm thêm trên thiết bị/});
+  const marker=map(p).locator("g").filter({hasText:"Điểm thêm trên thiết bị"});
+  await expect(marker).toHaveCount(1);
+  await localLayer.uncheck();
+  await expect(marker).toHaveCount(0);
+  await localLayer.check();
+  await marker.click();
+  await expect(draftName(p)).toHaveValue("Offline capture");
   await p.getByLabel("Chọn đối tượng").selectOption("field_original");
   await expect(draftName(p)).toHaveValue("Offline edit");
 

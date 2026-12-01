@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.85.1-slim-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev libgdal-dev pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/api-rust apps/api-rust
 COPY apps/api/openvietgis_api/adapters/formats/raster_worker.py apps/api/openvietgis_api/adapters/formats/raster_worker.py
 COPY apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
-COPY apps/api/openvietgis_api/adapters/formats/terrain_worker.py apps/api/openvietgis_api/adapters/formats/terrain_worker.py
 COPY crates crates
 COPY tools/qgis-packager-rust tools/qgis-packager-rust
+COPY tools/qgis-parity tools/qgis-parity
 COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
@@ -27,7 +28,6 @@ COPY apps/api/openvietgis_api/adapters/formats/wkt_crs.py apps/api/openvietgis_a
 COPY apps/api/openvietgis_api/adapters/formats/geojson.py apps/api/openvietgis_api/adapters/formats/geojson.py
 COPY apps/api/openvietgis_api/adapters/formats/geopackage.py apps/api/openvietgis_api/adapters/formats/geopackage.py
 COPY apps/api/openvietgis_api/adapters/formats/shapefile_zip.py apps/api/openvietgis_api/adapters/formats/shapefile_zip.py
-COPY apps/api/openvietgis_api/adapters/formats/georeference_worker.py apps/api/openvietgis_api/adapters/formats/georeference_worker.py
 COPY apps/api/openvietgis_api/adapters/formats/postgis_sql.py apps/api/openvietgis_api/adapters/formats/postgis_sql.py
 COPY apps/api/openvietgis_api/adapters/formats/offline_snapshot.py apps/api/openvietgis_api/adapters/formats/offline_snapshot.py
 COPY apps/api/openvietgis_api/domains/integration_hub/sync_diff.py apps/api/openvietgis_api/domains/integration_hub/sync_diff.py
@@ -47,10 +47,12 @@ RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/reg
       core) cargo build --locked --release --no-default-features -p openvietgis-api-rust ;; \
       full) cargo build --locked --release -p openvietgis-api-rust ;; \
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \
-    esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust
+    esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust \
+    && CARGO_TARGET_DIR=/src/target cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
+    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 python3-gdal python3-numpy python3-pil python3-pyshp python3-qrcode fonts-dejavu-core python3-venv \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-gdal python3-numpy python3-pil python3-pyshp fonts-dejavu-core python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/ovg-cad-venv \
     && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf>=1.4.5" "pyshp==3.1.9" \
@@ -59,6 +61,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
 ENV OPENVIETGIS_VECTOR_CODEC_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
+COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
 USER openvietgis
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/openvietgis-api-rust"]

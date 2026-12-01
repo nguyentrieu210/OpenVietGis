@@ -46,6 +46,7 @@ impl HumanTransport for Transport {
    Route::Session=>(200,serde_json::to_vec(&json!({"id":self.scope.session,"organization_id":self.scope.organization,"project_id":self.scope.project,"actor_id":self.scope.subject,"actor_type":"human","mode":"managed","state":if s.revoked{"revoked"}else{"active"},"revoked_at":null,"permission_epoch":s.epoch,"capabilities":{"can_read":true,"can_edit":true,"can_delete":false}})).unwrap()),
    Route::Delta(start)=>{let d=s.delta.clone().unwrap_or(Delta{reset_required:false,next_cursor:*start,permission_epoch:s.epoch,has_more:false,changes:vec![]});(200,serde_json::to_vec(&d).unwrap())},
    Route::Commit=>{s.posts+=1;assert!(body.is_some());if let Some(r)=s.responses.pop_front(){r}else{return Err(Error::Offline)}},
+   Route::HistoricalReceipt|Route::HistoricalPrepare=>(404,vec![]),
    Route::Receipt(_)=>match &s.receipt{Some(r)=>(200,serde_json::to_vec(r).unwrap()),None=>(404,vec![])},
   };
         if s.wrong_origin {
@@ -258,4 +259,21 @@ fn redirect_and_wrong_receipt_refused() {
     f.server.borrow_mut().wrong_origin = true;
     assert_eq!(h.recover("op-3"), Err(Error::Locked));
     assert!(h.feature(f.layer, "f1").is_err());
+}
+
+#[test]
+fn desktop_commit_budget_rejects_before_durable_queue() {
+    let f = Fixture::new();
+    let d = tempfile::tempdir().unwrap();
+    let mut h = f.open(&d.path().join("managed.db"));
+    h.install_signed_snapshot(&f.bytes).unwrap();
+    let mut large = f.op("too-large");
+    large.operations[0]["properties"]["name"] = serde_json::Value::String("x".repeat(65536));
+    assert_eq!(h.enqueue(&large), Err(Error::Invalid));
+    let mut many = f.op("too-many");
+    many.operations = vec![many.operations[0].clone(); 17];
+    assert_eq!(h.enqueue(&many), Err(Error::Invalid));
+    assert!(h.outbox_status(None, 50).unwrap().is_empty());
+    assert!(h.feature(f.layer, "f1").unwrap().is_some());
+    assert_eq!(f.server.borrow().posts, 0);
 }

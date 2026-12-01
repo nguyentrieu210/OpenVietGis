@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,9 +104,13 @@ def _compare(
 
 
 def seed_source(
-    owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None
+    owner_url: str, fx: dict, family: str, features: dict[str, str], attributes=None, *, extent=None
 ) -> str:
+    from openvietgis_api.domains.spatial.domain import GeometryDimensions, GeometryFamily, schema_revision_digest
+    schema_revision = schema_revision_digest([],GeometryFamily(family),GeometryDimensions("XY"))
     source_id = uuid4()
+    extent = extent or {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
+    crs = extent["crs_code"]
     with psycopg.connect(owner_url) as conn:
         conn.execute(
             """
@@ -118,7 +123,7 @@ def seed_source(
                 created_at, updated_at, retired_at
             ) VALUES (
                 %s,%s,%s,%s,'reference_fixture',%s,'hn-parity-v1',%s,NULL,'active','ready',NULL,
-                3857,3857,'known',%s,'XY','known',%s,'available',%s::jsonb,
+                %s,%s,'known',%s,'XY','known',%s,'available',%s::jsonb,
                 1,%s,%s,now(),now(),NULL
             )
             """,
@@ -129,13 +134,12 @@ def seed_source(
                 f"HN parity {family}",
                 f"hn_parity_{source_id.hex[:12]}",
                 "c" * 64,
+                crs, crs,
                 family,
                 len(features),
-                json.dumps(
-                    {"min_x": 0, "min_y": -100, "max_x": 400, "max_y": 100, "crs_code": 3857}
-                ),
+                json.dumps(extent),
                 "a" * 64,
-                "b" * 64,
+                schema_revision,
             ),
         )
         for feature_id, wkt in features.items():
@@ -144,7 +148,7 @@ def seed_source(
                 INSERT INTO spatial.reference_features (
                     organization_id,project_id,source_id,feature_id,attributes,geometry,
                     geometry_state,content_revision,schema_revision
-                ) VALUES (%s,%s,%s,%s,%s::jsonb,ST_GeomFromText(%s,3857),'present',%s,%s)
+                ) VALUES (%s,%s,%s,%s,%s::jsonb,ST_GeomFromText(%s,%s),'present',%s,%s)
                 """,
                 (
                     fx["org_a_id"],
@@ -153,8 +157,9 @@ def seed_source(
                     feature_id,
                     json.dumps((attributes or {}).get(feature_id, {})),
                     wkt,
+                    crs,
                     "a" * 64,
-                    "b" * 64,
+                    schema_revision,
                 ),
             )
     return str(source_id)
@@ -3168,10 +3173,1660 @@ def batch_integration(ctx: Ctx) -> None:
         ctx.client["r"].get(path, headers=bearer, params={"query": "10"}),
     )
 
+def read_house_shape(data: bytes):
+    import io
+    import zipfile
+
+    import shapefile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        extensions = ("shp", "shx", "dbf", "prj", "cpg")
+        req(
+            sorted(archive.namelist())
+            == sorted(f"house_numbers.{ext}" for ext in extensions),
+            "Shapefile members",
+        )
+        req(archive.testzip() is None, "bad Shapefile ZIP CRC")
+        parts = {ext: archive.read(f"house_numbers.{ext}") for ext in extensions}
+    req(parts["cpg"] == b"UTF-8", "missing UTF-8 encoding declaration")
+    with shapefile.Reader(
+        **{k: io.BytesIO(parts[k]) for k in ("shp", "shx", "dbf")}
+    ) as reader:
+        req(reader.shapeType == shapefile.POINT, "expected 2D POINT layer")
+        fields = [(f[0], f[1], f[2]) for f in reader.fields[1:]]
+        records = [
+            (tuple(r.shape.points[0]), list(r.record))
+            for r in reader.iterShapeRecords()
+        ]
+        req(len(records) == len(reader), "shape and DBF counts disagree")
+    return fields, records, parts["prj"].decode("utf-8")
+
+
+HOUSE_WORKBOOK = ROOT / "apps/api-rust/src/house_numbering/file_codec/fixtures/survey-sparse.xlsx"
+
+
+def check_xlsx_import(ctx: Ctx) -> None:
+    import hashlib
+    import io
+    import zipfile
+
+    mapping = {"raw_number": "Số khảo sát", "source_reference": "Nguồn"}
+    form = {
+        "source_format": "xlsx",
+        "origin": "survey",
+        "mapping_json": json.dumps(mapping),
+        "default_source_reference": "Sổ",
+    }
+
+    def submit(side, content):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={
+                "file": (
+                    "khao-sat.xlsx",
+                    content,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+
+    sample = HOUSE_WORKBOOK.read_bytes()
+    # A sheet part's filename is independent of its position in the workbook.
+    renamed = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(sample)) as original,
+        zipfile.ZipFile(renamed, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for name in original.namelist():
+            data = original.read(name)
+            if name in ("xl/_rels/workbook.xml.rels", "[Content_Types].xml"):
+                data = data.replace(
+                    b"worksheets/sheet1.xml", b"worksheets/sheet9.xml"
+                ).replace(b"sharedStrings.xml", b"survey-strings.xml")
+            target.writestr(
+                name.replace("worksheets/sheet1.xml", "worksheets/sheet9.xml").replace(
+                    "sharedStrings.xml", "survey-strings.xml"
+                ),
+                data,
+            )
+    for i, (side, data) in enumerate(zip(SIDES, (sample, renamed.getvalue())), start=1):
+        response = submit(side, data)
+        req(
+            response.status_code == 201,
+            f"{side} XLSX: {response.status_code} {response.text[:250]}",
+        )
+        receipt = response.json()
+        batch = receipt["batch"]
+        options = {
+            "source_format": "xlsx",
+            "origin": "survey",
+            "source_crs": None,
+            "mapping": mapping,
+        }
+        digest = hashlib.sha256(
+            data
+            + b"\0"
+            + json.dumps(options, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        req(
+            not receipt["replayed"]
+            and batch["source_fingerprint"] == digest
+            and [batch[k] for k in ("read_count", "accepted_count", "rejected_count")]
+            == [3, 2, 1]
+            and receipt["rejections"] == [{"row": 6, "reasons": ["missing_number"]}],
+            "XLSX row numbers or counts",
+        )
+        for runtime in SIDES:
+            replay = submit(runtime, data)
+            req(
+                replay.status_code == 201
+                and replay.json()["replayed"]
+                and replay.json()["batch"]["id"] == batch["id"],
+                "XLSX cross-runtime replay",
+            )
+        with psycopg.connect(ctx.owner_url) as db:
+            rows = db.execute(
+                "SELECT raw_number,source_reference,count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND origin='survey' AND raw_number IN ('0017','Số 12A') GROUP BY 1,2 ORDER BY 1",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"]),
+            ).fetchall()
+        req(
+            rows == [("0017", "Sổ địa chính", i), ("Số 12A", "Sổ 12", i)],
+            "XLSX text ID or cached formula changed",
+        )
+    duplicate = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(sample)) as original,
+        zipfile.ZipFile(duplicate, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/sharedStrings.xml":
+                data = data.replace("Nguồn".encode(), "Số khảo sát".encode())
+            target.writestr(name, data)
+    for side in SIDES:
+        invalid = submit(side, b"not a workbook")
+        req(
+            invalid.status_code == 422 and invalid.json()["code"] == "IMPORT_XLSX",
+            "malformed XLSX",
+        )
+        invalid = submit(side, duplicate.getvalue())
+        req(
+            invalid.status_code == 422 and invalid.json()["code"] == "IMPORT_HEADER",
+            "duplicate XLSX heading",
+        )
+    print(
+        "E15 XLSX PASS (Excel fixture, sparse cells, formula cache, workbook relationships, replay and rejected row 6)"
+    )
+
+
+def survey_shape_parts(count, encoding, *, mark_deleted=False):
+    import io
+
+    import shapefile
+
+    streams = {ext: io.BytesIO() for ext in ("shp", "shx", "dbf")}
+    with shapefile.Writer(
+        **streams, shapeType=shapefile.POINTZ, encoding=encoding
+    ) as writer:
+        writer.field("number", "C", size=32)
+        for i in range(1, count + 1):
+            writer.pointz(i + 0.25, 500 + i, 100 + i)
+            value = "" if mark_deleted and i == 3 else f"{i:06}"
+            if mark_deleted and i == 4:
+                value = "Sông 004"
+            writer.record(value)
+    parts = {ext: s.getvalue() for ext, s in streams.items()}
+    if mark_deleted:
+        dbf = bytearray(parts["dbf"])
+        start = int.from_bytes(dbf[8:10], "little")
+        stride = int.from_bytes(dbf[10:12], "little")
+        dbf[start + stride] = ord("*")
+        parts["dbf"] = bytes(dbf)
+    return parts
+
+
+def survey_shape_zip(parts, comment=b""):
+    import io
+    import zipfile
+
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
+        for ext, data in parts.items():
+            archive.writestr("survey/SoNha." + ext.upper(), data)
+        archive.comment = comment
+    return raw.getvalue()
+
+
+def scale_import_data(fmt: str, side: str) -> bytes:
+    import io
+    import zipfile
+
+    if fmt == "dxf":
+        records = "".join(f"0\nTEXT\n10\n{i}.25\n20\n-4.5\n1\n{i:06}\n" for i in range(1, 30001))
+        return (f"999\n{side}\n0\nSECTION\n2\nENTITIES\n" + records + "0\nENDSEC\n0\nEOF\n").encode()
+    if fmt == "shapefile_zip":
+        return survey_shape_zip(survey_shape_parts(30000, "utf-8"), side.encode())
+    if fmt == "csv":
+        header = "number;book\r\n"
+        return (header + "".join(f"{i:06};{side}\r\n" for i in range(1, 30001))).encode(
+            "utf-8-sig"
+        )
+    data = io.BytesIO()
+    with (
+        zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as book,
+        book.open("xl/worksheets/sheet1.xml", "w") as sheet,
+    ):
+        sheet.write(
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        )
+        sheet.write(b'<row><c t="inlineStr"><is><t>number</t></is></c></row>')
+        for i in range(1, 30001):
+            sheet.write(
+                f'<row r="{i + 1}"><c t="inlineStr"><is><t>{i:06}</t></is></c></row>'.encode()
+            )
+        sheet.write(b"</sheetData></worksheet>")
+        book.comment = side.encode()
+    return data.getvalue()
+
+
+def check_tabular_scale(ctx: Ctx, fmt: str) -> None:
+    import time
+
+    for side in SIDES:
+        reference = f"Khảo sát {fmt.upper()} 30000 {side}"
+        data = scale_import_data(fmt, side)
+        form = {
+            "source_format": fmt,
+            "origin": "survey",
+            "mapping_json": '{"raw_number":"number"}',
+            "default_source_reference": reference,
+        }
+        started = time.perf_counter()
+        if fmt == "dxf":
+            form["mapping_json"] = '{"raw_number":"raw_number"}'
+        if fmt in ("shapefile_zip", "dxf"):
+            form["source_crs"] = "3857"
+        for runtime in (side, "o" if side == "r" else "r"):
+            response = ctx.call(
+                runtime,
+                "POST",
+                "/imports",
+                data=form,
+                files={"file": (f"30000.{fmt}", data)},
+                **({"timeout": 180} if runtime == "r" else {}),
+            )
+            req(
+                response.status_code == 201,
+                f"30k {runtime} {fmt} HTTP {response.status_code}: {response.text[:220]}",
+            )
+            receipt = response.json()
+            req(
+                receipt["batch"]["accepted_count"]
+                == receipt["batch"]["read_count"]
+                == 30000
+                and receipt["batch"]["rejected_count"] == 0
+                and receipt["replayed"] == (runtime != side),
+                f"30k {fmt} import accounting",
+            )
+            if runtime == side:
+                elapsed = time.perf_counter() - started
+                batch_id = receipt["batch"]["id"]
+            else:
+                req(receipt["batch"]["id"] == batch_id, f"30k {fmt} replay batch ID")
+        with psycopg.connect(ctx.owner_url) as db:
+            rows = db.execute(
+                "SELECT raw_number FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND source_reference=%s ORDER BY raw_number",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], reference),
+            ).fetchall()
+        req(
+            rows == [(f"{i:06}",) for i in range(1, 30001)],
+            f"30k {fmt} committed evidence or duplicates",
+        )
+        print(
+            f"E15 {fmt.upper()} 30000 {side}: {elapsed:.2f}s; all evidence matched after replay",
+            flush=True,
+        )
+
+
+def check_dxf_codec(binary: Path) -> None:
+    import io
+    import ezdxf
+    from modules.house_numbering.imports import _parse_dxf
+
+    with tempfile.TemporaryDirectory(prefix="ovg-dxf-codec-") as folder:
+        work = Path(folder)
+        (work / "request.json").write_text('{"action":"parse","format":"dxf"}')
+        for version in ("R12", "R2000", "R2004", "R2007", "R2010", "R2013", "R2018"):
+            doc = ezdxf.new(version)
+            model = doc.modelspace()
+            model.add_text(" 001 bản ", dxfattribs={"insert": (-32.5, 21, 1)})
+            doc.blocks.new("SURVEY").add_text("BLOCK-DEFINITION")
+            insert = model.add_blockref("SURVEY", (1.5, 3.75))
+            insert.add_attrib("number", "0008")
+            insert.add_attrib("number", "0012")
+            insert.add_attrib("_x", "shadow")
+            doc.layout().add_text("PAPER")
+            if version != "R12":
+                doc.layouts.new("Other").add_text("OTHER")
+                for text in [r"{\C1;Lô} 1\P2",r"\S3^ 4; %%p %%c %%d",r"one\Ntwo\Lx\l",
+                             r"\{x\}\\ %%x",r"x^Iy","a"*700,r"\S1/2",r"\U+00E9"]:
+                    model.add_mtext(text,dxfattribs={"insert": (2,-5)})
+            output = io.StringIO()
+            doc.write(output)
+            for encoding in ("utf-8", "utf-8-sig"):
+                raw = output.getvalue().encode(encoding)
+                (work / "input.bin").write_bytes(raw)
+                result = subprocess.run([binary, "--house-numbering-import"], cwd=work,
+                                        capture_output=True, check=True, timeout=15)
+                req(json.loads(result.stdout) == {"ok":True}, f"DXF codec {version}")
+                reference = _parse_dxf(raw)
+                req(json.loads((work / "result.json").read_bytes()) ==
+                    {"rows":reference.rows,"encoding":reference.encoding},
+                    f"DXF rows, model-space selection, text or coordinates: {version} {encoding}")
+    print("E15 native DXF codec PASS (R12 to R2018, 14 files compared with ezdxf)")
+
+
+def check_dxf_import(ctx: Ctx) -> None:
+    import io
+    import ezdxf
+
+    for side, encoding in (("o", "utf-8-sig"), ("r", "cp1258")):
+        drawing = ezdxf.new("R2010")
+        model = drawing.modelspace()
+        drawing.layout().add_text("PAPER-ONLY")
+        block = drawing.blocks.new("SURVEY")
+        block.add_text("DEFINITION-ONLY")
+        model.add_point((9, 9))
+        model.add_text("0007A", dxfattribs={"insert": (-1.25, 3)})
+        model.add_mtext(r"{\C1;Sông}\P12", dxfattribs={"insert": (12.5, 8)})
+        insert = model.add_blockref("SURVEY", (45.75, -3))
+        insert.add_attrib("raw_number", "8/B")
+        model.add_blockref("SURVEY", (0, 0))
+        text = io.StringIO()
+        drawing.write(text)
+        data = text.getvalue().encode(encoding)
+        form = {
+            "source_format": "dxf", "origin": "cad", "source_crs": "3857",
+            "mapping_json": '{"raw_number":"raw_number","source_reference":"_x"}',
+            "default_source_reference": "CAD",
+        }
+
+        def post(runtime, content, options):
+            return ctx.call(runtime, "POST", "/imports", data=options,
+                            files={"file": ("evidence.dxf", content, "application/dxf")})
+
+        receipt = post(side, data, form)
+        req(receipt.status_code == 201, f"{side} DXF import: {receipt.text[:250]}")
+        batch = receipt.json()["batch"]
+        req(batch["mapping"]["encoding"] == encoding and batch["source_crs"] == 3857
+            and [batch[k] for k in ("read_count","accepted_count","rejected_count")] == [4,3,1]
+            and receipt.json()["rejections"] == [{"row":5,"reasons":["missing_number"]}],
+            f"{side} DXF batch {receipt.text[:450]}")
+        with psycopg.connect(ctx.owner_url) as db:
+            records = db.execute(
+                """SELECT e.raw_number,e.source_reference FROM house_numbering.evidence e
+                   JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                   WHERE b.id=%s ORDER BY e.raw_number""", (batch["id"],)
+            ).fetchall()
+        req(records == [("0007A","-1.25"),("8/B","45.75"),("Sông\n12","12.5")], f"DXF evidence: {records!r}")
+        replay = post("r" if side == "o" else "o", data, form).json()
+        req(replay["replayed"] and replay["batch"]["id"] == batch["id"], "DXF replay")
+        for raw, options, code in (
+            (data, dict(form, source_crs=""), "IMPORT_CRS_REQUIRED"),
+            (b"0\nSECTION\n2\nENTITIES\n0\nTEXT\n10\n42\n0\nENDSEC\n0\nEOF\n", form, "IMPORT_DXF"),
+        ):
+            if not options.get("source_crs"):
+                options = {k:v for k,v in options.items() if k!="source_crs"}
+            bad = post(side, raw, options)
+            req(bad.status_code == 422 and bad.json()["code"] == code,
+                f"{side} DXF invalid input: {bad.text[:220]}")
+    print("E15 DXF import PASS (two encodings, model-space labels, attributes, row accounting, CRS and replay)")
+
+
+def check_shape_import(ctx: Ctx) -> None:
+    form = {
+        "source_format": "shapefile_zip",
+        "origin": "survey",
+        "source_crs": "3857",
+        "mapping_json": '{"raw_number":"number","source_reference":"_x"}',
+        "default_source_reference": "SHP",
+    }
+
+    def post(side, raw):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={"file": ("survey.zip", raw, "application/zip")},
+        )
+
+    for side, encoding in [("o", "utf-8"), ("r", "windows-1258")]:
+        parts = survey_shape_parts(4, encoding, mark_deleted=True)
+        bad_index = bytearray(parts["shx"])
+        bad_index[100:104] = (51).to_bytes(4, "big")
+        if side == "r":
+            del parts["shx"]
+        parts["cpg"] = encoding.encode()
+        raw = survey_shape_zip(parts)
+        result = post(side, raw)
+        req(
+            result.status_code == 201,
+            f"{side} shape import HTTP {result.status_code}: {result.text[:220]}",
+        )
+        receipt = result.json()
+        batch = receipt["batch"]
+        req(
+            not receipt["replayed"]
+            and batch["source_crs"] == 3857
+            and batch["mapping"]["encoding"] == encoding
+            and [batch["read_count"], batch["accepted_count"], batch["rejected_count"]]
+            == [3, 2, 1]
+            and receipt["rejections"] == [{"row": 4, "reasons": ["missing_number"]}],
+            "deleted record ordinals or source metadata",
+        )
+        replay = post("r" if side == "o" else "o", raw).json()
+        req(
+            replay["replayed"] and replay["batch"]["id"] == batch["id"],
+            "shape cross-runtime replay",
+        )
+        with psycopg.connect(ctx.owner_url) as db:
+            data = db.execute(
+                """SELECT e.raw_number,e.source_reference FROM house_numbering.evidence e
+                JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                WHERE b.id=%s ORDER BY e.raw_number""",
+                (batch["id"],),
+            ).fetchall()
+        req(
+            data == [("000001", "1.25"), ("Sông 004", "4.25")],
+            "DBF values or geometry positions changed",
+        )
+        for broken, code in [
+            (dict(parts, cpg=b"unknown"), "IMPORT_ENCODING"),
+            ({"shp": parts["shp"]}, "IMPORT_SHP"),
+            (dict(parts, shx=bad_index), "IMPORT_SHP"),
+            (dict(parts, shp=parts["shp"][:-4]), "IMPORT_SHP"),
+        ]:
+            response = post(side, survey_shape_zip(broken))
+            req(
+                response.status_code == 422 and response.json()["code"] == code,
+                f"{side} expected {code}",
+            )
+    print(
+        "E15 native Shapefile import PASS (PointZ, UTF-8/CP1258, optional SHX, deleted ordinal, coordinates and replay)"
+    )
+
+
+def check_csv_import(ctx: Ctx) -> None:
+    form = {
+        "source_format": "csv",
+        "origin": "survey",
+        "mapping_json": '{"raw_number":"number","source_reference":"book"}',
+        "default_source_reference": "CSV",
+    }
+
+    def post(side, content):
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=form,
+            files={"file": ("khao-sat.csv", content, "text/csv")},
+        )
+
+    for side, encoding in [("r", "cp1258"), ("o", "utf-8-sig")]:
+        text = f'number;book\r\n\r\n0007;"Sông; {side}\r\nTổ 8"\r\n;A\r\n'
+        if encoding == "cp1258":
+            text = text.replace("Tổ", "To")
+        data = text.encode(encoding)
+        created = post(side, data)
+        req(
+            created.status_code == 201,
+            f"{side} CSV HTTP {created.status_code}: {created.text[:160]}",
+        )
+        receipt = created.json()
+        batch = receipt["batch"]
+        req(
+            not receipt["replayed"]
+            and batch["mapping"]["encoding"] == encoding
+            and [batch["read_count"], batch["accepted_count"], batch["rejected_count"]]
+            == [2, 1, 1]
+            and receipt["rejections"] == [{"row": 5, "reasons": ["missing_number"]}],
+            "CSV source and physical lines",
+        )
+        other = post("o" if side == "r" else "r", data).json()
+        req(
+            other["replayed"] and other["batch"]["id"] == batch["id"],
+            "CSV cross-runtime replay",
+        )
+        with psycopg.connect(ctx.owner_url) as db:
+            count = db.execute(
+                "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='0007' AND source_reference=%s",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], text.split('"')[1]),
+            ).fetchone()[0]
+        req(count == 1, "CSV lost embedded delimiter, line ending, or leading zeros")
+        for content, code in [
+            (b"\n", "IMPORT_HEADER"),
+            (b"n\n\x81", "IMPORT_ENCODING"),
+            (b"n\n" + b"1" * 131073, "IMPORT_CSV"),
+            (b"n\n" + b"1\n" * 50001, "IMPORT_ROW_LIMIT"),
+        ]:
+            error = post(side, content)
+            req(
+                error.status_code == 422 and error.json()["code"] == code,
+                f"{side} expected {code}",
+            )
+    print(
+        "E15 native CSV PASS (two encodings, quoted multiline field, line 5, error codes and replay)"
+    )
+
+
+def check_geojson_import(ctx: Ctx) -> None:
+    import hashlib
+
+    mapping = {"source_reference": "_x", "raw_number": "số nhà"}
+    options = {
+        "source_format": "geojson",
+        "origin": "survey",
+        "mapping": mapping,
+        "source_crs": 3857,
+    }
+    form = {
+        "source_format": "geojson",
+        "origin": "survey",
+        "source_crs": "3857",
+        "mapping_json": json.dumps(mapping),
+        "default_source_reference": "Khảo sát",
+    }
+
+    def post(side, data, fields=form, **kwargs):
+        filename, mime = (
+            ("nguon.csv", "text/csv")
+            if fields.get("source_format") == "csv"
+            else ("nguon.geojson", "application/geo+json")
+        )
+        return ctx.call(
+            side,
+            "POST",
+            "/imports",
+            data=fields,
+            files={"file": (filename, data, mime)},
+            **kwargs,
+        )
+
+    for side, encoding in [("o", "utf-8-sig"), ("r", "cp1258")]:
+        # The escaped key is identical on both sides, while the unescaped
+        # parcel value exercises the actual decoder. Raw bytes define replay.
+        data = (
+            '{"type":"FeatureCollection","features":[{"type":"Feature",'
+            '"geometry":{"type":"Point","coordinates":[120.5,42.25]},'
+            '"properties":{"s\\u1ed1 nhà":"Sông 12"}},{"properties":null}]}'
+        ).encode(encoding)
+        response = post(side, data)
+        req(
+            response.status_code == 201,
+            f"{side} import: {response.status_code} {response.text[:300]}",
+        )
+        receipt = response.json()
+        batch = receipt["batch"]
+        digest = hashlib.sha256(
+            data
+            + b"\0"
+            + json.dumps(options, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        req(
+            not receipt["replayed"]
+            and batch["source_fingerprint"] == digest
+            and batch["source_crs"] == 3857
+            and batch["mapping"]["encoding"] == encoding,
+            "import provenance or fingerprint",
+        )
+        req(
+            (batch["read_count"], batch["accepted_count"], batch["rejected_count"])
+            == (2, 1, 1)
+            and receipt["rejections"] == [{"row": 3, "reasons": ["missing_number"]}],
+            "import row accounting",
+        )
+        for runtime in SIDES:
+            replay = post(runtime, data)
+            req(
+                replay.status_code == 201
+                and replay.json()["replayed"]
+                and replay.json()["batch"]["id"] == batch["id"],
+                f"{side} to {runtime} did not replay committed batch",
+            )
+        with psycopg.connect(ctx.owner_url) as db:
+            count = db.execute(
+                "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number=%s AND source_reference=%s",
+                (ctx.fx["org_a_id"], ctx.fx["project_a_id"], "Sông 12", "120.5"),
+            ).fetchone()[0]
+        req(
+            count == (1 if side == "o" else 2),
+            "import lost an attribute, derived coordinate, or duplicated evidence",
+        )
+    # A committed import must be replayable even when its old codec is offline.
+    csv_form = {
+        **form,
+        "source_format": "csv",
+        "mapping_json": '{"raw_number":"number"}',
+    }
+    csv_form.pop("source_crs")
+    old = post("o", b"number\nCSV-12\n", csv_form)
+    req(
+        old.status_code == 201 and not old.json()["replayed"],
+        "create reference CSV batch",
+    )
+    replay = post("r", b"number\nCSV-12\n", csv_form)
+    req(
+        replay.status_code == 201
+        and replay.json()["replayed"]
+        and replay.json()["batch"]["id"] == old.json()["batch"]["id"],
+        "native replay of legacy CSV",
+    )
+    for side in SIDES:
+        for data, code in [
+            (b"{}", "IMPORT_GEOJSON"),
+            (b"\x81", "IMPORT_ENCODING"),
+            (
+                b'{"type":"FeatureCollection","features":[{"properties":4}]}',
+                "IMPORT_GEOJSON",
+            ),
+            (
+                b'{"type":"FeatureCollection","features":['
+                + b"null," * 50000
+                + b"null]}",
+                "IMPORT_ROW_LIMIT",
+            ),
+        ]:
+            response = post(side, data)
+            req(
+                response.status_code == 422 and response.json().get("code") == code,
+                f"{side}: expected {code}",
+            )
+        missing = post(
+            side, b"{}", {k: v for k, v in form.items() if k != "source_crs"}
+        )
+        req(
+            missing.status_code == 422
+            and missing.json()["code"] == "IMPORT_CRS_REQUIRED",
+            "missing source CRS",
+        )
+        denied = post(
+            side,
+            b"{}",
+            headers=parity.session_headers(
+                ctx.fx["session_b_token"],
+                **{"x-openvietgis-csrf": ctx.fx["csrf_b_token"]},
+            ),
+        )
+        req(denied.status_code in (403, 404), "foreign tenant import")
+    print(
+        "E15 GeoJSON import PASS (two encodings, source CRS, point mapping, cross-runtime replay, rejected rows and foreign tenant)"
+    )
+
+
+def check_native_exports(ctx: Ctx) -> tuple[str, str, str]:
+    import csv
+    import hashlib
+    import io
+
+    import ezdxf
+
+    def create(path, payload):
+        response = ctx.call("o", "POST", path, json=payload)
+        req(
+            response.status_code == 201,
+            f"seed {path}: {response.status_code} {response.text[:300]}",
+        )
+        return response.json()
+
+    points = seed_source(
+        ctx.owner_url, ctx.fx, "Point", {"survey-1": "POINT(120.5 42.25)"}
+    )
+    lines = seed_source(
+        ctx.owner_url, ctx.fx, "LineString", {"street": "LINESTRING(0 0,200 0)"}
+    )
+    route = create(
+        "/routes",
+        {
+            "name": "Đường thử",
+            "route_type": "street",
+            "status": "confirmed",
+            "source_id": lines,
+            "feature_id": "street",
+        },
+    )
+    building = create(
+        "/buildings",
+        {
+            "source_id": points,
+            "feature_id": "survey-1",
+            "route_id": route["id"],
+            "parcel_ref": "=A12",
+            "eligibility": "eligible",
+        },
+    )
+    rule = ctx.call("r", "POST", "/rules", json={
+        "version":"register-v1", "status":"authoritative", "authority_ref":"=Quyết định & phụ lục",
+    })
+    req(rule.status_code==201, "create rule for the proposed number")
+    seed_number(ctx, {"b": building, "r": route, "rule": rule.json()}, "b", "r", "Số 12A")
+    create(
+        "/private-households",
+        {
+            "building_id": building["id"],
+            "purpose": "Thử nghiệm",
+            "consent": True,
+            "lawful_basis_ref": "fixture",
+            "protected_data": {
+                "name": "Tên mẫu",
+                "contact": "+123",
+                "detail": {"long": 1, "z": 2},
+            },
+        },
+    )
+    viewer = make_member(ctx.owner_url, ctx.fx, "viewer", "Export Viewer")
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    original_csv = {}
+    for fmt, private in [
+        ("csv", False),
+        ("geojson", False),
+        ("dxf", False),
+        ("shapefile_zip", False),
+        ("shapefile_zip", True),
+        ("csv", True),
+    ]:
+        fields = (
+            ["house_number", "parcel_number", "building_id"]
+            if not private
+            else ["contact", "name", "detail"]
+        )
+        body = {
+            "fields": fields,
+            "output_format": fmt,
+            "include_private": private,
+            "purpose": "Đối chiếu" if private else None,
+        }
+        artifacts = []
+        for side in SIDES:
+            response = ctx.call(side, "POST", "/exports", json=body)
+            req(
+                response.status_code == 201,
+                f"{side}/{fmt}: {response.status_code} {response.text[:300]}",
+            )
+            meta = response.json()
+            req(
+                meta["record_count"] == 1 and meta["include_private"] == private,
+                "bad export metadata",
+            )
+            path = f"/exports/{meta['artifact_id']}/download"
+            download = ctx.call(side, "GET", path)
+            data = download.content
+            req(
+                download.status_code == 200
+                and len(data) == meta["byte_size"]
+                and hashlib.sha256(data).hexdigest() == meta["sha256"],
+                "artifact download integrity",
+            )
+            other = ctx.call("r" if side == "o" else "o", "GET", path)
+            req(
+                other.status_code == 200 and other.content == data,
+                "cross-runtime artifact compatibility",
+            )
+            if fmt == "csv" and not private:
+                original_csv[side] = (path, data)
+            req(
+                ctx.call(side, "GET", path, headers=foreign).status_code in (403, 404),
+                "foreign download",
+            )
+            expected = 403 if private else 200
+            req(
+                ctx.call(side, "GET", path, headers=viewer["h"]).status_code
+                == expected,
+                "viewer download",
+            )
+            with psycopg.connect(ctx.owner_url) as conn:
+                events = conn.execute(
+                    "SELECT action, metadata FROM audit.audit_events WHERE organization_id=%s AND resource_id=%s",
+                    (ctx.fx["org_a_id"], meta["artifact_id"]),
+                ).fetchall()
+            events = dict(events)
+            req(
+                events["house_numbering.export"]
+                == {
+                    "format": fmt,
+                    "fields": fields,
+                    "include_private": private,
+                    "record_count": 1,
+                    "sha256": meta["sha256"],
+                },
+                "export audit metadata",
+            )
+            req(
+                events["house_numbering.export.download"]["sha256"] == meta["sha256"],
+                "download audit checksum",
+            )
+            if fmt == "shapefile_zip":
+                shape = read_house_shape(data)
+                names = (
+                    ["CONTACT", "NAME", "DETAIL"]
+                    if private
+                    else ["HOUSE_NUMB", "PARCEL_NUM", "BUILDING_I"]
+                )
+                req(shape[0] == [(n, "C", 254) for n in names], "DBF fields or order")
+                req(
+                    meta["feature_count"] == len(shape[1]),
+                    "incorrect spatial feature count",
+                )
+                if private:
+                    req(
+                        shape[1:] == ([], ""),
+                        "household without location must yield an empty layer",
+                    )
+                else:
+                    req(
+                        shape[1]
+                        == [((120.5, 42.25), ["Số 12A", "=A12", building["id"]])],
+                        "geometry or DBF values",
+                    )
+                    req(
+                        'AUTHORITY["EPSG","3857"]' in shape[2],
+                        "projection missing from Shapefile",
+                    )
+                artifacts.append(shape)
+            elif fmt == "dxf":
+                doc = ezdxf.read(io.StringIO(data.decode("utf-8")))
+                audit = doc.audit()
+                req(not audit.errors and not audit.fixes, "invalid DXF structure")
+                point, label = list(doc.modelspace())
+                req(
+                    point.dxftype() == "POINT" and label.dxftype() == "TEXT",
+                    "missing DXF point or label",
+                )
+                result = (
+                    doc.dxfversion,
+                    doc.units,
+                    tuple(point.dxf.location),
+                    label.dxf.text,
+                    label.dxf.height,
+                    tuple(label.dxf.insert),
+                    tuple(label.dxf.align_point),
+                )
+                req(
+                    result
+                    == (
+                        "AC1024",
+                        6,
+                        (120.5, 42.25, 0),
+                        "Số 12A",
+                        2.5,
+                        (120.5, 42.25, 0),
+                        (120.5, 42.25, 0),
+                    ),
+                    "DXF lost native coordinates or label",
+                )
+                artifacts.append(result)
+            else:
+                if fmt == "csv":
+                    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+                    req(
+                        rows
+                        == [
+                            fields,
+                            ["'+123", "Tên mẫu", "{'z': 2, 'long': 1}"]
+                            if private
+                            else ["Số 12A", "'=A12", building["id"]],
+                        ],
+                        "unexpected CSV columns or values",
+                    )
+                else:
+                    (feature,) = json.loads(data)["features"]
+                    req(
+                        feature["properties"]["building_id"] == building["id"]
+                        and feature["geometry"]["type"] == "Point",
+                        "unexpected GeoJSON feature",
+                    )
+                artifacts.append(data)
+        req(
+            artifacts[0] == artifacts[1],
+            f"oracle mismatch for {fmt}, private={private}",
+        )
+    for side in SIDES:
+        for body in [
+            {"fields": ["name"]},
+            {"fields": ["name"], "include_private": True, "purpose": " "},
+        ]:
+            response = ctx.call(
+                side, "POST", "/exports", json={"output_format": "csv", **body}
+            )
+            req(
+                response.status_code == 422, "private field or missing purpose accepted"
+            )
+        collision = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            json={
+                "fields": ["building_id", "building_ident"],
+                "include_private": True,
+                "purpose": "Kiểm tra tên cột",
+                "output_format": "shapefile_zip",
+            },
+        )
+        req(
+            collision.status_code == 422
+            and collision.json().get("code") == "EXPORT_DBF_FIELDS",
+            f"{side} ambiguous DBF columns: {collision.status_code} {collision.text[:180]}",
+        )
+    with psycopg.connect(ctx.owner_url) as conn:
+        logs = conn.execute(
+            "SELECT metadata FROM house_numbering.access_log WHERE organization_id=%s AND project_id=%s AND action='private.export'",
+            (ctx.fx["org_a_id"], ctx.fx["project_a_id"]),
+        ).fetchall()
+    req(
+        len(logs) == 4
+        and all(
+            row[0]["purpose"] == "Đối chiếu"
+            and row[0]["fields"] == ["contact", "name", "detail"]
+            for row in logs
+        ),
+        "missing private export access log",
+    )
+    edit = ctx.call(
+        "r",
+        "PUT",
+        f"/buildings/{building['id']}",
+        json={
+            "expected_revision": building["revision"],
+            "parcel_ref": "Thửa mới",
+            "source_id": points,
+            "feature_id": "survey-1",
+            "route_id": route["id"],
+        },
+    )
+    req(
+        edit.status_code == 200 and edit.json()["revision"] == building["revision"] + 1,
+        "building revision did not advance",
+    )
+    for side, (old_path, old_csv) in original_csv.items():
+        req(
+            ctx.call(side, "GET", old_path).content == old_csv,
+            "old artifact changed after project edit",
+        )
+        result = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            json={"fields": ["parcel_number"], "output_format": "csv"},
+        )
+        req(result.status_code == 201, "export after edit failed")
+        updated = ctx.call(
+            side, "GET", f"/exports/{result.json()['artifact_id']}/download"
+        )
+        req(
+            updated.content == "parcel_number\r\nThửa mới\r\n".encode("utf-8-sig"),
+            "stale parcel after edit",
+        )
+    print(
+        "E15 native export parity PASS (public CSV/GeoJSON/DXF/Shapefile, private CSV/Shapefile, downloads and audit)",
+        flush=True,
+    )
+
+    return route["id"], building["id"], rule.json()["id"]
+
+
+def register_parts(data: bytes) -> dict[str, bytes]:
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        req(
+            archive.testzip() is None and len(archive.namelist()) == 5,
+            "invalid register workbook",
+        )
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def check_register_scale(binary: Path, work: Path) -> None:
+    from modules.house_numbering.proposal_packet import register_xlsx
+
+    folder = work / "register-5000"
+    folder.mkdir()
+    proposal = {"id": str(uuid4()), "status": "draft", "authority_ref": None}
+    rows = [
+        {
+            "building_id": str(uuid4()),
+            "number_text": None if i % 2 else f"{i:05}",
+            "proposed_number": f"T{i:05}",
+            "route_name": "Đường A & B",
+            "prefix": "@01",
+            "area_name": "Ấp <1>",
+            "parcel_ref": "=A1",
+            "number_kind": "proposed",
+            "retired_at": None if i % 2 else "2026-11-30T08:00:00Z",
+        }
+        for i in range(1, 5001)
+    ]
+    (folder / "request.json").write_text(
+        json.dumps(
+            {
+                "action": "packet",
+                "kind": "register",
+                "proposal": proposal,
+                "rows": rows,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [binary, "--house-numbering-export"],
+        cwd=folder,
+        capture_output=True,
+        check=True,
+        timeout=35,
+    )
+    req(json.loads(result.stdout) == {"ok": True}, "5,000-row native register CLI")
+    req(
+        register_parts((folder / "output.bin").read_bytes())
+        == register_parts(register_xlsx(proposal, rows)),
+        "5,000-row register cells or package metadata changed",
+    )
+    print(
+        "E15 native register PASS (5,000 rows, typed booleans, formula neutralization, fallback numbers)"
+    )
+
+
+def packet_pdf_pages(data: bytes):
+    import io
+    from pypdf import PdfReader
+
+    pages = PdfReader(io.BytesIO(data), strict=True).pages
+    for page in pages:
+        req(
+            abs(float(page.mediabox.width) - 595.2) < 0.02
+            and abs(float(page.mediabox.height) - 841.92) < 0.02,
+            "packet page geometry",
+        )
+    return pages
+
+
+def check_packet_pdf_forms(binary: Path, work: Path):
+    from unittest.mock import patch
+    from modules.house_numbering import proposal_packet as reference
+
+    folder = work / "packet-pdf"
+    folder.mkdir()
+    proposal = {
+        "id": str(uuid4()),
+        "status": "approved",
+        "authority_ref": "Quyết định số 0017/ĐC",
+    }
+    rows = [
+        {
+            "building_id": f"CT-{i}",
+            "number_text": None if i % 2 else f"{i:04d}",
+            "proposed_number": f"H{i:04d}",
+            "route_name": f"Hẻm Đỗ Quyên {i}",
+            "parcel_ref": f"Thửa {i}",
+        }
+        for i in range(1, 101)
+    ]
+    for kind in ("decision", "appendix"):
+        payload = {"action": "packet", "kind": kind, "proposal": proposal, "rows": rows}
+        (folder / "request.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+        )
+        run = subprocess.run(
+            [binary, "--house-numbering-export"],
+            cwd=folder,
+            capture_output=True,
+            timeout=35,
+            check=True,
+        )
+        req(json.loads(run.stdout) == {"ok": True}, f"{kind} CLI")
+        native = (folder / "output.bin").read_bytes()
+        (folder / f"{kind}.pdf").write_bytes(native)
+        # The reference draws text into bitmaps. Observe its actual print calls per page
+        # and render it as usual; the native PDF must expose the same readable content.
+        expected = []
+
+        def record(draw, value, x, y, *args, **kwargs):
+            if (x, y) == (80, 82):
+                expected.append([])
+            expected[-1].append(str(value))
+            return original(draw, value, x, y, *args, **kwargs)
+
+        original = reference.put
+        with patch.object(reference, "put", record):
+            image_pdf = (
+                reference.decision_draft(proposal, rows)
+                if kind == "decision"
+                else reference.pdf(reference.appendix_pages(proposal, rows))
+            )
+        (folder / f"{kind}-reference.pdf").write_bytes(image_pdf)
+        pages = packet_pdf_pages(native)
+        req(
+            len(pages)
+            == len(packet_pdf_pages(image_pdf))
+            == len(expected)
+            == (1 if kind == "decision" else 4),
+            f"{kind} pagination",
+        )
+        for page, fields in zip(pages, expected, strict=True):
+            actual = "".join(page.extract_text().split())
+            required = "".join("".join(fields).split())
+            req(actual == required, f"{kind} printed fields differ: {actual[:120]}")
+    print(
+        "E15 native packet PDF forms PASS (two A4 forms, all printed fields and 100 rows across four appendix pages)"
+    )
+
+
+def check_printed_plates(binary: Path, work: Path):
+    from PIL import Image
+    import zxingcpp
+    from modules.house_numbering.proposal_packet import qr_house_link
+
+    folder = work / "printed-plates"
+    folder.mkdir()
+    org, project, source = (uuid4() for _ in range(3))
+    proposal = {
+        "status": "approved",
+        "rule_status": "authoritative",
+        "authority_ref": "QD-01",
+    }
+    features = [f"Nhà {i:03} & ngõ +~*/%" for i in range(99)] + ["🏠" * 128]
+    rows = [
+        {
+            "linked_feature_id": feature,
+            "linked_source_id": str(source),
+            "number_kind": "approved",
+            "building_state": "active",
+            "number_text": f"{i:04}",
+            "proposed_number": f"{i:04}",
+            "route_name": "Đường Đỗ Quyên",
+        }
+        for i, feature in enumerate(features, 1)
+    ]
+    payload = {
+        "action": "packet",
+        "kind": "plates",
+        "proposal": proposal,
+        "org": str(org),
+        "project": str(project),
+        "rows": rows,
+    }
+    (folder / "request.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    result = subprocess.run(
+        [binary, "--house-numbering-export"],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    req(json.loads(result.stdout) == {"ok": True}, "100-plate native worker")
+    pdf = folder / "qr-plates.pdf"
+    (folder / "output.bin").rename(pdf)
+    pages = packet_pdf_pages(pdf.read_bytes())
+    req(len(pages) == 17, "100 plates must occupy 17 A4 sheets")
+    for page_no, page in enumerate(pages, 1):
+        prefix = folder / "scan"
+        subprocess.run(
+            [
+                "pdftoppm",
+                "-f",
+                str(page_no),
+                "-l",
+                str(page_no),
+                "-singlefile",
+                "-r",
+                "300",
+                "-png",
+                pdf,
+                prefix,
+            ],
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+        text = page.extract_text()
+        with Image.open(prefix.with_suffix(".png")) as rendered:
+            for cell in range(6):
+                index = (page_no - 1) * 6 + cell
+                x, y = 80 + (cell % 2) * 550, 234 + (cell // 2) * 472
+                tile = rendered.crop((2 * x, 2 * y, 2 * (x + 530), 2 * (y + 445)))
+                codes = zxingcpp.read_barcodes(
+                    tile, formats=zxingcpp.BarcodeFormat.QRCode
+                )
+                if index >= len(features):
+                    req(not codes, "unexpected code in unused plate position")
+                    continue
+                expected = qr_house_link(
+                    org=org, project=project, source=source, feature=features[index]
+                )
+                req(
+                    len(codes) == 1
+                    and codes[0].text == expected
+                    and rows[index]["number_text"] in text,
+                    f"printed QR or house number differs on sheet {page_no}, cell {cell + 1}",
+                )
+    print(
+        "E15 printed QR PASS (100 slots scanned in order, 17 pages, punctuation and 128-character Unicode ID)"
+    )
+
+
+def check_packet_downloads(ctx: Ctx, proposal: str, state: str):
+    path = f"/proposals/{proposal}/packets/"
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    for side in SIDES:
+        plate = ctx.call(side, "GET", path + "plates")
+        if state == "approved":
+            req(plate.status_code == 200 and len(packet_pdf_pages(plate.content)) == 1, "approved QR sheet")
+            empty = ctx.call(side,"GET",path+"plates?offset=1&limit=24")
+            req(empty.status_code in (400,422) and empty.json()["code"]=="EMPTY_PLATE_BATCH","empty QR batch")
+        else:
+            req(plate.status_code == 409 and plate.json()["code"] == "APPROVAL_REQUIRED", "unapproved QR sheets")
+        req(ctx.call(side,"GET",path+"plates",headers=foreign).status_code in (403,404),"foreign QR access")
+    for kind, filename in (
+        ("decision", "decision-draft.pdf"),
+        ("appendix", "numbering-appendix.pdf"),
+    ):
+        reference = ctx.call("o", "GET", path + kind)
+        native = ctx.call("r", "GET", path + kind)
+        req(native.status_code == reference.status_code == 200, f"{kind} availability")
+        req(
+            native.headers["content-type"] == "application/pdf"
+            and filename in native.headers["content-disposition"]
+            and "private" in native.headers["cache-control"]
+            and "no-store" in native.headers["cache-control"],
+            f"{kind} download headers",
+        )
+        req(
+            len(packet_pdf_pages(native.content))
+            == len(packet_pdf_pages(reference.content))
+            == 1,
+            f"{kind} pages",
+        )
+        content = packet_pdf_pages(native.content)[0].extract_text()
+        if kind == "decision":
+            req(
+                "DỰ THẢO – CHƯA KÝ" in content
+                and f"{state.upper()}." in content
+                and "Số lượng công trình: 1." in content,
+                "draft notice or counts",
+            )
+        else:
+            req(
+                proposal in content and "Thửa mới" in content,
+                "appendix proposal or parcel identity",
+            )
+        req(
+            ctx.call("r", "GET", path + kind, headers=foreign).status_code
+            in (403, 404),
+            f"foreign {kind}",
+        )
+    for side in ("o", "r"):
+        result = ctx.call(side, "GET", path + "appendix?offset=1&limit=100")
+        req(
+            result.status_code in (400, 422)
+            and result.json().get("code") == "EMPTY_APPENDIX_BATCH",
+            "empty appendix slice",
+        )
+
+
+def check_register(
+    ctx: Ctx, route: str, building: str, rule_id: str, *, packet_pdfs: bool = False
+) -> tuple[str, str, dict[str, bytes]]:
+    def post(path, **kwargs):
+        response = ctx.call("r", "POST", path, **kwargs)
+        req(
+            response.status_code in (200, 201),
+            f"register fixture {path}: {response.status_code} {response.text[:250]}",
+        )
+        return response.json()
+
+    draft = {
+        "scope_kind": "route",
+        "scope_id": route,
+        "rule_id": rule_id,
+        "building_ids": [building],
+    }
+    proposal = post("/proposals", json=draft)["proposal"]
+    second = post("/proposals", json=draft)["proposal"]
+    req(second["id"] != proposal["id"], "expected distinct proposal rows in the queue")
+    base = "/proposals/" + proposal["id"]
+    path = base + "/packets/register"
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    for action in (None, "submit", "approve"):
+        if action:
+            proposal = post(
+                base + "/transition",
+                json={"action": action, "expected_revision": proposal["revision"]},
+            )
+        expected = ctx.call("o", "GET", path)
+        if packet_pdfs:
+            check_packet_downloads(ctx, proposal["id"], proposal["status"])
+        actual = ctx.call("r", "GET", path)
+        req(
+            actual.status_code == expected.status_code == 200,
+            "cannot download proposal register",
+        )
+        req(
+            actual.headers["content-type"].startswith(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+            and "numbering-register.xlsx" in actual.headers["content-disposition"]
+            and "no-store" in actual.headers["cache-control"],
+            "register download headers",
+        )
+        parts = register_parts(expected.content)
+        req(
+            register_parts(actual.content) == parts,
+            "register workbook differs from FastAPI",
+        )
+        req(
+            ctx.call("r", "GET", path, headers=foreign).status_code in (403, 404),
+            "foreign register download",
+        )
+    return proposal["id"], second["id"], parts
+
+
+def check_appendix_ranges(ctx: Ctx, approved_id: str):
+    parent = ctx.call("r", "GET", "/proposals/" + approved_id).json()["proposal"]
+    route, rule = parent["scope_id"], parent["rule_id"]
+    org, project, actor = (ctx.fx[k] for k in ("org_a_id", "project_a_id", "user_a_id"))
+    points = {f"P{i:03d}": f"POINT({i} {i})" for i in range(1, 102)}
+    source = seed_source(ctx.owner_url, ctx.fx, "Point", points)
+    with psycopg.connect(ctx.owner_url) as conn:
+        ids = conn.execute(
+            """
+            WITH buildings AS (
+                INSERT INTO house_numbering.buildings (id,organization_id,project_id,parcel_ref,
+                    linked_source_id,linked_feature_id,route_id,created_by_actor_id,updated_by_actor_id,
+                    created_at,updated_at)
+                SELECT gen_random_uuid(),%s,%s,'Thửa ' || feature_id,%s,feature_id,%s,%s,%s,now(),now()
+                FROM spatial.reference_features WHERE source_id=%s RETURNING id,linked_feature_id
+            )
+            INSERT INTO house_numbering.address_numbers (id,organization_id,project_id,building_id,
+                route_id,number_text,kind,side,measure_m,rule_id,revision,created_by_actor_id,
+                updated_by_actor_id,created_at,updated_at)
+            SELECT gen_random_uuid(),%s,%s,id,%s,linked_feature_id,'proposed','right',12.5,%s,1,
+                %s,%s,now(),now() FROM buildings RETURNING building_id
+        """,
+            (
+                org,
+                project,
+                source,
+                route,
+                actor,
+                actor,
+                source,
+                org,
+                project,
+                route,
+                rule,
+                actor,
+                actor,
+            ),
+        ).fetchall()
+    req(len(ids) == 101, "appendix range fixture")
+    result = ctx.call(
+        "r",
+        "POST",
+        "/proposals",
+        json={
+            "scope_kind": "route",
+            "scope_id": route,
+            "rule_id": rule,
+            "building_ids": [str(row[0]) for row in ids],
+        },
+    )
+    req(result.status_code == 201, "create 101-building draft: " + result.text[:180])
+    proposal = result.json()["proposal"]["id"]
+    for offset, count in ((0, 100), (100, 1)):
+        path = f"/proposals/{proposal}/packets/appendix?offset={offset}&limit=100"
+        native = ctx.call("r", "GET", path)
+        original = ctx.call("o", "GET", path)
+        req(
+            native.status_code == original.status_code == 200,
+            "read draft appendix range",
+        )
+        pages = packet_pdf_pages(native.content)
+        req(
+            len(pages) == len(packet_pdf_pages(original.content)) == (count + 26) // 27,
+            "selected page count",
+        )
+        text = " ".join(page.extract_text() for page in pages)
+        parcels = re.findall(r"Thửa (P\d{3})", text)
+        expected = [f"P{i:03d}" for i in range(offset + 1, offset + count + 1)]
+        req(parcels == expected, "wrong rows or order in the selected appendix range")
+    print("E15 PostGIS draft appendix PASS (100 + 1 ordered rows, four pages then one)")
+
+
+def check_shape_scale(ctx: Ctx) -> None:
+    import hashlib
+    import time
+
+    # The native export fixture already contains one edited building.
+    org, project, actor = (ctx.fx[k] for k in ("org_a_id", "project_a_id", "user_a_id"))
+    with psycopg.connect(ctx.owner_url) as conn:
+        source, schema_revision = conn.execute(
+            "SELECT s.id,s.schema_revision FROM house_numbering.buildings b JOIN spatial.data_sources s ON s.id=b.linked_source_id WHERE b.organization_id=%s AND b.project_id=%s AND b.linked_feature_id='survey-1'",
+            (org, project),
+        ).fetchone()
+        conn.execute(
+            """
+            INSERT INTO spatial.reference_features (
+                organization_id,project_id,source_id,feature_id,attributes,geometry,
+                geometry_state,content_revision,schema_revision
+            ) SELECT %s,%s,%s,i::text,'{}',ST_SetSRID(ST_MakePoint(i, i*0.25),3857),
+                     'present',%s,%s FROM generate_series(1,29999) i
+        """,
+            (org, project, source, "a" * 64, schema_revision),
+        )
+        conn.execute(
+            """
+            UPDATE spatial.data_sources SET feature_count=30000,extent=%s::jsonb WHERE id=%s
+        """,
+            (
+                json.dumps(
+                    {
+                        "min_x": 1,
+                        "min_y": 0.25,
+                        "max_x": 29999,
+                        "max_y": 7499.75,
+                        "crs_code": 3857,
+                    }
+                ),
+                source,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO house_numbering.buildings (
+                id,organization_id,project_id,parcel_ref,linked_source_id,linked_feature_id,
+                created_by_actor_id,updated_by_actor_id,created_at,updated_at
+            ) SELECT gen_random_uuid(),%s,%s,'Thửa ' || i,%s,i::text,%s,%s,now(),now()
+              FROM generate_series(1,29999) i
+        """,
+            (org, project, source, actor, actor),
+        )
+    expected = {
+        "Thửa mới": (120.5, 42.25),
+        **{f"Thửa {i}": (i, i * 0.25) for i in range(1, 30000)},
+    }
+    first = None
+    for side in SIDES:
+        start = time.perf_counter()
+        response = ctx.call(
+            side,
+            "POST",
+            "/exports",
+            **({"timeout": 120} if side == "r" else {}),
+            json={
+                "fields": ["parcel_number", "building_id"],
+                "output_format": "shapefile_zip",
+            },
+        )
+        elapsed = time.perf_counter() - start
+        req(
+            response.status_code == 201,
+            f"30k {side} export HTTP {response.status_code}: {response.text[:200]}",
+        )
+        meta = response.json()
+        req(
+            meta["record_count"] == meta["feature_count"] == 30000,
+            "30k export metadata count",
+        )
+        download = ctx.call(side, "GET", f"/exports/{meta['artifact_id']}/download")
+        req(
+            download.status_code == 200
+            and hashlib.sha256(download.content).hexdigest() == meta["sha256"],
+            "30k artifact hash",
+        )
+        fields, rows, prj = read_house_shape(download.content)
+        req(
+            fields == [("PARCEL_NUM", "C", 254), ("BUILDING_I", "C", 254)]
+            and len(rows) == 30000
+            and {values[0]: xy for xy, values in rows} == expected
+            and len({values[1] for _, values in rows}) == 30000,
+            "30k DBF values or point coordinates",
+        )
+        if first is None:
+            first = (rows, prj)
+        else:
+            req((rows, prj) == first, "30k order, IDs or CRS differs from reference")
+        print(
+            f"E15 30000 Shapefile points {side}: {elapsed:.2f}s, {meta['byte_size']} ZIP bytes",
+            flush=True,
+        )
+
+
+def check_document_workbench(ctx, route, building, work):
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+    from PIL import Image
+    from pypdf import PdfReader
+
+    # The neighboring house shares the road, but was captured by GPS in degrees.
+    lon, lat = 0.00170679904, 0.00008983153
+    source = seed_source(ctx.owner_url, ctx.fx, "Point", {"unsigned": f"POINT({lon} {lat})"},
+        extent={"min_x":lon,"max_x":lon,"min_y":lat,"max_y":lat,"crs_code":4326})
+    other = ctx.call(
+        "r",
+        "POST",
+        "/buildings",
+        json={
+            "source_id": source,
+            "feature_id": "unsigned",
+            "route_id": route,
+            "parcel_ref": "Thửa chưa duyệt",
+            "eligibility": "eligible",
+        },
+    )
+    req(other.status_code == 201, f"second dossier: {other.text[:200]}")
+    subprocess.run(
+        ["node", "spec083-house-documents-smoke.mjs"],
+        cwd=ROOT / "apps/web-next",
+        env={
+            **os.environ,
+            "OVG_HN_ORG": str(ctx.fx["org_a_id"]),
+            "OVG_HN_PROJECT": str(ctx.fx["project_a_id"]),
+            "OVG_HN_SESSION": ctx.fx["session_a_token"],
+            "OVG_HN_BUILDING": building,
+            "OVG_HN_SECOND_BUILDING": other.json()["id"],
+            "OVG_HN_DOWNLOADS": str(work),
+            "OPENVIETGIS_API_PROXY_PORT": str(ctx.client["r"].base_url.port),
+        },
+        check=True,
+        timeout=150,
+    )
+    pages = packet_pdf_pages((work / "dossier.pdf").read_bytes())
+    req(len(pages) == 4, "cover and three diagram pages")
+    cover = pages[0].extract_text()
+    fields = [
+        building,
+        "Thửa mới",
+        "Đường thử",
+        "Quyết định & phụ lục",
+        "Nghiệm thu 01",
+    ]
+    req(all(value in cover for value in fields), "PDF fields and building identity")
+    plate = PdfReader(work / "plaque.pdf", strict=True).pages
+    req(
+        len(plate) == 1
+        and abs(float(plate[0].mediabox.width) - 672) < 0.01
+        and abs(float(plate[0].mediabox.height) - 432) < 0.01,
+        "plate stock size",
+    )
+    number = next(
+        line.removeprefix("Số nhà: ")
+        for line in cover.splitlines()
+        if line.startswith("Số nhà: ")
+    )
+    req(
+        number
+        and number in plate[0].extract_text()
+        and "Đường thử" in plate[0].extract_text(),
+        "plate number and route",
+    )
+
+    def paragraphs(archive):
+        root = ElementTree.fromstring(archive.read("word/document.xml"))
+        return [node.text for node in root.findall(".//{*}t")]
+
+    with zipfile.ZipFile(work / "dossier.docx") as archive:
+        text = paragraphs(archive)
+        req(
+            archive.testzip() is None
+            and all(any(v in line for line in text) for v in fields),
+            "DOCX fields and CRC",
+        )
+        for i, page in enumerate(pages[1:], 1):
+            with Image.open(
+                io.BytesIO(archive.read(f"word/media/map{i}.png"))
+            ) as diagram:
+                diagram.load()
+                req(
+                    diagram.size == (1200, 700)
+                    and page.images[0].image.convert("RGB").tobytes()
+                    == diagram.convert("RGB").tobytes(),
+                    "same diagram in both formats",
+                )
+                # Subject (120.5,42.25) on a route from (0,0) to (200,0).
+                # The detail extent extends 35 projected metres in each direction.
+                x, y = (322, 378) if i == 2 else (709, 406)
+                req(
+                    max(diagram.getpixel((x + 10, y))) < 100,
+                    f"projected subject on map {i}",
+                )
+                if i != 2:
+                    # EPSG:3857 (190,10) lands at (1077,577). Six pixels right is the ring.
+                    req(max(diagram.getpixel((1083,577)))<100, "GPS neighbor must align with the projected road")
+    foreign = parity.session_headers(ctx.fx["session_b_token"])
+    items = ctx.call("r", "GET", f"/buildings/{building}/documents").json()["items"]
+    req(len(items) == 3, "three issued artifacts")
+    for item in items:
+        download = ctx.call(
+            "r", "GET", f"/documents/{item['id']}/download", headers=foreign
+        )
+        req(download.status_code in (403, 404), "foreign artifact read")
+    reference = ctx.call(
+        "o",
+        "POST",
+        "/documents",
+        json={
+            "building_id": building,
+            "doc_type": "house_form",
+            "output_format": "docx",
+            "template_revision": "Nghiệm thu 01",
+            "template_verified": True,
+        },
+    )
+    req(reference.status_code == 201, "reference DOCX")
+    source_doc = ctx.call("o", "GET", f"/documents/{reference.json()['id']}/download")
+    with zipfile.ZipFile(io.BytesIO(source_doc.content)) as archive:
+        req(paragraphs(archive) == text, "native and reference editable fields differ")
+    print(
+        "E15 native dossiers PASS (reference DOCX fields, subject positions in three diagrams, physical sign size, cross-tenant denial)"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--candidate", type=Path, required=True)
+    ap.add_argument(
+        "--native-exports-only",
+        action="store_true",
+        help="Compare all four Rust export formats on the same project.",
+    )
+    ap.add_argument(
+        "--export-browser",
+        action="store_true",
+        help="Also download DXF, Shapefile ZIP and private CSV from the live Workbench.",
+    )
+    ap.add_argument("--shapefile-30k", action="store_true", help="Compare two exports of 30,000 project buildings.")
+    ap.add_argument("--native-imports-only", action="store_true", help="Compare native CSV, GeoJSON, XLSX, DXF and Shapefile ZIP imports on both APIs.")
+    ap.add_argument("--dxf-30k", action="store_true", help="Compare 30,000 CAD labels and replay across both APIs.")
+    ap.add_argument("--xlsx-30k", action="store_true", help="Compare 30,000 committed XLSX records and replay across both APIs.")
+    ap.add_argument("--csv-30k", action="store_true", help="Compare 30,000 committed CSV records and cross-runtime replay.")
+    ap.add_argument("--shape-import-30k", action="store_true", help="Compare 30,000 committed Shapefile records and cross-runtime replay.")
+    ap.add_argument("--packet-pdfs", action="store_true", help="Check native decision and appendix PDFs and their reference forms (test dependency: pypdf).")
+    ap.add_argument("--scan-qr", action="store_true", help="Scan a printed Workbench plate and open its GIS feature (Poppler, zxing-cpp).")
+    ap.add_argument("--documents", action="store_true", help="Issue and reopen native building DOCX/PDF documents through Chromium.")
     args = ap.parse_args()
+    if args.documents:
+        args.native_exports_only = True
+    if args.scan_qr:
+        args.export_browser = args.packet_pdfs = True
+    if args.packet_pdfs:
+        args.native_exports_only = True
     binary = args.candidate.resolve()
     req(binary.is_file() and os.access(binary, os.X_OK), "candidate binary missing")
     admin_url = os.environ.get("OVG_PARITY_PG_ADMIN_URL", baseline.DEFAULT_ADMIN_PG_URL)
@@ -3182,6 +4837,10 @@ def main() -> int:
             art = work / "artifacts"
             art.mkdir()
             parity.configure_python(owner_url, runtime_url, art)
+            if args.native_imports_only or args.native_exports_only or args.export_browser:
+                # The oracle uses the test interpreter. Rust imports must succeed
+                # even if the legacy CAD worker executable cannot be started.
+                os.environ["OPENVIETGIS_CAD_PYTHON"] = str(work / "absent-cad-interpreter")
             baseline.run_alembic_upgrade(owner_url, runtime_url)
             from modules.house_numbering.migrate import (
                 upgrade as upgrade_house_numbering,
@@ -3201,7 +4860,7 @@ def main() -> int:
             root = f"{project}/modules/house-numbering"
             try:
                 with (
-                    TestClient(app, raise_server_exceptions=False) as oracle,
+                    TestClient(app, raise_server_exceptions=args.native_exports_only or args.export_browser) as oracle,
                     parity.rust_client(binary, runtime_url, work) as rust,
                 ):
                     ctx = Ctx(oracle, rust, root, owner_url, fx)
@@ -3215,6 +4874,205 @@ def main() -> int:
                         headers=ctx.csrf,
                     )
                     req(activated.status_code == 201, activated.text)
+                    if args.native_imports_only or args.dxf_30k or args.xlsx_30k or args.csv_30k or args.shape_import_30k:
+                        if args.native_imports_only:
+                            check_dxf_codec(binary)
+                            check_dxf_import(ctx)
+                            check_shape_import(ctx)
+                            check_csv_import(ctx)
+                            check_geojson_import(ctx)
+                            check_xlsx_import(ctx)
+                        if args.dxf_30k:
+                            check_tabular_scale(ctx, "dxf")
+                        if args.xlsx_30k:
+                            check_tabular_scale(ctx, "xlsx")
+                        if args.csv_30k:
+                            check_tabular_scale(ctx, "csv")
+                        if args.shape_import_30k:
+                            check_tabular_scale(ctx, "shapefile_zip")
+                        if not (args.native_exports_only or args.export_browser or args.shapefile_30k):
+                            return 0
+                    if args.native_exports_only or args.export_browser or args.shapefile_30k:
+                        check_register_scale(binary, work)
+                        if args.packet_pdfs:
+                            check_packet_pdf_forms(binary, work)
+                        if args.scan_qr:
+                            check_printed_plates(binary, work)
+                        route, building, rule_id = check_native_exports(ctx)
+                        register_id, second_id, register = check_register(ctx, route, building, rule_id, packet_pdfs=args.packet_pdfs)
+                        if args.export_browser:
+
+                            import ezdxf
+
+                            scanner = {}
+                            if args.scan_qr:
+                                org, project = fx["org_a_id"], fx["project_a_id"]
+                                with psycopg.connect(ctx.owner_url) as conn:
+                                    source = conn.execute(
+                                        """
+                                        SELECT linked_source_id FROM house_numbering.buildings
+                                        WHERE organization_id=%s AND project_id=%s AND linked_feature_id='survey-1'""",
+                                        (org, project),
+                                    ).fetchone()[0]
+                                layers_path = f"{API}/organizations/{org}/projects/{project}/layers"
+                                created = rust.post(
+                                    layers_path,
+                                    headers=ctx.csrf,
+                                    json={
+                                        "name": "Công trình QR",
+                                        "source_id": str(source),
+                                    },
+                                )
+                                req(
+                                    created.status_code == 201,
+                                    "publish GIS layer for scanned plates: "
+                                    + created.text[:250],
+                                )
+                                req(
+                                    rust.get(layers_path, headers=ctx.h).status_code
+                                    == 200,
+                                    "scan fixture layer catalog",
+                                )
+                                scanner = {
+                                    "OVG_HN_QR_SCANNER": sys.executable,
+                                    "OVG_HN_QR_SOURCE": str(source),
+                                }
+
+                            subprocess.run(
+                                ["node", "spec083-house-export-smoke.mjs"], cwd=ROOT / "apps/web-next",
+                                env={**os.environ, **scanner, "OVG_HN_ORG": str(fx["org_a_id"]),
+                                     "OVG_HN_PROJECT": str(fx["project_a_id"]), "OVG_HN_SESSION": fx["session_a_token"],
+                                     "OVG_HN_DOWNLOADS": str(work), "OVG_HN_PROPOSAL": register_id,
+                                     "OVG_HN_OTHER_PROPOSAL": second_id, "OPENVIETGIS_API_PROXY_PORT": str(rust.base_url.port)},
+                                check=True, timeout=150,
+                            )
+                            req(register_parts((work / "numbering-register.xlsx").read_bytes()) == register,
+                                "downloaded Workbench register differs from the approved proposal")
+                            print("E15 native proposal register PASS (draft, submitted, approved, foreign scope, browser download)")
+                            for kind, filename in (("decision","decision-draft.pdf"),("appendix","numbering-appendix.pdf"),("plates","qr-plates.pdf")):
+                                direct = ctx.call("r","GET",f"/proposals/{register_id}/packets/{kind}")
+                                req(direct.content == (work / filename).read_bytes(), f"{kind} browser download differs from API")
+                            drawing = ezdxf.readfile(work / "browser.dxf")
+                            audit = drawing.audit()
+                            req(not audit.errors and not audit.fixes, "Workbench DXF needs repair")
+                            point, label = list(drawing.modelspace())
+                            req(tuple(point.dxf.location) == (120.5, 42.25, 0) and label.dxf.text == "Số 12A",
+                                "Workbench DXF lost location or number")
+                            fields, records, prj = read_house_shape(
+                                (work / "browser.zip").read_bytes()
+                            )
+                            req(
+                                [f[0] for f in fields]
+                                == ["BUILDING_I", "HOUSE_NUMB", "PARCEL_NUM"],
+                                "Workbench DBF selection",
+                            )
+                            req(
+                                len(records) == 1
+                                and records[0][0] == (120.5, 42.25)
+                                and records[0][1][1:] == ["Số 12A", "Thửa mới"]
+                                and 'AUTHORITY["EPSG","3857"]' in prj,
+                                "Workbench Shapefile data",
+                            )
+                            if ogrinfo := os.getenv("OVG_OGRINFO"):
+                                path = (
+                                    "/vsizip/"
+                                    + (work / "browser.zip").resolve().as_posix()
+                                )
+                                info = subprocess.run(
+                                    [
+                                        ogrinfo,
+                                        "-ro",
+                                        "-json",
+                                        "-features",
+                                        path,
+                                        "house_numbers",
+                                    ],
+                                    check=True,
+                                    capture_output=True,
+                                    encoding="utf-8",
+                                    timeout=30,
+                                )
+                                (layer,) = json.loads(info.stdout)["layers"]
+                                (feature,) = layer["features"]
+                                crs = layer["geometryFields"][0]["coordinateSystem"][
+                                    "wkt"
+                                ]
+                                req(
+                                    'ID["EPSG",3857]' in crs
+                                    and feature["geometry"]["coordinates"]
+                                    == [120.5, 42.25]
+                                    and feature["properties"]["PARCEL_NUM"]
+                                    == "Thửa mới",
+                                    "GDAL Shapefile round-trip",
+                                )
+                                print(
+                                    "GDAL reopened Workbench ZIP with EPSG:3857, native XY and Vietnamese text"
+                                )
+                            req(
+                                (work / "browser.csv").read_bytes()
+                                == b"\xef\xbb\xbfcontact\r\n'+123\r\n",
+                                "Workbench CSV differs from requested private field",
+                            )
+                            print("E15 Workbench downloads PASS (DXF and Shapefile reopened, private CSV bytes checked)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute(
+                                    "SELECT count(*) FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number=%s",
+                                    (ctx.fx["org_a_id"], ctx.fx["project_a_id"], "Cổng 12B"),
+                                ).fetchone()[0]
+                            req(saved == 1, "Workbench import did not commit exactly one accepted row")
+                            print("E15 Workbench GeoJSON import PASS (CRS correction, accepted/rejected counts and safe replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT raw_number,source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND origin='certificate' AND raw_number IN ('0017','Số 12A') ORDER BY 1",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("0017","Sổ địa chính"),("Số 12A","Sổ 12")], "Workbench XLSX values or duplicate evidence")
+                            print("E15 Workbench XLSX PASS (text 0017, stored formula and original row 6)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='0009' AND origin='certificate'",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("Phiếu khảo sát; A\r\nTổ 3",)], "CSV multiline source, leading zeros or duplicate evidence")
+                            print("E15 Workbench CSV PASS (semicolon, multiline source, original row 5 and replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                saved = db.execute("SELECT source_reference FROM house_numbering.evidence WHERE organization_id=%s AND project_id=%s AND raw_number='Số 12A' AND origin='survey' AND source_reference='Thửa mới'",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"])).fetchall()
+                            req(saved == [("Thửa mới",)], "Workbench Shapefile round-trip lost DBF data or duplicated evidence")
+                            print("E15 Workbench Shapefile import PASS (exported ZIP, explicit source CRS, DBF names and replay)")
+                            with psycopg.connect(ctx.owner_url) as db:
+                                survey = db.execute(
+                                    """SELECT e.raw_number,e.source_reference,b.source_crs
+                                       FROM house_numbering.evidence e
+                                       JOIN house_numbering.import_batches b USING (organization_id,project_id,created_at)
+                                       WHERE e.organization_id=%s AND e.project_id=%s AND b.source_name='browser.dxf'""",
+                                    (ctx.fx["org_a_id"],ctx.fx["project_a_id"]),
+                                ).fetchall()
+                            req(survey == [("Số 12A","120.5",3857)], f"Workbench DXF evidence {survey!r}")
+                            print("E15 Workbench DXF PASS (source EPSG, saved label, insertion X and replay)")
+                        if args.shapefile_30k:
+                            check_shape_scale(ctx)
+                        if args.documents:
+                            check_document_workbench(ctx, route, building, work)
+                        if args.packet_pdfs:
+                            check_appendix_ranges(ctx, register_id)
+                            with psycopg.connect(ctx.owner_url) as conn:
+                                retired = conn.execute(
+                                    """
+                                    UPDATE house_numbering.address_numbers n SET retired_at=now()
+                                    FROM house_numbering.proposal_items i
+                                    WHERE i.proposal_id=%s AND n.id=i.source_number_id AND n.retired_at IS NULL
+                                    """,
+                                    (register_id,),
+                                ).rowcount
+                                req(
+                                    retired == 1,
+                                    "retire the approved number in the test project",
+                                )
+                            for side in SIDES:
+                                stale = ctx.call(
+                                    side,
+                                    "GET",
+                                    f"/proposals/{register_id}/packets/plates",
+                                )
+                                req(stale.status_code==409 and stale.json()["code"]=="STALE_APPROVAL","retired number on a QR plate")
+                        return 0
                     batch_hierarchy(ctx)
                     batch_buildings(ctx)
                     batch_proposals(ctx)

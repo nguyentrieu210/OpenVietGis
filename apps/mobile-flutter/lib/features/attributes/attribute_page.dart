@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:openvietgis_ui/openvietgis_ui.dart' show OvgButton;
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 import 'package:openvietgis_mobile/features/survey/survey_form.dart';
 class AttributePage extends StatefulWidget{
@@ -133,14 +134,14 @@ class _AttributePageState extends State<AttributePage>{
          )))),
          actions:[
            TextButton(onPressed:()=>Navigator.pop(d),child:Text(vi?'Hủy':'Cancel')),
-           FilledButton(onPressed:(){
+           OvgButton(label:vi?'Lưu':'Save',onPressed:(){
              if(!form.currentState!.validate())return;
              for(final e in controllers.entries){
                final before=original[e.key];
                draft[e.key]=before is int?int.parse(e.value.text):before is double?double.parse(e.value.text):e.value.text;
              }
              Navigator.pop(d,draft);
-           },child:Text(vi?'Lưu':'Save')),
+           }),
          ],
        ),
      ));

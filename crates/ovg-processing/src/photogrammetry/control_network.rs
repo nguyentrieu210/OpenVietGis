@@ -36,7 +36,15 @@ pub struct Report {
     pub fitted: Vec<String>,
     pub rejected_controls: Vec<String>,
     pub check: alignment3d::Check,
+    pub checkpoint_residuals: Vec<CheckpointResidual>,
     pub passed: bool,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct CheckpointResidual {
+    pub id: String,
+    /// Aligned model minus surveyed reference, in east/north/up metres.
+    pub delta_m: [f64; 3],
+    pub distance_m: f64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -155,6 +163,7 @@ pub fn align(marks: &[Mark<'_>], p: Policy) -> Result<Report, Error> {
     let mut controls = Vec::new();
     let mut control_ids = Vec::new();
     let mut checks = Vec::new();
+    let mut check_ids = Vec::new();
     for m in marks {
         if !super::valid_id(m.id)
             || !m.target.iter().all(|v| v.is_finite())
@@ -183,14 +192,25 @@ pub fn align(marks: &[Mark<'_>], p: Policy) -> Result<Report, Error> {
                 controls.push(c);
                 control_ids.push(m.id);
             }
-            Role::Checkpoint => checks.push(c),
+            Role::Checkpoint => {
+                checks.push(c);
+                check_ids.push(m.id);
+            }
         }
     }
     if controls.len() < p.min_controls || checks.len() < p.min_checks {
         return Err(Error::Invalid);
     }
     let (a, ids) = robust(&controls, p)?;
-    let check = alignment3d::check(a, &checks).map_err(|_| Error::Invalid)?;
+    let mut checkpoint_residuals = Vec::with_capacity(checks.len());
+    let check = alignment3d::check_with_residuals(a, &checks, |index, delta_m, distance_m| {
+        checkpoint_residuals.push(CheckpointResidual {
+            id: check_ids[index].to_owned(),
+            delta_m,
+            distance_m,
+        });
+    })
+    .map_err(|_| Error::Invalid)?;
     let passed = check.xy_rmse <= p.max_xy_rmse_m
         && check.z_rmse <= p.max_z_rmse_m
         && check.max_3d <= p.max_check_3d_m;
@@ -204,6 +224,7 @@ pub fn align(marks: &[Mark<'_>], p: Policy) -> Result<Report, Error> {
             .map(|(_, s)| (*s).into())
             .collect(),
         check,
+        checkpoint_residuals,
         passed,
     })
 }
@@ -282,10 +303,35 @@ mod tests {
         assert!(r.passed);
         assert_eq!(r.rejected_controls, vec!["bad"]);
         assert_eq!(r.check.count, 1);
-        m[5].target[2] += 2.;
+        let mut other_target = m[5].target;
+        other_target[0] += 3.;
+        other_target[2] -= 4.;
+        // Interleave a checkpoint with the controls. Only the role determines fit membership.
+        m.insert(
+            1,
+            Mark {
+                id: "independent",
+                role: Role::Checkpoint,
+                target: other_target,
+                sigma_m: 0.02,
+                observations: &o[5],
+            },
+        );
         let r = align(&m, p()).unwrap();
         assert!(!r.passed);
         assert_eq!(r.fitted.len(), 4);
+        assert_eq!(r.check.count, 2);
+        let [worst, other] = r.checkpoint_residuals.as_slice() else {
+            panic!("expected both checkpoints")
+        };
+        assert_eq!(worst.id, "independent");
+        assert_eq!(other.id, "check");
+        for (actual, expected) in worst.delta_m.into_iter().zip([-3., 0., 4.]) {
+            assert!((actual - expected).abs() < 1e-7);
+        }
+        assert!((worst.distance_m - 5.).abs() < 1e-7);
+        assert_eq!(worst.distance_m, r.check.max_3d);
+        assert!(other.distance_m < 1e-7);
     }
     #[test]
     fn disallows_reusing_control_id_as_check() {

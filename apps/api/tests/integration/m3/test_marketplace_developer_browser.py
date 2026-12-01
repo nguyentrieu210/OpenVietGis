@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -21,13 +22,37 @@ from tests.integration.spatial.test_sources import _client
 @pytest.mark.skipif(
     not os.environ.get("OVG_DEVELOPER_BROWSER_URL"), reason="requires isolated preview"
 )
-def test_developer_portal_real_browser(migrated_database, monkeypatch):
+def test_developer_portal_real_browser(migrated_database, monkeypatch, marketplace_sign, tmp_path):
     dev = seed_access_world()
     reviewer = seed_access_world()
     settings = get_settings()
     monkeypatch.setattr(settings, "marketplace_reviewer_user_ids", [reviewer.owner_user_id])
-    monkeypatch.setattr(settings, "marketplace_catalog_path", None)
-    monkeypatch.setattr(settings, "marketplace_operator_public_key", None)
+    subprocess.run(
+        [marketplace_sign, "keygen", "operator-private.pem", "operator-public.txt"],
+        cwd=tmp_path,
+        check=True,
+    )
+    (tmp_path / "empty.json").write_text(
+        json.dumps({"schema": "openvietgis.marketplace.v1", "publishers": [], "releases": []})
+    )
+    subprocess.run(
+        [
+            marketplace_sign,
+            "publish-reviewed",
+            "empty.json",
+            "operator-private.pem",
+            "catalog.json",
+            "--reviewed",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.setattr(settings, "marketplace_catalog_path", str(tmp_path / "catalog.json"))
+    monkeypatch.setattr(
+        settings,
+        "marketplace_operator_public_key",
+        (tmp_path / "operator-public.txt").read_text().strip(),
+    )
     with _client(dev.owner_user_id) as owner, _client(reviewer.owner_user_id) as operator:
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
@@ -48,6 +73,8 @@ def test_developer_portal_real_browser(migrated_database, monkeypatch):
                 "OVG_DEVELOPER_TEST_API": f"http://127.0.0.1:{port}",
                 "OVG_DEVELOPER_TEST_SESSION": owner.cookies.get("ovg_session"),
                 "OVG_DEVELOPER_REVIEW_SESSION": operator.cookies.get("ovg_session"),
+                "OVG_MARKETPLACE_SIGN": marketplace_sign,
+                "OVG_MARKETPLACE_WORK": str(tmp_path),
             }
             root = Path(__file__).resolve().parents[5]
             subprocess.run(
@@ -59,7 +86,7 @@ def test_developer_portal_real_browser(migrated_database, monkeypatch):
             state = owner.get("/api/v1/developer/marketplace/me").json()
             assert state["publisher"]["name"] == "Browser reference publisher"
             assert state["submissions"][0]["status"] == "approved"
-            assert not state["submissions"][0]["published"]
+            assert state["submissions"][0]["published"]
         finally:
             server.should_exit = True
             worker.join(10)

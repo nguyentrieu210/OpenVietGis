@@ -1,10 +1,12 @@
+import {measureAttributeEditor} from "./scripts/attribute-editor-metrics.mjs";
+import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {preview} from "vite";
 import {fileURLToPath} from "node:url";
 import {dirname} from "node:path";
 import {chromium,expect} from "@playwright/test";
 import assert from "node:assert/strict";
-const server=process.env.OVG_TEST_URL?null:await preview({root:dirname(fileURLToPath(import.meta.url)),preview:{host:"127.0.0.1",port:0,strictPort:true}});
+const server=process.env.OVG_TEST_URL?null:await preview({root:dirname(fileURLToPath(import.meta.url)),build:{outDir:process.env.OVG_TEST_DIST??"dist"},preview:{host:"127.0.0.1",port:0,strictPort:true}});
 const address=server?.httpServer.address();
 const testUrl=process.env.OVG_TEST_URL??"http://127.0.0.1:"+address.port+"/app";
 if(new URL(testUrl).hostname!=="127.0.0.1")throw Error("Synthetic fixture must stay on loopback");
@@ -15,25 +17,58 @@ try{
  await page.addInitScript(()=>{localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1")});
  if(process.env.OVG_SHELL_ONLY==="1")await page.addInitScript(()=>{const key="ovg-workspace:v1:fixture:fixture-org:fixture-project:camera";if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({center:[106.66,10.76],zoom:14,bearing:20,pitch:30}))});
  page.setDefaultTimeout(12000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.message)});
+ const paired=process.env.OVG_STUDIO_POINT_FIXTURE?JSON.parse(await readFile(process.env.OVG_STUDIO_POINT_FIXTURE,"utf8")):null;
  const org="fixture-org",pid="fixture-project",id="drawing-id",feature={feature_id:"building",geometry_state:"present",attributes:{height_m:25},geometry:{type:"Polygon",coordinates:[[[106.66,10.76],[106.662,10.76],[106.662,10.762],[106.66,10.762],[106.66,10.76]]],coordinate_reference:{code:4326}}};
  const layer={id:"layer1",source_id:"source1",name:"Buildings",lifecycle:"active",capabilities:[{name:"export",available:true,actor_authorized:true},{name:"feature_read",available:true,technical_supported:true,actor_authorized:true},{name:"query",available:true,technical_supported:true,actor_authorized:true},{name:"edit",available:true,technical_supported:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",feature_count:1,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Polygon",fields:[{field_id:"height_m",name:"Height",type:"integer",nullable:true}]}}};
+ if(paired){
+  assert.equal(paired.type,"Feature");
+  assert.equal(paired.geometry.type,"Point");
+  Object.assign(feature,{feature_id:paired.id,attributes:paired.properties,geometry:{...paired.geometry,coordinate_reference:{code:4326}}});
+  layer.name="Mốc nghiệm thu";
+  layer.source.schema={geometry_family:"Point",fields:[{field_id:"name",name:"name",type:"text"},{field_id:"rank",name:"rank",type:"integer"},{field_id:"verified",name:"verified",type:"boolean",nullable:true}]};
+ }
  const secondLayer={...layer,id:"layer2",source_id:"source2",name:"Second layer",organization_id:org,project_id:pid,layer_revision:1,source:{...layer.source,feature_count:1001}};
- let locatorUnavailable=false;
+ let locatorUnavailable=false,otherOrgDenied=false;
  const raster={id:"12345678-1234-1234-1234-123456789abc",name:"QA DEM",method:"band",width:3,height:3,bands:1,output_bands:1,epsg:3857,bounds:[106.66,10.76,106.662,10.762],maxzoom:12,tile_count:1,byte_size:123,legend:[0,20],stats:{valid:8,nodata:1,min:0,max:20,mean:10,std:8}};
  let rasterPosts=0;const binaryRequests=[];const binaryBytes=Buffer.from("synthetic artifact, not GIS file");const binaryHash=createHash("sha256").update(binaryBytes).digest("hex");let binaryOp="";
  const saved=[],edits=[],processingRequests=[];let domainCalls=0;let restricted=false,pluginActive=process.env.OVG_PLUGIN071_ONLY==="1",pluginCompatible=true,holdSave=false,releaseSave;
  const ver=()=>({id,filename:"building.dxf",format:"dxf",version:saved.length+1,byte_size:40,sha256:"a".repeat(64),created_at:"2026-01-01T00:00:00Z"});
+ const lifecycle=[];
+ let marketUnavailable=true;
+ const partnerRelease={publisher_id:"survey",publisher_name:"Đội Đo Đạc",signature:"test-signature",
+  manifest:{extension_key:"partner_survey",display_name:"Bản đồ đường tỉnh",version:"1.3.0",description:"Đo tuyến",api_compatibility:"1.x",
+   permissions:[],commands:[],entity_schemas:{},capabilities:["host_context"],ui_contributions:[]}};
+ const activeManifest={id:"manifest",extension_key:"house_numbering",version:"2.0.0",api_compatibility:"1.x",enabled:true};
+ const activation=()=>({id:"activation",manifest_id:activeManifest.id,extension_key:activeManifest.extension_key,manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:pluginActive?"active":"disabled"});
  await page.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,m=route.request().method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Spatial Test",status:"active"};
   else if(p.endsWith("/auth/providers"))body=[];
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
-  else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",status:"active"}];
+  else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",status:"active"},...(process.env.OVG_RIBBON_ONLY==="1"?[{id:"other-org",name:"Second organization",status:"active"}]:[])];
+  else if(otherOrgDenied&&p.endsWith("/organizations/other-org/projects"))return route.fulfill({status:403,json:{detail:"Access denied"}});
+  else if(p.endsWith("/organizations/other-org/projects"))body=[{id:"other-project",organization_id:"other-org",name:"Bản đồ Đường tỉnh",status:"active"}];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Spatial project",status:"active"}];
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/map"))body={configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:process.env.OVG_SHELL_ONLY==="1"?{longitude:105,latitude:20,zoom:7,bearing:0,pitch:0,crs:4326}:null}};
-  else if(p.endsWith("/extensions/activations"))body={items:pluginActive?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:"active"}]:[]};
+  else if(p.endsWith("/marketplace/catalog")&&process.env.OVG_PLUGIN071_ONLY==="1"){
+    if(marketUnavailable)return route.fulfill({status:503,json:{detail:"unavailable"}});
+    body={items:[partnerRelease]};
+  }
+  else if(p==="/api/v1/organizations/"+org+"/extensions/manifests"&&m==="GET")body={items:[activeManifest]};
+  else if(p==="/api/v1/organizations/"+org+"/projects/"+pid+"/extensions/house_numbering/disable"&&m==="POST"){
+    assert.equal(route.request().headers()["x-openvietgis-csrf"],"fixture-csrf");
+    pluginActive=false;lifecycle.push("disable");body=activation();
+  }
+  else if(p.endsWith("/extensions/activations")){
+    if(m==="POST"){
+      assert.equal(p,"/api/v1/organizations/"+org+"/projects/"+pid+"/extensions/activations");
+      assert.equal(route.request().headers()["x-openvietgis-csrf"],"fixture-csrf");
+      assert.equal(route.request().postDataJSON().manifest_id,activeManifest.id);
+      pluginActive=true;lifecycle.push("activate");body=activation();
+    }else body={items:pluginActive?[activation()]:[]};
+  }
   else if(p.includes("/modules/house-numbering/")){domainCalls++;body={items:[],next_after_id:null}}
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/raster/layers")){if(m==="POST"){rasterPosts++;return route.fulfill({status:503,json:{}})}body={items:[raster]};}
@@ -50,7 +85,7 @@ try{
     }]};
   }
   else if(p.endsWith("/layers/layer2"))body=secondLayer;
-  else if(p.endsWith("/layers"))body={items:[layer,secondLayer],next_after_id:null};
+  else if(p.endsWith("/layers"))body={items:paired?[layer]:[layer,secondLayer],next_after_id:null};
   else if(p.endsWith("/pro/topology")&&m==="POST"){const q=route.request().postDataJSON();assert.equal(q.primary.layer_id,"layer1");body={source_id:"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,requested_count:1,scanned_count:0,skipped_count:1,truncated:false,complete:false,secondary_pin:null,items:[]}}
   else if(p.endsWith("/exports/preview")&&m==="POST"){const q=route.request().postDataJSON();body={...q,source_id:"source1",source_crs:4326,feature_count:1,geometry_family:"Polygon",confirmable:true,preview_fingerprint:"f".repeat(64),field_mappings:[],disclosures:[{code:"DBF_TEST",message:"Chuyển đổi QA cần xác nhận",requires_approval:true,affected_fields:["height_m"]}]}}
   else if(p.endsWith("/exports/confirm")&&m==="POST"){const q=route.request().postDataJSON();binaryRequests.push(q);binaryOp=q.operation_id;assert.deepEqual(q.approved_disclosures,["DBF_TEST"]);if(binaryRequests.length===1)return route.fulfill({status:503,json:{}});body={id:"export-job",operation_id:binaryOp,kind:"export",status:"succeeded",organization_id:org,project_id:pid,target_source_id:"source1",target_layer_id:"layer1",artifact_id:"artifact-test"}}
@@ -59,7 +94,7 @@ try{
   else if(p.endsWith("/processing/algorithms"))body={items:[{id:"buffer",name:"Buffer",description:"Buffer",required_inputs:["input_layer_id"],parameters_schema:{}},{id:"clip",name:"Clip",description:"Clip",required_inputs:["input_layer_id","overlay_layer_id"],parameters_schema:{}}]};
   else if(p.endsWith("/processing/jobs")&&m==="GET")body={items:[]};
   else if(p.endsWith("/processing/jobs")&&m==="POST"){const payload=route.request().postDataJSON();processingRequests.push(payload);if(processingRequests.length===1||processingRequests.length===4)return route.fulfill({status:503,json:{}});body={id:processingRequests.length<=2?"job-test":"job-batch-"+processingRequests.length,operation_id:payload.operation_id,algorithm_id:payload.algorithm_id,output_name:payload.output_name,status:"queued",feature_count:null,output_crs:4326,input_refs:Object.fromEntries([["input",payload.expected_input],["overlay",payload.expected_overlay]].flatMap(([prefix,pin])=>pin?Object.entries(pin).map(([key,value])=>[prefix+"_"+key,value]):[]))};}
-  else if(p.endsWith("/changesets")&&m==="POST"){const payload=route.request().postDataJSON();edits.push(payload);if(edits.length===1||edits.length===3)return route.fulfill({status:503,json:{}});body={id:"receipt-"+edits.length,operation_id:payload.operation_id,source_id:p.includes("/sources/source2/")?"source2":"source1",base_content_revision:payload.base_content_revision,resulting_content_revision:"c".repeat(64),status:"committed",operation_count:1};}
+  else if(p.endsWith("/changesets")&&m==="POST"){const payload=route.request().postDataJSON();edits.push(payload);if(paired){if(edits.length===1){feature.attributes=structuredClone(payload.operations[0].properties);layer.source.content_revision="c".repeat(64);return route.abort("connectionreset")}}else if(edits.length===1||edits.length===3)return route.fulfill({status:503,json:{}});body={id:"receipt-"+edits.length,operation_id:payload.operation_id,source_id:p.includes("/sources/source2/")?"source2":"source1",base_content_revision:payload.base_content_revision,resulting_content_revision:"c".repeat(64),status:"committed",operation_count:1};}
   else if(p.endsWith("/query")&&m==="POST"){const q=route.request().postDataJSON();assert.equal(q.attribute_only,true);body={attribute_only:true,layer_id:"layer1",source_id:"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,stored_crs:4326,limit:q.limit,offset:q.offset,query_fingerprint:"d".repeat(64),total_count:2,has_more:false,selection_feature_ids:["building","missing"],items:[{feature_id:"building",geometry_state:"present",geometry:null,attributes:{height_m:25}},{feature_id:"missing",geometry_state:"absent",geometry:null,attributes:{height_m:null}}]};}
   else if(p.includes("/integration-hub/adapters/qgis/layers/")&&p.endsWith("/export")){const raw=JSON.stringify({type:"FeatureCollection",features:[{type:"Feature",id:"building",geometry:feature.geometry,properties:feature.attributes}]});return route.fulfill({status:200,contentType:"application/geo+json",headers:{"x-content-sha256":createHash("sha256").update(raw).digest("hex"),"x-openvietgis-crs":"EPSG:4326","x-openvietgis-content-revision":layer.source.content_revision,"x-openvietgis-schema-revision":layer.source.schema_revision,"x-openvietgis-feature-count":"1"},body:raw})}
   else if(p.endsWith("/features")){const second=p.includes("layer2");body={context:{organization_id:org,project_id:pid,layer_id:second?"layer2":"layer1",source_id:second?"source2":"source1",content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,response_crs:{code:4326},geometry_included:true},items:[feature],next_after_feature_id:null};}
@@ -75,8 +110,187 @@ try{
  await page.goto(testUrl,{waitUntil:"domcontentloaded"});
 
  const first=page.locator('[data-layer-id="layer1"] .qgis-layer-name'), second=page.locator('[data-layer-id="layer2"] .qgis-layer-name');
- await first.waitFor();await second.waitFor();
- if(process.env.OVG_SELECTION_ONLY==="1"){
+ await first.waitFor();
+ if(!paired){
+  await second.waitFor();
+  const layerFilter=page.getByRole("textbox",{name:"Lọc lớp theo tên"});
+  await layerFilter.fill("BUILDINGS");
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await page.getByRole("button",{name:"Xóa lọc lớp",exact:true}).click();
+  await expect(layerFilter).toBeFocused();
+  await expect(second).toBeVisible();
+ }
+ if(paired){
+  await first.click();
+  await page.keyboard.press("Control+k");
+  const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
+  await command.fill("ATTR");await command.press("Enter");
+  const table=page.locator("section.qgis-table");
+  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await table.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).fill(paired.properties.name);
+  const row=table.locator("tbody tr").filter({has:page.getByRole("cell",{name:paired.id,exact:true})});
+  await expect(row).toHaveCount(1);
+  for(const [field,value] of Object.entries(paired.properties)){
+    const column=table.getByRole("columnheader",{name:field,exact:true});
+    const index=await column.evaluate(header=>header.cellIndex);
+    await expect(row.getByRole("cell").nth(index)).toHaveText(String(value));
+  }
+  await expect(table.getByRole("button",{name:"Sửa thuộc tính",exact:true})).toBeDisabled();
+  await row.press("Enter");
+  await expect(row).toHaveClass(/selected/);
+  if(process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT)await table.screenshot({path:process.env.OVG_WEB_ATTRIBUTE_SCREENSHOT});
+  await table.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  const edit=page.getByRole("dialog",{name:"Sửa biểu mẫu đối tượng",exact:true});
+  const rank=edit.getByRole("textbox",{name:"rank",exact:true});
+  await expect(rank).toHaveValue(String(paired.properties.rank));
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
+  assert.ok(Math.abs((await edit.boundingBox()).width-640)<2);
+  if(paired.formLayout){
+    const layout=await measureAttributeEditor(edit);
+    assert.deepEqual(layout.fields,paired.formLayout.fields,"field sizes must match Studio for the same schema");
+    assert.equal(layout.dialog[0],paired.formLayout.dialog[0]);
+  }
+  if(process.env.OVG_WEB_EDIT_SCREENSHOT)await edit.screenshot({path:process.env.OVG_WEB_EDIT_SCREENSHOT});
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const jsonPreview=edit.getByRole("textbox",{name:/^Thuộc tính /});
+  assert.equal(await jsonPreview.evaluate(input=>input.readOnly),true);
+  assert.deepEqual(JSON.parse(await jsonPreview.inputValue()),paired.properties);
+  await edit.getByText("Thuộc tính dạng JSON",{exact:true}).click();
+  const size=page.viewportSize();
+  await page.setViewportSize({width:390,height:670});
+  const fit=await edit.boundingBox();
+  assert.ok(fit.x>=0&&fit.y>=0&&fit.x+fit.width<=390&&fit.y+fit.height<=670,"editor fits the narrow viewport "+JSON.stringify(fit));
+  await page.setViewportSize(size);
+  await rank.fill("3.5");
+  await expect(rank).toHaveAttribute("aria-invalid","true");
+  await expect(rank).toHaveAccessibleDescription(/rank/);
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Tiếp tục sửa"}).click();
+  await expect(rank).toHaveValue("3.5");
+  await edit.getByRole("button",{name:"Đóng",exact:true}).click();
+  await edit.getByRole("button",{name:"Bỏ thay đổi"}).click();
+  await expect(edit).toHaveCount(0);
+  await table.getByRole("button",{name:"Sửa thuộc tính",exact:true}).click();
+  await expect(rank).toHaveValue(String(paired.properties.rank));
+  await rank.fill("4");
+  await page.context().setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await expect(edit.getByRole("status").filter({hasText:"Mất kết nối"})).toBeVisible();
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
+  await rank.fill("5");
+  await expect(rank).toHaveValue("5");
+  assert.equal(edits.length,0);
+  await page.context().setOffline(false);
+  await expect(edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeEnabled();
+  await expect(rank).toHaveValue("5");
+  assert.equal(edits.length,0);
+  await rank.fill("4");
+  await edit.getByRole("button",{name:"Lưu toàn bộ thuộc tính"}).click();
+  const retry=edit.getByRole("button",{name:"Thử lại lưu"});
+  await expect(retry).toBeEnabled();
+  await expect(edit.getByRole("alert")).toBeVisible();
+  await expect(rank).toBeDisabled();
+  await expect(rank).toHaveValue("4");
+  await page.context().setOffline(true);
+  await expect(retry).toBeDisabled();
+  await expect(edit.getByRole("status").filter({hasText:"trước khi nhận xác nhận"})).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(edit).toHaveCount(0);
+  assert.equal(edits.length,2);
+  assert.deepEqual(edits[0],edits[1]);
+  assert.deepEqual(edits[0].operations,[{op_type:"update",feature_id:paired.id,properties:{...paired.properties,rank:4}}]);
+  await expect(row.getByRole("cell",{name:"4",exact:true})).toBeVisible();
+  layer.capabilities=layer.capabilities.map(capability=>capability.name==="edit"?{...capability,actor_authorized:false}:capability);
+  await page.reload();
+  await first.click();
+  if(!await table.isVisible()){
+    await page.keyboard.press("Control+k");await command.fill("ATTR");await command.press("Enter");
+  }
+  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
+  await row.press("Enter");
+  await expect(row).toHaveClass(/selected/);
+  await expect(table.getByRole("button",{name:"Sửa thuộc tính",exact:true})).toBeDisabled();
+  assert.deepEqual(errors,[]);
+  console.log("PASS shared attribute editor: discard and lost commit response retried with identical operation");
+  console.log("PASS Chromium attribute table opened and filtered the OGR-verified Studio point by name, UUID, rank and boolean");
+ }else if(process.env.OVG_RIBBON_ONLY==="1"){
+  await first.click();
+  const ribbon=page.getByTestId("gis-ribbon");
+  const layers=ribbon.getByRole("button",{name:"Lớp",exact:true});
+  await layers.click();
+  const layerMenu=page.getByRole("region",{name:"Menu Lớp",exact:true});
+  await expect(layerMenu.getByRole("button",{name:/Bảng thuộc tính/})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(layers).toBeFocused();
+  await ribbon.getByRole("button",{name:/Tìm công cụ/}).click();
+  const menu=page.getByRole("region",{name:"Menu Tìm lệnh"});
+  const search=menu.getByRole("textbox",{name:"Tìm công cụ"});
+  await search.fill("bang thuoc tinh");
+  await expect(menu.getByRole("button",{name:/Bảng thuộc tính/}).first()).toBeVisible();
+  await search.press("Enter");
+  await expect(menu).toBeVisible();
+  await search.fill("view.attributes");
+  await search.press("Enter");
+  await expect(page.locator("section.qgis-table")).toBeVisible();
+  if(process.env.OVG_WEB_FRAME_SCREENSHOT){
+   await page.setViewportSize({width:1280,height:800});
+   await page.screenshot({path:process.env.OVG_WEB_FRAME_SCREENSHOT});
+  }
+  const storage=page.getByLabel("Chế độ dự án: Online");
+  expect(await storage.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBe(true);
+  const header=page.locator(".ovg-project-header");
+  expect(await header.evaluate(el=>el.getBoundingClientRect().height<=112&&el.querySelector(".top-right").getBoundingClientRect().right<=innerWidth)).toBe(true);
+  assert.deepEqual(errors,[]);
+  const previousUrl=page.url();
+  const openPicker=async()=>{
+    await ribbon.getByRole("button",{name:"Dự án",exact:true}).click();
+    await page.getByRole("region",{name:"Menu Dự án"}).getByText("Mở dự án",{exact:true}).click();
+    return page.getByRole("dialog",{name:"Mở dự án"});
+  };
+  let picker=await openPicker();
+  await expect(picker.getByRole("textbox",{name:"Tìm dự án"})).toBeFocused();
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh/})).toBeVisible();
+  await expect(picker.getByRole("button",{name:/Spatial project/})).toHaveCount(0);
+  assert.equal(page.url(),previousUrl);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(ribbon.getByRole("button",{name:"Dự án",exact:true})).toBeFocused();
+  await expect(page.locator("section.qgis-table")).toBeVisible();
+  picker=await openPicker();
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill("absent");
+  await expect(picker.getByText("Không tìm thấy dự án phù hợp.")).toBeVisible();
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill("");
+  otherOrgDenied=true;
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  await expect(picker.getByRole("alert")).toHaveText("Không tải được danh sách dự án.");
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh|Spatial project/})).toHaveCount(0);
+  assert.equal(page.url(),previousUrl);
+  otherOrgDenied=false;
+  await picker.getByRole("button",{name:/Fixture/}).click();
+  await picker.getByRole("button",{name:/Second organization/}).click();
+  const projectSearch=picker.getByRole("textbox",{name:"Tìm dự án"});
+  await projectSearch.fill("ban do duong tinh");
+  await expect(picker.getByRole("button",{name:/Bản đồ Đường tỉnh/})).toBeVisible();
+  await projectSearch.fill("other-project");
+  await projectSearch.press("Enter");
+  await expect(page.locator(".ovg-ws-trigger")).toContainText("Bản đồ Đường tỉnh");
+  const frame=page.locator(".ovg-workbench-frame");
+  await frame.getByLabel("Chế độ dự án: Online").click();
+  await frame.getByRole("link",{name:"Mở gói khảo sát offline"}).click();
+  await expect(page).toHaveURL(/\/offline-field\/other-org\/other-project$/);
+  await expect(frame.getByRole("heading",{name:"Khảo sát ngoại tuyến"})).toBeVisible();
+  await frame.getByLabel("Chế độ dự án: Offline").click();
+  await frame.getByRole("link",{name:"Mở dự án online"}).click();
+  await expect(page).toHaveURL(/\/app\/organizations\/other-org\/projects\/other-project\/spatial$/);
+  await expect(frame.locator(".ovg-ws-trigger")).toContainText("Bản đồ Đường tỉnh");
+  assert.equal(new URL(page.url()).pathname,"/app/organizations/other-org/projects/other-project/spatial");
+  assert.deepEqual(errors,[]);
+  console.log("PASS Web ribbon: layer menu, keyboard focus, unaccented search and attribute table by command ID");
+ }else if(process.env.OVG_SELECTION_ONLY==="1"){
   const canvas=page.locator(".maplibregl-canvas").first();await canvas.waitFor();await page.locator('[data-testid="map-engine-ready"][data-ready="true"]').waitFor({state:"attached"});
   const box=page.locator(".ovg-select-box");const r=await canvas.boundingBox();assert.ok(r&&r.width>160&&r.height>160);
   const drag=async(end,escape=false)=>{await page.mouse.move(r.x+40,r.y+80);await page.mouse.down();await page.mouse.move(end[0],end[1],{steps:8});await box.waitFor({state:"visible"});if(escape)await page.keyboard.press("Escape");await page.mouse.up();await box.waitFor({state:"detached"});};
@@ -95,7 +309,7 @@ try{
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("top");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-top")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("bottom");assert.ok(await palette.evaluate(el=>el.classList.contains("dock-bottom")));
   await palette.getByLabel("Vị trí thanh công cụ plugin").selectOption("float");
-  const dock=page.getByTestId("studio-dockview");if(await dock.count()){assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));const picker=dock.getByLabel("Khung làm việc",{exact:true});const pluginId=await picker.locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v.startsWith("plugin:")&&v.endsWith(":workspace")));assert.ok(pluginId);await picker.selectOption(pluginId);await dock.getByRole("button",{name:"Gắn trái",exact:true}).click();await expect.poll(async()=>{const p=await workspace.boundingBox(),m=await page.getByTestId("map-canvas").boundingBox();return p&&m&&p.x<m.x}).toBeTruthy()}else{await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")))}
+  const dock=page.getByTestId("studio-dockview");if(await dock.count()){assert.ok(await workspace.evaluate(e=>e.classList.contains("dock-hosted")));await page.getByRole("button",{name:"Bố cục",exact:true}).click();const controls=page.getByRole("toolbar",{name:"Bố cục không gian làm việc",exact:true});const picker=controls.getByLabel("Khung làm việc",{exact:true});const pluginId=await picker.locator("option").evaluateAll(options=>options.map(o=>o.value).find(v=>v.startsWith("plugin:")&&v.endsWith(":workspace")));assert.ok(pluginId);await picker.selectOption(pluginId);await controls.getByRole("button",{name:"Gắn trái",exact:true}).click();await page.keyboard.press("Escape");await expect.poll(async()=>{const p=await workspace.boundingBox(),m=await page.getByTestId("map-canvas").boundingBox();return p&&m&&p.x<m.x}).toBeTruthy()}else{await workspace.getByLabel("Vị trí khung plugin").selectOption("left");assert.ok(await workspace.evaluate(e=>e.classList.contains("side-left")))}
   await workspace.getByRole("button",{name:"Địa bàn",exact:true}).click();
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await workspace.waitFor({state:"detached"});assert.equal(await palette.count(),0);
@@ -107,9 +321,34 @@ try{
   await dialog.getByRole("button",{name:"Đóng",exact:true}).click();await dialog.waitFor({state:"detached"});
   await workspace.getByRole("button",{name:"Đóng plugin",exact:true}).click();
   await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
-  await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:"Quản lý plugin",exact:false}).click();
+  await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();
   const manager=page.getByRole("dialog",{name:"Chợ ứng dụng"});await manager.waitFor();
   await manager.getByRole("group",{name:"Danh sách plugin"}).waitFor();
+  const findApp=manager.getByRole("searchbox",{name:"Tìm ứng dụng"});
+  const releases=manager.locator(".partner-marketplace");
+  await expect(releases.getByRole("alert")).toContainText("Không đọc được danh mục");
+  marketUnavailable=false;
+  await releases.getByRole("button",{name:"Thử lại"}).click();
+  await findApp.fill("do dac duong");
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toBeVisible();
+  await expect(releases.getByRole("button",{name:"Cài vào tổ chức"})).toBeVisible();
+  await manager.getByRole("tab",{name:"Đã cài",exact:true}).click();
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toHaveCount(0);
+  await manager.getByRole("tab",{name:"Chưa cài",exact:true}).click();
+  await expect(releases.getByText("Bản đồ đường tỉnh",{exact:true})).toBeVisible();
+  await findApp.fill("zz-no-matching-plugin");
+  await manager.getByRole("button",{name:"Xóa bộ lọc"}).press("Enter");
+  await expect(findApp).toHaveValue("");
+  await expect(findApp).toBeFocused();
+  await expect(manager.getByRole("tab",{name:"Tất cả",exact:true})).toHaveAttribute("aria-selected","true");
+  await findApp.fill("GIS Core");
+  await expect(manager.getByRole("button",{name:/GIS Core/})).toHaveAttribute("aria-pressed","true");
+  await expect(manager.getByRole("button",{name:"Mở bản đồ",exact:true})).toBeVisible();
+  await findApp.fill("so nha");
+  await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
+  await findApp.fill("house_numbering");
+  await expect(manager.getByRole("group",{name:"Danh sách plugin"}).getByRole("button",{name:/số nhà/i})).toBeVisible();
+  await findApp.fill("");
   await manager.getByRole("tab",{name:"Đã cài",exact:true}).click();
   assert.ok(await manager.getByRole("button",{name:"Ngừng sử dụng",exact:true}).isVisible());
   await manager.getByRole("button",{name:"Thẻ",exact:true}).click();assert.ok(await manager.locator(".ovg-market-grid").first().isVisible());
@@ -133,12 +372,41 @@ try{
     await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="dark");
     await page.locator(".core-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
     const menu=page.getByRole("region",{name:"Menu Plugin"});assert.equal(await menu.evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(32, 43, 52)");
-    await menu.getByRole("button",{name:"Quản lý plugin",exact:false}).click();await manager.waitFor();
+    await menu.getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();await manager.waitFor();
     const themeLayout=await manager.evaluate(el=>({bg:getComputedStyle(el).backgroundColor,body:getComputedStyle(el.querySelector(".live-modal-body")).backgroundColor,ink:getComputedStyle(el).color}));
     console.log("DARK072",JSON.stringify(themeLayout));assert.equal(themeLayout.bg,"rgb(32, 43, 52)");
     await manager.getByRole("button",{name:"Đóng",exact:true}).click();
     await account.click();await page.getByLabel("Giao diện sáng tối").selectOption("light");await page.waitForFunction(()=>document.documentElement.dataset.ovgTheme==="light");await account.click();
   }
+  const openMarket=async()=>{
+    await page.getByTestId("gis-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
+    await page.getByRole("region",{name:"Menu Plugin"}).getByRole("button",{name:/Plugin & công cụ mở rộng/}).click();
+    await manager.waitFor();
+  };
+  await openMarket();
+  await findApp.fill("house_numbering");
+  const remove=manager.getByRole("button",{name:"Gỡ khỏi dự án",exact:true});
+  await remove.click();
+  const confirm=page.getByRole("dialog",{name:"Xác nhận",exact:true});
+  await confirm.getByRole("button",{name:"Hủy",exact:true}).click();
+  assert.deepEqual(lifecycle,[]);
+  await remove.click();
+  await confirm.getByRole("button",{name:"Gỡ",exact:true}).click();
+  const install=manager.getByRole("button",{name:"Cài vào dự án",exact:true});
+  await expect(install).toBeEnabled();
+  assert.deepEqual(lifecycle,["disable"]);
+  await manager.getByRole("button",{name:"Đóng",exact:true}).click();
+  await page.getByTestId("gis-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Menu Plugin"}).locator(".ovg-plugin-sub-trigger")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openMarket();
+  await findApp.fill("house_numbering");
+  await install.click();
+  await expect(remove).toBeEnabled();
+  assert.deepEqual(lifecycle,["disable","activate"]);
+  await manager.getByRole("button",{name:"Đóng",exact:true}).click();
+  await command("Mở không gian");
+  await expect(workspace).toBeVisible();
   assert.deepEqual(errors,[]);
   console.log("PASS SPEC 071: hidden default, scoped lazy plugin, movable palette, workspace docking, native workbench, close and restore");
  }else if(process.env.OVG_LAYER070_ONLY==="1"){
@@ -398,7 +666,7 @@ try{
  await properties.getByRole("button",{name:"Hủy",exact:true}).click();await properties.waitFor({state:"detached"});
  console.log("PASS synthetic Chromium: expression validation and cancel");
  await page.keyboard.press("Control+k");await command.fill("ATTR");await command.press("Enter");
- const table=page.getByRole("region",{name:"Bảng thuộc tính"}).or(page.locator("section.qgis-table"));await table.waitFor();
+ const table=page.locator("section.qgis-table");await table.waitFor();
  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
  const dataRow=table.locator("tbody tr").first();await dataRow.click();
  assert.ok(await dataRow.getByRole("checkbox").isChecked());
@@ -564,5 +832,5 @@ try{
 
  }
  assert.equal(errors.length,0,errors.join("\n"));
- console.log("PASS synthetic Chromium: layer range, context keyboard/focus, Ctrl+K and input Space");
+ console.log("PASS Chromium workspace without page errors");
 }finally{await browser.close();server?.httpServer.close();server?.httpServer.closeAllConnections?.();server?.httpServer.unref()}

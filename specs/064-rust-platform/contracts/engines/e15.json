@@ -2447,7 +2447,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "retain",
-      "rust_note": "Encodes CSV/GeoJSON/DXF/Shapefile ZIP with ezdxf and pyshp; Rust serves the stored artifact downloads."
+      "rust_note": "Rust authorizes exports and serves stored artifacts. A bounded native process writes CSV, GeoJSON and R2010 DXF with optional house-number labels at native XY. The same native process writes Shapefile ZIP with ordered UTF-8 DBF columns, native point coordinates and a projection taken from PostGIS. Ambiguous DBF names or spatial rows without one known CRS return 422. The Shapefile receipt reports the number of points written."
     },
     {
       "methods": [
@@ -3201,7 +3201,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "retain",
-      "rust_note": "Multipart CSV/XLSX/DXF evidence parsing with the Python importer stack; Rust lists import batches."
+      "rust_note": "Rust verifies project edit permission and source CRS, computes the original import fingerprint and replays committed batches under a transaction lock. A bounded Rust subprocess parses new GeoJSON evidence in UTF-8 (optional BOM) or Windows-1258. The native XLSX reader resolves the first worksheet in workbook order, preserves sparse cell addresses and reports source row numbers. New CSV, DXF and Shapefile ZIP imports still require the Python parser."
     },
     {
       "methods": [

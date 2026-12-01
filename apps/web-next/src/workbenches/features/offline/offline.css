@@ -13,3 +13,9 @@
 .offline-form { display: grid; gap: 4px; }
 .offline-controls { display: flex; flex-wrap: wrap; gap: 4px; }
 .offline-map { width: 100%; height: min(45vh,450px); min-height: 180px; display: block; border: 1px solid #a9c4b6; background: #f0f7f4; }
+@media (pointer: coarse), (max-width: 600px) {
+  .offline-page button, .offline-page select, .offline-page input:not([type=checkbox]), .offline-page summary { min-height: 48px; }
+  .offline-controls button { min-width: 48px; }
+  .offline-page label:has(input[type=checkbox]) { min-height: 48px; }
+  .offline-page summary { align-content: center; }
+}

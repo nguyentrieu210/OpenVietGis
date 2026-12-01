@@ -17,7 +17,7 @@ fn read(tx:&Transaction<'_>,id:Uuid)->Result<(u64,Option<Image>),Error>{
  let img=row.map(|(g,a)|->Result<Image,Error>{Ok(Image{wkb:unpack(&g)?.to_vec(),attributes:serde_json::from_str(&a).map_err(|_|Error::Invalid)?})}).transpose()?;
  Ok((rev,img))
 }
-fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
+pub(super) fn schema(tx:&Transaction<'_>)->Result<Option<Vec<attributes::Field>>,Error>{
  let s:Option<String>=tx.query_row("SELECT fields_json FROM ovg_attribute_schema WHERE singleton=1",[],|r|r.get(0)).optional()?;
  s.map(|s|serde_json::from_str(&s).map_err(|_|Error::Invalid)).transpose()
 }
@@ -40,15 +40,41 @@ impl LocalStore{
     tx.execute("INSERT INTO ovg_attribute_schema VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET fields_json=excluded.fields_json",[text])?;
     tx.execute("DELETE FROM ovg_edit_history",[])?;tx.commit()?;Ok(())
  }
- pub fn attribute_page(&self,after:i64,limit:u32,contains:&str)->Result<String,Error>{
-    if after<0||limit==0||limit>200||contains.len()>128{return Err(Error::Invalid);}
-    let db=self.lock()?;let mut stmt=db.prepare("SELECT fid,stable_id,revision,attributes FROM features WHERE fid>?1 AND instr(lower(attributes),lower(?2))>0 ORDER BY fid LIMIT ?3")?;
-    let mut rows=stmt.query(params![after,contains,limit])?;let mut out=Vec::new();let mut size=0usize;
-    while let Some(r)=rows.next()?{
-      let a:String=r.get(3)?;size+=a.len();if size>1024*1024{break;}
-      out.push(json!({"fid":r.get::<_,i64>(0)?,"id":r.get::<_,String>(1)?,"revision":r.get::<_,u64>(2)?,"attributes":serde_json::from_str::<Value>(&a).map_err(|_|Error::Invalid)?}));
+ pub fn attribute_page(&self, after: i64, limit: u32, contains: &str) -> Result<String, Error> {
+    self.attribute_page_with_cursor(after, limit, contains).map(|(rows, _)| rows)
+ }
+
+ pub fn attribute_page_with_cursor(&self, after: i64, limit: u32, contains: &str) -> Result<(String, Option<i64>), Error> {
+    if after < 0 || limit == 0 || limit > 200 || contains.len() > 128 {
+        return Err(Error::Invalid);
     }
-    Ok(serde_json::to_string(&out).map_err(|_|Error::Invalid)?)
+    let db = self.lock()?;
+    let mut stmt = db.prepare("SELECT fid,stable_id,revision,attributes FROM features WHERE fid>?1 AND instr(lower(attributes),lower(?2))>0 ORDER BY fid LIMIT ?3")?;
+    let mut rows = stmt.query(params![after, contains, limit + 1])?;
+    let mut out = Vec::new();
+    let mut size = 0;
+    let mut last_fid = None;
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        if out.len() == limit as usize {
+            next = last_fid;
+            break;
+        }
+        let attributes: String = row.get(3)?;
+        size += attributes.len();
+        if size > 1024 * 1024 {
+            if last_fid.is_none() { return Err(Error::Limit); }
+            next = last_fid;
+            break;
+        }
+        let fid: i64 = row.get(0)?;
+        out.push(json!({
+            "fid": fid, "id": row.get::<_, String>(1)?, "revision": row.get::<_, u64>(2)?,
+            "attributes": serde_json::from_str::<Value>(&attributes).map_err(|_| Error::Invalid)?
+        }));
+        last_fid = Some(fid);
+    }
+    Ok((serde_json::to_string(&out).map_err(|_| Error::Invalid)?, next))
  }
  pub fn feature_json(&self,id:Uuid)->Result<String,Error>{
     let mut db=self.lock()?;let tx=db.transaction()?;

@@ -122,6 +122,8 @@ pub struct EditScope<'a> {
     display_name: String,
     credential_id: Option<Uuid>,
     scoped: bool,
+    desktop_session:Option<Uuid>,
+    guard:Guard,
     organization_status: Option<String>,
     project: Option<(String, Option<Uuid>)>,
 }
@@ -269,16 +271,12 @@ impl<'a> EditScope<'a> {
                 }
                 _ => EditError::detail(401, "authentication required"),
             })?;
-        Self::begin_human(
-            pool,
-            organization_id,
-            project_id,
-            actor.user_id,
-            actor.session_id,
-            guard,
-            Some((client, raw)),
-        )
-        .await
+        let desktop=client.desktop_managed_id(&actor,organization_id,project_id);
+        let mut scope=Self::begin_human(
+            pool,organization_id,project_id,actor.user_id,actor.session_id,guard,Some((client,raw)),
+        ).await?;
+        scope.desktop_session=desktop;
+        Ok(scope)
     }
 
     async fn begin_human(
@@ -416,9 +414,37 @@ impl<'a> EditScope<'a> {
             display_name,
             credential_id: None,
             scoped,
+            desktop_session:None,
+            guard,
             organization_status,
             project,
         })
+    }
+
+    /// Recheck the native human credential and cap a signed offline lease to
+    /// all current credential/browser deadlines inside this tenant transaction.
+    pub async fn native_authority_expires_at(
+        &mut self,
+        client: &crate::mobile_identity::Client,
+        raw: &str,
+        session_id: Uuid,
+    ) -> Result<DateTime<Utc>, EditError> {
+        if self.credential_id.is_some() {
+            return Err(EditError::detail(
+                401,
+                "native human authentication required",
+            ));
+        }
+        crate::mobile_identity::authority_expiry_in_transaction(
+            self.tx.tx_mut(),
+            client,
+            raw,
+            self.actor_id,
+            session_id,
+        )
+        .await
+        .map_err(|_| EditError::detail(503, "native authentication unavailable"))?
+        .ok_or_else(|| EditError::detail(401, "authentication required"))
     }
 
     /// Revalidate under the organization lock, then pin the project. A service
@@ -506,6 +532,8 @@ impl<'a> EditScope<'a> {
             display_name,
             credential_id: Some(auth.credential_id),
             scoped: false,
+            desktop_session:None,
+            guard,
             organization_status,
             project,
         })
@@ -1107,6 +1135,16 @@ impl<'a> EditScope<'a> {
                 .map_err(db_error)?;
         }
         let op_id = validate_operation_id(&request.operation_id)?;
+        // Reserve the canonical native Desktop operation namespace across
+        // EVERY Rust changeset entry point. A revoked native session cannot
+        // bypass its fence through the browser, Mobile or QGIS route.
+        if let Some(session)=managed::desktop_operation_session(&op_id){
+            if self.desktop_session!=Some(session)||!matches!(self.guard,Guard::ScopedDenied)||
+                self.scoped||reverted_from.is_some()||prevent_overlap||request.summary!="Desktop managed edit"{
+                return Err(EditError::detail(403,"Desktop operation namespace requires its current native session."));
+            }
+            self.active_session(session,false,true).await?;
+        }
         let summary: String = py_strip(&request.summary).chars().take(500).collect();
         let summary = if summary.is_empty() {
             "Feature changeset".to_owned()

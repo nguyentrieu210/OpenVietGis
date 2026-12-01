@@ -1,5 +1,10 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 mod host;
+#[path="platform/managed_launcher.rs"]
+mod managed_launcher;
+#[cfg(all(windows,feature="managed-candidate"))]
+#[path="platform/managed_protocol.rs"]
+mod managed_protocol;
 #[path="processing/w3_processing.rs"]
 mod w3_processing;
 #[path="processing/layout_pdf.rs"]
@@ -114,6 +119,11 @@ fn desktop_connected_status(window:WebviewWindow)->Reply<Value>{
  Ok(serde_json::json!({"managed":false,"cloud":false,"reason":"NATIVE_HUMAN_AUTH_AND_SECURE_HOST_NOT_QUALIFIED","standalone_fallback":false,"plugin_catalog":"built-in-only","managed_candidate":{"isolated_sqlcipher":true,"pkce_candidate":true,"sync_coordinator":true,"network_transport":false,"os_keystore":false,"identity_routes":false,"real_two_client":false}}))
 }
 #[tauri::command]
+fn desktop_plugin_catalog(window:WebviewWindow)->Reply<Vec<Value>>{
+ trusted(&window)?;
+ Ok(vec![desktop_plugins::manifest()])
+}
+#[tauri::command]
 async fn desktop_plugin_manifest(window:WebviewWindow,u:State<'_,unified::Unified>,handle:Uuid)->Reply<Value>{
  unified::work(window,u.inner().clone(),move|s|s.with(handle,|_|Ok(desktop_plugins::manifest()))).await
 }
@@ -201,15 +211,31 @@ async fn desktop_export(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,for
     let app=window.app_handle().clone();
     run(window,host.inner().clone(),move|h|{
         h.generation(handle)?;
-        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
+        let (label,ext)=match format.as_str(){"gpkg"=>("GeoPackage snapshot","gpkg"),"gpkg_layer"=>("GeoPackage feature layer","gpkg"),"geojson"=>("GeoJSON","geojson"),_=>return Err("UNSUPPORTED_FORMAT")};
         let Some(file)=app.dialog().file().add_filter(label,&[ext]).set_file_name(format!("workspace.{ext}")).blocking_save_file() else{return Ok(false)};
         let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
         if path.extension().and_then(|x|x.to_str())!=Some(ext){return Err("UNSUPPORTED_FORMAT")}
-        if ext=="gpkg"{h.snapshot(handle,&path)?}else{h.export_geojson(handle,&path)?}
+        match format.as_str(){
+            "gpkg_layer"=>h.export_feature_layer(handle,&path)?,
+            "gpkg"=>h.snapshot(handle,&path)?,
+            _=>h.export_geojson(handle,&path)?,
+        }
         Ok(true)
     }).await
 }
 
+#[tauri::command]
+async fn desktop_export_layout_pdf(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,layers:Vec<(Uuid,String)>,jpeg:Vec<u8>)->Reply<bool>{
+    let app=window.app_handle().clone();
+    run(window,host.inner().clone(),move|h|{
+        h.with_layout_layers(handle,&layers,||Ok(()))?;
+        let pdf=layout_pdf::encode(&jpeg)?;
+        let Some(file)=app.dialog().file().add_filter("A4 map PDF",&["pdf"]).set_file_name("map-a4.pdf").blocking_save_file() else{return Ok(false)};
+        let path=file.into_path().map_err(|_|"INVALID_STORAGE")?;
+        h.with_layout_layers(handle,&layers,||layout_pdf::save_new(&path,&pdf))?;
+        Ok(true)
+    }).await
+}
 #[tauri::command]
 async fn desktop_open_raster(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Option<Raster>>{
     let app=window.app_handle().clone();
@@ -271,7 +297,11 @@ async fn desktop_generation(window:WebviewWindow,host:State<'_,Host>,handle:Uuid
 }
 #[tauri::command]
 async fn desktop_reshape(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,revision:String,geometry:Value)->Reply<()>{
-    run(window,host.inner().clone(),move|h|h.reshape(handle,id,revision,geometry)).await
+    run(window,host.inner().clone(),move|h|h.reshape(handle,id,revision,geometry,None)).await
+}
+#[tauri::command]
+async fn desktop_update_feature(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,revision:String,geometry:Value,attributes:Value)->Reply<()>{
+    run(window,host.inner().clone(),move|h|h.reshape(handle,id,revision,geometry,Some(attributes))).await
 }
 #[tauri::command]
 async fn desktop_open_asset(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,kind:String,epsg:Option<u32>)->Reply<Option<AssetInfo>>{
@@ -327,8 +357,8 @@ async fn desktop_list_layers(window:WebviewWindow,host:State<'_,Host>,handle:Uui
     run(window,host.inner().clone(),move|h|h.list_layers(handle)).await
 }
 #[tauri::command]
-async fn desktop_create_layer(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,name:String,grant:Option<Uuid>,table:Option<String>)->Reply<LayerInfo>{
-    let catalog=match(grant,table){(Some(g),Some(t)) if t.len()<=128=>Some((g,t)),(None,None)=>None,_=>return Err("INVALID_LAYER".into())};
+async fn desktop_create_layer(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,name:String,grant:Option<Uuid>,table:Option<String>,preserve_schema:Option<bool>)->Reply<LayerInfo>{
+    let catalog=match(grant,table){(Some(g),Some(t)) if t.len()<=128=>Some((g,t,preserve_schema.unwrap_or(false))),(None,None)=>None,_=>return Err("INVALID_LAYER".into())};
     run(window,host.inner().clone(),move|h|h.create_layer(handle,name,catalog)).await
 }
 #[tauri::command]
@@ -362,6 +392,10 @@ async fn desktop_project_state(window:WebviewWindow,host:State<'_,Host>,handle:U
 #[tauri::command]
 async fn desktop_save_project_state(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,state:project_state::ProjectState,expected:u64)->Reply<project_state::ProjectState>{
     run(window,host.inner().clone(),move|h|h.save_project_state(handle,state,expected)).await
+}
+#[tauri::command]
+async fn desktop_attribute_schema(window:WebviewWindow,host:State<'_,Host>,handle:Uuid)->Reply<Value>{
+    run(window,host.inner().clone(),move|h|h.attribute_schema(handle)).await
 }
 #[tauri::command]
 async fn desktop_set_schema(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,fields:Vec<ovg_mobile_engine::attributes::Field>,confirmed:bool)->Reply<()>{
@@ -444,8 +478,43 @@ async fn desktop_compact_layer(window:WebviewWindow,host:State<'_,Host>,handle:U
     }).await
 }
 fn main(){
+    #[cfg(all(windows, feature="managed-candidate"))]
+    {
+        let args=std::env::args_os().collect::<Vec<_>>();
+        if args.len()==2 {
+            if let Some(result)=args[1].to_str().and_then(managed_protocol::cli){
+                match result {
+                    Ok(())=>{println!("MANAGED_PROTOCOL_OK");return}
+                    Err(error)=>{eprintln!("{error}");std::process::exit(1)}
+                }
+            }
+        }
+        if args.len()==2 && args[1]=="--managed-package-check" {
+            match managed_launcher::package_preflight(){
+                Ok(receipt)=>{println!("{}",receipt);return}
+                Err(_)=>{std::process::exit(1)}
+            }
+        }
+    }
+    // A candidate Windows package must be built with its explicit deep-link
+    // config overlay. Ordinary Studio releases install no URL handler.
+    let mut builder = tauri::Builder::default();
+    #[cfg(all(windows, feature="managed-candidate"))]
+    {
+        // Must be first: the OS starts a second process for a deep link;
+        // the plugin forwards it to the existing trusted native process.
+        builder=builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // The deep-link plugin emits raw URLs on a global JS-readable event.
+            // Use only the native single-instance callback, without that feature.
+            if argv.len()==2 && argv[1].starts_with("openvietgis-desktop:") {
+                let _=managed_launcher::receive_os_callback(app,&argv[1]);
+            }
+            if let Some(main)=app.get_webview_window("main") { let _=main.set_focus(); }
+            // Never log argv: an authorization code may be in the URI fragment.
+        }));
+    }
     // Studio owns the single visible menu and dispatches its scoped command catalog.
-    tauri::Builder::default()
+    builder
         .plugin(tauri_plugin_dialog::init())
         // Separate read plane; no data provider is qualified in W1. Reject every
         // valid resource as unavailable, never return synthetic project data.
@@ -462,6 +531,9 @@ fn main(){
         .setup(|app|{
             let root=app.path().app_local_data_dir()?.join("standalone");
             app.manage(Host::new(root).map_err(std::io::Error::other)?);
+            app.manage(managed_launcher::Managed::default());
+            // A cold-start callback cannot have a pending native PKCE request.
+            // It is intentionally ignored; never relay startup argv to WebView.
             app.manage(cad_bridge::CadEditors::default());
             app.manage(workspace_monitor::DetachedWindows::default());
             app.manage(unified::Unified::new(app.path().app_local_data_dir()?.join("unified-candidate")).map_err(std::io::Error::other)?);
@@ -474,8 +546,9 @@ fn main(){
                 if let Some(editors)=window.try_state::<cad_bridge::CadEditors>(){editors.preserve_on_exit();}
                 if let Some(host)=window.try_state::<Host>(){let _=host.shutdown();}
                 if let Some(store)=window.try_state::<unified::Unified>(){let _=store.shutdown();}
+                if let Some(managed)=window.try_state::<managed_launcher::Managed>(){managed.close();}
             }
         })
-        .invoke_handler(tauri::generate_handler![photo_workspace::desktop_photo_gcp_draft,photo_workspace::desktop_photo_save_gcp_draft,photo_workspace::desktop_photo_cameras,photo_workspace::desktop_photo_camera_image,photo_workspace::desktop_photo_products,photo_workspace::desktop_photo_export_products,photo_workspace::desktop_photo_terrain_scene,photo_workspace::desktop_photo_cloud_preview,photo_workspace::desktop_photo_alignments,photo_workspace::desktop_photo_dense,photo_workspace::desktop_photo_dense_status,photo_workspace::desktop_photo_sparse_list,photo_workspace::desktop_photo_import_sparse,photo_workspace::desktop_photo_align,photo_workspace::desktop_photo_sparse,photo_workspace::desktop_photo_sparse_status,photo_workspace::desktop_photo_inspect,photo_workspace::desktop_photo_stage,photo_workspace::desktop_photo_status,photo_workspace::desktop_photo_cancel,photo_workspace::desktop_photo_dataset,photo_workspace::desktop_photo_render_prepared,photo_workspace::desktop_photo_render_status,photo_workspace::desktop_photo_previews,photo_workspace::desktop_photo_overview,photo_workspace::desktop_photo_xyz,workspace_monitor::desktop_displays,workspace_monitor::desktop_move_display,workspace_monitor::desktop_open_detached,workspace_monitor::desktop_detached_snapshot,workspace_monitor::desktop_update_detached,workspace_monitor::desktop_close_detached,desktop_capabilities,desktop_connected_status,desktop_plugin_manifest,desktop_plugin_run,desktop_list,desktop_create,desktop_open,desktop_close,desktop_start_transform,desktop_poll,desktop_cancel,desktop_viewport,desktop_attributes,desktop_feature,desktop_edit,desktop_update_attributes,desktop_history,desktop_checkpoint,desktop_import_geojson,desktop_export,desktop_open_raster,desktop_close_raster,desktop_resource,desktop_import_gpkg,desktop_generation,desktop_reshape,desktop_open_asset,desktop_close_asset,desktop_cad_viewport,desktop_cancel_resource,desktop_restore_snapshot,desktop_inspect_gpkg,desktop_import_layer,desktop_copc_query,desktop_list_layers,desktop_create_layer,desktop_open_layer,desktop_backup_project,desktop_restore_project,desktop_project_state,desktop_save_project_state,desktop_set_schema,desktop_direct_open,desktop_direct_page,desktop_direct_close,desktop_integrity,desktop_providers,desktop_export_unified_candidate,desktop_import_csv,desktop_compact_layer,unified::unified_list,unified::unified_create,unified::unified_open,unified::unified_close,unified::unified_catalog,unified::unified_add_layer,unified::unified_add_relation,unified::unified_apply,unified::unified_query,unified::unified_compensate,unified::unified_schema,unified::unified_backup,unified::unified_restore,unified::unified_tile,unified::unified_feature,unified::unified_portable_transform,unified::unified_processing_registry,unified::unified_export_layout,unified::unified_export_layout_pdf,unified::unified_process,unified::unified_snap_candidates,unified_assets::unified_render_raster,unified_assets::unified_scene_asset,unified::unified_import_geojson,unified::unified_export_geojson,native_providers::native_provider_status,native_providers::native_import_ogr,native_providers::native_proj,native_providers::native_point_summary,native_providers::native_raster_preview,unified_assets::unified_asset_open,unified_assets::unified_asset_close,unified_assets::unified_asset_read,native_providers::native_export_parquet,unified_assets::unified_asset_attach,unified_assets::unified_asset_list,unified_assets::unified_asset_reopen,unified_assets::unified_asset_detach,unified_assets::unified_import_ndjson,native_providers::native_import_ogr_stream,unified_assets::unified_tiff_tile,remote_sources::remote_range_status,remote_sources::remote_tiff_inspect,remote_sources::remote_tiff_tile,remote_sources::remote_copc_status,remote_sources::remote_copc_inspect,remote_sources::remote_copc_query,cad_bridge::native_cad_status,cad_bridge::native_cad_convert,cad_bridge::native_cad_edit_open,cad_bridge::native_cad_edit_poll,cad_bridge::native_cad_edit_save,cad_bridge::native_cad_edit_discard,cad_bridge::native_cad_edit_list,cad_bridge::native_cad_edit_project,cad_bridge::native_cad_edit_adopt,cad_bridge::native_cad_versions,cad_bridge::native_cad_project_dxf,cad_bridge::native_cad_project_crs,cad_bridge::native_cad_canvas,cad_bridge::native_cad_canvas_commit,cad_bridge::native_cad_gis_to_dxf,cad_bridge::native_cad_preview,cad_bridge::native_cad_reshape,cad_bridge::native_cad_sync_layer,cad_bridge::linked::native_cad_link_status,cad_bridge::linked::native_cad_link_register,cad_bridge::linked::native_cad_link_register_crs,cad_bridge::linked::native_cad_link_automatic,cad_bridge::linked::native_cad_link_reconcile,cad_bridge::linked::native_cad_reconcile_all,cad_bridge::linked::native_cad_link_history,cad_bridge::linked::native_cad_link_restore,cad_bridge::linked::native_cad_link_navigation,cad_bridge::linked::native_cad_link_step,cad_bridge::engine::native_cad_engine_entities,cad_bridge::engine::native_cad_engine_transform,cad_bridge::engine::native_cad_engine_capture,cad_bridge::engine::native_cad_engine_batch,cad_bridge::engine::native_cad_engine_create_from_gis,cad_bridge::engine::native_cad_engine_commands,cad_bridge::engine::native_cad_history_usage,cad_bridge::engine::native_cad_engine_navigation,cad_bridge::engine::native_cad_engine_close_viewport])
+        .invoke_handler(tauri::generate_handler![photo_workspace::desktop_photo_gcp_draft,photo_workspace::desktop_photo_save_gcp_draft,photo_workspace::desktop_photo_cameras,photo_workspace::desktop_photo_camera_image,photo_workspace::desktop_photo_products,photo_workspace::desktop_photo_export_products,photo_workspace::desktop_photo_terrain_scene,photo_workspace::desktop_photo_cloud_preview,photo_workspace::desktop_photo_alignments,photo_workspace::desktop_photo_dense,photo_workspace::desktop_photo_dense_status,photo_workspace::desktop_photo_sparse_list,photo_workspace::desktop_photo_import_sparse,photo_workspace::desktop_photo_align,photo_workspace::desktop_photo_sparse,photo_workspace::desktop_photo_sparse_status,photo_workspace::desktop_photo_inspect,photo_workspace::desktop_photo_stage,photo_workspace::desktop_photo_status,photo_workspace::desktop_photo_cancel,photo_workspace::desktop_photo_dataset,photo_workspace::desktop_photo_render_prepared,photo_workspace::desktop_photo_render_status,photo_workspace::desktop_photo_previews,photo_workspace::desktop_photo_overview,photo_workspace::desktop_photo_xyz,workspace_monitor::desktop_displays,workspace_monitor::desktop_move_display,workspace_monitor::desktop_open_detached,workspace_monitor::desktop_detached_snapshot,workspace_monitor::desktop_update_detached,workspace_monitor::desktop_close_detached,desktop_capabilities,desktop_connected_status,managed_launcher::desktop_managed_candidate_status,managed_launcher::desktop_managed_resume,managed_launcher::desktop_managed_request,managed_launcher::desktop_managed_begin_login,managed_launcher::desktop_managed_complete_enrollment,managed_launcher::desktop_managed_cancel_login,desktop_plugin_catalog,desktop_plugin_manifest,desktop_plugin_run,desktop_list,desktop_create,desktop_open,desktop_close,desktop_start_transform,desktop_poll,desktop_cancel,desktop_viewport,desktop_attributes,desktop_feature,desktop_edit,desktop_update_attributes,desktop_history,desktop_checkpoint,desktop_import_geojson,desktop_export,desktop_export_layout_pdf,desktop_open_raster,desktop_close_raster,desktop_resource,desktop_import_gpkg,desktop_generation,desktop_reshape,desktop_update_feature,desktop_open_asset,desktop_close_asset,desktop_cad_viewport,desktop_cancel_resource,desktop_restore_snapshot,desktop_inspect_gpkg,desktop_import_layer,desktop_copc_query,desktop_list_layers,desktop_create_layer,desktop_open_layer,desktop_backup_project,desktop_restore_project,desktop_project_state,desktop_save_project_state,desktop_set_schema,desktop_attribute_schema,desktop_direct_open,desktop_direct_page,desktop_direct_close,desktop_integrity,desktop_providers,desktop_export_unified_candidate,desktop_import_csv,desktop_compact_layer,unified::unified_list,unified::unified_create,unified::unified_open,unified::unified_close,unified::unified_catalog,unified::unified_add_layer,unified::unified_add_relation,unified::unified_apply,unified::unified_query,unified::unified_compensate,unified::unified_schema,unified::unified_backup,unified::unified_restore,unified::unified_tile,unified::unified_feature,unified::unified_portable_transform,unified::unified_processing_registry,unified::unified_export_layout,unified::unified_export_layout_pdf,unified::unified_process,unified::unified_snap_candidates,unified_assets::unified_render_raster,unified_assets::unified_scene_asset,unified::unified_import_geojson,unified::unified_export_geojson,native_providers::native_provider_status,native_providers::native_import_ogr,native_providers::native_proj,native_providers::native_point_summary,native_providers::native_raster_preview,unified_assets::unified_asset_open,unified_assets::unified_asset_close,unified_assets::unified_asset_read,native_providers::native_export_parquet,unified_assets::unified_asset_attach,unified_assets::unified_asset_list,unified_assets::unified_asset_reopen,unified_assets::unified_asset_detach,unified_assets::unified_import_ndjson,native_providers::native_import_ogr_stream,unified_assets::unified_tiff_tile,remote_sources::remote_range_status,remote_sources::remote_tiff_inspect,remote_sources::remote_tiff_tile,remote_sources::remote_copc_status,remote_sources::remote_copc_inspect,remote_sources::remote_copc_query,cad_bridge::native_cad_status,cad_bridge::native_cad_convert,cad_bridge::native_cad_edit_open,cad_bridge::native_cad_edit_poll,cad_bridge::native_cad_edit_save,cad_bridge::native_cad_edit_discard,cad_bridge::native_cad_edit_list,cad_bridge::native_cad_edit_project,cad_bridge::native_cad_edit_adopt,cad_bridge::native_cad_versions,cad_bridge::native_cad_project_dxf,cad_bridge::native_cad_project_crs,cad_bridge::native_cad_canvas,cad_bridge::native_cad_canvas_commit,cad_bridge::native_cad_gis_to_dxf,cad_bridge::native_cad_preview,cad_bridge::native_cad_reshape,cad_bridge::native_cad_sync_layer,cad_bridge::linked::native_cad_link_status,cad_bridge::linked::native_cad_link_register,cad_bridge::linked::native_cad_link_register_crs,cad_bridge::linked::native_cad_link_automatic,cad_bridge::linked::native_cad_link_reconcile,cad_bridge::linked::native_cad_reconcile_all,cad_bridge::linked::native_cad_link_history,cad_bridge::linked::native_cad_link_restore,cad_bridge::linked::native_cad_link_navigation,cad_bridge::linked::native_cad_link_step,cad_bridge::engine::native_cad_engine_entities,cad_bridge::engine::native_cad_engine_transform,cad_bridge::engine::native_cad_engine_capture,cad_bridge::engine::native_cad_engine_batch,cad_bridge::engine::native_cad_engine_create_from_gis,cad_bridge::engine::native_cad_engine_commands,cad_bridge::engine::native_cad_history_usage,cad_bridge::engine::native_cad_engine_navigation,cad_bridge::engine::native_cad_engine_close_viewport])
         .run(tauri::generate_context!()).expect("Desktop host failed");
 }

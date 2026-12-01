@@ -11,14 +11,16 @@ const Qgis = lazy(() => import("./QgisConnectPage").then(m => ({default: m.QgisC
 const Publisher = lazy(() => import("./plugins/PublisherPortal").then(m => ({default: m.PublisherPortal})));
 const MobileConsent = lazy(() => import('./MobileConsentPage').then(m=>({default:m.MobileConsentPage})));
 const MobileCallback = lazy(() => import('./MobileConsentPage').then(m=>({default:m.MobileCallbackPage})));
-const routes = {mobileConsent:MobileConsent,mobileCallback:MobileCallback,public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
+const DesktopConsent = lazy(() => import("./MobileConsentPage").then(m=>({default:m.DesktopConsentPage})));
+const DesktopCallback = lazy(() => import("./MobileConsentPage").then(m=>({default:m.DesktopCallbackPage})));
+const routes = {mobileConsent:MobileConsent,mobileCallback:MobileCallback,desktopConsent:DesktopConsent,desktopCallback:DesktopCallback,public: Workspace, workspace: Workspace, offline: Offline, auth: Auth, marketplace: Workspace, qgis: Qgis, developer: Publisher};
 const route = entryRoute(location.pathname, location.search);
 const nativeDetached=Boolean((window as Window & {__OVG_NATIVE_DETACHED__?:boolean}).__OVG_NATIVE_DETACHED__);
 const Detached=detachedEntry(new URL(location.href),nativeDetached)?lazy(()=>import("./desktop/DesktopDetachedEntry")):null;
 const Desktop = !Detached&&desktopEntry(new URL(location.href),import.meta.env.VITE_OVG_DESKTOP === "1") ? lazy(() => import("./desktop/DesktopEntry")) : null;
 if (!Detached && !Desktop && route === "marketplace") history.replaceState(history.state,"","/plugins"+location.hash);
 const Page = Detached ?? Desktop ?? routes[route];
-if (!Detached && !Desktop && route !== "mobileConsent" && route !== "mobileCallback" && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
+if (!Detached && !Desktop && route !== "mobileConsent" && route !== "mobileCallback" && route !== "desktopConsent" && route !== "desktopCallback" && import.meta.env.PROD && import.meta.env.BASE_URL === "/" && "serviceWorker" in navigator && window.isSecureContext) {
   const register = () => void navigator.serviceWorker.register("/offline-shell-sw.js").catch(error => console.warn("Offline shell unavailable", error));
   // Offline users explicitly need readiness; other routes should not contend with
   // their critical entry request. Registration remains automatic after page load.

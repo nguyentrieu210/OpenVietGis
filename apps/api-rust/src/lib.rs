@@ -1,7 +1,10 @@
 //! OpenVietGIS Rust modular monolith HTTP server library.
 
 pub(crate) mod cad_bridge;
+mod cad_dxf;
+mod cad_import;
 mod cad_worker;
+pub use cad_worker::cad_adapter_cli;
 pub mod cartography;
 pub(crate) mod catalog;
 pub(crate) mod catalog_write;
@@ -14,10 +17,12 @@ pub mod error;
 pub(crate) mod extensions;
 pub(crate) mod external_sources;
 pub(crate) mod field_offline;
+pub mod field_snapshot;
 mod field_worker;
 pub(crate) mod gis_access;
 #[cfg(feature = "house-numbering")]
 pub(crate) mod house_numbering;
+mod vector_export;
 /// Without the official module compiled in, Core mounts no house-numbering routes.
 #[cfg(not(feature = "house-numbering"))]
 pub(crate) mod house_numbering {
@@ -27,6 +32,7 @@ pub(crate) mod house_numbering {
 }
 pub(crate) mod identity;
 mod invitation_mail;
+mod legacy_json;
 pub(crate) mod managed_sync;
 pub(crate) mod map_render;
 pub mod metrics;
@@ -53,6 +59,7 @@ pub mod tile_cache;
 pub(crate) mod tilesets;
 pub(crate) mod tilesets_codec;
 pub(crate) mod transfers;
+pub use transfers::inspection_file::{inspect_file_request, inspect_shapefile_request};
 pub(crate) mod workbench_layout;
 
 use axum::http::{header, HeaderName, HeaderValue, Method};
@@ -265,3 +272,9 @@ mod tests {
         assert_eq!(body["request_id"], "req-404");
     }
 }
+
+pub use connectors::transfer_worker::connector_transfer_cli;
+#[cfg(feature = "house-numbering")]
+pub use house_numbering::export_cli as house_numbering_export_cli;
+#[cfg(feature = "house-numbering")]
+pub use house_numbering::import_cli as house_numbering_import_cli;

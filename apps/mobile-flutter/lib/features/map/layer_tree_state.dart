@@ -8,8 +8,7 @@ Set<String> hideLayerGroup(Set<String> visible, Iterable<String> members,String 
  return visible.where((id)=>id==active||!ids.contains(id)).toSet();
 }
 void reorderLayer(List<String> order,int from,int to){
- if(from<0||from>=order.length||to<0||to>order.length)throw RangeError('Invalid layer position');
- if(to>from)to--;
+ if(from<0||from>=order.length||to<0||to>=order.length)throw RangeError('Invalid layer position');
  final id=order.removeAt(from);
  order.insert(to,id);
 }

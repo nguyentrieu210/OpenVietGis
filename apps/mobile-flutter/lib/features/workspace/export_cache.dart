@@ -24,12 +24,13 @@ Future<void> pruneExportCache(Directory root, {DateTime? now}) async {
 }
 
 /// Stage a complete file before handing its path to the operating system.
-Future<File> stageGeojsonExport(Directory root, String json) async {
+Future<File> stageGeojsonExport(Directory root, String json, {int? surveyEpsg}) async {
   final directory = await root.createTemp(exportPrefix);
   try {
     final staged = File('${directory.path}${Platform.pathSeparator}workspace.part');
     await staged.writeAsString(json, flush: true);
-    return await staged.rename('${directory.path}${Platform.pathSeparator}workspace.geojson');
+    final basename=surveyEpsg==null?'workspace':'survey-$surveyEpsg';
+    return await staged.rename('${directory.path}${Platform.pathSeparator}$basename.geojson');
   } catch (_) {
     try {
       await directory.delete(recursive: true);

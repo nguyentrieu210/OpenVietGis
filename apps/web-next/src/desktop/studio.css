@@ -30,3 +30,67 @@
 .studio-dock-panel .ovg-layer-chip>.ovg-v2-button{padding:3px 5px;min-height:var(--ovg-ui-control-height)}.studio-global-toolbar .studio-ribbon-group>.ovg-v2-button{min-height:var(--ovg-ui-control-height);height:var(--ovg-ui-control-height);width:var(--ovg-ui-control-height)}.studio-attributes label>.ovg-v2-input{width:auto;max-width:100%}.studio-attributes textarea.ovg-v2-input{width:100%}.studio-attributes .ovg-v2-table-scroll{max-width:100%;min-width:0}
 
 .studio-attributes th,.studio-attributes td{white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}.studio-attributes .ovg-local-rows{max-width:100%}.ovg-layer-chip .ovg-gis-symbol{width:24px;height:18px;flex:none}.ovg-project-layers .ovg-gis-panel{max-width:100%;min-width:0}
+.studio-map-frame{flex:1;min-width:0;min-height:0;display:grid;place-items:center}
+.studio-map-frame>.ovg-local-map{width:100%;height:100%;min-height:0}
+.studio-map-frame:is(.print-portrait,.print-landscape){container-type:size;background:var(--ovg-ui-panel)}
+/* Match the printable map area after the A4 title, legend and margins. */
+.studio-map-frame.print-portrait{--print-aspect:calc((1240 - 120) / (1754 - 360))}
+.studio-map-frame.print-landscape{--print-aspect:calc((1754 - 120) / (1240 - 360))}
+.studio-map-frame:is(.print-portrait,.print-landscape)>.ovg-local-map{width:min(100cqw,calc(100cqh * var(--print-aspect)));height:min(100cqh,calc(100cqw / var(--print-aspect)))}
+.ovg-studio .studio-status{display:flex;align-items:center;gap:0;overflow-x:auto;white-space:nowrap}
+.studio-status>span:not(.studio-spacer){flex:none;padding-inline:7px;border-inline-start:1px solid var(--ovg-ui-line)}
+.studio-status>span:first-child{border:0;padding-inline-start:0}
+.ovg-studio .studio-global-toolbar .studio-ribbon-group>.studio-snap-toggle{width:auto;white-space:nowrap;padding-inline:7px}
+.studio-map-status{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-block-start:1px solid var(--ovg-ui-line);padding-inline-end:6px}
+.studio-map-status .ovg-local-status{border:0}
+.studio-map-status .ovg-map-scale{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.studio-map-status .ovg-map-scale input{width:8em;font:inherit;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius)}
+
+.studio-menubar>.core-ribbon{display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow-x:auto}
+.studio-menubar .core-ribbon-group{flex:0 0 auto}
+.studio-menubar .core-ribbon-group>button{margin:0;white-space:nowrap;border-color:transparent;background:transparent}
+.studio-menubar .core-ribbon-group>button[aria-expanded=true]{background:var(--ovg-ui-surface);border-color:var(--ovg-ui-line)}
+
+.ovg-studio>.core-command{position:relative;flex:none;align-self:center;width:min(520px,calc(100% - 16px));padding:3px 5px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink);border:1px solid var(--ovg-ui-line);border-radius:6px;z-index:16}
+.ovg-studio>.core-command form{display:flex;align-items:center;gap:3px}
+.ovg-studio>.core-command input{min-width:0;flex:1}
+.ovg-studio>.core-command :is(.core-command-list,.core-command-history){position:absolute;bottom:100%;left:0;right:0;display:grid;max-height:38vh;overflow:auto;padding:4px;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px}
+.ovg-studio>.core-command .core-command-list button{text-align:start;display:flex;gap:8px}
+.ovg-studio>.core-command .core-command-list small{display:block;color:var(--ovg-ui-muted)}
+.ovg-studio>.core-command [data-highlight=true]{outline:2px solid var(--ovg-ui-primary);outline-offset:-2px}
+
+.studio-photo-observation{display:grid;gap:6px;padding:10px;margin:8px 0;border:1px solid var(--ovg-ui-line);border-radius:4px;background:var(--ovg-ui-surface)}
+.studio-survey-list .studio-observed-filter{display:flex;align-items:center;gap:6px;margin:8px 0}
+.studio-survey-list .studio-observed-filter input{width:auto;flex:0 0 auto;margin:0}
+.studio-gcp-fields details>summary{cursor:pointer;padding:6px 0}
+.studio-flight-report summary{cursor:pointer;font-weight:600}
+.studio-flight-report{box-sizing:border-box;width:min(52rem,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--ovg-ui-line-strong);border-radius:6px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
+.studio-flight-report[open]{display:flex;flex-direction:column}
+.studio-flight-report::backdrop{background:rgb(16 34 44 / 38%)}
+.studio-flight-report .studio-survey-header{justify-content:space-between;flex:none}
+.studio-report-body{padding:4px 16px 12px;overflow:auto;min-height:0}
+.studio-flight-report footer{padding:8px 16px;display:flex;justify-content:flex-end;border-top:1px solid var(--ovg-ui-line);flex:none}
+.studio-flight-report details td{white-space:nowrap}
+.studio-report-scroll{max-width:100%;overflow:auto;margin-block:8px}
+.studio-flight-report table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.studio-flight-report th,.studio-flight-report td{padding:5px 6px;text-align:start;vertical-align:top;border-bottom:1px solid var(--ovg-ui-line);overflow-wrap:anywhere}
+.studio-flight-report th[scope="row"]{font-weight:500}
+.studio-reference-table label{display:grid;gap:4px;margin-top:8px}
+.studio-reference-table textarea{box-sizing:border-box;width:100%;padding:6px;tab-size:3;resize:vertical;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px;font-family:monospace}
+.studio-reference-table[open]{padding-bottom:8px}
+.studio-reference-preview{list-style:none;margin:0;padding:0;max-height:13rem;overflow:auto}
+.studio-reference-preview li{padding:6px;border-bottom:1px solid var(--ovg-ui-line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+
+/* Keep the active feature form above Dockview, including the attribute table. */
+.ovg-project-layers .ovg-project-layer-filter{display:flex;align-items:center;gap:5px;min-width:0;align-self:stretch;margin:3px 0;padding:0 5px;border:1px solid var(--ovg-ui-line-strong);border-radius:3px}
+.ovg-project-layers .ovg-project-layer-filter input{flex:1;min-width:0;border:0;background:transparent;color:inherit}
+.ovg-local-layer-tree{width:100%;min-width:0}
+.ovg-local-layer-tree .ovg-project-layer-row{display:flex;align-items:center;gap:4px;min-width:0;min-height:26px;padding:0 3px}
+.ovg-local-layer-tree .ovg-project-layer-row.active{background:var(--ovg-ui-panel);box-shadow:inset 2px 0 var(--ovg-ui-primary)}
+.ovg-local-layer-tree .qgis-layer-name{display:flex;align-items:center;justify-content:flex-start;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border:0}
+.ovg-local-layer-tree .qgis-layer-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-local-layer-tree .ovg-gis-symbol{width:24px;height:18px;flex:none}
+.ovg-local-layer-tree button.ovg-v2-button{min-height:22px;padding:2px 4px;margin:0;border:0;background:transparent}
+
+/* Keep the single managed checkpoint owner mounted across drawer switches. */
+.studio-diagnostics[hidden]{display:none!important;}

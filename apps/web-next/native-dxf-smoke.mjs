@@ -1,6 +1,10 @@
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {copyFileSync,mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
 import {parseDxf,blankDxf} from "./src/cad/native-dxf.ts";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
@@ -61,10 +65,8 @@ try{
  await modes.getByRole("button",{name:"GIS",exact:true}).click();
  await page.locator('.ovg-spatial-workspace[data-workspace-mode="gis"]').waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
- await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
- const docButton=page.locator(".ovg-cad-doc").filter({hasText:"Test.dxf"}).first();await docButton.waitFor();await docButton.click();
- await page.locator(".ovg-cad-version").first().waitFor();
- await page.getByRole("button",{name:"Mở & sửa",exact:true}).click();
+ // Returning to CAD resumes the verified document version.
+ await page.locator(".ovg-native-dxf").getByText("Test.dxf · v2",{exact:true}).waitFor();
  await page.getByText("Đã mở bản vẽ.",{exact:true}).waitFor();
  assert.equal(await page.locator('[data-dxf-entity="LINE"]').count(),1);
  let select=page.getByLabel("Đối tượng",{exact:true});await select.selectOption({label:await select.locator("option").nth(1).innerText()});
@@ -91,4 +93,21 @@ try{
  assert.deepEqual(parseDxf(versions[2].toString()).shapes[0].points,[[0,0],[25,10]]);
  assert.equal(versions[0].toString(),blankDxf);assert.equal(errors.length,0,errors.join("\n"));
  console.log("PASS native DXF create/edit, undo/redo, scoped dirty-draft recovery, save and source preservation");
+ if(process.env.OVG_TEST_API_BINARY){
+  const work=mkdtempSync(join(tmpdir(),"ovg-web-dxf-"));
+  try{
+   copyFileSync(new URL("../../fixtures/community-qa/cad-r2010-mm-export.json",import.meta.url),join(work,"request.json"));
+   const reply=execFileSync(resolve(process.env.OVG_TEST_API_BINARY),["--connector-transfer",work],{encoding:"utf8"});
+   assert.equal(JSON.parse(reply).ok,true);
+   versions.push(readFileSync(join(work,"result")));
+  }finally{rmSync(work,{recursive:true,force:true})}
+  await page.getByRole("button",{name:"Về kho CAD",exact:true}).click();
+  await page.getByRole("button",{name:"Mở & sửa",exact:true}).click();
+  await page.getByText(/Bản vẽ nhập vào: chỉ xem/).waitFor();
+  assert.equal(await page.locator('[data-dxf-entity="LWPOLYLINE"]').count(),1);
+  assert.match(await page.locator(".ovg-dxf-tools").innerText(),/tọa độ gốc CAD · mm/);
+  const layers=await page.getByLabel("Đối tượng",{exact:true}).locator("option").allTextContents();
+  assert.ok(layers.some(layer=>layer.includes("Đường_đo")));
+  console.log("PASS reopened native R2010 millimetre polyline and Vietnamese layer in Chromium");
+ }
 }finally{await browser.close()}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -49,7 +50,7 @@ def _manifest_wire(m: ExtensionManifestRecord) -> dict[str, Any]:
         "entity_schemas": m.entity_schemas,
         "ui_contributions": m.ui_contributions,
         "enabled": m.enabled,
-        "created_at": m.created_at.isoformat(),
+        "created_at": m.created_at.astimezone(UTC).isoformat(),
     }
 
 
@@ -69,9 +70,9 @@ def _act_wire(a: ProjectActivationRecord) -> dict[str, Any]:
         "extension_key": a.extension_key,
         "status": a.status,
         "revision": a.revision,
-        "activated_at": a.activated_at.isoformat(),
-        "disabled_at": a.disabled_at.isoformat() if a.disabled_at else None,
-        "updated_at": a.updated_at.isoformat(),
+        "activated_at": a.activated_at.astimezone(UTC).isoformat(),
+        "disabled_at": a.disabled_at.astimezone(UTC).isoformat() if a.disabled_at else None,
+        "updated_at": a.updated_at.astimezone(UTC).isoformat(),
     }
 
 
@@ -83,8 +84,8 @@ def _rec_wire(r: ExtensionDataRecord) -> dict[str, Any]:
         "payload": r.payload,
         "linked_layer_id": str(r.linked_layer_id) if r.linked_layer_id else None,
         "linked_feature_id": r.linked_feature_id,
-        "created_at": r.created_at.isoformat(),
-        "updated_at": r.updated_at.isoformat(),
+        "created_at": r.created_at.astimezone(UTC).isoformat(),
+        "updated_at": r.updated_at.astimezone(UTC).isoformat(),
         "manifest_id": str(r.manifest_id),
         "revision": r.revision,
         "operation_id": str(r.operation_id) if r.operation_id else None,

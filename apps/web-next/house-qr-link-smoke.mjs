@@ -8,6 +8,12 @@ const parsed=parseHouseQrFocus('?'+query);
 assert.deepEqual(parsed,{organizationId:org,projectId:project,sourceId:source,featureId:'Khảo sát nhà 9 & 10'});
 assert.deepEqual(captureHouseQrFocus('?'+query),parsed);
 assert.deepEqual(readHouseQrFocus(),parsed);
+const unicode=new URLSearchParams(query);
+unicode.set('hn_feature','🏠'.repeat(128));
+assert.equal(captureHouseQrFocus(unicode.toString())?.featureId,'🏠'.repeat(128));
+assert.equal(readHouseQrFocus()?.featureId,'🏠'.repeat(128));
+unicode.set('hn_feature','🏠'.repeat(129));
+assert.equal(parseHouseQrFocus(unicode.toString()),null);
 assert.equal(parseHouseQrFocus('?hn_org=%2F%2Fexample.com&'+query),null); // malformed first duplicate must be rejected.
 clearHouseQrFocus();assert.equal(readHouseQrFocus(),null);
 assert.equal(parseHouseQrFocus('?hn_org=invalid&hn_project='+project+'&hn_source='+source+'&hn_feature=test'),null);

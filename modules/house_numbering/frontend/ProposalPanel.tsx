@@ -14,13 +14,35 @@ import {
   type HouseNumberingBuildingLineage,
   type HouseNumberingProposal
 } from "./api";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { hnClient, uiError, withCsrf } from "./client";
 import { useReloadable } from "./hooks";
 
 type Props = { organizationId: string; projectId: string };
 
-export function ProposalPanel({ organizationId, projectId }: Props) {
+const statusNames = { draft: "Dự thảo", submitted: "Chờ duyệt", approved: "Đã duyệt nội bộ" } as const;
+const appendixBatchSize = 100;
+const qrBatchSize = 24;
+
+function BatchSelector({label, noun, count, size, offset, onSelect}: {
+  label: string; noun: string; count: number; size: number; offset: number; onSelect: (start: number) => void;
+}) {
+  if (count <= size) return null;
+  return <label>{label}<select value={offset} onChange={e => onSelect(Number(e.target.value))}>
+    {Array.from({length: Math.ceil(count / size)}, (_, batch) => {
+      const start = batch * size;
+      return <option key={start} value={start}>{noun} {start + 1}–{Math.min(start + size,count)} trong {count}</option>;
+    })}
+  </select></label>;
+}
+
+export function ProposalPanel(props: Props) {
+  return <ProjectProposals key={props.organizationId+"/"+props.projectId} {...props}/>;
+}
+
+function ProjectProposals({ organizationId, projectId }: Props) {
+  const selection = useRef(0);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
   const rules = useReloadable(
     () => listHouseNumberingRules(hnClient, organizationId, projectId),
     [organizationId, projectId]
@@ -37,6 +59,8 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
   const [queueStatus,setQueueStatus] = useState<"all"|"draft"|"submitted"|"approved">("all");
   const [queueOffset,setQueueOffset] = useState(0);
   const [qrOffset,setQrOffset] = useState(0);
+  const [appendixOffset, setAppendixOffset] = useState(0);
+  const [itemCount, setItemCount] = useState(0);
   const queue=useReloadable(()=>listHouseNumberingProposals(hnClient,organizationId,projectId,{
     ...(queueStatus==="all"?{}:{status:queueStatus}),offset:queueOffset,limit:100
   }),[organizationId,projectId,queueStatus,queueOffset]);
@@ -60,17 +84,19 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function guarded(action: () => Promise<void>) {
+  async function guarded(action: () => Promise<void>, selectedVersion?: number) {
     setError(null);
     try {
       await withCsrf(action);
     } catch (err) {
-      setError(await uiError(err));
+      const message = await uiError(err);
+      if (selectedVersion === undefined || selectedVersion === selection.current) setError(message);
     }
   }
 
   async function transition(action: "submit" | "withdraw" | "approve" | "reject") {
     if (!proposal) return;
+    const current = selection.current;
     await guarded(async () => {
       const updated = await transitionHouseNumberingProposal(
         hnClient,
@@ -83,20 +109,61 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
           comment: comment.trim() || null
         }
       );
-      setProposal(updated);
-      setQrOffset(0);
+      if (selection.current === current) {
+        setProposal(updated);
+        setQrOffset(0);
+        setNotice(`Phương án chuyển sang trạng thái: ${statusNames[updated.status]}.`);
+      }
       await queue.reload();
-      setNotice(`Phương án chuyển sang trạng thái: ${updated.status}.`);
-    });
+    }, current);
   }
 
-  async function openProposal(id:string){
+  function beginSelection(message: string) {
+    setPendingMessage(message);
+    setProposal(null);
+    setItemCount(0);
+    setAppendixOffset(0);
+    setComment("");
     setError(null);
-    try{
-      const result=await getHouseNumberingProposal(hnClient,organizationId,projectId,id);
-      setProposal(result.proposal);setQrOffset(0);
+    setNotice(null);
+    return ++selection.current;
+  }
+
+  async function openProposal(id: string) {
+    const current = beginSelection("Đang mở phương án…");
+    try {
+      const result = await getHouseNumberingProposal(hnClient, organizationId, projectId, id);
+      if (selection.current !== current) return;
+      setProposal(result.proposal);
+      setItemCount(result.items.length);
+      setQrOffset(0);
       setNotice(`Đã mở lại phương án ${id.slice(0,8)} · ${result.items.length} hồ sơ.`);
-    }catch(err){setError(await uiError(err));}
+    } catch (err) {
+      const message = await uiError(err);
+      if (selection.current === current) setError(message);
+    } finally {
+      if (selection.current === current) setPendingMessage(null);
+    }
+  }
+
+  async function createDraft() {
+    const current = beginSelection("Đang tạo dự thảo…");
+    try {
+      await guarded(async () => {
+        const result = await createHouseNumberingProposal(hnClient, organizationId, projectId, {
+          scope_kind: "route", scope_id: routeId, rule_id: ruleId, building_ids: selected
+        });
+        if (selection.current === current) {
+          setProposal(result.proposal);
+          setItemCount(result.items.length);
+          setQrOffset(0);
+          setNotice("Đã tạo phương án dự thảo. Có thể trình duyệt hoặc tải tài liệu đối soát.");
+        }
+        await queue.reload();
+      }, current);
+    } finally {
+      if (selection.current === current) setPendingMessage(null);
+    }
   }
 
   async function updatePlaque() {
@@ -201,7 +268,7 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
         </div>
         {queue.error && <p className="hn-error">Không tải được hàng đợi: {String(queue.error)}</p>}
         <div style={{maxHeight:230,overflow:"auto"}}><table className="hn-table"><thead><tr><th>Phương án</th><th>Trạng thái</th><th>Hồ sơ</th><th>Quy tắc</th><th></th></tr></thead><tbody>{(queue.data?.items??[]).map(r=><tr key={r.id}>
-          <td><code>{r.id.slice(0,8)}</code></td><td>{r.status}</td><td>{r.item_count}</td><td>{r.rule_version}</td>
+          <td><code>{r.id.slice(0,8)}</code></td><td>{statusNames[r.status]}</td><td>{r.item_count}</td><td>{r.rule_version}</td>
           <td><button className="hn-btn secondary" type="button" onClick={()=>void openProposal(r.id)}>Mở để xử lý</button></td>
         </tr>)}</tbody></table></div>
         <div className="hn-actions"><button type="button" className="hn-btn secondary" disabled={queueOffset===0} onClick={()=>setQueueOffset(Math.max(0,queueOffset-100))}>Trước</button>
@@ -257,28 +324,10 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
           <button
             className="hn-btn"
             type="button"
-            disabled={!routeId || !ruleId || !selected.length}
-            onClick={() =>
-              void guarded(async () => {
-                const result = await createHouseNumberingProposal(
-                  hnClient,
-                  organizationId,
-                  projectId,
-                  {
-                    scope_kind: "route",
-                    scope_id: routeId,
-                    rule_id: ruleId,
-                    building_ids: selected
-                  }
-                );
-                setProposal(result.proposal);
-                setQrOffset(0);
-                await queue.reload();
-                setNotice("Đã tạo phương án dự thảo. Có thể trình duyệt hoặc tải tài liệu đối soát.");
-              })
-            }
+            disabled={pendingMessage !== null || !routeId || !ruleId || !selected.length}
+            onClick={() => void createDraft()}
           >
-            Tạo draft
+            Tạo dự thảo
           </button>
           <button
             className="hn-btn"
@@ -325,10 +374,11 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
             />
           </label>
         </div>
+        {pendingMessage && <p role="status">{pendingMessage}</p>}
         {proposal ? (
           <p>
-            Proposal <code>{proposal.id}</code> ·{" "}
-            <span className="hn-badge">{proposal.status}</span> · revision{" "}
+            Phương án <code>{proposal.id}</code> ·{" "}
+            <span className="hn-badge">{statusNames[proposal.status]}</span> · Lần cập nhật{" "}
             {proposal.revision}
           </p>
         ) : null}
@@ -338,14 +388,19 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
           <div className="hn-actions">
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"decision")}>In dự thảo quyết định PDF</a>
             <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"register")}>Xuất danh sách số nhà Excel</a>
-            <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"appendix",{offset:qrOffset,limit:24})}>In phụ lục PDF (24 hồ sơ)</a>
           </div>
+          {itemCount > 0 && <div className="hn-form">
+            <BatchSelector label="Phạm vi phụ lục" noun="Hồ sơ" count={itemCount} size={appendixBatchSize} offset={appendixOffset} onSelect={setAppendixOffset}/>
+            <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"appendix",{offset:appendixOffset,limit:appendixBatchSize})}>Tải phụ lục PDF · hồ sơ {appendixOffset + 1}–{Math.min(appendixOffset + appendixBatchSize, itemCount)}</a>
+          </div>}
           {proposal.status==="approved" ? <>
             <p className="hn-muted">Mẫu biển QR chỉ lấy số nhà đã duyệt và còn hiệu lực. QR trỏ tới bản đồ GIS nội bộ, yêu cầu tài khoản có quyền truy cập.</p>
-            <div className="hn-form"><label>Trang in QR (24 biển/trang tải)<input aria-label="Lô QR bắt đầu từ" type="number" min={0} step={24} value={qrOffset} onChange={e=>setQrOffset(Math.max(0,Number(e.target.value)||0))}/></label>
-              <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"plates",{offset:qrOffset,limit:24})}>Tải tem QR PDF</a>
+            <div className="hn-form">
+              <BatchSelector label="Lô tem QR" noun="Tem" count={itemCount} size={qrBatchSize} offset={qrOffset} onSelect={setQrOffset}/>
+              <span>{Math.min(qrBatchSize,itemCount-qrOffset)} tem · {Math.ceil(Math.min(qrBatchSize,itemCount-qrOffset)/6)} trang A4</span>
+              <a className="hn-btn secondary" href={houseNumberingProposalPacketUrl(organizationId,projectId,proposal.id,"plates",{offset:qrOffset,limit:qrBatchSize})}>Tải tem QR PDF</a>
             </div>
-          </> : <p className="hn-warning">Chỉ mở chức năng tem QR sau khi phê duyệt phương án bằng quy tắc authoritative.</p>}
+          </> : <p className="hn-warning">Có thể in tem QR sau khi phương án được duyệt theo quy tắc có căn cứ ban hành.</p>}
         </div>}
       </section>
 
@@ -509,8 +564,8 @@ export function ProposalPanel({ organizationId, projectId }: Props) {
         </table>
       </section>
 
-      {notice ? <div className="hn-ok">{notice}</div> : null}
-      {error ? <div className="hn-error">{error}</div> : null}
+      {notice ? <div role="status" className="hn-ok">{notice}</div> : null}
+      {error ? <div role="alert" className="hn-error">{error}</div> : null}
     </>
   );
 }

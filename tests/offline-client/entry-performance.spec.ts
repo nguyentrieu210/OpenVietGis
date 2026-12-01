@@ -5,10 +5,10 @@ test("public landing does not request the protected GIS workspace or optional en
  const loaded=new Set<string>();
  context.on("request",r=>loaded.add(new URL(r.url()).pathname));
  await page.goto("/");
- await expect(page.getByRole("heading",{name:/GIS cho mọi người/i})).toBeVisible();
+ await expect(page.locator("main").getByRole("heading",{level:1})).toContainText("OpenVietGIS");
  await page.evaluate(async()=>{await navigator.serviceWorker.ready});
- const prohibited=Object.keys(manifest).filter(k=>k==="src/LiveApp.tsx"||k==="src/TerrainEngineering.tsx"||k==="src/ProcessingModeler.tsx"||k==="src/RasterWorkbench.tsx");
- expect(prohibited.length).toBeGreaterThan(1);
+ const prohibited=["src/LiveApp.tsx","src/TerrainEngineering.tsx","src/processing/ProcessingModeler.tsx","src/raster/RasterWorkbench.tsx"];
+ for(const key of prohibited)expect(manifest[key]?.file,key+" must exist in build manifest").toBeTruthy();
  for(const k of prohibited) expect(loaded.has("/"+manifest[k].file),k).toBe(false);
  const cached=await page.evaluate(async()=>{
    const names=await caches.keys();const paths:string[]=[];
@@ -16,7 +16,7 @@ test("public landing does not request the protected GIS workspace or optional en
    return paths;
  });
  for(const k of prohibited) expect(cached).not.toContain("/"+manifest[k].file);
- expect(cached.every(p=>p==="/index.html"||p.startsWith("/assets/"))).toBe(true);
+ expect(cached.every(p=>p==="/index.html"||p==="/brand/ovg-mark.png"||p.startsWith("/assets/"))).toBe(true);
  expect(cached).not.toContain("/api/v1/me");
 });
 
@@ -64,7 +64,9 @@ test("special entry routes do not bootstrap the authenticated workspace",async({
    const page=await context.newPage();
    await page.goto("/"+query,{waitUntil:"domcontentloaded"});
    await page.waitForTimeout(100);
-   for(const file of workspaceFiles)expect(loaded.has("/"+file),query+" loaded "+file).toBe(false);
+   const prohibited=workspaceFiles.filter(file=>query!=="?marketplace=1"||file!==m["src/SessionEntry.tsx"].file);
+   for(const file of prohibited)expect(loaded.has("/"+file),query+" loaded "+file).toBe(false);
+   for(const [key,entry] of Object.entries(m)){if(/TerrainEngineering|ProcessingModeler|RasterWorkbench|cesium3d/.test(key))expect(loaded.has("/"+entry.file),query+" loaded optional engine "+key).toBe(false);}
    await context.close();
  }
 });

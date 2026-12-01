@@ -6,3 +6,8 @@
 5. Run existing tests (`pnpm --filter @openvietgis/web-next test`, `cargo test --locked` in apps/mcp-rust for relevant changes, existing Rust workspace and e2e commands as defined by repo CI). Add targeted Playwright scenarios under tests/e2e. Confirm actual test config/environment before execution.
 6. Test keyboard, IME, screen reader, contrast, zoom and breakpoints; record WCAG findings, not automatic compliance. Run two-user negative authorization and concurrent edit tests against actual PostGIS. Capture timings on fixed fixtures.
 7. Update matrix V only after acceptance. Use DEV artifact + exact tree, merge after gates, smoke authorized live separately; rollback previous compatible frontend release if regression. No GuestStudio reinstatement.
+
+From the repository root, produce the command, route and capability inventory with
+`cargo run --locked -p qgis-parity -- inventory --out dist/qgis-parity/inventory.json`.
+Run `cargo run --locked -p qgis-parity -- check --inventory-only` to verify the mappings between matrix rows, tasks and source paths.
+Run `cargo run --locked -p qgis-parity -- check` for acceptance. Its exit status stays unsuccessful while any row has an outstanding blocker.

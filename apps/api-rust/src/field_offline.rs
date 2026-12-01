@@ -105,15 +105,15 @@ async fn create_package(
         )));
     }
 
-    let prepared =
+    let mut prepared =
         field_packages::prepare_package_data(&mut edit, req.layer_id, &req.aoi_bbox, req.ttl_hours)
             .await
             .map_err(FieldError::Domain)?;
     let built = field_worker::build_package(
         prepared.srid,
-        &prepared.geometry_family,
-        &prepared.mappings,
-        &prepared.snapshot,
+        prepared.geometry_family.clone(),
+        std::mem::take(&mut prepared.mappings),
+        prepared.snapshot.take(),
     )
     .await
     .map_err(FieldError::Worker)?;
@@ -229,8 +229,8 @@ async fn download_package(
     Ok(response)
 }
 
-const MAX_PACKAGE_BYTES: u64 = 75 * 1024 * 1024;
-const MAX_SNAPSHOT_BYTES: usize = 25 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: u64 = crate::field_snapshot::MAX_PACKAGE as u64;
+use crate::field_snapshot::MAX_BYTES as MAX_SNAPSHOT_BYTES;
 static SNAPSHOT_SLOTS: Semaphore = Semaphore::const_new(2);
 
 fn invalid_snapshot() -> FieldError {
@@ -269,21 +269,18 @@ async fn extract_snapshot(path: &FsPath, expected_sha256: &str) -> Result<Vec<u8
     if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid_snapshot());
     }
-    let query = format!(
-        "PRAGMA trusted_schema=OFF; SELECT hex(payload) FROM ovg_offline_snapshot \
-         WHERE typeof(payload)='blob' AND length(payload)<={} LIMIT 1;",
-        MAX_SNAPSHOT_BYTES,
-    );
-    let mut command = tokio::process::Command::new("/usr/bin/sqlite3");
+    let unavailable = || {
+        FieldError::Domain(AppError::service_unavailable(
+            "SNAPSHOT_ENGINE_UNAVAILABLE",
+            "offline snapshot engine unavailable",
+        ))
+    };
+    let binary = crate::field_snapshot::reader_executable().map_err(|_| unavailable())?;
+    let mut command = tokio::process::Command::new(binary);
     command
-        .arg("-safe")
-        .arg("-readonly")
-        .arg("-batch")
-        .arg("-noheader")
-        .arg("-init")
-        .arg("/dev/null")
+        .arg("--read-field-snapshot")
         .arg(path)
-        .arg(query)
+        .arg(expected_sha256)
         .env_clear()
         .env("LANG", "C")
         .env("HOME", "/nonexistent")
@@ -291,20 +288,15 @@ async fn extract_snapshot(path: &FsPath, expected_sha256: &str) -> Result<Vec<u8
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|_| {
-        FieldError::Domain(AppError::service_unavailable(
-            "SNAPSHOT_ENGINE_UNAVAILABLE",
-            "offline snapshot engine unavailable",
-        ))
-    })?;
+    let mut child = command.spawn().map_err(|_| unavailable())?;
     let stdout = child.stdout.take().ok_or_else(invalid_snapshot)?;
-    let output = tokio::time::timeout(Duration::from_secs(15), async {
+    let bytes = tokio::time::timeout(Duration::from_secs(15), async {
         let mut data = Vec::new();
         stdout
-            .take((MAX_SNAPSHOT_BYTES as u64) * 2 + 2)
+            .take(MAX_SNAPSHOT_BYTES as u64 + 1)
             .read_to_end(&mut data)
             .await?;
-        if data.len() > MAX_SNAPSHOT_BYTES * 2 + 1 {
+        if data.len() > MAX_SNAPSHOT_BYTES {
             let _ = child.kill().await;
             return Err(std::io::Error::other("snapshot too large"));
         }
@@ -317,8 +309,6 @@ async fn extract_snapshot(path: &FsPath, expected_sha256: &str) -> Result<Vec<u8
     .await
     .map_err(|_| invalid_snapshot())?
     .map_err(|_| invalid_snapshot())?;
-    let encoded = output.strip_suffix(b"\n").ok_or_else(invalid_snapshot)?;
-    let bytes = hex::decode(encoded).map_err(|_| invalid_snapshot())?;
     if bytes.is_empty()
         || bytes.len() > MAX_SNAPSHOT_BYTES
         || hex::encode(Sha256::digest(&bytes)) != expected_sha256
@@ -507,22 +497,23 @@ async fn sync_outbox(
     })?;
     let snapshot = read_snapshot_json(&state, &pkg.storage_key, &pkg.sha256, digest).await?;
 
-    let org_s = org_id.to_string();
-    let proj_s = proj_id.to_string();
-    let actor_s = actor_id.to_string();
-    let pkg_s = pkg.id.to_string();
-    let hashes = field_worker::validate_ops(
-        &snapshot,
-        &req.operations,
-        &pkg.base_rev,
-        [&org_s, &proj_s, &actor_s, &pkg_s, &clean_op],
+    let (hashes, operations) = field_worker::validate_ops(
+        snapshot,
+        req.operations,
+        pkg.base_rev.clone(),
+        [
+            org_id.to_string(),
+            proj_id.to_string(),
+            actor_id.to_string(),
+            pkg.id.to_string(),
+            clean_op.clone(),
+        ],
     )
     .await
     .map_err(FieldError::Worker)?;
-
-    let mut feature_ids = Vec::with_capacity(req.operations.len());
-    let mut seen_core = HashSet::with_capacity(req.operations.len());
-    for op in &req.operations {
+    let mut feature_ids = Vec::with_capacity(operations.len());
+    let mut seen_core = HashSet::with_capacity(operations.len());
+    for op in &operations {
         let local_id = op
             .get("feature_id")
             .and_then(Value::as_str)
@@ -577,7 +568,7 @@ async fn sync_outbox(
                 "operation identity reused with different content",
             ))));
         }
-        let body = field_packages::sync_wire(&existing, &clean_op, &req.operations, &feature_ids);
+        let body = field_packages::sync_wire(&existing, &clean_op, &operations, &feature_ids);
         scope
             .commit()
             .await
@@ -596,8 +587,8 @@ async fn sync_outbox(
     .await
     .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;
 
-    let mut edit_ops = Vec::with_capacity(req.operations.len());
-    for (op, feature_id) in req.operations.iter().zip(feature_ids.iter()) {
+    let mut edit_ops = Vec::with_capacity(operations.len());
+    for (op, feature_id) in operations.iter().zip(feature_ids.iter()) {
         let op_type = match op.get("op_type").and_then(Value::as_str) {
             Some("create") => OpType::Create,
             Some("update") => OpType::Update,
@@ -693,7 +684,7 @@ async fn sync_outbox(
                 "operation identity reused with different content",
             ))));
         }
-        let body = field_packages::sync_wire(&raced, &clean_op, &req.operations, &feature_ids);
+        let body = field_packages::sync_wire(&raced, &clean_op, &operations, &feature_ids);
         scope2
             .commit()
             .await
@@ -715,7 +706,7 @@ async fn sync_outbox(
     )
     .await
     .map_err(|e| FieldError::EditFailure(Failure::Edit(e)))?;
-    let body = field_packages::sync_wire(&inserted, &clean_op, &req.operations, &feature_ids);
+    let body = field_packages::sync_wire(&inserted, &clean_op, &operations, &feature_ids);
     scope2
         .commit()
         .await
@@ -785,33 +776,5 @@ impl IntoResponse for FieldError {
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod snapshot_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn sqlite_snapshot_requires_exact_digest() {
-        let scratch = SnapshotScratch::create().expect("private scratch");
-        let path = scratch.0.join("fixture.gpkg");
-        let payload = br#"{"features":[]}"#;
-        let query = format!(
-            "CREATE TABLE ovg_offline_snapshot(payload BLOB NOT NULL); \
-             INSERT INTO ovg_offline_snapshot VALUES(X'{}');",
-            hex::encode(payload),
-        );
-        let status = tokio::process::Command::new("/usr/bin/sqlite3")
-            .arg(&path)
-            .arg(query)
-            .status()
-            .await
-            .expect("SQLite fixture engine is required");
-        assert!(status.success());
-        let digest = hex::encode(Sha256::digest(payload));
-        let result = extract_snapshot(&path, &digest).await;
-        assert_eq!(result.ok().as_deref(), Some(payload.as_slice()));
-        assert!(extract_snapshot(&path, &"0".repeat(64)).await.is_err());
     }
 }

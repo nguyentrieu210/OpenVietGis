@@ -1,7 +1,9 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent,type WheelEvent} from "react";
+import {dxfUnitsLabel} from "../cad/native-dxf";
 import {nativeCad,type CadStroke,type CadEdit} from "./transport";
 export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handle:string;asset:string;revision:string;onChanged:()=>Promise<void>}){
  const [data,setData]=useState<CadStroke[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[selected,setSelected]=useState(""),[hidden,setHidden]=useState<Set<string>>(new Set());
+ const [unitCode,setUnitCode]=useState<number|null>(null);
  const generation=useRef(0),lock=useRef(false);
  const svg=useRef<SVGSVGElement>(null),space=useRef(false);
  const [view,setView]=useState({x:0,y:0,zoom:1});
@@ -44,7 +46,7 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
  const wheel=(e:WheelEvent<SVGSVGElement>)=>{if(drag.current||busy)return;const p=svgPoint(e.clientX,e.clientY);if(!p)return;
   setView(v=>{const zoom=Math.max(0.05,Math.min(100,v.zoom*Math.exp(-e.deltaY*0.0015))),ratio=zoom/v.zoom;return {zoom,x:p.x-300-(p.x-300-v.x)*ratio,y:p.y-190-(p.y-190-v.y)*ratio}})
  };
- const load=async()=>{if(busy||lock.current)return;const g=++generation.current;setBusy(true);setError("");try{const r=await nativeCad.preview(handle,asset,revision);if(g===generation.current){setData(r.strokes);setSha(r.sha256)}}catch(e){if(g===generation.current){setData([]);setError(String(e))}}finally{if(g===generation.current)setBusy(false)}};
+ const load=async()=>{if(busy||lock.current)return;const g=++generation.current;setBusy(true);setError("");try{const r=await nativeCad.preview(handle,asset,revision);if(g===generation.current){setData(r.strokes);setUnitCode(r.unit_code??null);setSha(r.sha256)}}catch(e){if(g===generation.current){setData([]);setError(String(e))}}finally{if(g===generation.current)setBusy(false)}};
  const entity=data.find(s=>s.handle===selected);
  const modes:CadEdit["type"][]=["translate",...(entity?.kind==="LWPOLYLINE"||entity?.kind==="HATCH"?["vertex" as const]:[]),...(entity?.kind==="ARC"||entity?.kind==="CIRCLE"?["radius" as const]:[]),...(entity?.kind==="ARC"?["arc_angles" as const]:[]),...(entity?.kind==="INSERT"?["block_transform" as const]:[])];
  const move=async()=>{if(lock.current||busy||!entity||!sha||!modes.includes(mode)||values.some(v=>!v.trim()))return;const n=values.map(Number);if(n.some(v=>!Number.isFinite(v)))return;
@@ -60,7 +62,7 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
   try{await nativeCad.reshape(handle,asset,revision,sha,entity.handle,edit);if(g===generation.current){setData([]);setSha("");setSelected("");await onChanged()}}
   catch(e){if(g===generation.current)setError(String(e))}finally{lock.current=false;if(g===generation.current)setBusy(false)}
  };
- return <details><summary>Chỉnh sửa CAD XY mở rộng</summary><p>Toạ độ CAD gốc, chưa gán CRS. Arc/Circle được lấy mẫu để hiển thị; hatch đặc và block có giới hạn. Chỉnh sửa tọa độ gốc, bán kính, góc hoặc block transform theo kiểu entity; tạo phiên bản mới, không ghi từ đường lấy mẫu.</p>
+ return <details><summary>Chỉnh sửa CAD XY mở rộng</summary><p>Tọa độ CAD gốc{data.length>0&&" · "+dxfUnitsLabel(unitCode)}, chưa gán CRS. Arc/Circle được lấy mẫu để hiển thị; hatch đặc và block có giới hạn. Chỉnh sửa tọa độ gốc, bán kính, góc hoặc block transform theo kiểu entity; tạo phiên bản mới, không ghi từ đường lấy mẫu.</p>
  <button disabled={busy} onClick={()=>void load()}>Đọc DXF</button>
  {data.length>0&&<><div>{layers.map(l=><label key={l} style={{marginRight:8}}><input type="checkbox" checked={!hidden.has(l)} onChange={()=>setHidden(old=>{const n=new Set(old);if(n.has(l))n.delete(l);else n.add(l);return n})}/>{l}</label>)}</div>
  <p>Kéo entity để dịch chuyển nháp. Giữ Space hoặc nút giữa để pan; cuộn để zoom. Bấm lưu mới ghi bản CAD.</p>

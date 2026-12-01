@@ -52,11 +52,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Check evidence gate tests
-        run: python3 -m unittest discover -s infra/mobile/release -p 'test_*.py'
+        run: cargo test --locked --manifest-path infra/mobile/release/tooling/Cargo.toml
       - name: Record exact candidate evidence gaps
         run: |
           mkdir -p "$RUNNER_TEMP/w7"
-          python3 infra/mobile/release/check_gate.py --root specs/073-native-mobile-platform --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/w7/gate.json"
+          cargo run --quiet --locked --manifest-path "$GITHUB_WORKSPACE/infra/mobile/release/tooling/Cargo.toml" -- check-gate --root specs/073-native-mobile-platform --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/w7/gate.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

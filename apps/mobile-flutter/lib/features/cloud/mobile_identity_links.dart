@@ -11,7 +11,7 @@ final class MobileIdentityLinks {
  MobileGrantAttempt? _attempt;
  int _generation=0;
  bool _opening=false;
- MobileIdentityLinks({MethodChannel? channel,bool iosCandidate=false}):_iosCandidate=iosCandidate,_channel=channel??const MethodChannel('org.openvietgis/mobile_identity_links');
+ MobileIdentityLinks({MethodChannel? channel,this._iosCandidate=false}):_channel=channel??const MethodChannel('org.openvietgis/mobile_identity_links');
  Future<bool> available(Uri origin)async{
   try{
    if(Platform.isIOS){
@@ -54,6 +54,10 @@ final class MobileIdentityLinks {
   _generation++;_opening=false;
   _attempt?.cancel();_attempt=null;
   try{await _channel.invokeMethod<void>('cancel');}
-  on MissingPluginException{}on PlatformException{}
+  on MissingPluginException {
+   // The local attempt is already invalid when the host has no link channel.
+  } on PlatformException {
+   // A late native callback cannot match the canceled attempt.
+  }
  }
 }

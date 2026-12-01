@@ -10,7 +10,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:openvietgis_mobile/features/map/local_tile_server.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 import 'package:openvietgis_mobile/features/survey/survey_form.dart';
+import 'package:openvietgis_mobile/features/survey/save_waypoint.dart';
+import 'package:openvietgis_mobile/features/survey/photo_reference_form.dart';
 import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
+import 'package:openvietgis_mobile/features/map/survey_gps_panel.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
 
 const _source='local';
@@ -280,6 +283,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       final action=await showModalBottomSheet<String>(context:context,isScrollControlled:true,builder:(sheet)=>SafeArea(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         ListTile(title:Text(vi?'Đối tượng đã chọn':'Selected feature'),subtitle:Text('${d.type} · ${d.vertexCount} · $id')),
         ListTile(leading:const Icon(Icons.info_outline),title:Text(vi?'Thông tin thuộc tính':'Attributes'),onTap:()=>Navigator.pop(sheet,'info')),
+        if(d.type=='Point')ListTile(leading:const Icon(Icons.flag_outlined),title:Text(vi?'Mốc đo ảnh':'Photo survey marker'),onTap:()=>Navigator.pop(sheet,'photo')),
         ListTile(leading:const Icon(Icons.edit_location_alt_outlined),title:Text(vi?'Chỉnh sửa đỉnh':'Edit vertices'),subtitle:Text(vi?'Giữ nguyên cấu trúc phần/vòng':'Preserve parts and rings'),onTap:()=>Navigator.pop(sheet,'edit')),
         ListTile(leading:const Icon(Icons.call_split),enabled:d.type=='LineString'&&d.paths.single.length>2,title:Text(vi?'Tách đường tại đỉnh':'Split line at vertex'),onTap:d.type=='LineString'&&d.paths.single.length>2?()=>Navigator.pop(sheet,'split'):null),
         ListTile(leading:const Icon(Icons.merge_type),enabled:d.type=='LineString',title:Text(vi?'Nối hai đường':'Merge lines'),onTap:d.type=='LineString'?()=>Navigator.pop(sheet,'merge'):null),
@@ -293,6 +297,18 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
           _vertices..clear()..addAll(d.paths.first.map((p)=>LatLng(p[1],p[0])));
         });
         widget.onDraftChanged?.call(true);await _preview();
+      }else if(action=='photo'){
+        final original=Map<String,dynamic>.from(detail['attributes'] as Map);
+        if(original.containsKey('photo_ref_version')&&original['photo_ref_version']!=1){
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Phiên bản sổ mốc chưa được hỗ trợ.':'Unsupported marker version.')));return;
+        }
+        final saved=await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>PhotoReferenceForm(attributes:original,vi:vi,save:(attrs)async{
+          if(!mounted||scope!=c.selected||_selected!=id)throw StateError('WORKSPACE_CHANGED');
+          await c.updateAttributes(id,revision,jsonEncode(attrs));
+        }));
+        if(mounted&&saved==true&&scope==c.selected){ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content:Text(vi?'Đã lưu mốc đo ảnh.':'Photo survey marker saved.'),
+          action:widget.onSurvey==null?null:SnackBarAction(label:vi?'Sổ khảo sát':'Survey book',onPressed:widget.onSurvey!)));}
       }else if(action=='info'){
         await showDialog<void>(context:context,builder:(dialog)=>AlertDialog(title:Text(vi?'Thuộc tính':'Attributes'),content:SingleChildScrollView(child:SelectableText(const JsonEncoder.withIndent('  ').convert(detail['attributes']))),actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(vi?'Đóng':'Close'))]));
       }else if(action=='delete'){
@@ -328,15 +344,18 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
   }
   Future<void> _startDraft()async{
     final vi=widget.controller.vi;
-    final kind=await showModalBottomSheet<String>(context:context,builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+    final kind=await showModalBottomSheet<String>(context:context,isScrollControlled:true,showDragHandle:true,builder:(sheet)=>SafeArea(child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(sheet).height*.72),child:ListView(shrinkWrap:true,children:[
+      for(final tool in [('point',Icons.place_outlined,vi?'Tạo điểm':'Create point'),('line',Icons.timeline,vi?'Vẽ đường':'Draw line'),('polygon',Icons.pentagon_outlined,vi?'Vẽ vùng':'Draw polygon')])
+        ListTile(leading:Icon(tool.$2),title:Text(tool.$3),onTap:()=>Navigator.pop(sheet,tool.$1)),
+      const Divider(height:1),
       ListTile(leading:const Icon(Icons.straighten),title:Text(vi?'Đo khoảng cách':'Measure distance'),onTap:()=>Navigator.pop(sheet,'measure')),
       ListTile(leading:const Icon(Icons.crop_square),title:Text(vi?'Đo diện tích / chu vi':'Measure area / perimeter'),onTap:()=>Navigator.pop(sheet,'measure_area')),
       ListTile(leading:const Icon(Icons.navigation_outlined),title:Text(vi?'Dẫn hướng điểm mốc':'Waypoint guidance'),onTap:()=>Navigator.pop(sheet,'navigate')),
       if(widget.onSurvey!=null)ListTile(leading:const Icon(Icons.gps_fixed),title:Text(vi?'Điểm mốc / Tracklog':'Waypoints / Tracklog'),onTap:()=>Navigator.pop(sheet,'survey')),
-      for(final item in ['point','line','polygon'])ListTile(title:Text(item=='point'?(vi?'Điểm':'Point'):item=='line'?(vi?'Đường':'Line'):(vi?'Vùng':'Polygon')),onTap:()=>Navigator.pop(sheet,item)),
-      ListTile(title:Text(vi?'Undo / Hoàn tác':'Undo'),onTap:()=>Navigator.pop(sheet,'undo')),
-      ListTile(title:Text(vi?'Redo / Làm lại':'Redo'),onTap:()=>Navigator.pop(sheet,'redo')),
-    ])));
+      const Divider(height:1),
+      ListTile(leading:const Icon(Icons.undo),title:Text(vi?'Hoàn tác':'Undo'),onTap:()=>Navigator.pop(sheet,'undo')),
+      ListTile(leading:const Icon(Icons.redo),title:Text(vi?'Làm lại':'Redo'),onTap:()=>Navigator.pop(sheet,'redo')),
+    ]))));
     if(!mounted||_rasterBusy||!_foreground)return;
     if((kind=='undo'||kind=='redo')&&mounted){
       try{await widget.controller.history(kind=='redo');}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(vi?'Không thực hiện được lịch sử chỉnh sửa':'Unable to apply edit history')));}
@@ -399,8 +418,25 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(fix!=null&&_destination!=null&&(fix.longitude-_destination!.longitude).abs()<180){'type':'Feature','properties':{'kind':'guide'},'geometry':{'type':'LineString','coordinates':[[fix.longitude,fix.latitude],[_destination!.longitude,_destination!.latitude]]}},
     ]});
   }
-  Future<void> _locate()async{
-    if(_locating||!_foreground||!_loaded)return;
+  Future<void> _surveyGps() async {
+    final c=widget.controller, scope=c.selected;
+    final fix=await showModalBottomSheet<Position>(context:context,isScrollControlled:true,
+      builder:(sheet)=>SurveyGpsPanel(vi:c.vi,initial:_fix,acquire:()=>_locate(center:false),
+        error:()=>_gpsError,onChoose:c.ready&&!c.busy&&_drawing==null&&!_editingBusy?(p){
+          if(ModalRoute.of(sheet)?.isCurrent==true)Navigator.pop(sheet,p);
+        }:null));
+    if(!mounted||fix==null||!_foreground||scope!=c.selected||!identical(_fix,fix))return;
+    final epoch=_locationEpoch;
+    try{
+      final id=await saveWaypoint(context,c,fix,stillActive:()=>_foreground&&epoch==_locationEpoch&&_drawing==null);
+      if(!mounted||id==null||scope!=c.selected)return;
+      setState(()=>_selected=id);
+      c.focus(fix.longitude,fix.latitude);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(c.vi?'Đã lưu điểm vào dự án':'Waypoint saved to project')));
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
+  }
+  Future<Position?> _locate({bool center=true})async{
+    if(_locating||!_foreground||!_loaded)return null;
     final epoch=++_locationEpoch;
     _fixExpiry?.cancel();
     setState((){_locating=true;_gpsError=null;_fix=null;});
@@ -411,19 +447,29 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(permission==LocationPermission.denied)permission=await Geolocator.requestPermission();
       if(permission!=LocationPermission.whileInUse&&permission!=LocationPermission.always)throw StateError('LOCATION_PERMISSION_DENIED');
       final p=await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:20)));
-      if(!mounted||!_foreground||epoch!=_locationEpoch)return;
-      if(DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
+      if(!mounted||!_foreground||epoch!=_locationEpoch)return null;
+      final remaining=freshFixRemaining(p.timestamp,DateTime.now());
+      if(remaining==Duration.zero)throw StateError('STALE_FIX');
       setState(()=>_fix=p);
-      _fixExpiry=Timer(const Duration(seconds:30),(){
+      _fixExpiry=Timer(remaining,(){
         if(!mounted||epoch!=_locationEpoch)return;
         setState(()=>_fix=null);
         unawaited(_gpsMarker().catchError((Object _){}));
       });
       await _gpsMarker();
-      if(!mounted||!_foreground||epoch!=_locationEpoch)return;
-      await _map?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(p.latitude,p.longitude),16));
-    }catch(_){
-      if(mounted&&epoch==_locationEpoch)setState(()=>_gpsError=widget.controller.vi?'Không lấy được GPS · kiểm tra quyền và tín hiệu':'GPS unavailable · check permission and signal');
+      if(!mounted||!_foreground||epoch!=_locationEpoch)return null;
+      if(center)await _map?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(p.latitude,p.longitude),16));
+      return p;
+    }catch(e){
+      final vi=widget.controller.vi;
+      final message=switch(e){
+        StateError(message:'GPS_DISABLED')=>vi?'Hãy bật dịch vụ vị trí để lấy GPS.':'Turn on location services to read GPS.',
+        StateError(message:'LOCATION_PERMISSION_DENIED')=>vi?'Cần quyền vị trí khi sử dụng ứng dụng.':'Allow location while using the app.',
+        StateError(message:'STALE_FIX')=>vi?'Vị trí đã cũ. Hãy lấy lại GPS tại điểm khảo sát.':'Position expired. Read GPS again at the survey point.',
+        _=>vi?'Chưa lấy được vị trí. Kiểm tra tín hiệu rồi thử lại.':'Position unavailable. Check the signal and try again.',
+      };
+      if(mounted&&epoch==_locationEpoch)setState(()=>_gpsError=message);
+      return null;
     }finally{if(mounted&&epoch==_locationEpoch)setState(()=>_locating=false);}
   }
   bool get _isMeasurement=>_drawing=='measure'||_drawing=='measure_area';
@@ -449,7 +495,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       return '${(result['distance_m'] as num).toStringAsFixed(2)} m · WGS84';
     }
     final area=result['area_m2'] as num,perimeter=result['perimeter_m'] as num;
-    return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n'+(vi?'Chu vi':'Perimeter')+': ${perimeter.toStringAsFixed(2)} m · WGS84';
+    return '${area.toStringAsFixed(2)} m² · ${(area/10000).toStringAsFixed(4)} ha\n${vi?'Chu vi':'Perimeter'}: ${perimeter.toStringAsFixed(2)} m · WGS84';
   }
   Future<void> _coordinateVertex()async{
     final c=widget.controller,vi=c.vi,scope=c.selected;
@@ -693,7 +739,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
         SwitchListTile(title:Text(vi?'Điểm':'Points'),value:points,onChanged:(v)=>update(()=>points=v)),
         SwitchListTile(title:Text(vi?'Đường':'Lines'),value:lines,onChanged:(v)=>update(()=>lines=v)),
         SwitchListTile(title:Text(vi?'Vùng':'Polygons'),value:polygons,onChanged:(v)=>update(()=>polygons=v)),
-        Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF'+c.substring(1),radix:16))))]),
+        Wrap(spacing:8,children:[for(final c in _palette)ChoiceChip(label:Text(c),selected:color==c,onSelected:(_)=>update(()=>color=c),avatar:CircleAvatar(backgroundColor:Color(int.parse('FF${c.substring(1)}',radix:16))))]),
         ListTile(title:Text(vi?'Kích thước điểm':'Point size'),subtitle:Slider(value:pointSize,min:3,max:16,onChanged:(v)=>update(()=>pointSize=v)),trailing:Text(pointSize.toStringAsFixed(0))),
         ListTile(title:Text(vi?'Độ rộng nét':'Line width'),subtitle:Slider(value:lineWidth,min:1,max:8,onChanged:(v)=>update(()=>lineWidth=v)),trailing:Text(lineWidth.toStringAsFixed(1))),
       ]),
@@ -793,7 +839,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       Positioned(top:58,bottom:84,right:8,child:SafeArea(child:Align(alignment:Alignment.topRight,child:SingleChildScrollView(
         child:Card(margin:EdgeInsets.zero,child:Column(mainAxisSize:MainAxisSize.min,children:[
           control(Icons.explore_outlined,vi?'Hướng Bắc':'North',_loaded?()=>unawaited(_moveCamera(north:true)):null),
-          control(Icons.gps_fixed,vi?'Thông tin GPS':'GPS information',_loaded&&!_locating?()=>unawaited(_locate()):null),
+          control(Icons.gps_fixed,vi?'Thông tin GPS':'GPS information',_loaded&&!_locating?_surveyGps:null),
           control(Icons.add,vi?'Phóng to':'Zoom in',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom+1))),
           control(Icons.remove,vi?'Thu nhỏ':'Zoom out',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom-1))),
           Padding(padding:const EdgeInsets.all(6),child:Text(zoom==null?'Z —':'Z${zoom.toStringAsFixed(1)}')),

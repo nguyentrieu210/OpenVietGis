@@ -63,6 +63,7 @@ pub(super) struct Profile {
 
 #[derive(Clone)]
 pub(super) struct VerifiedRelease {
+    pub publisher_name: String,
     pub metadata: Value,
     pub document: Vec<u8>,
     pub manifest: Value,
@@ -209,7 +210,7 @@ fn verified_all(
         let digest = verify_bundle_integrity(&b, &trust)?;
         // A signature is not runtime qualification. Only expose metadata;
         // contribution and assets remain server-side until broker/host integration.
-        items.push(VerifiedRelease { metadata: json!({"envelope":e,"release_digest":digest,"catalog_epoch":epoch,"runtime_available":false,
+        items.push(VerifiedRelease { publisher_name:legacy.publisher_name.clone(), metadata: json!({"envelope":e,"release_digest":digest,"catalog_epoch":epoch,"runtime_available":false,
             "publisher_signature":r.publisher_signature,"operator_signature":r.operator_signature}), document: contribution, manifest:legacy.manifest.clone(), commercial_policy:None });
     }
     items.sort_by(|a, b| {
@@ -438,18 +439,30 @@ struct Snapshot {
     search: Vec<String>,
     trust: Option<VerifiedTrust>,
 }
+fn catalog_text(value: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    value
+        .to_lowercase()
+        .replace('đ', "d")
+        .nfd()
+        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .collect()
+}
+
 impl Snapshot {
     fn new(items: Vec<VerifiedRelease>, trust: Option<VerifiedTrust>) -> Self {
         let search = items
             .iter()
             .map(|r| {
-                ["extension_key", "display_name", "description", "version"]
-                    .into_iter()
-                    .filter_map(|f| r.manifest[f].as_str())
-                    .chain(r.metadata["envelope"]["publisher_id"].as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase()
+                catalog_text(
+                    &["extension_key", "display_name", "description", "version"]
+                        .into_iter()
+                        .filter_map(|f| r.manifest[f].as_str())
+                        .chain(r.metadata["envelope"]["publisher_id"].as_str())
+                        .chain(std::iter::once(r.publisher_name.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
             })
             .collect();
         Self {
@@ -608,7 +621,8 @@ fn search_page(
     limit: usize,
     id: &str,
 ) -> Value {
-    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let query = catalog_text(query);
+    let terms: Vec<_> = query.split_whitespace().collect();
     let mut total = 0usize;
     let mut items = Vec::new();
     for (row, text) in s.items.iter().zip(&s.search) {
@@ -616,7 +630,10 @@ fn search_page(
             continue;
         }
         if total >= offset && items.len() < limit {
-            items.push(public_metadata(row));
+            let mut metadata = public_metadata(row);
+            metadata["display_name"] = row.manifest["display_name"].clone();
+            metadata["publisher_name"] = json!(row.publisher_name);
+            items.push(metadata);
         }
         total += 1;
     }
@@ -875,6 +892,10 @@ mod tests {
                 row.metadata["envelope"]["extension_key"] = json!(k);
                 row.manifest["extension_key"] = json!(k);
                 row.manifest["display_name"] = json!(format!("Load {i:04}"));
+                row.publisher_name = "Đội Đo Đạc".into();
+                if i == 123 {
+                    row.metadata["envelope"]["platforms"] = json!(["web", "android", "ios"]);
+                }
                 row
             })
             .collect();
@@ -892,6 +913,19 @@ mod tests {
         assert!(last["next_offset"].is_null());
         let filtered = search_page(&snapshot, &p, &api, "LOAD 0123", 0, 25, "fixture");
         assert_eq!(filtered["total"], 1);
+        let cross_field = search_page(&snapshot, &p, &api, "do dac 0123", 0, 25, "fixture");
+        assert_eq!(cross_field, filtered);
+        assert_eq!(filtered["items"][0]["display_name"], "Load 0123");
+        assert_eq!(filtered["items"][0]["publisher_name"], "Đội Đo Đạc");
+        for host in ["android", "ios"] {
+            let mobile = Profile {
+                host: host.into(),
+                api: p.api.clone(),
+            };
+            let page = search_page(&snapshot, &mobile, &api, "do dac", 0, 25, "fixture");
+            assert_eq!(page["total"], 1);
+            assert_eq!(page["items"], filtered["items"]);
+        }
     }
     #[test]
     fn incompatible_release_is_still_verified_before_checkpoint() {

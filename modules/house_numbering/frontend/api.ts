@@ -235,6 +235,7 @@ export type HouseNumberingExport = {
   byte_size: number;
   sha256: string;
   record_count: number;
+  feature_count?: number;
   include_private: boolean;
 };
 
@@ -638,7 +639,7 @@ export async function importHouseNumberingEvidence(
   return client.request<{
     batch: Record<string, unknown>;
     replayed: boolean;
-    rejections: Array<Record<string, unknown>>;
+    rejections: Array<{row: number; reasons: string[]}>;
   }>(`${base(orgId, projectId)}/imports`, { method: "POST", body: form });
 }
 export function listHouseNumberingImports(client: ApiClient, orgId: string, projectId: string) {
