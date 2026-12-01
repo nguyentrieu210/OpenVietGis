@@ -8,6 +8,7 @@
 
 pub mod domain;
 pub mod managed;
+mod rebase;
 pub mod team;
 
 use std::collections::HashSet;
@@ -123,6 +124,7 @@ pub struct EditScope<'a> {
     credential_id: Option<Uuid>,
     scoped: bool,
     desktop_session: Option<Uuid>,
+    web_human_session: Option<Uuid>,
     guard: Guard,
     organization_status: Option<String>,
     project: Option<(String, Option<Uuid>)>,
@@ -422,6 +424,7 @@ impl<'a> EditScope<'a> {
             credential_id: None,
             scoped,
             desktop_session: None,
+            web_human_session: mobile.is_none().then_some(session_id),
             guard,
             organization_status,
             project,
@@ -540,6 +543,7 @@ impl<'a> EditScope<'a> {
             credential_id: Some(auth.credential_id),
             scoped: false,
             desktop_session: None,
+            web_human_session: None,
             guard,
             organization_status,
             project,
@@ -805,7 +809,7 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false).await
+        self.commit_inner(source_id, request, None, false, false).await
     }
 
     /// Opt-in transactional polygon overlap protection for an unrestricted editor.
@@ -814,7 +818,17 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, true).await
+        self.commit_inner(source_id, request, None, true, false).await
+    }
+
+    /// Versioned opt-in profile. Only the existing authorized changeset
+    /// transaction may apply the effective attribute merge.
+    pub async fn commit_changeset_rebase_attributes_v1(
+        &mut self,
+        source_id: Uuid,
+        request: CommitRequest,
+    ) -> Result<Value, EditError> {
+        self.commit_inner(source_id, request, None, false, true).await
     }
 
     /// Commit the inverse of the latest changeset as a new `reverted` changeset.
@@ -866,7 +880,7 @@ impl<'a> EditScope<'a> {
                 .unwrap_or_else(|| format!("Revert changeset {changeset_id}")),
             operations,
         };
-        self.commit_inner(source_id, request, Some(changeset_id), false)
+        self.commit_inner(source_id, request, Some(changeset_id), false, false)
             .await
     }
 
@@ -1088,11 +1102,51 @@ impl<'a> EditScope<'a> {
     async fn commit_inner(
         &mut self,
         source_id: Uuid,
-        request: CommitRequest,
+        mut request: CommitRequest,
         reverted_from: Option<Uuid>,
         prevent_overlap: bool,
+        rebase_attributes: bool,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
+        if rebase_attributes {
+            // This initial profile is deliberately limited to unrestricted
+            // human Web changesets. Native lease/session and scoped profiles
+            // require separate end-to-end qualification.
+            if self.scoped
+                || self.credential_id.is_some()
+                || self.desktop_session.is_some()
+                || self.web_human_session.is_none()
+                || self.guard != Guard::ScopedAllowed
+                || prevent_overlap
+                || reverted_from.is_some()
+            {
+                return Err(EditError::forbidden(
+                    "REBASE_PROFILE_FORBIDDEN",
+                    "attribute rebase is unavailable for this authorization profile",
+                ));
+            }
+            rebase::validate_request(&request)?;
+            // Recheck web identity after acquiring the canonical project
+            // write guards. Native or service credentials cannot use this profile.
+            let session = self.web_human_session.ok_or(EditError::InvalidRequest)?;
+            let current: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM identity.web_sessions s
+                    JOIN identity.users u ON u.id=s.user_id
+                    JOIN identity.identity_links l ON l.id=s.identity_link_id AND l.user_id=u.id
+                    WHERE s.id=$1 AND u.id=$2 AND u.status='active'
+                      AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+                )",
+            )
+            .bind(session)
+            .bind(self.actor_id)
+            .fetch_one(&mut **self.tx.tx_mut())
+            .await
+            .map_err(db_error)?;
+            if !current {
+                return Err(EditError::detail(401, "authentication required"));
+            }
+        }
         if prevent_overlap && self.scoped {
             return Err(gis_denied());
         }
@@ -1180,7 +1234,9 @@ impl<'a> EditScope<'a> {
             reverted_from,
         )?;
 
-        let digest = if prevent_overlap {
+        let digest = if rebase_attributes {
+            domain::sha256_py_json(&json!({"request": digest, "rebase_policy": rebase::REBASE_POLICY}))
+        } else if prevent_overlap {
             domain::sha256_py_json(&json!({"request": digest, "prevent_overlap": true}))
         } else {
             digest
@@ -1319,7 +1375,7 @@ impl<'a> EditScope<'a> {
         let content_revision: String = get(&source, "content_revision")?;
         let schema_revision: String = get(&source, "schema_revision")?;
 
-        if content_revision != request.base_content_revision {
+        if content_revision != request.base_content_revision && !rebase_attributes {
             return Err(EditError::conflict(
                 "STALE_CONTENT_REVISION",
                 "stale content revision; refresh and reapply your local draft",
@@ -1356,6 +1412,22 @@ impl<'a> EditScope<'a> {
                 "STALE_SCHEMA_REVISION",
                 "source field schema does not match its current revision",
             ));
+        }
+        if rebase_attributes {
+            if stored_crs != 4326 {
+                return Err(EditError::validation(
+                    "REBASE_PROFILE_UNSUPPORTED",
+                    "the initial attribute rebase profile requires native WGS84",
+                ));
+            }
+            self.prepare_attribute_rebase(
+                source_id,
+                &mut request,
+                &content_revision,
+                catalog_revision,
+                &schema_revision,
+                &fields,
+            ).await?;
         }
         let now = Utc::now().trunc_subsecs(6);
 
@@ -1693,6 +1765,19 @@ impl<'a> EditScope<'a> {
         .map_err(db_error)?;
 
         let audit_id = Uuid::new_v4();
+        let mut audit_metadata = json!({
+            "operation_id": redact_audit_value(&op_id),
+            "request_sha256": digest,
+            "operation_count": prepared.len(),
+            "base_content_revision": content_revision,
+            "base_schema_revision": schema_revision,
+            "submitted_schema_revision": request.base_schema_revision,
+            "resulting_content_revision": new_content,
+        });
+        if rebase_attributes {
+            audit_metadata["rebase_policy"] = json!(rebase::REBASE_POLICY);
+            audit_metadata["submitted_content_revision"] = json!(request.base_content_revision);
+        }
         sqlx::query(
             "INSERT INTO audit.audit_events (
                  id, organization_id, actor_type, actor_id, actor_display_snapshot,
@@ -1705,15 +1790,7 @@ impl<'a> EditScope<'a> {
         .bind(self.actor_id)
         .bind(&self.display_name)
         .bind(source_id)
-        .bind(json!({
-            "operation_id": redact_audit_value(&op_id),
-            "request_sha256": digest,
-            "operation_count": prepared.len(),
-            "base_content_revision": content_revision,
-            "base_schema_revision": schema_revision,
-            "submitted_schema_revision": request.base_schema_revision,
-            "resulting_content_revision": new_content,
-        }))
+        .bind(audit_metadata)
         .bind(now)
         .bind(actor_type)
         .execute(&mut **self.tx.tx_mut())

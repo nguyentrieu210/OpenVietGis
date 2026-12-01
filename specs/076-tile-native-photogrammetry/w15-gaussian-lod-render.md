@@ -1,2 +1,0 @@
-# W15 Gaussian package preview integration
-Adds manifest opening with host-retained SHA256, validated LOD frontier and bounded verified node loading into existing CPU reference renderer. Charges separate renderer budget, estimated manifest/selection overhead, temporary shard decode and selected primitives. No full model read for each view, but selected primitives remain in RAM for global depth sort. No GPU renderer, actual interactive viewer, frustum culling, or visual qualification. Existing synthetic test expanded, not run.

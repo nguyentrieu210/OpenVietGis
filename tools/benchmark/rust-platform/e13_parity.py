@@ -53,6 +53,6 @@ for key,values in {"v":["12.50",12.5,"-0","0.1234567890123456789",None],
 keys=("actor_id","organization_id","project_id","package_id","source_id","client_operation_id")
 data={"snapshot": s,"cases": cases,"scope": list(map(str,scope)),
           "core_id": offline_core_feature_id(**dict(zip(keys,scope)))}
-out=ROOT/"specs/064-rust-platform/evidence/e13-fixtures.json"
+out=ROOT/"fixtures/rust-platform/e13-fixtures.json"
 out.write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
 print(len(cases),"reference cases",sorted({x["expected"] for x in cases}))

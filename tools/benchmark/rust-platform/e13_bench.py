@@ -26,7 +26,7 @@ def pct(values, p):
     import math
     return sorted(values)[max(0, math.ceil(len(values)*p)-1)]
 
-fixture = json.loads((ROOT/"specs/064-rust-platform/evidence/e13-fixtures.json").read_text())
+fixture = json.loads((ROOT/"fixtures/rust-platform/e13-fixtures.json").read_text())
 snapshot = fixture["snapshot"]
 props = fixture["cases"][0]["ops"][0]["properties"]
 results = []
@@ -47,4 +47,6 @@ for n in (1,100,1000,2000):
         print(engine,n,row["warm_p50_ns"],row["warm_p95_ns"],row["warm_p99_ns"],row["errors"],flush=True)
         if row["errors"]: raise RuntimeError("invalid benchmark fixture")
 out = {"method": "101 validation calls; first cold, 100 warm; JSON decode excluded, process RSS includes runtime; Rust dev profile; shared VPS; not HTTP or DB", "python": sys.version,"rows": results}
-(ROOT/"specs/064-rust-platform/evidence/e13-benchmark.json").write_text(json.dumps(out,indent=2)+"\n")
+output=ROOT/"dist/benchmarks/e13-benchmark.json"
+output.parent.mkdir(parents=True,exist_ok=True)
+output.write_text(json.dumps(out,indent=2)+"\n")

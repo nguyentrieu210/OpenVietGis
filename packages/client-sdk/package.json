@@ -10,7 +10,7 @@
     "lint": "eslint src tests --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "generate:contracts": "openapi-typescript ../../specs/002-identity-organization-tenancy/contracts/auth-session-api.yaml -o src/generated/auth-session.ts && openapi-typescript ../../specs/002-identity-organization-tenancy/contracts/tenant-core-api.yaml -o src/generated/tenant-core.ts && openapi-typescript ../../specs/002-identity-organization-tenancy/contracts/service-admin-api.yaml -o src/generated/service-admin.ts && openapi-typescript ../../specs/003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml -o src/generated/spatial-catalog.ts && openapi-typescript ../../specs/004-map-workspace/contracts/map-workspace-api.yaml -o src/generated/map-workspace.ts && openapi-typescript ../../specs/005-import-export/contracts/import-export-api.yaml -o src/generated/import-export.ts"
+    "generate:contracts": "openapi-typescript ../../contracts/openapi/auth-session-api.yaml -o src/generated/auth-session.ts && openapi-typescript ../../contracts/openapi/tenant-core-api.yaml -o src/generated/tenant-core.ts && openapi-typescript ../../contracts/openapi/service-admin-api.yaml -o src/generated/service-admin.ts && openapi-typescript ../../contracts/openapi/spatial-catalog-api.yaml -o src/generated/spatial-catalog.ts && openapi-typescript ../../contracts/openapi/map-workspace-api.yaml -o src/generated/map-workspace.ts && openapi-typescript ../../contracts/openapi/import-export-api.yaml -o src/generated/import-export.ts"
   },
   "devDependencies": {
     "openapi-typescript": "7.13.0",

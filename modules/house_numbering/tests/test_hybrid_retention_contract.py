@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def test_retained_house_numbering_routes_match_frozen_inventory():
     inventory = json.loads(
-        (ROOT / "specs/064-rust-platform/contracts/engines/e15.json").read_text()
+        (ROOT / "contracts/runtime/engines/e15.json").read_text()
     )
     expected = {
         (method, route["path"], route["handler"])

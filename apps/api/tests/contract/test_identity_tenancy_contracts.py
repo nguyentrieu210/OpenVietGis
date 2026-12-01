@@ -13,9 +13,8 @@ def test_spec_002_openapi_and_generated_contracts_are_valid() -> None:
 def test_permission_registry_contract_exists_and_is_product_permission_based() -> None:
     registry = (
         ROOT
-        / "specs"
-        / "002-identity-organization-tenancy"
         / "contracts"
+        / "permissions"
         / "permission-registry.md"
     ).read_text(encoding="utf-8")
 

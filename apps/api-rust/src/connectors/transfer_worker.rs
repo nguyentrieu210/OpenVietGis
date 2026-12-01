@@ -62,6 +62,20 @@ enum Request {
     SyncDiff(Sync),
     CadDxf(crate::cad_dxf::CadExport),
     InspectCad(crate::cad_import::Inspect),
+    InspectPlacedCad(crate::cad_import::PlacedInspect),
+    ExportPlacedCad(crate::cad_import::draft::Draft),
+    PreviewNativeCad(crate::cad_import::delta::Preview),
+}
+fn read_cad_input(dir: &Path, name: &str) -> Result<Vec<u8>, WorkerError> {
+    let file = File::open(dir.join(name))?;
+    let size = file.metadata()?.len();
+    if size == 0 || size > 25 * 1024 * 1024 {
+        return Err(WorkerError::coded(
+            "CAD_FILE_LIMIT",
+            "CAD upload size unsupported",
+        ));
+    }
+    Ok(std::fs::read(dir.join(name))?)
 }
 fn execute(dir: &Path) -> Result<(), WorkerError> {
     let input = File::open(dir.join("request.json"))?;
@@ -86,6 +100,39 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
         }
         Request::InspectCad(request) => {
             let result = request.run(&std::fs::read(dir.join("upload"))?)?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::InspectPlacedCad(request) => {
+            let result = request.run(&read_cad_input(dir, "upload")?)?;
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &result)?;
+            writer.flush()?;
+        }
+        Request::ExportPlacedCad(request) => {
+            let (meta, payload) = request.run(&read_cad_input(dir, "upload")?)?;
+            if meta["requires_format_adapter"] != true {
+                std::fs::write(dir.join("draft.dxf"), payload)?;
+            }
+            let mut writer = BufWriter::new(File::create(output)?);
+            serde_json::to_writer(&mut writer, &meta)?;
+            writer.flush()?;
+        }
+        Request::PreviewNativeCad(request) => {
+            for name in ["upload", "candidate"] {
+                let size = std::fs::metadata(dir.join(name))?.len();
+                if size == 0 || size > 25 * 1024 * 1024 {
+                    return Err(WorkerError::coded(
+                        "CAD_DELTA_UNSUPPORTED",
+                        "Native DXF byte limit",
+                    ));
+                }
+            }
+            let result = request.run(
+                &std::fs::read(dir.join("upload"))?,
+                &std::fs::read(dir.join("candidate"))?,
+            )?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;
             writer.flush()?;
@@ -125,7 +172,11 @@ impl WorkDir {
     }
 }
 
-async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, WorkerError> {
+async fn invoke_files(
+    request: Value,
+    upload: Option<&[u8]>,
+    candidate: Option<&[u8]>,
+) -> Result<WorkDir, WorkerError> {
     let _permit = SLOTS
         .acquire()
         .await
@@ -133,6 +184,9 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
     let work = WorkDir::create("transfer")?;
     if let Some(bytes) = upload {
         tokio::fs::write(work.0.join("upload"), bytes).await?
+    }
+    if let Some(bytes) = candidate {
+        tokio::fs::write(work.0.join("candidate"), bytes).await?;
     }
     let work = tokio::task::spawn_blocking(move || {
         let mut writer = BufWriter::new(File::create(work.0.join("request.json"))?);
@@ -169,6 +223,18 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
         let msg = meta["message"]
             .as_str()
             .unwrap_or("Connector transfer failed.");
+        if meta["status"] == 409 {
+            let code = match meta["code"].as_str() {
+                Some("STALE_CAD_REVISION") => "STALE_CAD_REVISION",
+                Some("STALE_SOURCE_REVISION") => "STALE_SOURCE_REVISION",
+                _ => return Err(WorkerError::internal("Unexpected connector conflict.")),
+            };
+            return Err(WorkerError {
+                status: StatusCode::CONFLICT,
+                code: Some(code),
+                message: msg.into(),
+            });
+        }
         if meta["status"] != 422 {
             return Err(WorkerError::internal(msg));
         }
@@ -186,14 +252,56 @@ async fn invoke(request: Value, upload: Option<&[u8]>) -> Result<Vec<u8>, Worker
             _ => WorkerError::invalid(msg),
         });
     }
-    let output = work.0.join("result");
-    if tokio::fs::metadata(&output).await?.len() > PROCESS_BYTES as u64 {
+    Ok(work)
+}
+async fn read_output(work: &WorkDir, name: &str, limit: usize) -> Result<Vec<u8>, WorkerError> {
+    let output = work.0.join(name);
+    if tokio::fs::metadata(&output).await?.len() > limit as u64 {
         return Err(WorkerError::internal(
             "Connector output exceeds the process budget.",
         ));
     }
     Ok(tokio::fs::read(output).await?)
 }
+async fn invoke(
+    request: Value,
+    upload: Option<&[u8]>,
+    candidate: Option<&[u8]>,
+) -> Result<Vec<u8>, WorkerError> {
+    let work = invoke_files(request, upload, candidate).await?;
+    read_output(&work, "result", PROCESS_BYTES).await
+}
+
+pub(crate) async fn run_cad_draft(
+    original: &[u8],
+    req: Value,
+) -> Result<Option<(Value, Vec<u8>)>, WorkerError> {
+    if original.is_empty() || original.len() > 25 * 1024 * 1024 {
+        return Err(WorkerError::coded(
+            "CAD_FILE_LIMIT",
+            "CAD upload size unsupported",
+        ));
+    }
+    let work = invoke_files(req, Some(original), None).await?;
+    let meta: Value = serde_json::from_slice(&read_output(&work, "result", 64 * 1024).await?)?;
+    if meta == serde_json::json!({"requires_format_adapter":true}) {
+        return Ok(None);
+    }
+    let payload = read_output(&work, "draft.dxf", 25 * 1024 * 1024).await?;
+    let digest = hex::encode(Sha256::digest(&payload));
+    if meta["ok"] != true
+        || !meta["preview"].is_object()
+        || payload.is_empty()
+        || meta["payload_sha256"].as_str() != Some(digest.as_str())
+        || !meta["preview_fingerprint"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(WorkerError::internal("Invalid CAD draft artifact report"));
+    }
+    Ok(Some((meta, payload)))
+}
+
 pub(crate) struct ExportArtifact {
     pub(crate) bytes: Vec<u8>,
     pub(crate) ext: &'static str,
@@ -208,7 +316,7 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
         Some("dxf") => ("dxf", "application/dxf"),
         _ => return Err(WorkerError::invalid("Unsupported connector export format.")),
     };
-    let bytes = invoke(req, None).await?;
+    let bytes = invoke(req, None, None).await?;
     let (bytes, sha256) = tokio::task::spawn_blocking(move || {
         let digest = hex::encode(Sha256::digest(&bytes));
         (bytes, digest)
@@ -223,9 +331,29 @@ pub(crate) async fn run_export(req: Value) -> Result<ExportArtifact, WorkerError
     })
 }
 pub(crate) async fn run_report(upload_bytes: &[u8], req: Value) -> Result<Value, WorkerError> {
-    let bytes = invoke(req, Some(upload_bytes)).await?;
+    let bytes = invoke(req, Some(upload_bytes), None).await?;
     tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
         .await
         .map_err(|_| WorkerError::internal("Connector sync report unavailable."))?
+        .map_err(WorkerError::from)
+}
+pub(crate) async fn run_cad_preview(
+    original: &[u8],
+    candidate: &[u8],
+    req: Value,
+) -> Result<Value, WorkerError> {
+    if [original, candidate]
+        .iter()
+        .any(|b| b.is_empty() || b.len() > 25 * 1024 * 1024)
+    {
+        return Err(WorkerError::coded(
+            "CAD_DELTA_UNSUPPORTED",
+            "Native DXF byte limit",
+        ));
+    }
+    let bytes = invoke(req, Some(original), Some(candidate)).await?;
+    tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes))
+        .await
+        .map_err(|_| WorkerError::internal("CAD preview report unavailable."))?
         .map_err(WorkerError::from)
 }

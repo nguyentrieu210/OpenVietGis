@@ -1,2 +1,0 @@
-# W16 multi-GPU training candidate
-Optional local 2–8 GPU provider entrypoint, one spawned process per GPU, local FileStore rendezvous and NCCL synchronous gradient averaging, distinct per-rank view sampling, replicated fixed-count parameters and optimizer, rank-zero-only evaluation/export. Adaptive split/prune disabled in multi-GPU lane to maintain identical topology. Requires qualified NCCL transport, compatible CUDA/PyTorch pack, shared local filesystem and host allocation. No actual multi-GPU run or convergence/throughput claim, no model-parallel memory scaling.

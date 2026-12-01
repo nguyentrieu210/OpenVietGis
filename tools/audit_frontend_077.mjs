@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const baselineFile=new URL('../specs/077-universal-frontend-platform/baseline.json',import.meta.url);
+const baselineFile=new URL('../tests/fixtures/legacy-frontend/baseline.json',import.meta.url);
 const git=(args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',maxBuffer:16*1024*1024});
 export function summarize(entries){
  const blobs=entries.filter(e=>e.type==='blob').map(e=>e.path).sort();

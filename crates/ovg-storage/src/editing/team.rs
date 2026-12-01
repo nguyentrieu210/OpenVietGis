@@ -1169,10 +1169,10 @@ impl EditScope<'_> {
 
         // Revision hashes are opaque: walk the immutable changeset chain back
         // from the current revision until the caller's exact base is reached.
-        let mut chain: Vec<Uuid> = Vec::new();
-        let mut cursor = current.clone();
-        if cursor != base_revision {
-            let history = sqlx::query_as::<_, (Uuid, String, String)>(
+        let links: Vec<(Uuid, String, String)> = if current == base_revision {
+            Vec::new()
+        } else {
+            sqlx::query_as(
                 "SELECT id, base_content_revision, resulting_content_revision
                  FROM editing.changesets
                  WHERE organization_id=$1 AND project_id=$2 AND source_id=$3
@@ -1183,28 +1183,21 @@ impl EditScope<'_> {
             .bind(source)
             .fetch_all(&mut **self.tx.tx_mut())
             .await
-            .map_err(db_error)?;
-            for (id, base, resulting) in history {
-                if cursor == base_revision || chain.len() >= 2000 || resulting != cursor {
-                    break;
-                }
-                chain.push(id);
-                cursor = base;
-            }
-            if cursor != base_revision {
-                return Err(EditError::Platform {
-                    status: 409,
-                    code: "REBASE_HISTORY_UNAVAILABLE",
-                    message: "cannot prove a continuous edit history from the requested base; \
-                              refresh"
-                        .to_owned(),
-                    details: Some(json!({
-                        "current_content_revision": current,
-                        "draft_preserved": true,
-                    })),
-                });
-            }
-        }
+            .map_err(db_error)?
+        };
+        let chain = ovg_core::collaboration::revision_chain(
+            &current, base_revision, &links, 2000,
+        )
+        .ok_or_else(|| EditError::Platform {
+            status: 409,
+            code: "REBASE_HISTORY_UNAVAILABLE",
+            message: "cannot prove a continuous edit history from the requested base; refresh"
+                .to_owned(),
+            details: Some(json!({
+                "current_content_revision": current,
+                "draft_preserved": true,
+            })),
+        })?;
         let feature_ids: Vec<String> = validated.iter().map(|(id, _)| id.clone()).collect();
         let intervening: HashSet<String> = if chain.is_empty() {
             HashSet::new()

@@ -15,6 +15,11 @@ const PIXELS: usize = 2_000_000;
 const NODATA: f32 = -9999.;
 const PREVIEW_SIDE: usize = 512;
 
+mod persistent;
+mod zonal;
+pub(super) use persistent::store;
+pub(super) use zonal::zonal;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
     Band,
@@ -54,14 +59,20 @@ fn reference(epsg: u32) -> Result<SpatialRef> {
 
 impl Input {
     fn open(path: &Path) -> Result<Self> {
-        let ds = open_tiff(path, 32 * 1024 * 1024)?;
+        Self::open_with_limits(path, 32 * 1024 * 1024, PIXELS, "2,000,000")
+    }
+
+    fn open_with_limits(path: &Path, bytes: u64, pixels: usize, pixel_label: &str) -> Result<Self> {
+        let ds = open_tiff(path, bytes)?;
         let (w, h) = ds.raster_size();
         if w == 0
             || h == 0
-            || w.saturating_mul(h) > PIXELS
+            || w.saturating_mul(h) > pixels
             || !(1..=16).contains(&ds.raster_count())
         {
-            return Err("GeoTIFF must have 1–16 bands and at most 2,000,000 pixels".into());
+            return Err(
+                format!("GeoTIFF must have 1–16 bands and at most {pixel_label} pixels").into(),
+            );
         }
         let geo = ds
             .geo_transform()
@@ -98,6 +109,21 @@ impl Input {
     }
 
     fn band(&self, index: usize) -> Result<(Vec<f64>, Vec<bool>)> {
+        self.band_window(
+            index,
+            (0, 0),
+            self.ds.raster_size(),
+            "Complex-valued bands are unsupported",
+        )
+    }
+
+    fn band_window(
+        &self,
+        index: usize,
+        offset: (isize, isize),
+        size: (usize, usize),
+        complex_error: &str,
+    ) -> Result<(Vec<f64>, Vec<bool>)> {
         if !(1..=self.ds.raster_count()).contains(&index) {
             return Err("Band index outside raster".into());
         }
@@ -106,10 +132,12 @@ impl Input {
             gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband()))
         } != 0
         {
-            return Err("Complex-valued bands are unsupported".into());
+            return Err(complex_error.into());
         }
-        let raw = band.read_band_as::<f64>()?;
-        let mask = band.open_mask_band()?.read_band_as::<u8>()?;
+        let raw = band.read_as::<f64>(offset, size, size, None)?;
+        let mask = band
+            .open_mask_band()?
+            .read_as::<u8>(offset, size, size, None)?;
         let (scale, offset, nodata) = (
             band.scale().unwrap_or(1.),
             band.offset().unwrap_or(0.),
@@ -244,29 +272,34 @@ fn preview_bounds(source: &Dataset) -> Result<[f64; 4]> {
     Ok(bounds)
 }
 
-fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
+// One native GDAL Warp adapter for preview, resample, mosaic and tiles.
+// All options are constructed by the caller from validated scalar values.
+fn warp_grid(
+    sources: &[&Dataset],
+    bounds: [f64; 4],
+    size: (usize, usize),
+    target: &str,
+    resampling: &str,
+) -> Result<Dataset> {
     let mut args = vec![
         "-of".into(),
         "MEM".into(),
         "-t_srs".into(),
-        "EPSG:3857".into(),
+        target.to_owned(),
         "-te".into(),
     ];
     args.extend(bounds.map(|x| x.to_string()));
-    args.extend(
-        [
-            "-ts",
-            "512",
-            "512",
-            "-r",
-            "near",
-            "-srcnodata",
-            "-9999",
-            "-dstnodata",
-            "-9999",
-        ]
-        .map(str::to_owned),
-    );
+    args.extend([
+        "-ts".into(),
+        size.0.to_string(),
+        size.1.to_string(),
+        "-r".into(),
+        resampling.to_owned(),
+        "-srcnodata".into(),
+        "-9999".into(),
+        "-dstnodata".into(),
+        "-9999".into(),
+    ]);
     let args = args
         .into_iter()
         .map(CString::new)
@@ -276,25 +309,43 @@ fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
         .map(|a| a.as_ptr().cast_mut())
         .collect::<Vec<_>>();
     argv.push(ptr::null_mut());
-    // GDAL's synchronous utility API borrows the source and argument buffers.
+    let mut src = sources.iter().map(|s| s.c_dataset()).collect::<Vec<_>>();
+    // SAFETY: the GDAL utility borrows source datasets and argument buffers synchronously.
     unsafe {
         let opts = gdal_sys::GDALWarpAppOptionsNew(argv.as_mut_ptr(), ptr::null_mut());
         if opts.is_null() {
-            return Err("Cannot render raster preview".into());
+            return Err("Raster grid processing failed".into());
         }
-        let mut src = source.c_dataset();
         let mut usage = 0;
-        let raw = gdal_sys::GDALWarp(c"".as_ptr(), ptr::null_mut(), 1, &mut src, opts, &mut usage);
+        let raw = gdal_sys::GDALWarp(
+            c"".as_ptr(),
+            ptr::null_mut(),
+            src.len() as i32,
+            src.as_mut_ptr(),
+            opts,
+            &mut usage,
+        );
         gdal_sys::GDALWarpAppOptionsFree(opts);
         if raw.is_null() {
-            return Err("Cannot render raster preview".into());
+            return Err("Raster grid processing failed".into());
         }
         let result = Dataset::from_c_dataset(raw);
-        if usage != 0 || result.raster_size() != (PREVIEW_SIDE, PREVIEW_SIDE) {
-            return Err("Cannot render raster preview".into());
+        if usage != 0 || result.raster_size() != size {
+            return Err("Raster grid processing failed".into());
         }
         Ok(result)
     }
+}
+
+fn preview_grid(source: &Dataset, bounds: [f64; 4]) -> Result<Dataset> {
+    warp_grid(
+        &[source],
+        bounds,
+        (PREVIEW_SIDE, PREVIEW_SIDE),
+        "EPSG:3857",
+        "near",
+    )
+    .map_err(|_| "Cannot render raster preview".into())
 }
 
 fn rgba(q: &[f32], method: Method, lo: f64, hi: f64) -> [Vec<u8>; 4] {
@@ -445,4 +496,113 @@ pub(super) fn analyze(
         json!({"width":w,"height":h,"bands":input.ds.raster_count(),"epsg":input.epsg,
       "stats":stats,"legend":[lo,hi],"corners":corners,"png":image}),
     )
+}
+
+/// E09 stored-raster contour report. The Float32 physical band, NoData
+/// convention, contour base, limits and WGS84 output match the legacy worker.
+pub(super) fn contour(source: &Path, index: usize, interval: f64) -> Result<Value> {
+    use gdal::vector::{LayerAccess, LayerOptions, OGRFieldType, OGRwkbGeometryType};
+
+    if !interval.is_finite() || interval <= 0. {
+        return Err("Contour interval must be positive".into());
+    }
+    let input = Input::open_with_limits(source, 64 * 1024 * 1024, 20_000_000, "20,000,000")?;
+    let (w, h) = input.ds.raster_size();
+    if w.saturating_mul(h) > 1_000_000 {
+        return Err("Contour limited to 1 million pixels; resample first".into());
+    }
+    let (values, valid) = input.band(index)?;
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let physical: Vec<f32> = values
+        .into_iter()
+        .zip(valid)
+        .map(|(v, ok)| {
+            let q = if ok && v.abs() <= f32::MAX as f64 && v != NODATA as f64 {
+                v as f32
+            } else {
+                NODATA
+            };
+            if q != NODATA {
+                lo = lo.min(q as f64);
+                hi = hi.max(q as f64);
+            }
+            q
+        })
+        .collect();
+    if !lo.is_finite() {
+        return Err("No valid pixels".into());
+    }
+    if (hi - lo) / interval > 100. {
+        return Err("Maximum 100 contour levels; increase interval".into());
+    }
+    if lo.abs().max(hi.abs()) / interval > 1e8 {
+        return Err("Contour elevation/interval ratio too large".into());
+    }
+
+    // A memory raster holds at most one million physical Float32 pixels.
+    let mut raster =
+        DriverManager::get_driver_by_name("MEM")?.create_with_band_type::<f32, _>("", w, h, 1)?;
+    raster.set_geo_transform(&input.geo)?;
+    raster.set_spatial_ref(&input.srs)?;
+    let mut band = raster.rasterband(1)?;
+    band.set_no_data_value(Some(NODATA as f64))?;
+    band.write((0, 0), (w, h), &mut Buffer::new((w, h), physical))?;
+    let mut vector = DriverManager::get_driver_by_name("Memory")?.create_vector_only("")?;
+    let mut layer = vector.create_layer(LayerOptions {
+        name: "contours",
+        srs: Some(&input.srs),
+        ty: OGRwkbGeometryType::wkbLineString,
+        options: None,
+    })?;
+    layer.create_defn_fields(&[("elevation", OGRFieldType::OFTReal)])?;
+    // SAFETY: both GDAL handles are owned by live datasets throughout the
+    // synchronous native call. No fixed levels or progress callbacks are used.
+    let status = unsafe {
+        gdal_sys::GDALContourGenerate(
+            band.c_rasterband(),
+            interval,
+            0.,
+            0,
+            ptr::null_mut(),
+            1,
+            NODATA as f64,
+            layer.c_layer(),
+            -1,
+            0,
+            None,
+            ptr::null_mut(),
+        )
+    };
+    if status != gdal_sys::CPLErr::CE_None {
+        return Err("Contour generation failed".into());
+    }
+    let transform = CoordTransform::new(&input.srs, &reference(4326)?)?;
+    let mut vertices = 0usize;
+    let mut features = Vec::new();
+    for feature in layer.features() {
+        let Some(geometry) = feature.geometry().filter(|g| !g.is_empty()) else {
+            continue;
+        };
+        vertices += geometry.point_count();
+        if vertices > 50_000 || features.len() >= 10_000 {
+            return Err("Contour result too complex; increase interval or resample".into());
+        }
+        let geometry = geometry
+            .transform(&transform)
+            .map_err(|_| "Contour reprojection failed")?;
+        let geometry: Value = serde_json::from_str(&geometry.json()?)?;
+        let elevation = feature
+            .field_as_double(0)?
+            .ok_or("Missing contour elevation")?;
+        if !elevation.is_finite() {
+            return Err("Invalid contour elevation".into());
+        }
+        features.push(json!({
+            "type": "Feature",
+            "geometry": geometry,
+            "properties": {"elevation": elevation}
+        }));
+    }
+    Ok(json!({"method":"contour","geojson":{"type":"FeatureCollection","features":features}}))
 }

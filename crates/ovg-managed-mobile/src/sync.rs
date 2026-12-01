@@ -33,3 +33,31 @@ impl Commit{
   Ok(())
  }
 }
+
+// A local progress snapshot is not proof of network connectivity. A receipt
+// is not a delta: acknowledged edits can still be missing from the replica.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncProgress {
+    pub cursor: i64,
+    pub queued: u64,
+    pub uncertain: u64,
+    pub conflicts: u64,
+    pub awaiting_delta: u64,
+    pub historical_pending: u64,
+    pub draft_pending: bool,
+}
+
+/// Internal plan only. A host must validate the operation's bound identity and
+/// run its existing authority/receipt/send path before doing any network work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyncWork {
+    Reconcile(String),
+    Send(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncPlan {
+    pub progress: SyncProgress,
+    pub next: Option<SyncWork>,
+}

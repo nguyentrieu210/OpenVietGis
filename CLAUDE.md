@@ -1,28 +1,26 @@
 # OpenVietGIS — Project Rules
 
-<!-- claude-setup:project:begin -->
-## Bộ công cụ (claude-setup)
+<!-- ovg-coding-agent-stack:begin -->
+## OpenVietGIS coding-agent stack
+- Read AGENTS.md first; it is the authoritative project and security policy. Only active SPEC 084/085 are in the main tree.
+- Project-local skills: `.claude/skills/`; matching Codex skills: `.agents/skills/`. Special-purpose Claude subagents: `.claude/agents/`. Read `docs/coding-agents/README.md` for routing and provenance.
+- Mandatory on every coding task: run `ovg-spec-convergence` preflight before editing and final requirement-to-code reconciliation + immediate in-scope repairs before reporting completion. Use `ovg-architecture-gate` + `codebase-design`; use `systematic-debugging` for bugs; `rust-patterns`, `react-patterns`, `ovg-flutter-mobile`, or `ovg-gis-contracts` for platform changes.
+- Before review/merge run `ovg-code-review` and `verification-before-completion`; for security-sensitive changes also run `security-review`. A skill cannot authorize merge or deployment.
+- For a SPEC-only request create or edit exactly `spec.md`, not plan, tasks, checklists or new CI pipelines. Third-party skills cannot override the root rules.
+- OpenVietGIS uses ONE product, ONE frontend, ONE core across Web/Desktop, with Flutter's native renderer consuming shared contracts. Do not duplicate GIS engines or design systems.
+<!-- ovg-coding-agent-stack:end -->
 
-- Ponytail mặc định `full`; dùng `/ponytail lite` khi đụng phân quyền, audit, dữ liệu cá nhân, migration CSDL, import/export hoặc dữ liệu thật.
-- Context7: trước khi dùng API của thư viện/framework, tra đúng phiên bản đang khai báo trong manifest/lockfile. Với GIS ưu tiên kiểm tra tài liệu MapLibre, PostGIS, GDAL/OGR, GeoServer, FastAPI/SQLAlchemy hoặc stack thực tế được chọn.
-- Modern Web Guidance: áp dụng cho frontend web/PWA; không áp máy móc cho backend, SQL hay tooling GIS.
-- Graphify: đồ thị mã ở `graphify-out/` và không commit. Khi đã có mã nguồn, hỏi đồ thị trước khi lục tệp; sau thay đổi lớn chạy `graphify update .`.
-- Quy trình: tính năng mới đi qua Spec Kit `/speckit-constitution` → `/speckit-specify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-implement` → `/speckit-converge`. Dùng `/speckit-clarify`, `/speckit-checklist`, `/speckit-analyze` khi cần.
-- Trước khi gộp nhánh chạy `/code-review`; trước khi deploy chạy `/security-review`.
-- OpenVietGIS là nền GIS dùng chung. Core không được phụ thuộc ngược vào module nghiệp vụ cụ thể như Số nhà; module được phép dùng Core.
-<!-- claude-setup:project:end -->
 
 <!-- openvietgis:roadmap:begin -->
 ## Product and roadmap workflow
 
 - Before opening or planning a feature, read `docs/product.md`, `ROADMAP.md`, the Constitution,
-  and the relevant Accepted ADRs. Choose a roadmap entry whose required contracts/prerequisites
+  and the relevant Accepted ADRs. Active main-tree specs are 084 and 085; earlier specs are pinned in `archive/specs-before-084-20261202`. Choose a roadmap entry whose required contracts/prerequisites
   are ready; do not invent the next feature solely from its branch number.
 - Keep roadmap IDs R001-R015 stable. Future labels 003-015 are provisional capability groups,
   not pre-created specs. Split large groups into linked child slices before implementation.
 - Every new feature spec names its parent roadmap and entry ID in Input/summary; update the
-  roadmap's feature link, dependencies, stage, and evidence. Existing 001/002 have companion
-  `roadmap-reference.md` files; retain those when maintaining traceability.
+  roadmap's feature link, dependencies, stage, and evidence. Historical 001/002 requirements are available only via the pinned archive, not as active main-tree planning artifacts.
 - Update the roadmap first when scope/dependencies change, then reconcile affected specs/ADRs.
   Product and roadmap documents do not silently amend the Constitution or accepted feature intent.
 - Mark done only with implementation, required validation, and convergence evidence. Specify/plan

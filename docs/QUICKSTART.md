@@ -44,8 +44,10 @@ pnpm dev:web
 curl -fsS http://127.0.0.1:8000/api/v1/health/ready
 ```
 
-Open http://127.0.0.1:5173. Read [local identity setup](../specs/002-identity-organization-tenancy/quickstart.md) and configure OPENVIETGIS_OIDC_PROVIDERS with the actual local issuer/client, redirect URI, and test credentials before sign-in. Do not reuse real secrets. The development Keycloak realm is a fixture. The public site is independent of authenticated workspace operations.
+Open http://127.0.0.1:5173. Read [local identity setup](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/002-identity-organization-tenancy/quickstart.md) and configure OPENVIETGIS_OIDC_PROVIDERS with the actual local issuer/client, redirect URI, and test credentials before sign-in. Do not reuse real secrets. The development Keycloak realm is a fixture. The public site is independent of authenticated workspace operations.
 
-FastAPI remains necessary for shared migrations and some compatibility/qualification workflows; `pnpm dev:api` starts the legacy development server, not Rust. See [hybrid qualification](../specs/064-rust-platform/quickstart.md), [architecture](architecture.md), and [release policy](community/RELEASE_POLICY.md).
+FastAPI remains necessary for shared migrations and some compatibility/qualification workflows; `pnpm dev:api` starts the legacy development server, not Rust. See [hybrid qualification](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/064-rust-platform/quickstart.md), [architecture](architecture.md), and [release policy](community/RELEASE_POLICY.md).
 
 This proposed quickstart is source-checked; clean-host execution and complete identity qualification are still required for SPEC 078 acceptance.
+
+Active identity migration requirements: [SPEC 085](../specs/085-native-identity-kanidm/spec.md). Legacy setup instructions are historical and do not prove current provider readiness.

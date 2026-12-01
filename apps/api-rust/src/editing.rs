@@ -252,6 +252,12 @@ async fn commit_changeset(
         },
         None => false,
     };
+    // A new versioned profile is explicitly requested. Absence preserves
+    // the established strict source-revision contract.
+    let rebase_attributes = extract_rebase_policy(&mut body)?;
+    if rebase_attributes && prevent_overlap {
+        return Err(EditError::InvalidRequest.into());
+    }
     let body: CommitRequest = decode(body)?;
     let schema_ok = body
         .base_schema_revision
@@ -263,13 +269,31 @@ async fn commit_changeset(
     let (Some(mut scope), Ok(source_id)) = (scope, Uuid::parse_str(&source)) else {
         return Err(EditError::InvalidRequest.into());
     };
-    let result = if prevent_overlap {
+    let result = if rebase_attributes {
+        scope.commit_changeset_rebase_attributes_v1(source_id, body).await?
+    } else if prevent_overlap {
         scope.commit_changeset_no_overlap(source_id, body).await?
     } else {
         scope.commit_changeset(source_id, body).await?
     };
     scope.commit().await?;
     Ok((StatusCode::CREATED, Json(result)))
+}
+
+fn extract_rebase_policy(body: &mut Option<Value>) -> Result<bool, Failure> {
+    match body.as_mut().and_then(Value::as_object_mut) {
+        Some(object) => match object.remove("rebase_policy") {
+            None => Ok(false),
+            Some(Value::String(policy))
+                if cfg!(feature = "spec085-rebase-candidate")
+                    && policy == ovg_core::collaboration::ATTRIBUTE_REBASE_V1 =>
+            {
+                Ok(true)
+            }
+            _ => Err(EditError::InvalidRequest.into()),
+        },
+        None => Ok(false),
+    }
 }
 
 async fn list_changesets(
@@ -616,6 +640,25 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    #[test]
+    fn rebase_is_explicit_versioned_and_disabled_by_default() {
+        use super::extract_rebase_policy;
+        use serde_json::json;
+        assert!(matches!(extract_rebase_policy(&mut Some(json!({}))), Ok(false)));
+        assert!(matches!(extract_rebase_policy(&mut None), Ok(false)));
+        let mut body = Some(json!({"rebase_policy":"independent-attributes-v1","operation_id":"x"}));
+        let result = extract_rebase_policy(&mut body);
+        if cfg!(feature = "spec085-rebase-candidate") {
+            assert!(matches!(result, Ok(true)));
+            assert_eq!(body, Some(json!({"operation_id":"x"})));
+        } else {
+            assert!(result.is_err());
+        }
+        for bad in [json!(true), json!(null), json!("unknown-v2")] {
+            assert!(extract_rebase_policy(&mut Some(json!({"rebase_policy":bad}))).is_err());
+        }
     }
 
     #[tokio::test]

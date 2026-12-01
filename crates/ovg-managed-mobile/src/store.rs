@@ -448,6 +448,62 @@ impl Store{
   let rows=stmt.query_map(params![after,limit as i64],|r|Ok(serde_json::json!({"operation_id":r.get::<_,String>(0)?,"source_id":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?})))?;
   Ok(rows.collect::<Result<Vec<_>,_>>()?)
  }
+ /// Inspect exactly the authorized source set in one local read transaction.
+ /// No payloads or protected feature bodies are returned. Never use a receipt
+ /// to advance the replica cursor; retain explicit pending/review states.
+ pub fn sync_plan(&mut self,clock:&Clock,sources:&[Uuid],allow_upload:bool)->Result<super::sync::SyncPlan,Error>{
+  use super::sync::{SyncPlan,SyncProgress,SyncWork};
+  self.guard(clock,false)?;
+  let unique:std::collections::HashSet<_>=sources.iter().collect();
+  if sources.is_empty()||sources.len()>128||unique.len()!=sources.len()||sources.iter().any(Uuid::is_nil){return Err(Error::Invalid);}
+  let selection=serde_json::to_string(sources).map_err(|_|Error::Invalid)?;
+  let db=self.db.as_mut().ok_or(Error::Locked)?;
+  let tx=db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+  let cursor:i64=tx.query_row("SELECT cursor FROM meta WHERE id=1 AND ready=1",[],|r|r.get(0)).optional()?.ok_or(Error::Reset)?;
+  if cursor<0{return Err(Error::Invalid);}
+  let allowed:i64=tx.query_row("SELECT count(DISTINCT source) FROM layers WHERE source IN (SELECT value FROM json_each(?1))",[&selection],|r|r.get(0))?;
+  if allowed!=sources.len() as i64{return Err(Error::Scope);}
+  let mut progress=SyncProgress{cursor,..Default::default()};
+  {
+   let mut stmt=tx.prepare("SELECT state,count(*) FROM outbox WHERE source IN (SELECT value FROM json_each(?1)) GROUP BY state")?;
+   let rows=stmt.query_map([&selection],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
+   for row in rows{let(state,count)=row?;let count=u64::try_from(count).map_err(|_|Error::Invalid)?;match state.as_str(){
+    "queued"=>progress.queued=count,
+    "sending"|"unknown"=>progress.uncertain=progress.uncertain.checked_add(count).ok_or(Error::Limit)?,
+    "conflict"=>progress.conflicts=count,
+    "acknowledged"|"discarded"|"superseded"=>{},
+    _=>return Err(Error::Invalid),
+   }}
+  }
+  // Include historical receipts only for sources in the currently authorized
+  // selection. Corrupt/malformed receipts cannot certify a synchronized view.
+  {
+   let mut stmt=tx.prepare("SELECT id,source,CASE WHEN length(receipt)<=4096 THEN receipt END FROM outbox WHERE state='acknowledged' AND source IN (SELECT value FROM json_each(?1)) UNION ALL SELECT id,source,CASE WHEN length(receipt)<=4096 THEN receipt END FROM recovery_outbox WHERE state='acknowledged' AND source IN (SELECT value FROM json_each(?1)) LIMIT 4097")?;
+   let mut rows=stmt.query([&selection])?;
+   let mut inspected=0usize;
+   while let Some(row)=rows.next()?{
+    inspected+=1;if inspected>4096{return Err(Error::Limit);}
+    let id:String=row.get(0)?;let source:String=row.get(1)?;
+    let data:Option<Vec<u8>>=row.get(2)?;
+    let data=data.filter(|b|b.len()<=4096).ok_or(Error::Invalid)?;
+    let receipt:Receipt=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
+    if receipt.status!="accepted"||receipt.operation_id!=id||receipt.source_id.to_string()!=source||!rev(&receipt.resulting_content_revision)||receipt.event_cursor<0||receipt.changeset_id.is_nil()||receipt.operation_count==0{return Err(Error::Invalid);}
+    if receipt.event_cursor>cursor{progress.awaiting_delta=progress.awaiting_delta.checked_add(1).ok_or(Error::Limit)?;}
+   }
+  }
+  let historical_pending:i64=tx.query_row("SELECT count(*) FROM recovery_outbox WHERE state NOT IN ('acknowledged','discarded','superseded') AND source IN (SELECT value FROM json_each(?1))",[&selection],|r|r.get(0))?;
+  progress.historical_pending=u64::try_from(historical_pending).map_err(|_|Error::Invalid)?;
+  // Draft checkpoints are project-wide but expose neither layer nor body.
+  progress.draft_pending=tx.query_row("SELECT EXISTS(SELECT 1 FROM workbench_state WHERE has_form=1) OR EXISTS(SELECT 1 FROM recovery_draft WHERE old_id IS NOT NULL)",[],|r|r.get(0))?;
+  // Initial conservative profile: finish uncertainty and review before new
+  // uploads, and do not send against an acknowledged-but-unapplied replica.
+  let next=if progress.uncertain>0{
+   tx.query_row("SELECT id FROM outbox WHERE state='unknown' AND source IN (SELECT value FROM json_each(?1)) ORDER BY id LIMIT 1",[&selection],|r|r.get::<_,String>(0)).optional()?.map(SyncWork::Reconcile)
+  }else if allow_upload&&self.lease.claims().can_edit&&progress.historical_pending==0&&progress.conflicts==0&&progress.awaiting_delta==0{
+   tx.query_row("SELECT id FROM outbox WHERE state='queued' AND source IN (SELECT value FROM json_each(?1)) ORDER BY id LIMIT 1",[&selection],|r|r.get::<_,String>(0)).optional()?.map(SyncWork::Send)
+  }else{None};
+  tx.commit()?;Ok(SyncPlan{progress,next})
+ }
  /// Explicit user discard. Unknown/sending edits must be reconciled by a
  /// receipt; their outcome cannot be assumed. Keep operation IDs reserved.
  pub fn discard(&mut self,clock:&Clock,id:&str)->Result<(),Error>{

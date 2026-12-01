@@ -1,0 +1,22 @@
+# SPEC 085 R2 — Native connection control and reconnect candidate
+
+Baseline: 89fa55d0b18cd6611688ee4a758576fda9622034. Governing SPEC 085 sections 03, 05/05A, 06 and 09A and inherited SPEC 073/074/083. This extends the existing [native sync step](spec085-native-sync-step.md), not a new transport, storage system or identity provider.
+
+## Behavior
+
+- The portable managed-store connection policy starts each native coordinator in Manual/Unverified. Online is observed only after the exact authenticated Server session, tenant/project, epoch and capabilities pass the existing preflight and local lease validation; the observation expires after 30 seconds. It is not a guarantee of present connectivity. A transport failure is Offline (including unavailable TLS transport), HTTP 408/429/5xx is ServerUnavailable, and unexpected protocol responses are ProtocolError. Existing authority/lease/reset errors still lock or reset through the original path.
+- Existing framed IPC adds connection_status, set_offline (offline boolean), configure_sync (enabled and allow_upload booleans), and sync_tick. No renderer-provided clock, origin, token, source selection, arbitrary file or SQL.
+- Manual Offline blocks all Coordinator transport requests, including renewal preflight, while authorized local editing/read and outbox persistence continue until the signed lease expires. Entering Manual Offline clears automatic upload selection; leaving it returns Unverified and Manual. ConfigureSync explicitly selects Manual, ReadOnly or Upload; Upload requires the current local edit capability and the existing live authorization at send time. Consent/scheduling is session-local, not persisted or inherited after reauthentication.
+- SyncTick executes the existing bounded sync step only when the trusted monotonic clock says it is due. It otherwise returns a deferred result without network I/O. A successful step with progress schedules a follow-up after 500 ms; idle checks after 15 seconds. Transient failures have exponential delay (1 s initial, bounded per-session jitter, max 60 s); after six unsuccessful ticks the controller requires explicit resume. A conflict or nonrecoverable local/protocol error holds the scheduler. ReadOnly never selects a new upload; receipt reconciliation may still occur. Unknown operations are reconciled by the existing receipt path and never replayed by the scheduler. A receipt ahead of the replica cursor remains pending until a delta is applied.
+- The controller has no autonomous thread, timer, persistent scheduler or transport retry loop. A host consumer must invoke due ticks, and may stop invoking them or disable scheduling. IPC is serialized; disabling future ticks does not cancel an already running network call. Existing transport deadlines apply. No claim of immediate revocation while disconnected, automatic credential refresh, real-provider integration, or full Online/Offline qualification.
+
+## Targeted evidence
+
+Windows MSVC Rust 1.89.0, locked offline managed-host workspace, actual SQLCipher database, existing simulated transport fixtures and Windows secure-storage tests:
+
+- `cargo +1.89.0 test --locked --offline --manifest-path apps/desktop/managed-host/Cargo.toml --lib --tests -- --test-threads=1`: 40 library + 14 IPC + 5 managed tests passed; zero failed. Six existing fixture/child-entry tests were ignored, not claimed as new passes.
+- `cargo +1.89.0 test --locked --offline --manifest-path apps/desktop/managed-host/Cargo.toml -p ovg-managed-mobile --lib connection::tests -- --test-threads=1`: two connection-policy tests passed.
+- Four new IPC tests cover verified connection, Manual Offline and consent, no early network retry, exhaustion/resume, lost acknowledgement without re-POST, 503/429/protocol errors, revoked authority and framed bridge contract. Total directly executed tests: 61 passed.
+- No changes to SQL schema, wire edit/receipt semantics, auth provider implementation, E09 Raster, UI branches, CI or Live. Existing source-revision, scope and lease gates remain in force.
+
+Remaining: actual host consumer scheduling and cancellation integration, real HTTPS/PostGIS tests including distinct authorized editors, Native feature/field rebase, scoped region authorization, project lifecycle and full platform/release qualification. The Keycloak-to-Kanidm branch remains independent; the connection policy relies only on verified sessions, authority and monotonic host time, and no actual Kanidm interoperability claim is made.
