@@ -35,4 +35,3 @@ These prompt files do not start background agents, automatically install extensi
 - wshobson/agents was reviewed as a reference for specialist reviewer organization: https://github.com/wshobson/agents @ c96b5f6552dba32e4492307493ee613581430715; no upstream agent runtime was imported.
 - License copies for directly imported materials: `docs/coding-agents/licenses/`.
 - Legacy speckit skills and former `ovg-architecture-review` path were retired. The project architecture gate was preserved and updated as `ovg-architecture-gate`.
-
