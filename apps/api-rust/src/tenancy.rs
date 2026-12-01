@@ -280,7 +280,13 @@ async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Valu
             .config
             .oidc_providers
             .iter()
-            .map(|(id, provider)| json!({ "id": id, "display_name": provider.display_name }))
+            .map(|(id, provider)| {
+                let mut summary = json!({ "id": id, "display_name": provider.display_name });
+                if id == "kanidm" && crate::identity::kanidm::available(&state) {
+                    summary["headless"] = json!(true);
+                }
+                summary
+            })
             .collect(),
     )
 }

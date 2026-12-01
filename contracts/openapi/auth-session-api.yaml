@@ -54,6 +54,65 @@ paths:
       responses:
         "302": { description: Login/link completed; first-party session established or retained }
         "400": { description: "Invalid OIDC state, nonce, claims, or identity-link conflict" }
+  /auth/kanidm/start:
+    post:
+      operationId: startKanidmAuthentication
+      description: Begin a same-origin, server-managed native authentication transaction. Returns only supported mechanisms; no provider session tokens.
+      parameters:
+        - $ref: "#/components/parameters/HeadlessAuthHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KanidmAuthStart"
+      responses:
+        "200":
+          description: Authentication methods available
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
+        "401": { description: Authentication failed }
+        "403": { description: Invalid origin or request intent }
+        "409": { description: Another transaction is in progress }
+        "429": { description: Authentication rate or concurrency limit }
+        "503": { description: Internal authentication not configured or qualified }
+  /auth/kanidm/step:
+    post:
+      operationId: advanceKanidmAuthentication
+      description: Advance only the current server-bound challenge. Completion issues the canonical OpenVietGIS session cookie after OIDC verification.
+      parameters:
+        - $ref: "#/components/parameters/HeadlessAuthHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KanidmAuthStep"
+      responses:
+        "200":
+          description: Next challenge, consent or verified login completion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
+        "401": { description: Authentication denied }
+        "403": { description: Invalid origin or request intent }
+        "409": { description: Transaction expired or busy }
+        "429": { description: Authentication rate or concurrency limit }
+        "503": { description: Internal authentication unavailable }
+  /auth/kanidm/cancel:
+    post:
+      operationId: cancelKanidmAuthentication
+      parameters:
+        - $ref: "#/components/parameters/HeadlessAuthHeader"
+      responses:
+        "200":
+          description: Pending transaction discarded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
+        "403": { description: Invalid origin or request intent }
+        "409": { description: Transaction busy }
   /auth/csrf:
     get:
       operationId: getCsrfToken
@@ -152,6 +211,12 @@ components:
       in: cookie
       name: ovg_session
   parameters:
+    HeadlessAuthHeader:
+      in: header
+      name: X-OpenVietGIS-Auth
+      required: true
+      schema: { type: string, const: headless-v1 }
+
     CsrfHeader:
       in: header
       name: X-OpenVietGIS-CSRF
@@ -165,6 +230,89 @@ components:
       properties:
         id: { type: string }
         display_name: { type: string }
+        headless:
+          type: boolean
+          description: Native interaction is available for this provider on the current HTTPS host.
+    KanidmAuthMethod:
+      type: string
+      enum: [password, passwordmfa, passwordbackupcode, passwordsecuritykey, passkey]
+    KanidmAuthKind:
+      type: string
+      enum: [password, totp, backupcode, passkey, securitykey]
+    KanidmAuthStart:
+      type: object
+      additionalProperties: false
+      required: [username]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+    KanidmAuthStep:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [step, method]
+          properties:
+            step: { type: string, const: select }
+            method: { $ref: "#/components/schemas/KanidmAuthMethod" }
+        - type: object
+          additionalProperties: false
+          required: [step, kind, value]
+          properties:
+            step: { type: string, const: credential }
+            kind: { $ref: "#/components/schemas/KanidmAuthKind" }
+            value:
+              oneOf:
+                - type: string
+                  maxLength: 4096
+                - type: object
+                  additionalProperties: true
+              description: Only the answer to the provider's current challenge; never persisted or logged.
+        - type: object
+          additionalProperties: false
+          required: [step, allow]
+          properties:
+            step: { type: string, const: consent }
+            allow: { type: boolean }
+    KanidmAuthChallenge:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind: { $ref: "#/components/schemas/KanidmAuthKind" }
+        public_key:
+          type: object
+          additionalProperties: true
+          description: Public WebAuthn request options, only when the configured RP origin matches.
+    KanidmAuthReply:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [phase, methods]
+          properties:
+            phase: { type: string, const: choose }
+            methods:
+              type: array
+              items: { $ref: "#/components/schemas/KanidmAuthMethod" }
+        - type: object
+          additionalProperties: false
+          required: [phase, challenges]
+          properties:
+            phase: { type: string, const: challenge }
+            challenges:
+              type: array
+              items: { $ref: "#/components/schemas/KanidmAuthChallenge" }
+        - type: object
+          additionalProperties: false
+          required: [phase, scopes]
+          properties:
+            phase: { type: string, const: consent }
+            scopes:
+              type: array
+              items: { type: string, enum: [openid, email, profile] }
+        - type: object
+          additionalProperties: false
+          required: [phase]
+          properties:
+            phase: { type: string, enum: [complete, cancelled] }
     CurrentUser:
       type: object
       additionalProperties: false

@@ -52,6 +52,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/kanidm/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Begin a same-origin, server-managed native authentication transaction. Returns only supported mechanisms; no provider session tokens. */
+        post: operations["startKanidmAuthentication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/kanidm/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Advance only the current server-bound challenge. Completion issues the canonical OpenVietGIS session cookie after OIDC verification. */
+        post: operations["advanceKanidmAuthentication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/kanidm/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelKanidmAuthentication"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/csrf": {
         parameters: {
             query?: never;
@@ -139,6 +189,55 @@ export interface components {
         IdentityProviderSummary: {
             id: string;
             display_name: string;
+            /** @description Native interaction is available for this provider on the current HTTPS host. */
+            headless?: boolean;
+        };
+        /** @enum {string} */
+        KanidmAuthMethod: "password" | "passwordmfa" | "passwordbackupcode" | "passwordsecuritykey" | "passkey";
+        /** @enum {string} */
+        KanidmAuthKind: "password" | "totp" | "backupcode" | "passkey" | "securitykey";
+        KanidmAuthStart: {
+            username: string;
+        };
+        KanidmAuthStep: {
+            /** @constant */
+            step: "select";
+            method: components["schemas"]["KanidmAuthMethod"];
+        } | {
+            /** @constant */
+            step: "credential";
+            kind: components["schemas"]["KanidmAuthKind"];
+            /** @description Only the answer to the provider's current challenge; never persisted or logged. */
+            value: string | {
+                [key: string]: unknown;
+            };
+        } | {
+            /** @constant */
+            step: "consent";
+            allow: boolean;
+        };
+        KanidmAuthChallenge: {
+            kind: components["schemas"]["KanidmAuthKind"];
+            /** @description Public WebAuthn request options, only when the configured RP origin matches. */
+            public_key?: {
+                [key: string]: unknown;
+            };
+        };
+        KanidmAuthReply: {
+            /** @constant */
+            phase: "choose";
+            methods: components["schemas"]["KanidmAuthMethod"][];
+        } | {
+            /** @constant */
+            phase: "challenge";
+            challenges: components["schemas"]["KanidmAuthChallenge"][];
+        } | {
+            /** @constant */
+            phase: "consent";
+            scopes: ("openid" | "email" | "profile")[];
+        } | {
+            /** @enum {string} */
+            phase: "complete" | "cancelled";
         };
         CurrentUser: {
             /** Format: uuid */
@@ -149,7 +248,14 @@ export interface components {
             /** @enum {string} */
             status: "active" | "disabled";
             identity_provider?: string;
-            identity_management?: { profile_url: string; credentials_url: string; logout_url: string };
+            identity_management?: {
+                /** Format: uri */
+                profile_url: string;
+                /** Format: uri */
+                credentials_url: string;
+                /** Format: uri */
+                logout_url: string;
+            };
         };
         MyOrganization: {
             /** Format: uuid */
@@ -172,6 +278,7 @@ export interface components {
     };
     responses: never;
     parameters: {
+        HeadlessAuthHeader: "headless-v1";
         CsrfHeader: string;
     };
     requestBodies: never;
@@ -265,6 +372,164 @@ export interface operations {
             };
             /** @description Invalid OIDC state, nonce, claims, or identity-link conflict */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startKanidmAuthentication: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KanidmAuthStart"];
+            };
+        };
+        responses: {
+            /** @description Authentication methods available */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanidmAuthReply"];
+                };
+            };
+            /** @description Authentication failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid origin or request intent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another transaction is in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication rate or concurrency limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal authentication not configured or qualified */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    advanceKanidmAuthentication: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KanidmAuthStep"];
+            };
+        };
+        responses: {
+            /** @description Next challenge, consent or verified login completion */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanidmAuthReply"];
+                };
+            };
+            /** @description Authentication denied */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid origin or request intent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transaction expired or busy */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication rate or concurrency limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal authentication unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    cancelKanidmAuthentication: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending transaction discarded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KanidmAuthReply"];
+                };
+            };
+            /** @description Invalid origin or request intent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transaction busy */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
