@@ -361,3 +361,13 @@ Trong **Flycam → Điểm khống chế và kiểm tra → Báo cáo kiểm tra
 Chọn mã mốc bị loại để mở mốc trong bản nháp hiện tại. Trình xem chọn ảnh đã đánh dấu, lọc danh sách ảnh theo mốc và đưa tiêu điểm tới ô chọn điểm. Người dùng có thể dịch dấu trên một ảnh rồi lưu bản nháp. Nếu mã đã mất, bị trùng hoặc đã đổi vai trò, Studio báo lý do ngay ở báo cáo. Điều chỉnh bản nháp có hiệu lực trong lần xử lý tiếp theo sau khi xuất GCP và chạy lại căn chỉnh.
 
 Bài Chromium `apps/web-next/spec083-photo-markers-smoke.mjs` dùng ba ảnh tổng hợp và IPC mô phỏng. Bài thử mở G02 bằng bàn phím sau khi đã lọc Flight-1, xác nhận Flight-2 có dấu, dịch 1 px rồi kiểm Flight-3 giữ tọa độ cũ. Bài thử cũng đối chiếu hai lần có số checkpoint và mốc cao độ khác nhau, loại kết quả sai SHA, tải lại JSON và so với số liệu gốc. Nghiệm thu trên chuyến bay có checkpoint khảo sát độc lập còn mở.
+
+### Đọc sai số của từng checkpoint
+
+Mở **Flycam → Báo cáo kiểm tra độ chính xác → Sai số từng điểm**. Dòng thu gọn nêu mã điểm có sai số 3D lớn nhất. Bảng xếp điểm theo khoảng cách 3D giảm dần và ghi chênh lệch Đông, Bắc, cao độ bằng mét. Dấu dương nghĩa là tọa độ mô hình lớn hơn tọa độ sổ đo theo trục tương ứng. Chọn mã để mở ảnh hiện có trong bản nháp với đúng vai trò điểm kiểm tra. Có thể tải danh sách gốc kèm báo cáo JSON để tính lại chỉ tiêu.
+
+Rust lấy các chênh lệch từ chính phép tính RMSE và sai số lớn nhất, sau khi khớp mô hình bằng các điểm khống chế. Ca `robust_control_outlier_and_independent_gate` xen một checkpoint giữa các điểm khống chế và áp chênh lệch có đáp án. Kết quả trả đúng mã, ΔE −3 m, ΔN 0 m, ΔZ +4 m và 3D 5 m, đồng thời đánh trượt ngưỡng chất lượng. Studio hiện lưu báo cáo khi lần căn chỉnh vượt qua kiểm tra chất lượng. Báo cáo cũ chỉ có số liệu tổng hợp vẫn mở và so sánh được.
+
+Bài `spec083-photo-markers-smoke.mjs` dùng ba ảnh tổng hợp, mở đúng ảnh của checkpoint K07, kiểm thứ tự, chiều sai lệch, tệp JSON và cách hiển thị báo cáo cũ. Ca Rust desktop `alignment_receipts_reopen_with_and_without_per_point_errors` kiểm việc đọc lại biên nhận cũ và biên nhận có 509 checkpoint.
+
+Trên Windows, bài WebView2 mở hai biên nhận mẫu từ kho dự án bằng IPC Rust, tìm đúng K02 và so ba thành phần với khoảng cách 0,050 m. Hộp thoại dùng chiều rộng cửa sổ Studio để các con số đọc được trọn vẹn khi bảng Flycam đang gắn ở cột hẹp.

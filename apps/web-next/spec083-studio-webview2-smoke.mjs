@@ -1,7 +1,7 @@
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { access, mkdtemp, readFile, readdir } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -40,6 +40,11 @@ async function withStudio(check) {
         try {
           const [port, endpoint] = (await readFile(path.join(root,"DevToolsActivePort"),"utf8")).trim().split(/\r?\n/);
           if (!/^\d+$/.test(port) || !endpoint?.startsWith("/devtools/browser/")) continue;
+          // After a process restart the old debugging endpoint can outlive its Studio window.
+          const response=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(1200)});
+          if(!response.ok)continue;
+          const targets=await response.json();
+          if(!targets.some(t=>t.type==="page"&&/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(t.url)))continue;
           browser = await chromium.connectOverCDP("ws://127.0.0.1:" + port + endpoint,{timeout:1500});
           return true;
         } catch { /* The WebView writes the endpoint during startup. */ }
@@ -156,6 +161,26 @@ await withStudio(async page => {
 await withStudio(async page => {
   const recent = page.locator(".studio-recent button");
   await expect(recent).toHaveCount(1);
+  // Reopen a pair of saved survey reports through the native project reader.
+  const [project]=await page.evaluate(()=>window.__TAURI__.core.invoke("desktop_list"));
+  const sparseId="00000000-0000-4000-8000-000000000001";
+  const model="7".repeat(64);
+  const surveyRoot=path.join(store,project.id);
+  const sparseDir=path.join(surveyRoot,"photogrammetry-reconstruction",sparseId);
+  await mkdir(sparseDir,{recursive:true});
+  await writeFile(path.join(sparseDir,"sparse-receipt.json"),JSON.stringify({
+    job_id:sparseId,input_sha256:"1".repeat(64),model_sha256:model,registered:3,total:3
+  }),{flag:"wx"});
+  const surveyPoints=[{id:"K01",delta_m:[0,0,0],distance_m:0},
+    {id:"K02",delta_m:[0.03,0,-0.04],distance_m:0.05},{id:"K03",delta_m:[0,0,0],distance_m:0}];
+  const runs=["00000000-0000-4000-8000-000000000002","00000000-0000-4000-8000-000000000003"];
+  for(const [i,job_id] of runs.entries()){
+    const dir=path.join(surveyRoot,"photogrammetry-alignments",job_id);
+    await mkdir(dir,{recursive:true});
+    await writeFile(path.join(dir,"receipt.json"),JSON.stringify({job_id,sparse_id:sparseId,model_sha256:model,
+      epsg:32648,vertical_datum:"Mốc khảo sát",control_count:4,check_count:3,xy_rmse:0.03/Math.sqrt(3),
+      z_rmse:0.04/Math.sqrt(3),max_3d:0.05,rejected_controls:[],checkpoint_residuals:i===0?surveyPoints:undefined}),{flag:"wx"});
+  }
   // Exercise the same form with a closed, native schema on the saved layer.
   await page.evaluate(async name=>{
     const invoke=window.__TAURI__.core.invoke;
@@ -223,6 +248,20 @@ await withStudio(async page => {
   await expect(create).toHaveCount(0);
   await expect(form.locator("tbody tr")).toHaveCount(2);
   console.log("PASS required attributes on a new point: draft retained across map review, single native create");
+  await page.getByRole("navigation",{name:"Không gian làm việc"}).getByRole("button",{name:"Xử lý ảnh Flycam",exact:true}).click();
+  await page.getByRole("button",{name:"Báo cáo kiểm tra độ chính xác"}).click();
+  await page.getByText(/Sai số từng điểm.*K02/).click();
+  const errors=page.getByRole("table",{name:/Sai số điểm kiểm tra/});
+  await expect(errors.getByRole("rowheader")).toHaveText(["K02","K01","K03"]);
+  await expect(errors.getByRole("row").nth(1).getByRole("cell")).toHaveText(["0.030","0.000","-0.040","0.050"]);
+  await page.getByLabel("Đối chiếu với").selectOption(runs[1]);
+  await expect(page.getByText(/Báo cáo này chỉ lưu số liệu tổng hợp/)).toBeVisible();
+  await errors.getByRole("row").nth(1).scrollIntoViewIfNeeded();
+  const overDock=await errors.evaluate(table=>table.getBoundingClientRect().width>
+    document.querySelector(".ovg-photo-workspace").getBoundingClientRect().width);
+  assert.ok(overDock,"The report must use the Studio window rather than the inspector's width");
+  if(process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT)await page.screenshot({path:process.env.OVG_STUDIO_RESIDUAL_SCREENSHOT});
+  console.log("PASS native Flycam report: reopened named checkpoint errors from disk and compared a legacy receipt");
 });
 console.log("PASS Windows WebView2 with native Rust IPC: point created on map, identical UUID, revision and coordinates after save, process restart and reopen via ATTR and ribbon");
 await withStudio(async page => {

@@ -19,7 +19,8 @@ const model='7'.repeat(64);
 const marks=['G01','K01'].map((id,i)=>({id,role:i?'checkpoint':'control',target:[500000+i,1200000+i,10],sigma_m:0.03,
   images:[1,2,3].map(view_id=>({view_id,pixel:[200+i*200,150+i*150],sigma_px:1}))}));
 let draft={version:1,model_sha256:model,epsg:'32648',datum:'Mốc thử',threshold:'0.1',marks};
-if(location.search==='?quality')draft.marks.push({...structuredClone(marks[0]),id:'G02',images:marks[0].images.slice(1)});
+if(location.search==='?quality')draft.marks.push({...structuredClone(marks[0]),id:'G02',images:marks[0].images.slice(1)},
+ {...structuredClone(marks[1]),id:'K07',images:marks[1].images.slice(2)});
 if(location.search==='?export')draft.marks=Array.from({length:6},(_,i)=>({...structuredClone(marks[i%2]),id:'M'+i,role:i<3?'control':'checkpoint'}));
 const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;
 const ctx=canvas.getContext('2d');ctx.fillStyle='#c4c7c6';ctx.fillRect(0,0,800,600);
@@ -32,8 +33,12 @@ window.__TAURI__={core:{invoke:async(command,args)=>{
   if(command==='desktop_photo_sparse_list')return [{job_id:'flight',model_sha256:model,registered:3,total:4},{job_id:'other',model_sha256:'8'.repeat(64),registered:2,total:5}];
   if(command==='desktop_photo_products')return [];
   if(command==='desktop_photo_alignments'){
-   const run={job_id:'alignment',sparse_id:'flight',model_sha256:model,epsg:32648,vertical_datum:'Mốc thử',control_count:4,check_count:3,xy_rmse:0.017,z_rmse:0.032,max_3d:0.079,rejected_controls:['G02','G08','K01']};
-   return [run,{...run,job_id:'second',check_count:5,xy_rmse:0.024,vertical_datum:'Mốc khác',rejected_controls:[]},
+   const residuals=[['K05',[0,0,0.010]],['K07',[0.048,0,-0.063]],['K06',[0.003,0.004,0]]]
+    .map(([id,delta_m])=>({id,delta_m,distance_m:Math.hypot(...delta_m)}));
+   const run={job_id:'alignment',sparse_id:'flight',model_sha256:model,epsg:32648,vertical_datum:'Mốc thử',control_count:4,check_count:3,
+    xy_rmse:Math.hypot(0.048,0.003,0.004)/Math.sqrt(3),z_rmse:Math.hypot(0.010,0.063)/Math.sqrt(3),
+    max_3d:residuals[1].distance_m,checkpoint_residuals:residuals,rejected_controls:['G02','G08','K01']};
+   return [run,{...run,job_id:'second',checkpoint_residuals:undefined,check_count:5,xy_rmse:0.024,vertical_datum:'Mốc khác',rejected_controls:[]},
     {...run,job_id:'stale',model_sha256:'9'.repeat(64)}];
   }
   if(command==='desktop_photo_gcp_draft')return location.search==='?new'?null:structuredClone(draft);
@@ -163,19 +168,31 @@ else {
   console.log("PASS atomic reference table import and preservation of measured photo coordinates");
   console.log("PASS selection, nudging, observation filters, removal and saved draft on three synthetic cameras");
   await page.goto(origin+"/survey.html?quality");
-  const report=page.getByText("Báo cáo kiểm tra độ chính xác",{exact:true});
+  const report=page.getByRole("button",{name:"Báo cáo kiểm tra độ chính xác",exact:true});
   await report.click();
   await expect(page.getByText("0.079 m",{exact:true})).toBeVisible();
+  const worst=page.getByText(/Sai số từng điểm.*K07/);
+  await worst.click();
+  const points=page.getByRole("table",{name:/Sai số điểm kiểm tra/});
+  await expect(points.getByRole("rowheader")).toHaveText(["K07","K05","K06"]);
+  await expect(points.getByRole("row").nth(1).getByRole("cell")).toHaveText(["0.048","0.000","-0.063","0.079"]);
+  await points.getByRole("button",{name:"Xem điểm kiểm tra K07 trong bản nháp"}).click();
+  await expect(page.getByLabel("ID",{exact:true})).toHaveValue("K07");
+  await expect(page.getByRole("button",{name:/Flight-3.jpg/})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("button",{name:"Kiểm tra độc lập K07 trên ảnh"})).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByText("G08",{exact:true})).toBeVisible();
   const reviewControl=id=>page.getByRole("button",{name:"Xem mốc "+id+" trong bản nháp",exact:true});
   await reviewControl("G08").click();
   await expect(page.getByText(/Bản nháp hiện tại không có mốc G08/)).toBeVisible();
   await reviewControl("K01").click();
   await expect(page.getByText(/K01 hiện là điểm kiểm tra độc lập/)).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog",{name:"Trình xem ảnh khảo sát"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Đóng báo cáo"}).click();
   await page.getByRole("button",{name:"Mở trình xem ảnh và GCP"}).click();
   await page.getByLabel("Tìm tên ảnh").fill("Flight-1");
   await page.getByRole("button",{name:"Đóng",exact:true}).click();
+  await report.click();
   const rejected=reviewControl("G02");
   await rejected.focus();await rejected.press("Enter");
   await expect(page.getByLabel("Điểm đang sửa")).toBeFocused();
@@ -199,7 +216,8 @@ else {
   const results=page.getByRole("table",{name:"Độ chính xác theo lần căn chỉnh"});
   const values=title=>results.getByRole("row").filter({has:page.getByRole("rowheader",{name:title,exact:true})}).getByRole("cell");
   await expect(values("Điểm kiểm tra độc lập")).toHaveText(["3","5"]);
-  await expect(values("RMSE mặt bằng (XY)")).toHaveText(["0.017 m","0.024 m"]);
+  await expect(values("RMSE mặt bằng (XY)")).toHaveText(["0.028 m","0.024 m"]);
+  await expect(page.getByText(/second · Báo cáo này chỉ lưu số liệu tổng hợp/)).toBeVisible();
   await expect(values("Hệ tọa độ · mốc cao độ")).toHaveText(["EPSG:32648 · Mốc thử","EPSG:32648 · Mốc khác"]);
   await page.setViewportSize({width:360,height:820});
   assert.ok(await results.evaluate(t=>t.parentElement.getBoundingClientRect().right<=window.innerWidth));
@@ -212,10 +230,13 @@ else {
   assert.equal(quality.unit,"metre");
   assert.equal(quality.alignment.model_sha256,quality.sparse.model_sha256);
   assert.equal(quality.alignment.sparse_id,quality.sparse.job_id);
-  assert.equal(quality.alignment.max_3d,0.079);
+  assert.ok(Math.abs(quality.alignment.max_3d-Math.hypot(0.048,0.063))<1e-12);
+  assert.deepEqual(quality.alignment.checkpoint_residuals[1].delta_m,[0.048,0,-0.063]);
   assert.deepEqual(quality.alignment.rejected_controls,["G02","G08","K01"]);
   await compare.selectOption("");
   await expect(values("Điểm kiểm tra độc lập")).toHaveText(["3"]);
+  await page.getByRole("button",{name:"Đóng báo cáo"}).click();
+  await expect(report).toBeFocused();
   await page.getByLabel("Mô hình thưa").selectOption("other");
   await expect(report).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Tạo sản phẩm",exact:true})).toBeDisabled();

@@ -49,7 +49,7 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {matchingAlignments.length>0&&<label>Kết quả căn chỉnh <select value={currentAlignment?.job_id??""} disabled={busy} onChange={e=>setAlignmentId(e.target.value)}>{matchingAlignments.map((r,i)=><option key={r.job_id} value={r.job_id}>Căn chỉnh {i+1} · EPSG:{r.epsg}</option>)}</select></label>}
  {currentAlignment&&currentSparse&&<PhotoAccuracyReport key={currentSparse.job_id+":"+currentAlignment.job_id} model={currentSparse}
   current={currentAlignment} alignments={matchingAlignments} busy={busy}
-  reviewControl={id=>markReview.current?.openControl(id)??"Trình xem ảnh đang tải."}/>}
+  reviewMark={(id,role)=>markReview.current?.openMark(id,role)??"Trình xem ảnh đang tải."}/>}
  </section>
  <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>GPU dense chưa khả dụng trên host này.</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>

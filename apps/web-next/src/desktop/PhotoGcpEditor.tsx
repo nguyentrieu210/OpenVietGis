@@ -5,7 +5,7 @@ import {useEffect,useImperativeHandle,useMemo,useRef,useState,type Ref} from "re
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
-export type PhotoMarkReview={openControl:(id:string)=>string};
+export type PhotoMarkReview={openMark:(id:string,role:Mark["role"])=>string};
 export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,reviewRef}:{handle:string;sparse:PhotoSparseReceipt;onDirty?:(value:boolean)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;reviewRef?:Ref<PhotoMarkReview>}){
  const [cameras,setCameras]=useState<PhotoCamera[]>([]),[view,setView]=useState(0),[url,setUrl]=useState(""),[error,setError]=useState("");
  const [marks,setMarks]=useState<Mark[]>([]),[selected,setSelected]=useState(0),[epsg,setEpsg]=useState(""),[datum,setDatum]=useState("");
@@ -59,13 +59,13 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle,review
  };
  const [review,setReview]=useState(false);
  const markerSelect=useRef<HTMLSelectElement>(null);
- useImperativeHandle(reviewRef,()=>({openControl(id){
+ useImperativeHandle(reviewRef,()=>({openMark(id,role){
   if(!loaded||saving)return "Chưa thể mở mốc. "+draftStatus;
   const matches=marks.filter(m=>m.id===id);
   if(!matches.length)return "Bản nháp hiện tại không có mốc "+id+". Kiểm tra mã trong sổ mốc đã dùng để căn chỉnh.";
   if(matches.length>1)return "Mã "+id+" bị trùng trong bản nháp. Mở trình xem GCP để kiểm tra các mã.";
   const point=matches[0];
-  if(point.role!=="control")return "Mốc "+id+" hiện là điểm kiểm tra độc lập trong bản nháp. Kiểm tra vai trò trong sổ mốc.";
+  if(point.role!==role)return "Mốc "+id+" hiện là "+(point.role==="control"?"điểm khống chế":"điểm kiểm tra độc lập")+" trong bản nháp. Kiểm tra vai trò trong sổ mốc.";
   const measured=cameras.find(c=>point.images.some(i=>i.view_id===c.id));
   if(!measured&&point.images.length)return "Chưa mở được ảnh đã đánh dấu của "+id+". Kiểm tra danh sách ảnh trong trình xem GCP.";
   setSelected(marks.indexOf(point));setQuery("");setObservedOnly(!!measured);

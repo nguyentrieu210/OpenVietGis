@@ -209,6 +209,14 @@ pub struct Check {
     pub max_3d: f64,
 }
 pub fn check(a: Alignment, points: &[Control]) -> Result<Check, Error> {
+    check_with_residuals(a, points, |_, _, _| {})
+}
+
+pub(super) fn check_with_residuals(
+    a: Alignment,
+    points: &[Control],
+    mut record: impl FnMut(usize, [f64; 3], f64),
+) -> Result<Check, Error> {
     if points.len() > 100_000 {
         return Err(Error::Limit);
     }
@@ -216,7 +224,7 @@ pub fn check(a: Alignment, points: &[Control]) -> Result<Check, Error> {
         return Err(Error::Invalid);
     }
     let (mut xy, mut z, mut max): (f64, f64, f64) = (0., 0., 0.);
-    for c in points {
+    for (index, c) in points.iter().enumerate() {
         let p = mul(a.rotation, c.local);
         let d: [f64; 3] = std::array::from_fn(|i| a.offset[i] + a.scale * p[i] - c.target[i]);
         let h = d[0].hypot(d[1]);
@@ -224,6 +232,7 @@ pub fn check(a: Alignment, points: &[Control]) -> Result<Check, Error> {
         if !n.is_finite() {
             return Err(Error::Invalid);
         }
+        record(index, d, n);
         xy = xy.hypot(h);
         z = z.hypot(d[2]);
         max = max.max(n);

@@ -64,6 +64,13 @@
 .studio-survey-list .studio-observed-filter input{width:auto;flex:0 0 auto;margin:0}
 .studio-gcp-fields details>summary{cursor:pointer;padding:6px 0}
 .studio-flight-report summary{cursor:pointer;font-weight:600}
+.studio-flight-report{box-sizing:border-box;width:min(52rem,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--ovg-ui-line-strong);border-radius:6px;background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
+.studio-flight-report[open]{display:flex;flex-direction:column}
+.studio-flight-report::backdrop{background:rgb(16 34 44 / 38%)}
+.studio-flight-report .studio-survey-header{justify-content:space-between;flex:none}
+.studio-report-body{padding:4px 16px 12px;overflow:auto;min-height:0}
+.studio-flight-report footer{padding:8px 16px;display:flex;justify-content:flex-end;border-top:1px solid var(--ovg-ui-line);flex:none}
+.studio-flight-report details td{white-space:nowrap}
 .studio-report-scroll{max-width:100%;overflow:auto;margin-block:8px}
 .studio-flight-report table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .studio-flight-report th,.studio-flight-report td{padding:5px 6px;text-align:start;vertical-align:top;border-bottom:1px solid var(--ovg-ui-line);overflow-wrap:anywhere}

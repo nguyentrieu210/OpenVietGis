@@ -52,6 +52,24 @@ pub async fn desktop_photo_inspect(window:WebviewWindow,host:State<'_,Host>,hand
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]
+ fn alignment_receipts_reopen_with_and_without_per_point_errors(){
+  let legacy=serde_json::json!({"job_id":Uuid::new_v4(),"sparse_id":Uuid::new_v4(),
+   "model_sha256":"0".repeat(64),"epsg":32648,"vertical_datum":"survey","control_count":3,
+   "check_count":509,"xy_rmse":0.03,"z_rmse":0.04,"max_3d":0.05,"rejected_controls":[]});
+  let mut receipt:AlignmentReceipt=serde_json::from_value(legacy.clone()).unwrap();
+  assert_eq!(serde_json::to_value(&receipt).unwrap(),legacy);
+  receipt.checkpoint_residuals=Some((0..509).map(|i|ovg_processing::photogrammetry::control_network::CheckpointResidual{
+   id:format!("{i:0128}"),delta_m:[0.03,0.,-0.04],distance_m:0.05
+  }).collect());
+  let dir=tempfile::tempdir().unwrap();
+  let file=dir.path().join("receipt.json");
+  let encoded=serde_json::to_vec(&receipt).unwrap();
+  assert!(encoded.len()>65536);
+  write_new(&file,&encoded).unwrap();
+  let reopened:AlignmentReceipt=read_json(&file,ALIGNMENT_RECEIPT_LIMIT).unwrap();
+  assert_eq!(serde_json::to_value(reopened).unwrap(),serde_json::to_value(receipt).unwrap());
+ }
  #[test]fn inventory_and_duplicate(){
  let t=tempfile::tempdir().unwrap();let a=t.path().join("a.jpg");let b=t.path().join("b.jpg");
  let bytes=[0xffu8,0xd8,0xff,0xc0,0,11,8,0,7,0,9,1,1,0x11,0,0xff,0xda];
@@ -355,7 +373,10 @@ pub async fn desktop_photo_sparse_list(window:WebviewWindow,host:State<'_,Host>,
 }
 #[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpMark{id:String,role:String,target:[f64;3],sigma_m:f64,images:Vec<GcpImage>}
 #[derive(serde::Deserialize)]#[serde(deny_unknown_fields)]struct GcpImage{view_id:u32,pixel:[f64;2],sigma_px:f64}
-#[derive(Serialize,serde::Deserialize)]pub struct AlignmentReceipt{pub job_id:Uuid,pub sparse_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub control_count:usize,pub check_count:usize,pub xy_rmse:f64,pub z_rmse:f64,pub max_3d:f64,pub rejected_controls:Vec<String>}
+const ALIGNMENT_RECEIPT_LIMIT:u64=256*1024;
+#[derive(Serialize,serde::Deserialize)]pub struct AlignmentReceipt{pub job_id:Uuid,pub sparse_id:Uuid,pub model_sha256:String,pub epsg:u16,pub vertical_datum:String,pub control_count:usize,pub check_count:usize,pub xy_rmse:f64,pub z_rmse:f64,pub max_3d:f64,pub rejected_controls:Vec<String>,
+ #[serde(default,skip_serializing_if="Option::is_none")]
+ pub checkpoint_residuals:Option<Vec<ovg_processing::photogrammetry::control_network::CheckpointResidual>>}
 #[tauri::command]
 pub async fn desktop_photo_align(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid,sparse_id:Uuid)->Reply<Option<AlignmentReceipt>>{
  let app=window.app_handle().clone();
@@ -374,8 +395,8 @@ pub async fn desktop_photo_align(window:WebviewWindow,host:State<'_,Host>,handle
  let root=project.join("photogrammetry-reconstruction").join(sparse_id.to_string());
  let aligned=qualify_gcp(&root,&sparse,&q,&job.cancel)?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
- let report=&aligned.report;
- let receipt=AlignmentReceipt{job_id:id,sparse_id,model_sha256:q.model_sha256,epsg:q.epsg,vertical_datum:q.vertical_datum,control_count:report.fitted.len(),check_count:report.check.count,xy_rmse:report.check.xy_rmse,z_rmse:report.check.z_rmse,max_3d:report.check.max_3d,rejected_controls:report.rejected_controls.clone()};
+ let report=aligned.report;
+ let receipt=AlignmentReceipt{job_id:id,sparse_id,model_sha256:q.model_sha256,epsg:q.epsg,vertical_datum:q.vertical_datum,control_count:report.fitted.len(),check_count:report.check.count,xy_rmse:report.check.xy_rmse,z_rmse:report.check.z_rmse,max_3d:report.check.max_3d,rejected_controls:report.rejected_controls,checkpoint_residuals:Some(report.checkpoint_residuals)};
  let runs=project.join("photogrammetry-alignments");
  fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
@@ -430,7 +451,7 @@ pub async fn desktop_photo_alignments(window:WebviewWindow,host:State<'_,Host>,h
  for(i,e)in fs::read_dir(runs).map_err(|_|"STORAGE_UNAVAILABLE")?.enumerate(){
  if i>=32{return Err("PHOTO_ALIGNMENT_LIMIT");}let e=e.map_err(|_|"STORAGE_UNAVAILABLE")?;
  let Some(id)=e.file_name().to_str().and_then(|n|Uuid::parse_str(n).ok())else{continue;};
- let q:AlignmentReceipt=read_json(&alignment_path(&project,id)?.join("receipt.json"),65536)?;
+ let q:AlignmentReceipt=read_json(&alignment_path(&project,id)?.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
  if q.job_id!=id{return Err("INVALID_PHOTO_RECEIPT");}out.push(q);
  }out.sort_by_key(|q|q.job_id);Ok(out)
  }).await
@@ -456,7 +477,7 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  let gpu_uuid=std::env::var("OVG_PHOTO_CUDA_GPU").map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
  let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Dense)?;let job=&guard.0;
  let aroot=alignment_path(&project,alignment_id)?;
- let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),65536)?;
+ let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
  if a.job_id!=alignment_id{return Err("INVALID_PHOTO_RECEIPT");}
  let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
  let sparse=sparse_receipt(&project,a.sparse_id)?;
@@ -568,7 +589,7 @@ pub async fn desktop_photo_export_products(window:WebviewWindow,host:State<'_,Ho
  }drop(z);
  if dtm{
  let aroot=alignment_path(&project,p.alignment_id)?;
- let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),65536)?;
+ let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
  let q:GcpFile=read_json(&aroot.join("gcp.json"),2<<20)?;
  if a.job_id!=p.alignment_id||a.model_sha256!=p.model_sha256||q.epsg!=p.epsg||q.vertical_datum!=p.vertical_datum{return Err("PHOTO_MODEL_MISMATCH");}
  let sparse=sparse_receipt(&project,a.sparse_id)?;
