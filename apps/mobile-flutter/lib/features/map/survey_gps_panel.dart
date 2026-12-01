@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,12 +15,14 @@ class SurveyGpsPanel extends StatefulWidget {
   final Position? initial;
   final Future<Position?> Function() acquire;
   final String? Function() error;
+  final ValueChanged<Position>? onChoose;
   const SurveyGpsPanel({
     super.key,
     required this.vi,
     required this.initial,
     required this.acquire,
     required this.error,
+    this.onChoose,
   });
 
   @override
@@ -32,17 +35,27 @@ class _SurveyGpsPanelState extends State<SurveyGpsPanel>
   String? _error;
   bool _busy = false;
   int _epoch = 0;
+  Timer? _expiry;
+  bool _fresh = false;
+  void _observe(Position? fix) {
+    _expiry?.cancel();
+    _observation = fix;
+    final remaining = fix == null ? Duration.zero : freshFixRemaining(fix.timestamp, DateTime.now());
+    _fresh = remaining > Duration.zero;
+    if (_fresh) _expiry = Timer(remaining, () => setState(() => _fresh = false));
+  }
   String t(String vi, String en) => widget.vi ? vi : en;
 
   @override
   void initState() {
     super.initState();
-    _observation = widget.initial;
+    _observe(widget.initial);
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
+    _expiry?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -53,7 +66,7 @@ class _SurveyGpsPanelState extends State<SurveyGpsPanel>
         state == AppLifecycleState.hidden) {
       _epoch++;
       setState(() {
-        _observation = null;
+        _observe(null);
         _busy = false;
         _error = null;
       });
@@ -71,7 +84,7 @@ class _SurveyGpsPanelState extends State<SurveyGpsPanel>
       final fix = await widget.acquire();
       if (!mounted || epoch != _epoch) return;
       setState(() {
-        _observation = fix;
+        _observe(fix);
         if (fix == null) {
           _error =
               widget.error() ??
@@ -81,7 +94,7 @@ class _SurveyGpsPanelState extends State<SurveyGpsPanel>
     } catch (_) {
       if (mounted && epoch == _epoch) {
         setState(() {
-          _observation = null;
+          _observe(null);
           _error = t('Chưa lấy được vị trí.', 'Position unavailable.');
         });
       }
@@ -166,6 +179,17 @@ class _SurveyGpsPanelState extends State<SurveyGpsPanel>
             ],
             if (_error != null)
               Semantics(liveRegion: true, child: Text(_error!)),
+            if (p != null && widget.onChoose != null) ...[
+              if (!_fresh)
+                Text(t('Vị trí đã cũ. Lấy lại GPS để lưu điểm.', 'Position expired. Read GPS again to save a point.')),
+              FilledButton.icon(
+                onPressed: !_fresh || _busy ? null : () {
+                  if (freshFixRemaining(p.timestamp, DateTime.now()) > Duration.zero) widget.onChoose!(p);
+                },
+                icon: const Icon(Icons.add_location_alt),
+                label: Text(t('Ghi điểm tại vị trí này', 'Record point here')),
+              ),
+            ],
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _busy ? null : _read,

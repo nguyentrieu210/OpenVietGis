@@ -66,3 +66,6 @@
 .studio-flight-report summary{cursor:pointer;font-weight:600}
 .studio-flight-report dl{display:grid;grid-template-columns:minmax(9rem,2fr) minmax(5rem,1fr);gap:6px 12px}
 .studio-flight-report dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.studio-reference-table label{display:grid;gap:4px;margin-top:8px}
+.studio-reference-table textarea{box-sizing:border-box;width:100%;padding:6px;tab-size:3;resize:vertical;color:inherit;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:4px;font-family:monospace}
+.studio-reference-table[open]{padding-bottom:8px}

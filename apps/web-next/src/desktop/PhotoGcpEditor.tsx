@@ -1,4 +1,5 @@
 import {ImageMarker} from "../georeference/ImageMarker";
+import PhotoReferenceTable from "./PhotoReferenceTable";
 import {useEffect,useRef,useState} from "react";
 import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
 import type {StudioDocumentLifecycle} from "./StudioShell";
@@ -78,7 +79,14 @@ export default function PhotoGcpEditor({handle,sparse,onDirty,onLifecycle}:{hand
  <aside className="studio-survey-control"><h3>Điểm đo trên ảnh</h3><fieldset disabled={!loaded||saving} className="studio-gcp-fields"> <p>Chọn một điểm rồi đánh dấu cùng vị trí trên ít nhất 3 ảnh.</p><details><summary>Hệ tọa độ và ngưỡng kiểm tra</summary>
  <label>EPSG <input value={epsg} onChange={e=>setEpsg(e.target.value)}/></label> <label>Datum cao độ <input value={datum} onChange={e=>setDatum(e.target.value)}/></label>
  <label>Ngưỡng kiểm tra (m) <input type="number" min="0.001" step="0.01" value={threshold} onChange={e=>setThreshold(e.target.value)}/></label>
- </details><button disabled={marks.length>=512} onClick={()=>{let n=marks.length+1;while(marks.some(m=>m.id==="P"+n))n++;setSelected(marks.length);setObservedOnly(false);setMarks(v=>[...v,{id:"P"+n,role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
+ </details>
+ <PhotoReferenceTable marks={marks} epsg={epsg} datum={datum} apply={rows=>{
+  const imported=new Map(rows.map(r=>[r.id,r]));
+  const merged=marks.map(m=>{const row=imported.get(m.id);imported.delete(m.id);return row?{...m,...row}:m});
+  merged.push(...Array.from(imported.values(),r=>({...r,images:[]})));
+  setMarks(merged);setSelected(merged.findIndex(m=>m.id===rows[0].id));setObservedOnly(false);
+ }}/>
+ <button disabled={marks.length>=512} onClick={()=>{let n=marks.length+1;while(marks.some(m=>m.id==="P"+n))n++;setSelected(marks.length);setObservedOnly(false);setMarks(v=>[...v,{id:"P"+n,role:"control",target:[NaN,NaN,NaN],sigma_m:0.03,images:[]}])}}>Thêm điểm</button>
  <select aria-label="Điểm đang sửa" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{marks.map((m,i)=><option key={i} value={i}>{m.id} · {m.images.length} ảnh</option>)}</select>
  {mark&&<div><section className="studio-photo-observation" aria-label="Phép đo trên ảnh">
  <strong>{mark.id} · {mark.role==="control"?"Khống chế":"Kiểm tra độc lập"}</strong>

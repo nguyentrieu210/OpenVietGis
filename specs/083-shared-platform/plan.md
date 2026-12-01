@@ -302,3 +302,16 @@ Dùng một chuyến bay và cùng dữ liệu camera, điểm khống chế, đ
 | Trao đổi đa nền tảng | Mobile ghi mốc, ảnh hiện trường và điểm kiểm tra; Studio xử lý ảnh; Web/Studio cùng xem lớp kết quả và nguồn gốc | Dùng cùng mã điểm, CRS, revision, quyền và tệp sản phẩm khi chuyển host; thử mất mạng trên Mobile và mở lại cả ba host |
 
 Trong Studio, điểm khống chế và điểm kiểm tra hiện có nhãn chọn được trên từng ảnh. Lọc ảnh đã đánh dấu, dịch 1 hoặc 10 pixel bằng bàn phím và bỏ một phép đo chỉ thay bản nháp cho điểm/ảnh được chọn. Báo cáo kiểm tra và tệp JSON tải xuống lấy số liệu từ lần căn chỉnh gắn với đúng mô hình thưa và SHA-256 của mô hình. So chỉ tiêu trên chuyến bay thật, phân loại/biên tập mây điểm, mesh có texture, seamline, đa phổ và nghiệm thu thiết bị vẫn mở.
+
+### Các công cụ chuyên sâu cần đưa ra giao diện
+
+| Tác vụ | Cách người dùng kiểm kết quả |
+|---|---|
+| Tự nhận bia mã hóa và bia thường, gán khoảng cách chuẩn giữa hai mốc | Xem và sửa từng bia nhận nhầm, so khoảng cách tái dựng với một đoạn chuẩn độc lập. |
+| Hiệu chuẩn nhiều camera, ghép các khối ảnh và nhập quét laser | Kiểm phần chồng phủ giữa hai khối, kiểm sai số tại các bia không dùng để ghép và thử mở lại hệ tọa độ. Với ảnh vệ tinh dùng bộ dữ liệu có RPC. |
+| Sửa DSM/DTM bằng đường gãy, lấp khoảng thiếu, sửa đường ghép bình đồ | So mặt cắt trước/sau, kiểm ranh NoData và mở GeoTIFF ở QGIS để đối chiếu diện tích, cao độ và thể tích. |
+| Ảnh đa phổ/nhiệt, panorama, số hóa stereo, mô hình nhiều thời điểm | Chuẩn bị dữ liệu và phần cứng cho từng chế độ. Với đa phổ, so chỉ số NDVI tại pixel kiểm tra. Với stereo và nhiều thời điểm, so tọa độ và thời điểm thu. |
+| Trích đường dây điện và xuất đường 3D | Kiểm đường bị bỏ sót hoặc nhận nhầm so với tuyến khảo sát và mở lại polyline 3D trong CAD/GIS. |
+| Xử lý nhiều máy, hàng đợi từ xa, tích hợp plugin | Từ Workbench gửi một lô có nhiều khối ảnh, xem tiến độ, hủy hoặc chạy tiếp sau mất kết nối. Đối chiếu quyền theo dự án, phiên bản plugin và checksum khi nhận kết quả. |
+
+Danh mục mở rộng lấy từ [Agisoft Metashape Professional](https://www.agisoft.com/features/professional-edition/). Ghi phiên bản và bộ dữ liệu đối chứng riêng cho từng công cụ.

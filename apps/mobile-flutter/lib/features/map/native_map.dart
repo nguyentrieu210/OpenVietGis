@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:openvietgis_mobile/features/map/local_tile_server.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
 import 'package:openvietgis_mobile/features/survey/survey_form.dart';
+import 'package:openvietgis_mobile/features/survey/save_waypoint.dart';
 import 'package:openvietgis_mobile/features/map/geometry_draft.dart';
 import 'package:openvietgis_mobile/features/map/survey_gps_panel.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
@@ -402,6 +403,23 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       if(_destination!=null){'type':'Feature','properties':{'kind':'destination'},'geometry':{'type':'Point','coordinates':[_destination!.longitude,_destination!.latitude]}},
       if(fix!=null&&_destination!=null&&(fix.longitude-_destination!.longitude).abs()<180){'type':'Feature','properties':{'kind':'guide'},'geometry':{'type':'LineString','coordinates':[[fix.longitude,fix.latitude],[_destination!.longitude,_destination!.latitude]]}},
     ]});
+  }
+  Future<void> _surveyGps() async {
+    final c=widget.controller, scope=c.selected;
+    final fix=await showModalBottomSheet<Position>(context:context,isScrollControlled:true,
+      builder:(sheet)=>SurveyGpsPanel(vi:c.vi,initial:_fix,acquire:()=>_locate(center:false),
+        error:()=>_gpsError,onChoose:c.ready&&!c.busy&&_drawing==null&&!_editingBusy?(p){
+          if(ModalRoute.of(sheet)?.isCurrent==true)Navigator.pop(sheet,p);
+        }:null));
+    if(!mounted||fix==null||!_foreground||scope!=c.selected||!identical(_fix,fix))return;
+    final epoch=_locationEpoch;
+    try{
+      final id=await saveWaypoint(context,c,fix,stillActive:()=>_foreground&&epoch==_locationEpoch&&_drawing==null);
+      if(!mounted||id==null||scope!=c.selected)return;
+      setState(()=>_selected=id);
+      c.focus(fix.longitude,fix.latitude);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(c.vi?'Đã lưu điểm vào dự án':'Waypoint saved to project')));
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
   }
   Future<Position?> _locate({bool center=true})async{
     if(_locating||!_foreground||!_loaded)return null;
@@ -807,7 +825,7 @@ class NativeLocalMapState extends State<NativeLocalMap> with WidgetsBindingObser
       Positioned(top:58,bottom:84,right:8,child:SafeArea(child:Align(alignment:Alignment.topRight,child:SingleChildScrollView(
         child:Card(margin:EdgeInsets.zero,child:Column(mainAxisSize:MainAxisSize.min,children:[
           control(Icons.explore_outlined,vi?'Hướng Bắc':'North',_loaded?()=>unawaited(_moveCamera(north:true)):null),
-          control(Icons.gps_fixed,vi?'Thông tin GPS':'GPS information',_loaded&&!_locating?()=>showModalBottomSheet<void>(context:context,isScrollControlled:true,builder:(_)=>SurveyGpsPanel(vi:vi,initial:_fix,acquire:()=>_locate(center:false),error:()=>_gpsError)):null),
+          control(Icons.gps_fixed,vi?'Thông tin GPS':'GPS information',_loaded&&!_locating?_surveyGps:null),
           control(Icons.add,vi?'Phóng to':'Zoom in',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom+1))),
           control(Icons.remove,vi?'Thu nhỏ':'Zoom out',zoom==null?null:()=>unawaited(_moveCamera(zoom:zoom-1))),
           Padding(padding:const EdgeInsets.all(6),child:Text(zoom==null?'Z —':'Z${zoom.toStringAsFixed(1)}')),

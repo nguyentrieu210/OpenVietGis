@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:openvietgis_ui/openvietgis_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:openvietgis_mobile/features/workspace/workspaces.dart';
-import 'package:openvietgis_mobile/features/survey/survey_form.dart';
+import 'package:openvietgis_mobile/features/survey/save_waypoint.dart';
 import 'package:openvietgis_mobile/features/survey/gnss_tcp_page.dart';
 import 'package:openvietgis_mobile/features/survey/ntrip_page.dart';
 import 'package:openvietgis_mobile/src/rust/api/simple.dart';
@@ -49,32 +49,9 @@ class _SurveyPageState extends State<SurveyPage> with WidgetsBindingObserver{
    final p=_fix;if(p==null||_busy)return;
    setState(()=>_busy=true);
    try{
-     if(DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
-     final c=widget.controller,scope=c.selected;
-     final metadata=<String,dynamic>{
-       'survey_provider':'os','fix_quality':'unknown','accuracy_m':p.accuracy,
-       'altitude_m':p.altitude,'utc':p.timestamp.toUtc().toIso8601String(),
-     };
-     final schema=jsonDecode(await c.local.attributeSchemaJson());
-     if(!mounted||scope!=c.selected)return;
-     Map<String,dynamic> attrs=metadata;
-     if(schema is List){
-       final fields=schema.cast<Map<String,dynamic>>();
-       final initial=<String,dynamic>{};
-       for(final field in fields){
-         final name=field['name'] as String,value=metadata[field['name']],kind=field['kind'];
-         if((kind=='text'&&value is String)||(kind=='number'&&value is num)||(kind=='integer'&&value is int)||(kind=='boolean'&&value is bool))initial[name]=value;
-       }
-       if(fields.isEmpty){attrs={};}
-       else{
-         final result=await showSurveyForm(context,vi:c.vi,fields:fields,initial:initial);
-         if(result==null||!mounted||scope!=c.selected)return;
-         attrs=result;
-       }
-     }
-     if(!mounted||!_foreground||scope!=c.selected||DateTime.now().difference(p.timestamp).abs()>const Duration(seconds:30))throw StateError('STALE_FIX');
-     await c.draw('point',[p.longitude,p.latitude],attrs);
-     if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Waypoint saved')));
+     final epoch=_trackEpoch;
+     final id=await saveWaypoint(context,widget.controller,p,stillActive:()=>_foreground&&_trackEpoch==epoch);
+     if(id!=null&&mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(widget.controller.vi?'Đã lưu điểm vào dự án':'Waypoint saved to project')));
    }catch(e){if(mounted)setState(()=>_error=e.toString());}
    finally{if(mounted)setState(()=>_busy=false);}
  }
