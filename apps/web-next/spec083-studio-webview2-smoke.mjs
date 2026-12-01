@@ -22,7 +22,7 @@ const projectName = "Khảo sát Workbench";
 const layerName = "Mốc nghiệm thu";
 let savedPoint,formLayout;
 
-async function withStudio(check) {
+async function withStudio(check, {offline = false} = {}) {
   const app = spawn(exe, [], {
     windowsHide: true,
     stdio: "ignore",
@@ -53,6 +53,7 @@ async function withStudio(check) {
       return false;
     }, { timeout: 40000 }).toBe(true);
     const context = browser.contexts()[0];
+    if (offline) await context.setOffline(true);
     const isStudio = page => ["tauri.localhost","localhost"].includes(new URL(page.url()).hostname);
     await expect.poll(() => context.pages().map(p=>p.url()), {timeout:15000}).toEqual(expect.arrayContaining([expect.stringMatching(/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/)]));
     const page = context.pages().find(isStudio);
@@ -342,6 +343,26 @@ await withStudio(async page => {
   console.log("PASS native Flycam report: reopened named checkpoint errors from disk and compared a legacy receipt");
 });
 console.log("PASS Windows WebView2 with native Rust IPC: point created on map, identical UUID, revision and coordinates after save, process restart and reopen via ATTR and ribbon");
+await withStudio(async page => {
+  // The OS remains connected. Only this fresh QA process's WebView2 context has
+  // network access emulated offline, before opening its saved local project.
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await command(page,"OPEN");
+  const picker=page.getByRole("dialog",{name:"Mở dự án"});
+  await picker.getByRole("textbox",{name:"Tìm dự án"}).fill(projectName);
+  await picker.getByRole("button",{name:new RegExp(projectName)}).click();
+  const layers=page.getByLabel("Quản lý lớp",{exact:true});
+  await expect(layers.getByRole("button",{name:layerName,exact:true})).toBeVisible();
+  await layers.getByRole("button",{name:layerName,exact:true}).click();
+  await command(page,"ATTR");
+  const attributes=page.locator(".studio-attributes");
+  await attributes.getByRole("textbox",{name:"Lọc bảng thuộc tính"}).fill(savedPoint.attributes.name);
+  assert.deepEqual(await readPoint(page),savedPoint,
+    "Offline reopen must preserve the saved typed feature, UUID, revision and geometry");
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  console.log("PASS fresh native process: saved typed GeoPackage reopened through Rust IPC with WebView2 offline before project open");
+},{offline:true});
+
 await withStudio(async page => {
   const {first, second, occupied}=await page.evaluate(async()=>{
     const invoke=window.__TAURI__.core.invoke;

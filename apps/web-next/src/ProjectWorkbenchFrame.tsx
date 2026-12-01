@@ -9,10 +9,10 @@ export function projectModePath(mode:"online"|"offline",org:string,project:strin
  return base+(mode==="offline"?"/offline-field/"+scope+"/"+id:"/app/organizations/"+scope+"/projects/"+id+"/spatial");
 }
 
-export function ProjectStorageMode({mode,switchHref,reason}:{mode:"online"|"offline";switchHref?:string;reason?:string}){
+export function ProjectStorageMode({mode,switchHref,reason,switchMode}:{mode:"online"|"offline";switchHref?:string;reason?:string;switchMode?:(href:string)=>Promise<void>}){
  return <details className="ovg-storage-mode"><summary aria-label={"Chế độ dự án: "+(mode==="online"?"Online":"Offline")}>{mode==="online"?"Online":"Offline"}</summary>
   <div><strong>{mode==="online"?"Dự án trên máy chủ":"Dự án trên thiết bị"}</strong>
-   {switchHref?<a href={switchHref}>{mode==="online"?"Mở gói khảo sát offline":"Mở dự án online"}</a>:<span>{reason}</span>}
+   {switchHref?<a href={switchHref} onClick={event=>{if(switchMode&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();void switchMode(switchHref);}}}>{mode==="online"?"Mở gói khảo sát offline":"Mở dự án online"}</a>:<span>{reason}</span>}
   </div></details>;
 }
 

@@ -50,7 +50,7 @@ export function useAdvancedEditor(h:Host){
  const hostRef=useRef(h);hostRef.current=h;const stateRef=useRef({mode,layer,locked,chosen,blade,draft,part,ring,vertex});stateRef.current={mode,layer,locked,chosen,blade,draft,part,ring,vertex};
  const disabled=h.busy||h.editing||!!mode||h.loading||!h.data.permissions.includes("project.edit");
  function begin(m:Mode){if(disabled)return;const l=m==="bulk"?h.layer:h.row?.layer;if(l&&h.isLocked?.(l.id))return;setMode(m);setFullForm(m==="form"&&l&&h.row?formValues(l.source.schema.fields,h.row.feature.attributes):{});setHoleText("");setPartText("");setReshapeText("");setReshapeEnd("");setShared(false);setSharedKind("move");setPreventOverlap(false);setCalculation("constant");setFormula("");setLayer(l??null);setChosen(m==="bulk"||m==="new"?[]:h.row?[h.row]:[]);setDraft(m==="vertex"&&h.row?.geometry?structuredClone(h.row.geometry):null);setPart(0);setRing(0);setVertex(0);setHistory([]);setRedo([]);setBladeRedo([]);setBlade([]);setPreview(null);setOperation(uid());setLocked(false);setFailure("");setName("");setFamily("Point");setFields([]);const f=l?.source.schema?.fields[0];setField(f?fieldKey(f):"");const old=m==="attribute"&&f?h.row?.feature.attributes[fieldKey(f)]:undefined;setValue(old==null?"":String(old));setNullValue(m==="attribute"&&old==null&&!!f?.nullable);setFilterField("");setFilter("");setConfirmed(false)}
- function close(){if(locked||h.busy)return false;setMode(null);setLayer(null);setDraft(null);setPreview(null);setChosen([]);setFailure("");return true}
+ function close(){if(locked||h.busy||switchingRef.current)return false;setMode(null);setLayer(null);setDraft(null);setPreview(null);setChosen([]);setFailure("");return true}
  function changeGeometry(g:Geometry){if(locked||h.busy||!draft||JSON.stringify(draft)===JSON.stringify(g))return;setHistory(v=>[...v,draft].slice(-80));setRedo([]);setDraft(g)}
  function setPoint(index:number,p:XY){if(!draft||shared||locked||h.busy)return;const v=geometryVertices(draft,part,ring).slice();if(index<0||index>=v.length)return;v[index]=p;changeGeometry(withGeometryVertices(draft,part,ring,v));setVertex(index)}
  function changeVertices(points:XY[]){if(!draft)return;changeGeometry(withGeometryVertices(draft,part,ring,points))}
@@ -113,29 +113,46 @@ export function useAdvancedEditor(h:Host){
  async function switchFormOffline(){
   if(blocked||switchingRef.current||!layer||!chosen[0]||!vertexAuthorized)return;
   switchingRef.current=true;setSwitching(true);setFailure("");
+  let checkingProject=false;
   try {
-   const {activeOfflineActor,listLocalPackages,saveRecord}=await import("../workbenches/features/offline/offline-store");
+   const {activeOfflineActor,listLocalPackages,saveRecord,lockOfflineActor}=await import("../workbenches/features/offline/offline-store");
    const {continueOfflineForm}=await import("../workbenches/features/offline/continue-form");
    const checkScope=()=>{
-    if(!mounted.current||!vertexAuthorizedRef.current||stateRef.current.mode!=="form"||!h.accountId||activeOfflineActor()!==h.accountId)
+    const current=hostRef.current;
+    if(!mounted.current||!vertexAuthorizedRef.current||stateRef.current.mode!=="form"||!h.accountId||
+      current.accountId!==h.accountId||current.org!==h.org||current.pid!==h.pid||activeOfflineActor()!==h.accountId)
       throw Error("Cần mở khóa gói ngoại tuyến của tài khoản này trên thiết bị.");
    };
    checkScope();
+   if(!navigator.serviceWorker?.controller)throw Error("Ứng dụng Offline chưa sẵn sàng. Hãy mở gói khảo sát và tải xong trước khi chuyển.");
+   const bounds=h.map.current?.getBounds();
+   if(!bounds)throw Error("Bản đồ chưa sẵn sàng để lưu vùng nhìn.");
+   const view={min_x:bounds.getWest(),min_y:bounds.getSouth(),max_x:bounds.getEast(),max_y:bounds.getNorth()};
    const connected=navigator.onLine;
    if(connected){
     const user=await getCurrentUser(h.client);
-    if(user.id!==h.accountId||user.status!=="active") throw Error("Tài khoản đã thay đổi. Hãy mở lại dự án.");
+    if(user.id!==h.accountId||user.status!=="active"){lockOfflineActor();throw Error("Tài khoản đã thay đổi. Hãy mở lại dự án.");}
    }
+   checkingProject=true;
    const server=connected?(await listOfflinePackages(h.client,h.org,h.pid)).items:undefined;
    const records=await listLocalPackages(h.accountId,h.org,h.pid);
-   const next=await continueOfflineForm(records,server,layer,chosen[0].feature.feature_id,fullForm);
+   const next=await continueOfflineForm(records,server,layer,chosen[0].feature.feature_id,fullForm,view);
    checkScope();
    if(navigator.onLine!==connected)throw Error("Kết nối vừa thay đổi. Hãy thử chuyển chế độ lại.");
    await saveRecord(next);
    checkScope();
    leavingAfterSave.current=true;
    location.assign(projectModePath("offline",h.org,h.pid)+"#"+new URLSearchParams({package:next.id}));
-  }catch(err){if(mounted.current)setFailure(err instanceof Error?err.message:"Không thể lưu trên thiết bị.");}
+  }catch(err){
+   if(err instanceof ApiError&&[401,403,404].includes(err.status)){
+    const {lockOfflineActor,lockLocalScope}=await import("../workbenches/features/offline/offline-store");
+    lockOfflineActor();
+    if(checkingProject&&[403,404].includes(err.status)){
+     try{await lockLocalScope(h.accountId,h.org,h.pid);}catch(lockError){if(mounted.current)setFailure(lockError instanceof Error?lockError.message:"Không lưu được trạng thái khóa gói.");return;}
+    }
+   }
+   if(mounted.current)setFailure(err instanceof Error?err.message:"Không thể lưu trên thiết bị.");
+  }
   finally{switchingRef.current=false;if(mounted.current)setSwitching(false);}
  }
  function saveFullForm(){
