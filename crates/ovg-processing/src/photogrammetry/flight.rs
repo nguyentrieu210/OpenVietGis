@@ -117,7 +117,7 @@ fn model_index(root: &Path) -> Result<u32, Error> {
     }
     models.pop().ok_or(Error::Registration)
 }
-fn model_digest(
+pub(super) fn model_digest(
     root: &Path,
     views: &[colmap_model::View],
     cancel: &AtomicBool,

@@ -186,6 +186,426 @@ pub fn sparse_candidate(
         Ok(())
     }
 }
+
+/// A host-only Windows preparation result. It is an unaligned reconstruction,
+/// not a georeferenced product or a Desktop capability.
+#[derive(Debug)]
+pub struct PreparedCandidate {
+    pub model: local_worker::Prepared,
+    pub input_sha256: String,
+    pub sparse_sha256: String,
+    pub model_sha256: String,
+    pub registered: usize,
+}
+
+#[cfg(windows)]
+fn plain_path(root: &Path, path: &Path, directory: bool) -> Result<std::fs::Metadata, Error> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_attributes() & 0x400 != 0
+        || if directory {
+            !meta.is_dir()
+        } else {
+            !meta.is_file()
+        }
+        || !path.canonicalize()?.starts_with(root)
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(meta)
+}
+
+#[cfg(windows)]
+fn check_input(
+    root: &Path,
+    count: u32,
+    bytes: u64,
+    expected: &str,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    plain_path(root, &root.join("images"), true)?;
+    plain_path(root, &root.join("input-manifest.json"), false)?;
+    let mut found = 0u32;
+    for entry in std::fs::read_dir(root.join("images"))? {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let entry = entry?;
+        plain_path(root, &entry.path(), false)?;
+        found = found.checked_add(1).ok_or(Error::Limit)?;
+        if found > count {
+            return Err(Error::Invalid);
+        }
+    }
+    if found != count {
+        return Err(Error::Invalid);
+    }
+    let hash = super::ingest::verify_staged(root, count, bytes, &mut *cancelled).map_err(|_| {
+        if cancelled() {
+            Error::Cancelled
+        } else {
+            Error::Invalid
+        }
+    })?;
+    if hash != expected {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+/// Fingerprint the exact selected private sparse model, including optional
+/// COLMAP 4.x rigs/frames and metadata files. No arbitrary directory traversal.
+pub fn sparse_model_fingerprint(
+    root: &Path,
+    model_index: u32,
+    max_bytes: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<String, Error> {
+    if !root.is_absolute() || max_bytes == 0 {
+        return Err(Error::Invalid);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (model_index, &mut cancelled);
+        Err(Error::Unsupported)
+    }
+    #[cfg(windows)]
+    {
+        use sha2::{Digest, Sha256};
+        use std::{fs, io::Read};
+        let root = root.canonicalize()?;
+        let sparse = root.join("sparse");
+        plain_path(&root, &sparse, true)?;
+        let model = sparse.join(model_index.to_string());
+        plain_path(&root, &model, true)?;
+        // Ambiguous components are not silently accepted.
+        let mut entries = fs::read_dir(&sparse)?;
+        if entries
+            .next()
+            .transpose()?
+            .is_none_or(|e| e.path() != model)
+            || entries.next().is_some()
+        {
+            return Err(Error::Invalid);
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&model)? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::Invalid)?;
+            if !matches!(
+                name.as_str(),
+                "cameras.bin"
+                    | "images.bin"
+                    | "points3D.bin"
+                    | "rigs.bin"
+                    | "frames.bin"
+                    | "project.ini"
+            ) {
+                return Err(Error::Invalid);
+            }
+            names.push(name);
+        }
+        for required in ["cameras.bin", "images.bin", "points3D.bin"] {
+            if !names.iter().any(|n| n == required) {
+                return Err(Error::Invalid);
+            }
+        }
+        names.sort();
+        let mut hash = Sha256::new();
+        hash.update(b"ovg-windows-sparse-v1\0");
+        let mut total = 0u64;
+        for name in names {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let path = model.join(&name);
+            let meta = plain_path(&root, &path, false)?;
+            if meta.len() == 0 || meta.len() > max_bytes {
+                return Err(Error::Limit);
+            }
+            total = total.checked_add(meta.len()).ok_or(Error::Limit)?;
+            if total > max_bytes {
+                return Err(Error::Limit);
+            }
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(meta.len().to_le_bytes());
+            let mut file = fs::File::open(path)?;
+            let mut buffer = [0; 65536];
+            let mut read = 0u64;
+            loop {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                let n = file.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                read += n as u64;
+                if read > meta.len() {
+                    return Err(Error::Invalid);
+                }
+                hash.update(&buffer[..n]);
+            }
+            if read != meta.len() {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(format!("{:x}", hash.finalize()))
+    }
+}
+
+#[cfg(windows)]
+fn validate_prepared_output(
+    root: &Path,
+    count: u32,
+    limits: Limits,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<local_worker::Prepared, Error> {
+    use super::{colmap_model, images};
+    use std::{fs, io::Read};
+    for name in ["dense", "dense/images", "dense/sparse", "model-text"] {
+        plain_path(root, &root.join(name), true)?;
+    }
+    let read_text = |name: &str, cap: u64| -> Result<String, Error> {
+        let path = root.join("model-text").join(name);
+        let meta = plain_path(root, &path, false)?;
+        let cap = cap.min(limits.max_file_bytes);
+        if meta.len() == 0 || meta.len() > cap {
+            return Err(Error::Limit);
+        }
+        let mut text = String::new();
+        fs::File::open(path)?
+            .take(cap + 1)
+            .read_to_string(&mut text)?;
+        if text.len() as u64 != meta.len() {
+            return Err(Error::Invalid);
+        }
+        Ok(text)
+    };
+    let cameras = read_text("cameras.txt", 16 << 20)?;
+    let image_text = read_text("images.txt", 128 << 20)?;
+    let views =
+        colmap_model::parse(&cameras, &image_text, count as usize).map_err(|_| Error::Invalid)?;
+    if views.len() < 2 || views.len() * 100 < count as usize * 95 {
+        return Err(Error::Invalid);
+    }
+    for name in ["cameras.bin", "images.bin", "points3D.bin"] {
+        let m = plain_path(root, &root.join("dense/sparse").join(name), false)?;
+        if m.len() == 0 || m.len() > limits.max_file_bytes {
+            return Err(Error::Limit);
+        }
+    }
+    let points = plain_path(root, &root.join("model-text/points3D.txt"), false)?;
+    if points.len() == 0 || points.len() > limits.max_file_bytes.min(256 << 20) {
+        return Err(Error::Limit);
+    }
+    let image_dir = root.join("dense/images");
+    let mut bytes = 0u64;
+    let mut expected = std::collections::BTreeSet::new();
+    for view in &views {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let index = view
+            .name
+            .strip_prefix("image_")
+            .and_then(|s| s.strip_suffix(".jpg"))
+            .and_then(|s| s.parse::<u32>().ok())
+            .ok_or(Error::Invalid)?;
+        if index == 0
+            || index > count
+            || view.name != format!("image_{index:06}.jpg")
+            || !expected.insert(view.name.clone())
+        {
+            return Err(Error::Invalid);
+        }
+        let path = image_dir.join(&view.name);
+        let meta = plain_path(root, &path, false)?;
+        if meta.len() == 0 || meta.len() > limits.max_file_bytes.min(128 << 20) {
+            return Err(Error::Limit);
+        }
+        bytes = bytes.checked_add(meta.len()).ok_or(Error::Limit)?;
+        if bytes > 8 * 1024 * 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let header = images::Limits {
+            max_header_bytes: 1 << 20,
+            max_side: 16384,
+            max_pixels: 80_000_000,
+        };
+        let mut data = Vec::new();
+        fs::File::open(path)?
+            .take(header.max_header_bytes as u64)
+            .read_to_end(&mut data)?;
+        let dimensions = images::jpeg_dimensions(&data, header).map_err(|_| Error::Invalid)?;
+        if dimensions.width != view.width || dimensions.height != view.height {
+            return Err(Error::Invalid);
+        }
+    }
+    for entry in fs::read_dir(&image_dir)? {
+        let entry = entry?;
+        plain_path(root, &entry.path(), false)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| Error::Invalid)?;
+        if !expected.remove(&name) {
+            return Err(Error::Invalid);
+        }
+    }
+    if !expected.is_empty() {
+        return Err(Error::Invalid);
+    }
+    Ok(local_worker::Prepared {
+        images: image_dir,
+        views,
+    })
+}
+
+/// Run COLMAP's CPU-compatible undistorter and model converter on a previously
+/// verified sparse model. Caller supplies approved input and sparse digests.
+/// Use only a trusted, isolated test root with independently enforced ACL,
+/// disk quota and network containment. Job Objects do not provide those gates.
+pub fn prepare_ortho_candidate(
+    root: &Path,
+    pack: &ApprovedPack,
+    config: &colmap::Config,
+    limits: Limits,
+    approved_manifest: &str,
+    model_index: u32,
+    approved_sparse: &str,
+    max_processes: u32,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PreparedCandidate, Error> {
+    use std::sync::atomic::Ordering;
+    if config.device != Device::Cpu || config.gpu_index.is_some() {
+        return Err(Error::Unsupported);
+    }
+    if !root.is_absolute()
+        || !local_worker::valid_limits(limits)
+        || !(2..=4096).contains(&config.image_count)
+        || !(1..=32).contains(&max_processes)
+        || !super::digest(approved_manifest)
+        || !super::digest(approved_sparse)
+    {
+        return Err(Error::Invalid);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pack, model_index);
+        Err(Error::Unsupported)
+    }
+    #[cfg(windows)]
+    {
+        use std::{fs, time::Instant};
+        let started = Instant::now();
+        let mut cancelled = || cancel.load(Ordering::Acquire);
+        let root = root.canonicalize()?;
+        if root.parent().is_none() {
+            return Err(Error::Invalid);
+        }
+        let binary = local_worker::verify(pack).map_err(Error::Pack)?;
+        if binary.starts_with(&root) {
+            return Err(Error::Invalid);
+        }
+        for name in ["dense", "model-text"] {
+            match fs::symlink_metadata(root.join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(Error::Invalid),
+            }
+        }
+        check_input(
+            &root,
+            config.image_count,
+            limits.input_bytes,
+            approved_manifest,
+            &mut cancelled,
+        )?;
+        if sparse_model_fingerprint(&root, model_index, limits.max_file_bytes, &mut cancelled)?
+            != approved_sparse
+        {
+            return Err(Error::Invalid);
+        }
+        let layout = colmap::Layout::from_host_root(root.clone()).map_err(|_| Error::Invalid)?;
+        let plan =
+            colmap::ortho_prepare_plan(&layout, config, model_index).map_err(|_| Error::Invalid)?;
+        fs::create_dir(root.join("dense"))?;
+        fs::create_dir(root.join("model-text"))?;
+        for step in plan {
+            let remaining = limits
+                .timeout
+                .checked_sub(started.elapsed())
+                .filter(|d| !d.is_zero())
+                .ok_or(Error::Timeout)?;
+            run_step(
+                &root,
+                &binary,
+                &step,
+                limits.address_space_bytes,
+                max_processes,
+                remaining,
+                &mut cancelled,
+            )?;
+        }
+        let model = validate_prepared_output(&root, config.image_count, limits, &mut cancelled)?;
+        check_input(
+            &root,
+            config.image_count,
+            limits.input_bytes,
+            approved_manifest,
+            &mut cancelled,
+        )?;
+        if sparse_model_fingerprint(&root, model_index, limits.max_file_bytes, &mut cancelled)?
+            != approved_sparse
+        {
+            return Err(Error::Invalid);
+        }
+        // Use the existing model receipt format, so the GCP reader can reopen it.
+        let model_sha256 =
+            super::flight::model_digest(&root, &model.views, cancel).map_err(|_| {
+                if cancelled() {
+                    Error::Cancelled
+                } else {
+                    Error::Invalid
+                }
+            })?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if started.elapsed() >= limits.timeout {
+            return Err(Error::Timeout);
+        }
+        let registered = model.views.len();
+        super::flight::reopen_model(&root, &model_sha256, registered, cancel).map_err(|_| {
+            if cancelled() {
+                Error::Cancelled
+            } else {
+                Error::Invalid
+            }
+        })?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if started.elapsed() >= limits.timeout {
+            return Err(Error::Timeout);
+        }
+        Ok(PreparedCandidate {
+            model,
+            input_sha256: approved_manifest.into(),
+            sparse_sha256: approved_sparse.into(),
+            model_sha256,
+            registered,
+        })
+    }
+}
+
 #[cfg(windows)]
 fn run_step(
     root: &Path,
@@ -196,11 +616,7 @@ fn run_step(
     timeout: std::time::Duration,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), Error> {
-    use std::{
-        os::windows::ffi::OsStrExt,
-        ptr::{null, null_mut},
-        time::Instant,
-    };
+    use std::{os::windows::ffi::OsStrExt, ptr::null, time::Instant};
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::{
@@ -262,9 +678,7 @@ fn run_step(
     }
     let temp = root.join("worker-temp");
     std::fs::create_dir_all(&temp)?;
-    if !std::fs::symlink_metadata(&temp)?.file_type().is_dir() {
-        return Err(Error::Invalid);
-    }
+    plain_path(root, &temp, true)?;
     let mut env = Vec::<u16>::new();
     for (key, value) in [
         ("SystemRoot", system),
@@ -400,5 +814,173 @@ mod tests {
             localize_work_path(root, OsStr::new("/workspace/input")).unwrap(),
             OsStr::new("/workspace/input")
         );
+    }
+
+    #[cfg(windows)]
+    struct Temp(std::path::PathBuf);
+    #[cfg(windows)]
+    impl Temp {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!("ovg-win-prepare-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&p).unwrap();
+            Self(p.canonicalize().unwrap())
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[cfg(windows)]
+    fn test_limits() -> Limits {
+        Limits {
+            timeout: std::time::Duration::from_secs(5),
+            address_space_bytes: 1 << 30,
+            max_file_bytes: 1 << 20,
+            input_bytes: 1 << 20,
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn sparse_fingerprint_binds_all_model_files_and_rejects_ambiguity() {
+        use std::fs;
+        let root = Temp::new();
+        let model = root.0.join("sparse/0");
+        fs::create_dir_all(&model).unwrap();
+        for name in [
+            "cameras.bin",
+            "images.bin",
+            "points3D.bin",
+            "rigs.bin",
+            "frames.bin",
+        ] {
+            fs::write(model.join(name), name.as_bytes()).unwrap();
+        }
+        let first = sparse_model_fingerprint(&root.0, 0, 1000, || false).unwrap();
+        fs::write(model.join("frames.bin"), b"changed").unwrap();
+        let second = sparse_model_fingerprint(&root.0, 0, 1000, || false).unwrap();
+        assert_ne!(first, second);
+        assert!(matches!(
+            sparse_model_fingerprint(&root.0, 0, 1, || false),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            sparse_model_fingerprint(&root.0, 0, 1000, || true),
+            Err(Error::Cancelled)
+        ));
+        fs::create_dir(root.0.join("sparse/1")).unwrap();
+        assert!(matches!(
+            sparse_model_fingerprint(&root.0, 0, 1000, || false),
+            Err(Error::Invalid)
+        ));
+        fs::remove_dir(root.0.join("sparse/1")).unwrap();
+        fs::remove_file(model.join("images.bin")).unwrap();
+        assert!(matches!(
+            sparse_model_fingerprint(&root.0, 0, 1000, || false),
+            Err(Error::Invalid)
+        ));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn prepared_candidate_checks_camera_dimensions_and_model_integrity() {
+        use std::{fs, sync::atomic::AtomicBool};
+        let root = Temp::new();
+        for rel in ["dense/images", "dense/sparse", "model-text"] {
+            fs::create_dir_all(root.0.join(rel)).unwrap();
+        }
+        for name in ["cameras.bin", "images.bin", "points3D.bin"] {
+            fs::write(root.0.join("dense/sparse").join(name), b"fixture").unwrap();
+        }
+        fs::write(
+            root.0.join("model-text/cameras.txt"),
+            "1 PINHOLE 9 7 5 5 4.5 3.5\n",
+        )
+        .unwrap();
+        fs::write(
+            root.0.join("model-text/images.txt"),
+            "1 1 0 0 0 0 0 0 1 image_000001.jpg\n\n2 1 0 0 0 -1 0 0 1 image_000002.jpg\n\n",
+        )
+        .unwrap();
+        fs::write(root.0.join("model-text/points3D.txt"), "# fixture\n").unwrap();
+        let jpeg = [
+            0xffu8, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 7, 0, 9, 1, 1, 0x11, 0,
+        ];
+        for name in ["image_000001.jpg", "image_000002.jpg"] {
+            fs::write(root.0.join("dense/images").join(name), jpeg).unwrap();
+        }
+        let model = validate_prepared_output(&root.0, 2, test_limits(), &mut || false).unwrap();
+        assert_eq!(model.views.len(), 2);
+        assert!(validate_prepared_output(&root.0, 3, test_limits(), &mut || false).is_err());
+        let cancel = AtomicBool::new(false);
+        let digest = super::super::flight::model_digest(&root.0, &model.views, &cancel).unwrap();
+        assert!(super::super::flight::reopen_model(&root.0, &digest, 2, &cancel).is_ok());
+        let extra = root.0.join("dense/images/extra.jpg");
+        fs::write(&extra, jpeg).unwrap();
+        assert!(validate_prepared_output(&root.0, 2, test_limits(), &mut || false).is_err());
+        fs::remove_file(extra).unwrap();
+        let mut wrong = jpeg;
+        wrong[10] = 8;
+        fs::write(root.0.join("dense/images/image_000001.jpg"), wrong).unwrap();
+        assert!(validate_prepared_output(&root.0, 2, test_limits(), &mut || false).is_err());
+        assert!(super::super::flight::reopen_model(&root.0, &digest, 2, &cancel).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn preflight_refuses_cancelled_or_unapproved_pack_without_creating_outputs() {
+        use std::{
+            fs,
+            sync::atomic::{AtomicBool, Ordering},
+        };
+        let root = Temp::new();
+        let pack = Temp::new();
+        let binary = pack.0.join("colmap.exe");
+        fs::write(&binary, b"not a real executable").unwrap();
+        let pack = ApprovedPack {
+            binary,
+            sha256: "a".repeat(64),
+        };
+        let config = colmap::Config {
+            image_count: 2,
+            max_image_side: 1200,
+            threads: 2,
+            device: Device::Cpu,
+            gpu_index: None,
+            pairing: colmap::Pairing::Sequential { overlap: 1 },
+        };
+        let cancel = AtomicBool::new(true);
+        let manifest = "b".repeat(64);
+        let sparse = "c".repeat(64);
+        assert!(matches!(
+            prepare_ortho_candidate(
+                &root.0,
+                &pack,
+                &config,
+                test_limits(),
+                &manifest,
+                0,
+                &sparse,
+                1,
+                &cancel
+            ),
+            Err(Error::Cancelled)
+        ));
+        cancel.store(false, Ordering::Release);
+        assert!(matches!(
+            prepare_ortho_candidate(
+                &root.0,
+                &pack,
+                &config,
+                test_limits(),
+                &manifest,
+                0,
+                &sparse,
+                1,
+                &cancel
+            ),
+            Err(Error::Pack(_))
+        ));
+        assert!(!root.0.join("dense").exists());
+        assert!(!root.0.join("model-text").exists());
     }
 }
