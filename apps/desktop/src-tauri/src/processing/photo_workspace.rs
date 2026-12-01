@@ -323,6 +323,54 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  }).await
 }
 
+/// Import only a previously prepared, receipt-bound camera model on Windows.
+/// Native picker supplies the folder; the WebView cannot provide paths or
+/// enable provider execution. This is NOT an Align Photos execution route.
+#[tauri::command]
+pub async fn desktop_photo_import_sparse(window:WebviewWindow,host:State<'_,Host>,handle:Uuid,id:Uuid)->Reply<Option<SparseReceipt>>{
+ let app=window.app_handle().clone();
+ crate::run(window,host.inner().clone(),move|h|{
+ #[cfg(not(windows))]{let _=(app,h,handle,id);return Err("PHOTO_IMPORT_UNSUPPORTED_PLATFORM");}
+ #[cfg(windows)]{
+ use ovg_processing::photogrammetry::{local_worker::Limits,windows_job::{self,DatasetIdentity,JobScope},windows_worker::Error};
+ let project=h.photo_project_dir(handle)?;
+ let guard=acquire(handle,id,JobKind::Sparse)?;let job=&guard.0;
+ if id.is_nil(){return Err("INVALID_PHOTO_JOB");}
+ let generation=h.generation(handle)?;
+ let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
+ const COPY_CAP:u64=2<<30;
+ if dataset.bytes>=COPY_CAP{return Err("PHOTO_IMPORT_LIMIT");}
+ let Some(selected)=app.dialog().file().blocking_pick_folder()else{return Ok(None)};
+ let selected=selected.into_path().map_err(|_|"INVALID_PREPARED_PACKAGE")?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).ok().as_ref()!=Some(&generation){return Err("CANCELLED");}
+ let runs=project.join("photogrammetry-reconstruction");
+ fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
+ if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}
+ let input=project.join("photogrammetry-input");
+ let identity=DatasetIdentity{manifest_sha256:dataset.manifest_sha256,count:dataset.count,bytes:dataset.bytes};
+ let scope=JobScope{input:&input,runs:&runs,id,dataset:&identity};
+ let limits=Limits{timeout:std::time::Duration::from_secs(900),address_space_bytes:1<<30,max_file_bytes:512<<20,input_bytes:identity.bytes};
+ let mut next_check=0u64;
+ let receipt=windows_job::import_prepared(&scope,&selected,limits,COPY_CAP,&job.cancel,|n,total|{
+  if n>=next_check||n==total{
+   if h.generation(handle).ok().as_ref()!=Some(&generation){job.cancel.store(true,Ordering::Release);}
+   next_check=n.saturating_add(8<<20);
+  }
+  job.phase.store(if n==total{4}else{1},Ordering::Release);
+  job.total_files.store(total,Ordering::Release);
+  job.completed.store(n,Ordering::Release);
+ }).map_err(|e|{
+  if job.cancel.load(Ordering::Acquire)||matches!(e,Error::Cancelled){"CANCELLED"}
+  else if matches!(e,Error::Limit){"PHOTO_IMPORT_LIMIT"}
+  else {eprintln!("photo prepared import failed: {e:?}");"PHOTO_IMPORT_VERIFICATION_FAILED"}
+ })?;
+ if job.cancel.load(Ordering::Acquire)||h.generation(handle).ok().as_ref()!=Some(&generation){return Err("CANCELLED");}
+ Ok(Some(SparseReceipt{job_id:receipt.job_id,input_sha256:receipt.input_sha256,
+  model_sha256:receipt.model_sha256,registered:receipt.registered,total:receipt.total}))
+ }
+ }).await
+}
 fn sparse_receipt(project:&std::path::Path,id:Uuid)->Result<SparseReceipt,&'static str>{
  let runs=project.join("photogrammetry-reconstruction");let root=runs.join(id.to_string());
  for p in [&runs,&root]{if !fs::symlink_metadata(p).map_err(|_|"INVALID_PHOTO_ROOT")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}}

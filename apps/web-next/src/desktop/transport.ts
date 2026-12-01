@@ -1,4 +1,4 @@
-export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean};
+export type Capabilities = {protocol_version:number; standalone:boolean; managed:boolean; cloud:boolean; local_tiles:boolean; transform:boolean;local_edit:boolean;viewport:boolean;raster_archive:boolean;native_window:boolean;photo_sparse?:boolean;photo_dense?:boolean;photo_sparse_import?:boolean};
 export type ViewState={lon:number;lat:number;zoom:number;bearing:number;pitch:number};
 export type LayerStyle={color:string;opacity:number;size?:number;stroke?:string};
 export type ProjectState={version:1;revision:number;view:ViewState;active:string;layers:{id:string;visible:boolean;style:LayerStyle}[]};
@@ -97,6 +97,7 @@ export const desktop={
   photoSparseList:(handle:string)=>host().core.invoke<PhotoSparseReceipt[]>("desktop_photo_sparse_list",{handle}),
   photoAlign:(handle:string,id:string,sparseId:string)=>host().core.invoke<PhotoAlignmentReceipt|null>("desktop_photo_align",{handle,id,sparseId}),
   photoSparse:(handle:string,id:string,ordered:boolean)=>host().core.invoke<PhotoSparseReceipt>("desktop_photo_sparse",{handle,id,ordered}),
+  photoImportSparse:(handle:string,id:string)=>host().core.invoke<PhotoSparseReceipt|null>("desktop_photo_import_sparse",{handle,id}),
   photoSparseStatus:(handle:string,id:string)=>host().core.invoke<PhotoSparseProgress|null>("desktop_photo_sparse_status",{handle,id}),
   photoStage:(handle:string,id:string)=>host().core.invoke<PhotoDataset|null>("desktop_photo_stage",{handle,id}),
   photoStatus:(handle:string,id:string)=>host().core.invoke<PhotoProgress|null>("desktop_photo_status",{handle,id}),

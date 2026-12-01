@@ -92,6 +92,35 @@ pub fn admit_prepared(
     }
 }
 
+/// Import a user-selected, already prepared reconstruction. Never launches
+/// a provider or grants Windows execution capability. The selected receipt
+/// binds file integrity to the project's exact ordered JPEG manifest, not
+/// provenance, survey accuracy, or an assertion that COLMAP really ran.
+/// Imported work is stored as a new immutable job with a provenance marker.
+pub fn import_prepared(
+    scope: &JobScope<'_>,
+    selected: &Path,
+    limits: Limits,
+    max_copy_bytes: u64,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> Result<SparseReceipt, Error> {
+    validate_scope(scope, limits)?;
+    if !selected.is_absolute() || max_copy_bytes < scope.dataset.bytes || max_copy_bytes > 16 << 30
+    {
+        return Err(Error::Invalid);
+    }
+    #[cfg(windows)]
+    {
+        native::import_prepared(scope, selected, limits, max_copy_bytes, cancel, progress)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (selected, cancel, progress);
+        Err(Error::Unsupported)
+    }
+}
+
 /// Full staged-input -> sparse -> undistort -> persisted camera receipt.
 /// Host must separately qualify the executable/dependency pack and enforce
 /// filesystem/network isolation and aggregate scratch quotas before enabling.
@@ -382,6 +411,331 @@ mod native {
         Ok(receipt)
     }
 
+    fn read_receipt(root: &Path) -> Result<SparseReceipt, Error> {
+        let path = root.join(RECEIPT);
+        let m = worker::plain_path(root, &path, false)?;
+        if m.len() == 0 || m.len() > MAX_RECEIPT {
+            return Err(Error::Limit);
+        }
+        let mut b = Vec::new();
+        File::open(path)?
+            .take(MAX_RECEIPT + 1)
+            .read_to_end(&mut b)?;
+        if b.len() as u64 != m.len() {
+            return Err(Error::Invalid);
+        }
+        serde_json::from_slice(&b).map_err(|_| Error::Invalid)
+    }
+
+    struct CopyFile {
+        rel: PathBuf,
+        bytes: u64,
+        sha: String,
+    }
+    struct ImportStage {
+        path: PathBuf,
+        committed: bool,
+    }
+    impl Drop for ImportStage {
+        fn drop(&mut self) {
+            // Created exclusively by this importer, never passed to external
+            // programs and never follows imported directory entries.
+            if !self.committed {
+                let _ = fs::remove_dir_all(&self.path);
+            }
+        }
+    }
+    fn fingerprint_file(
+        root: &Path,
+        rel: &Path,
+        cap: u64,
+        d: &Deadline<'_>,
+    ) -> Result<CopyFile, Error> {
+        use sha2::{Digest, Sha256};
+        let path = root.join(rel);
+        let m = worker::plain_path(root, &path, false)?;
+        if m.len() == 0 || m.len() > cap {
+            return Err(Error::Limit);
+        }
+        let mut f = File::open(path)?;
+        let mut h = Sha256::new();
+        let mut n = 0u64;
+        let mut b = [0u8; 65536];
+        loop {
+            d.check()?;
+            let k = f.read(&mut b)?;
+            if k == 0 {
+                break;
+            }
+            n = n.checked_add(k as u64).ok_or(Error::Limit)?;
+            if n > m.len() {
+                return Err(Error::Invalid);
+            }
+            h.update(&b[..k]);
+        }
+        if n != m.len() {
+            return Err(Error::Invalid);
+        }
+        Ok(CopyFile {
+            rel: rel.to_owned(),
+            bytes: n,
+            sha: format!("{:x}", h.finalize()),
+        })
+    }
+    fn flat_files(
+        root: &Path,
+        relative: &Path,
+        allowed: &[&str],
+        cap: usize,
+        d: &Deadline<'_>,
+    ) -> Result<Vec<PathBuf>, Error> {
+        worker::plain_path(root, &root.join(relative), true)?;
+        let mut out = Vec::new();
+        for e in fs::read_dir(root.join(relative))? {
+            d.check()?;
+            let e = e?;
+            if out.len() >= cap {
+                return Err(Error::Limit);
+            }
+            let name = e.file_name();
+            let name = name.to_str().ok_or(Error::Invalid)?;
+            if !allowed.contains(&name) {
+                return Err(Error::Invalid);
+            }
+            worker::plain_path(root, &e.path(), false)?;
+            out.push(relative.join(name));
+        }
+        out.sort();
+        Ok(out)
+    }
+    fn copy_file(
+        root: &Path,
+        stage: &Path,
+        e: &CopyFile,
+        d: &Deadline<'_>,
+        copied: &mut u64,
+        total: u64,
+        progress: &mut impl FnMut(u64, u64),
+    ) -> Result<(), Error> {
+        use sha2::{Digest, Sha256};
+        let p = root.join(&e.rel);
+        if worker::plain_path(root, &p, false)?.len() != e.bytes {
+            return Err(Error::Invalid);
+        }
+        let mut f = File::open(p)?;
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(stage.join(&e.rel))?;
+        let mut h = Sha256::new();
+        let mut n = 0u64;
+        let mut b = [0u8; 65536];
+        loop {
+            d.check()?;
+            let k = f.read(&mut b)?;
+            if k == 0 {
+                break;
+            }
+            n = n.checked_add(k as u64).ok_or(Error::Limit)?;
+            if n > e.bytes {
+                return Err(Error::Invalid);
+            }
+            h.update(&b[..k]);
+            out.write_all(&b[..k])?;
+            *copied = copied.checked_add(k as u64).ok_or(Error::Limit)?;
+            progress(*copied, total);
+        }
+        if n != e.bytes || format!("{:x}", h.finalize()) != e.sha {
+            return Err(Error::Invalid);
+        }
+        out.sync_all()?;
+        Ok(())
+    }
+    pub(super) fn import_prepared(
+        scope: &JobScope<'_>,
+        selected: &Path,
+        limits: Limits,
+        max_copy_bytes: u64,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<SparseReceipt, Error> {
+        let d = Deadline::new(limits, cancel);
+        d.check()?;
+        let (input, dest) = directories(scope)?;
+        let source = open_root(selected)?;
+        let runs = dest.parent().ok_or(Error::Invalid)?;
+        if source.starts_with(&input)
+            || input.starts_with(&source)
+            || source.starts_with(runs)
+            || runs.starts_with(&source)
+        {
+            return Err(Error::Invalid);
+        }
+        match fs::symlink_metadata(&dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Invalid),
+        }
+        verify_input(&input, scope.dataset, &d)?;
+        let original = read_receipt(&source)?;
+        if original.job_id.is_nil()
+            || original.input_sha256 != scope.dataset.manifest_sha256
+            || original.total != scope.dataset.count as usize
+            || original.registered < 2
+            || original.registered > original.total
+            || original.registered * 100 < original.total * 95
+            || !super::super::digest(&original.model_sha256)
+        {
+            return Err(Error::Invalid);
+        }
+        verify_input(&source, scope.dataset, &d)?;
+        let index = flight::model_index(&source).map_err(|_| Error::Invalid)?;
+        let sparse =
+            worker::sparse_model_fingerprint(&source, index, limits.max_file_bytes, || {
+                d.check().is_err()
+            })?;
+        let model = verify_model(&source, &original, &d)?;
+        let mut files = vec![PathBuf::from("input-manifest.json")];
+        for i in 1..=scope.dataset.count {
+            files.push(PathBuf::from(format!("images/image_{i:06}.jpg")));
+        }
+        // Copy only known camera/model/image files; ignore generated scripts,
+        // database, stereo cache, external paths and any executables.
+        files.extend(flat_files(
+            &source,
+            &PathBuf::from(format!("sparse/{index}")),
+            &[
+                "cameras.bin",
+                "images.bin",
+                "points3D.bin",
+                "rigs.bin",
+                "frames.bin",
+                "project.ini",
+            ],
+            6,
+            &d,
+        )?);
+        files.extend(flat_files(
+            &source,
+            Path::new("dense/sparse"),
+            &[
+                "cameras.bin",
+                "images.bin",
+                "points3D.bin",
+                "rigs.bin",
+                "frames.bin",
+            ],
+            5,
+            &d,
+        )?);
+        files.extend(flat_files(
+            &source,
+            Path::new("model-text"),
+            &[
+                "cameras.txt",
+                "images.txt",
+                "points3D.txt",
+                "rigs.txt",
+                "frames.txt",
+            ],
+            5,
+            &d,
+        )?);
+        for v in &model.views {
+            if !super::super::colmap_model::safe_name(&v.name) {
+                return Err(Error::Invalid);
+            }
+            files.push(PathBuf::from("dense/images").join(&v.name));
+        }
+        drop(model);
+        let mut total = 0u64;
+        let mut inventory = Vec::with_capacity(files.len());
+        for rel in files {
+            let item = fingerprint_file(
+                &source,
+                &rel,
+                limits.max_file_bytes.min(max_copy_bytes - total),
+                &d,
+            )?;
+            total = total
+                .checked_add(item.bytes)
+                .filter(|n| *n <= max_copy_bytes)
+                .ok_or(Error::Limit)?;
+            inventory.push(item);
+        }
+        let stage = runs.join(format!(".import-{}", Uuid::new_v4()));
+        fs::create_dir(&stage)?;
+        let mut stage = ImportStage {
+            path: stage,
+            committed: false,
+        };
+        for rel in [
+            "images",
+            "sparse",
+            "dense",
+            "dense/images",
+            "dense/sparse",
+            "model-text",
+        ] {
+            fs::create_dir(stage.path.join(rel))?;
+        }
+        fs::create_dir(stage.path.join("sparse").join(index.to_string()))?;
+        let mut copied = 0u64;
+        progress(0, total);
+        for e in &inventory {
+            copy_file(
+                &source,
+                &stage.path,
+                e,
+                &d,
+                &mut copied,
+                total,
+                &mut progress,
+            )?;
+        }
+        if copied != total {
+            return Err(Error::Invalid);
+        }
+        let root = open_root(&stage.path)?;
+        verify_input(&root, scope.dataset, &d)?;
+        if worker::sparse_model_fingerprint(&root, index, limits.max_file_bytes, || {
+            d.check().is_err()
+        })? != sparse
+        {
+            return Err(Error::Invalid);
+        }
+        let receipt = SparseReceipt {
+            job_id: scope.id,
+            ..original.clone()
+        };
+        validate_receipt(&receipt, scope)?;
+        verify_model(&root, &receipt, &d)?;
+        verify_input(&input, scope.dataset, &d)?;
+        // External bytes are not trusted evidence of provider qualification.
+        let provenance = serde_json::json!({"version":1,"kind":"imported_prepared_model",
+            "source_job_id":original.job_id,"model_sha256":receipt.model_sha256,
+            "input_sha256":receipt.input_sha256,"sparse_sha256":sparse,
+            "provider_execution_verified":false});
+        let mut p = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join("import-provenance.json"))?;
+        p.write_all(&serde_json::to_vec(&provenance).map_err(|_| Error::Invalid)?)?;
+        p.sync_all()?;
+        drop(p);
+        progress(total, total);
+        d.check()?;
+        publish(&root, &receipt, &d)?;
+        d.check()?;
+        // Windows rename refuses an existing destination. No usable job is
+        // exposed until all checks and receipt writes have completed.
+        if fs::symlink_metadata(&dest).is_ok() {
+            return Err(Error::Invalid);
+        }
+        fs::rename(&stage.path, &dest)?;
+        stage.committed = true;
+        Ok(receipt)
+    }
+
     pub(super) fn admit(
         scope: &JobScope<'_>,
         proof: &PreparedProof,
@@ -493,19 +847,7 @@ mod native {
         d.check()?;
         let (source, root) = directories(scope)?;
         let root = open_root(&root)?;
-        let path = root.join(RECEIPT);
-        let meta = worker::plain_path(&root, &path, false)?;
-        if meta.len() == 0 || meta.len() > MAX_RECEIPT {
-            return Err(Error::Limit);
-        }
-        let mut bytes = Vec::new();
-        File::open(path)?
-            .take(MAX_RECEIPT + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != meta.len() {
-            return Err(Error::Invalid);
-        }
-        let receipt: SparseReceipt = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+        let receipt = read_receipt(&root)?;
         validate_receipt(&receipt, scope)?;
         verify_input(&source, scope.dataset, d)?;
         verify_input(&root, scope.dataset, d)?;
@@ -652,6 +994,58 @@ mod native {
             let r = admit_prepared(&scope, &proof, limits(), &cancel).unwrap();
             assert_eq!(r.registered, 2);
             assert!(admit_prepared(&scope, &proof, limits(), &cancel).is_err());
+            // Import a prepared package into a DIFFERENT project's exact
+            // staged input. No provider executes; original files stay unchanged.
+            let imported_input = temp.0.join("imported-input");
+            ingest::stage_jpeg(&imported_input, &inputs, policy).unwrap();
+            let imported_runs = temp.0.join("imported-runs");
+            fs::create_dir(&imported_runs).unwrap();
+            let imported_id = Uuid::new_v4();
+            let imported = JobScope {
+                input: &imported_input,
+                runs: &imported_runs,
+                id: imported_id,
+                dataset: &dataset,
+            };
+            fs::write(root.join("dense/run-untrusted.sh"), b"not copied").unwrap();
+            let mut updates = Vec::new();
+            let receipt = import_prepared(&imported, &root, limits(), 1 << 20, &cancel, |n, t| {
+                updates.push((n, t))
+            })
+            .unwrap();
+            assert_eq!(receipt.job_id, imported_id);
+            assert_eq!(receipt.model_sha256, r.model_sha256);
+            let dest = imported_runs.join(imported_id.to_string());
+            assert!(!dest.join("dense/run-untrusted.sh").exists());
+            assert!(dest.join("import-provenance.json").is_file());
+            assert_eq!(updates.last().unwrap().0, updates.last().unwrap().1);
+            let (loaded, model) = reopen_for_gcp(&imported, limits(), &cancel).unwrap();
+            assert_eq!(loaded, receipt);
+            assert_eq!(model.views.len(), 2);
+            assert!(
+                import_prepared(&imported, &root, limits(), 1 << 20, &cancel, |_, _| {}).is_err()
+            );
+            let denied = JobScope {
+                id: Uuid::new_v4(),
+                ..imported
+            };
+            assert!(import_prepared(&denied, &root, limits(), 31, &cancel, |_, _| {}).is_err());
+            assert!(!imported_runs.join(denied.id.to_string()).exists());
+            let mut data = fs::read(root.join("dense/images/image_000001.jpg")).unwrap();
+            data[6] ^= 1;
+            fs::write(root.join("dense/images/image_000001.jpg"), &data).unwrap();
+            assert!(
+                import_prepared(&denied, &root, limits(), 1 << 20, &cancel, |_, _| {}).is_err()
+            );
+            assert!(!imported_runs.join(denied.id.to_string()).exists());
+            data[6] ^= 1;
+            fs::write(root.join("dense/images/image_000001.jpg"), &data).unwrap();
+            cancel.store(true, Ordering::Release);
+            assert!(matches!(
+                import_prepared(&denied, &root, limits(), 1 << 20, &cancel, |_, _| {}),
+                Err(Error::Cancelled)
+            ));
+            cancel.store(false, Ordering::Release);
             let (loaded, cameras) = reopen_for_gcp(&scope, limits(), &cancel).unwrap();
             assert_eq!(r, loaded);
             assert_eq!(cameras.views.len(), 2);
