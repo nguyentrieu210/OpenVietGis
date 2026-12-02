@@ -221,7 +221,8 @@ jobs:
           set -o pipefail
           mkdir -p dist/parity
           cargo run --locked -q -p ovg-ops -- run-with-test-database \
-            pytest apps/api/tests/integration/m2/test_processing_integrity.py \
+            uv run --project apps/api --frozen python -m pytest \
+            apps/api/tests/integration/m2/test_processing_integrity.py \
             apps/api/tests/integration/spatial/test_processing_models.py \
             apps/api/tests/integration/spatial/test_professional.py \
             apps/api/tests/integration/m2/test_crs_consumer_guards.py \
