@@ -1,0 +1,3 @@
+-- revision: 0037_consolidated_generation
+-- down_revision: 0036_consolidated_tiles, 0033_tileset_provenance
+-- Draft converted from versions/0037_consolidated_generation.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

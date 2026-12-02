@@ -1,0 +1,2 @@
+-- revision: 0035_consolidated_scenes
+-- Draft converted from versions/0035_consolidated_scenes.py downgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

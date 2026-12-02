@@ -1,0 +1,2 @@
+-- revision: 0038_consolidated_feature_index
+-- Draft converted from versions/0038_consolidated_feature_index.py downgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.
