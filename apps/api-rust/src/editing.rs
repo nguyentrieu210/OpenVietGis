@@ -270,7 +270,9 @@ async fn commit_changeset(
         return Err(EditError::InvalidRequest.into());
     };
     let result = if rebase_attributes {
-        scope.commit_changeset_rebase_attributes_v1(source_id, body).await?
+        scope
+            .commit_changeset_rebase_attributes_v1(source_id, body)
+            .await?
     } else if prevent_overlap {
         scope.commit_changeset_no_overlap(source_id, body).await?
     } else {
@@ -646,9 +648,13 @@ mod tests {
     fn rebase_is_explicit_versioned_and_disabled_by_default() {
         use super::extract_rebase_policy;
         use serde_json::json;
-        assert!(matches!(extract_rebase_policy(&mut Some(json!({}))), Ok(false)));
+        assert!(matches!(
+            extract_rebase_policy(&mut Some(json!({}))),
+            Ok(false)
+        ));
         assert!(matches!(extract_rebase_policy(&mut None), Ok(false)));
-        let mut body = Some(json!({"rebase_policy":"independent-attributes-v1","operation_id":"x"}));
+        let mut body =
+            Some(json!({"rebase_policy":"independent-attributes-v1","operation_id":"x"}));
         let result = extract_rebase_policy(&mut body);
         if cfg!(feature = "spec085-rebase-candidate") {
             assert!(matches!(result, Ok(true)));

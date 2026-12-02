@@ -111,7 +111,22 @@ struct Capabilities { protocol_version:u32, standalone:bool, managed:bool, cloud
 #[tauri::command]
 fn desktop_capabilities(window:WebviewWindow)->Reply<Capabilities>{
     trusted(&window)?;
-    Ok(Capabilities{protocol_version:1,standalone:true,managed:false,cloud:false,local_tiles:true,transform:true,local_edit:true,viewport:true,raster_archive:true,native_window:true,photo_sparse_import:cfg!(windows),photo_sparse:cfg!(target_os="linux")&&std::env::var_os("OVG_PHOTO_COLMAP").is_some()&&std::env::var_os("OVG_PHOTO_COLMAP_SHA256").is_some(),photo_dense:cfg!(target_os="linux")&&std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref()==Some("1")&&std::env::var_os("OVG_PHOTO_CUDA_IMAGE").is_some()&&std::env::var_os("OVG_PHOTO_CUDA_GPU").is_some()})
+    let (photo_sparse, photo_dense) = photo_workspace::reconstruction_providers_configured();
+    Ok(Capabilities {
+        protocol_version: 1,
+        standalone: true,
+        managed: false,
+        cloud: false,
+        local_tiles: true,
+        transform: true,
+        local_edit: true,
+        viewport: true,
+        raster_archive: true,
+        native_window: true,
+        photo_sparse_import: cfg!(windows),
+        photo_sparse,
+        photo_dense,
+    })
 }
 #[tauri::command]
 fn desktop_connected_status(window:WebviewWindow)->Reply<Value>{

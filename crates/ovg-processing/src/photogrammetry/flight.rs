@@ -164,13 +164,24 @@ pub fn prepare(
     cancel: &AtomicBool,
     progress: impl FnMut(Stage, u64, u64),
 ) -> Result<PreparedFlight, Error> {
-    prepare_with_cuda(root,paths,pack,telemetry,output_pixels,ordered_flight,timeout,cancel,progress,None)
+    prepare_with_cuda(
+        root,
+        paths,
+        pack,
+        telemetry,
+        output_pixels,
+        ordered_flight,
+        timeout,
+        cancel,
+        progress,
+        None,
+    )
 }
 
 /// Trusted operator configuration only. No renderer-selected image/device.
 pub struct SparseCuda {
-    pub image_id:String,
-    pub gpu_uuid:String,
+    pub image_id: String,
+    pub gpu_uuid: String,
 }
 fn prepare_with_cuda(
     root: &Path,
@@ -277,18 +288,27 @@ fn prepare_with_cuda(
     if let Some(cuda) = cuda {
         let budget = plan.admission.budget;
         let l = limits()?;
-        let mut config=plan.sparse.clone();
-        config.device=super::Device::Cuda;
-        config.gpu_index=Some(0);
-        let policy=super::cuda_candidate::Policy{
-            image_id:cuda.image_id.clone(),gpu_uuid:cuda.gpu_uuid.clone(),
-            host_bytes:budget.host_bytes,threads:budget.threads,
-            timeout:l.timeout,max_input_bytes:l.input_bytes,
-            cloud:super::fused_ply::Policy{max_points:100_000_000,max_bytes:l.max_file_bytes,max_abs_coordinate:1e7},
+        let mut config = plan.sparse.clone();
+        config.device = super::Device::Cuda;
+        config.gpu_index = Some(0);
+        let policy = super::cuda_candidate::Policy {
+            image_id: cuda.image_id.clone(),
+            gpu_uuid: cuda.gpu_uuid.clone(),
+            host_bytes: budget.host_bytes,
+            threads: budget.threads,
+            timeout: l.timeout,
+            max_input_bytes: l.input_bytes,
+            cloud: super::fused_ply::Policy {
+                max_points: 100_000_000,
+                max_bytes: l.max_file_bytes,
+                max_abs_coordinate: 1e7,
+            },
         };
-        super::cuda_candidate::run_sparse(root,&config,&input,&policy,stop).map_err(Error::Dense)?;
-    }else{
-        local_worker::sparse(root, pack, &plan.sparse, limits()?, &input, stop).map_err(Error::Worker)?;
+        super::cuda_candidate::run_sparse(root, &config, &input, &policy, stop)
+            .map_err(Error::Dense)?;
+    } else {
+        local_worker::sparse(root, pack, &plan.sparse, limits()?, &input, stop)
+            .map_err(Error::Worker)?;
     }
     let index = model_index(root)?;
     progress(Stage::Undistort, 0, 1);
@@ -329,7 +349,10 @@ pub fn prepare_staged(
     cancel: &AtomicBool,
     progress: impl FnMut(Stage, u64, u64),
 ) -> Result<PreparedFlight, Error> {
-    prepare_staged_with_cuda(input,expected,count,bytes,root,pack,telemetry,ordered,timeout,cancel,progress,None)
+    prepare_staged_with_cuda(
+        input, expected, count, bytes, root, pack, telemetry, ordered, timeout, cancel, progress,
+        None,
+    )
 }
 pub fn prepare_staged_with_cuda(
     input: &Path,
@@ -343,7 +366,7 @@ pub fn prepare_staged_with_cuda(
     timeout: Duration,
     cancel: &AtomicBool,
     progress: impl FnMut(Stage, u64, u64),
-    cuda:Option<&SparseCuda>,
+    cuda: Option<&SparseCuda>,
 ) -> Result<PreparedFlight, Error> {
     if !input.is_absolute()
         || !root.is_absolute()
@@ -370,7 +393,7 @@ pub fn prepare_staged_with_cuda(
         .map(|i| input.join("images").join(format!("image_{i:06}.jpg")))
         .collect();
     let f = prepare_with_cuda(
-        root, &paths, pack, telemetry, 16_000_000, ordered, timeout, cancel, progress,cuda,
+        root, &paths, pack, telemetry, 16_000_000, ordered, timeout, cancel, progress, cuda,
     )?;
     if f.input_sha256 != expected
         || ingest::verify_staged(input, count, bytes, stop).map_err(Error::Ingest)? != expected

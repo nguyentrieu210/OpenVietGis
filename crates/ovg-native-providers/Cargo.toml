@@ -12,10 +12,11 @@ remote-range = ["dep:reqwest"]
 copc = ["dep:laz"]
 remote-copc = ["remote-range", "copc"]
 default = []
-ogr = ["dep:gdal", "dep:gdal-sys", "dep:png"]
+ogr = ["dep:chrono", "dep:gdal", "dep:gdal-sys", "dep:png"]
 analytics-contract = []
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["alloc"], optional = true }
 gdal = { version = "=0.18.0", optional = true }
 gdal-sys = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"] }

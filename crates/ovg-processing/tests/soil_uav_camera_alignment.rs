@@ -4,9 +4,7 @@ use ovg_processing::photogrammetry::{alignment3d, survey::Control};
 // The four held-out cameras share the flight and sensor with the sixteen fit cameras.
 #[test]
 fn held_out_camera_centres_agree_with_independent_svd() {
-    let centres = include_str!(
-        "../../../fixtures/photogrammetry/soil-uav-20-camera-centres.csv"
-    );
+    let centres = include_str!("../../../fixtures/photogrammetry/soil-uav-20-camera-centres.csv");
     let (mut fit, mut held_out) = (Vec::new(), Vec::new());
     for (index, row) in centres.lines().skip(1).enumerate() {
         let fields: Vec<_> = row.split(',').collect();

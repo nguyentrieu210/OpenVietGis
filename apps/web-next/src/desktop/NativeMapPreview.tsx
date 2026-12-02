@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import type {Feature} from "geojson";
-import {nativeWebGpuAvailable,renderNativeQueryPage,type NativeCamera} from "./nativeMapPreview";
+import {nativeWebGpuAvailable,renderNativeQueryPage,type NativeCamera} from "./renderNativeMapPreview";
 export default function NativeMapPreview({features,camera}:{features:readonly Feature[];camera:()=>NativeCamera|null}){
  const canvas=useRef<HTMLCanvasElement>(null),job=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[ready,setReady]=useState(false);

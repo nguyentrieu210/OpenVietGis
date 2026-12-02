@@ -107,7 +107,9 @@ pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata> {
             return Err(invalid("OIDC issuer must not contain a query"));
         }
         let discovery_base = issuer.trim_end_matches('/');
-        let document_url = checked_endpoint(&format!("{discovery_base}/.well-known/openid-configuration"))?;
+        let document_url = checked_endpoint(&format!(
+            "{discovery_base}/.well-known/openid-configuration"
+        ))?;
         let provider: Value = fetch_json(client()?.get(document_url), MAX_METADATA_BYTES).await?;
         if provider.get("issuer").and_then(Value::as_str) != Some(issuer) {
             return Err(invalid("OIDC discovery issuer mismatch"));
@@ -515,6 +517,37 @@ mod tests {
             "nonce-123"
         )
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn discovery_preserves_trailing_slash_in_issuer_identity() {
+        use axum::{routing::get, Json, Router};
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let metadata = serde_json::json!({
+            "issuer": format!("{origin}/tenant/"),
+            "authorization_endpoint": format!("{origin}/authorize"),
+            "token_endpoint": format!("{origin}/token"),
+            "jwks_uri": format!("{origin}/jwks"),
+        });
+        let router = Router::new().route(
+            "/tenant/.well-known/openid-configuration",
+            get(move || {
+                let metadata = metadata.clone();
+                async move { Json(metadata) }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let accepted = discover(&format!("{origin}/tenant/")).await.unwrap();
+        assert_eq!(accepted.jwks_uri, format!("{origin}/jwks"));
+        assert!(matches!(
+            discover(&format!("{origin}/tenant")).await,
+            Err(OidcWorkerError::InvalidResponse(reason)) if reason == "OIDC discovery issuer mismatch"
+        ));
+        server.abort();
     }
 
     #[test]

@@ -25,8 +25,7 @@ fn sample_path(mut path: &str) -> String {
 }
 
 fn baseline_operations() -> BTreeSet<(String, String)> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../contracts/runtime/engines");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contracts/runtime/engines");
     let mut expected = BTreeSet::new();
     let engine_counts = [
         54, 22, 5, 4, 7, 12, 11, 14, 8, 30, 57, 26, 6, 27, 72, 0, 0, 8,

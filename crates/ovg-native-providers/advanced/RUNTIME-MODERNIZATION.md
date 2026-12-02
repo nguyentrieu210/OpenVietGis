@@ -26,7 +26,7 @@ Source integration, not hardware or production qualification.
   sparse mapping; the host must provide the existing approved CUDA image,
   GPU allocation, resource limits and CPU preparation pack. Dense reconstruction
   already uses that runner. Windows and other platform migration remains open.
-- Rauthy: see `infra/dev/RAUTHY.md`. The dev identity entry selects the new
+- Rauthy: see `infra/dev/RAUTHY.md`. The opt-in `pnpm dev:identity:rauthy` command starts the
   service and the canonical OIDC flow accepts an exact trailing-slash issuer.
   The actual identity data/account migration and live cutover are separate.
 

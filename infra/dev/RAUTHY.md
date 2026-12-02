@@ -1,7 +1,8 @@
 # Rauthy identity runtime
 
-`pnpm dev:identity` selects Rauthy 0.37.2 instead of the historical Keycloak service.
-The compose file requires an operator-generated private configuration, TLS
+`pnpm dev:identity:rauthy` starts the Rauthy 0.37.2 evaluation service.
+The Quickstart uses `pnpm dev:identity` for its Keycloak fixture.
+The Rauthy compose file requires an operator-generated private configuration, TLS
 material and a new private data directory writable by UID 10001. It never reads
 or rewrites Kanidm or Keycloak data. The existing services are not removed or
 stopped automatically. Use the upstream Rauthy configuration generator for the

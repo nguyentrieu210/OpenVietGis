@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, ubuntu-22.04]
+        os: [windows-latest, macos-15, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -131,4 +131,4 @@ jobs:
         env:
           VITE_OVG_DESKTOP: '1'
       - run: cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"
-      - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-ogr,remote-copc,native-cad
+      - run: cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-ogr,remote-copc,native-cad,native-vello,native-cubecl

@@ -4,7 +4,7 @@ use unified::{Unified,work};
 #[tauri::command]
 pub fn native_provider_status(window:WebviewWindow)->Reply<Value>{
  trusted(&window)?;
- Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(feature="native-analytics"),"analytics_provider":if cfg!(feature="native-analytics"){"datafusion"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"gpu_preview_linked":cfg!(feature="native-vello"),"cubecl_linked":cfg!(feature="native-cubecl"),"plugin_sandbox_linked":cfg!(feature="native-sandbox"),"qualification":"candidate","spatial":if cfg!(feature="native-analytics"){"GeoDataFusion point summary"}else{"unavailable"},"parquet":"requires GDAL Parquet driver"}))
+ Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(feature="native-analytics"),"analytics_provider":if cfg!(feature="native-analytics"){"datafusion"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"gpu_preview_linked":cfg!(feature="native-vello"),"cubecl_linked":cfg!(all(feature="native-ogr",feature="native-cubecl")),"plugin_sandbox_linked":cfg!(feature="native-sandbox"),"qualification":"candidate","spatial":if cfg!(feature="native-analytics"){"GeoDataFusion point summary"}else{"unavailable"},"parquet":"requires GDAL Parquet driver"}))
 }
 #[tauri::command]
 pub async fn native_import_ogr(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,index:usize,expected:String)->Reply<Option<Value>>{
@@ -70,10 +70,12 @@ pub async fn native_raster_preview(window:WebviewWindow,u:State<'_,Unified>,hand
    let v=ovg_native_providers::ogr::raster_preview(&p,band)?;
    #[cfg(feature="native-cubecl")]
    {
-    let display=ovg_native_accelerator_candidates::raster_compute::stretch_preview(&v.values)?;
     let mut report=serde_json::to_value(&v).map_err(|_|"INVALID_RASTER")?;
-    report["display_samples"]=serde_json::to_value(display).map_err(|_|"INVALID_RASTER")?;
-    report["display_compute"]=serde_json::json!("cubecl-wgpu");
+    // Display acceleration is optional; the original samples are still valid.
+    if let Ok(display)=ovg_native_accelerator_candidates::raster_compute::stretch_preview(&v.values){
+     report["display_samples"]=serde_json::to_value(display).map_err(|_|"INVALID_RASTER")?;
+     report["display_compute"]=serde_json::json!("cubecl-wgpu");
+    }
     Ok(Some(report))
    }
    #[cfg(not(feature="native-cubecl"))]

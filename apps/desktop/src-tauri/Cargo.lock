@@ -6457,6 +6457,7 @@ dependencies = [
 name = "ovg-native-providers"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "flate2",
  "gdal",
  "gdal-sys",

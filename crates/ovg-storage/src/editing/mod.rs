@@ -809,7 +809,8 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, false).await
+        self.commit_inner(source_id, request, None, false, false)
+            .await
     }
 
     /// Opt-in transactional polygon overlap protection for an unrestricted editor.
@@ -818,7 +819,8 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, true, false).await
+        self.commit_inner(source_id, request, None, true, false)
+            .await
     }
 
     /// Versioned opt-in profile. Only the existing authorized changeset
@@ -828,7 +830,8 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, true).await
+        self.commit_inner(source_id, request, None, false, true)
+            .await
     }
 
     /// Commit the inverse of the latest changeset as a new `reverted` changeset.
@@ -1235,7 +1238,9 @@ impl<'a> EditScope<'a> {
         )?;
 
         let digest = if rebase_attributes {
-            domain::sha256_py_json(&json!({"request": digest, "rebase_policy": rebase::REBASE_POLICY}))
+            domain::sha256_py_json(
+                &json!({"request": digest, "rebase_policy": rebase::REBASE_POLICY}),
+            )
         } else if prevent_overlap {
             domain::sha256_py_json(&json!({"request": digest, "prevent_overlap": true}))
         } else {
@@ -1427,7 +1432,8 @@ impl<'a> EditScope<'a> {
                 catalog_revision,
                 &schema_revision,
                 &fields,
-            ).await?;
+            )
+            .await?;
         }
         let now = Utc::now().trunc_subsecs(6);
 

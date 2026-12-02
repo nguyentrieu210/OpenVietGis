@@ -1185,19 +1185,17 @@ impl EditScope<'_> {
             .await
             .map_err(db_error)?
         };
-        let chain = ovg_core::collaboration::revision_chain(
-            &current, base_revision, &links, 2000,
-        )
-        .ok_or_else(|| EditError::Platform {
-            status: 409,
-            code: "REBASE_HISTORY_UNAVAILABLE",
-            message: "cannot prove a continuous edit history from the requested base; refresh"
-                .to_owned(),
-            details: Some(json!({
-                "current_content_revision": current,
-                "draft_preserved": true,
-            })),
-        })?;
+        let chain = ovg_core::collaboration::revision_chain(&current, base_revision, &links, 2000)
+            .ok_or_else(|| EditError::Platform {
+                status: 409,
+                code: "REBASE_HISTORY_UNAVAILABLE",
+                message: "cannot prove a continuous edit history from the requested base; refresh"
+                    .to_owned(),
+                details: Some(json!({
+                    "current_content_revision": current,
+                    "draft_preserved": true,
+                })),
+            })?;
         let feature_ids: Vec<String> = validated.iter().map(|(id, _)| id.clone()).collect();
         let intervening: HashSet<String> = if chain.is_empty() {
             HashSet::new()
