@@ -147,8 +147,16 @@ fn new_database(name: &str, dump: &Path) -> R<()> {
 
 /// Native counterpart of `alembic -c apps/api/alembic.ini upgrade head` (see module docs).
 fn migrate_to_revision(database_url: &str) -> R<()> {
-    let binary =
-        std::env::var("OVG_MIGRATE_BIN").unwrap_or_else(|_| "target/debug/ovg-migrate".to_owned());
+    // Same rule as testdb::env_executable: absolute path only when set through the environment.
+    let binary = match std::env::var("OVG_MIGRATE_BIN") {
+        Ok(value) if !value.is_empty() => {
+            if !Path::new(&value).is_absolute() {
+                return Err("Refusing relative executable path in OVG_MIGRATE_BIN".to_owned());
+            }
+            value
+        }
+        _ => "target/debug/ovg-migrate".to_owned(),
+    };
     let status = Command::new(&binary)
         .args(["upgrade", "--target", REVISION, "--apply"])
         .env("OPENVIETGIS_DATABASE_URL", database_url)

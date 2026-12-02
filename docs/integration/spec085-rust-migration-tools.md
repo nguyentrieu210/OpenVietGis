@@ -60,7 +60,7 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 - Local `pnpm db:migrate` (lane 02's `ovg-migrate`) needs `OPENVIETGIS_ENVIRONMENT=development`
   (or `test`); only those two values may fall back to `OPENVIETGIS_DATABASE_URL`.
 - `OVG_MIGRATE_BIN`, `OPENVIETGIS_RUST_TEST_BINARY` and `OVG_PSQL_BIN` select executables that
-  `ovg-ops` runs. They must be absolute paths (relative ones are refused) and must not be
+  `ovg-ops` runs. They must be absolute paths (relative ones are refused, also by `bench-runner` and the r015 drill) and must not be
   exported in CI jobs that run untrusted pull-request code. Seed (`seed-identity-e2e`) only
   accepts the compose test cluster: port 54330, `openvietgis_test`.
 - Keycloak redirect configuration accepts only `http` URLs on `127.0.0.1`, `localhost` or
