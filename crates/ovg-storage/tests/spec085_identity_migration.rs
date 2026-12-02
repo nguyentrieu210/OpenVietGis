@@ -1,0 +1,229 @@
+//! SPEC 085 Part A §2 real PostgreSQL qualification of the issuer/subject
+//! migration: dry run, blocked collision, digest pinning, apply, gated login
+//! continuity, idempotent re-plan and rollback with session invalidation.
+//! Requires a disposable migrated database (never live data):
+//! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
+use ovg_storage::identity::{
+    authenticate_session, complete_oidc_login, ExternalIdentityClaims, OidcIdentityError,
+};
+use ovg_storage::identity_migration::{
+    apply, dry_run, rollback, MigrationError, MigrationInput, SubjectMapping,
+};
+use ovg_storage::{DbPool, DbPoolConfig};
+use uuid::Uuid;
+
+fn env(name: &str) -> String {
+    std::env::var(format!("OVG085_TEST_{name}")).expect("isolated fixture variable is required")
+}
+
+fn claims(issuer: &str, subject: &str) -> ExternalIdentityClaims {
+    ExternalIdentityClaims {
+        issuer: issuer.into(),
+        subject: subject.into(),
+        display_name: format!("SPEC085 {subject}"),
+        email: None,
+        email_verified: false,
+    }
+}
+
+async fn login(
+    pool: &DbPool,
+    issuer: &str,
+    subject: &str,
+    create: bool,
+) -> Result<(Uuid, String), &'static str> {
+    match complete_oidc_login(pool, &claims(issuer, subject), 3600, create).await {
+        Ok(outcome) => Ok((outcome.user_id, outcome.session_token)),
+        Err(OidcIdentityError::Conflict(msg)) => Err(msg),
+        Err(_) => panic!("unexpected login failure"),
+    }
+}
+
+fn input(source: &str, target: &str, pairs: &[(&str, &str)]) -> MigrationInput {
+    MigrationInput {
+        source_issuer: source.into(),
+        target_issuer: target.into(),
+        mappings: pairs
+            .iter()
+            .map(|(s, t)| SubjectMapping {
+                source_subject: (*s).into(),
+                target_subject: (*t).into(),
+            })
+            .collect(),
+    }
+}
+
+async fn user_count(pool: &DbPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM identity.users")
+        .fetch_one(pool.inner())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn issuer_migration_preserves_internal_user_and_rolls_back() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let ctx = serde_json::json!({"tool": "spec085 integration test"});
+
+    // Existing accounts signed in through the old issuer (real login path).
+    let (operator, _) = login(&pool, &source, "kc-operator", true).await.unwrap();
+    let (user_a, _) = login(&pool, &source, "kc-a", true).await.unwrap();
+    let (user_b, _) = login(&pool, &source, "kc-b", true).await.unwrap();
+    let (_user_c, _) = login(&pool, &source, "kc-c", true).await.unwrap();
+    let (user_e, _) = login(&pool, &source, "kc-e", true).await.unwrap();
+    // A duplicate internal user auto-provisioned by the new issuer before migration.
+    let (duplicate, _) = login(&pool, &target, "kd-d", true).await.unwrap();
+    assert_ne!(duplicate, user_e);
+
+    // Collision blocks the whole batch; nothing is written.
+    let blocked = input(
+        &source,
+        &target,
+        &[("kc-a", "kd-a"), ("kc-b", "kd-b"), ("kc-e", "kd-d")],
+    );
+    let plan = dry_run(&pool, &blocked).await.unwrap();
+    assert!(!plan.ready);
+    assert_eq!(plan.counts.blocking_findings, 1);
+    assert_eq!(plan.findings[0].kind, "target_subject_linked_to_other_user");
+    assert!(matches!(
+        apply(&pool, &blocked, operator, &plan.plan_digest, &ctx).await,
+        Err(MigrationError::Blocked(_))
+    ));
+    assert_eq!(
+        login(&pool, &target, "kd-a", false).await,
+        Err("external identity is not linked to an existing account")
+    );
+
+    // Reviewed plan: counts, unmapped accounts, digest pinning.
+    let request = input(&source, &target, &[("kc-a", "kd-a"), ("kc-b", "kd-b")]);
+    let plan = dry_run(&pool, &request).await.unwrap();
+    assert!(plan.ready);
+    assert_eq!((plan.counts.to_link, plan.counts.already_linked), (2, 0));
+    assert_eq!(plan.counts.source_links, 5);
+    assert_eq!(plan.counts.unmapped_source_links, 3);
+    assert!(matches!(
+        apply(&pool, &request, operator, &"0".repeat(64), &ctx).await,
+        Err(MigrationError::DigestMismatch)
+    ));
+    let users_before = user_count(&pool).await;
+    let receipt = apply(&pool, &request, operator, &plan.plan_digest, &ctx)
+        .await
+        .unwrap();
+    assert_eq!(receipt.linked.len(), 2);
+    assert_eq!(
+        user_count(&pool).await,
+        users_before,
+        "migration never creates users"
+    );
+
+    // Continuity: the new issuer resolves to the same canonical internal user.
+    let (resolved_a, session_a) = login(&pool, &target, "kd-a", false).await.unwrap();
+    assert_eq!(resolved_a, user_a);
+    assert_eq!(
+        login(&pool, &target, "kd-b", false).await.unwrap().0,
+        user_b
+    );
+    assert_eq!(
+        login(&pool, &source, "kc-a", false).await.unwrap().0,
+        user_a,
+        "old issuer still works until cutover"
+    );
+    assert!(login(&pool, &target, "kd-unknown", false).await.is_err());
+    assert_eq!(user_count(&pool).await, users_before);
+
+    // Re-plan is idempotent.
+    let again = dry_run(&pool, &request).await.unwrap();
+    assert_eq!((again.counts.to_link, again.counts.already_linked), (0, 2));
+
+    // User B drops the old issuer link after migrating (existing self-service
+    // unlink). Rolling back B's target link would leave no way back: refused.
+    let source_b: Uuid = sqlx::query_scalar(
+        "SELECT id FROM identity.identity_links WHERE user_id = $1 AND issuer = $2",
+    )
+    .bind(user_b)
+    .bind(&source)
+    .fetch_one(pool.inner())
+    .await
+    .unwrap();
+    let mut tx = pool.inner().begin().await.unwrap();
+    sqlx::query("SELECT set_config('openvietgis.actor_user_id', $1, true)")
+        .bind(user_b.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let unlinked: String = sqlx::query_scalar("SELECT identity.unlink_identity($1, $2)")
+        .bind(user_b)
+        .bind(source_b)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(unlinked, "unlinked");
+
+    // Rollback removes exactly the receipt's eligible links and their sessions.
+    let report = rollback(&pool, &receipt, operator, &ctx).await.unwrap();
+    assert_eq!(report.unlinked, 1);
+    assert_eq!(report.source_link_missing.len(), 1);
+    assert!(!report.complete());
+    assert!(authenticate_session(&pool, &session_a).await.is_err());
+    assert!(login(&pool, &target, "kd-a", false).await.is_err());
+    assert_eq!(
+        login(&pool, &source, "kc-a", false).await.unwrap().0,
+        user_a
+    );
+    assert_eq!(
+        login(&pool, &target, "kd-b", false).await.unwrap().0,
+        user_b,
+        "B keeps the only identity it has"
+    );
+    let repeat = rollback(&pool, &receipt, operator, &ctx).await.unwrap();
+    assert_eq!(
+        (
+            repeat.unlinked,
+            repeat.not_found.len(),
+            repeat.source_link_missing.len()
+        ),
+        (0, 1, 1)
+    );
+
+    // An edited receipt cannot target the source issuer.
+    let mut forged = receipt;
+    forged.target_issuer = forged.source_issuer.clone();
+    assert!(matches!(
+        rollback(&pool, &forged, operator, &ctx).await,
+        Err(MigrationError::Invalid(_))
+    ));
+    // Audit rows are platform-level; the runtime role cannot read them (RLS).
+    // They are verified with the owner role in the qualification record.
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn inactive_user_blocks_the_migration_plan() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let (user, _) = login(&pool, &source, "kc-disabled", true).await.unwrap();
+    sqlx::query("UPDATE identity.users SET status = 'disabled' WHERE id = $1")
+        .bind(user)
+        .execute(pool.inner())
+        .await
+        .unwrap();
+    let plan = dry_run(&pool, &input(&source, &target, &[("kc-disabled", "kd-x")]))
+        .await
+        .unwrap();
+    assert!(!plan.ready);
+    assert_eq!(plan.findings[0].kind, "user_not_active");
+    assert!(plan.to_link.is_empty());
+}

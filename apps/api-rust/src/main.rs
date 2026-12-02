@@ -25,6 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(feature = "house-numbering"))]
         return Err("house-numbering module is disabled".into());
     }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--identity-migration")) {
+        return openvietgis_api_rust::identity_migration_cli(args);
+    }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--cad-adapter")) {
         let interpreter = args.next().ok_or("missing CAD interpreter")?;
         if args.next().is_some() {

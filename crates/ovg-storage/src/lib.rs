@@ -12,6 +12,7 @@ pub mod field_packages;
 pub mod gis_access;
 pub mod house_numbering;
 pub mod identity;
+pub mod identity_migration;
 pub mod integration_hub;
 pub mod mobile_identity;
 mod native_projection;

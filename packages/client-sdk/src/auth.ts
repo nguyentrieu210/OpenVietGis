@@ -81,3 +81,8 @@ export async function unlinkIdentity(client: ApiClient, identityLinkId: string):
 export async function logout(client: ApiClient): Promise<void> {
   await client.request<void>("/auth/logout", { method: "POST" });
 }
+
+/** Sign out on every device (all browser and native sessions of this user). */
+export async function logoutAllSessions(client: ApiClient): Promise<void> {
+  await client.request<void>("/auth/logout-all", { method: "POST" });
+}

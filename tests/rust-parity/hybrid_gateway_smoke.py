@@ -130,6 +130,9 @@ def main():
                 ("GET", f"{L}/viewport/unmapped", "python", 200),
                 ("GET", f"{L}/%76iewport", "python", 200),
                 ("GET", "/api/v1/auth/oidc/keycloak/start", "python", 200),
+                ("POST", "/api/v1/auth/logout-all", "rust", 200),
+                ("POST", "/api/v1/auth/logout", "python", 200),
+                ("GET", "/api/v1/auth/logout-all", "python", 200),
                 ("POST", f"{P}/imports/upload", "python", 200),
                 ("GET", f"{P}/cartography/layouts", "python", 200),
                 ("GET", f"{P}/processing/algorithms", "rust", 200),
@@ -178,6 +181,11 @@ def main():
                 status, backend, raw = request(port, "GET", target, authorization="Bearer fixture")
                 assert (status, backend) == (200, expected)
                 assert json.loads(raw)["authorization"] == "Bearer fixture"
+            # Rust logout-all accepts cookie sessions only; bearer callers stay legacy.
+            status, backend, _ = request(
+                port, "POST", "/api/v1/auth/logout-all", "{}", authorization="Bearer fixture"
+            )
+            assert (status, backend) == (200, "python")
 
             upstream_stack.close()
             assert request(port, "GET", f"{L}/viewport")[:2] == (502, None)

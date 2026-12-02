@@ -1561,6 +1561,38 @@ impl TenantTx {
         Ok(())
     }
 
+    /// SPEC 085 multi-device logout: revoke every browser session of the actor.
+    /// Desktop/Mobile native sessions are authorized only through an unrevoked
+    /// parent browser session (`mobile_identity` joins on it), so they end too.
+    /// Audited at platform level (no tenant). Returns the revoked count.
+    pub async fn revoke_all_sessions(&mut self) -> Result<u64, AppError> {
+        self.bind(None).await?;
+        let browser = sqlx::query(
+            "UPDATE identity.web_sessions SET revoked_at = now()
+             WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(self.actor_id)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?
+        .rows_affected();
+        sqlx::query(
+            "INSERT INTO audit.audit_events (
+                 id, organization_id, actor_type, actor_id, actor_display_snapshot,
+                 action, resource_type, resource_id, outcome, metadata, created_at
+             ) VALUES ($1, NULL, 'human', $2, $3, 'identity.sessions_revoked',
+                       'user', $2, 'success', $4, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(self.actor_id)
+        .bind(&self.display_name)
+        .bind(serde_json::json!({"browser_sessions": browser}))
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok(browser)
+    }
+
     /// Port of `require_member_context` for a human: active membership only (no
     /// organization status check), then bind the tenant scope.
     pub async fn member_scope(&mut self, organization_id: Uuid) -> Result<(), AppError> {
