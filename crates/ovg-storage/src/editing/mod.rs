@@ -105,6 +105,12 @@ pub struct CommitRequest {
     pub base_schema_revision: Option<String>,
     #[serde(default)]
     pub acknowledge_native_crs: Option<i32>,
+    /// Token of the feature-set lease this commit relies on. When present, every existing
+    /// feature the changeset touches must be leased by this actor under THIS token (else 409
+    /// FEATURE_LOCKED), which fences a second device of the same account; absent keeps the
+    /// per-actor rule. Needs unrestricted edit permission, like expected_feature_revision.
+    #[serde(default)]
+    pub lease_token: Option<Uuid>,
     #[serde(default = "default_summary")]
     pub summary: String,
     pub operations: Vec<EditOperation>,
@@ -921,6 +927,7 @@ impl<'a> EditScope<'a> {
                 .to_owned(),
             base_schema_revision: None,
             acknowledge_native_crs: None,
+            lease_token: None,
             summary: summary
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("Revert changeset {changeset_id}")),
@@ -1290,6 +1297,20 @@ impl<'a> EditScope<'a> {
         } else {
             digest
         };
+        // Only when present (like expected_feature_revision): receipts of requests without a
+        // lease token keep their digests, and a replay under another token is a new request.
+        let digest = match request.lease_token {
+            Some(token) => {
+                if self.scoped {
+                    return Err(EditError::forbidden(
+                        "GIS_SCOPE_DENIED",
+                        "lease tokens require unrestricted project edit permission",
+                    ));
+                }
+                domain::sha256_py_json(&json!({"request": digest, "lease_token": token}))
+            }
+            None => digest,
+        };
 
         // Serialize replay lookup with source mutation (row lock) like the oracle.
         let source = sqlx::query(
@@ -1628,6 +1649,37 @@ impl<'a> EditScope<'a> {
 
         // The source row is locked: lease acquisition cannot race this commit.
         let feature_ids: Vec<String> = seen.into_iter().collect();
+        if let Some(token) = request.lease_token {
+            // Existing features only: a lease can be taken only on a feature that exists.
+            let touched: Vec<&str> = request
+                .operations
+                .iter()
+                .filter(|op| op.op_type != OpType::Create)
+                .map(|op| op.feature_id.as_str())
+                .collect();
+            let held: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM collaboration.feature_edit_leases
+                 WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
+                   AND feature_id = ANY(CAST($4 AS varchar[])) AND expires_at > clock_timestamp()
+                   AND actor_id = $5 AND token = $6",
+            )
+            .bind(org)
+            .bind(proj)
+            .bind(source_id)
+            .bind(&touched)
+            .bind(self.actor_id)
+            .bind(token)
+            .fetch_one(&mut **self.tx.tx_mut())
+            .await
+            .map_err(db_error)?;
+            if usize::try_from(held).ok() != Some(touched.len()) {
+                return Err(EditError::conflict(
+                    "FEATURE_LOCKED",
+                    "every edited feature must be leased under this lease token",
+                )
+                .with_details(json!({ "draft_preserved": true })));
+            }
+        }
         let leased: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM collaboration.feature_edit_leases
              WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
@@ -2262,4 +2314,21 @@ fn db_error(error: sqlx::Error) -> EditError {
         }
     }
     EditError::Internal(format!("editing database operation failed: {error}"))
+}
+
+#[cfg(test)]
+mod lease_token_tests {
+    use super::*;
+
+    #[test]
+    fn lease_token_is_optional_and_must_be_a_uuid() {
+        let base = r#"{"operation_id":"op-1","base_content_revision":"r","operations":[]"#;
+        let plain: CommitRequest = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert!(plain.lease_token.is_none(), "absent keeps the per-actor rule");
+        let token = "00000000-0000-0000-0000-000000000009";
+        let with: CommitRequest =
+            serde_json::from_str(&format!(r#"{base},"lease_token":"{token}"}}"#)).unwrap();
+        assert_eq!(with.lease_token.map(|t| t.to_string()).as_deref(), Some(token));
+        assert!(serde_json::from_str::<CommitRequest>(&format!(r#"{base},"lease_token":"x"}}"#)).is_err());
+    }
 }

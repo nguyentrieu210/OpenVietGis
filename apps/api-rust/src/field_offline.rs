@@ -619,6 +619,7 @@ async fn sync_outbox(
             pkg.source_id,
             CommitRequest {
                 acknowledge_native_crs: None,
+                lease_token: None,
                 operation_id: core_op,
                 base_content_revision: pkg.base_rev,
                 base_schema_revision: None,

@@ -403,6 +403,7 @@ impl EditScope<'_> {
             base_content_revision: request.base_content_revision.clone(),
             base_schema_revision: request.base_schema_revision.clone(),
             acknowledge_native_crs: None,
+            lease_token: None,
             summary: String::new(),
             operations: Vec::with_capacity(touched_at.len()),
         };
