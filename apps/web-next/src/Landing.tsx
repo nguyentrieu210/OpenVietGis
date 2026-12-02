@@ -25,7 +25,7 @@ export function AuthComplete(){
 }
 
 export function Landing({providers,error,invitation,authenticated,onAuth,onWorkspace,onDismissInvitation}:{providers:IdentityProviderSummary[];error:string;invitation:boolean;authenticated:boolean;onAuth:()=>Promise<boolean>;onWorkspace:()=>void;onDismissInvitation:()=>void}){
- const provider=providers.find(p=>p.id==="kanidm")?.id||providers[0]?.id;
+ const provider=providers.find(p=>p.id==="rauthy")?.id||providers.find(p=>p.id==="kanidm")?.id||providers[0]?.id;
  const [mode,setMode]=useState<Mode|null>(null),[notice,setNotice]=useState(()=>new URLSearchParams(location.search).has("auth_cancelled")?"Đã hủy đăng nhập. Bạn có thể thử lại.":""),[copyNotice,setCopyNotice]=useState(""),[frameHeight,setFrameHeight]=useState(456);
  const dialog=useRef<HTMLDialogElement>(null),donateDialog=useRef<HTMLDialogElement>(null),frame=useRef<HTMLIFrameElement>(null),requested=useRef(false),pending=useRef(false),lastTrigger=useRef<HTMLElement|null>(null);
  const showDonate=()=>{setCopyNotice("");donateDialog.current?.showModal()};

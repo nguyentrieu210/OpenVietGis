@@ -205,7 +205,7 @@ export type UnifiedCatalog={revision:string;layers:{id:string;name:string;fields
 export type UnifiedEdit={layer:string;feature:string;expected:string;geometry:GeoJSON.Geometry|null;attributes:Attributes};
 export type UnifiedLink={relation:string;source:string;target:string;add:boolean};
 export type UnifiedBatch={operation:string;expected_project:string;edits:UnifiedEdit[];links:UnifiedLink[]};
-export type NativeProviderStatus={ogr_linked:boolean;analytics_linked:boolean;analytics_provider?:"datafusion"|"duckdb"|"unavailable";mlt_candidate_linked?:boolean;qualification:string;spatial:string;parquet:string};
+export type NativeProviderStatus={ogr_linked:boolean;analytics_linked:boolean;analytics_provider?:"datafusion"|"duckdb"|"unavailable";mlt_candidate_linked?:boolean;gpu_preview_linked?:boolean;cubecl_linked?:boolean;plugin_sandbox_linked?:boolean;qualification:string;spatial:string;parquet:string};
 export const nativeProviders={
  importOGRStream:(handle:string,index:number,name:string,expected:string,requestId:string)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string}|null>("native_import_ogr_stream",{handle,index,name,expected,requestId}),
  cancel:(requestId:string)=>host().core.invoke<void>("desktop_cancel_resource",{requestId}),
@@ -213,7 +213,7 @@ export const nativeProviders={
  importOGR:(handle:string,layer:string,index:number,expected:string)=>host().core.invoke<{revision:string}|null>("native_import_ogr",{handle,layer,index,expected}),
  transform:(handle:string,source:number,target:number,xy:[number,number][])=>host().core.invoke<[number,number][]>("native_proj",{handle,source,target,xy}),
  pointSummary:(handle:string,layer:string,expected:string,spatial:boolean)=>host().core.invoke<Record<string,unknown>>("native_point_summary",{handle,layer,expected,spatial}),
- rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[]}|null>("native_raster_preview",{handle,band})
+ rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
 export type ProcessingOp="buffer"|"clip"|"union"|"intersect"|"dissolve"|"spatial_join";
@@ -376,6 +376,12 @@ export const nativeCad={
  syncLayer:(handle:string,layer:string,asset:string,child:string|null,expected:string)=>host().core.invoke<{revision?:string;features?:number;asset?:string;sha256?:string}>("native_cad_sync_layer",{handle,layer,asset,child,expected,operation:crypto.randomUUID(),assertWgs84:true}),
  reshape:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:CadEdit)=>host().core.invoke<PersistentAsset>("native_cad_reshape",{handle,asset,expected,sha256,entity,edit}),
  preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];unit_code?:number|null;coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
+ gpuPreview:async(handle:string,asset:string,expected:string):Promise<Uint8ClampedArray>=>{
+  const raw=await host().core.invoke<ArrayBuffer|number[]>("native_cad_gpu_preview",{handle,asset,expected});
+  const bytes=raw instanceof ArrayBuffer?new Uint8ClampedArray(raw):Uint8ClampedArray.from(raw);
+  if(bytes.length!==960*608*4)throw Error("INVALID_GPU_FRAME");
+  return bytes;
+ },
  canvas:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;features:CadCanvasFeature[]}>("native_cad_canvas",{handle,asset,expected,assertWgs84:true}),
  canvasCommit:(handle:string,asset:string,expected:string,sha256:string,entity:string,geometry:CadCanvasFeature["geometry"])=>host().core.invoke<PersistentAsset>("native_cad_canvas_commit",{handle,asset,expected,sha256,entity,geometry,assertWgs84:true}),
  gisToDxf:(handle:string,layer:string,feature:string,expected:string)=>host().core.invoke<PersistentAsset>("native_cad_gis_to_dxf",{handle,layer,feature,expected,assertWgs84:true}),

@@ -4,7 +4,7 @@ use unified::{Unified,work};
 #[tauri::command]
 pub fn native_provider_status(window:WebviewWindow)->Reply<Value>{
  trusted(&window)?;
- Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(any(feature="native-analytics",feature="native-columnar-candidate")),"analytics_provider":if cfg!(feature="native-columnar-candidate"){"datafusion"}else if cfg!(feature="native-analytics"){"duckdb"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"qualification":"candidate","spatial":if cfg!(feature="native-columnar-candidate"){"GeoDataFusion point summary"}else{"requires signed locally installed extension"},"parquet":"requires GDAL Parquet driver"}))
+ Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(any(feature="native-analytics",feature="native-columnar-candidate")),"analytics_provider":if cfg!(feature="native-columnar-candidate"){"datafusion"}else if cfg!(feature="native-analytics"){"duckdb"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"gpu_preview_linked":cfg!(feature="native-vello"),"cubecl_linked":cfg!(feature="native-cubecl"),"plugin_sandbox_linked":cfg!(feature="native-sandbox"),"qualification":"candidate","spatial":if cfg!(feature="native-columnar-candidate"){"GeoDataFusion point summary"}else{"requires signed locally installed extension"},"parquet":"requires GDAL Parquet driver"}))
 }
 #[tauri::command]
 pub async fn native_import_ogr(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,index:usize,expected:String)->Reply<Option<Value>>{
@@ -63,6 +63,15 @@ pub async fn native_raster_preview(window:WebviewWindow,u:State<'_,Unified>,hand
    let Some(file)=app.dialog().file().add_filter("Local GeoTIFF",&["tif","tiff"]).blocking_pick_file() else{return Ok(None)};
    let p=file.into_path().map_err(|_|"INVALID_STORAGE")?;
    let v=ovg_native_providers::ogr::raster_preview(&p,band)?;
+   #[cfg(feature="native-cubecl")]
+   {
+    let display=ovg_native_accelerator_candidates::raster_compute::stretch_preview(&v.values)?;
+    let mut report=serde_json::to_value(&v).map_err(|_|"INVALID_RASTER")?;
+    report["display_samples"]=serde_json::to_value(display).map_err(|_|"INVALID_RASTER")?;
+    report["display_compute"]=serde_json::json!("cubecl-wgpu");
+    Ok(Some(report))
+   }
+   #[cfg(not(feature="native-cubecl"))]
    serde_json::to_value(v).map(Some).map_err(|_|"INVALID_RASTER")
   }).await
  }

@@ -1,0 +1,32 @@
+# Rust-native identity runtime. Do not mount any existing Keycloak/Kanidm data.
+# Generate config.toml with the pinned Rauthy CLI; use trusted TLS and explicit
+# client/callback configuration. No LOCAL_TEST or shared demo credentials.
+services:
+  rauthy:
+    image: ghcr.io/sebadob/rauthy:0.37.2
+    restart: unless-stopped
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:18443:8443"
+    volumes:
+      - type: bind
+        source: ${OVG_RAUTHY_CONFIG_FILE:?set path to generated Rauthy config.toml}
+        target: /app/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OVG_RAUTHY_DATA_DIR:?set private Rauthy data directory}
+        target: /app/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OVG_RAUTHY_TLS_DIR:?set trusted TLS directory}
+        target: /app/tls
+        read_only: true
+        bind:
+          create_host_path: false

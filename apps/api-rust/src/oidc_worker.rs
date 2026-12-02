@@ -100,9 +100,14 @@ async fn fetch_json<T: DeserializeOwned>(request: RequestBuilder, max_bytes: usi
 
 pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata> {
     tokio::time::timeout(TOTAL_TIMEOUT, async {
-        let issuer = issuer.trim_end_matches('/');
-        checked_endpoint(issuer)?;
-        let document_url = checked_endpoint(&format!("{issuer}/.well-known/openid-configuration"))?;
+        // OIDC issuer identifiers are exact strings (including a trailing slash).
+        // Normalize only the discovery URL, not the signed identity namespace.
+        let issuer_url = checked_endpoint(issuer)?;
+        if issuer_url.query().is_some() {
+            return Err(invalid("OIDC issuer must not contain a query"));
+        }
+        let discovery_base = issuer.trim_end_matches('/');
+        let document_url = checked_endpoint(&format!("{discovery_base}/.well-known/openid-configuration"))?;
         let provider: Value = fetch_json(client()?.get(document_url), MAX_METADATA_BYTES).await?;
         if provider.get("issuer").and_then(Value::as_str) != Some(issuer) {
             return Err(invalid("OIDC discovery issuer mismatch"));

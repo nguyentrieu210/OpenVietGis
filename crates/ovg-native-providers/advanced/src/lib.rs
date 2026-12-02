@@ -10,3 +10,5 @@ pub mod mlt;
 pub mod gpu;
 #[cfg(feature = "sandbox-candidate")]
 pub mod sandbox;
+#[cfg(feature = "cubecl-candidate")]
+pub mod raster_compute;

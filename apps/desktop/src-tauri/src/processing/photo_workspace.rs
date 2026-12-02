@@ -325,12 +325,21 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
  if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}
  let dest=runs.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
- let q=flight::prepare_staged(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
+ // The same approved CDI image and exclusive GPU used by dense jobs can
+ // execute sparse feature extraction/matching. No implicit device from IPC.
+ let cuda=if std::env::var("OVG_PHOTO_SPARSE_DEVICE").ok().as_deref()==Some("cuda"){
+  if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref()!=Some("1"){return Err("PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")}
+  Some(flight::SparseCuda{
+   image_id:std::env::var("OVG_PHOTO_CUDA_IMAGE").map_err(|_|"PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")?,
+   gpu_uuid:std::env::var("OVG_PHOTO_CUDA_GPU").map_err(|_|"PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")?,
+  })
+ }else{None};
+ let q=flight::prepare_staged_with_cuda(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
  std::time::Duration::from_secs(12*3600),&job.cancel,|stage,n,total|{
  if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
  let phase=match stage{Stage::Import=>1,Stage::Sparse=>2,Stage::Undistort=>3,Stage::AwaitAlignment=>4,_=>0};
  job.phase.store(phase,Ordering::Release);job.total_files.store(total,Ordering::Release);job.completed.store(n,Ordering::Release);
- }).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
+ },cuda.as_ref()).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
  let receipt=SparseReceipt{job_id:id,input_sha256:q.input_sha256,model_sha256:q.model_sha256,registered:q.registered,total:q.total};
  use std::io::Write;

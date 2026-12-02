@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use vello::{
-    kurbo::{Affine, BezPath, Stroke},
+    kurbo::{Affine, BezPath, Circle, Stroke},
     peniko::Color,
     AaConfig, RenderParams, Renderer, RendererOptions, Scene,
 };
@@ -64,7 +64,11 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
         let mut renderer =
             Renderer::new(&device, RendererOptions::default()).map_err(|_| "GPU_RENDERER")?;
         let mut scene = Scene::new();
-        for path in paths.iter().filter(|p| p.len() >= 2) {
+        for path in paths.iter().filter(|p| !p.is_empty()) {
+            if path.len() == 1 {
+                scene.fill(vello::peniko::Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(24,100,220), None, &Circle::new((path[0][0],path[0][1]), 2.5));
+                continue;
+            }
             let mut bez = BezPath::new();
             bez.move_to((path[0][0], path[0][1]));
             for point in &path[1..] {
@@ -163,6 +167,30 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
             backend: format!("{:?}", info.backend),
         })
     })
+}
+
+/// Fit original CAD XY coordinates using f64 before handing screen-space
+/// coordinates to the GPU. This is an outline preview, not a geometry write.
+pub fn preview_fitted_paths(paths: &[Vec<[f64; 2]>], width:u32, height:u32) -> Result<VectorPreview> {
+    if width < 64 || height < 64 || width > MAX_SIDE || height > MAX_SIDE
+        || paths.len() > MAX_VERTICES || paths.iter().try_fold(0usize,|n,p|n.checked_add(p.len())).is_none_or(|n|n>MAX_VERTICES) {
+        return Err("GPU_PREVIEW_LIMIT");
+    }
+    let mut lo=[f64::INFINITY;2]; let mut hi=[f64::NEG_INFINITY;2];
+    for p in paths.iter().flatten() {
+        for i in 0..2 {
+            if !p[i].is_finite() || p[i].abs()>1e12 { return Err("GPU_PREVIEW_LIMIT"); }
+            lo[i]=lo[i].min(p[i]);hi[i]=hi[i].max(p[i]);
+        }
+    }
+    if !lo[0].is_finite() { return Err("GPU_PREVIEW_EMPTY"); }
+    let center=[(lo[0]+hi[0])/2.,(lo[1]+hi[1])/2.];
+    let scale=((f64::from(width)-32.)/(hi[0]-lo[0]).max(1e-9)).min((f64::from(height)-32.)/(hi[1]-lo[1]).max(1e-9));
+    let projected:Vec<Vec<[f64;2]>>=paths.iter().map(|p|p.iter().map(|v|[
+        f64::from(width)/2.+(v[0]-center[0])*scale,
+        f64::from(height)/2.-(v[1]-center[1])*scale,
+    ]).collect()).collect();
+    preview_paths(&projected,width,height)
 }
 
 #[cfg(test)]
