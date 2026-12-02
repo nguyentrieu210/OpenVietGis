@@ -21,6 +21,7 @@ use axum::Router;
 use http::{Method, Request, StatusCode};
 use openvietgis_api_rust::{build_router, AppConfig, AppState};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -49,6 +50,10 @@ fn var(name: &str) -> String {
 
 /// Connect the API under test and the admin seeding pool.
 pub async fn fixture() -> Env {
+    fixture_with_artifacts(None).await
+}
+
+pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     assert_eq!(
         var("ISOLATED"),
         "1",
@@ -56,10 +61,7 @@ pub async fn fixture() -> Env {
     );
     // Import/export/document routes re-exec the API binary beside the current exe
     // (field_snapshot::reader_executable); in a test binary that is target/*/deps.
-    let reader = std::env::current_exe().unwrap().with_file_name(format!(
-        "openvietgis-api-rust{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    let reader = snapshot_reader();
     if !reader.exists() {
         std::fs::copy(env!("CARGO_BIN_EXE_openvietgis-api-rust"), &reader).unwrap();
     }
@@ -70,6 +72,9 @@ pub async fn fixture() -> Env {
     config.api_public_base_url = "https://gis.example.invalid".into();
     config.session_cookie_secure = true;
     config.csrf_secret = Some("fixture-csrf-secret".into());
+    if let Some(root) = artifact_root {
+        config.artifact_store_dir = root.to_path_buf();
+    }
     let admin = sqlx::PgPool::connect(&var("ADMIN_URL")).await.unwrap();
     Env {
         app: build_router(AppState::new(config, Some(runtime)).unwrap()),
@@ -82,6 +87,13 @@ pub async fn fixture() -> Env {
             var("OUTSIDER_COOKIE"),
         ],
     }
+}
+
+pub fn snapshot_reader() -> PathBuf {
+    std::env::current_exe().unwrap().with_file_name(format!(
+        "openvietgis-api-rust{}",
+        std::env::consts::EXE_SUFFIX
+    ))
 }
 
 pub fn unique(prefix: &str) -> String {

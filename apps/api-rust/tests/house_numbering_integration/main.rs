@@ -12,6 +12,7 @@ mod documents_exports;
 mod edge_acceptance;
 mod extension_portability;
 mod import_reconcile;
+mod numbering_fixture;
 mod official_runtime;
 mod prefix_recovery;
 mod reference_modules;
