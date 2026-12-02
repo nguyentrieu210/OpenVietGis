@@ -58,6 +58,33 @@ describe("platform R006-R015 SDK helpers", () => {
 });
 
 
+describe("R006 changeset commit body", () => {
+  it("keeps null and absent feature preconditions distinct and sends lease and CRS fields", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response("{}", { status: 201, headers: { "content-type": "application/json" } })
+    );
+    const client = new ApiClient({ baseUrl: "http://127.0.0.1:8000/api/v1", fetchImpl: fetchMock });
+    await commitChangeset(client, "o", "p", "s", {
+      base_content_revision: "a".repeat(64),
+      acknowledge_native_crs: 3405,
+      lease_token: "tok",
+      operation_id: "op",
+      summary: "x",
+      operations: [
+        { op_type: "update", feature_id: "a" },
+        { op_type: "update", feature_id: "b", expected_feature_revision: null },
+        { op_type: "update", feature_id: "c", expected_feature_revision: "rev" }
+      ]
+    }, "csrf");
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect("expected_feature_revision" in body.operations[0]).toBe(false);
+    expect(body.operations[1].expected_feature_revision).toBeNull();
+    expect(body.operations[2].expected_feature_revision).toBe("rev");
+    expect(body.acknowledge_native_crs).toBe(3405);
+    expect(body.lease_token).toBe("tok");
+  });
+});
+
 describe("R014 portable extension contracts", () => {
   it("keeps project scope, active manifest and expected record revision in protected requests", async () => {
     const calls: Array<{url: string; body: unknown; method: string | undefined}> = [];

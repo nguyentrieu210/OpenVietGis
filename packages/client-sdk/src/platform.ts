@@ -14,9 +14,13 @@ export interface ChangesetOperation {
 
 export interface Changeset {
   id: string;
+  organization_id?: string;
+  project_id?: string;
   source_id: string;
+  actor_type?: string;
   actor_display_snapshot: string;
   actor_id?: string;
+  audit_event_id?: string;
   operation_id: string;
   base_content_revision: string;
   resulting_content_revision: string;
@@ -397,7 +401,11 @@ export function commitChangeset(
   body: {
     base_content_revision: string;
     base_schema_revision?: string;
+    /** EPSG code of a native-CRS source; without it the server answers 422 NATIVE_CRS_ACK_REQUIRED. */
+    acknowledge_native_crs?: number;
     prevent_overlap?: boolean;
+    /** Token used with acquireFeatureLease/acquireFeatureSetLease; another holder gives 409 FEATURE_LOCKED. */
+    lease_token?: string;
     /** SPEC 085 candidate profile. Use only when explicitly enabled/qualified by the host. */
     rebase_policy?: "independent-attributes-v1" | "independent-features-v1";
     operation_id: string;
@@ -407,6 +415,11 @@ export function commitChangeset(
       feature_id: string;
       geometry?: Record<string, unknown> | null;
       properties?: Record<string, unknown> | null;
+      /**
+       * Opt-in per-feature precondition: omit = no check, null = never journaled, string = the
+       * feature_revision from getFeatureVersions. A mismatch is 409 FEATURE_REVISION_CONFLICT.
+       */
+      expected_feature_revision?: string | null;
     }>;
   },
   csrf: string
@@ -417,14 +430,17 @@ export function commitChangeset(
   );
 }
 
+/** Newest first, operations omitted; `limit` is 1..200 (server default 50). */
 export function listChangesets(
   client: ApiClient,
   orgId: string,
   projectId: string,
-  sourceId: string
+  sourceId: string,
+  options: { limit?: number } = {}
 ): Promise<{ items: Changeset[] }> {
+  const query = options.limit === undefined ? "" : `?limit=${options.limit}`;
   return client.request<{ items: Changeset[] }>(
-    `${projBase(orgId, projectId)}/sources/${encodeURIComponent(sourceId)}/changesets`
+    `${projBase(orgId, projectId)}/sources/${encodeURIComponent(sourceId)}/changesets${query}`
   );
 }
 
