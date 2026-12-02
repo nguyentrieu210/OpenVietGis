@@ -940,7 +940,7 @@ mod tests {
         );
     }
 
-    /// UNVERIFIED (not run). Expected values come from ezdxf 1.4.5 probes:
+    /// Expected values come from ezdxf 1.4.5 probes:
     /// owner handle wins over the `67` flag, unowned/unknown-owner entities
     /// follow the flag, and paper-space entities are not in model space.
     #[test]
@@ -951,7 +951,7 @@ mod tests {
                  100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n"
             )
         };
-        let viewport = "0\nVIEWPORT\n5\nV1\n330\n1B\n100\nAcDbEntity\n67\n1\n410\nLayout1\n8\n0\n\
+        let viewport = "0\nVIEWPORT\n5\nC4\n330\n1B\n100\nAcDbEntity\n67\n1\n410\nLayout1\n8\n0\n\
                         100\nAcDbViewport\n10\n0\n20\n0\n";
         let all = format!(
             "{}{}{}{}{}{}{viewport}",

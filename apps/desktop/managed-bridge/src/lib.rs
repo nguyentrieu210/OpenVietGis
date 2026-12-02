@@ -14,6 +14,8 @@ use std::{
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand, Stdio},
     sync::Mutex,
+    thread,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -21,6 +23,8 @@ pub const MAX_REQUEST: usize = 64 * 1024;
 pub const MAX_RESPONSE: usize = 5 * 1024 * 1024;
 const MAX_ID: u64 = (1 << 53) - 1;
 const MAX_EXE: u64 = 32 * 1024 * 1024;
+// The host can use five 30 s revoke attempts and 15 s of retry delays.
+const UNLINK_CHILD_LIMIT: Duration = Duration::from_secs(180);
 pub type Result<T> = std::result::Result<T, &'static str>;
 const UNAVAILABLE: &str = "MANAGED_NOT_ENROLLED";
 
@@ -531,8 +535,32 @@ pub fn canonical_desktop_callback(candidate: &str, trusted_origin: &str) -> Resu
     verified.set_fragment(Some(&pairs));
     Ok(verified.to_string())
 }
+struct NativeChild(Child);
+
+impl NativeChild {
+    fn reap_after_unlink(mut self) {
+        let deadline = Instant::now() + UNLINK_CHILD_LIMIT;
+        while matches!(self.0.try_wait(), Ok(None)) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(100)));
+        }
+    }
+}
+
+impl Drop for NativeChild {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 struct Native {
-    child: Child,
+    child: NativeChild,
     stdin: ChildStdin,
     stdout: ChildStdout,
     last_id: u64,
@@ -563,7 +591,7 @@ impl Native {
         let stdin = child.stdin.take().ok_or("MANAGED_SPAWN_FAILED")?;
         let stdout = child.stdout.take().ok_or("MANAGED_SPAWN_FAILED")?;
         Ok(Self {
-            child,
+            child: NativeChild(child),
             stdin,
             stdout,
             last_id: 0,
@@ -588,6 +616,7 @@ impl Native {
         if !command.valid() || self.last_id >= MAX_ID {
             return Err("MANAGED_INVALID_REQUEST");
         }
+        let unlink = matches!(command, Command::Unlink {});
         let id = self.last_id + 1;
         let bytes = serde_json::to_vec(&serde_json::json!({"version":1,"id":id,"command":command}))
             .map_err(|_| "MANAGED_INVALID_REQUEST")?;
@@ -619,7 +648,12 @@ impl Native {
         }
         self.last_id = id;
         match reply.outcome {
-            Outcome::Ok { data } => Ok(data),
+            Outcome::Ok { data } => {
+                if unlink && data.get("kind").and_then(Value::as_str) != Some("closed") {
+                    return Err("MANAGED_PROTOCOL_FAILED");
+                }
+                Ok(data)
+            }
             Outcome::Error { code } => Err(match code.as_str() {
                 "invalid" => "MANAGED_INVALID_REQUEST",
                 "locked" => "MANAGED_LOCKED",
@@ -634,11 +668,20 @@ impl Native {
             }),
         }
     }
-}
-impl Drop for Native {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+
+    fn finish_unlink(self) {
+        let Self {
+            child,
+            stdin,
+            stdout,
+            ..
+        } = self;
+        drop(stdin);
+        drop(stdout);
+        // If creating the reaper fails, dropping its closure still kills and waits for the child.
+        let _ = thread::Builder::new()
+            .name("managed-unlink-reaper".into())
+            .spawn(move || child.reap_after_unlink());
     }
 }
 /// Serializes all requests on the same authenticated native child, discards
@@ -761,9 +804,12 @@ impl Bridge {
         let unlink = matches!(cmd, Command::Unlink {});
         let closes = cmd.closes();
         let result = native.request(cmd);
-        // Unlink drops the child only when the host accepted it; a refusal keeps the workspace open.
-        if closes
-            || unlink && result.is_ok()
+        // Only a validated Unlink reply permits post-close cleanup. A refusal keeps the workspace open.
+        if unlink && result.is_ok() {
+            if let Some(native) = guard.take() {
+                native.finish_unlink();
+            }
+        } else if closes
             || matches!(
                 result,
                 Err("MANAGED_PIPE_FAILED"

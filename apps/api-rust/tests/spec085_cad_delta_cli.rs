@@ -107,10 +107,19 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     let (meta, _) = w.run(&request(&a, &c), &a, &c);
     assert_eq!(meta["status"], 422);
     assert_eq!(meta["code"], "CAD_DELTA_UNSUPPORTED");
-    // The native reader explicitly declines unresolved format bytes.
-    // It must not fabricate a successful empty edit list.
-    let c = b"unqualified-format";
-    let (meta, data) = w.run(&request(&a, c), &a, c);
+    let malformed = b"unqualified-format";
+    let (meta, data) = w.run(&request(&a, malformed), &a, malformed);
+    assert_eq!(meta["status"], 422);
+    assert_eq!(meta["code"], "INVALID_DXF");
+    assert!(data.is_none());
+
+    // A structurally valid DXF with an unqualified entity still needs the format adapter.
+    let unresolved = drawing(&[
+        entity("A1", 1.),
+        entity("B2", 4.),
+        "0\nMULTILEADER\n5\nC3\n100\nAcDbEntity\n8\nANNOTATION\n100\nAcDbMLeader\n".into(),
+    ]);
+    let (meta, data) = w.run(&request(&a, &unresolved), &a, &unresolved);
     assert_eq!(meta["ok"], true);
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
 }

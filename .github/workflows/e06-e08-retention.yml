@@ -22,6 +22,7 @@ on:
       - "infra/dev/**"
       - "tools/run_with_test_database.py"
       - "tools/test_database.py"
+      - "tools/ovg-ops/**"
   pull_request:
     paths:
       - "Cargo.toml"
@@ -37,6 +38,7 @@ on:
       - "infra/dev/**"
       - "tools/run_with_test_database.py"
       - "tools/test_database.py"
+      - "tools/ovg-ops/**"
 
 permissions:
   contents: read
@@ -69,7 +71,7 @@ jobs:
       - name: Verify retained E06 and Rust-owned E08 under the restricted role
         run: >-
           cargo run --locked -q -p ovg-ops -- run-with-test-database
-          pytest -ra --show-capture=no
+          uv run --project apps/api --frozen python -m pytest -ra --show-capture=no
           apps/api/tests/unit/test_cartography_output.py
           apps/api/tests/integration/m2/test_cartography_completeness.py
           apps/api/tests/integration/m2/test_print_revision_pins.py

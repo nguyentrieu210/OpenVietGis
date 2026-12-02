@@ -48,7 +48,7 @@ jobs:
       - name: Verify retained routes, business rules, tenant controls and coexistence
         run: >-
           cargo run --locked -q -p ovg-ops -- run-with-test-database
-          pytest --import-mode=importlib modules/house_numbering/tests tests/modules --show-capture=no
+          uv run --project apps/api --frozen python -m pytest --import-mode=importlib modules/house_numbering/tests tests/modules --show-capture=no
       - name: Stop isolated database
         if: always()
         run: docker compose -f infra/dev/compose.yaml down -v

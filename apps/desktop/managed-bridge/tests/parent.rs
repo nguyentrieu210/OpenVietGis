@@ -2,7 +2,10 @@ use ovg_desktop_managed_bridge::{
     enrolled_slot, trusted_binary, Bridge, Command, Edit, Geometry, Intent,
 };
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::{
+    fs, thread,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 fn stub() -> (&'static str, String) {
     let exe = env!("CARGO_BIN_EXE_fixture_sidecar");
@@ -68,16 +71,14 @@ fn invalid_intent_refused_before_pipe_and_never_retried() {
 #[test]
 fn wrong_native_reply_id_never_opens_connection() {
     let (path, sha) = stub();
-    std::env::set_var("OVG_BRIDGE_BAD_REPLY", "1");
     let bridge = Bridge::default();
     assert_eq!(
         bridge
-            .resume(path.as_ref(), &sha, Uuid::new_v4())
+            .resume(path.as_ref(), &sha, fixture_mode(1))
             .unwrap_err(),
         "MANAGED_PROTOCOL_FAILED"
     );
     assert!(!bridge.active());
-    std::env::remove_var("OVG_BRIDGE_BAD_REPLY");
 }
 
 #[test]
@@ -100,4 +101,50 @@ fn native_deep_link_contract_rejects_forged_hosts_parameters_and_issuers() {
     ] {
         assert!(canonical_desktop_callback(&bad, issuer).is_err(), "{bad}");
     }
+}
+
+fn fixture_mode(version: u8) -> Uuid {
+    // The fixture distinguishes fault modes without changing global process environment.
+    let mut bytes = Uuid::new_v4().into_bytes();
+    bytes[6] = (bytes[6] & 0x0f) | (version << 4);
+    Uuid::from_bytes(bytes)
+}
+
+#[test]
+fn accepted_unlink_releases_pipes_and_allows_the_child_to_finish_cleanup() {
+    let (path, sha) = stub();
+    let slot = Uuid::new_v4();
+    let marker = std::env::temp_dir().join(format!("ovg-bridge-unlink-{slot}"));
+    let bridge = Bridge::default();
+    bridge.resume(path.as_ref(), &sha, slot).unwrap();
+
+    assert_eq!(
+        bridge.request(Command::Unlink {}).unwrap()["kind"],
+        "closed"
+    );
+    assert!(!bridge.active());
+    drop(bridge);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fs::read(&marker).is_ok_and(|bytes| bytes == b"finished") && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::read(&marker).unwrap(), b"finished");
+    fs::remove_file(marker).unwrap();
+}
+
+#[test]
+fn unexpected_unlink_success_payload_fails_closed_and_terminates_child() {
+    let (path, sha) = stub();
+    let slot = fixture_mode(2);
+    let marker = std::env::temp_dir().join(format!("ovg-bridge-unlink-{slot}"));
+    let bridge = Bridge::default();
+    bridge.resume(path.as_ref(), &sha, slot).unwrap();
+
+    assert_eq!(
+        bridge.request(Command::Unlink {}),
+        Err("MANAGED_PROTOCOL_FAILED")
+    );
+    assert!(!bridge.active());
+    assert!(!marker.exists());
 }

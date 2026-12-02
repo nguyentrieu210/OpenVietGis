@@ -56,6 +56,11 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
     ("check-docs", "tools/check_docs.py", repo_gates::check_docs),
     ("check-scope", "tools/check_scope.py", repo_gates::check_scope),
     ("check-architecture", "tools/check_architecture.py", repo_gates::check_architecture),
+    (
+        "check-core-isolation",
+        "Rust Platform CI architecture isolation gate",
+        repo_gates::check_core_isolation,
+    ),
     ("check-contracts", "tools/check_contracts.py", contracts::run),
     ("check-self-host-fixture", "tools/check_self_host_fixture.py", self_host::run),
     ("check-secret-surfaces", "tools/check_secret_surfaces.py", secrets::run),
