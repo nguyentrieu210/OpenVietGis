@@ -51,7 +51,9 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>` equals the target exactly (for example
   `openvietgis_dev@54329`). `openvietgis` is also the production default name, so an SSH
   tunnel to localhost:5433 is refused even with a matching confirmation. After the check
-  `ovg-ops` passes `--allow-destructive <database>` to `ovg-migrate`.
+  `ovg-ops` passes `--allow-destructive <database>` to `ovg-migrate`. When `CI` is `true` or `1`
+  the confirmation alone is not enough: `OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1` must also be set,
+  so a confirmation inherited from a shared runner environment cannot reset a database.
 - The schema runner always receives the validated owner URL in
   `OPENVIETGIS_MIGRATION_DATABASE_URL` and the validated `OPENVIETGIS_ENVIRONMENT`, never the
   inherited values, and no `PG*` variables. `PGHOST`, `PGHOSTADDR`, `PGSERVICE`,
