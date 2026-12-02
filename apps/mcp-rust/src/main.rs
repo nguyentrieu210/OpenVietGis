@@ -700,9 +700,16 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     #[tokio::test]
     async fn kanidm_access_tokens_are_bound_to_dedicated_mcp_clients() {
-        // Synthetic P-256 fixture only; never a deployed key.
-        let private=B64URL.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrGLPM6NqREu0NwxB0WOpeBv5nY_lBEIcFzzmILeREhahRANCAARCxKOk1-YmMLOye51mxqc_Xkp0jbRLrW6flNuUpWOgfti9RBOujbwAaS_fCWJROxaAXk8NFIw-seqfPdt9uK4Z").unwrap();
-        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":"QsSjpNfmJjCzsnudZsanP15KdI20S61un5TblKVjoH4","y":"2L1EE66NvABpL98JYlE7FoBeTw0UjD6x6p892324rhk"}]});
+        // Ephemeral P-256 key generated per run (ring); no key material in the source.
+        let (private,x,y)={
+            use ring::{rand::SystemRandom,signature::{EcdsaKeyPair,KeyPair,ECDSA_P256_SHA256_FIXED_SIGNING as P256}};
+            let rng=SystemRandom::new();
+            let pkcs8=EcdsaKeyPair::generate_pkcs8(&P256,&rng).unwrap();
+            let pair=EcdsaKeyPair::from_pkcs8(&P256,pkcs8.as_ref(),&rng).unwrap();
+            let point=pair.public_key().as_ref().to_vec();
+            (pkcs8.as_ref().to_vec(),B64URL.encode(&point[1..33]),B64URL.encode(&point[33..]))
+        };
+        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":x,"y":y}]});
         let (keys,keys_task)=serve(Router::new().route("/jwks",get(move||{let j=jwks.clone();async move{Json(j)}}))).await;
         let mut service=app("http://127.0.0.1:1/api/v1".into(),format!("{keys}/jwks")).unwrap();
         assert!(service.configure_kanidm("http://identity.invalid","openvietgis-web").is_err());

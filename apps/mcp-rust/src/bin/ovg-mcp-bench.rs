@@ -7,7 +7,7 @@
 //!                                                 {"baseline":[..3],"candidate":[..3]} (pretty JSON)
 //! SOURCE/B/C are accepted for CLI compatibility and passed through; the native worker always measures
 //! this binary's own library code (there is no source tree to import). Scenarios: `signed_token`
-//! (OAuth access-token validation, synthetic ES256 fixture key, same claim rules as the HTTP server),
+//! (OAuth access-token validation, ephemeral ES256 key generated at start-up, same claim rules as the HTTP server),
 //! `request_json` (strict bounded JSON body parse), `relay_lifecycle` (pair, submit, poll, ack, result), each at
 //! concurrency 1 and 4; OVG_BENCH_REGISTRY=1 adds `registry_tool_call` (typed tool validation).
 //! No network, credentials or live GIS session. UNVERIFIED: not compiled or run.
@@ -21,12 +21,23 @@ use std::{
 };
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
-const ISSUER: &str = "https://openvietgis.cloud/realms/openvietgis";
-const RESOURCE: &str = "https://openvietgis.cloud/mcp";
-// Synthetic P-256 fixture (same as the unit tests); never a deployed key.
-const FIXTURE_PKCS8: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrGLPM6NqREu0NwxB0WOpeBv5nY_lBEIcFzzmILeREhahRANCAARCxKOk1-YmMLOye51mxqc_Xkp0jbRLrW6flNuUpWOgfti9RBOujbwAaS_fCWJROxaAXk8NFIw-seqfPdt9uK4Z";
-const FIXTURE_X: &str = "QsSjpNfmJjCzsnudZsanP15KdI20S61un5TblKVjoH4";
-const FIXTURE_Y: &str = "2L1EE66NvABpL98JYlE7FoBeTw0UjD6x6p892324rhk";
+// Benchmark-only identities: they can never equal a deployed issuer or MCP resource, so a leaked bench token is
+// useless against production.
+const ISSUER: &str = "https://ovg-bench.invalid/realms/bench-only";
+const RESOURCE: &str = "https://ovg-bench.invalid/mcp-bench-only";
+const CLIENT: &str = "ovg-bench-client";
+
+/// Ephemeral P-256 key made by ring at start-up (no key material in the source). Returns the PKCS#8 signing key and
+/// the public x/y JWK coordinates.
+fn ephemeral_es256() -> Res<(Vec<u8>, String, String)> {
+    use ring::{rand::SystemRandom, signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING as P256}};
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&P256, &rng).map_err(|_| "key generation failed")?;
+    let pair = EcdsaKeyPair::from_pkcs8(&P256, pkcs8.as_ref(), &rng).map_err(|_| "key parse failed")?;
+    let point = pair.public_key().as_ref(); // 0x04 || X || Y
+    if point.len() != 65 || point[0] != 4 { return Err("unexpected public key encoding".into()); }
+    Ok((pkcs8.as_ref().to_vec(), B64.encode(&point[1..33]), B64.encode(&point[33..])))
+}
 
 fn percentile(samples: &[f64], p: usize) -> f64 {
     let mut s = samples.to_vec();
@@ -65,13 +76,13 @@ fn now_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as
 
 fn worker(count: usize) -> Res<Value> {
     let started = Instant::now();
-    let der = B64.decode(FIXTURE_PKCS8)?;
+    let (der, x, y) = ephemeral_es256()?;
     let t = now_secs();
     let mut header = Header::new(Algorithm::ES256);
     header.kid = Some("bench-key".into());
     header.typ = Some("JWT".into());
-    let token = encode(&header, &json!({"iss":ISSUER,"sub":"alice","aud":RESOURCE,"azp":"openvietgis-mcp-claude","scope":"openid gis:live","typ":"Bearer","iat":t,"exp":t+900}), &EncodingKey::from_ec_der(&der))?;
-    let decoding = DecodingKey::from_ec_components(FIXTURE_X, FIXTURE_Y)?;
+    let token = encode(&header, &json!({"iss":ISSUER,"sub":"alice","aud":RESOURCE,"azp":CLIENT,"scope":"openid gis:live","typ":"Bearer","iat":t,"exp":t+900}), &EncodingKey::from_ec_der(&der))?;
+    let decoding = DecodingKey::from_ec_components(&x, &y)?;
     let mut validation = Validation::new(Algorithm::ES256);
     validation.set_audience(&[RESOURCE]);
     validation.set_issuer(&[ISSUER]);
@@ -148,4 +159,17 @@ fn main() -> Res<()> {
     }
     println!("{}", serde_json::to_string_pretty(&Value::Object(result))?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bench_identities_never_match_production_and_keys_are_ephemeral() {
+        assert!(!ISSUER.contains("openvietgis.cloud") && !RESOURCE.contains("openvietgis.cloud"));
+        let ((a, ax, _), (b, bx, _)) = (ephemeral_es256().unwrap(), ephemeral_es256().unwrap());
+        assert!(a != b && ax != bx);
+        let v = worker(4).unwrap();
+        assert!(v.is_object());
+    }
 }
