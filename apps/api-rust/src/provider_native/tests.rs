@@ -123,7 +123,6 @@ fn run(
 fn status(result: &Result<Value, Fail>) -> (u16, String) {
     match result {
         Err(Fail::Domain(s, body)) => (s.as_u16(), body["code"].as_str().unwrap_or("").to_owned()),
-        Err(Fail::Unsupported) => (0, "UNSUPPORTED".into()),
         Ok(_) => (200, String::new()),
     }
 }
@@ -512,7 +511,6 @@ fn differential_replay_of_python_reference_fixtures() {
             Err(Fail::Domain(status, body)) => {
                 json!({"kind": "error", "status": status.as_u16(), "body": body})
             }
-            Err(Fail::Unsupported) => json!({"kind": "unsupported"}),
         };
         let mut entry = entry;
         entry["calls"] = Value::Array(calls.into_inner());

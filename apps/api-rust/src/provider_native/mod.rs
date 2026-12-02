@@ -4,12 +4,12 @@
 //! approval, limits, error codes/messages and output fields.
 //!
 //! Fetching is injected (`Fetch`/`RangeFetch`) so the format logic is tested
-//! with fixtures; production uses `transport`. `Fail::Unsupported` is returned
-//! only when the HTTP client would re-encode the request target (a path
-//! containing one of `"<>`{}^`), the one variant the retained Python child still
-//! answers; validation, security and transport failures never do.
+//! with fixtures; production uses `transport` (a request target the HTTP client
+//! would re-encode takes `raw_target`). Every outcome is final; no variant is
+//! delegated to an interpreter.
 mod json;
 mod png;
+mod raw_target;
 mod tiff;
 mod tile;
 pub(crate) mod transport;
@@ -34,8 +34,6 @@ pub(super) type BBox = [f64; 4];
 pub(crate) enum Fail {
     /// Final customer-safe error: 403, 422 or 502 with `{code,message,details?}`.
     Domain(StatusCode, Value),
-    /// The request target would be re-encoded by the HTTP client (see module docs).
-    Unsupported,
 }
 
 pub(crate) fn unavailable() -> Fail {
