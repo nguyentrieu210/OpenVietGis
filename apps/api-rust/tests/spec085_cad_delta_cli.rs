@@ -151,7 +151,8 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     let unresolved = drawing(&[
         entity("A1", 1.),
         entity("B2", 4.),
-        "0\nMULTILEADER\n5\nC3\n100\nAcDbEntity\n8\nANNOTATION\n100\nAcDbMLeader\n".into(),
+        "0\nLOFTEDSURFACE\n5\nC3\n100\nAcDbEntity\n8\nANNOTATION\n100\nAcDbModelerGeometry\n"
+            .into(),
     ]);
     let (meta, data) = w.run(&request(&a, &unresolved), &a, &unresolved);
     assert_eq!(meta["ok"], true);
