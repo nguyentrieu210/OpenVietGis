@@ -3334,6 +3334,9 @@ mod spec064_collaboration;
 mod spec070_navigation;
 
 #[cfg(test)]
+mod tilesets_http;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

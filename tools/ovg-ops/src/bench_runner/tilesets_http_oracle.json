@@ -1,0 +1,80 @@
+{
+  "E10 tileset catalog": {
+    "headers": {
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "json": {
+      "items": [
+        {
+          "byte_size": 1235,
+          "created_at": "2026-11-26T11:12:14.123456+00:00",
+          "id": "00000000-0000-0000-0000-000000000002",
+          "name": "Second",
+          "provenance": {
+            "feature_picking": false,
+            "kind": "imported"
+          },
+          "tile_count": 1
+        },
+        {
+          "byte_size": 1234,
+          "created_at": "2026-11-26T11:12:13.123456+00:00",
+          "id": "00000000-0000-0000-0000-000000000001",
+          "name": "First",
+          "provenance": {
+            "feature_picking": false,
+            "kind": "imported"
+          },
+          "tile_count": 1
+        }
+      ]
+    },
+    "status": 200
+  },
+  "E10 tileset foreign denied": {
+    "headers": {},
+    "json": {
+      "detail": "organization not found"
+    },
+    "status": 404
+  },
+  "E10 tileset manifest": {
+    "headers": {
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff"
+    },
+    "json": {
+      "asset": {
+        "tilesetVersion": "demo",
+        "version": "1.1"
+      },
+      "geometricError": 10,
+      "root": {
+        "boundingVolume": {
+          "region": [
+            1,
+            0.1,
+            1.1,
+            0.2,
+            0,
+            10
+          ]
+        },
+        "content": {
+          "uri": "root.glb"
+        },
+        "geometricError": 0,
+        "refine": "REPLACE"
+      }
+    },
+    "status": 200
+  },
+  "E10 tileset missing": {
+    "headers": {},
+    "json": {
+      "detail": "Tileset not found"
+    },
+    "status": 404
+  }
+}
