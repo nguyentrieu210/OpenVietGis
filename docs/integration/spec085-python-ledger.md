@@ -52,7 +52,7 @@ Not deleted although it looks dead: `tools/reset_dev.py` (imported by `tools/tes
 
 ## Callers wired to native operations
 
-- `contracts/openapi/collaboration-scope-api.yaml` — described from the Rust handlers; not yet in `tools/check_contracts.py` or the SDK generator.
+- `contracts/openapi/collaboration-scope-api.yaml` — described from the Rust handlers; validated (without generated SDK types) by `ovg-ops check-contracts` and `tools/check_contracts.py`, and cross-checked against the router by `apps/api-rust/tests/spec085_collaboration_contract.rs`.
 - Round 2 (lane 07): the single client is `packages/client-sdk/src/collaboration-lifecycle.ts` (branches, feature versions, regions) plus `project-lifecycle.ts` (§04A publish/clone/lineage); the duplicate `regions.ts`, `data-branches.ts` and `tests/regions-branches.test.ts` were removed and their cases merged into `tests/collaboration-lifecycle.test.ts`.
 
 Assignment never grants access (`grants_access: false`); merge is the normal changeset commit and a replayed merge returns the recorded receipt. No Web/Desktop/Flutter UI or Dart SDK consumer exists yet; a UI consumer is SPEC 084 frontend scope. If the route payloads change, this contract and the two SDK files must change with them.
