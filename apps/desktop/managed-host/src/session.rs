@@ -31,6 +31,57 @@ use zeroize::{Zeroize, Zeroizing};
 const AUTH_LIMIT: usize = 16 * 1024;
 const SNAPSHOT_LIMIT: usize = 10 * 1024 * 1024;
 
+/// Maximum server-side revoke attempts after a local Unlink.
+pub const REVOKE_ATTEMPTS: u8 = 5;
+/// Server-side revoke of a session that was just unlinked locally. In memory only: the bearer is never persisted,
+/// logged or printed (the header is marked sensitive), so a lost process simply lets the token expire.
+/// shortcut: no durable retry queue, because retrying needs the bearer and persisting it would store a secret.
+pub struct PendingRevoke {
+    url: Url,
+    auth: Option<ureq::http::HeaderValue>,
+    agent: Agent,
+    attempts: u8,
+}
+impl PendingRevoke {
+    /// True when finished: confirmed, session already gone (401/403/404/410), a definitive refusal, or attempts used
+    /// up. Offline, 408, 429 and 5xx are retried. The credential is dropped as soon as it is finished.
+    pub fn attempt_with(
+        &mut self,
+        send: impl FnOnce(&Url, &ureq::http::HeaderValue) -> R<u16>,
+    ) -> bool {
+        let Some(auth) = self.auth.as_ref() else {
+            return true;
+        };
+        self.attempts += 1;
+        let done = !matches!(send(&self.url, auth), Err(_) | Ok(408 | 429 | 500..=599));
+        if done || self.attempts >= REVOKE_ATTEMPTS {
+            self.auth = None;
+            return true;
+        }
+        false
+    }
+    /// Bounded loop with 1, 2, 4, 8 s waits between attempts (at most 15 s in total).
+    pub fn run_with(
+        &mut self,
+        mut send: impl FnMut(&Url, &ureq::http::HeaderValue) -> R<u16>,
+        mut wait: impl FnMut(Duration),
+    ) {
+        while !self.attempt_with(&mut send) {
+            wait(Duration::from_secs(1u64 << (self.attempts - 1).min(3)));
+        }
+    }
+    pub fn run(&mut self, wait: impl FnMut(Duration)) {
+        let agent = self.agent.clone();
+        self.run_with(
+            |url, auth| {
+                json_request(&agent, url.clone(), Some(auth.clone()), Some(b"{}"), AUTH_LIMIT)
+                    .map(|r| r.status)
+            },
+            wait,
+        );
+    }
+}
+
 /// Identity obtained only from the authenticated, fixed Desktop exchange.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
@@ -276,6 +327,22 @@ impl NativeSession {
         } else {
             Err(Error::Locked)
         }
+    }
+    /// Explicit Unlink: capture the server credential for one final revoke, then invalidate and drop every local
+    /// token exactly like `revoke`, but without any network I/O here. The caller retries the returned value in memory.
+    pub fn begin_revoke(&mut self) -> R<PendingRevoke> {
+        let auth = self.header()?;
+        let url = self.auth_url("revoke")?;
+        let invalidated = self.authority.invalidate_checked();
+        self.access.take();
+        self.refresh.take();
+        invalidated?;
+        Ok(PendingRevoke {
+            url,
+            auth: Some(auth),
+            agent: self.agent.clone(),
+            attempts: 0,
+        })
     }
     fn auth_url(&self, operation: &str) -> R<Url> {
         if !matches!(operation, "refresh" | "revoke") {
@@ -673,6 +740,79 @@ mod tests {
             "token_type":"Bearer","expires_in":600,"iss":"https://gis.example.invalid",
             "aud":CLIENT_ID,"sub":Uuid::new_v4(),"session_id":Uuid::new_v4(),"device_id":Uuid::new_v4(),
         })
+    }
+    #[test]
+    fn unlink_revoke_is_bounded_retried_offline_and_drops_the_credential() {
+        let value = reply();
+        let device = serde_json::from_value(value["device_id"].clone()).unwrap();
+        let mut session = NativeSession::from_reply(
+            Zeroizing::new(serde_json::to_vec(&value).unwrap()),
+            "https://gis.example.invalid",
+            device,
+            None,
+            agent(),
+            Instant::now(),
+            crate::clock::wall().unwrap(),
+        )
+        .unwrap();
+        let mut pending = session.begin_revoke().unwrap();
+        // Local tokens are gone immediately, with no network I/O having happened.
+        assert!(matches!(session.header(), Err(Error::Locked)));
+        let seen = std::cell::RefCell::new(Vec::new());
+        let waits = std::cell::RefCell::new(Vec::new());
+        // Offline twice, then a 503, then the server confirms.
+        let mut script = vec![Err(Error::Offline), Err(Error::Offline), Ok(503), Ok(200)].into_iter();
+        pending.run_with(
+            |url, auth| {
+                assert!(auth.is_sensitive(), "bearer must never be printable");
+                seen.borrow_mut().push(url.path().to_owned());
+                script.next().unwrap()
+            },
+            |d| waits.borrow_mut().push(d.as_secs()),
+        );
+        assert_eq!(*seen.borrow(), vec!["/api/v1/desktop/auth/revoke"; 4]);
+        assert_eq!(*waits.borrow(), vec![1, 2, 4]);
+        // Finished: the credential is dropped and nothing more is sent.
+        assert!(pending.attempt_with(|_, _| panic!("no further request")));
+    }
+    #[test]
+    fn unlink_revoke_gives_up_after_the_attempt_bound_and_treats_gone_as_done() {
+        let value = reply();
+        let device = serde_json::from_value(value["device_id"].clone()).unwrap();
+        let make = || {
+            NativeSession::from_reply(
+                Zeroizing::new(serde_json::to_vec(&value).unwrap()),
+                "https://gis.example.invalid",
+                device,
+                None,
+                agent(),
+                Instant::now(),
+                crate::clock::wall().unwrap(),
+            )
+            .unwrap()
+            .begin_revoke()
+            .unwrap()
+        };
+        let mut sent = 0;
+        make().run_with(
+            |_, _| {
+                sent += 1;
+                Err(Error::Offline)
+            },
+            |_| {},
+        );
+        assert_eq!(sent, REVOKE_ATTEMPTS);
+        for gone in [401, 403, 404, 410] {
+            let mut calls = 0;
+            make().run_with(
+                |_, _| {
+                    calls += 1;
+                    Ok(gone)
+                },
+                |_| {},
+            );
+            assert_eq!(calls, 1, "{gone}");
+        }
     }
     #[test]
     fn credentials_bind_audience_device_subject_and_refresh_session() {
