@@ -196,9 +196,22 @@ pub(crate) async fn prove(context: &Value, viewport: Option<Value>) -> Result<Va
     }
 }
 
+/// The production image runs UID 10001 and no worker drops privileges itself: fail closed rather
+/// than launch an interpreter as root if an operator overrides the image's user.
+fn running_nonroot() -> bool {
+    #[cfg(unix)]
+    {
+        unsafe { libc::geteuid() != 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Retained interpreter path for explicitly unported provider variants.
 async fn python_reference(request: String, profiles: String) -> Result<Value, Failure> {
-    if !crate::raster_compute::worker_nonroot() {
+    if !running_nonroot() {
         return Err(unavailable());
     }
     let scratch = scratch().await?;
