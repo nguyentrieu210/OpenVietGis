@@ -120,10 +120,10 @@ fn plan_entity(
                 }
                 _ => unreachable!(),
             };
-            // The initial native profile preserves vertex cardinality and
-            // every non-coordinate group exactly. No partial rewrite.
+            // Same cardinality: patch coordinate values only, preserving every
+            // other group. A changed count rewrites the vertex block.
             if points.len() != xs.len() {
-                return Ok(false);
+                return rewrite_vertices(text, ent.tags, points, scale, patches);
             }
             for ((x, y), p) in xs.into_iter().zip(ys).zip(points) {
                 patches.push(patch(text, x, p[0] / scale)?);
@@ -133,6 +133,77 @@ fn plan_entity(
         }
         _ => Err(delta::invalid("Unsupported native entity")),
     }
+}
+
+/// Vertex-count change on a pure-XY LWPOLYLINE, matching the reference's
+/// `set_points(points, "xy")`: a new `90` count and one `10/20` pair per
+/// vertex. Only a contiguous block of plain `10/20` pairs qualifies (no
+/// widths, bulges or vertex IDs, which `set_points` would silently drop);
+/// the file's own code lines and line endings are reused, and every other
+/// group stays byte-identical. Otherwise defer (`Ok(false)`).
+fn rewrite_vertices(
+    text: &str,
+    tags: &records::Tags<'_>,
+    points: &[Point],
+    scale: f64,
+    patches: &mut Vec<Patch>,
+) -> Result<bool> {
+    if tags.iter().any(|p| matches!(p.0, 40 | 41 | 42 | 91)) {
+        return Ok(false);
+    }
+    let Some(first) = tags.iter().position(|p| p.0 == 10) else {
+        return Ok(false);
+    };
+    let last = tags.iter().rposition(|p| p.0 == 20).unwrap_or(0);
+    let block = &tags[first..=last.max(first)];
+    if block.len() < 4
+        || block.len() % 2 != 0
+        || !block
+            .chunks_exact(2)
+            .all(|pair| pair[0].0 == 10 && pair[1].0 == 20)
+        || tags[last + 1..].iter().any(|p| matches!(p.0, 10 | 20))
+    {
+        return Ok(false);
+    }
+    let Some(count) = records::first(tags, 90) else {
+        return Ok(false);
+    };
+    let offset = |raw: &str| -> Result<(usize, usize)> {
+        let start = (raw.as_ptr() as usize)
+            .checked_sub(text.as_ptr() as usize)
+            .ok_or_else(|| delta::invalid("Invalid native coordinate span"))?;
+        let end = start + raw.len();
+        if text.get(start..end) != Some(raw) {
+            return Err(delta::invalid("Invalid native coordinate span"));
+        }
+        Ok((start, end))
+    };
+    let (x0, x0_end) = offset(block[0].1)?;
+    let (y0, y0_end) = offset(block[1].1)?;
+    let (x1, _) = offset(block[2].1)?;
+    let (_, end) = offset(block[block.len() - 1].1)?;
+    // Separators between values carry the original code lines verbatim.
+    let (xy, yx) = (&text[x0_end..y0], &text[y0_end..x1]);
+    let mut value = String::new();
+    for (i, p) in points.iter().enumerate() {
+        if !p[0].is_finite() || !p[1].is_finite() {
+            return Err(delta::invalid("Native coordinate is not finite"));
+        }
+        if i > 0 {
+            value.push_str(yx);
+        }
+        value.push_str(&py_float(p[0] / scale));
+        value.push_str(xy);
+        value.push_str(&py_float(p[1] / scale));
+    }
+    patches.push(patch(text, count, 0.)?);
+    patches.last_mut().expect("count patch").value = points.len().to_string();
+    patches.push(Patch {
+        start: x0,
+        end,
+        value,
+    });
+    Ok(true)
 }
 
 fn geometry(raw: &Value) -> Result<Geom> {

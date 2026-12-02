@@ -88,3 +88,16 @@ Test runs: `cargo test -p ovg-core -p openvietgis-api-rust --lib`: 12 + 216 pass
 - The Python reference and the native child each call the host's libm for `cos/sin/atan2`. Receipts are therefore compared on the same platform, and receipts persisted by one platform's runtime are not claimed to match another platform's bit for bit (true before this change too).
 - Linux has not been run.
 - The compatibility adapter remains for the structural deferrals listed in the previous section and for native polyline vertex-cardinality changes.
+
+## Native-XY vertex-count changes (2026-12-02)
+
+When a reviewed GIS edit changes the number of vertices of an LWPOLYLINE, the reference calls ezdxf `set_points(points, "xy")`, which writes a new `90` count and one plain `10/20` pair per vertex, and re-serializes the whole document. `cad_import::native_draft::rewrite_vertices` now does this natively and byte-preservingly. It patches the `90` value and replaces the contiguous vertex block, reusing the file's own group-code lines and line endings. The closure representation (closed flag or a repeated first/last vertex) and every other group stay identical.
+
+It applies only to pure-XY vertex blocks. Blocks with per-vertex widths, bulges or vertex identifiers (`40/41/42/91`), or a non-contiguous layout, still defer to the reference, because `set_points` would silently discard that data. Wide polylines never reach this path anyway: both implementations refuse them at inspection with the same `CAD_WIDTH_UNSUPPORTED` response.
+
+Evidence (`tests/rust-parity/e10_dxf_compat_oracle.py`). These three edits were deferred before this change and now pass every operation, with identical preview and inspection fingerprints and identical reopened geometry:
+- a closed triangle gaining a vertex;
+- an open 4-vertex polyline losing one, with a 23.7° placement;
+- a polygon closed by a repeated vertex gaining one, with VN-2000 placement at 13.5°.
+
+The CLI test `native_polyline_vertex_count_change_rewrites_only_the_vertex_block` asserts the exact output bytes and the continued deferral of a `91` vertex-ID polyline.

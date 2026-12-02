@@ -256,14 +256,34 @@ fn native_draft_changes_only_coordinate_values_and_preserves_original_when_noop(
 }
 
 #[test]
-fn native_polyline_cardinality_change_is_explicit_compatibility_not_partial_export() {
+fn native_polyline_vertex_count_change_rewrites_only_the_vertex_block() {
     let w = Work::new();
-    let original=drawing(&["0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nSURVEY\n100\nAcDbPolyline\n90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n".into()]);
+    let polygon = "0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nSURVEY\n100\nAcDbPolyline\n90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n";
+    let original = drawing(&[polygon.into()]);
     let (_, report) = w.run(&placed_request(), &original, b"unused");
     let summary = report.unwrap()["entity_summary"].clone();
     let features = json!([{"feature_id":"dxf_1","geometry":{"type":"Polygon","coordinates":[[[100.,200.],[110.,200.],[110.,210.],[100.,210.],[100.,200.]]]}}]);
-    let draft = draft_request(&original, summary, features, "native-xy-dxf-v1");
-    let (_, data) = w.run(&draft, &original, b"unused");
+    let draft = draft_request(&original, summary, features.clone(), "native-xy-dxf-v1");
+    let (meta, data) = w.run(&draft, &original, b"unused");
+    assert_eq!(meta["ok"], true);
+    assert_eq!(data.unwrap()["preview"]["changed_handles"], json!(["A1"]));
+    // Triangle -> square: new count and vertex block (closure flag kept, no
+    // repeated vertex), every other byte unchanged.
+    let expected = String::from_utf8(original.clone()).unwrap().replacen(
+        "90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n",
+        "90\n4\n70\n1\n10\n0.0\n20\n0.0\n10\n10.0\n20\n0.0\n10\n10.0\n20\n10.0\n10\n0.0\n20\n10.0\n",
+        1,
+    );
+    assert_eq!(
+        String::from_utf8(fs::read(w.0.join("draft.dxf")).unwrap()).unwrap(),
+        expected
+    );
+    // Per-vertex identifiers would be dropped by the reference: still deferred.
+    let tagged = drawing(&[polygon.replace("10\n10\n20\n10\n", "10\n10\n20\n10\n91\n7\n")]);
+    let (_, report) = w.run(&placed_request(), &tagged, b"unused");
+    let summary = report.unwrap()["entity_summary"].clone();
+    let draft = draft_request(&tagged, summary, features, "native-xy-dxf-v1");
+    let (_, data) = w.run(&draft, &tagged, b"unused");
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
     assert!(!w.0.join("draft.dxf").exists());
 }

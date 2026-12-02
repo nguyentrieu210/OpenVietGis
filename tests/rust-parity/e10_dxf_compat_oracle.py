@@ -206,6 +206,42 @@ def decorate(kind, entity):
         entity.set_reactors(["1F"])
 
 
+# Native-XY vertex-count changes: (before, after, closed flag, input format).
+# A repeated first/last vertex without the closed flag is the explicit
+# closure representation; per-vertex widths ("xyse") must keep deferring.
+POLYLINES = {
+    "PolygonGrow": (
+        [(10, 20), (40, 20), (40, 60)],
+        [(12, 24), (40, 20), (55, 40), (40, 60)],
+        True,
+        "xy",
+    ),
+    "PolylineShrink": (
+        [(10, 20), (25, 30), (40, 20), (40, 60)],
+        [(10, 20), (40, 20), (40, 61)],
+        False,
+        "xy",
+    ),
+    "PolygonRepeatedGrow": (
+        [(10, 20), (40, 20), (40, 60), (10, 20)],
+        [(10, 20), (40, 20), (50, 45), (40, 60), (10, 20)],
+        False,
+        "xy",
+    ),
+    "PolylineWidths": (
+        [
+            (10, 20, 0.5, 0.5),
+            (25, 30, 0.5, 0.5),
+            (40, 20, 0.5, 0.5),
+            (40, 60, 0.5, 0.5),
+        ],
+        [(10, 20), (40, 20), (40, 61)],
+        False,
+        "xyse",
+    ),
+}
+
+
 def case(unit, kind, crs, rotated, extra, deco):
     scale = {"meter": 1.0, "centimeter": 0.01, "millimeter": 0.001}[unit]
     doc = ezdxf.new("R2010")
@@ -218,6 +254,17 @@ def case(unit, kind, crs, rotated, extra, deco):
         entity = m.add_line(
             (10 / scale, 20 / scale),
             (40 / scale, 60 / scale),
+            dxfattribs={"layer": "Survey"},
+        )
+    elif kind in POLYLINES:
+        before, _, closed, fmt = POLYLINES[kind]
+        entity = m.add_lwpolyline(
+            [
+                tuple(v / scale if i < 2 else v for i, v in enumerate(pt))
+                for pt in before
+            ],
+            format=fmt,
+            close=closed,
             dxfattribs={"layer": "Survey"},
         )
     else:
@@ -237,6 +284,9 @@ def case(unit, kind, crs, rotated, extra, deco):
         entity.dxf.location = (12 / scale, 24 / scale, 0)
     elif kind == "LineString":
         entity.dxf.start = (12 / scale, 24 / scale, 0)
+    elif kind in POLYLINES:
+        after = POLYLINES[kind][1]
+        entity.set_points([(x / scale, y / scale) for x, y in after], format="xy")
     else:
         entity.set_points(
             [
@@ -307,9 +357,10 @@ def run(unit, kind, crs, rotated, extra, deco):
             dict(plain, action="parse_dxf", payload_path=str(d / "original.dxf")), d
         )
         n = native(dict(plain, action="inspect_cad"), original, None, d)
-        assert o["ok"], ("oracle inspect", o)
         if n.get("requires_format_adapter"):
             return "deferred"
+        if same_outcome(o, n, "inspect"):
+            return "pass (inspection refused identically)"
         assert n["ok"], ("native inspect", n)
         for key in (
             "family",
@@ -439,6 +490,8 @@ def run(unit, kind, crs, rotated, extra, deco):
             d,
         )
         nn = native(dict(native_req, action="export_placed_cad"), original, None, d)
+        if nn.get("requires_format_adapter"):
+            return "deferred (native-xy profile)"
         if same_outcome(on, nn, "native-xy"):
             return (
                 "pass (delta/native-xy refused identically)"
@@ -502,6 +555,10 @@ PROFILES = (
     ("meter", "Polygon", 3857, (31.0, 1.0031, 0.0, 0.000001)),
     ("meter", "LineString", 3857, (7.25, 0.9987, 0.013, 0.05)),
     ("millimeter", "Polygon", 5899, (-44.4, 1.0007, 0.021, 0.05)),
+    ("meter", "PolygonGrow", 3857, False),
+    ("millimeter", "PolylineShrink", 3857, (23.7, 1.0, 0.0, 0.000001)),
+    ("centimeter", "PolygonRepeatedGrow", 5899, (13.5, 1.0, 0.0, 0.000001)),
+    ("meter", "PolylineWidths", 3857, False),
 )
 
 
