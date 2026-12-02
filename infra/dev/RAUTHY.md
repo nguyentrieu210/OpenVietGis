@@ -1,6 +1,6 @@
 # Rauthy identity runtime
 
-`pnpm dev:identity:rauthy` starts the Rauthy 0.37.2 evaluation service.
+`pnpm dev:identity:rauthy` starts the Rauthy 0.38.0 evaluation service.
 The Quickstart uses `pnpm dev:identity` for its Keycloak fixture.
 The Rauthy compose file requires an operator-generated private configuration, TLS
 material and a new private data directory writable by UID 10001. It never reads
@@ -9,6 +9,14 @@ stopped automatically. Use the upstream Rauthy configuration generator for the
 pinned image; configure HTTPS on port 8443, a canonical public origin, SMTP,
 and any upstream Google/Microsoft providers in that configuration/administration
 UI. Do not use LOCAL_TEST for remote or shared deployment.
+
+For a fresh setup, point `OVG_RAUTHY_038_DATA_DIR` at an empty private
+directory. To rehearse a 0.37 upgrade, stop every Rauthy node, back up the
+configuration, TLS and key material, and keep an untouched copy of the old
+data. Point `OVG_RAUTHY_038_DATA_DIR` at a separate writable copy of the
+stopped data. Rauthy 0.38 upgrades the storage on startup and requires a
+cold restart. To roll back, stop 0.38 and start the previous image with the
+old configuration and a fresh copy of the untouched 0.37 backup.
 
 Register an OIDC confidential client with authorization code + PKCE, an exact
 callback URL `https://<api-host>/api/v1/auth/callback/rauthy`, and signed ID
@@ -39,5 +47,5 @@ Registration and recovery take place at Rauthy's hosted page. Verify those flows
 along with MFA, provider and application session revocation, and migration
 rollback before switching an existing deployment.
 
-Upstream: https://sebadob.github.io/rauthy/ and
-https://github.com/sebadob/rauthy/releases/tag/v0.37.2
+[Upstream documentation](https://sebadob.github.io/rauthy/) and
+[0.38.0 release and upgrade notes](https://github.com/sebadob/rauthy/releases/tag/v0.38.0).
