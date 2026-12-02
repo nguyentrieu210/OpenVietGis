@@ -1,8 +1,8 @@
 //! `_verified_png`: strict chunk policy, decode with Pillow 13 `convert("RGBA")`
 //! semantics (every legal depth/colour type, Adam7, tRNS, short palettes;
 //! pixel-exact against a Pillow oracle) and metadata-free RGBA re-encode.
-//! Chunks between/after IDAT still return `Unsupported` (retained reference
-//! child). Method bytes, partial/missing palettes, short ancillary chunks and
+//! Chunks between/after the first IDAT run follow Pillow's `load_end` handlers.
+//! Method bytes, partial/missing palettes, short ancillary chunks and
 //! gray/RGB tRNS lengths follow Pillow 13 as probed (UNVERIFIED in Rust).
 use super::{unavailable, Fail, MAP_MAX, MAP_SIZE};
 use crate::cartography::renderer::{push_png_chunk, zlib};
@@ -233,36 +233,53 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
         (6, 8 | 16) => 4,
         _ => return Err(unavailable()), // not a legal PNG combination
     };
-    // Canonical order only: IHDR, ancillary/PLTE/tRNS, contiguous IDAT, IEND.
+    // Pillow reads the first contiguous IDAT run for pixels; every other chunk
+    // is parsed by a metadata handler. Before the run PLTE selects the palette;
+    // after it (load_end) PLTE has no effect on the already-opened image, while
+    // tRNS and the length-checked ancillary chunks keep their handlers and
+    // still write the shared `info` that `convert("RGBA")` reads. IDAT chunks
+    // after the run are skipped. A first run too short for the image is
+    // "image file is truncated" (inflate_rows fails below).
     let mut palette: Option<&[u8]> = None;
     let mut trns: Option<&[u8]> = None;
     let mut idat = Vec::new();
-    let mut phase = 0; // 0 = before IDAT, 1 = IDAT run, 2 = IEND
+    let mut phase = 0; // 0 = before IDAT, 1 = IDAT run, 2 = after the run
     for chunk in &chunks[1..] {
-        match (phase, chunk.kind) {
-            (0 | 1, b"IDAT") => {
-                phase = 1;
-                idat.extend_from_slice(chunk.data);
+        match chunk.kind {
+            b"IDAT" => {
+                if phase < 2 {
+                    phase = 1;
+                    idat.extend_from_slice(chunk.data);
+                }
+                continue;
             }
-            (1, b"IEND") => phase = 2,
-            // Before IDAT Pillow applies PLTE and tRNS independently of their
-            // order and the last one wins (probed); every gray/RGB tRNS is
-            // length-checked, even when a later one replaces it.
-            (0, b"PLTE") => palette = Some(chunk.data),
-            (0, b"tRNS") => {
+            b"IEND" => continue,
+            _ if phase == 1 => phase = 2,
+            _ => {}
+        }
+        match chunk.kind {
+            // Last PLTE wins before IDAT, independently of tRNS order.
+            b"PLTE" => {
+                if phase == 0 {
+                    palette = Some(chunk.data);
+                }
+            }
+            // Every gray/RGB tRNS is length-checked, even when a later one
+            // replaces it.
+            b"tRNS" => {
                 if matches!(color, 0 | 2) && chunk.data.len() < trns_min(color) {
                     return Err(unavailable());
                 }
                 trns = Some(chunk.data);
             }
-            // Pillow parses these before IDAT and raises ValueError (502) when
-            // shorter than 1/4/32/9 bytes; longer data is ignored.
-            (0, b"sRGB") if !chunk.data.is_empty() => {}
-            (0, b"gAMA") if chunk.data.len() >= 4 => {}
-            (0, b"cHRM") if chunk.data.len() >= 32 => {}
-            (0, b"pHYs") if chunk.data.len() >= 9 => {}
-            (0, b"sRGB" | b"gAMA" | b"cHRM" | b"pHYs") => return Err(unavailable()),
-            _ => return Err(Fail::Unsupported),
+            // Pillow raises ValueError (502) when shorter than 1/4/32/9 bytes;
+            // longer data is ignored.
+            b"sRGB" if !chunk.data.is_empty() => {}
+            b"gAMA" if chunk.data.len() >= 4 => {}
+            b"cHRM" if chunk.data.len() >= 32 => {}
+            b"pHYs" if chunk.data.len() >= 9 => {}
+            // check_chunks admits no other kind.
+            _ => return Err(unavailable()),
         }
     }
     // tRNS keys keep the low byte of each 16-bit sample: Pillow's rgbT2rgba
@@ -438,12 +455,11 @@ mod tests {
         let path = std::env::var("OVG_PNG_ORACLE").expect("OVG_PNG_ORACLE");
         let cases: Vec<Value> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let (mut same, mut unsupported, mut wrong) = (0, Vec::new(), Vec::new());
+        let (mut same, mut wrong) = (0, Vec::new());
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let png = STANDARD.decode(case["png"].as_str().unwrap()).unwrap();
             match (decoded(&png), case["rgba"].as_str()) {
-                (Err(Fail::Unsupported), _) => unsupported.push(name),
                 (Ok(rgba), Some(expected)) => {
                     let expected = STANDARD.decode(expected).unwrap();
                     match rgba.iter().zip(&expected).position(|(a, b)| a != b) {
@@ -459,7 +475,7 @@ mod tests {
                 (result, _) => wrong.push(format!("{name}: native ok={}", result.is_ok())),
             }
         }
-        println!("same {same}, unsupported {unsupported:?}");
+        println!("same {same}");
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -599,7 +615,10 @@ mod tests {
         }
         // Gray/RGB tRNS: first two/six bytes, shorter is an error.
         let gray = |t: Vec<u8>| png_bytes(8, 0, &[(b"tRNS", t)], &body);
-        assert!(matches!(verified_png(&gray(vec![0])), Err(Fail::Domain(..))));
+        assert!(matches!(
+            verified_png(&gray(vec![0])),
+            Err(Fail::Domain(..))
+        ));
         assert_eq!(
             &decoded(&gray(vec![0, 7, 9, 9])).unwrap()[28..36],
             &[7, 7, 7, 0, 8, 8, 8, 255]
@@ -626,5 +645,55 @@ mod tests {
         let out = decoded(&pal).unwrap();
         assert_eq!(&out[..4], &[10, 11, 12, 255]);
         assert_eq!(&out[4..8], &[0, 0, 0, 255]);
+    }
+
+    /// UNVERIFIED (not run). Expected values follow Pillow's `load_end`: pixels come
+    /// from the first contiguous IDAT run; tRNS afterwards still updates `info`,
+    /// PLTE afterwards does not reach the opened image, later IDATs are skipped
+    /// and a first run too short for the image is "image file is truncated".
+    #[test]
+    fn chunks_after_the_first_idat_run_follow_pillow_load_end() {
+        let ihdr = [0, 0, 1, 0, 0, 0, 1, 0, 8, 3, 0, 0, 0];
+        let body = rows(256, 0, |_, _| 1);
+        let build = |before: &[(&[u8; 4], &[u8])], after: &[(&[u8; 4], &[u8])]| {
+            let mut out = SIGNATURE.to_vec();
+            push_png_chunk(&mut out, b"IHDR", &ihdr);
+            for (kind, data) in before {
+                push_png_chunk(&mut out, *kind, data);
+            }
+            push_png_chunk(&mut out, b"IDAT", &zlib(&body));
+            for (kind, data) in after {
+                push_png_chunk(&mut out, *kind, data);
+            }
+            push_png_chunk(&mut out, b"IEND", &[]);
+            out
+        };
+        let pixel = |png: &[u8]| decoded(png).unwrap()[4..8].to_vec();
+        // PLTE before the run, tRNS after it: both apply.
+        let png = build(
+            &[(b"PLTE", &[0, 0, 0, 10, 20, 30])],
+            &[(b"tRNS", &[255, 7])],
+        );
+        assert_eq!(pixel(&png), [10, 20, 30, 7]);
+        // PLTE only after the run: the opened image has no palette entries.
+        let png = build(&[], &[(b"PLTE", &[0, 0, 0, 1, 2, 3])]);
+        assert_eq!(pixel(&png), [0, 0, 0, 255]);
+        // Later IDAT runs are skipped; short ancillary data after the run is rejected.
+        let png = build(&[], &[(b"gAMA", &[0; 4]), (b"IDAT", b"junk")]);
+        assert_eq!(pixel(&png), [0, 0, 0, 255]);
+        assert!(matches!(
+            verified_png(&build(&[], &[(b"gAMA", &[0; 3])])),
+            Err(Fail::Domain(..))
+        ));
+        // A run cut short by another chunk is truncated even if a second run follows.
+        let z = zlib(&body);
+        let (head, tail) = z.split_at(z.len() / 2);
+        let mut split = SIGNATURE.to_vec();
+        push_png_chunk(&mut split, b"IHDR", &ihdr);
+        push_png_chunk(&mut split, b"IDAT", head);
+        push_png_chunk(&mut split, b"gAMA", &[0; 4]);
+        push_png_chunk(&mut split, b"IDAT", tail);
+        push_png_chunk(&mut split, b"IEND", &[]);
+        assert!(matches!(verified_png(&split), Err(Fail::Domain(..))));
     }
 }
