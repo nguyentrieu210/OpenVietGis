@@ -11,7 +11,22 @@ Baseline: ee955bbfbb27a710352db88c835d57fbd09e72c2 (branch `085-e12-provider`). 
 
 ## Retained Python child (explicit unsupported result only)
 
-`Fail::Unsupported` is returned only for: PNG variants not ported with verified Pillow parity (16-bit, 1/2/4-bit gray, interlaced, non-canonical chunk order, palette without PLTE/out-of-range index, unusual tRNS lengths, nonzero IHDR compression/filter bytes); bracketed (IPv6/IPvFuture) endpoint authorities, whose `urlsplit` validation differs across interpreter versions; request targets that reqwest would re-encode (so the native client never sends different bytes than the reference). Validation, security, transport and worker errors are final and never fall back. The child keeps its existing sandbox (non-root check, rlimits, 4 MiB output, 30 s, shared deadline). Python source files and the embedded driver are unchanged; the interpreter dependency remains for those variants.
+`Fail::Unsupported` is returned only for:
+- PNG with non-canonical chunk order, a palette image without PLTE, an unusual tRNS length for its colour type, or nonzero IHDR compression/filter bytes or an interlace byte above 1.
+- Bracketed (IPv6/IPvFuture) endpoint authorities, whose `urlsplit` validation differs across interpreter versions.
+- Request targets that reqwest would re-encode, so the native client never sends different bytes than the reference.
+
+Validation, security, transport and worker errors are final and never fall back. The child keeps its existing sandbox: non-root check, rlimits, 4 MiB output, 30 s, shared deadline. Python source files and the embedded driver are unchanged; the interpreter dependency remains for those variants.
+
+16-bit colour, 1/2/4/16-bit gray, Adam7 interlace, tRNS keys and short palettes are now decoded natively with Pillow 13 `convert("RGBA")` semantics. The rules, all confirmed by the oracle below:
+- 16-bit colour channels keep the high byte.
+- Mode `I;16` gray clips to 255.
+- 2/4-bit gray is scaled by 85/17.
+- 1-bit gray maps to 0/255; a 1-bit key of 1 matches white.
+- Other tRNS keys compare their low byte with the converted pixel.
+- An index beyond a short palette is opaque black unless tRNS gives it alpha.
+
+Pixel oracle: `tests/rust-parity/e12_png_oracle.py` generates 102 variants: every legal depth and colour type, plain and real Adam7, all five filters, random samples, exhaustive sub-byte keys, 16-bit keys at and above 255, short palettes with and without tRNS. `provider_native::png::tests::pillow_png_oracle` (ignored, `OVG_PNG_ORACLE=<json>`) compares the native decoder: 102/102 pixel-identical, 0 unsupported (baseline before this change: 14 identical, 46 unsupported). After it, the end-to-end differential replay is 272/273 identical with 0 delegated; the remaining case is the 1500-deep TileJSON, where native is stricter.
 
 ## Deliberate or known differences
 

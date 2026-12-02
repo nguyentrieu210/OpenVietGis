@@ -1,6 +1,8 @@
-//! `_verified_png`: strict chunk policy, decode of the verified Pillow-equivalent
-//! PNG subset and metadata-free RGBA re-encode. Other legal variants (16-bit,
-//! sub-byte gray, interlace, non-canonical chunk order) return `Unsupported`.
+//! `_verified_png`: strict chunk policy, decode with Pillow 13 `convert("RGBA")`
+//! semantics (every legal depth/colour type, Adam7, tRNS, short palettes;
+//! pixel-exact against a Pillow oracle) and metadata-free RGBA re-encode.
+//! Non-canonical chunk order, a palette image without PLTE and non-standard
+//! method bytes still return `Unsupported` (retained reference child).
 use super::{unavailable, Fail, MAP_MAX, MAP_SIZE};
 use crate::cartography::renderer::{push_png_chunk, zlib};
 use base64::Engine as _;
@@ -125,18 +127,98 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
+/// Adam7 passes: (x0, y0, dx, dy).
+const ADAM7: [(usize, usize, usize, usize); 7] = [
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+];
+
+/// Inflate and unfilter every scanline into raw samples (`u16`, one per
+/// channel, row-major over the full image), deinterlacing Adam7 if needed.
+fn samples(idat: &[u8], depth: usize, channels: usize, interlaced: bool) -> Result<Vec<u16>, Fail> {
+    let size = MAP_SIZE as usize;
+    let passes: Vec<(usize, usize, usize, usize)> = if interlaced {
+        ADAM7.to_vec()
+    } else {
+        vec![(0, 0, 1, 1)]
+    };
+    let dims = |(x0, y0, dx, dy): (usize, usize, usize, usize)| {
+        ((size - x0).div_ceil(dx), (size - y0).div_ceil(dy))
+    };
+    let row_bytes = |w: usize| (w * channels * depth).div_ceil(8);
+    let total: usize = passes
+        .iter()
+        .map(|&p| {
+            let (w, h) = dims(p);
+            h * (row_bytes(w) + 1)
+        })
+        .sum();
+    let raw = inflate_rows(idat, total).ok_or_else(unavailable)?;
+    let bpp = (channels * depth).div_ceil(8);
+    let mut out = vec![0u16; size * size * channels];
+    let mut offset = 0;
+    for &pass in &passes {
+        let (w, h) = dims(pass);
+        let row = row_bytes(w);
+        let (mut prev, mut cur) = (vec![0u8; row], vec![0u8; row]);
+        for y in 0..h {
+            let line = &raw[offset..offset + row + 1];
+            offset += row + 1;
+            for i in 0..row {
+                let x = line[1 + i];
+                let a = if i >= bpp { cur[i - bpp] } else { 0 };
+                let (b, c) = (prev[i], if i >= bpp { prev[i - bpp] } else { 0 });
+                cur[i] = match line[0] {
+                    0 => x,
+                    1 => x.wrapping_add(a),
+                    2 => x.wrapping_add(b),
+                    3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
+                    4 => x.wrapping_add(paeth(a, b, c)),
+                    _ => return Err(unavailable()),
+                };
+            }
+            let (x0, y0, dx, dy) = pass;
+            for px in 0..w {
+                let target = ((y0 + y * dy) * size + x0 + px * dx) * channels;
+                for ch in 0..channels {
+                    let n = px * channels + ch;
+                    out[target + ch] = match depth {
+                        16 => u16::from_be_bytes([cur[n * 2], cur[n * 2 + 1]]),
+                        8 => u16::from(cur[n]),
+                        _ => {
+                            let bit = n * depth;
+                            u16::from((cur[bit / 8] >> (8 - depth - bit % 8)) & ((1 << depth) - 1))
+                        }
+                    };
+                }
+            }
+            std::mem::swap(&mut prev, &mut cur);
+        }
+    }
+    Ok(out)
+}
+
 /// Decode a 256x256 PNG whose chunks already passed `check_chunks` to RGBA
-/// with Pillow `convert("RGBA")` semantics.
+/// with Pillow `convert("RGBA")` semantics (verified pixel-exact against a
+/// Pillow 13 oracle for every legal depth/colour type, Adam7 and tRNS).
 fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
     let ihdr = chunks[0].data;
     let (depth, color) = (ihdr[8], ihdr[9]);
-    if ihdr[10] != 0 || ihdr[11] != 0 || ihdr[12] != 0 {
+    // Non-standard method bytes: Pillow's handling is not verified here.
+    if ihdr[10] != 0 || ihdr[11] != 0 || ihdr[12] > 1 {
         return Err(Fail::Unsupported);
     }
     let channels = match (color, depth) {
-        (0 | 2 | 4 | 6, 8) => [1, 0, 3, 0, 2, 0, 4][usize::from(color)],
-        (3, 1 | 2 | 4 | 8) => 1,
-        _ => return Err(Fail::Unsupported),
+        (0, 1 | 2 | 4 | 8 | 16) | (3, 1 | 2 | 4 | 8) => 1,
+        (2, 8 | 16) => 3,
+        (4, 8 | 16) => 2,
+        (6, 8 | 16) => 4,
+        _ => return Err(unavailable()), // not a legal PNG combination
     };
     // Canonical order only: IHDR, ancillary/PLTE/tRNS, contiguous IDAT, IEND.
     let mut palette: Option<&[u8]> = None;
@@ -156,7 +238,10 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             _ => return Err(Fail::Unsupported),
         }
     }
-    let alpha_table: Option<Vec<u8>>;
+    // tRNS keys keep the low byte of each 16-bit sample: Pillow's rgbT2rgba
+    // masks the key before comparing it with the converted 8-bit pixel.
+    let mut alpha_table: Vec<u8> = Vec::new();
+    let mut palette_rgb: &[u8] = &[];
     let mut key: Option<[u8; 3]> = None;
     match color {
         3 => {
@@ -164,17 +249,17 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             if pal.is_empty() || pal.len() % 3 != 0 {
                 return Err(Fail::Unsupported);
             }
-            let mut alpha = vec![255u8; pal.len() / 3];
-            for (a, t) in alpha.iter_mut().zip(trns.unwrap_or_default()) {
+            palette_rgb = pal;
+            alpha_table = vec![255u8; 256];
+            for (a, t) in alpha_table.iter_mut().zip(trns.unwrap_or_default()) {
                 *a = *t;
             }
-            alpha_table = Some(alpha);
         }
-        // Pillow masks each 16-bit key sample to its low byte (rgbT2rgba).
         0 | 2 => {
-            alpha_table = None;
             if let Some(t) = trns {
                 key = Some(match (color, t.len()) {
+                    // Mode "1" keys are compared as 0/255 (Pillow oracle).
+                    (0, 2) if depth == 1 && t == [0, 1] => [255; 3],
                     (0, 2) => [t[1]; 3],
                     (2, 6) => [t[1], t[3], t[5]],
                     _ => return Err(Fail::Unsupported),
@@ -182,68 +267,61 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             }
         }
         _ => {
-            alpha_table = None;
             if trns.is_some() {
                 return Err(Fail::Unsupported);
             }
         }
     }
-    let size = MAP_SIZE as usize;
-    let row = (size * channels * usize::from(depth)).div_ceil(8);
-    let bpp = (channels * usize::from(depth)).div_ceil(8);
-    let raw = inflate_rows(&idat, size * (row + 1)).ok_or_else(unavailable)?;
-    let mut prev = vec![0u8; row];
-    let mut cur = vec![0u8; row];
-    let mut out = Vec::with_capacity(size * size * 4);
-    for line in raw.chunks_exact(row + 1) {
-        let filter = line[0];
-        for i in 0..row {
-            let x = line[1 + i];
-            let a = if i >= bpp { cur[i - bpp] } else { 0 };
-            let (b, c) = (prev[i], if i >= bpp { prev[i - bpp] } else { 0 });
-            cur[i] = match filter {
-                0 => x,
-                1 => x.wrapping_add(a),
-                2 => x.wrapping_add(b),
-                3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
-                4 => x.wrapping_add(paeth(a, b, c)),
-                _ => return Err(unavailable()),
-            };
-        }
-        let keyed = |rgb: [u8; 3]| {
-            [
-                rgb[0],
-                rgb[1],
-                rgb[2],
-                if key == Some(rgb) { 0 } else { 255 },
-            ]
-        };
-        for px in 0..size {
-            let rgba = match color {
-                0 => keyed([cur[px]; 3]),
-                2 => keyed([cur[px * 3], cur[px * 3 + 1], cur[px * 3 + 2]]),
-                4 => [cur[px * 2], cur[px * 2], cur[px * 2], cur[px * 2 + 1]],
-                6 => [
-                    cur[px * 4],
-                    cur[px * 4 + 1],
-                    cur[px * 4 + 2],
-                    cur[px * 4 + 3],
-                ],
-                _ => {
-                    let bit = px * usize::from(depth);
-                    let shift = 8 - usize::from(depth) - bit % 8;
-                    let mask = ((1u16 << depth) - 1) as u8;
-                    let index = usize::from((cur[bit / 8] >> shift) & mask);
-                    let pal = palette.unwrap_or_default();
-                    // Pillow pads short palettes with an unverified default: not native.
-                    let entry = pal.get(index * 3..index * 3 + 3).ok_or(Fail::Unsupported)?;
-                    let alpha = alpha_table.as_deref().unwrap_or_default()[index];
-                    [entry[0], entry[1], entry[2], alpha]
+    let depth = usize::from(depth);
+    let raw = samples(&idat, depth, channels, ihdr[12] == 1)?;
+    // The 8-bit value Pillow's mode and RGBA conversion produce for a sample.
+    let eight = |s: u16| -> u8 {
+        match (color, depth) {
+            (0, 1) => {
+                if s == 1 {
+                    255
+                } else {
+                    0
                 }
-            };
-            out.extend(rgba);
+            }
+            (0, 2) => (s * 85) as u8,
+            (0, 4) => (s * 17) as u8,
+            (0, 16) => s.min(255) as u8, // mode I;16: conversion clips
+            (_, 16) => (s >> 8) as u8,   // 16-bit colour: high byte
+            _ => s as u8,
         }
-        std::mem::swap(&mut prev, &mut cur);
+    };
+    let mut out = Vec::with_capacity(raw.len() / channels * 4);
+    for px in raw.chunks_exact(channels) {
+        let rgba = match color {
+            0 | 2 => {
+                let rgb = if color == 0 {
+                    [eight(px[0]); 3]
+                } else {
+                    [eight(px[0]), eight(px[1]), eight(px[2])]
+                };
+                [
+                    rgb[0],
+                    rgb[1],
+                    rgb[2],
+                    if key == Some(rgb) { 0 } else { 255 },
+                ]
+            }
+            4 => {
+                let g = eight(px[0]);
+                [g, g, g, eight(px[1])]
+            }
+            6 => [eight(px[0]), eight(px[1]), eight(px[2]), eight(px[3])],
+            _ => {
+                // Pillow 13: an index beyond a short palette is black.
+                let index = usize::from(px[0]);
+                let entry = palette_rgb
+                    .get(index * 3..index * 3 + 3)
+                    .unwrap_or(&[0, 0, 0]);
+                [entry[0], entry[1], entry[2], alpha_table[index]]
+            }
+        };
+        out.extend(rgba);
     }
     Ok(out)
 }
@@ -322,6 +400,41 @@ mod tests {
 
     fn decoded(png: &[u8]) -> Result<Vec<u8>, Fail> {
         decode(&check_chunks(png).ok_or_else(unavailable)?)
+    }
+
+    /// Pixel-exact comparison with Pillow `convert("RGBA")` over generated
+    /// variants (depths, colour types, Adam7, all filters, tRNS, short
+    /// palettes). `OVG_PNG_ORACLE` points at the oracle JSON.
+    #[test]
+    #[ignore = "requires the Pillow oracle JSON"]
+    fn pillow_png_oracle() {
+        use base64::engine::general_purpose::STANDARD;
+        let path = std::env::var("OVG_PNG_ORACLE").expect("OVG_PNG_ORACLE");
+        let cases: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let (mut same, mut unsupported, mut wrong) = (0, Vec::new(), Vec::new());
+        for case in &cases {
+            let name = case["name"].as_str().unwrap();
+            let png = STANDARD.decode(case["png"].as_str().unwrap()).unwrap();
+            match (decoded(&png), case["rgba"].as_str()) {
+                (Err(Fail::Unsupported), _) => unsupported.push(name),
+                (Ok(rgba), Some(expected)) => {
+                    let expected = STANDARD.decode(expected).unwrap();
+                    match rgba.iter().zip(&expected).position(|(a, b)| a != b) {
+                        None if rgba.len() == expected.len() => same += 1,
+                        at => wrong.push(format!(
+                            "{name} byte {at:?} native {:?} pillow {:?}",
+                            at.map(|i| &rgba[i / 4 * 4..i / 4 * 4 + 4]),
+                            at.map(|i| &expected[i / 4 * 4..i / 4 * 4 + 4])
+                        )),
+                    }
+                }
+                (Err(_), None) => same += 1,
+                (result, _) => wrong.push(format!("{name}: native ok={}", result.is_ok())),
+            }
+        }
+        println!("same {same}, unsupported {unsupported:?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
@@ -413,7 +526,18 @@ mod tests {
         interlaced[29..33].copy_from_slice(&fix);
         let no_plte = png_bytes(8, 3, &[], &rows(256, 0, |_, _| 0));
         let out_of_palette = png_bytes(8, 3, &[(b"PLTE", vec![0; 3])], &rows(256, 0, |_, _| 1));
-        for deferred in [&sixteen, &interlaced, &no_plte, &out_of_palette] {
+        // Now native (Pillow-oracle verified): 16-bit colour and short palettes.
+        assert!(verified_png(&sixteen).is_ok());
+        assert_eq!(&decoded(&out_of_palette).unwrap()[..4], &[0, 0, 0, 255]);
+        // An Adam7 flag over a non-interlaced stream has too few bytes: 502.
+        assert!(matches!(verified_png(&interlaced), Err(Fail::Domain(..))));
+        // Still deferred to the reference: palette image without PLTE, and
+        // non-standard compression/filter method bytes.
+        let mut method = good.clone();
+        method[26] = 1;
+        let fix = crc32fast::hash(&method[12..29]).to_be_bytes();
+        method[29..33].copy_from_slice(&fix);
+        for deferred in [&no_plte, &method] {
             assert!(matches!(verified_png(deferred), Err(Fail::Unsupported)));
         }
     }
