@@ -1154,12 +1154,13 @@ mod tests {
             };
             let got = kinds(&rec("8\nS\n", &tail)).unwrap();
             assert_eq!(got, [(kind.to_owned(), "S".to_owned())], "{kind}");
-            // Another chain, a missing subclass or a layer outside AcDbEntity defers.
+            // Other or missing subclasses defer. Verify layer recovery for
+            // TOLERANCE separately alongside the other graphics loaders.
             let other = format!("{tail}100\nAcDbOther\n");
             let mut bad = vec![rec("8\nS\n", &other)];
             if !rest.is_empty() {
                 bad.push(rec("8\nS\n", ""));
-                if kind != "SHAPE" {
+                if !matches!(kind, "SHAPE" | "TOLERANCE") {
                     bad.push(rec("", &format!("{tail}8\nS\n")));
                 }
             }
