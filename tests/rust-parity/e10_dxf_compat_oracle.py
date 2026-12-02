@@ -704,6 +704,11 @@ RAW = {
         + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n8\nA\n100\nAcDbPolyline\n"
         "8\nB\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
     ),
+    "recovered-layer-lwpolyline": dict(
+        entities=line("A0")
+        + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbPolyline\n"
+        "8\nB\n8\nC\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
+    ),
     # S4: registered but unverified (TABLE, CLASS) and unknown names.
     "unknown-entity-name": dict(entities=line("A0") + "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
     "table-in-entities": dict(entities=line("A0") + "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
@@ -760,10 +765,14 @@ RAW = {
     "non-utf8-truncated-tail": dict(
         entities=line("A0"), bytes=lambda b: b + b"\xc3"
     ),
-    # A layer outside AcDbEntity on a non-simple kind defers.
+    # TOLERANCE recovers a misplaced layer when AcDbEntity has none.
     "misplaced-layer-tolerance": dict(
         entities=line("A0")
         + f"0\nTOLERANCE\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbFcf\n8\nS\n"
+    ),
+    "repeated-layer-tolerance": dict(
+        entities=line("A0")
+        + f"0\nTOLERANCE\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nA\n100\nAcDbFcf\n8\nS\n"
     ),
 }
 

@@ -624,15 +624,31 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         // recover misplaced graphic attributes in kind-specific ways, so a
         // repeated identity or mapped field defers (vertex fields may repeat
         // only for LWPOLYLINE).
-        if !simple && !unknown {
-            // Only the AcDbEntity subclass is read for the layer; an `8` elsewhere
-            // may be recovered, ignored or kept depending on the loader.
-            if (0..plain.len()).any(|i| plain[i].0 == 8 && !in_entity_class(&plain, i)) {
-                return Err(CadError::Compatibility);
-            }
+        let layer = if simple || unknown {
+            plain.iter().rev().find(|p| p.0 == 8).map(|p| p.1)
+        } else {
+            // These two loaders recover the first layer tag from their own
+            // subclass only when AcDbEntity did not supply one.
+            let recover_layer = matches!(kind, "LWPOLYLINE" | "TOLERANCE");
+            let mut subclass = 0;
+            let mut entity_layer = None;
+            let mut recovered_layer = None;
             let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
             let mut seen = [false; 391];
-            for &(code, _) in &plain {
+            for &(code, value) in &plain {
+                if code == 100 {
+                    subclass += 1;
+                }
+                if code == 8 {
+                    if subclass == 1 {
+                        entity_layer = Some(value);
+                    } else if recover_layer && subclass == 2 {
+                        recovered_layer.get_or_insert(value);
+                        continue;
+                    } else {
+                        return Err(CadError::Compatibility);
+                    }
+                }
                 let checked = if identity_only {
                     matches!(code, 8 | 67 | 410)
                 } else {
@@ -649,11 +665,12 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
                     *flag = true;
                 }
             }
-        }
+            entity_layer.or(recovered_layer)
+        };
         out.push(Entity {
             kind,
             handle,
-            layer: plain.iter().rev().find(|p| p.0 == 8).map_or("0", |p| p.1),
+            layer: layer.unwrap_or("0"),
             tags: rec,
             unknown,
         });
@@ -1257,9 +1274,8 @@ mod tests {
         read(&tags, limits).map(|_| ())
     }
 
-    /// UNVERIFIED (not run). Probed with ezdxf 1.4.5 for every SIMPLE kind: the
-    /// last 8 and 67 across ALL subclasses (the base class too) win; a loader
-    /// that is not simple defers on the same repeat.
+    /// Simple loaders keep the last 8 and 67 across all subclasses. LWPOLYLINE
+    /// and TOLERANCE give AcDbEntity precedence and can recover a missing layer.
     #[test]
     fn simple_kinds_take_the_last_graphic_attribute_across_subclasses() {
         let line = |ent: &str, sub: &str, base: &str| {
@@ -1280,7 +1296,17 @@ mod tests {
         assert!(layers(line("8\nA\n", "", "67\n1\n")).is_empty());
         let lw = "0\nLWPOLYLINE\n5\nA2\n330\n1F\n100\nAcDbEntity\n8\nA\n100\nAcDbPolyline\n8\nB\n\
                   90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n";
-        assert!(matches!(kinds(lw), Err(CadError::Compatibility)));
+        assert_eq!(layers(lw.to_owned()), ["A"]);
+        assert_eq!(
+            layers(lw.replace("8\nA\n", "").replace("8\nB\n", "8\nB\n8\nC\n")),
+            ["B"]
+        );
+        let tolerance = "0\nTOLERANCE\n5\nF1\n330\n1F\n100\nAcDbEntity\n100\nAcDbFcf\n8\nS\n";
+        assert_eq!(layers(tolerance.to_owned()), ["S"]);
+        assert_eq!(
+            layers(tolerance.replace("AcDbEntity\n", "AcDbEntity\n8\nA\n")),
+            ["A"]
+        );
     }
 
     /// UNVERIFIED (not run). Probed with ezdxf 1.4.5: comments (999) are dropped
