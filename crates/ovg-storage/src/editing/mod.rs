@@ -108,7 +108,8 @@ pub struct CommitRequest {
     /// Token of the feature-set lease this commit relies on. When present, every existing
     /// feature the changeset touches must be leased by this actor under THIS token (else 409
     /// FEATURE_LOCKED), which fences a second device of the same account; absent keeps the
-    /// per-actor rule. Needs unrestricted edit permission, like expected_feature_revision.
+    /// per-actor rule. A changeset of only creates has nothing to lease, so a token sent with
+    /// it is accepted. Needs unrestricted edit permission, like expected_feature_revision.
     #[serde(default)]
     pub lease_token: Option<Uuid>,
     #[serde(default = "default_summary")]
@@ -1507,8 +1508,13 @@ impl<'a> EditScope<'a> {
         let mut prepared = Vec::with_capacity(request.operations.len());
         let mut fingerprint = Vec::with_capacity(request.operations.len());
         let mut seen = HashSet::new();
+        // Normalized IDs of existing features the changeset touches (lease rows use these).
+        let mut lease_checked: Vec<String> = Vec::new();
         for op in &request.operations {
             let fid = validate_feature_id(&op.feature_id)?;
+            if op.op_type != OpType::Create {
+                lease_checked.push(fid.clone());
+            }
             if !seen.insert(fid.clone()) {
                 return Err(EditError::validation(
                     "DUPLICATE_FEATURE_OP",
@@ -1651,12 +1657,7 @@ impl<'a> EditScope<'a> {
         let feature_ids: Vec<String> = seen.into_iter().collect();
         if let Some(token) = request.lease_token {
             // Existing features only: a lease can be taken only on a feature that exists.
-            let touched: Vec<&str> = request
-                .operations
-                .iter()
-                .filter(|op| op.op_type != OpType::Create)
-                .map(|op| op.feature_id.as_str())
-                .collect();
+            let touched = &lease_checked;
             let held: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM collaboration.feature_edit_leases
                  WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
@@ -1666,7 +1667,7 @@ impl<'a> EditScope<'a> {
             .bind(org)
             .bind(proj)
             .bind(source_id)
-            .bind(&touched)
+            .bind(touched)
             .bind(self.actor_id)
             .bind(token)
             .fetch_one(&mut **self.tx.tx_mut())
