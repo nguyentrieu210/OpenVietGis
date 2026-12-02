@@ -18,10 +18,10 @@ use uuid::Uuid;
 
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 
-type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
+pub(super) type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Parsed file plus the SHA-256 of its exact bytes (recorded in audit).
-fn read_json<T: DeserializeOwned>(path: &OsString) -> CliResult<(T, String)> {
+pub(super) fn read_json<T: DeserializeOwned>(path: &OsString) -> CliResult<(T, String)> {
     let mut text = String::new();
     std::fs::File::open(path)?
         .take(MAX_FILE + 1)
@@ -34,10 +34,14 @@ fn read_json<T: DeserializeOwned>(path: &OsString) -> CliResult<(T, String)> {
 }
 
 /// Who ran the tool: the operator user ID alone is self-declared.
-fn execution(action: &str, input_sha256: &str) -> serde_json::Value {
+pub(super) fn execution(
+    tool: &str,
+    action: &str,
+    input_sha256: Option<&str>,
+) -> serde_json::Value {
     let var = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok());
     json!({
-        "tool": "openvietgis-api-rust --identity-migration",
+        "tool": format!("openvietgis-api-rust {tool}"),
         "action": action,
         "input_sha256": input_sha256,
         "os_user": var(["USER", "USERNAME"]),
@@ -45,14 +49,14 @@ fn execution(action: &str, input_sha256: &str) -> serde_json::Value {
     })
 }
 
-fn arg_str(value: Option<OsString>, what: &str) -> CliResult<String> {
+pub(super) fn arg_str(value: Option<OsString>, what: &str) -> CliResult<String> {
     value
         .ok_or_else(|| format!("missing {what}"))?
         .into_string()
         .map_err(|_| format!("invalid {what}").into())
 }
 
-fn print(value: &impl serde::Serialize) -> CliResult<()> {
+pub(super) fn print(value: &impl serde::Serialize) -> CliResult<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
@@ -108,7 +112,7 @@ pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliRe
             }
             ("apply", Some(operator), Some(digest)) => {
                 let (input, sha) = read_json::<migration::MigrationInput>(&file)?;
-                let context = execution("apply", &sha);
+                let context = execution("--identity-migration", "apply", Some(&sha));
                 let receipt = migration::apply(&pool, &input, operator, &digest, &context)
                     .await
                     .map_err(explain)?;
@@ -116,7 +120,7 @@ pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliRe
             }
             ("rollback", Some(operator), _) => {
                 let (receipt, sha) = read_json::<migration::MigrationReceipt>(&file)?;
-                let context = execution("rollback", &sha);
+                let context = execution("--identity-migration", "rollback", Some(&sha));
                 let report = migration::rollback(&pool, &receipt, operator, &context)
                     .await
                     .map_err(explain)?;

@@ -42,6 +42,9 @@ pub struct AppConfig {
     pub api_public_base_url: String,
     pub oidc_providers: BTreeMap<String, OidcProvider>,
     pub kanidm_headless_enabled: bool,
+    /// `OPENVIETGIS_IDENTITY_PROVIDER`: provider key of the canonical identity
+    /// authority; unset prefers Rauthy, then Kanidm, then Keycloak.
+    pub identity_provider: Option<String>,
     pub csrf_secret: Option<String>,
     pub bootstrap_secret: Option<String>,
     pub artifact_store_dir: PathBuf,
@@ -82,6 +85,7 @@ impl Default for AppConfig {
             api_public_base_url: "http://127.0.0.1:8000".to_string(),
             oidc_providers: BTreeMap::new(),
             kanidm_headless_enabled: false,
+            identity_provider: None,
             csrf_secret: None,
             bootstrap_secret: None,
             artifact_store_dir: PathBuf::from("/tmp/openvietgis-artifacts"),
@@ -177,6 +181,15 @@ impl AppConfig {
         }
         cfg.kanidm_headless_enabled =
             std::env::var("OPENVIETGIS_KANIDM_HEADLESS_ENABLED").as_deref() == Ok("true");
+        cfg.identity_provider = std::env::var("OPENVIETGIS_IDENTITY_PROVIDER")
+            .ok()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty());
+        if let Some(id) = &cfg.identity_provider {
+            if !cfg.oidc_providers.contains_key(id) {
+                tracing::error!("OPENVIETGIS_IDENTITY_PROVIDER names an unconfigured provider");
+            }
+        }
         cfg.csrf_secret = std::env::var("OPENVIETGIS_CSRF_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty());
