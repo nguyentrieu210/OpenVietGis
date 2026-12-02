@@ -618,8 +618,20 @@ impl<'a> EditScope<'a> {
         let (status, workspace_id) = self
             .project
             .clone()
-            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived"))
+            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived" | "staged"))
             .ok_or_else(|| EditError::detail(404, "project not found"))?;
+        if status == "staged" {
+            // §04A: a staged project exists only for its publisher's open publication.
+            let organization_id = self.tx.organization_id();
+            crate::tenancy::lifecycle::require_staged_publisher(
+                &mut **self.tx.tx_mut(),
+                organization_id,
+                self.project_id,
+                self.actor_id,
+            )
+            .await
+            .map_err(|_| EditError::detail(404, "project not found"))?;
+        }
         let granted = self
             .grant(permission, workspace_id)
             .await?
@@ -631,7 +643,7 @@ impl<'a> EditScope<'a> {
                 format!("missing permission: {name}"),
             ));
         }
-        if permission != Permission::Read && status != "active" {
+        if permission != Permission::Read && !matches!(status.as_str(), "active" | "staged") {
             return Err(EditError::Spatial(
                 409,
                 "PROJECT_NOT_WRITABLE",

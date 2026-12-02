@@ -579,8 +579,18 @@ impl<'a> ProjectRead<'a> {
             return Err(AppError::forbidden("organization is not active"));
         }
         let (project_status, workspace_id) = project
-            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived"))
+            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived" | "staged"))
             .ok_or_else(|| AppError::not_found("project not found"))?;
+        if project_status == "staged" {
+            // §04A: only the publisher of an open publication may stage layers.
+            crate::tenancy::lifecycle::require_staged_publisher(
+                &mut **tx.tx_mut(),
+                organization_id,
+                project_id,
+                actor_id,
+            )
+            .await?;
+        }
 
         let (roles, permission) = if manage {
             ("'manager'", "project.manage")
@@ -622,7 +632,7 @@ impl<'a> ProjectRead<'a> {
                 "missing permission: {permission}"
             )));
         }
-        if edit && project_status != "active" {
+        if edit && !matches!(project_status.as_str(), "active" | "staged") {
             return Err(AppError::conflict(
                 "PROJECT_NOT_WRITABLE",
                 "The project is read-only.",

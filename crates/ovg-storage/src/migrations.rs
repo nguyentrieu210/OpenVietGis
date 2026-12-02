@@ -993,6 +993,17 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_checkout_parses_and_pins_identically() {
+        let up = "-- revision: x\n-- down_revision: none\nSELECT 1;\n";
+        let down = "-- revision: x\nSELECT 2;\n";
+        let lf = Revision::parse("x", up, down).unwrap();
+        let crlf = Revision::parse("x", &up.replace('\n', "\r\n"), &down.replace('\n', "\r\n"))
+            .unwrap();
+        assert_eq!((&lf.up_sha256, &lf.down_sha256), (&crlf.up_sha256, &crlf.down_sha256));
+        assert_eq!(lf.up_sql, crlf.up_sql);
+    }
+
+    #[test]
     fn graph_validation() {
         assert!(RevisionSet::new(vec![]).is_err());
         assert!(RevisionSet::new(vec![rev("a", "a", "missing")]).is_err());

@@ -1,0 +1,65 @@
+import {describe, expect, it, vi} from "vitest";
+import {ApiClient, ApiError} from "../src/http";
+import {
+  abortProjectPublication, cloneProject, commitProjectPublication, featureIdsDigest, getProjectLineage,
+  getProjectPublication, listProjectPublications, stageProjectPublication,
+} from "../src/project-lifecycle";
+
+const org = "https://example.test/api/v1/organizations/org";
+
+function recorder(status = 200, body: unknown = {}) {
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json(body, {status}));
+  const client = new ApiClient({baseUrl: "https://example.test/api/v1", fetchImpl: fetchMock});
+  return {fetchMock, client};
+}
+
+describe("project publish, clone and lineage callers (SPEC 085 section 04A)", () => {
+  it("use the publication routes with the right methods, CSRF and bodies", async () => {
+    const {fetchMock, client} = recorder();
+    const request = {
+      operation_id: "op", name: "Hanoi", slug: "hanoi", origin_ref: "local-1",
+      manifest: {layers: [{local_layer_id: "roads", name: "Roads", feature_count: 0, ids_sha256: "0".repeat(64)}]},
+    };
+    await stageProjectPublication(client, "org", "csrf", request);
+    await listProjectPublications(client, "org", "staged");
+    await getProjectPublication(client, "org", "p/1");
+    await commitProjectPublication(client, "org", "p1", "csrf", [{local_layer_id: "roads", layer_id: "l1"}]);
+    await abortProjectPublication(client, "org", "p1", "csrf");
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      `${org}/project-publications`, `${org}/project-publications?status=staged`,
+      `${org}/project-publications/p%2F1`, `${org}/project-publications/p1/commit`,
+      `${org}/project-publications/p1/abort`,
+    ]);
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual(["POST", undefined, undefined, "POST", "POST"]);
+    for (const index of [0, 3, 4]) {
+      expect(new Headers(fetchMock.mock.calls[index]?.[1]?.headers).get("x-openvietgis-csrf")).toBe("csrf");
+    }
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(request);
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body)))
+      .toEqual({layers: [{local_layer_id: "roads", layer_id: "l1"}]});
+  });
+
+  it("clone and lineage address the project routes", async () => {
+    const {fetchMock, client} = recorder(200, null);
+    await cloneProject(client, "org", "pr/1", "csrf", {operation_id: "op", name: "Copy", slug: "copy"});
+    expect(await getProjectLineage(client, "org", "pr/1")).toBeNull();
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      `${org}/projects/pr%2F1/clone`, `${org}/projects/pr%2F1/lineage`,
+    ]);
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+  });
+
+  it("surfaces a coded refusal so the caller can recover instead of retrying blindly", async () => {
+    const {client} = recorder(409, {code: "PUBLICATION_INVENTORY_MISMATCH", message: "differs"});
+    const failure = await commitProjectPublication(client, "org", "p1", "csrf", []).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(await (failure as ApiError).readPayload()).toMatchObject({code: "PUBLICATION_INVENTORY_MISMATCH"});
+  });
+
+  it("featureIdsDigest is order independent and matches the server's definition", async () => {
+    expect(await featureIdsDigest([])).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(await featureIdsDigest(["b", "a"])).toBe("7e18f737311b2dc3b2f269dd78396b0351f14fb66efa879f768cb23181883c78");
+    expect(await featureIdsDigest(["f1", "F-1", "f_2"]))
+      .toBe("b90656ffb5fd5cb173bf01ad7201c3fe3fd1536d7b9d79a47819c0389f6603f2");
+  });
+});

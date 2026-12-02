@@ -17,6 +17,8 @@ use crate::DbPool;
 pub mod chat;
 mod invitations;
 pub use invitations::{InvitationInput, InvitationProof, InvitationResult};
+pub mod lifecycle;
+pub use lifecycle::{CloneInput, LayerBinding, PublishInput, STAGED};
 
 pub const ORGANIZATION_READ: &str = "organization.read";
 pub const ORGANIZATION_MANAGE_MEMBERS: &str = "organization.manage_members";
@@ -895,7 +897,7 @@ impl TenantTx {
     ) -> Result<Vec<Project>, AppError> {
         let sql = format!(
             "SELECT {PROJECT_COLUMNS} FROM workspace.projects
-             WHERE organization_id = $1 AND status <> 'deleted'
+             WHERE organization_id = $1 AND status NOT IN ('deleted', 'staged')
                AND ($2::uuid IS NULL OR workspace_id = $2)
              ORDER BY name, id"
         );
@@ -908,6 +910,9 @@ impl TenantTx {
         Ok(rows.into_iter().map(project).collect())
     }
 
+    /// The single shared lookup by ID: a staged (unpublished) project is absent here for
+    /// everyone, publisher included. Other readers of the table are covered by the
+    /// `projects_staged_hidden` row-level policy (migration 0069).
     pub async fn project(
         &mut self,
         organization_id: Uuid,
@@ -915,7 +920,7 @@ impl TenantTx {
     ) -> Result<Option<Project>, AppError> {
         let sql = format!(
             "SELECT {PROJECT_COLUMNS} FROM workspace.projects
-             WHERE organization_id = $1 AND id = $2"
+             WHERE organization_id = $1 AND id = $2 AND status <> 'staged'"
         );
         let row: Option<ProjectRow> = sqlx::query_as(&sql)
             .bind(organization_id)
