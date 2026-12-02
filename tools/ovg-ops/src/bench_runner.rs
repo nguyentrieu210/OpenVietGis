@@ -3321,6 +3321,9 @@ pub fn run(rest: &[String]) -> i32 {
 }
 
 #[cfg(test)]
+mod spec070_navigation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
