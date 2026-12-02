@@ -75,6 +75,13 @@ pub(super) fn parse(text: &str) -> Option<J> {
     (p.i == p.b.len()).then_some(value)
 }
 
+/// Duplicate-key detection (Python dict semantics) over borrowed keys, linear:
+/// a scan per key would be quadratic on a 512 KiB object with many keys.
+fn unique_keys(items: &[(PyStr, J)]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    items.iter().all(|(key, _)| seen.insert(key))
+}
+
 struct Parser<'a> {
     b: &'a [u8],
     text: &'a str,
@@ -114,9 +121,6 @@ impl Parser<'_> {
         }
         self.i += 1;
         let mut items: Vec<(PyStr, J)> = Vec::new();
-        // Linear duplicate-key detection (Python dict semantics); a linear scan
-        // per key would be quadratic on a 512 KiB object with many keys.
-        let mut seen = std::collections::HashSet::new();
         self.ws();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
@@ -134,9 +138,6 @@ impl Parser<'_> {
             self.i += 1;
             self.ws();
             let value = self.value(depth)?;
-            if !seen.insert(key.clone()) {
-                return None; // duplicate JSON key
-            }
             items.push((key, value));
             self.ws();
             match self.b.get(self.i)? {
@@ -146,7 +147,7 @@ impl Parser<'_> {
                 }
                 b'}' => {
                     self.i += 1;
-                    return Some(J::Obj(items));
+                    return unique_keys(&items).then_some(J::Obj(items));
                 }
                 _ => return None,
             }
