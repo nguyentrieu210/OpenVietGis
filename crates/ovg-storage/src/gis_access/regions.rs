@@ -749,6 +749,30 @@ mod tests {
     }
 
     #[test]
+    fn boundary_json_keeps_holes_and_parts_exactly_and_bounds_size() {
+        let holed = json!({"type":"Polygon","coordinates":[
+            [[0,0],[10,0],[10,10],[0,10],[0,0]], [[2,2],[2,4],[4,4],[4,2],[2,2]]]});
+        let text = boundary_json(&holed).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), holed, "serialised unchanged");
+        let multi = json!({"type":"MultiPolygon","coordinates":[
+            [[[0,0],[1,0],[1,1],[0,0]]], [[[5,5],[6,5],[6,6],[5,5]]]]});
+        assert!(boundary_json(&multi).is_ok());
+        // Case matters, coordinates must be an array, and any CRS member is refused.
+        for bad in [
+            json!({"type":"polygon","coordinates":[]}),
+            json!({"type":"Polygon","coordinates":"x"}),
+            json!({"type":"MultiPolygon","coordinates":[],"crs":null}),
+            json!(null),
+        ] {
+            assert!(boundary_json(&bad).is_err(), "{bad}");
+        }
+        // More than 2 MiB of coordinates is refused before any database work.
+        let ring: Vec<Value> = (0..300_000).map(|_| json!([105.1234567, 20.1234567])).collect();
+        let huge = json!({"type":"Polygon","coordinates":[ring]});
+        assert!(boundary_json(&huge).is_err());
+    }
+
+    #[test]
     fn window_end_keeps_replaces_and_clears() {
         let a = chrono::DateTime::from_timestamp(1_700_000_000, 0);
         let b = chrono::DateTime::from_timestamp(1_800_000_000, 0);
