@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Native (Rust) development and E2E runtime launcher. SPEC 085 §02/§10. UNVERIFIED: written without running it.
-// Replaces the Python starters: uvicorn openvietgis_api.main:app, alembic upgrade head,
+// Replaces the Python starters: the FastAPI dev server, the historical schema upgrade,
 // tools/migrate_official_modules.py, tools/configure_keycloak_e2e_redirect.py, tools/reset_dev.py, tools/seed_identity_e2e.py and
 // tools/run_with_test_database.py (E2E use). Only the Rust API binary and the Rust `ovg-migrate`
 // runner are executed; the historical Python code is not required.
