@@ -1,5 +1,6 @@
 //! Native `tools/check_contracts.py`: structural validation of the integrated OpenAPI
-//! contracts plus presence of the permission registry and the generated SDK types.
+//! contracts (the six SDK-generated ones plus `foundation` and `collaboration-scope`) and the
+//! presence of the permission registry and the generated SDK types of the six.
 //!
 //! No YAML or JSON-Schema crate is in Cargo.lock, so this carries a block/flow YAML
 //! subset reader (enough for contracts/openapi/*.yaml: block maps and sequences, flow
@@ -25,6 +26,10 @@ const CONTRACTS: [&str; 6] = [
     "map-workspace",
     "import-export",
 ];
+/// Contracts that are validated but have no generated SDK types (`generate:contracts` does
+/// not emit them): the Foundation health/record contract and the hand-written-client
+/// collaboration scope contract (regions, data branches, feature versions, project lifecycle).
+const VALIDATED_ONLY: [&str; 2] = ["foundation", "collaboration-scope"];
 const METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
@@ -35,6 +40,7 @@ const SCHEMA_TYPES: [&str; 7] = [
 pub fn openapi_files(root: &Path) -> Vec<PathBuf> {
     CONTRACTS
         .iter()
+        .chain(VALIDATED_ONLY.iter())
         .map(|name| root.join(format!("contracts/openapi/{name}-api.yaml")))
         .collect()
 }
@@ -1120,6 +1126,53 @@ mod tests {
     #[test]
     fn integrated_contracts_validate() {
         assert_eq!(validate_contracts(&repo()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn validated_only_contracts_are_listed_without_generated_types() {
+        let root = repo();
+        for name in VALIDATED_ONLY {
+            assert!(openapi_files(&root)
+                .contains(&root.join(format!("contracts/openapi/{name}-api.yaml"))));
+            assert!(!generated_files(&root)
+                .contains(&root.join(format!("packages/client-sdk/src/generated/{name}.ts"))));
+        }
+    }
+
+    #[test]
+    fn collaboration_and_foundation_contracts_parse_with_the_subset_reader() {
+        let root = repo();
+        for (name, paths) in [("collaboration-scope", 25), ("foundation", 4)] {
+            let spec = load_document(&root.join(format!("contracts/openapi/{name}-api.yaml")))
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(
+                spec.get("paths").and_then(J::as_object).map(Vec::len),
+                Some(paths),
+                "{name}"
+            );
+            assert_eq!(validate_spec(&spec, &root.join("contracts/openapi")), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn flow_maps_keep_commas_inside_descriptions_as_null_keys() {
+        // collaboration-scope-api.yaml writes `{description: Up to 200 branches, newest first, ...}`;
+        // YAML reads the middle segment as a key with a null value, and braces inside a block
+        // description (`branch-merge-{branch_id}`) stay plain text.
+        let doc = parse_yaml(
+            "r: {description: Up to 200 branches, newest first, content: {a: 1}}
+d: Submits branch-merge-{branch_id}-{draft_revision}. Retrying is safe.
+",
+        )
+        .unwrap();
+        let r = doc.get("r").unwrap();
+        assert_eq!(r.get("description").and_then(J::as_str), Some("Up to 200 branches"));
+        assert_eq!(r.get("newest first"), Some(&J::Null));
+        assert!(r.get("content").and_then(|c| c.get("a")).is_some());
+        assert_eq!(
+            doc.get("d").and_then(J::as_str),
+            Some("Submits branch-merge-{branch_id}-{draft_revision}. Retrying is safe.")
+        );
     }
 
     #[test]

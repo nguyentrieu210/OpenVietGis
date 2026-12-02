@@ -2682,12 +2682,16 @@ fn runtime_url_for(owner_url: &str) -> String {
 /// Assumption: `ovg-migrate upgrade --target head --engine native --apply` reading the owner
 /// URL from `OPENVIETGIS_MIGRATION_DATABASE_URL` (crates/ovg-storage/src/bin/ovg-migrate.rs).
 fn run_migrations(root: &Path, owner_url: &str, runtime_url: &str) -> Result<(), String> {
-    let binary =
-        std::env::var("OVG_MIGRATE_BIN").unwrap_or_else(|_| "target/debug/ovg-migrate".into());
-    let binary = if Path::new(&binary).is_absolute() {
-        PathBuf::from(binary)
-    } else {
-        root.join(binary)
+    // Same rule as testdb::env_executable: an executable named by the environment must be
+    // an absolute path (a relative one could point into untrusted PR content).
+    let binary = match std::env::var("OVG_MIGRATE_BIN") {
+        Ok(value) if !value.is_empty() => {
+            if !Path::new(&value).is_absolute() {
+                return Err("Refusing relative executable path in OVG_MIGRATE_BIN".to_owned());
+            }
+            PathBuf::from(value)
+        }
+        _ => root.join("target/debug/ovg-migrate"),
     };
     let status = Command::new(&binary)
         .args([
