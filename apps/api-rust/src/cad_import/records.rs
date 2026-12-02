@@ -515,7 +515,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         limits.tick(&mut ticks)?;
         limits.guard(rec)?;
         let kind = rec[0].1;
-        if kind == "CLASS" || is_underlay(kind) {
+        if matches!(kind, "CLASS" | "VIEWPORT") || is_underlay(kind) {
             return Err(CadError::Compatibility);
         }
         let rec = &rec[..entity_end(rec)];
@@ -572,6 +572,21 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             continue;
         }
         let (handle, owner) = base_identity(&plain, 5);
+        let viewport = kind == "VIEWPORT";
+        if viewport {
+            // The reference resolves frozen layer handles for both model and
+            // paper space before the latter is excluded from mapping.
+            if !matches!(version, "AC1024" | "AC1027" | "AC1032")
+                || !plain
+                    .iter()
+                    .filter_map(|&(code, value)| (code == 100).then_some(value))
+                    .eq(["AcDbEntity", "AcDbViewport"])
+                || plain.iter().any(|&(code, _)| code == 331)
+            {
+                return Err(CadError::Compatibility);
+            }
+            needs_standard_layout = true;
+        }
         let underlay = is_underlay(kind);
         if underlay {
             // The reference loader reads subclass 2 by position and reports a
@@ -716,7 +731,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             "MLINE" => &["AcDbEntity", "AcDbMline"],
             // The indexed loader is checked before paper-space exclusion.
             // Reference and geometry tags stay opaque to mapping.
-            _ if underlay => &[],
+            _ if underlay || viewport => &[],
             // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
             _ if unknown => &[],
             // Registered classes without a verified loader still defer
@@ -797,7 +812,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         limits.guard(rec)?;
         // These records can affect document setup and layout membership
         // in BLOCKS or OBJECTS; keep that interpretation with the adapter.
-        if rec[0].1 == "CLASS" || is_underlay(rec[0].1) {
+        if matches!(rec[0].1, "CLASS" | "VIEWPORT") || is_underlay(rec[0].1) {
             return Err(CadError::Compatibility);
         }
         let rec = &rec[..entity_end(rec)];
@@ -821,7 +836,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             && attr(&block[..entity_end(block)], 2)
                 .is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("*Model_Space"))
     });
-    // An unfamiliar OBJECTS root can also precede CLASS/underlay mapping.
+    // The qualified entity loaders require a standard document layout.
     if populated_model_block
         || (needs_standard_layout
             && objects

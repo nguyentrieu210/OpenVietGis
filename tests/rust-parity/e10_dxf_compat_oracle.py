@@ -3,9 +3,9 @@
 usage (venv with apps/api dependencies, incl. ezdxf):
   PYTHONPATH=apps/api python e10_dxf_compat_oracle.py <repo> <openvietgis-api-rust exe>
 
-<repo> must be a checkout of the archived pre-retirement ref
-(backup/085-before-python-retirement-20261202): the reference decoder is the
-Python source that ref preserves, not a module this branch keeps live.
+<repo> must contain the archived pre-retirement source at
+3d10cf34087548e6461a20d6cef02722c733d0be. The harness loads the Python driver
+and decoder from that revision.
 
 For each generated R2010 drawing, the same requests go to the unmodified
 embedded Python DRIVER (from apps/api-rust/src/cad_worker.rs) and to the
@@ -1084,7 +1084,29 @@ MODEL_BLOCK_CASES = {
         archived_links=[("F2", "dxf_1"), ("A0", "dxf_2")],
     ),
 }
-QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES
+VIEWPORT = f"0\nVIEWPORT\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nKeymap\n100\nAcDbViewport\n"
+PAPER_VIEWPORT = VIEWPORT.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n").replace(
+    "8\nKeymap\n", "8\nKeymap\n67\n1\n"
+)
+VIEWPORT_LAYER_ERROR = 'invalid DXF document: Invalid DXF attribute "name" for entity LINE'
+VIEWPORT_CASES = {
+    f"viewport-{version}-{space}": dict(
+        entities=line("A0") + record + line("A1"), version=version
+    )
+    for version in ("R2010", "R2013", "R2018")
+    for space, record in (("model", VIEWPORT), ("paper", PAPER_VIEWPORT))
+}
+VIEWPORT_CASES.update({
+    f"viewport-frozen-layer-{space}-{name}": dict(
+        entities=line("A0") + record + f"331\n{handle}\n", must_defer=True,
+        archived_error=error,
+    )
+    for space, record in (("model", VIEWPORT), ("paper", PAPER_VIEWPORT))
+    for name, handle, error in (
+        ("dangling", "DEADBEEF", None), ("not-a-layer", "A0", VIEWPORT_LAYER_ERROR)
+    )
+})
+QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES | VIEWPORT_CASES
 
 
 def run_raw(name, spec, *, require_native=False):
@@ -1108,6 +1130,10 @@ def run_raw(name, spec, *, require_native=False):
             }
         n = native(dict(plain, action="inspect_cad"), original, None, d)
         if spec.get("must_defer"):
+            if spec.get("archived_error"):
+                assert (o["ok"], o.get("status"), o.get("code"), o.get("message")) == (
+                    False, 422, "INVALID_DXF", spec["archived_error"]
+                ), (name, o)
             if "archived_links" in spec:
                 assert o["ok"], (name, o)
                 links = [
