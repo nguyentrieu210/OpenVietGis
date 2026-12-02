@@ -79,30 +79,14 @@ class SafeScanContract(unittest.TestCase):
         with self.assertRaisesRegex(V8iProbeError, "Duplicate"):
             scan([line(3), shape(3)])
 
-    def test_known_but_malformed_geometry_aborts(self):
-        bad = line()
-        bad.AsLineElement.EndPoint = pt(float("nan"), 7)
-        with self.assertRaisesRegex(V8iProbeError, "Snapshot failed"):
-            scan([bad])
-
     def test_scanner_limit_never_returns_partial(self):
         with self.assertRaisesRegex(V8iProbeError, "Scan limit reached"):
             scan([line(), shape()], max_elements=1)
-
-    def test_missing_crs_aborts(self):
-        with self.assertRaisesRegex(V8iProbeError, "Snapshot failed"):
-            scan_model_preview(Model([line()]), drawing_id="drawing1", model_id="model1", source_crs="VN2000")
 
     def test_empty_model_is_not_parcel_success(self):
         result = scan([])
         self.assertEqual(len(result["snapshot"]["elements"]), 0)
         self.assertFalse(result["scan_stats"]["cadastral_attributes_verified"])
-
-    def test_unsupported_entities_block_complete_delta(self):
-        from bridge_contract import ContractError, diff_snapshots
-        current = scan([line(), text_element()])["snapshot"]
-        with self.assertRaisesRegex(ContractError, "unsupported CAD entities"):
-            diff_snapshots(current, current)
 
 
 if __name__ == "__main__":

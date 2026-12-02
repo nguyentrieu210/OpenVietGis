@@ -206,20 +206,6 @@ fn scope_gate_flags_forbidden_marker_and_accepts_clean_tree() {
 }
 
 #[test]
-fn architecture_gate_flags_domain_framework_import() {
-    let dir = scratch("arch");
-    write(
-        &dir.join("apps/api/openvietgis_api/domains/ops/x.py"),
-        "import fastapi\n",
-    );
-    let result = ops(&["check-architecture", "--root", dir.to_str().unwrap()]);
-    assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stdout)
-        .contains("ARCHITECTURE VIOLATION: apps/api/openvietgis_api/domains/ops/x.py:1 domain imports framework fastapi"));
-    let _ = fs::remove_dir_all(dir);
-}
-
-#[test]
 fn secret_scan_rejects_unapproved_paths_without_echoing_them() {
     let dir = scratch("secrets");
     write(&dir.join("elsewhere/leak.txt"), "token=abcdefgh1234\n");

@@ -650,20 +650,12 @@ fn audit(
     );
 
     let backend = manifest.get("backend").cloned().unwrap_or_else(|| J::s(""));
-    if backend.as_str() == Some("apps/api") {
-        let source_api = repo.join("apps/api/openvietgis_api/main.py");
-        let release_api = release_dir.join("apps/api/openvietgis_api/main.py");
-        let both_match = source_api.is_file()
-            && release_api.is_file()
-            && sha256_file(&source_api).ok() == sha256_file(&release_api).ok();
+    if backend.as_str() == Some("apps/api-rust") {
         record(
             "release_api_source",
-            if both_match { "PASS" } else { "FAIL" },
-            if both_match {
-                "main.py matches source main".to_owned()
-            } else {
-                "main.py differs from source main".to_owned()
-            },
+            "NOT_VERIFIED",
+            "Unsupported: the native API binary is not compared with source by this audit"
+                .to_owned(),
         );
     } else {
         let shown = match &backend {

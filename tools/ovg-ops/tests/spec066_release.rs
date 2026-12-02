@@ -676,11 +676,7 @@ fn observability_rules_and_build_workflow_preserve_aggregate_scope() {
         clock.trim_start().starts_with("run: "),
         "clock step has a run command"
     );
-    // The evidence step is `python3 infra/release/qualification.py` until callers are rewired.
-    assert!(
-        workflow.contains("infra/release/qualification.py") || workflow.contains("release-qualify"),
-        "qualification evidence step"
-    );
+    assert!(workflow.contains("release-qualify"), "qualification evidence step");
 }
 
 // ------------------------------------------------------- docker-backed (stub on PATH), unix only

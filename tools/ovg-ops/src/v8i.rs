@@ -1,8 +1,7 @@
-//! Native `integrations/microstation-v8i-bridge/bridge_contract.py` plus the `validate` and
-//! `diff` commands of its `bridge.py`: the portable, read-only V8i exchange contract (no DGN
-//! parsing, server writes or implicit CRS transforms). `probe`/`scan` stay Python (pywin32
-//! COM), so the Python contract stays too; `bridge.py` delegates here only when
-//! `OVG_OPS_BIN` is set.
+//! The portable, read-only MicroStation V8i exchange contract behind `v8i-bridge validate`
+//! and `diff` (no DGN parsing, server writes or implicit CRS transforms). COM `probe`/`scan`
+//! stay in `integrations/microstation-v8i-bridge` (pywin32), which calls this command to
+//! validate every scan.
 //!
 //! Digests are SHA-256 over `json.dumps(sort_keys=True, separators=(",", ":"),
 //! ensure_ascii=False)` of the normalised snapshot or element; ovg-pyjson reproduces the

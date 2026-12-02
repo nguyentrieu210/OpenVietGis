@@ -1,20 +1,13 @@
-//! Native `tools/benchmark/rust-platform/benchmark_runner.py` (Spec 064 T003/T020):
-//! deterministic GIS dataset seeder and comparative HTTP benchmark runner. Same flags,
-//! same dataset (Python `random.Random` Mersenne Twister and `uuid5` are reproduced so a
-//! seed yields the identical rows and identifiers), same `spec064-benchmark-v1` JSON and
-//! Markdown report.
+//! Spec 064 deterministic GIS dataset seeder and HTTP benchmark runner for the native API
+//! (`spec064-benchmark-v1` JSON and Markdown report). A seed yields stable rows and
+//! identifiers (MT19937 and `uuid5`).
 //!
-//! Differences from the Python script, all forced by retiring Python:
-//! - `--spawn-python-isolated` (alias `--spawn-isolated`) now migrates with the native
-//!   `ovg-migrate` (`OVG_MIGRATE_BIN`, default `target/debug/ovg-migrate`) and starts the
-//!   native API (`OVG_API_BIN`, default `target/debug/openvietgis-api-rust`) instead of
-//!   alembic + uvicorn.
-//! - The Python session/CSRF helpers (`issue_session_token`, `make_csrf_token`) and
-//!   `schema_revision_digest` are reimplemented here byte for byte.
-//! - The HTTP load generator is a std keep-alive HTTP/1.1 client over loopback (the
-//!   target guard only admits `http://127.0.0.1|localhost|::1:18890-18999`), one thread and
-//!   one persistent connection per concurrent worker, like the httpx pool it replaces.
-//! - `environment.python_version` is the constant `none (native ovg-ops runner)`.
+//! - `--spawn-isolated` migrates a temporary database with `ovg-migrate` (`OVG_MIGRATE_BIN`,
+//!   default `target/debug/ovg-migrate`) and starts the native API (`OVG_API_BIN`, default
+//!   `target/debug/openvietgis-api-rust`).
+//! - The HTTP load generator is a std keep-alive HTTP/1.1 client over loopback (the target
+//!   guard only admits `http://127.0.0.1|localhost|::1:18890-18999`), one thread and one
+//!   persistent connection per concurrent worker.
 //!
 //! Linux process CPU sampling assumes CLK_TCK=100. A keep-alive connection that dies before
 //! the first response byte is reopened once, even for POST.
@@ -1784,7 +1777,6 @@ async fn collect_environment_metadata(
         ),
         ("cpu_model", J::s(&cpu_model)),
         ("mem_total_mib", measurement(mem_total_mib, 1)),
-        ("python_version", J::s("none (native ovg-ops runner)")),
         ("postgres_version", J::s(&pg_version)),
         ("postgis_version", J::s(&postgis_version)),
     ])
@@ -2622,7 +2614,6 @@ fn render_markdown_report(report: &J) -> String {
             e("hostname"), e("cpu_count"), e("cpu_model"),
             measurement_text(jget(env, &["mem_total_mib"]), " MiB"), e("os")
         ),
-        format!("- **Python**: `{}`", e("python_version")),
         format!("- **PostgreSQL**: `{}`", e("postgres_version")),
         format!("- **PostGIS**: `{}`", e("postgis_version")),
         format!(
@@ -2747,12 +2738,8 @@ fn render_markdown_report(report: &J) -> String {
     }
     lines.extend([
         String::new(),
-        "## Comparative Acceptance Targets for Rust Candidate (`T020` / `SC-003`)".into(),
+        "## Acceptance Targets (`T020` / `SC-003`)".into(),
         String::new(),
-        "When running this exact harness with `--target-url <rust_api>` on the same host and database:".into(),
-        "- **Viewport p95 at 20 concurrent clients**: Rust MUST achieve `<= 70%` of Python baseline (`viewport_bbox_1k_polygon`, `viewport_bbox_10k_point`, `spatial_bbox_query_30k`).".into(),
-        "- **Feature API p95 at 20 concurrent clients**: Rust MUST achieve `<= 100%` of Python baseline on the same workloads, including `features_page_30k` and `feature_edit_and_conflict`. A comparison for `features_vn2000_hvs_5899_to_4326` requires a baseline using the same four controls.".into(),
-        "- **Error Rate**: Rust MUST have `<=` Python baseline error rate (`0.00%`).".into(),
         "- **Memory**: Aggregate Rust app RSS `<= 1024 MiB` on isolated 4 GiB profile with zero swap growth.".into(),
         String::new(),
     ]);
@@ -2805,7 +2792,7 @@ fn runtime_url_for(owner_url: &str) -> String {
 }
 
 /// Native migration runner invocation; the single place that knows its argument shape.
-/// Assumption: `ovg-migrate upgrade --target head --engine native --apply` reading the owner
+/// Assumption: `ovg-migrate upgrade --target head --apply` reading the owner
 /// URL from `OPENVIETGIS_MIGRATION_DATABASE_URL` (crates/ovg-storage/src/bin/ovg-migrate.rs).
 fn run_migrations(root: &Path, owner_url: &str, runtime_url: &str) -> Result<(), String> {
     // Same rule as testdb::env_executable: an executable named by the environment must be
@@ -2820,9 +2807,7 @@ fn run_migrations(root: &Path, owner_url: &str, runtime_url: &str) -> Result<(),
         _ => root.join("target/debug/ovg-migrate"),
     };
     let status = Command::new(&binary)
-        .args([
-            "upgrade", "--target", "head", "--engine", "native", "--apply",
-        ])
+        .args(["upgrade", "--target", "head", "--apply"])
         .current_dir(root)
         .env("OPENVIETGIS_ENVIRONMENT", "test")
         .env("OPENVIETGIS_DATABASE_URL", owner_url)
@@ -2914,7 +2899,7 @@ struct Cleanup {
 }
 
 const USAGE: &str = "usage: ovg-ops bench-runner [--target-url URL] [--target-label LABEL] \
-[--spawn-python-isolated] [--port PORT] [--admin-pg-url URL] [--db-name NAME] [--db-url URL] \
+[--spawn-isolated] [--port PORT] [--admin-pg-url URL] [--db-name NAME] [--db-url URL] \
 [--server-pid PID] [--seed SEED] [--scale TIERS] [--concurrencies LIST] [--requests-per-level N] \
 [--cold-requests N] [--skip-seed] [--manifest-in FILE] [--manifest-out FILE] \
 --output-json FILE --output-md FILE";
@@ -2922,14 +2907,9 @@ const USAGE: &str = "usage: ovg-ops bench-runner [--target-url URL] [--target-la
 fn parse_config(rest: &[String]) -> Result<Config, String> {
     // `args::Args` exposes no flag lookup outside tests, so the boolean flags are peeled off here.
     let is_flag = |item: &String| {
-        matches!(
-            item.as_str(),
-            "--spawn-python-isolated" | "--spawn-isolated" | "--skip-seed"
-        )
+        matches!(item.as_str(), "--spawn-isolated" | "--skip-seed")
     };
-    let spawn = rest
-        .iter()
-        .any(|item| item == "--spawn-python-isolated" || item == "--spawn-isolated");
+    let spawn = rest.iter().any(|item| item == "--spawn-isolated");
     let skip_seed = rest.iter().any(|item| item == "--skip-seed");
     let remaining: Vec<String> = rest.iter().filter(|item| !is_flag(item)).cloned().collect();
     let parsed = args::parse(
@@ -3091,7 +3071,7 @@ fn execute(
         }
     }
     if !config.spawn && config.target_url.is_none() {
-        return Err("Provide either --spawn-python-isolated or --target-url".to_owned());
+        return Err("Provide either --spawn-isolated or --target-url".to_owned());
     }
     if config.spawn {
         assert_safe_admin_url(&config.admin_pg_url)?;
