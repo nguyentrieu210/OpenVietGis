@@ -87,7 +87,7 @@ paths:
     get:
       operationId: listRegionHistory
       x-required-permission: authorization.manage_grants+project.manage
-      description: The current boundary revision followed by every replaced revision, newest first (at most 200 replaced revisions).
+      description: The current state followed by the snapshot taken before each update (rename, window, status or boundary), newest first, at most 200 snapshots. Several snapshots can share a boundary_revision.
       security: [{sessionCookie: []}]
       responses:
         '200': {description: Boundary history, content: {application/json: {schema: {$ref: '#/components/schemas/RegionHistory'}}}}
@@ -656,15 +656,16 @@ components:
       properties: {items: {type: array, items: {$ref: '#/components/schemas/MyRegion'}}}
     RegionHistoryItem:
       type: object
-      required: [boundary_revision, current, name, boundary, valid_from, valid_until, replaced_by, replaced_at]
+      required: [boundary_revision, current, name, status, boundary, valid_from, valid_until, replaced_by, replaced_at]
       properties:
         boundary_revision: {type: integer, minimum: 1}
         current: {type: boolean}
         name: {type: string}
+        status: {enum: [active, archived]}
         boundary: {$ref: '#/components/schemas/Boundary'}
         valid_from: {type: [string, 'null'], format: date-time}
         valid_until: {type: [string, 'null'], format: date-time}
-        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this boundary; null for the current revision}
+        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this state; null for the current state}
         replaced_at: {type: [string, 'null'], format: date-time}
     RegionHistory:
       type: object
@@ -760,20 +761,19 @@ components:
         reviewed_draft_revision: {type: [integer, 'null']}
         reviewed_content_revision: {type: [string, 'null']}
         stored_crs: {type: [integer, 'null'], description: Source CRS recorded at creation; a merge or re-pin is refused (409 BRANCH_CRS_CHANGED) if the source CRS differs}
-        permission_epoch: {type: [integer, 'null'], description: Provenance only; authority is re-checked at merge}
     CreatedDataBranch:
       type: object
-      required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision]
+      required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision, review_required, stored_crs]
       properties:
         id: {type: string, format: uuid}
         source_id: {type: string, format: uuid}
         name: {type: string}
         base_content_revision: {type: string}
         base_schema_revision: {type: string}
-        review_required: {type: boolean}
-        stored_crs: {type: integer}
+        status: {const: open}
         draft_revision: {const: 1}
         review_required: {type: boolean}
+        stored_crs: {type: integer}
     CreateDataBranch:
       type: object
       additionalProperties: false
@@ -790,6 +790,10 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         operations: {type: array, maxItems: 2000, items: {type: object, additionalProperties: true}}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
+    DraftCrsDeclaration:
+      type: integer
+      description: The CRS the draft geometry is in. Required, and must equal the source's native EPSG, when the source is an extended native VN-2000 layer (XY is easting/northing in metres); otherwise 422 NATIVE_CRS_ACK_REQUIRED. Refused with 422 UNSUPPORTED_CRS for any other source. A branch whose creation CRS differs from the source's current CRS is refused with 409 BRANCH_CRS_CHANGED before the declaration is considered.
     MergeDataBranch:
       type: object
       additionalProperties: false
@@ -797,6 +801,7 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         summary: {type: string, maxLength: 500}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
         rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Versioned rebase profile; honoured only by builds that negotiate it (otherwise 422). Absent keeps the strict contract.'}
     RebaseDataBranch:
       type: object
@@ -805,6 +810,7 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         expected_current_content_revision: {type: string}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
     RequestBranchReview:
       type: object
       additionalProperties: false
@@ -846,7 +852,7 @@ components:
         local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
         name: {type: string, minLength: 1, maxLength: 200}
         feature_count: {type: integer, minimum: 0, maximum: 10000000}
-        stored_crs: {type: integer, minimum: 1, description: CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs}
+        stored_crs: {type: integer, minimum: 1, description: 'CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs, and 422 PUBLICATION_CRS_MISSING for a publication staged before this field existed (abort it and stage again)'}
         ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
     PublishRequest:
       type: object

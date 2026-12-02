@@ -429,6 +429,10 @@ struct BranchCreate {
 struct BranchDraft {
     expected_draft_revision: i32,
     operations: Value,
+    /// CRS the draft geometry is in; required (and must equal the layer's native EPSG) for an
+    /// extended native VN-2000 source, refused for any other.
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -441,6 +445,8 @@ struct BranchMerge {
     /// changeset commit; absent keeps the strict source-revision contract.
     #[serde(default)]
     rebase_policy: Option<String>,
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -448,6 +454,8 @@ struct BranchMerge {
 struct BranchRebase {
     expected_draft_revision: i32,
     expected_current_content_revision: String,
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -584,7 +592,12 @@ async fn save_branch(
     let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
     let body: BranchDraft = decode(body)?;
     let result = scope
-        .save_branch(branch, body.expected_draft_revision, &body.operations)
+        .save_branch(
+            branch,
+            body.expected_draft_revision,
+            &body.operations,
+            body.acknowledge_native_crs,
+        )
         .await?;
     scope.commit().await?;
     Ok(Json(result))
@@ -616,7 +629,13 @@ async fn merge_branch(
         Some(_) => return Err(EditError::InvalidRequest.into()),
     };
     let result = scope
-        .merge_branch(branch, body.expected_draft_revision, &summary, rebase)
+        .merge_branch(
+            branch,
+            body.expected_draft_revision,
+            &summary,
+            rebase,
+            body.acknowledge_native_crs,
+        )
         .await?;
     scope.commit().await?;
     Ok(Json(result))
@@ -647,6 +666,7 @@ async fn rebase_branch(
             branch,
             body.expected_draft_revision,
             &body.expected_current_content_revision,
+            body.acknowledge_native_crs,
         )
         .await?;
     scope.commit().await?;

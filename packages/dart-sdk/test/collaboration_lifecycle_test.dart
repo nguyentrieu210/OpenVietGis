@@ -88,6 +88,9 @@ void main() {
     final base = '/api/v1/organizations/$uid/projects/$uid';
     await c.createBranch(sourceId: other, name: 'review', requireReview: true);
     await c.saveBranchDraft(other, 1, []);
+    expect(jsonDecode(t.sent.last.body).containsKey('acknowledge_native_crs'), false);
+    await c.saveBranchDraft(other, 1, [], acknowledgeNativeCrs: 9210);
+    expect(jsonDecode(t.sent.last.body)['acknowledge_native_crs'], 9210);
     await c.rebaseBranch(other, 1, 'r');
     await c.requestBranchReview(other, 1, uid);
     await c.decideBranchReview(other, approve: true);

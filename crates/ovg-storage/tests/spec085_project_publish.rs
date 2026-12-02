@@ -419,3 +419,31 @@ async fn contention_fails_fast_with_a_retryable_code() {
     first.commit().await.unwrap();
     f.abort(publication["id"].as_str().unwrap().parse().unwrap()).await;
 }
+
+/// A suspension or erasure is any update of the organization row. A commit holds the row
+/// shared to the end of its transaction, so a concurrent change waits behind it, and a commit
+/// that meets a change still in flight fails fast with a retryable 503 instead of creating a
+/// project in an organization that may be leaving service.
+/// Needs OVG085_TEST_OWNER_URL (see above); waits about 5 s.
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_OWNER_URL"]
+async fn commit_serializes_against_a_concurrent_organization_change() {
+    let f = fixture().await;
+    let (_, publication, _) = f.stage().await;
+    let mut owner = PgConnection::connect(&env("OWNER_URL")).await.unwrap();
+    let mut change = owner.begin().await.unwrap();
+    sqlx::query("UPDATE org.organizations SET updated_at = now() WHERE id = $1")
+        .bind(f.org)
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    let mut tx = f.tx(f.publisher).await;
+    let error = tx.commit_publication(f.org, publication, vec![]).await.unwrap_err();
+    assert!(
+        matches!(error, ovg_core::AppError::ServiceUnavailable { .. }),
+        "got {error:?}"
+    );
+    drop(tx);
+    change.rollback().await.unwrap();
+    f.abort(publication).await;
+}

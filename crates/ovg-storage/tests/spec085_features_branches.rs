@@ -290,7 +290,7 @@ async fn branch_review_merge_and_authority_rules() {
     let draft_for_save = draft.clone();
     let saved = f
         .run(0, move |s| {
-            Box::pin(async move { s.save_branch(branch_id, 1, &draft_for_save).await })
+            Box::pin(async move { s.save_branch(branch_id, 1, &draft_for_save, None).await })
         })
         .await
         .unwrap();
@@ -299,7 +299,7 @@ async fn branch_review_merge_and_authority_rules() {
     // Unapproved: merge is refused and writes nothing.
     let refused = f
         .run(0, move |s| {
-            Box::pin(async move { s.merge_branch(branch_id, 2, "merge", None).await })
+            Box::pin(async move { s.merge_branch(branch_id, 2, "merge", None, None).await })
         })
         .await
         .unwrap_err();
@@ -337,13 +337,13 @@ async fn branch_review_merge_and_authority_rules() {
     // Editing the draft after approval clears the approval.
     let draft_again = draft.clone();
     f.run(0, move |s| {
-        Box::pin(async move { s.save_branch(branch_id, 2, &draft_again).await })
+        Box::pin(async move { s.save_branch(branch_id, 2, &draft_again, None).await })
     })
     .await
     .unwrap();
     let cleared = f
         .run(0, move |s| {
-            Box::pin(async move { s.merge_branch(branch_id, 3, "merge", None).await })
+            Box::pin(async move { s.merge_branch(branch_id, 3, "merge", None, None).await })
         })
         .await
         .unwrap_err();
@@ -373,7 +373,7 @@ async fn branch_review_merge_and_authority_rules() {
     let stale_review = f
         .run(0, move |s| {
             Box::pin(async move {
-                s.merge_branch(branch_id, 3, "merge", Some("independent-features-v1"))
+                s.merge_branch(branch_id, 3, "merge", Some("independent-features-v1"), None)
                     .await
             })
         })
@@ -382,7 +382,7 @@ async fn branch_review_merge_and_authority_rules() {
     assert_eq!(code(&stale_review), "BRANCH_REVIEW_STALE");
     let strict = f
         .run(0, move |s| {
-            Box::pin(async move { s.merge_branch(branch_id, 3, "merge", None).await })
+            Box::pin(async move { s.merge_branch(branch_id, 3, "merge", None, None).await })
         })
         .await
         .unwrap_err();

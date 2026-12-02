@@ -312,7 +312,7 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
 async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     let f = fixture().await;
     let region = f.create(&f.a, &unique("history"), square(80.0, 5.0, 1.0)).await.unwrap();
-    // A rename keeps the revision and writes no history row.
+    // A rename keeps the boundary revision but still snapshots the row it replaced.
     f.update(&f.a, region, json!({"expected_boundary_revision": 1, "name": "renamed"}))
         .await
         .unwrap();
@@ -338,12 +338,19 @@ async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     let mut tx = f.admin(&f.a).await;
     let history = regions::history(&mut tx, f.a.org, f.a.project, region).await.unwrap();
     let items = history["items"].as_array().unwrap();
+    // Current, then a snapshot per update, newest first: boundary change 2 (rev 2), boundary
+    // change 1 (rev 1, renamed), and the rename itself (rev 1, original name).
     let revisions: Vec<i64> = items.iter().map(|i| i["boundary_revision"].as_i64().unwrap()).collect();
-    assert_eq!(revisions, [3, 2, 1], "current first, then replaced, newest first");
+    assert_eq!(revisions, [3, 2, 1, 1]);
     assert_eq!(items[0]["current"], true);
     assert_eq!(items[1]["replaced_by"], json!(f.a.admin));
-    assert_eq!(items[2]["boundary"]["coordinates"][0][0], json!([80.0, 5.0]));
-    assert_eq!(items[2]["name"], "renamed", "history keeps the name the boundary had");
+    assert_eq!(items[2]["name"], "renamed");
+    // Stored as a MultiPolygon: coordinates[polygon][ring][point][axis]; GeoJSON from PostGIS
+    // writes 80, not 80.0, so compare as numbers rather than as JSON values.
+    let first_point = &items[3]["boundary"]["coordinates"][0][0][0];
+    assert_eq!((first_point[0].as_f64(), first_point[1].as_f64()), (Some(80.0), Some(5.0)));
+    assert_ne!(items[3]["name"], "renamed", "the first snapshot keeps the original name");
+    assert!(items.iter().all(|i| i["status"] == "active"));
 
     // The runtime role may add history but never change or remove it.
     for statement in [

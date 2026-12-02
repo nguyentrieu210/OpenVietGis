@@ -49,6 +49,15 @@ fn invalid(code: &'static str, message: &str) -> AppError {
     AppError::validation(code, message.to_owned())
 }
 
+/// A manifest stored before `stored_crs` existed: refused clearly at commit rather than as an
+/// internal error. Such a publication only has to be aborted and staged again.
+fn manifest_lacks_crs(manifest: &Value) -> bool {
+    manifest
+        .get("layers")
+        .and_then(Value::as_array)
+        .is_some_and(|layers| layers.iter().any(|layer| layer.get("stored_crs").is_none()))
+}
+
 fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -279,6 +288,25 @@ impl TenantTx {
         .await
         .map_err(db_error)?;
         Ok(())
+    }
+
+    /// Share-lock the organization row to the end of the transaction and require it active.
+    /// A suspension or erasure (any update of the row) then waits behind this long copy or
+    /// fails its own lock_timeout, and one that already committed is seen here, so a project
+    /// can never be created in an organization that was suspended while the copy ran.
+    /// Shared, so concurrent clones and publications do not block each other.
+    async fn hold_organization_active(&mut self, organization_id: Uuid) -> Result<(), AppError> {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM org.organizations WHERE id = $1 FOR SHARE")
+                .bind(organization_id)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        match status.as_deref() {
+            Some("active") => Ok(()),
+            Some(_) => Err(AppError::forbidden("organization is not active")),
+            None => Err(AppError::not_found("organization not found")),
+        }
     }
 
     /// Advisory lock on a stable key (org plus project, publication or operation), held to
@@ -573,6 +601,7 @@ impl TenantTx {
     ) -> Result<(Value, bool), AppError> {
         self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
         self.member(organization_id, false, false).await?;
+        self.hold_organization_active(organization_id).await?;
         bindings.sort_by(|a, b| a.local_layer_id.cmp(&b.local_layer_id));
         // Serializes this publication only; every bound below is checked after this lock.
         self.advisory(&format!("publication:{organization_id}:{publication_id}"))
@@ -649,6 +678,12 @@ impl TenantTx {
         self.bind_project(project_id).await?;
 
         let manifest: Value = row.try_get("manifest").map_err(db_error)?;
+        if manifest_lacks_crs(&manifest) {
+            return Err(invalid(
+                "PUBLICATION_CRS_MISSING",
+                "this publication was staged before layer CRS was declared; abort it and stage it again",
+            ));
+        }
         let layers: Vec<ManifestLayer> = serde_json::from_value(
             manifest.get("layers").cloned().unwrap_or(Value::Null),
         )
@@ -1007,6 +1042,7 @@ impl TenantTx {
         // per organization clone slot, both with a bounded wait.
         self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
         self.member(organization_id, false, false).await?;
+        self.hold_organization_active(organization_id).await?;
         self.advisory(&format!(
             "clone-op:{organization_id}:{}:{}",
             self.actor_id, input.operation_id
@@ -1466,12 +1502,19 @@ mod tests {
         assert!(big.validate().is_err());
     }
 
+    // Checked at compile time; assert! on constants inside a test trips clippy -D warnings.
+    const _: () = assert!(LOCK_TIMEOUT_MS < SHORT_STATEMENT_TIMEOUT_MS);
+    const _: () = assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
+    const _: () = assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
+    const _: () = assert!(MAX_CLONES_PER_MINUTE >= 1);
+
     #[test]
-    fn waits_are_bounded_and_ordered() {
-        assert!(LOCK_TIMEOUT_MS < SHORT_STATEMENT_TIMEOUT_MS);
-        assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
-        assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
-        assert!(MAX_CLONES_PER_MINUTE >= 1);
+    fn a_manifest_staged_before_crs_existed_is_detected() {
+        let old = json!({"layers": [{"local_layer_id": "a", "name": "A", "feature_count": 0,
+                                     "ids_sha256": "x"}]});
+        let new = json!({"layers": [{"local_layer_id": "a", "stored_crs": 4326}]});
+        assert!(manifest_lacks_crs(&old) && !manifest_lacks_crs(&new));
+        assert!(!manifest_lacks_crs(&json!({"layers": []})));
     }
 
     #[test]

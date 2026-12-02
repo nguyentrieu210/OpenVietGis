@@ -1,7 +1,8 @@
 """SPEC 085 §07 region boundary history and §04A linked-fork lineage.
 
-UNVERIFIED: not executed against PostgreSQL. gis_access.region_revisions keeps every boundary a
-region had before it was replaced, written in the same transaction as the replacement; the
+UNVERIFIED: not executed against PostgreSQL. gis_access.region_revisions keeps a snapshot (name,
+boundary, validity window, status) of a region as it was before EVERY update, written in the
+same transaction as the update; several snapshots can share a boundary revision. The
 runtime role can read and add rows but never change or remove them. The lineage relation CHECK
 now also admits 'fork' (a linked copy of another project); publish still requires a local
 origin and clone/fork a project origin through the existing publish<=>local check.
@@ -21,16 +22,20 @@ def upgrade():
     op.execute("""
       CREATE TABLE gis_access.region_revisions (
         organization_id uuid NOT NULL, project_id uuid NOT NULL, region_id uuid NOT NULL,
+        change_id uuid NOT NULL,
         boundary_revision integer NOT NULL,
         name varchar(160) NOT NULL,
         boundary geometry(MultiPolygon,4326) NOT NULL,
         valid_from timestamptz, valid_until timestamptz,
-        replaced_by uuid NOT NULL, replaced_at timestamptz NOT NULL DEFAULT now(),
-        PRIMARY KEY(organization_id,project_id,region_id,boundary_revision),
+        status varchar(16) NOT NULL,
+        replaced_by uuid NOT NULL, replaced_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY(organization_id,project_id,change_id),
         FOREIGN KEY(organization_id,project_id,region_id)
           REFERENCES gis_access.regions(organization_id,project_id,id) ON DELETE CASCADE,
         CHECK(boundary_revision >= 1)
       );
+      CREATE INDEX ix_gis_region_revisions_region
+        ON gis_access.region_revisions(organization_id,project_id,region_id,replaced_at DESC);
     """)
     op.execute("ALTER TABLE gis_access.region_revisions ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE gis_access.region_revisions FORCE ROW LEVEL SECURITY")
