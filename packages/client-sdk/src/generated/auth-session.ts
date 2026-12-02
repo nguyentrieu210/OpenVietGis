@@ -134,6 +134,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sign out on every device. Revokes every browser session of the current user; Desktop/Mobile native sessions issued from those browser sessions stop being accepted because they require an unrevoked parent session. Clears this browser's cookie and is audited. It does not end the external identity-provider (SSO) session, so a device with a live provider cookie can sign in again; it does not revoke QGIS/connector pairing credentials or service principals, and does not delete local Standalone data or encrypted Managed stores (native hosts lock protected data on their next authority check). */
+        post: operations["logoutAllSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -191,6 +208,12 @@ export interface components {
             display_name: string;
             /** @description Native interaction is available for this provider on the current HTTPS host. */
             headless?: boolean;
+            /** @description Email login for existing uniquely verified provider links is available. */
+            email_login?: boolean;
+            /** @description Browser session persistence can be selected explicitly. */
+            remember_session?: boolean;
+            /** @description Sign-in is limited to identities already linked to an OpenVietGIS account (for example during a reviewed identity-provider migration); new accounts are not created through this provider. Present only when true. */
+            existing_accounts_only?: boolean;
         };
         /** @enum {string} */
         KanidmAuthMethod: "password" | "passwordmfa" | "passwordbackupcode" | "passwordsecuritykey" | "passkey";
@@ -198,6 +221,10 @@ export interface components {
         KanidmAuthKind: "password" | "totp" | "backupcode" | "passkey" | "securitykey";
         KanidmAuthStart: {
             username: string;
+            /** @description Request a generic password challenge; resolve a uniquely verified email only on credential submission. */
+            email_login?: boolean;
+            /** @description Persist the application session cookie up to its existing server expiry if true; omit Max-Age if false. */
+            remember_me?: boolean;
         };
         KanidmAuthStep: {
             /** @constant */
@@ -578,6 +605,40 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Application session revoked and cookie cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF validation failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    logoutAllSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All application sessions revoked and cookie cleared */
             204: {
                 headers: {
                     [name: string]: unknown;

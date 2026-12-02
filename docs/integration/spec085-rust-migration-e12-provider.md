@@ -1,0 +1,71 @@
+# SPEC 064/083/085 — E12 external provider native migration checkpoint
+
+Baseline: ee955bbfbb27a710352db88c835d57fbd09e72c2 (branch `085-e12-provider`). Governing SPEC 085 §02/§09A, SPEC 064 R010/E12 provider contract and the existing tenant/CSRF/authorization obligations of `external_sources.rs`. Development candidate, not a release certificate.
+
+## Native paths
+
+- `provider_worker::prove` (the only production caller, from `external_sources.rs` preview/viewport) now runs `provider_native::prove_with` in a blocking task first. The external JSON contract is unchanged: success body with `availability: "available"`; errors only 403/422/502 with `{code,message,details?}`. Floats are passed through the same Python-`repr` → serde_json boundary the child output crossed, so final values are identical, including integers beyond u64 (serde f64).
+- Ported from the retained Python reference (`domain.py`, `provider.py`, `tile_provider.py`, `geotiff_provider.py`, `cog_provider.py`, `external_provider_transport.py`) with the same limits, error codes and messages (including Python `repr` in SSRF/allowlist messages, via the existing `legacy_json::quoted`): worker `record()` field/UUID/datetime checks, `load_profiles` fail-closed policy, `approved_profile`, endpoint/allowlist and SSRF hostname validation (CPython 3.13 `ipaddress` tables), WMS 1.1.1 and WFS 1.0.0 capabilities, GetMap PNG chunk policy + decode + metadata-free RGBA re-encode, bounded GeoJSON FeatureCollection, XYZ TileJSON and WMTS KVP single tile, bounded tiled GeoTIFF, COG pyramid/overview/viewport over pinned ranges.
+- Untrusted JSON uses a small CPython-`json` equivalent parser (duplicate keys and NaN/Infinity rejected, Python int identity, lone-surrogate escapes); XML uses the existing `roxmltree` with the reference's explicit `<!`/NUL rejection and depth/element/attribute bounds. PNG/zlib reuse `renderer::{zlib, push_png_chunk}` (made `pub(crate)`) and `miniz_oxide`; COG range ETag/Content-Range validation reuses `connectors::provider_policy::{strong_etag, CogRange}`. No new dependency, schema, gateway or permission change.
+- Transport (`provider_native::transport`): HTTPS GET only; URL policy as the reference; every DNS answer must be public (IPv4 and IPv6 records checked; IPv4-mapped rejected) and the lexicographically first IPv4 is pinned with reqwest `resolve` and verified against `remote_addr`; no proxy, no redirects (any 3xx or non-empty `Location` refused), HTTP/1.1, `Accept-Encoding: identity`, exact media types, single-valued headers, bounded body with per-call absolute deadline, `Content-Length`/`Content-Range`/strong `If-Match` ETag semantics. Concurrency: 4 proof slots (held by the blocking task until it ends, even after the 30 s deadline), 8 request slots, 4 DNS slots held until the resolver returns.
+
+## Retained Python child (explicit unsupported result only)
+
+`Fail::Unsupported` is returned only for: PNG variants not ported with verified Pillow parity (16-bit, 1/2/4-bit gray, interlaced, non-canonical chunk order, palette without PLTE/out-of-range index, unusual tRNS lengths, nonzero IHDR compression/filter bytes); bracketed (IPv6/IPvFuture) endpoint authorities, whose `urlsplit` validation differs across interpreter versions; request targets that reqwest would re-encode (so the native client never sends different bytes than the reference). Validation, security, transport and worker errors are final and never fall back. The child keeps its existing sandbox (non-root check, rlimits, 4 MiB output, 30 s, shared deadline). Python source files and the embedded driver are unchanged; the interpreter dependency remains for those variants.
+
+## Deliberate or known differences
+
+- JSON nesting deeper than 1000 is rejected. CPython recursion limits differ by interpreter: the Debian 3.11 production child stops near 1000, the 3.13 oracle at 2998 (measured). The only observable case is an ignored TileJSON member nested 1001–2998 deep (fixture `xyz_extra_member_deep_1500`).
+- TLS trust: rustls with the compiled Mozilla roots instead of the image's OpenSSL system store. Non-ASCII header bytes and repeated security headers are rejected outright (the reference would join or Latin-1 decode them and then reject in all observable cases).
+- The native path does not require the non-root check (that check guards the interpreter sandbox) and has no rlimit; memory is bounded by the existing input limits (≤2 MiB images/TIFF, ≤4 MiB COG transfer, ≤16 decoded tiles, 512 KiB JSON/XML). Native output stays far below the 4 MiB child stdout cap.
+- DNS slots are now process-wide instead of per child; a stuck resolver can make concurrent provider proofs fail closed (502) until it returns.
+- Context UUID/datetime parsing accepts canonical PostgreSQL `to_jsonb` forms (RFC 3339), not every `uuid.UUID`/`fromisoformat` spelling; the caller only supplies database values.
+
+## Evidence
+
+Windows 10, Rust 1.85.1 MSVC, locked offline dependencies, `CARGO_TARGET_DIR` shared cache:
+
+- `cargo check --locked --offline -p openvietgis-api-rust -j 2`: passed; no new warnings (remaining warnings pre-existing).
+- `cargo clippy --locked --offline -p openvietgis-api-rust --lib --tests -j 2`: no warnings in the new/changed files.
+- `cargo test --locked --offline -p openvietgis-api-rust --lib provider_ -j 2`: 28 passed, 0 failed, 1 ignored (19 `provider_native`, 1 `provider_worker`, 6 existing `provider_policy`, 2 unrelated name matches). Covers DTD/CDATA/comment/NUL/unbound-prefix/oversized/deep XML, wrong CRS/bbox/layer/version, PNG signature/CRC/dimension/metadata/trailing/filter/zlib violations and deferred variants, duplicate JSON keys, NaN/Infinity/1e400, ints above 2^53, geometry outside the bbox, contradictory/invalid counts, lone surrogates, private/CGNAT/link-local/multicast/IPv4-mapped/ULA DNS answers, redirect and `Location` refusal, encoding/media/length/range violations, ETag mismatch and weak ETags, COG overview selection, version pinning and deflate bombs, reference error codes/messages, and a `prove` run that answers natively without the interpreter.
+- `cargo test --locked --offline -p openvietgis-api-rust --lib -j 2`: 211 passed, 0 failed, 1 ignored (the differential harness).
+
+Differential parity against the unmodified reference: Python 3.13.18 + Pillow 13.0.0 in an isolated `uv` environment outside the repo (`UV_PROJECT_ENVIRONMENT=<scratch>/venv uv sync --project apps/api --frozen --python 3.13`). The generator extracts the embedded `DRIVER` verbatim from `provider_worker.rs`, stubs only `resource.setrlimit` (absent on Windows), injects fetch/range functions (no network), and records exact URLs, served bytes and results; it models the serde stdout boundary (lone surrogate → 502, integers beyond u64 → f64). The ignored Rust test `provider_native::tests::differential_replay_of_python_reference_fixtures` replays the same bytes through `prove_with` (`OVG_E12_CASES`, `OVG_E12_NATIVE`), and the comparator checks status, every JSON field type-strictly, the full fetch/range call sequence, and images by Pillow-decoded RGBA pixels/size/mode. Fixtures reuse the reference unit-test builders (`png()`, `WMS_XML`, `WFS_XML`, `TILE_JSON`, `WMTS_XML`, `fixture_tiff`, `manual_cog`) plus generated variants. Scripts (not production code) were kept outside the repo: `gen_cases.py`, `compare.py`, `summary.py` in the session scratch directory.
+
+| Family | Cases | Reference successes | Identical | Delegated | Mismatch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| approval/domain policy | 44 | 2 | 44 | 0 | 0 |
+| operator profile policy | 36 | 2 | 36 | 0 | 0 |
+| WMS capabilities XML | 26 | 9 | 26 | 0 | 0 |
+| WMS GetMap PNG variants | 42 | 32 | 38 | 4 | 0 |
+| WFS capabilities XML | 8 | 2 | 8 | 0 | 0 |
+| WFS GeoJSON | 55 | 16 | 55 | 0 | 0 |
+| XYZ TileJSON | 22 | 8 | 21 | 0 | 1 |
+| WMTS | 16 | 4 | 16 | 0 | 0 |
+| GeoTIFF | 8 | 1 | 8 | 0 | 0 |
+| COG preview/viewport | 15 | 4 | 15 | 0 | 0 |
+| viewport on non-COG | 1 | 0 | 1 | 0 | 0 |
+| **Total** | **273** | **80** | **268** | **4** | **1** |
+
+76 native successes and 192 error results were identical (58 images pixel-identical), each with an identical fetch/range call sequence (337 calls recorded across all cases). Delegated: `gray16`, `bilevel`, `palette_short_index` (reference success) and a hand-built `interlaced` PNG (reference 502). Mismatch: `xyz_extra_member_deep_1500` (interpreter recursion limit, above). PNG zlib framing follows Pillow exactly (extra rows, truncated trailer, bytes after stream end accepted; Adler mismatch at the last row and corrupt streams rejected); COG/GeoTIFF Deflate keeps the reference's exact `decompressobj` checks.
+
+## Security review fixes (after independent review)
+
+An independent read-only security review of 9e4b29e6 found the transport's SSRF policy matched the reference. It also found:
+
+- **HIGH:** WMS capability validation copied the inherited SRS token list into every child layer. A ~500 KiB hostile document (about 230 k tokens, 4,990 child layers) would allocate tens of GB inside the API process. The old Python child was bounded by a set and `RLIMIT_AS`. The reference only asks whether the expected code is inherited, so a boolean is now propagated instead; semantics are unchanged.
+- **MEDIUM:** duplicate-key detection in the JSON parser was quadratic. It now uses a per-object hash set, and lone-surrogate keys stay distinct.
+- **LOW:** transport now refuses before sending unless the URL parser sees the vetted DNS name (case-insensitive).
+- **LOW:** body decoding is explicitly disabled (`no_gzip/no_brotli/no_deflate`), whatever crate features are enabled.
+
+Regression tests: `hostile_wms_capabilities_stay_linear` (0.08 s) and `json_duplicate_detection_is_linear_and_exact`.
+
+After the fixes, on the merged branch `085-backend-native`:
+- `cargo test --locked --offline -p openvietgis-api-rust --lib`: 214 passed, 0 failed, 1 ignored.
+- The differential was regenerated from the unmodified Python reference and replayed by the coordinator: 268 identical, 4 delegated, 1 divergence (the 1500-deep TileJSON, where native is stricter).
+
+Build note: verify from a single worktree. Two worktrees sharing one `CARGO_TARGET_DIR` can make cargo reuse the other tree's test binary as fresh.
+
+## Remaining / unverified
+
+Not verified: Linux build/runtime and the production image; real HTTPS providers, DNS, TLS certificate validation and pinned-connection behaviour (only the URL/header/address policies and pre-network failures are unit-tested; the reqwest glue has not contacted a server); the actual HTTP/PostGIS preview and viewport workflow with authorization, CSRF and revalidation; performance (the 273-case debug replay took about 3 s but no benchmark or comparison with the child); concurrency/timeout behaviour under load; Python 3.11 (production child) differential. The retained interpreter path for the delegated variants is still required, and its known image Python 3.11 compatibility risk remains. E12 is not complete and Python is not retired; no Python file was removed. No CI, merge, release or deployment.

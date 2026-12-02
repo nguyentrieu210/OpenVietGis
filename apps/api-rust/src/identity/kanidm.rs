@@ -75,10 +75,14 @@ struct Entry {
 struct Flow {
     expires: Instant,
     steps: u8,
+    remember_me: Option<bool>,
     upstream: Option<String>,
     phase: Option<Phase>,
 }
 enum Phase {
+    // Every email receives the same password challenge before any identity lookup.
+    // This avoids disclosing registered email addresses through the public start route.
+    EmailPassword(String),
     Choose(Vec<Method>),
     Challenge(Vec<Kind>),
     Consent {
@@ -417,6 +421,10 @@ fn challenges(
 #[serde(deny_unknown_fields)]
 struct Start {
     username: String,
+    #[serde(default)]
+    remember_me: Option<bool>,
+    #[serde(default)]
+    email_login: bool,
 }
 #[derive(Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
@@ -515,23 +523,23 @@ async fn start(
         discard_flow(&state, &p, &id).await?;
     }
     state.kanidm_flows.reserve_start().await?;
-    let reply = auth(
-        &state.kanidm_flows.client,
-        &p,
-        None,
-        json!({"init2":{"username":username,"issue":"token","privileged":false}}),
-    )
-    .await?;
-    let WireState::Choose(choices) = reply.state else {
-        return Err(denied());
+    let (phase, upstream, out) = if body.email_login {
+        if !username.contains('@') { return Err(IdentityError::InvalidPayload); }
+        (Phase::EmailPassword(username.to_owned()), None,
+            json!({"phase":"challenge","challenges":[{"kind":"password"}]}))
+    } else {
+        let reply = auth(
+            &state.kanidm_flows.client, &p, None,
+            json!({"init2":{"username":username,"issue":"token","privileged":false}}),
+        ).await?;
+        let WireState::Choose(choices) = reply.state else { return Err(denied()); };
+        let choices = methods(choices, p.webauthn);
+        if choices.is_empty() { return Err(denied()); }
+        let upstream = reply.session.ok_or_else(upstream_error)?;
+        let out = json!({"phase":"choose","methods":choices});
+        (Phase::Choose(choices), Some(upstream), out)
     };
-    let choices = methods(choices, p.webauthn);
-    if choices.is_empty() {
-        return Err(denied());
-    }
-    let upstream = reply.session.ok_or_else(upstream_error)?;
     let id = identity::random_urlsafe_token(32)?;
-    let out = json!({"phase":"choose","methods":choices});
     let deadline = Instant::now() + TTL;
     state
         .kanidm_flows
@@ -540,8 +548,9 @@ async fn start(
             Flow {
                 expires: deadline,
                 steps: 0,
-                upstream: Some(upstream),
-                phase: Some(Phase::Choose(choices)),
+                remember_me: body.remember_me,
+                upstream,
+                phase: Some(phase),
             },
         )
         .await?;
@@ -568,6 +577,7 @@ async fn start(
 async fn oidc_transaction(
     client: &reqwest::Client,
     p: &Provider,
+    remember_me: Option<bool>,
 ) -> Result<OidcTransaction, IdentityError> {
     let reply =
         bounded_reply(client.get(format!("{}/.well-known/openid-configuration", p.issuer))).await?;
@@ -589,6 +599,7 @@ async fn oidc_transaction(
         action: None,
         user_id: None,
         session_id: None,
+        remember_me,
         nonce: identity::random_urlsafe_token(32)?,
         code_verifier: identity::random_urlsafe_token(48)?,
         redirect_uri: p.redirect_uri.clone(),
@@ -675,9 +686,10 @@ async fn authorize(
     p: &Provider,
     token: &str,
     deadline: Instant,
+    remember_me: Option<bool>,
 ) -> Result<Next, IdentityError> {
     let client = &state.kanidm_flows.client;
-    let tx = oidc_transaction(client, p).await?;
+    let tx = oidc_transaction(client, p, remember_me).await?;
     let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(tx.code_verifier.as_bytes()));
     let reply = bounded_reply(client.post(format!("{}/oauth2/authorise", p.origin)).bearer_auth(token)
         .json(&json!({"response_type":"code","client_id":p.client_id,"redirect_uri":tx.redirect_uri,
@@ -728,6 +740,30 @@ async fn advance(
     let submitted_credential = matches!(&step, Step::Credential { .. });
     let client = &state.kanidm_flows.client;
     let auth_step = match (phase, step) {
+        (Phase::EmailPassword(email), Step::Credential { kind: Kind::Password, value }) => {
+            let answer = credential(Kind::Password, value)?;
+            let db = state.db_pool.as_ref().ok_or_else(unavailable)?;
+            let subject = identity::verified_provider_subject_for_email(db, &p.issuer, &email)
+                .await?.ok_or_else(denied)?;
+            let account = uuid::Uuid::parse_str(&subject).map_err(|_| denied())?.to_string();
+            // The verified email is only a lookup hint. Kanidm still authenticates
+            // the same stable provider subject and enforces its own credential policy.
+            let started = auth(client, p, None,
+                json!({"init2":{"username":account,"issue":"token","privileged":false}})).await?;
+            let WireState::Choose(offered) = started.state else { return Err(denied()); };
+            let choices = methods(offered, p.webauthn);
+            let method = [Method::Password, Method::PasswordMfa, Method::PasswordBackupCode, Method::PasswordSecurityKey]
+                .into_iter().find(|m| choices.contains(m)).ok_or_else(denied)?;
+            let upstream = started.session.ok_or_else(upstream_error)?;
+            let selected = auth(client, p, Some(&upstream), json!({"begin":method})).await?;
+            let WireState::Continue(offered) = selected.state else { return Err(denied()); };
+            let (kinds, _) = challenges(offered, p.webauthn)?;
+            // Do not expose account-specific MFA choices before a password has
+            // been verified. Non-password-first policies retain the legacy path.
+            if !kinds.contains(&Kind::Password) { return Err(denied()); }
+            flow.upstream = Some(selected.session.ok_or_else(upstream_error)?);
+            json!({"cred":answer})
+        }
         (Phase::Choose(choices), Step::Select { method })
             if choices.contains(&method) && method.allowed(p.webauthn) =>
         {
@@ -800,7 +836,7 @@ async fn advance(
             let result = if Instant::now() >= flow.expires {
                 Err(stale())
             } else {
-                authorize(state, p, &token, flow.expires).await
+                authorize(state, p, &token, flow.expires, flow.remember_me).await
             };
             if !matches!(&result, Ok(Next::Continue(Phase::Consent { .. }, _))) {
                 logout_provider(client, &p.origin, &token).await;
@@ -922,6 +958,7 @@ mod tests {
             action: None,
             user_id: None,
             session_id: None,
+            remember_me: None,
             nonce: "fixture".into(),
             code_verifier: "fixture".into(),
             redirect_uri: "https://ovg.example.invalid/api/v1/auth/callback/kanidm".into(),

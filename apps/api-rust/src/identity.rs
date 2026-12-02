@@ -29,6 +29,7 @@ use crate::{ApiError, AppState};
 #[cfg(feature = "desktop-auth-candidate")]
 mod desktop;
 pub(crate) mod kanidm;
+pub mod migration;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
 
@@ -627,6 +628,8 @@ struct OidcTransaction {
     user_id: Option<String>,
     #[serde(default)]
     session_id: Option<String>,
+    #[serde(default)]
+    remember_me: Option<bool>,
     nonce: String,
     code_verifier: String,
     redirect_uri: String,
@@ -655,6 +658,18 @@ fn format_cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String 
         out.push_str("; Secure");
     }
     out
+}
+
+// No persistent cookie when the user explicitly opts out. Server expiry and
+// all HttpOnly/Secure/SameSite requirements are unchanged.
+fn format_session_cookie(name: &str, value: &str, ttl: i64, secure: bool, remember: Option<bool>) -> String {
+    if remember == Some(false) {
+        let mut cookie = format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax");
+        if secure { cookie.push_str("; Secure"); }
+        cookie
+    } else {
+        format_cookie(name, value, ttl, secure)
+    }
 }
 
 fn redirect_response(location: &str, cookies: &[String]) -> Result<Response, IdentityError> {
@@ -736,12 +751,16 @@ async fn begin_login(
     let mut return_to_raw: Option<String> = None;
     let mut prompt: Option<String> = None;
     let mut action: Option<String> = None;
+    let mut remember_me = None;
     for (k, v) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
         match k.as_ref() {
             "mode" => mode = Some(v.into_owned()),
             "return_to" => return_to_raw = Some(v.into_owned()),
             "prompt" => prompt = Some(v.into_owned()),
             "action" => action = Some(v.into_owned()),
+            "remember_me" => remember_me = Some(match v.as_ref() {
+                "true" => true, "false" => false, _ => return Err(IdentityError::InvalidPayload),
+            }),
             _ => {}
         }
     }
@@ -859,6 +878,7 @@ async fn begin_login(
         action,
         user_id: tx_user_id,
         session_id: tx_session_id,
+        remember_me,
         nonce,
         code_verifier,
         redirect_uri,
@@ -1066,14 +1086,25 @@ async fn complete_login(
         };
     }
 
-    match identity::complete_oidc_login(db, &claims, state.config.session_ttl_seconds).await {
+    // Gate by verified issuer, so another provider key for the same issuer
+    // cannot bypass a migration's link-only setting.
+    let link_only = provider_cfg.require_existing_link
+        || state
+            .config
+            .oidc_providers
+            .values()
+            .any(|p| p.require_existing_link && p.issuer == claims.issuer);
+    match identity::complete_oidc_login(db, &claims, state.config.session_ttl_seconds, !link_only)
+        .await
+    {
         Ok(login) => {
             let dest = format!("{web_base}{}", safe_return_to(Some(&tx.return_to)));
-            let session_cookie = format_cookie(
+            let session_cookie = format_session_cookie(
                 &state.config.session_cookie_name,
                 &login.session_token,
                 state.config.session_ttl_seconds,
                 state.config.session_cookie_secure,
+                tx.remember_me,
             );
             redirect_response(&dest, &[clear_tx_cookie, session_cookie])
         }
@@ -1160,6 +1191,15 @@ mod tests {
     }
 
     #[test]
+    fn remembered_cookie_is_opt_in_for_new_clients() {
+        let transient = format_session_cookie("session", "fixture", 3600, true, Some(false));
+        assert!(!transient.contains("Max-Age"));
+        assert!(transient.contains("HttpOnly; SameSite=Lax; Secure"));
+        assert!(format_session_cookie("session", "fixture", 3600, true, Some(true)).contains("Max-Age=3600"));
+        assert!(format_session_cookie("session", "fixture", 3600, true, None).contains("Max-Age=3600"));
+    }
+
+    #[test]
     fn signs_and_verifies_oidc_transactions() {
         let tx = OidcTransaction {
             state: "st".to_string(),
@@ -1169,6 +1209,7 @@ mod tests {
             action: None,
             user_id: None,
             session_id: None,
+            remember_me: None,
             nonce: "nn".to_string(),
             code_verifier: "cv".to_string(),
             redirect_uri: "http://127.0.0.1:8000/api/v1/auth/callback/keycloak".to_string(),

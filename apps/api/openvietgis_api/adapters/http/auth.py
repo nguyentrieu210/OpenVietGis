@@ -55,11 +55,15 @@ def _identity_service(session: Session) -> IdentityService:
 @router.get("/auth/providers")
 def list_identity_providers(
     settings: Annotated[Settings, Depends(get_settings)],
-) -> list[dict[str, str]]:
-    return [
-        {"id": item.id, "display_name": item.display_name}
-        for item in _registry(settings).summaries()
-    ]
+) -> list[dict[str, str | bool]]:
+    summaries: list[dict[str, str | bool]] = []
+    for item in _registry(settings).summaries():
+        summary: dict[str, str | bool] = {"id": item.id, "display_name": item.display_name}
+        configured = settings.oidc_providers.get(item.id)
+        if configured is not None and configured.require_existing_link:
+            summary["existing_accounts_only"] = True
+        summaries.append(summary)
+    return summaries
 
 
 @router.get("/auth/login/{provider}")
@@ -240,9 +244,19 @@ def _complete_verified_login(
                     content={"detail": "external identity cannot be linked"},
                 )
             return redirect
+        # complete_login verified transaction["provider"] equals the callback path.
+        # Gate by verified issuer too, so another provider key cannot bypass it.
+        provider_settings = settings.oidc_providers.get(str(transaction.get("provider")))
+        link_only = (
+            provider_settings is not None and provider_settings.require_existing_link
+        ) or any(
+            p.require_existing_link and p.issuer == claims.issuer
+            for p in settings.oidc_providers.values()
+        )
         result = service.login(
             claims,
             session_ttl_seconds=settings.session_ttl_seconds,
+            create_unlinked_users=not link_only,
         )
     except IdentityConflictError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -28,10 +28,11 @@ export function loginPath(destination:string="/app",mode:AuthMode="login"){retur
 export const authPopupKey="ovg:auth-popup";
 const validPopupId=(value:string|null):value is string=>!!value&&/^[a-f0-9-]{36}$/.test(value);
 export const authPopupChannel=(id:string)=>"ovg-auth:"+id;
-export function loginEndpoint(provider:string,destination:string,popupId?:string){
+export function loginEndpoint(provider:string,destination:string,popupId?:string,remember?:boolean){
  const callback=new URLSearchParams({return_to:safeReturnPath(destination),auth_complete:"1"});
  if(popupId&&validPopupId(popupId))callback.set("auth_popup",popupId);
  const query=new URLSearchParams({return_to:"/auth/callback?"+callback});
+ if(remember!==undefined)query.set("remember_me",String(remember));
  // Google does not accept prompt=login. Let the real provider handle account
  // selection; continue using the existing explicit-login contract for Kanidm.
  if(provider!=="google")query.set("prompt","login");

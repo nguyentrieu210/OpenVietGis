@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Alert,Button,Modal,Spin,Space} from "@openvietgis/ui-react/arco";
+import {Alert,Button,Divider,Modal,Spin,Space} from "@openvietgis/ui-react/arco";
 import {IconSafe,IconArrowRight,IconLaunch} from "@openvietgis/ui-react/arco-icons";
 import {useLocation,useNavigate} from "react-router-dom";
 import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
@@ -20,6 +20,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
  const [flow,setFlow]=useState<{id:string;provider:string}|null>(null);
  const [fallback,setFallback]=useState("");
  const [localActive,setLocalActive]=useState(false);
+ const [remember,setRemember]=useState(false);
  const google=providers.find(p=>p.id==="google");
  const kanidm=providers.find(p=>p.id==="kanidm");
  // DEV uses its local Kanidm form. Configured external providers open on request.
@@ -66,7 +67,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
  const startPopup=(id:string)=>{
   if(flow||localActive||!mayLaunch(id)||!providers.some(p=>p.id===id))return;
   setNotice("");setFallback("");
-  const destinationUrl=loginEndpoint(id,destination);
+  const destinationUrl=loginEndpoint(id,destination,undefined,kanidm?.remember_session?remember:undefined);
   const handle=window.open("about:blank","_blank","popup,width=500,height=720");
   if(!handle){
    setFallback(destinationUrl);
@@ -80,7 +81,7 @@ export function AuthDialog({mode,lang,onClose}:Props){
    handle.opener=null;
    popup.current=handle;
    setFlow({id:flowId,provider:id});
-   handle.location.replace(loginEndpoint(id,destination,flowId));
+   handle.location.replace(loginEndpoint(id,destination,flowId,kanidm?.remember_session?remember:undefined));
   }catch{
    try{handle.close();}catch{}
    popup.current=null;setFlow(null);setFallback(destinationUrl);
@@ -126,24 +127,25 @@ export function AuthDialog({mode,lang,onClose}:Props){
  };
  const switchMode=(next:AuthMode)=>navigate(loginPath(destination,next),{replace:true,state:location.state});
  return <Modal visible title={title+" · OpenVietGIS"} footer={null} onCancel={onClose} focusLock escToExit
-   className="lab-auth-modal" style={{width:540,maxWidth:"calc(100vw - 24px)"}}>
+   className="lab-auth-modal lab-auth-modern" style={{width:440,maxWidth:"calc(100vw - 24px)"}}>
    <div className="lab-auth-content">
     <Brand/>
-    <p className="lab-auth-note"><IconSafe/> {t("Xác thực an toàn bằng dịch vụ danh tính hiện có.","Secure authentication through the existing identity service.")}</p>
+    <div className="lab-auth-heading"><h2>{mode==="login"?t("Chào mừng trở lại","Welcome back"):mode==="register"?t("Tạo tài khoản","Create your account"):t("Khôi phục tài khoản","Recover your account")}</h2><p>{mode==="login"?t("Đăng nhập để tiếp tục với OpenVietGIS.","Sign in to continue to OpenVietGIS."):mode==="register"?t("Một tài khoản cho Web, Studio và Mobile.","One account for Web, Studio and Mobile."):t("Khôi phục quyền truy cập an toàn.","Recover access securely.")}</p></div>
     {status==="loading"?<div className="lab-centered"><Spin tip={t("Đang kết nối dịch vụ xác thực…","Connecting to identity service…")}/></div>:
     status==="error"?<Alert type="warning" title={t("Dịch vụ xác thực chưa khả dụng","Identity service unavailable")} content={<><p>{t("Không kết nối được dịch vụ API/xác thực. Vui lòng thử lại.","Cannot connect to API or identity service. Please retry.")}</p><Button onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>:
     <>
-      {mode==="register"&&<p className="lab-auth-note">{t("Sử dụng tài khoản Google để bắt đầu. Quyền truy cập tổ chức do quản trị viên cấp.","Get started with your Google account. Organization access is granted by administrators.")}</p>}
-      {mode==="forgot-password"&&<Alert type="info" content={t("Khôi phục tài khoản Google qua dịch vụ chính thức của Google. Với tài khoản nội bộ, vui lòng liên hệ quản trị viên.","Recover your Google account through Google's official service. For local accounts, contact your administrator.")}/>}
-      {mode!=="forgot-password"&&<Button type="outline" size="large" long disabled={!google||!!flow||localActive} loading={flow?.provider==="google"} onClick={()=>startPopup("google")}>{t("Đăng nhập với Google","Sign in with Google")}</Button>}
-      {mode!=="forgot-password"&&!google&&<small className="lab-auth-provider-status">{t("Google chưa được cấu hình trên máy chủ.","Google sign-in is not configured on the server.")}</small>}
-      {mode==="login"&&kanidm?.headless===true&&<KanidmLoginForm lang={lang} disabled={!!flow} onActiveChange={setLocalActive} onComplete={async()=>{
+      {mode==="register"&&<Alert type="info" content={t("Hiện có thể tạo tài khoản bằng Google. Đăng ký bằng email đang chờ cấu hình xác minh email.","Create an account with Google. Email registration is awaiting email verification configuration.")}/>}
+      {mode==="forgot-password"&&<><Alert type="info" content={t("Gửi mã xác minh qua email chưa được cấu hình. Với tài khoản nội bộ, liên hệ quản trị viên.","Email recovery is not configured. For local accounts, contact your administrator.")}/><Button type="outline" long href="https://accounts.google.com/signin/recovery" target="_blank" rel="noopener noreferrer">{t("Khôi phục tài khoản Google","Recover Google account")}</Button></>}
+      {mode==="login"&&kanidm?.headless===true&&<KanidmLoginForm lang={lang} disabled={!!flow} onActiveChange={setLocalActive} emailLogin={kanidm.email_login===true} rememberSupported={kanidm.remember_session===true} remember={remember} onRememberChange={setRemember} onForgotPassword={()=>switchMode("forgot-password")} onComplete={async()=>{
        apiClient.setCsrfToken(undefined);
        const result=await refresh();
        if(result.status!=="active")return false;
        navigate(destination,{replace:true});return true;
       }}/>}
       {mode==="login"&&kanidm&&kanidm.headless!==true&&<small className="lab-auth-provider-status">{t("Đăng nhập tài khoản nội bộ đang chờ xác nhận Backend.","Local-account sign-in is awaiting backend qualification.")}</small>}
+      {mode==="login"&&kanidm?.headless===true&&<Divider className="lab-auth-divider">{t("hoặc","or")}</Divider>}
+      {mode!=="forgot-password"&&<Button className="lab-google-button" type="outline" size="large" long disabled={!google||!!flow||localActive} loading={flow?.provider==="google"} onClick={()=>startPopup("google")}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.71 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.17 5.48-4.72 7.18l7.73 6C44.46 38.02 46.98 31.86 46.98 24.55z"/><path fill="#FBBC05" d="M10.53 28.59a14.47 14.47 0 0 1 0-9.18l-7.98-6.19a24 24 0 0 0 0 21.56z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.21-13.47-9.91l-7.98 6.19C6.5 42.62 14.62 48 24 48z"/></svg>{t("Đăng nhập với Google","Sign in with Google")}</Button>}
+      {mode!=="forgot-password"&&!google&&<small className="lab-auth-provider-status">{t("Google chưa được cấu hình trên máy chủ.","Google sign-in is not configured on the server.")}</small>}
       {!unifiedDev&&provider==="keycloak"&&!topLevelAuth?<iframe key={mode+":"+revision} ref={frame} title={title+" Keycloak"} src={loginEndpoint(provider,destination)} onLoad={loaded} className="lab-auth-frame" style={{height:Math.min(height,Math.round(innerHeight*.58))}}/>:null}
       {providers.filter(p=>p.id!=="google"&&mayLaunch(p.id)&&(p.id!=="keycloak"||!provider)).map(p=>p.id==="keycloak"&&!topLevelAuth?<Button key={p.id} type="primary" long disabled={!!flow||localActive} onClick={()=>{setNotice("");setProvider(p.id);}}>{p.display_name}</Button>:
        <Button key={p.id} type="primary" size="large" long disabled={!!flow||localActive} loading={flow?.provider===p.id} onClick={()=>startPopup(p.id)} icon={<IconArrowRight/>}>{p.display_name}</Button>)}
@@ -153,10 +155,9 @@ export function AuthDialog({mode,lang,onClose}:Props){
     {notice&&<Alert type="info" content={notice}/>}
     {status==="ready"&&provider&&mayLaunch(provider)&&<Button type="text" href={loginEndpoint(provider,destination)} icon={<IconLaunch/>}>{t("Mở trang xác thực riêng","Open provider in a full page")}</Button>}
     <div className="lab-auth-links">
-      {mode!=="login"&&<Button type="text" onClick={()=>switchMode("login")}>{t("Đăng nhập","Sign in")}</Button>}
-      {mode!=="register"&&<Button type="text" onClick={()=>switchMode("register")}>{t("Đăng ký","Create account")}</Button>}
-      {mode!=="forgot-password"&&<Button type="text" onClick={()=>switchMode("forgot-password")}>{t("Quên mật khẩu?","Forgot password?")}</Button>}
+      {mode==="login"?<><span>{t("Chưa có tài khoản?","New to OpenVietGIS?")}</span><Button type="text" disabled={localActive||!!flow} onClick={()=>switchMode("register")}>{t("Đăng ký","Create account")}</Button></>:<><span>{t("Đã có tài khoản?","Already have an account?")}</span><Button type="text" disabled={!!flow} onClick={()=>switchMode("login")}>{t("Đăng nhập","Sign in")}</Button></>}
     </div>
+    <small className="lab-auth-security"><IconSafe/> {t("Kết nối bảo mật · Một tài khoản OpenVietGIS","Secure connection · One OpenVietGIS account")}</small>
     {import.meta.env.VITE_OVG_VPS_DEV!=="1"&&<Button type="text" href="https://openvietgis.cloud/" icon={<IconLaunch/>}>{t("Mở hệ thống chính thức (phiên riêng)","Open official website (separate session)")}</Button>}
    </div>
  </Modal>;

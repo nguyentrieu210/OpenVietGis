@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/auth/providers", get(list_identity_providers))
         .route("/auth/logout", post(logout))
+        .route("/auth/logout-all", post(logout_all))
         .route("/organizations", post(create_organization))
         .route(&format!("{ORG}/members"), get(list_members))
         .route(
@@ -284,6 +285,11 @@ async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Valu
                 let mut summary = json!({ "id": id, "display_name": provider.display_name });
                 if id == "kanidm" && crate::identity::kanidm::available(&state) {
                     summary["headless"] = json!(true);
+                    summary["email_login"] = json!(true);
+                    summary["remember_session"] = json!(true);
+                }
+                if provider.require_existing_link {
+                    summary["existing_accounts_only"] = json!(true);
                 }
                 summary
             })
@@ -320,9 +326,31 @@ async fn logout(
     session: HumanSession,
     headers: HeaderMap,
 ) -> Result<Response> {
+    end_sessions(state, session, headers, false).await
+}
+
+/// Sign out on every device: all browser and native sessions of the user.
+async fn logout_all(
+    State(state): State<AppState>,
+    session: HumanSession,
+    headers: HeaderMap,
+) -> Result<Response> {
+    end_sessions(state, session, headers, true).await
+}
+
+async fn end_sessions(
+    state: AppState,
+    session: HumanSession,
+    headers: HeaderMap,
+    all_devices: bool,
+) -> Result<Response> {
     require_csrf(&state, &session, &headers)?;
     let mut tx = begin(&state, &session).await?;
-    tx.revoke_session(session.session_id()).await?;
+    if all_devices {
+        tx.revoke_all_sessions().await?;
+    } else {
+        tx.revoke_session(session.session_id()).await?;
+    }
     tx.commit().await?;
 
     let config = &state.config;
@@ -1404,6 +1432,31 @@ async fn list_audit_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn providers_expose_existing_accounts_only_limitation() {
+        let mut config = crate::AppConfig::default();
+        let provider = |require_existing_link| crate::config::OidcProvider {
+            issuer: "https://idm.example/oauth2/openid/ovg".into(),
+            display_name: "IdM".into(),
+            client_id: "ovg".into(),
+            client_secret: None,
+            require_existing_link,
+        };
+        config.oidc_providers.insert("open".into(), provider(false));
+        config
+            .oidc_providers
+            .insert("migrating".into(), provider(true));
+        let state = AppState::new(config, None).unwrap();
+        let Json(list) = list_identity_providers(State(state)).await;
+        assert_eq!(
+            list,
+            vec![
+                json!({"id": "migrating", "display_name": "IdM", "existing_accounts_only": true}),
+                json!({"id": "open", "display_name": "IdM"}),
+            ]
+        );
+    }
 
     #[test]
     fn slugs_follow_the_reference_pattern() {
