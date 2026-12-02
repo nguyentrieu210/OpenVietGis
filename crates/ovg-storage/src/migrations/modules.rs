@@ -3,7 +3,7 @@
 //! module's `migrate.py`.
 //!
 //! A module takes part when it has a `manifest.json` and a `migrations/sql` history.
-//! It runs as its own transaction on its own version table `alembic_version_<key>`
+//! It runs as its own transaction on its own version table `public.alembic_version_<key>`
 //! (the table Alembic's module `env.py` used, so an existing database continues
 //! where it is), after the Core extension-lifecycle contract it builds on exists.
 
@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use sqlx::PgConnection;
 
 use super::{
-    load_verified, run, validate_table_name, Direction, MigrationError, Policy, Report, Result,
-    Target,
+    load_verified, run_with_version_table, validate_table_name, Direction, MigrationError, Policy,
+    Report, Result, Target, VersionTable,
 };
 
 pub const SQL_SUBDIR: &str = "migrations/sql";
@@ -130,10 +130,13 @@ pub async fn run_module(
     if direction == Direction::Up {
         require_core_contract(conn).await?;
     }
-    run(
+    run_with_version_table(
         conn,
         &set,
-        &module.version_table,
+        VersionTable {
+            name: &module.version_table,
+            schema: Some("public"),
+        },
         direction,
         target,
         apply,

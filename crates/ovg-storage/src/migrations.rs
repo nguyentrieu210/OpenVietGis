@@ -1084,16 +1084,16 @@ fn advisory_key(table: &str) -> i64 {
 
 async fn read_version_rows(
     conn: &mut PgConnection,
-    table: &str,
+    relation: &str,
 ) -> Result<Option<BTreeSet<String>>> {
     let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
-        .bind(format!("\"{table}\""))
+        .bind(relation)
         .fetch_one(&mut *conn)
         .await?;
     if !exists {
         return Ok(None);
     }
-    let rows = sqlx::query(&format!("SELECT version_num FROM \"{table}\""))
+    let rows = sqlx::query(&format!("SELECT version_num FROM {relation}"))
         .fetch_all(&mut *conn)
         .await?;
     let mut heads = BTreeSet::new();
@@ -1111,6 +1111,11 @@ pub struct Report {
     pub plan: Plan,
 }
 
+struct VersionTable<'a> {
+    name: &'a str,
+    schema: Option<&'static str>,
+}
+
 /// Plan (always) and, with `apply`, execute a run in ONE transaction. Without
 /// `apply` the transaction is read-only and rolled back.
 pub async fn run(
@@ -1122,17 +1127,47 @@ pub async fn run(
     apply: bool,
     policy: &Policy,
 ) -> Result<Report> {
-    validate_table_name(table)?;
+    run_with_version_table(
+        conn,
+        set,
+        VersionTable {
+            name: table,
+            schema: None,
+        },
+        direction,
+        target,
+        apply,
+        policy,
+    )
+    .await
+}
+
+async fn run_with_version_table(
+    conn: &mut PgConnection,
+    set: &RevisionSet,
+    table: VersionTable<'_>,
+    direction: Direction,
+    target: &Target,
+    apply: bool,
+    policy: &Policy,
+) -> Result<Report> {
+    let name = table.name;
+    validate_table_name(name)?;
+    let relation = match table.schema {
+        Some(schema) => format!("\"{schema}\".\"{name}\""),
+        None => format!("\"{name}\""),
+    };
     let mut tx = conn.begin().await?;
     if apply {
+        // Keep serializing with earlier runners that locked by table name.
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(advisory_key(table))
+            .bind(advisory_key(name))
             .execute(&mut *tx)
             .await?;
         if direction == Direction::Up {
             sqlx::query(&format!(
-                "CREATE TABLE IF NOT EXISTS \"{table}\" (version_num VARCHAR({MAX_REVISION_ID_LEN}) \
-                 NOT NULL, CONSTRAINT \"{table}_pkc\" PRIMARY KEY (version_num))"
+                "CREATE TABLE IF NOT EXISTS {relation} (version_num VARCHAR({MAX_REVISION_ID_LEN}) \
+                 NOT NULL, CONSTRAINT \"{name}_pkc\" PRIMARY KEY (version_num))"
             ))
             .execute(&mut *tx)
             .await?;
@@ -1142,7 +1177,9 @@ pub async fn run(
             .execute(&mut *tx)
             .await?;
     }
-    let current = read_version_rows(&mut tx, table).await?.unwrap_or_default();
+    let current = read_version_rows(&mut tx, &relation)
+        .await?
+        .unwrap_or_default();
     let plan = match direction {
         Direction::Up => set.plan_upgrade(&current, target)?,
         Direction::Down => set.plan_downgrade(&current, target)?,
@@ -1182,10 +1219,14 @@ pub async fn run(
                 step.revision
             )));
         }
-        write_version_rows(&mut tx, table, step).await?;
+        write_version_rows(&mut tx, &relation, step).await?;
     }
     // The scripts must not have touched the version table behind the runner's back.
-    if read_version_rows(&mut tx, table).await?.unwrap_or_default() != plan.after {
+    if read_version_rows(&mut tx, &relation)
+        .await?
+        .unwrap_or_default()
+        != plan.after
+    {
         return Err(MigrationError::new(
             "version table does not match the plan after execution; rolled back",
         ));
@@ -1206,10 +1247,10 @@ async fn current_xid(conn: &mut PgConnection) -> Result<i64> {
         .await?)
 }
 
-async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -> Result<()> {
+async fn write_version_rows(conn: &mut PgConnection, relation: &str, step: &Step) -> Result<()> {
     if let ([old], [new]) = (step.remove.as_slice(), step.add.as_slice()) {
         let done = sqlx::query(&format!(
-            "UPDATE \"{table}\" SET version_num = $1 WHERE version_num = $2"
+            "UPDATE {relation} SET version_num = $1 WHERE version_num = $2"
         ))
         .bind(new)
         .bind(old)
@@ -1223,7 +1264,7 @@ async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -
         return Ok(());
     }
     for old in &step.remove {
-        let done = sqlx::query(&format!("DELETE FROM \"{table}\" WHERE version_num = $1"))
+        let done = sqlx::query(&format!("DELETE FROM {relation} WHERE version_num = $1"))
             .bind(old)
             .execute(&mut *conn)
             .await?;
@@ -1234,12 +1275,10 @@ async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -
         }
     }
     for new in &step.add {
-        sqlx::query(&format!(
-            "INSERT INTO \"{table}\" (version_num) VALUES ($1)"
-        ))
-        .bind(new)
-        .execute(&mut *conn)
-        .await?;
+        sqlx::query(&format!("INSERT INTO {relation} (version_num) VALUES ($1)"))
+            .bind(new)
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(())
 }
