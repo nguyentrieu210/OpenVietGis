@@ -108,22 +108,26 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
     let version = version.ok_or(CadError::Compatibility)?;
     let records = entities.ok_or(CadError::Compatibility)?;
     let mut handles = HashSet::new();
+    let mut structure_error: Option<String> = None;
     let mut out = Vec::new();
     let recs: Vec<&Tags> = records.chunk_by(|_, next| next.0 != 0).collect();
     let mut k = 0;
     while k < recs.len() {
-        let rec = recs[k];
+        let full = recs[k];
+        let rec = &full[..entity_end(full)];
         k += 1;
         if rec[0].0 != 0 {
             return Err(CadError::Compatibility);
         }
         let kind = rec[0].1;
         // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
-        // records and the closing SEQEND are not separate entities.
+        // records and the closing SEQEND are not separate entities (entity_linker
+        // in ezdxf/entities/subentity.py). A VERTEX or SEQEND outside a compound
+        // is an ordinary identity-only row; a standalone ATTRIB is not verified.
         let child = match kind {
             "POLYLINE" => Some("VERTEX"),
             "INSERT" if num(rec, 66, 0.)? != 0. => Some("ATTRIB"),
-            "SEQEND" | "VERTEX" | "ATTRIB" => return Err(CadError::Compatibility),
+            "ATTRIB" => return Err(CadError::Compatibility),
             _ => None,
         };
         if let Some(child) = child {
@@ -131,11 +135,25 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                 claim_handle(&mut handles, recs[k])?;
                 k += 1;
             }
-            if recs.get(k).map(|r| r[0]) != Some((0, "SEQEND")) {
-                return Err(CadError::Compatibility);
+            match recs.get(k) {
+                Some(r) if r[0] == (0, "SEQEND") => {
+                    claim_handle(&mut handles, r)?;
+                    k += 1;
+                }
+                // UNVERIFIED (not run; ezdxf 1.4.5 probe): a compound still open at
+                // ENDSEC is accepted without SEQEND.
+                None => {}
+                // Any other record makes the linker raise DXFStructureError; the
+                // first one wins, and it is reported only if nothing else defers.
+                Some(r) => {
+                    structure_error.get_or_insert_with(|| {
+                        format!(
+                            "invalid DXF document: Expected DXF entity {} or SEQEND",
+                            r[0].1
+                        )
+                    });
+                }
             }
-            claim_handle(&mut handles, recs[k])?;
-            k += 1;
         }
         let plain = without_annotations(rec)?;
         // UNVERIFIED (not compiled/run): ezdxf's ENTITIES loader chooses the
@@ -171,7 +189,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             // (each verified by tests/rust-parity/e10_dxf_compat_oracle.py).
             "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID"
             | "DIMENSION" | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH"
-            | "ATTDEF" => &[],
+            | "ATTDEF" | "VERTEX" | "SEQEND" => &[],
             // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
             // reference lists them as unsupported rows. Any other chain defers.
             "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
@@ -225,6 +243,9 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             tags: rec,
         });
     }
+    if let Some(message) = structure_error {
+        return Err(CadError::Validation("INVALID_DXF", message));
+    }
     Ok(Drawing {
         version,
         units,
@@ -260,19 +281,25 @@ fn claim_handle<'a>(handles: &mut HashSet<String>, rec: &'a Tags<'a>) -> Result<
     Ok(handle)
 }
 
+/// ezdxf's ExtendedTags ends the class data at the first XDATA marker (`1001`)
+/// or embedded object marker (`101`, "Embedded Object"); everything after it
+/// (including `100` subclass markers and geometry codes) belongs to XDATA or
+/// the embedded object and is never read by the supported loaders
+/// (ezdxf/lldxf/extendedtags.py, probed with ezdxf 1.4.5; UNVERIFIED in Rust).
+fn entity_end(rec: &Tags<'_>) -> usize {
+    rec.iter()
+        .position(|&(code, value)| code == 1001 || (code == 101 && value == "Embedded Object"))
+        .unwrap_or(rec.len())
+}
+
 /// Entity tags without `102 {NAME ... 102 }` application groups (reactor
-/// and extension-dictionary pointers, never geometry or ownership) and
-/// without the trailing extended data (`1000+`, which must come last).
-/// Unknown group content, nesting or interleaved XDATA stays with the
-/// reference decoder.
+/// and extension-dictionary pointers, never geometry or ownership). Unknown
+/// group content or nesting stays with the reference decoder.
 fn without_annotations<'a>(rec: &'a Tags<'a>) -> Result<Vec<(u16, &'a str)>> {
     let mut plain = Vec::with_capacity(rec.len());
     let mut group = false;
-    let mut xdata = false;
     for &(code, value) in rec {
         match (group, code) {
-            (_, 1000..) => xdata = true,
-            _ if xdata => return Err(CadError::Compatibility),
             (false, 102) if value.starts_with('{') && value.len() > 1 => group = true,
             (true, 102) if value == "}" => group = false,
             (true, 330 | 360) => {}
@@ -414,21 +441,64 @@ mod tests {
         }
     }
 
+    /// UNVERIFIED (not run). Expected values come from ezdxf 1.4.5 probes:
+    /// orphan VERTEX/SEQEND are ordinary rows, a compound open at ENDSEC is
+    /// accepted, and a wrong child record raises the linker's structure error.
+    #[test]
+    fn orphan_and_unterminated_sub_records_follow_ezdxf_linker() {
+        let orphans = "0\nVERTEX\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\nV\n10\n1\n20\n2\n\
+                       0\nSEQEND\n5\nE2\n330\n1F\n100\nAcDbEntity\n8\nS\n";
+        let open_polyline = "0\nPOLYLINE\n5\nE3\n100\nAcDbEntity\n8\nP\n66\n1\n\
+                             0\nVERTEX\n5\nE4\n100\nAcDbEntity\n8\nP\n10\n1\n20\n2\n";
+        let open_insert = "0\nINSERT\n5\nE5\n100\nAcDbEntity\n8\nI\n66\n1\n";
+        let got = kinds(&format!("{orphans}{open_polyline}")).unwrap();
+        assert_eq!(
+            got.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(),
+            ["VERTEX", "SEQEND", "POLYLINE"]
+        );
+        assert_eq!(kinds(open_insert).unwrap().len(), 1);
+        let wrong = format!("{open_polyline}{LINE}");
+        match kinds(&wrong) {
+            Err(CadError::Validation(code, message)) => {
+                assert_eq!(code, "INVALID_DXF");
+                assert_eq!(
+                    message,
+                    "invalid DXF document: Expected DXF entity LINE or SEQEND"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// UNVERIFIED (not run). ezdxf 1.4.5 probe: tags after the first XDATA or
+    /// embedded object marker are not class data, so the entity keeps only the
+    /// tags before it (a LINE whose AcDbLine subclass follows XDATA has no
+    /// geometry of its own).
+    #[test]
+    fn tags_after_xdata_or_embedded_object_are_not_entity_data() {
+        let after_xdata = "0\nLINE\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n\
+                           100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
+        let after_embedded = "0\nLINE\n5\nE2\n330\n1F\n100\nAcDbEntity\n8\nY\n100\nAcDbLine\n\
+                              10\n0\n20\n0\n11\n1\n21\n1\n101\nEmbedded Object\n70\n1\n";
+        let text = drawing(&format!("{after_xdata}{after_embedded}"));
+        let tags = pairs(&text).unwrap();
+        let doc = read(&tags).unwrap();
+        assert_eq!(doc.entities.len(), 2);
+        assert!(first(doc.entities[0].tags, 10).is_none());
+        assert_eq!(first(doc.entities[0].tags, 8), Some("X"));
+        assert_eq!(first(doc.entities[1].tags, 11), Some("1"));
+        assert!(first(doc.entities[1].tags, 70).is_none());
+    }
+
     #[test]
     fn malformed_structures_stay_with_the_reference_decoder() {
         let cases = [
-            // Orphan sub-records.
-            "0\nVERTEX\n5\nE1\n100\nAcDbEntity\n8\n0\n",
-            "0\nSEQEND\n5\nE1\n100\nAcDbEntity\n8\n0\n",
-            // POLYLINE without SEQEND; INSERT announcing attributes without them.
-            "0\nPOLYLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n0\nVERTEX\n5\nE2\n100\nAcDbEntity\n8\n0\n",
-            "0\nINSERT\n5\nE1\n100\nAcDbEntity\n8\n0\n66\n1\n",
+            // Orphan ATTRIB is not verified against the reference.
+            "0\nATTRIB\n5\nE1\n100\nAcDbEntity\n8\n0\n",
             // Duplicate handle inside a compound entity.
             "0\nPOLYLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n0\nVERTEX\n5\nE1\n100\nAcDbEntity\n8\n0\n\
              0\nSEQEND\n5\nE3\n100\nAcDbEntity\n8\n0\n",
-            // Ordinary group codes after XDATA; unknown content inside a group;
-            // nested and unclosed groups; embedded object marker.
-            "0\nLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n1001\nAPP\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            // Unknown content inside a group; nested and unclosed groups.
             "0\nLINE\n5\nE1\n102\n{X\n10\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n102\n{Y\n102\n}\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n330\n1\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
