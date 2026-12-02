@@ -1,5 +1,5 @@
 //! Separate encrypted transaction domain. No automatic retry on ambiguous receipts.
-use super::{Scope,Error,hash,rev,feature_id,lease::{Lease,Clock},sync::{Bootstrap,Delta,Commit,Receipt,HistoricalFence}};
+use super::{Scope,Error,hash,rev,feature_id,lease::{Action,Lease,Clock},sync::{Bootstrap,Delta,Commit,Receipt,HistoricalFence}};
 use rusqlite::{Connection,params,OptionalExtension,TransactionBehavior};
 use zeroize::Zeroizing;
 use std::path::Path;
@@ -14,7 +14,7 @@ pub struct RecoveryDraftRecord {pub revision:u64,pub draft:Option<(String,Vec<u8
 pub struct Store{db:Option<Connection>,scope:Scope,lease:Lease,locked:bool}
 impl Store{
  pub fn open(path:&Path,key:Zeroizing<[u8;32]>,scope:Scope,lease:Lease,clock:&Clock)->Result<Self,Error>{
-  lease.check(clock,&scope,lease.claims().permission_epoch,false)?;
+  lease.check(clock,&scope,lease.claims().permission_epoch,Action::Read)?;
   if !path.is_absolute()||key.iter().all(|b|*b==0)||std::fs::symlink_metadata(path).is_ok_and(|m|!m.file_type().is_file()){return Err(Error::Invalid);}
   let mut db=encrypted_connection(path,&key,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE|rusqlite::OpenFlags::SQLITE_OPEN_CREATE)?;
   let count:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'",[],|r|r.get(0)).map_err(|_|Error::Locked)?;
@@ -43,15 +43,24 @@ impl Store{
   db.execute("UPDATE outbox SET state='unknown' WHERE state='sending'",[])?;
   Ok(Self{db:Some(db),scope,lease,locked:false})
  }
- fn guard(&mut self,clock:&Clock,edit:bool)->Result<(),Error>{
+ fn guard(&mut self,clock:&Clock,action:Action)->Result<(),Error>{
   if self.locked{return Err(Error::Locked);}
-  if self.lease.check(clock,&self.scope,self.lease.claims().permission_epoch,edit).is_err(){self.revoke();return Err(Error::Locked);}Ok(())
+  if self.lease.check(clock,&self.scope,self.lease.claims().permission_epoch,action).is_err(){self.revoke();return Err(Error::Locked);}Ok(())
+ }
+ /// Edit plus, per operation actually present, Create and Delete (allow_deletes counts as Delete). A lease that lacks a
+ /// claim fails exactly like a missing edit claim: the store is revoked.
+ fn guard_commit(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
+  self.guard(clock,Action::Edit)?;
+  let has=|kind:&str|commit.operations.iter().any(|o|o["op_type"]==kind);
+  if has("create"){self.guard(clock,Action::Create)?;}
+  if has("delete")||commit.allow_deletes{self.guard(clock,Action::Delete)?;}
+  Ok(())
  }
  pub fn lock(mut self)->Result<(),Error>{self.locked=true;match self.db.take(){Some(db)=>db.close().map_err(|(_,e)|Error::Db(e)),None=>Ok(())}}
  /// Candidate signed snapshot payload, exact bytes hash bound by verified lease.
  /// Complete bounded package only; partial pages never become ready.
  pub fn install_snapshot(&mut self,clock:&Clock,bytes:&[u8])->Result<(),Error>{
-  self.guard(clock,false)?;if bytes.len()>MAX{return Err(Error::Limit);}
+  self.guard(clock,Action::Read)?;if bytes.len()>MAX{return Err(Error::Limit);}
   let hex=hash(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
   if hex!=self.lease.claims().package_digest{return Err(Error::Locked);}
   let pages:Vec<Bootstrap>=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
@@ -74,20 +83,32 @@ impl Store{
   tx.execute("UPDATE meta SET cursor=?1,ready=1 WHERE id=1",[cursor])?;tx.commit()?;Ok(())
  }
  pub fn feature(&mut self,clock:&Clock,layer:Uuid,id:&str)->Result<Option<super::sync::Feature>,Error>{
-  self.guard(clock,false)?;if !feature_id(id){return Err(Error::Invalid);}
+  self.guard(clock,Action::Read)?;if !feature_id(id){return Err(Error::Invalid);}
   let b:Option<Vec<u8>>=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT body FROM features WHERE layer=?1 AND id=?2 AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",params![layer.to_string(),id],|r|r.get(0)).optional()?;
   b.map(|b|serde_json::from_slice(&b).map_err(|_|Error::Invalid)).transpose()
  }
  /// Pins from the authenticated local snapshot, never from online UI metadata.
  pub fn layer_pins(&mut self,clock:&Clock,layer:Uuid)->Result<serde_json::Value,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let (source,content,schema):(String,String,String)=db.query_row("SELECT source,content,schema FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE id=1 AND ready=1)",[layer.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or(Error::Reset)?;
   if Uuid::parse_str(&source).is_err()||!rev(&content)||!rev(&schema){return Err(Error::Invalid);}
   Ok(serde_json::json!({"source_id":source,"content_revision":content,"schema_revision":schema}))
  }
+ /// Sources of the installed snapshot, so a host never takes a selection from its renderer. Sorted, at most 128.
+ pub fn cached_sources(&mut self,clock:&Clock)->Result<Vec<Uuid>,Error>{
+  self.guard(clock,Action::Read)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let mut stmt=db.prepare("SELECT DISTINCT source FROM layers WHERE EXISTS(SELECT 1 FROM meta WHERE id=1 AND ready=1) ORDER BY source LIMIT 129")?;
+  let rows=stmt.query_map([],|r|r.get::<_,String>(0))?;
+  let mut out=Vec::new();
+  for row in rows{out.push(Uuid::parse_str(&row?).map_err(|_|Error::Invalid)?);}
+  if out.is_empty(){return Err(Error::Reset);}
+  if out.len()>128{return Err(Error::Limit);}
+  Ok(out)
+ }
  pub fn feature_page(&mut self,clock:&Clock,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<super::sync::Feature>,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if layer.is_nil()||!(1..=50).contains(&limit)||after.is_some_and(|s|!feature_id(s)){return Err(Error::Invalid);}
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM layers WHERE layer=?1 AND EXISTS(SELECT 1 FROM meta WHERE ready=1))",[layer.to_string()],|r|r.get(0))?;
@@ -99,9 +120,9 @@ impl Store{
    let value:super::sync::Feature=serde_json::from_slice(&raw).map_err(|_|Error::Invalid)?;if !value.valid(){return Err(Error::Invalid);}output.push(value);}
   Ok(output)
  }
- pub fn cursor(&mut self,clock:&Clock)->Result<i64,Error>{self.guard(clock,false)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT cursor FROM meta WHERE id=1 AND ready=1",[],|r|r.get(0)).map_err(|_|Error::Reset)?)}
+ pub fn cursor(&mut self,clock:&Clock)->Result<i64,Error>{self.guard(clock,Action::Read)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT cursor FROM meta WHERE id=1 AND ready=1",[],|r|r.get(0)).map_err(|_|Error::Reset)?)}
  pub fn apply_delta(&mut self,clock:&Clock,start:i64,bytes:&[u8])->Result<(),Error>{
-  self.guard(clock,false)?;if bytes.len()>MAX{return Err(Error::Limit);}
+  self.guard(clock,Action::Read)?;if bytes.len()>MAX{return Err(Error::Limit);}
   let d:Delta=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
   if d.reset_required||d.permission_epoch!=self.lease.claims().permission_epoch{self.revoke();return Err(Error::Reset);}
   if start<0||d.next_cursor<start||d.changes.len()>500||d.has_more&&d.next_cursor==start{return Err(Error::Invalid);}
@@ -127,14 +148,14 @@ impl Store{
   if d.next_cursor>start{tx.execute("INSERT INTO delta_pages VALUES(?1,?2,?3)",params![start,d.next_cursor,hash(bytes).as_slice()])?;}
   tx.execute("UPDATE meta SET cursor=?1 WHERE id=1",[d.next_cursor])?;tx.commit()?;Ok(())
  }
- pub fn edit_allowed(&mut self,clock:&Clock)->Result<bool,Error>{self.guard(clock,false)?;Ok(self.lease.claims().can_edit)}
+ pub fn edit_allowed(&mut self,clock:&Clock)->Result<bool,Error>{self.guard(clock,Action::Read)?;Ok(self.lease.claims().can_edit)}
  pub fn lease_remaining_ms(&mut self,clock:&Clock)->Result<u64,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   self.lease.remaining_ms(clock,&self.scope,self.lease.claims().permission_epoch)
  }
 
  pub fn inspect_intent(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let (payload,state):(Vec<u8>,String)=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT payload,state FROM outbox WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
   if payload.len()>65536{return Err(Error::Limit);}
   let commit:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;
@@ -161,7 +182,7 @@ impl Store{
  fn recovery_transaction(path:&Path,key:&[u8;32],previous:&Scope,next:&Scope,lease:&Lease,clock:&Clock,bytes:&[u8],commit:bool)->Result<(),Error>{
   previous.validate()?;next.validate()?;
   if !same_recovery_owner(previous,next)||previous.session==next.session{return Err(Error::Scope);}
-  lease.check(clock,next,lease.claims().permission_epoch,false)?;
+  lease.check(clock,next,lease.claims().permission_epoch,Action::Read)?;
   if !path.is_absolute()||!path.is_file()||key.iter().all(|v|*v==0){return Err(Error::Invalid);}
   if bytes.len()>MAX||hash(bytes).iter().map(|v|format!("{v:02x}")).collect::<String>()!=lease.claims().package_digest{return Err(Error::Locked);}
   let pages:Vec<Bootstrap>=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
@@ -218,12 +239,12 @@ impl Store{
   if commit{tx.commit()?}else{tx.rollback()?}Ok(())
  }
  pub fn recovery_count(&mut self,clock:&Clock)->Result<u64,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let count:i64=self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT count(*) FROM recovery_outbox",[],|r|r.get(0))?;
   u64::try_from(count).map_err(|_|Error::Invalid)
  }
  pub fn recovery_page(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if !(1..=100).contains(&limit)||after.is_some_and(|s|s.is_empty()||s.len()>128){return Err(Error::Invalid);}
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let mut stmt=db.prepare("SELECT id,session,source,state FROM recovery_outbox WHERE (?1 IS NULL OR id>?1) AND EXISTS(SELECT 1 FROM layers WHERE source=recovery_outbox.source) AND EXISTS(SELECT 1 FROM meta WHERE ready=1) ORDER BY id LIMIT ?2")?;
@@ -231,7 +252,7 @@ impl Store{
   Ok(rows.collect::<Result<Vec<_>,_>>()?)
  }
  pub fn recovery_inspect(&mut self,clock:&Clock,id:&str)->Result<serde_json::Value,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if id.is_empty()||id.len()>128{return Err(Error::Invalid);}
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let (session,source,len,state):(String,String,i64,String)=db.query_row("SELECT session,source,length(payload),state FROM recovery_outbox WHERE id=?1 AND EXISTS(SELECT 1 FROM layers WHERE source=recovery_outbox.source) AND EXISTS(SELECT 1 FROM meta WHERE ready=1)",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Scope)?;
@@ -251,7 +272,7 @@ impl Store{
   Ok(db.query_row("SELECT payload FROM recovery_outbox WHERE id=?1",[id],|r|r.get(0))?)
  }
  pub fn historical_receipt(&mut self,clock:&Clock,r:&Receipt)->Result<(),Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if r.status!="accepted"||!rev(&r.resulting_content_revision)||r.event_cursor<0||r.changeset_id.is_nil(){return Err(Error::Invalid);}
   let checked=self.recovery_inspect(clock,&r.operation_id)?;
   let request:Commit=serde_json::from_value(checked["intent"].clone()).map_err(|_|Error::Invalid)?;
@@ -270,7 +291,7 @@ impl Store{
  /// authenticated transport. The local digest binds this proof to immutable
  /// archived bytes; no missing receipt or renderer flag may create one.
  pub fn historical_fence(&mut self,clock:&Clock,proof:&HistoricalFence)->Result<(),Error>{
-  self.guard(clock,true)?;
+  self.guard(clock,Action::Edit)?;
   let old=self.recovery_inspect(clock,&proof.operation_id)?;
   let request:Commit=serde_json::from_value(old["intent"].clone()).map_err(|_|Error::Invalid)?;
   if proof.status!="not_applied"||proof.previous_session!=request.session_id||
@@ -291,14 +312,14 @@ impl Store{
  /// A tombstone retains the monotonically increasing revision after
  /// clearing a draft. A stale IPC save cannot recreate the old editor.
  pub fn recovery_draft(&mut self,clock:&Clock)->Result<RecoveryDraftRecord,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let record=read_recovery_draft(db)?;
   if record.draft.is_some()&&!self.lease.claims().can_edit{return Err(Error::Conflict);}
   Ok(record)
  }
  pub fn save_recovery_draft(&mut self,clock:&Clock,expected:u64,old_id:&str,body:&[u8])->Result<u64,Error>{
-  self.guard(clock,true)?;
+  self.guard(clock,Action::Edit)?;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let record=read_recovery_draft(&tx)?;
   if record.revision!=expected||record.draft.as_ref().is_some_and(|(id,_)|id!=old_id){return Err(Error::Conflict);}
@@ -309,7 +330,7 @@ impl Store{
   tx.commit()?;Ok(revision)
  }
  pub fn discard_recovery_draft(&mut self,clock:&Clock,expected:u64)->Result<u64,Error>{
-  self.guard(clock,true)?;
+  self.guard(clock,Action::Edit)?;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let record=read_recovery_draft(&tx)?;
   if record.revision!=expected||record.draft.is_none(){return Err(Error::Conflict);}
@@ -325,7 +346,7 @@ impl Store{
   self.replace_historical_inner(clock,id,replacement,Some(expected))?.ok_or(Error::Invalid)
  }
  fn replace_historical_inner(&mut self,clock:&Clock,id:&str,replacement:&Commit,draft_revision:Option<u64>)->Result<Option<u64>,Error>{
-  self.guard(clock,true)?;
+  self.guard_commit(clock,replacement)?;
   replacement.validate()?;
   let prefix=format!("desktop-{}-",self.scope.session);
   if replacement.session_id!=self.scope.session||replacement.allow_deletes||
@@ -377,7 +398,7 @@ impl Store{
  /// Persist view/form data only within the authenticated SQLCipher scope.
  /// No caller-selected table, path, identity, or SQL. Revision 0 means empty.
  pub fn workbench_state(&mut self,clock:&Clock)->Result<Option<WorkbenchRecord>,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let ready:bool=db.query_row("SELECT ready FROM meta WHERE id=1",[],|r|r.get(0))?;
   if !ready{return Err(Error::Reset);}
@@ -389,14 +410,14 @@ impl Store{
   Ok(Some(WorkbenchRecord{revision:revision as u64,body,has_form}))
  }
  pub fn save_workbench_state(&mut self,clock:&Clock,expected:u64,body:&[u8],has_form:bool)->Result<u64,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let can_edit=self.lease.claims().can_edit;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let revision=write_workbench(&tx,expected,body,has_form,can_edit)?;
   tx.commit()?;Ok(revision)
  }
  pub fn enqueue(&mut self,clock:&Clock,commit:&Commit)->Result<(),Error>{
-  self.guard(clock,true)?;
+  self.guard_commit(clock,commit)?;
   let data=checked_commit(commit,&self.scope)?;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   enqueue_row(&tx,commit,&data)?;
@@ -406,7 +427,7 @@ impl Store{
  /// ONE durable transaction. A stale CAS, conflict or crash cannot erase the
  /// form while leaving its intent absent, or queue a second copy.
  pub fn enqueue_workbench(&mut self,clock:&Clock,commit:&Commit,expected:u64,next:&[u8])->Result<u64,Error>{
-  self.guard(clock,true)?;
+  self.guard_commit(clock,commit)?;
   let data=checked_commit(commit,&self.scope)?;
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   if expected==0||expected>=MAX_SAFE_REV{return Err(Error::Conflict);}
@@ -420,7 +441,7 @@ impl Store{
  }
  /// Mark sending before returning bytes. On process death open() changes sending to unknown.
  pub fn begin_send(&mut self,clock:&Clock,id:&str)->Result<Vec<u8>,Error>{
-  self.guard(clock,true)?;let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
+  self.guard(clock,Action::Edit)?;let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let data:Vec<u8>=tx.query_row("SELECT payload FROM outbox WHERE id=?1 AND state='queued'",[id],|r|r.get(0)).optional()?.ok_or(Error::Unknown)?;
   let commit:Commit=serde_json::from_slice(&data).map_err(|_|Error::Invalid)?;
   commit.validate()?;
@@ -441,7 +462,7 @@ impl Store{
  /// Bounded queue status for a conflict-resolution UI. No raw edit body,
  /// geometry, credentials, or receipt contents leave the encrypted store.
  pub fn outbox_status(&mut self,clock:&Clock,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if !(1..=100).contains(&limit)||after.is_some_and(|v|v.is_empty()||v.len()>128){return Err(Error::Invalid);}
   let db=self.db.as_ref().ok_or(Error::Locked)?;
   let mut stmt=db.prepare("SELECT id,source,state FROM outbox WHERE (?1 IS NULL OR id>?1) ORDER BY id LIMIT ?2")?;
@@ -453,7 +474,7 @@ impl Store{
  /// to advance the replica cursor; retain explicit pending/review states.
  pub fn sync_plan(&mut self,clock:&Clock,sources:&[Uuid],allow_upload:bool)->Result<super::sync::SyncPlan,Error>{
   use super::sync::{SyncPlan,SyncProgress,SyncWork};
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   let unique:std::collections::HashSet<_>=sources.iter().collect();
   if sources.is_empty()||sources.len()>128||unique.len()!=sources.len()||sources.iter().any(Uuid::is_nil){return Err(Error::Invalid);}
   let selection=serde_json::to_string(sources).map_err(|_|Error::Invalid)?;
@@ -507,13 +528,13 @@ impl Store{
  /// Explicit user discard. Unknown/sending edits must be reconciled by a
  /// receipt; their outcome cannot be assumed. Keep operation IDs reserved.
  pub fn discard(&mut self,clock:&Clock,id:&str)->Result<(),Error>{
-  self.guard(clock,true)?;
+  self.guard(clock,Action::Edit)?;
   if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='discarded' WHERE id=?1 AND state IN ('queued','conflict')",[id])?!=1{return Err(Error::Conflict);}Ok(())
  }
  /// Replace a conflicted intent with an explicitly reviewed, newly identified
  /// commit. The old operation and immutable payload are retained for audit.
  pub fn replace_conflict(&mut self,clock:&Clock,old_id:&str,replacement:&Commit)->Result<(),Error>{
-  self.guard(clock,true)?;replacement.validate()?;
+  self.guard_commit(clock,replacement)?;replacement.validate()?;
   if replacement.session_id!=self.scope.session||old_id==replacement.operation_id{return Err(Error::Scope);}
   let payload=serde_json::to_vec(replacement).map_err(|_|Error::Invalid)?;
   if payload.len()>MAX{return Err(Error::Limit);}
@@ -533,15 +554,15 @@ impl Store{
  }
  pub fn revoke(&mut self){self.locked=true;drop(self.db.take());}
  pub fn state(&mut self,clock:&Clock,id:&str)->Result<String,Error>{
-  self.guard(clock,false)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT state FROM outbox WHERE id=?1",[id],|r|r.get(0))?)
+  self.guard(clock,Action::Read)?;Ok(self.db.as_ref().ok_or(Error::Locked)?.query_row("SELECT state FROM outbox WHERE id=?1",[id],|r|r.get(0))?)
  }
  pub fn conflict(&mut self,clock:&Clock,id:&str)->Result<(),Error>{
-  self.guard(clock,false)?;
+  self.guard(clock,Action::Read)?;
   if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='conflict' WHERE id=?1 AND state='sending'",[id])?!=1{return Err(Error::Conflict);}Ok(())
  }
- pub fn unknown(&mut self,clock:&Clock,id:&str)->Result<(),Error>{self.guard(clock,false)?;if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='unknown' WHERE id=?1 AND state='sending'",[id])?!=1{return Err(Error::Conflict);}Ok(())}
+ pub fn unknown(&mut self,clock:&Clock,id:&str)->Result<(),Error>{self.guard(clock,Action::Read)?;if self.db.as_ref().ok_or(Error::Locked)?.execute("UPDATE outbox SET state='unknown' WHERE id=?1 AND state='sending'",[id])?!=1{return Err(Error::Conflict);}Ok(())}
  pub fn receipt(&mut self,clock:&Clock,r:&Receipt)->Result<(),Error>{
-  self.guard(clock,false)?;if r.status!="accepted"||!rev(&r.resulting_content_revision)||r.event_cursor<0||r.changeset_id.is_nil(){return Err(Error::Invalid);}
+  self.guard(clock,Action::Read)?;if r.status!="accepted"||!rev(&r.resulting_content_revision)||r.event_cursor<0||r.changeset_id.is_nil(){return Err(Error::Invalid);}
   let tx=self.db.as_mut().ok_or(Error::Locked)?.transaction_with_behavior(TransactionBehavior::Immediate)?;
   let (payload,state,old):(Vec<u8>,String,Option<Vec<u8>>)=tx.query_row("SELECT payload,state,receipt FROM outbox WHERE id=?1",[&r.operation_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
   let c:Commit=serde_json::from_slice(&payload).map_err(|_|Error::Invalid)?;

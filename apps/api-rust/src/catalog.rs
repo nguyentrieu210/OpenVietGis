@@ -2,8 +2,8 @@
 
 use axum::body::Bytes;
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -11,6 +11,7 @@ use ovg_core::crs::reference_registry_wire;
 use ovg_core::AppError;
 use ovg_spatial::transform::{project_native_vn2000, Coord2D, NATIVE_VN2000_ZONES};
 use ovg_storage::catalog::{FeatureRequest, MapSaveIntent, ProjectRead, ProjectReadPolicy};
+use ovg_storage::editing::{authenticate_service, domain::py_strip};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -138,7 +139,7 @@ fn feature_id(value: &str) -> Option<&str> {
 }
 
 async fn page_features(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
     query: Result<Query<FeatureQuery>, QueryRejection>,
@@ -146,7 +147,7 @@ async fn page_features(
     let Path((organization_id, project_id, layer_id)) =
         path.map_err(|_| CatalogError::InvalidRequest)?;
     // Membership is resolved before parameter validation, like the FastAPI guard.
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -166,14 +167,14 @@ async fn page_features(
 }
 
 async fn get_feature(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid, Uuid, String)>, PathRejection>,
     query: Result<Query<FeatureQuery>, QueryRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id, layer_id, feature)) =
         path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -204,14 +205,14 @@ const fn default_limit() -> usize {
 }
 
 async fn list_layers(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     page: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id)) = path.map_err(|_| CatalogError::InvalidRequest)?;
     let Query(page) = page.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -225,13 +226,13 @@ async fn list_layers(
 }
 
 async fn get_layer(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id, layer_id)) =
         path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -245,14 +246,14 @@ async fn get_layer(
 }
 
 async fn list_sources(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     page: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id)) = path.map_err(|_| CatalogError::InvalidRequest)?;
     let Query(page) = page.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -266,14 +267,14 @@ async fn list_sources(
 }
 
 async fn list_changes(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     page: Result<Query<PageQuery>, QueryRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id)) = path.map_err(|_| CatalogError::InvalidRequest)?;
     let Query(page) = page.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -287,13 +288,13 @@ async fn list_changes(
 }
 
 async fn get_source(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id, source_id)) =
         path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -307,12 +308,12 @@ async fn get_source(
 }
 
 async fn list_crs_profiles(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Result<Json<Value>, CatalogError> {
     let Path((organization_id, project_id)) = path.map_err(|_| CatalogError::InvalidRequest)?;
-    let read = project_read(
+    let read = read_as(
         &state,
         &auth,
         organization_id,
@@ -387,27 +388,27 @@ async fn convert_native_vn2000(
 }
 
 async fn get_map(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Result<Response, CatalogError> {
     let Path((org, project)) = path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(&state, &auth, org, project, ProjectReadPolicy::LayerAcl).await?;
+    let mut read = read_as(&state, &auth, org, project, ProjectReadPolicy::LayerAcl).await?;
     let value = read.get_map().await?;
     read.commit().await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response())
 }
 
 async fn save_map(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     headers: HeaderMap,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     body: Bytes,
 ) -> Result<Response, CatalogError> {
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, &headers)?;
     let Path((org, project)) = path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         org,
@@ -431,14 +432,13 @@ struct MapHistoryQuery {
 }
 
 async fn map_history(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     query: Result<Query<MapHistoryQuery>, QueryRejection>,
 ) -> Result<Response, CatalogError> {
     let Path((org, project)) = path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read =
-        project_read(&state, &auth, org, project, ProjectReadPolicy::Unrestricted).await?;
+    let mut read = read_as(&state, &auth, org, project, ProjectReadPolicy::Unrestricted).await?;
     let Query(query) = query.map_err(|_| CatalogError::InvalidRequest)?;
     let value = read
         .map_history(query.after_revision, query.limit.unwrap_or(50))
@@ -448,12 +448,12 @@ async fn map_history(
 }
 
 async fn map_operation(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
 ) -> Result<Response, CatalogError> {
     let Path((org, project, operation)) = path.map_err(|_| CatalogError::InvalidRequest)?;
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         org,
@@ -464,6 +464,154 @@ async fn map_operation(
     let value = read.map_operation(operation).await?;
     read.commit().await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response())
+}
+
+/// Cookie browser session or service-principal bearer, like FastAPI `authenticate_request`.
+/// A bearer is verified in `read_as`, where the organization is known; it never falls back
+/// to a cookie.
+pub(crate) enum ReadActor {
+    Human(HumanSession),
+    Bearer(String),
+}
+
+impl FromRequestParts<AppState> for ReadActor {
+    type Rejection = IdentityError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let bearer = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| {
+                value
+                    .get(..7)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
+            })
+            .map(|value| py_strip(&value[7..]).to_owned());
+        match bearer {
+            Some(raw) => Ok(Self::Bearer(raw)),
+            None => HumanSession::from_request_parts(parts, state)
+                .await
+                .map(Self::Human),
+        }
+    }
+}
+
+impl ReadActor {
+    /// Browser display name; a service principal's name is read from its own row in storage.
+    pub(crate) fn display_name(&self) -> &str {
+        match self {
+            Self::Human(human) => human.display_name(),
+            Self::Bearer(_) => "",
+        }
+    }
+}
+
+impl ReadActor {
+    pub(crate) fn is_human(&self) -> bool {
+        matches!(self, Self::Human(_))
+    }
+
+    /// Python `verify_request_csrf` as a flag, for modules with their own error envelope.
+    pub(crate) fn csrf_ok(&self, state: &AppState, headers: &HeaderMap) -> bool {
+        match self {
+            Self::Human(human) => {
+                let candidate = headers
+                    .get("x-openvietgis-csrf")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default();
+                !candidate.is_empty()
+                    && state
+                        .config
+                        .csrf_secret
+                        .as_deref()
+                        .is_some_and(|secret| human.csrf_matches(candidate, secret))
+            }
+            Self::Bearer(_) => true,
+        }
+    }
+}
+
+/// `read_as` for modules that map storage failures to `AppError` themselves.
+pub(crate) async fn scope_as<'a>(
+    state: &'a AppState,
+    actor: &ReadActor,
+    organization_id: Uuid,
+    project_id: Uuid,
+    policy: ProjectReadPolicy,
+) -> Result<ProjectRead<'a>, AppError> {
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
+    })?;
+    match actor {
+        ReadActor::Human(human) => {
+            ProjectRead::begin(
+                pool,
+                organization_id,
+                project_id,
+                human.actor_id(),
+                human.session_id(),
+                policy,
+            )
+            .await
+        }
+        ReadActor::Bearer(raw) => {
+            let service = authenticate_service(pool, organization_id, raw)
+                .await
+                .map_err(|error| match error {
+                    ovg_storage::editing::EditError::Detail(401, message) => {
+                        AppError::unauthorized(message)
+                    }
+                    ovg_storage::editing::EditError::Detail(_, message)
+                    | ovg_storage::editing::EditError::Internal(message) => {
+                        AppError::internal(message)
+                    }
+                    _ => AppError::unauthorized("invalid service credential"),
+                })?;
+            ProjectRead::begin_service(pool, organization_id, project_id, &service, policy).await
+        }
+    }
+}
+
+/// Python `verify_request_csrf`: only a cookie session carries CSRF; bearers skip it.
+pub(crate) fn csrf_as(
+    state: &AppState,
+    actor: &ReadActor,
+    headers: &HeaderMap,
+) -> Result<(), CatalogError> {
+    match actor {
+        ReadActor::Human(human) => {
+            require_csrf(state, human, headers).map_err(CatalogError::Identity)
+        }
+        ReadActor::Bearer(_) => Ok(()),
+    }
+}
+
+pub(crate) async fn read_as<'a>(
+    state: &'a AppState,
+    actor: &ReadActor,
+    organization_id: Uuid,
+    project_id: Uuid,
+    policy: ProjectReadPolicy,
+) -> Result<ProjectRead<'a>, CatalogError> {
+    let raw = match actor {
+        ReadActor::Human(human) => {
+            return project_read(state, human, organization_id, project_id, policy).await
+        }
+        ReadActor::Bearer(raw) => raw,
+    };
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
+    })?;
+    let service = authenticate_service(pool, organization_id, raw)
+        .await
+        .map_err(crate::catalog_write::edit_to_catalog_error)?;
+    ProjectRead::begin_service(pool, organization_id, project_id, &service, policy)
+        .await
+        .map_err(CatalogError::spatial)
 }
 
 pub(crate) async fn project_read<'a>(

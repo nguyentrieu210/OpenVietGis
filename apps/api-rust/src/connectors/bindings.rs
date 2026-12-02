@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -183,9 +183,8 @@ async fn get_export_scopes(
 ) -> Result<Response, Failure> {
     let (mut parts, _) = request.into_parts();
     let actor = authenticate_actor(&state, &mut parts, &org).await?;
-    let Some(mut scope) =
-        edit_auth::open(&state, &actor, &org, &proj, Guard::ReadScopedAllowed).await?
-    else {
+    // FastAPI `SAFE_GET` omits export-scopes: scoped (GIS ACL) accounts are denied.
+    let Some(mut scope) = edit_auth::open(&state, &actor, &org, &proj, Guard::Read).await? else {
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Read).await?;
@@ -349,20 +348,17 @@ async fn list_pairing_tokens(
     Ok(no_store_json(StatusCode::OK, body))
 }
 
-fn resolve_server_url(headers: &HeaderMap, fallback: &str) -> String {
-    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
-        let host = host.trim();
-        if !host.is_empty() {
-            let proto = headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .unwrap_or("http");
-            return format!("{proto}://{host}");
-        }
+/// The pairing URL is a credential-bearing link, so it comes from configuration. Only when no
+/// public base URL is configured does it fall back to the request Host, with the trusted scheme.
+fn resolve_server_url(headers: &HeaderMap, scheme: &str, configured: &str) -> String {
+    let configured = configured.trim().trim_end_matches('/');
+    if !configured.is_empty() {
+        return configured.to_owned();
     }
-    fallback.trim_end_matches('/').to_owned()
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    host.map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map_or_else(String::new, |host| format!("{scheme}://{host}"))
 }
 
 async fn issue_pairing_token(
@@ -370,6 +366,10 @@ async fn issue_pairing_token(
     Path((org, proj, binding_id)): Path<(String, String, Uuid)>,
     request: Request,
 ) -> Result<Response, Failure> {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
     let (actor, headers, raw) = authenticate_json(&state, request, &org).await?;
     let parsed: IssuePairingTokenBody = edit_auth::decode(raw)?;
     let label = parsed.label.trim().to_owned();
@@ -384,7 +384,8 @@ async fn issue_pairing_token(
     };
     scope.authorize(Permission::Manage).await?;
     require_csrf(&state, &actor, &headers)?;
-    let server_url = resolve_server_url(&headers, &state.config.api_public_base_url);
+    let scheme = crate::forwarded::request_scheme(peer, &headers, &state.config.trusted_proxies);
+    let server_url = resolve_server_url(&headers, scheme, &state.config.api_public_base_url);
     let body = integration_hub::issue_pairing_token(
         &mut scope,
         binding_id,
@@ -619,4 +620,34 @@ async fn listen_spatial_changes(
     };
     listener.close().await;
     terminal
+}
+
+#[cfg(test)]
+mod server_url_tests {
+    use super::resolve_server_url;
+    use axum::http::{header, HeaderMap, HeaderValue};
+
+    fn host(value: &'static str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static(value));
+        headers
+    }
+
+    #[test]
+    fn configured_base_url_wins_over_a_forged_host() {
+        let forged = host("evil.example");
+        assert_eq!(
+            resolve_server_url(&forged, "https", "https://api.example.vn/"),
+            "https://api.example.vn"
+        );
+    }
+
+    #[test]
+    fn host_is_only_a_fallback_and_uses_the_given_scheme() {
+        assert_eq!(
+            resolve_server_url(&host("gw.example"), "http", " "),
+            "http://gw.example"
+        );
+        assert_eq!(resolve_server_url(&HeaderMap::new(), "http", ""), "");
+    }
 }

@@ -1,0 +1,2 @@
+-- revision: 0036_consolidated_tiles
+-- Draft converted from versions/0036_consolidated_tiles.py downgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

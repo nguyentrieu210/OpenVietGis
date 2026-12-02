@@ -5,6 +5,9 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 pub const ATTRIBUTE_REBASE_V1: &str = "independent-attributes-v1";
+/// Independent features rebase whole operations; a feature touched in
+/// between falls back to the attribute merge, otherwise it conflicts.
+pub const FEATURE_REBASE_V1: &str = "independent-features-v1";
 
 /// Follow a newest-first immutable history back to an exact opaque base.
 /// Missing links, an unexpected head, or a history beyond the limit fail closed.

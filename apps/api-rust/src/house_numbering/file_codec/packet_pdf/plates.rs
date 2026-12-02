@@ -239,4 +239,67 @@ mod tests {
         )
         .is_ok());
     }
+
+    fn plate_row(kind: &str, source: Uuid) -> Value {
+        json!({
+            "building_id": Uuid::new_v4().to_string(), "number_text": "C19/2",
+            "proposed_number": "C19/2", "number_kind": kind, "retired_at": null,
+            "building_state": "active", "route_name": "Đường Mẫu / Hẻm C19", "prefix": "C19",
+            "parcel_ref": "123", "area_name": "Phường Kiểm thử",
+            "linked_source_id": source.to_string(), "linked_feature_id": "feature-test",
+        })
+    }
+
+    // Port of tests/test_proposal_packet.py::test_plate_qr_requires_approval_and_valid_snapshot.
+    #[test]
+    fn plate_pdf_requires_approval_and_a_valid_snapshot() {
+        let (org, project) = (Uuid::new_v4(), Uuid::new_v4());
+        let proposal = |status: &str| {
+            json!({"id": "p", "status": status, "authority_ref": "THAM-CHIEU-TEST",
+                   "rule_status": "authoritative"})
+        };
+        let request = |status: &str, kind: &str| {
+            json!({"proposal": proposal(status), "rows": [plate_row(kind, Uuid::new_v4())],
+                   "org": org.to_string(), "project": project.to_string()})
+        };
+        assert!(matches!(
+            encode(&request("draft", "approved"), 10_000_000),
+            Err(AppError::Conflict {
+                code: "APPROVAL_REQUIRED",
+                ..
+            })
+        ));
+        assert!(matches!(
+            encode(&request("approved", "submitted"), 10_000_000),
+            Err(AppError::Conflict {
+                code: "STALE_APPROVAL",
+                ..
+            })
+        ));
+        let pdf = encode(&request("approved", "approved"), 10_000_000).unwrap();
+        assert!(pdf.starts_with(b"%PDF") && pdf.len() > 2000);
+    }
+
+    // Port of tests/test_proposal_packet.py::test_qr_url_reaches_nginx_canonical_app_and_is_url_encoded.
+    #[test]
+    fn qr_url_reaches_the_canonical_app_and_is_url_encoded() {
+        let (org, project, source) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let row =
+            json!({"linked_source_id": source.to_string(), "linked_feature_id": "Nhà 12 & A"});
+        let url = url::Url::parse(&house_link(org, project, &row).unwrap()).unwrap();
+        assert_eq!(url.path(), "/app");
+        let query: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(
+            query,
+            [
+                ("hn_org".to_owned(), org.to_string()),
+                ("hn_project".to_owned(), project.to_string()),
+                ("hn_source".to_owned(), source.to_string()),
+                ("hn_feature".to_owned(), "Nhà 12 & A".to_owned()),
+            ]
+        );
+    }
 }

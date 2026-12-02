@@ -115,6 +115,37 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
 }
 
+/// UNVERIFIED (not run): paper-space records are skipped like ezdxf's
+/// `modelspace()`, and the mapping/feature ids count only model space.
+#[test]
+fn paper_space_records_never_reach_the_model_space_report() {
+    let w = Work::new();
+    let sheet = "0\nPOINT\n5\nC3\n330\n1B\n100\nAcDbEntity\n67\n1\n410\nLayout1\n8\nSHEET\n100\nAcDbPoint\n10\n9\n20\n9\n30\n0\n\
+                 0\nVIEWPORT\n5\nC4\n330\n1B\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n10\n0\n20\n0\n";
+    let model = |h: &str, x: f64| {
+        entity(h, x).replace(&format!("5\n{h}\n"), &format!("5\n{h}\n330\n1F\n"))
+    };
+    let bytes = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n0\nBLOCK_RECORD\n5\n1B\n2\n*Paper_Space\n0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n{}{sheet}{}0\nENDSEC\n0\nEOF\n",
+        model("A1", 1.),
+        model("B2", 4.)
+    )
+    .into_bytes();
+    let (meta, report) = w.run(
+        &json!({"action":"inspect_cad","units":"meter","crs_code":3857,"curve_tolerance_m":null}),
+        &bytes,
+        b"unused",
+    );
+    assert_eq!(meta["ok"], true);
+    let report = report.unwrap();
+    assert_eq!(report["wkts"], json!(["POINT(1.0 2.0)", "POINT(4.0 2.0)"]));
+    let rows = report["entity_summary"]["entity_mapping"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["feature_id"], "dxf_2");
+}
+
 fn placed_request() -> Value {
     json!({
         "action":"inspect_placed_cad","units":"meter","crs_code":3857,"curve_tolerance_m":null,
@@ -256,20 +287,40 @@ fn native_draft_changes_only_coordinate_values_and_preserves_original_when_noop(
 }
 
 #[test]
-fn native_polyline_cardinality_change_is_explicit_compatibility_not_partial_export() {
+fn native_polyline_vertex_count_change_rewrites_only_the_vertex_block() {
     let w = Work::new();
-    let original=drawing(&["0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nSURVEY\n100\nAcDbPolyline\n90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n".into()]);
+    let polygon = "0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nSURVEY\n100\nAcDbPolyline\n90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n";
+    let original = drawing(&[polygon.into()]);
     let (_, report) = w.run(&placed_request(), &original, b"unused");
     let summary = report.unwrap()["entity_summary"].clone();
     let features = json!([{"feature_id":"dxf_1","geometry":{"type":"Polygon","coordinates":[[[100.,200.],[110.,200.],[110.,210.],[100.,210.],[100.,200.]]]}}]);
-    let draft = draft_request(&original, summary, features, "native-xy-dxf-v1");
-    let (_, data) = w.run(&draft, &original, b"unused");
+    let draft = draft_request(&original, summary, features.clone(), "native-xy-dxf-v1");
+    let (meta, data) = w.run(&draft, &original, b"unused");
+    assert_eq!(meta["ok"], true);
+    assert_eq!(data.unwrap()["preview"]["changed_handles"], json!(["A1"]));
+    // Triangle -> square: new count and vertex block (closure flag kept, no
+    // repeated vertex), every other byte unchanged.
+    let expected = String::from_utf8(original.clone()).unwrap().replacen(
+        "90\n3\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n",
+        "90\n4\n70\n1\n10\n0.0\n20\n0.0\n10\n10.0\n20\n0.0\n10\n10.0\n20\n10.0\n10\n0.0\n20\n10.0\n",
+        1,
+    );
+    assert_eq!(
+        String::from_utf8(fs::read(w.0.join("draft.dxf")).unwrap()).unwrap(),
+        expected
+    );
+    // Per-vertex identifiers would be dropped by the reference: still deferred.
+    let tagged = drawing(&[polygon.replace("10\n10\n20\n10\n", "10\n10\n20\n10\n91\n7\n")]);
+    let (_, report) = w.run(&placed_request(), &tagged, b"unused");
+    let summary = report.unwrap()["entity_summary"].clone();
+    let draft = draft_request(&tagged, summary, features, "native-xy-dxf-v1");
+    let (_, data) = w.run(&draft, &tagged, b"unused");
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
     assert!(!w.0.join("draft.dxf").exists());
 }
 
 #[test]
-fn arbitrary_rotation_retains_compatibility_without_emitting_a_changed_receipt() {
+fn arbitrary_rotation_reproduces_the_reference_receipt_natively() {
     let w = Work::new();
     let original = drawing(&[entity("A1", 1.), entity("B2", 4.)]);
     let mut req = placed_request();
@@ -280,15 +331,33 @@ fn arbitrary_rotation_retains_compatibility_without_emitting_a_changed_receipt()
         .map(|[x, y]| [[x, y], [100. + cos * x - sin * y, 200. + sin * x + cos * y]])
         .collect();
     req["georef"]["controls"] = json!(controls);
-    let (_, result) = w.run(&req, &original, b"unused");
-    assert_eq!(result.unwrap(), json!({"requires_format_adapter":true}));
-    let (_, base) = w.run(&placed_request(), &original, b"unused");
-    let mut summary = base.unwrap()["entity_summary"].clone();
-    summary["placement"]["controls"] = json!(controls);
+    let (meta, report) = w.run(&req, &original, b"unused");
+    assert_eq!(meta["ok"], true);
+    let report = report.unwrap();
+    // Computed by the unmodified Python reference driver (CPython 3.13) on
+    // these exact request bytes; the kernel reproduces its sum()/hypot().
+    assert_eq!(
+        report["inspection_fingerprint"],
+        "9de93b23da746a4840a4b29bb0636cc520a369431421e9cfffed7de17eb54f53"
+    );
+    assert_eq!(
+        report["entity_summary"]["placement"]["scale"],
+        json!(1.0000000000000004)
+    );
     for profile in ["derived-local-dxf-v1", "native-xy-dxf-v1"] {
-        let req = draft_request(&original, summary.clone(), projected(3.), profile);
-        let (_, result) = w.run(&req, &original, b"unused");
-        assert_eq!(result.unwrap(), json!({"requires_format_adapter":true}));
-        assert!(!w.0.join("draft.dxf").exists());
+        let req = draft_request(
+            &original,
+            report["entity_summary"].clone(),
+            projected(3.),
+            profile,
+        );
+        let (meta, data) = w.run(&req, &original, b"unused");
+        assert_eq!(meta["ok"], true, "{profile}");
+        let data = data.unwrap();
+        let payload = fs::read(w.0.join("draft.dxf")).unwrap();
+        assert_eq!(
+            data["payload_sha256"],
+            hex::encode(Sha256::digest(&payload))
+        );
     }
 }

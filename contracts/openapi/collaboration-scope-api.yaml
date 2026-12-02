@@ -1,0 +1,1196 @@
+openapi: 3.1.0
+info:
+  title: OpenVietGIS Collaboration Scope API (regions, data branches, feature versions, project lifecycle)
+  version: 0.2.0
+  description: >-
+    SPEC 085 section 07 (regions), 06B (data branches and review), 06A (feature versions) and
+    04A (project publish, clone and lineage), as implemented by apps/api-rust (gis_access.rs,
+    editing.rs, tenancy/lifecycle.rs). UNVERIFIED: written from the Rust handlers without a live
+    contract run; validated by `ovg-ops check-contracts` and tools/check_contracts.py, but not emitted by the SDK generator, so
+    packages/client-sdk/src/collaboration-lifecycle.ts and project-lifecycle.ts are hand-written
+    against it (they are the single client for these routes).
+    Region assignment never grants access; access exists only through an explicit grant rule.
+    A branch merge is the normal changeset commit with a deterministic operation ID, so scope,
+    stale-base, CRS/schema, lease and idempotency outcomes are the commit's. The optional
+    rebase_policy is a versioned profile honoured only by builds that negotiate it; absent, the
+    strict source-revision contract applies and a stale base is a 409. Review approval is bound
+    to the draft revision and the target content revision and never grants write authority.
+    A publication stages a hidden project (status staged) that no list, read or other write path
+    sees; commit publishes it atomically after verifying the staged inventory against the
+    manifest, so an interrupted publish never looks finished. All responses are authorized
+    against current authority; write operations require the CSRF header.
+servers:
+  - url: /api/v1
+paths:
+  /organizations/{organization_id}/projects/{project_id}/access/regions:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listRegions
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Regions with assignments and linked grant rule IDs, content: {application/json: {schema: {$ref: '#/components/schemas/RegionList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateRegion'}}}}
+      responses:
+        '201': {description: Created at boundary revision 1, content: {application/json: {schema: {$ref: '#/components/schemas/RegionRevision'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/mine:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listMyRegions
+      x-required-permission: project.read
+      description: The caller's own active assignments, direct or through a group. No boundary, grant or other assignee is returned; assignment never grants access. expired is true once the assignment or region window has ended.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: The caller's assignments, content: {application/json: {schema: {$ref: '#/components/schemas/MyRegionList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    patch:
+      operationId: updateRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      description: Optimistic on expected_boundary_revision. A boundary change moves linked active rules and bumps the permission epoch in one transaction; archiving requires the region's grants to be revoked first.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateRegion'}}}}
+      responses:
+        '200': {description: New boundary revision, content: {application/json: {schema: {$ref: '#/components/schemas/RegionRevision'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/history:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    get:
+      operationId: listRegionHistory
+      x-required-permission: authorization.manage_grants+project.manage
+      description: The current state followed by the snapshot taken before each update (rename, window, status or boundary), newest first, at most 200 snapshots. Several snapshots can share a boundary_revision.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Boundary history, content: {application/json: {schema: {$ref: '#/components/schemas/RegionHistory'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    post:
+      operationId: assignRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AssignRegion'}}}}
+      responses:
+        '201': {description: Assignment recorded; grants_access is always false, content: {application/json: {schema: {type: object, required: [id, grants_access], properties: {id: {type: string, format: uuid}, grants_access: {const: false}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments/{assignment_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+      - {name: assignment_id, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      operationId: unassignRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Assignment revoked; any access grant is unaffected}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    post:
+      operationId: grantRegionAccess
+      x-required-permission: authorization.manage_grants+project.manage
+      description: Creates an ordinary gis_access rule bound to the region and its boundary revision, with the same action and subject validation as any rule grant.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GrantRegionAccess'}}}}
+      responses:
+        '201': {description: Rule created, content: {application/json: {schema: {type: object, required: [rule_id], properties: {rule_id: {type: string, format: uuid}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listDataBranches
+      x-required-permission: project.read
+      description: Scoped members see only branches they created.
+      security: [{sessionCookie: []}]
+      parameters: [{name: source_id, in: query, required: false, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: 'Up to 200 branches, newest first', content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateDataBranch'}}}}
+      responses:
+        '201': {description: Open branch pinned to the base content and schema revisions, content: {application/json: {schema: {$ref: '#/components/schemas/CreatedDataBranch'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    get:
+      operationId: getDataBranch
+      x-required-permission: project.read
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Branch with its draft operations, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranch'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/draft:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    put:
+      operationId: saveDataBranchDraft
+      x-required-permission: project.edit
+      description: Author only. Replaces the draft under the reviewed draft revision; never writes authoritative data.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SaveBranchDraft'}}}}
+      responses:
+        '200': {description: New draft revision, content: {application/json: {schema: {type: object, required: [id, draft_revision], properties: {id: {type: string, format: uuid}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/compare:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    get:
+      operationId: compareDataBranch
+      x-required-permission: project.edit
+      description: Conflict report from the canonical conflict_rebase against the current target. A report is not write authority.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Draft operation count and rebase report, content: {application/json: {schema: {type: object, required: [id, operations], properties: {id: {type: string, format: uuid}, operations: {type: integer}, report: {type: object, additionalProperties: true}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/merge:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: mergeDataBranch
+      x-required-permission: project.edit
+      description: Submits the draft through the normal changeset commit with operation ID branch-merge-{branch_id}-{draft_revision}. Retrying a merged branch returns the recorded merge without re-running it.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MergeDataBranch'}}}}
+      responses:
+        '200': {description: Merged, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchMerge'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/close:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: closeDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Branch closed; the draft is retained}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/rebase:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: rebaseDataBranch
+      x-required-permission: project.edit
+      description: Re-pins the draft to the current source revision. Refused with 409 (draft preserved) when any touched Feature changed since the base or topology cannot be proven independent. Resets review.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RebaseDataBranch'}}}}
+      responses:
+        '200': {description: New base, content: {application/json: {schema: {type: object, required: [id, draft_revision, base_content_revision, changed], properties: {id: {type: string, format: uuid}, draft_revision: {type: integer}, base_content_revision: {type: string}, changed: {type: boolean}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/review:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: requestDataBranchReview
+      x-required-permission: project.edit
+      description: Owner only. Names the reviewer, who must hold edit authority and may not be the owner; binds the request to the draft revision.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RequestBranchReview'}}}}
+      responses:
+        '200': {description: Review pending, content: {application/json: {schema: {type: object, required: [id, review_status, reviewer_user_id, draft_revision], properties: {id: {type: string, format: uuid}, review_status: {const: pending}, reviewer_user_id: {type: string, format: uuid}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/review/decide:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: decideDataBranchReview
+      x-required-permission: project.edit
+      description: Reviewer only. The decision is bound to the draft revision and the current target content revision; if either moves, the approval no longer admits a merge.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DecideBranchReview'}}}}
+      responses:
+        '200': {description: Decision recorded, content: {application/json: {schema: {type: object, required: [id, review_status, reviewed_content_revision], properties: {id: {type: string, format: uuid}, review_status: {enum: [approved, changes_requested]}, reviewed_content_revision: {type: string}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: rejectDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: false, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {note: {type: string, maxLength: 500}}}}}}
+      responses:
+        '204': {description: Branch rejected; the draft is retained for audit}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: reopenDataBranch
+      x-required-permission: project.edit
+      description: Reopens a closed or rejected branch with a new draft revision and a reset review.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '200': {description: Reopened, content: {application/json: {schema: {type: object, required: [id, status, draft_revision], properties: {id: {type: string, format: uuid}, status: {const: open}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: archiveDataBranch
+      x-required-permission: project.edit
+      description: Hides a non-open branch from the default list; nothing is deleted.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Branch archived}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/transfer:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: transferDataBranch
+      x-required-permission: project.edit
+      description: Changes the owner to a member who holds edit authority; audited.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [owner_id], properties: {owner_id: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: New owner, content: {application/json: {schema: {type: object, required: [id, owner_id], properties: {id: {type: string, format: uuid}, owner_id: {type: string, format: uuid}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/sources/{source_id}/feature-versions:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: source_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: getFeatureVersions
+      x-required-permission: project.read
+      description: Read-only lookup of stable Feature revisions and tombstones from the immutable changeset journal (a POST only because the ID list is a body; it writes nothing). Refused with GIS_SCOPE_DENIED for scoped members, so no version of an out-of-scope Feature is disclosed.
+      security: [{sessionCookie: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [feature_ids], properties: {feature_ids: {type: array, minItems: 1, maxItems: 500, items: {type: string}}}}}}}
+      responses:
+        '200': {description: One item per requested ID, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureVersions'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/capabilities:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getEditingCapabilities
+      x-required-permission: project.read
+      description: Negotiation of the editing profiles, feature flags and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Profiles, flags and limits, content: {application/json: {schema: {$ref: '#/components/schemas/EditingCapabilities'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/batch:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: acquireFeatureSetLease
+      x-required-permission: project.edit
+      description: All-or-nothing 45 s lease for 1..100 features of one source, same token rule as the single-feature lease. If any feature is leased by another actor or token, none is acquired and the 409 FEATURE_LOCKED details list feature_ids. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureSetLeaseRequest'}}}}
+      responses:
+        '200': {description: One lease per distinct requested feature, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, maxItems: 100, items: {type: object, required: [source_id, feature_id, actor_id, actor_name, expires_at], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string}, actor_id: {type: string, format: uuid}, actor_name: {type: string}, expires_at: {type: string, format: date-time}}}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'FEATURE_LOCKED; details.feature_ids lists the conflicting features', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {description: 'LEASE_LIMIT_EXCEEDED; at most 500 active leases per member', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '503': {description: 'LIFECYCLE_BUSY; the source lock was not available within 2 s, retry shortly', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/batch/release:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: releaseFeatureSetLease
+      x-required-permission: project.edit
+      description: Releases the caller's leases (same token) on up to 100 features; features not held by the caller are left untouched.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureSetLeaseRequest'}}}}
+      responses:
+        '200': {description: Released, content: {application/json: {schema: {type: object, required: [released, count], properties: {released: {const: true}, count: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/sources/{source_id}/changesets:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: source_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: listChangesets
+      x-required-permission: project.read
+      description: Newest first, without operation bodies (operations is empty); use getChangeset for the operations. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}]
+      responses:
+        '200': {description: Changesets of the source, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/Changeset'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: commitChangeset
+      x-required-permission: project.edit
+      description: 'Atomic, audited commit of 1..2000 operations against one source, idempotent by operation_id (a retry of the same request returns the same receipt). base_content_revision must be the current source revision unless a rebase_policy is negotiated through getEditingCapabilities. expected_feature_revision on an operation is an opt-in per-feature precondition: absent means no check, null means the feature has no journaled change yet, a UUID must equal the feature_revision from getFeatureVersions; scoped members cannot use it. lease_token is optional: a feature leased by another account or token is refused with 409 FEATURE_LOCKED. Native-CRS sources need acknowledge_native_crs and base_schema_revision.'
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitChangesetRequest'}}}}
+      responses:
+        '201': {description: Committed changeset including its operations, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: 'GIS_SCOPE_DENIED, SOURCE_READ_ONLY, PROJECT_NOT_WRITABLE or REBASE_PROFILE_FORBIDDEN', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'STALE_CONTENT_REVISION, STALE_SCHEMA_REVISION, OPERATION_ID_CONFLICT, FEATURE_EXISTS, NO_MATERIAL_CHANGE, POLYGON_OVERLAP, FEATURE_LOCKED (another account or lease token holds the feature) or FEATURE_REVISION_CONFLICT (details name feature_id, expected_feature_revision and current_feature_revision)', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'NATIVE_CRS_ACK_REQUIRED, UNSUPPORTED_CRS, EMPTY_CHANGESET, CHANGESET_TOO_LARGE, SOURCE_NOT_READY, REBASE_PROFILE_UNSUPPORTED, DUPLICATE_FEATURE_OP, INVALID_GEOMETRY or an invalid body', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/changesets/{changeset_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: changeset_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getChangeset
+      x-required-permission: project.read
+      description: One changeset with its ordered operations (before and after geometry and properties). Scoped members are refused.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: The changeset, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/changesets/{changeset_id}/revert:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: changeset_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: revertChangeset
+      x-required-permission: project.edit
+      description: Commits the inverse of a changeset as a new changeset (the journal is never rewritten). Idempotent by operation_id; operation_ids starting field-sync- or branch-merge- are reserved. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [operation_id], properties: {operation_id: {type: string, minLength: 1, maxLength: 128}, summary: {type: string, maxLength: 500}}}}}}
+      responses:
+        '201': {description: The new reverting changeset, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'STALE_CONTENT_REVISION, OPERATION_ID_CONFLICT, FEATURE_LOCKED or FEATURE_REVISION_CONFLICT', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/activities:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectActivities
+      x-required-permission: project.read
+      description: Edits merged with reviews, newest first, keyset paged. The cursor is bound to the actor, credential and project; an expired or foreign cursor is 422 INVALID_ACTIVITY_CURSOR. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}, {name: cursor, in: query, required: false, schema: {type: string, minLength: 1, maxLength: 512}}]
+      responses:
+        '200': {description: One page, content: {application/json: {schema: {$ref: '#/components/schemas/ActivityPage'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listFeatureLeases
+      x-required-permission: project.read
+      description: Live (unexpired) feature leases of the project, at most 2000. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Live leases, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/FeatureLease'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: acquireFeatureLease
+      x-required-permission: project.edit
+      description: Acquires or renews a 45 second lease on one feature under the source lock. The same account and token renew it; any other holder gives 409 FEATURE_LOCKED. Pass the token as lease_token on commitChangeset. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [source_id, feature_id, token], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string, minLength: 1, maxLength: 128}, token: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: The lease, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureLease'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'FEATURE_LOCKED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/release:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: releaseFeatureLease
+      x-required-permission: project.edit
+      description: Releases the caller's lease on one feature (same token); releasing a lease that is not held is a no-op. Human project members only.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [source_id, feature_id, token], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string, minLength: 1, maxLength: 128}, token: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: Released, content: {application/json: {schema: {type: object, required: [released], properties: {released: {const: true}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: listProjectPublications
+      x-required-permission: organization member
+      description: The caller's own publications, newest first, for recovery after a crash or lost acknowledgement.
+      security: [{sessionCookie: []}]
+      parameters: [{name: status, in: query, required: false, schema: {enum: [staged, committed, aborted]}}]
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Up to 100 publications, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Publication'}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: stageProjectPublication
+      x-required-permission: project.manage (organization or workspace)
+      description: Stages a hidden project and records the manifest. The same operation_id with the same request returns the same publication (200); a different request under that ID is 409 OPERATION_ID_REUSED. At most 5 open publications per caller; expired ones are aborted lazily. Data is then staged through the normal layer and changeset routes, which accept a staged project only for its publisher.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PublishRequest'}}}}
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Replay of an earlier identical request, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '201': {description: Staged, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'OPERATION_ID_REUSED, PROJECT_SLUG_EXISTS or TOO_MANY_OPEN_PUBLICATIONS', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'INVALID_MANIFEST, INVALID_ORIGIN_REF, INVALID_ORIGIN_REVISION or PUBLISH_ASSETS_UNSUPPORTED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /organizations/{organization_id}/project-publications/{publication_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    get:
+      operationId: getProjectPublication
+      x-required-permission: publisher only
+      security: [{sessionCookie: []}]
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Exact publication state, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications/{publication_id}/commit:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    post:
+      operationId: commitProjectPublication
+      x-required-permission: project.manage (re-checked at commit)
+      description: In one transaction verifies that the bound layers equal the manifest and the staged project's active layers, that each source is ready, and that feature count and ID digest match the manifest, then activates the project and records lineage. Retrying with the same bindings returns the committed publication; no data is changed by a refused commit.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitPublication'}}}}
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Committed (or replayed), content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PROJECT_SLUG_EXISTS (taken by another project since staging), PUBLICATION_CRS_MISMATCH, PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications/{publication_id}/abort:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    post:
+      operationId: abortProjectPublication
+      x-required-permission: publisher only
+      description: Idempotent. The staged project becomes deleted and its slug is released; the local project is untouched. A committed publication cannot be aborted (409); archive the project instead.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Aborted, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/clone:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: cloneProject
+      x-required-permission: project.read+project.share on the source, project.manage on the destination
+      description: One-transaction independent copy of the vector catalog (manual, reference and derived sources with fields, features and layers) with its own project ID and preserved feature IDs. History, access rules, map configuration, imported-file sources, rasters and attachments are not copied and are listed in lineage.completeness. Scoped (GIS-restricted) members are refused. A retry with the same operation_id returns the original result (200).
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CloneRequest'}}}}
+      responses:
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Replay of an earlier identical clone, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
+        '201': {description: Cloned, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'OPERATION_ID_REUSED, PROJECT_SLUG_EXISTS or CLONE_SOURCE_CHANGED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'CLONE_TOO_LARGE or invalid body', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /organizations/{organization_id}/projects/{project_id}/lineage:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getProjectLineage
+      x-required-permission: project.read
+      description: Provenance of a published or cloned project; null for a project created natively on the Server. The origin project is named only to callers who can read it themselves.
+      security: [{sessionCookie: []}]
+      responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
+        '200': {description: Lineage or null, content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/ProjectLineage'}, {type: 'null'}]}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    sessionCookie: {type: apiKey, in: cookie, name: openvietgis_session}
+  parameters:
+    OrganizationId: {name: organization_id, in: path, required: true, schema: {type: string, format: uuid}}
+    ProjectId: {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
+    RegionId: {name: region_id, in: path, required: true, schema: {type: string, format: uuid}}
+    BranchId: {name: branch_id, in: path, required: true, schema: {type: string, format: uuid}}
+    PublicationId: {name: publication_id, in: path, required: true, schema: {type: string, format: uuid}}
+    Csrf: {name: X-OpenVietGIS-CSRF, in: header, required: true, schema: {type: string}}
+  responses:
+    Error:
+      description: Denial or failure. Bodies never reveal data outside the caller's scope.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    RateLimited:
+      description: Too many requests (RATE_LIMITED). Retry after the Retry-After seconds; nothing was changed.
+      headers:
+        Retry-After: {description: Seconds to wait, schema: {type: integer}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: Retryable contention or timeout (LIFECYCLE_BUSY when a lock could not be taken within 5 seconds, LIFECYCLE_TIMEOUT when the statement limit was reached). The transaction was rolled back; retry the same request with the same operation_id.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    EditingCapabilities:
+      type: object
+      description: Static values read from the constants and code paths that enforce them. A client must not assume a feature whose flag is false or absent.
+      required: [rebase_profiles, limits, feature_revision_preconditions, feature_set_lease, lease_token, branch_crs_acknowledgement]
+      properties:
+        rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}
+        feature_revision_preconditions: {type: boolean, description: 'EditOperation.expected_feature_revision is honoured (409 FEATURE_REVISION_CONFLICT).'}
+        feature_set_lease:
+          type: object
+          description: The all-or-nothing feature-set lease routes.
+          required: [max_features_per_request, max_active_leases_per_actor]
+          properties:
+            max_features_per_request: {type: integer}
+            max_active_leases_per_actor: {type: integer}
+        lease_token: {type: boolean, description: 'CommitChangesetRequest.lease_token is accepted; false means a commit ignores leases it is not told about.'}
+        branch_crs_acknowledgement: {type: boolean, description: 'Branch merge, rebase and review accept acknowledge_native_crs for native-CRS sources.'}
+        limits:
+          type: object
+          required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features]
+          properties:
+            max_operations_per_commit: {type: integer}
+            max_rebase_operations: {type: integer}
+            max_feature_versions_per_request: {type: integer}
+            max_offline_package_features: {type: integer}
+    EditOperation:
+      type: object
+      additionalProperties: false
+      required: [op_type, feature_id]
+      properties:
+        op_type: {enum: [create, update, delete]}
+        feature_id: {type: string, minLength: 1, maxLength: 128}
+        geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        properties: {oneOf: [{type: object}, {type: 'null'}]}
+        expected_feature_revision:
+          description: 'Opt-in per-feature precondition. Absent means no check. null means the feature has no journaled change yet. A UUID must equal the feature_revision reported by getFeatureVersions. A mismatch is 409 FEATURE_REVISION_CONFLICT. Scoped members are refused (GIS_SCOPE_DENIED).'
+          oneOf: [{type: string, format: uuid}, {type: 'null'}]
+    CommitChangesetRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, base_content_revision, operations]
+      properties:
+        operation_id: {type: string, minLength: 1, maxLength: 128, description: 'Idempotency key, ASCII letters, digits and _ . : -. The prefixes field-sync- and branch-merge- are reserved.'}
+        base_content_revision: {type: string, description: Current content revision of the source unless a rebase_policy is used.}
+        base_schema_revision: {type: string, minLength: 64, maxLength: 64, description: Required for a native-CRS source.}
+        acknowledge_native_crs: {type: integer, description: 'EPSG code of the source native CRS; required before editing a native-CRS source (otherwise 422 NATIVE_CRS_ACK_REQUIRED). An unsupported CRS is 422 UNSUPPORTED_CRS.'}
+        summary: {type: string, maxLength: 500, default: Feature edit}
+        prevent_overlap: {type: boolean, description: 'Polygon sources only, at most 100 operations; refused with a rebase_policy.'}
+        rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Negotiated through getEditingCapabilities; any other value, or any value on a server without the candidate profiles, is 422.'}
+        lease_token: {type: string, format: uuid, description: 'Optional. The token the caller used with acquireFeatureLease or acquireFeatureSetLease; a feature leased by another account or token is 409 FEATURE_LOCKED.'}
+        operations: {type: array, minItems: 1, maxItems: 2000, items: {$ref: '#/components/schemas/EditOperation'}}
+    ChangesetOperation:
+      type: object
+      required: [id, ordinal, op_type, feature_id, before_geometry, after_geometry, before_properties, after_properties, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        ordinal: {type: integer}
+        op_type: {enum: [create, update, delete]}
+        feature_id: {type: string}
+        before_geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        after_geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        before_properties: {oneOf: [{type: object}, {type: 'null'}]}
+        after_properties: {oneOf: [{type: object}, {type: 'null'}]}
+        created_at: {type: string, format: date-time}
+    Changeset:
+      type: object
+      required: [id, organization_id, project_id, source_id, actor_type, actor_id, actor_display_snapshot, operation_id, base_content_revision, resulting_content_revision, base_catalog_revision, resulting_catalog_revision, summary, status, operation_count, audit_event_id, reverted_from_changeset_id, created_at, operations]
+      properties:
+        id: {type: string, format: uuid}
+        organization_id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        actor_type: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_display_snapshot: {type: string}
+        operation_id: {type: string}
+        base_content_revision: {type: string}
+        resulting_content_revision: {type: string}
+        base_catalog_revision: {type: integer}
+        resulting_catalog_revision: {type: integer}
+        summary: {type: string}
+        status: {type: string}
+        operation_count: {type: integer}
+        audit_event_id: {type: string, format: uuid}
+        reverted_from_changeset_id: {oneOf: [{type: string, format: uuid}, {type: 'null'}]}
+        created_at: {type: string, format: date-time}
+        operations: {type: array, items: {$ref: '#/components/schemas/ChangesetOperation'}}
+    FeatureLease:
+      type: object
+      required: [source_id, feature_id, actor_id, actor_name, expires_at]
+      properties:
+        source_id: {type: string, format: uuid}
+        feature_id: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_name: {type: string}
+        expires_at: {type: string, format: date-time}
+    Activity:
+      type: object
+      required: [id, actor_type, actor_id, actor_display, event_kind, resource_type, resource_id, revision_ref, summary, metadata, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        actor_type: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_display: {type: string}
+        event_kind: {type: string}
+        resource_type: {type: string}
+        resource_id: {type: string, format: uuid}
+        revision_ref: {oneOf: [{type: string}, {type: 'null'}]}
+        summary: {type: string}
+        metadata: {type: object}
+        created_at: {type: string, format: date-time}
+    ActivityPage:
+      type: object
+      required: [items, cutoff, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Activity'}}
+        cutoff: {type: string, format: date-time}
+        next_cursor: {oneOf: [{type: string}, {type: 'null'}]}
+    FeatureSetLeaseRequest:
+      type: object
+      additionalProperties: false
+      required: [source_id, feature_ids, token]
+      properties:
+        source_id: {type: string, format: uuid}
+        feature_ids: {type: array, minItems: 1, maxItems: 100, items: {type: string, minLength: 1, maxLength: 128}}
+        token: {type: string, format: uuid}
+    Error:
+      type: object
+      description: 'Standard envelope for coded errors: code (stable, for example PROJECT_SLUG_EXISTS, RATE_LIMITED, LIFECYCLE_BUSY, LIFECYCLE_TIMEOUT), message and optional details. Authorization and lookup failures return a plain detail string.'
+      properties:
+        code: {type: string}
+        message: {type: string}
+        details: {description: Optional structured context}
+        detail: {type: string}
+        request_id: {type: [string, 'null']}
+      additionalProperties: true
+    Boundary:
+      type: object
+      description: GeoJSON Polygon or MultiPolygon in EPSG:4326; the server validates it and rejects empty, invalid or out-of-range geometry.
+      required: [type, coordinates]
+      properties: {type: {enum: [Polygon, MultiPolygon]}, coordinates: {type: array}}
+    RegionAssignment:
+      type: object
+      required: [id, user_id, group_id, valid_from, valid_until]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: [string, 'null'], format: uuid}
+        group_id: {type: [string, 'null'], format: uuid}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+    Region:
+      type: object
+      required: [id, code, name, crs_code, boundary, boundary_revision, status, valid_from, valid_until, assignments, grant_rule_ids]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        crs_code: {const: 4326}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        boundary_revision: {type: integer, minimum: 1}
+        status: {type: string}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        assignments: {type: array, items: {$ref: '#/components/schemas/RegionAssignment'}}
+        grant_rule_ids: {type: array, items: {type: string, format: uuid}}
+    RegionList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/Region'}}}
+    MyRegion:
+      type: object
+      required: [id, assignment_id, code, name, valid_from, valid_until, expired]
+      properties:
+        id: {type: string, format: uuid, description: Region id}
+        assignment_id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        expired: {type: boolean}
+    MyRegionList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/MyRegion'}}}
+    RegionHistoryItem:
+      type: object
+      required: [boundary_revision, current, name, status, boundary, valid_from, valid_until, replaced_by, replaced_at]
+      properties:
+        boundary_revision: {type: integer, minimum: 1}
+        current: {type: boolean}
+        name: {type: string}
+        status: {enum: [active, archived]}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this state; null for the current state}
+        replaced_at: {type: [string, 'null'], format: date-time}
+    RegionHistory:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/RegionHistoryItem'}}}
+    RegionRevision:
+      type: object
+      required: [id, boundary_revision]
+      properties: {id: {type: string, format: uuid}, boundary_revision: {type: integer}}
+    CreateRegion:
+      type: object
+      additionalProperties: false
+      required: [code, name, boundary]
+      properties:
+        code: {type: string}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+    UpdateRegion:
+      type: object
+      additionalProperties: false
+      required: [expected_boundary_revision]
+      properties:
+        expected_boundary_revision: {type: integer}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        status: {enum: [archived, active], description: Archive needs every grant revoked first; active restores an archived region}
+        valid_from: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
+        clear_valid_from: {type: boolean, default: false, description: Remove the start of the window; 422 if valid_from is also given}
+        clear_valid_until: {type: boolean, default: false, description: Remove the end of the window; 422 if valid_until is also given}
+    AssignRegion:
+      type: object
+      additionalProperties: false
+      description: Exactly one of user_id or group_id.
+      properties:
+        user_id: {type: string, format: uuid}
+        group_id: {type: string, format: uuid}
+        valid_until: {type: [string, 'null'], format: date-time}
+    GrantRegionAccess:
+      type: object
+      additionalProperties: false
+      description: Exactly one of user_id or group_id, plus a layer and one or more actions.
+      required: [layer_id, actions]
+      properties:
+        user_id: {type: string, format: uuid}
+        group_id: {type: string, format: uuid}
+        layer_id: {type: string, format: uuid}
+        actions: {type: array, minItems: 1, items: {type: string}}
+    DataBranchSummary:
+      type: object
+      required: [id, source_id, name, base_content_revision, status, draft_revision, operation_count, created_by, created_by_display, created_at, updated_at, merged_changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string}
+        status: {enum: [open, merged, closed, rejected]}
+        draft_revision: {type: integer}
+        operation_count: {type: integer}
+        created_by: {type: string, format: uuid}
+        created_by_display: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        merged_changeset_id: {type: [string, 'null'], format: uuid}
+        owner_id: {type: string, format: uuid}
+        review_required: {type: boolean}
+        review_status: {enum: [none, pending, approved, changes_requested]}
+        reviewer_user_id: {type: [string, 'null'], format: uuid}
+        archived_at: {type: [string, 'null'], format: date-time}
+    DataBranchList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/DataBranchSummary'}}}
+    DataBranch:
+      type: object
+      required: [id, source_id, base_content_revision, base_schema_revision, status, draft_revision, operations, created_by, merged_changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        base_content_revision: {type: string}
+        base_schema_revision: {type: string}
+        status: {enum: [open, merged, closed, rejected]}
+        draft_revision: {type: integer}
+        operations: {type: array, description: Changeset commit operations, items: {type: object, additionalProperties: true}}
+        created_by: {type: string, format: uuid}
+        merged_changeset_id: {type: [string, 'null'], format: uuid}
+        owner_id: {type: string, format: uuid}
+        review_required: {type: boolean}
+        review_status: {enum: [none, pending, approved, changes_requested]}
+        reviewer_user_id: {type: [string, 'null'], format: uuid}
+        reviewed_draft_revision: {type: [integer, 'null']}
+        reviewed_content_revision: {type: [string, 'null']}
+        stored_crs: {type: [integer, 'null'], description: Source CRS recorded at creation; a merge or re-pin is refused (409 BRANCH_CRS_CHANGED) if the source CRS differs}
+    CreatedDataBranch:
+      type: object
+      required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision, review_required, stored_crs]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string}
+        base_schema_revision: {type: string}
+        status: {const: open}
+        draft_revision: {const: 1}
+        review_required: {type: boolean}
+        stored_crs: {type: integer}
+    CreateDataBranch:
+      type: object
+      additionalProperties: false
+      required: [source_id, name]
+      properties:
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string, description: Defaults to the source's current content revision}
+        require_review: {type: boolean, default: false, description: When true a merge needs an approval bound to the draft and target revisions}
+    SaveBranchDraft:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, operations]
+      properties:
+        expected_draft_revision: {type: integer}
+        operations: {type: array, maxItems: 2000, items: {type: object, additionalProperties: true}}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
+    DraftCrsDeclaration:
+      type: integer
+      description: The CRS the draft geometry is in. Required, and must equal the source's native EPSG, when the source is an extended native VN-2000 layer (XY is easting/northing in metres); otherwise 422 NATIVE_CRS_ACK_REQUIRED. Refused with 422 UNSUPPORTED_CRS for any other source. A branch whose creation CRS differs from the source's current CRS is refused with 409 BRANCH_CRS_CHANGED before the declaration is considered.
+    MergeDataBranch:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision]
+      properties:
+        expected_draft_revision: {type: integer}
+        summary: {type: string, maxLength: 500}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
+        rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Versioned rebase profile; honoured only by builds that negotiate it (otherwise 422). Absent keeps the strict contract.'}
+    RebaseDataBranch:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, expected_current_content_revision]
+      properties:
+        expected_draft_revision: {type: integer}
+        expected_current_content_revision: {type: string}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
+    RequestBranchReview:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, reviewer_user_id]
+      properties:
+        expected_draft_revision: {type: integer}
+        reviewer_user_id: {type: string, format: uuid}
+    DecideBranchReview:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {enum: [approved, changes_requested]}
+        note: {type: string, maxLength: 500}
+    FeatureVersion:
+      type: object
+      required: [feature_id, exists, tombstone, feature_revision, last_op, content_revision_at_change, created_generation]
+      properties:
+        feature_id: {type: string}
+        exists: {type: boolean}
+        tombstone: {type: boolean, description: The last journaled change deleted the Feature}
+        feature_revision: {type: [string, 'null'], description: 'Opaque: the last changeset that touched the Feature, null for the source baseline'}
+        last_op: {enum: [create, update, delete, null]}
+        content_revision_at_change: {type: [string, 'null']}
+        created_generation: {type: integer, description: Advances when a deleted ID is recreated}
+    FeatureVersions:
+      type: object
+      required: [source_id, content_revision, schema_revision, items]
+      properties:
+        source_id: {type: string, format: uuid}
+        content_revision: {type: string}
+        schema_revision: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/FeatureVersion'}}
+    PublishManifestLayer:
+      type: object
+      additionalProperties: false
+      required: [local_layer_id, name, feature_count, stored_crs, ids_sha256]
+      properties:
+        local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
+        name: {type: string, minLength: 1, maxLength: 200}
+        feature_count: {type: integer, minimum: 0, maximum: 10000000}
+        stored_crs: {type: integer, minimum: 1, description: 'CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs, and 422 PUBLICATION_CRS_MISSING for a publication staged before this field existed (abort it and stage again)'}
+        ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
+    PublishRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, name, slug, origin_ref, manifest]
+      properties:
+        operation_id: {type: string, format: uuid}
+        workspace_id: {type: [string, 'null'], format: uuid}
+        name: {type: string, minLength: 1, maxLength: 200}
+        slug: {type: string, maxLength: 120}
+        origin_ref: {type: string, minLength: 1, maxLength: 200, description: Opaque local project identity}
+        origin_revision: {type: string, maxLength: 64}
+        manifest:
+          type: object
+          additionalProperties: false
+          required: [layers]
+          properties:
+            layers: {type: array, minItems: 1, maxItems: 200, items: {$ref: '#/components/schemas/PublishManifestLayer'}}
+            assets: {type: array, maxItems: 0, description: 'Asset transfer is not supported yet; a non-empty list is 422 PUBLISH_ASSETS_UNSUPPORTED'}
+    LayerBinding:
+      type: object
+      additionalProperties: false
+      required: [local_layer_id, layer_id]
+      properties:
+        local_layer_id: {type: string}
+        layer_id: {type: string, format: uuid, description: Layer created in the staged project}
+    CommitPublication:
+      type: object
+      additionalProperties: false
+      required: [layers]
+      properties:
+        layers: {type: array, minItems: 1, maxItems: 200, items: {$ref: '#/components/schemas/LayerBinding'}}
+    Publication:
+      type: object
+      required: [id, project_id, operation_id, origin_ref, status, manifest, layer_map, expires_at, created_at, committed_at, aborted_at]
+      properties:
+        id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        operation_id: {type: string, format: uuid}
+        origin_ref: {type: string}
+        status: {enum: [staged, committed, aborted]}
+        manifest: {type: object, additionalProperties: true}
+        layer_map: {type: [array, 'null'], items: {type: object, additionalProperties: true}}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        committed_at: {type: [string, 'null'], format: date-time}
+        aborted_at: {type: [string, 'null'], format: date-time}
+    CloneRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, name, slug]
+      properties:
+        operation_id: {type: string, format: uuid}
+        workspace_id: {type: [string, 'null'], format: uuid}
+        name: {type: string, minLength: 1, maxLength: 200}
+        slug: {type: string, maxLength: 120}
+        relation: {enum: [clone, fork], default: clone, description: 'fork records the copy as a linked fork of its origin in lineage; the copy, the scoped-member refusal and the limits are identical. Reusing an operation_id with a different relation is 409 OPERATION_ID_REUSED.'}
+    ProjectLineage:
+      type: object
+      required: [project_id, relation, origin_kind, origin_ref, origin_project_id, origin_visible, origin_revision, operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at]
+      properties:
+        project_id: {type: string, format: uuid}
+        relation: {enum: [publish, clone, fork]}
+        origin_kind: {enum: [local, project]}
+        origin_ref: {type: [string, 'null']}
+        origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller cannot read the origin project}
+        origin_visible: {type: boolean}
+        origin_revision: {type: [string, 'null']}
+        operation_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        feature_id_policy: {const: preserve}
+        layer_map: {type: array, items: {type: object, additionalProperties: true}}
+        completeness: {type: object, additionalProperties: true}
+        created_at: {type: string, format: date-time}
+    CloneResult:
+      type: object
+      required: [project, lineage, replayed]
+      properties:
+        project: {type: object, required: [id, organization_id, workspace_id, name, slug, status], properties: {id: {type: string, format: uuid}, organization_id: {type: string, format: uuid}, workspace_id: {type: [string, 'null'], format: uuid}, name: {type: string}, slug: {type: string}, status: {const: active}}}
+        lineage: {$ref: '#/components/schemas/ProjectLineage'}
+        replayed: {type: boolean}
+    DataBranchMerge:
+      type: object
+      required: [id, status, changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        status: {const: merged}
+        changeset_id: {type: [string, 'null'], format: uuid}
+        changeset: {type: object, additionalProperties: true, description: Absent when a recorded merge is replayed after a lost acknowledgement}

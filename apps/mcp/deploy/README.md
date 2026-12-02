@@ -4,14 +4,15 @@
    the administrator workflow. The JSON files are individual examples, not a replacement realm.
    Use exact Claude callback and PKCE S256, authorization code only, consent enabled, short access
    tokens, no implicit/direct/service grants. Never expose the existing GIS web client secret.
-3. Verify the actual signed Keycloak access token has issuer, resource audience, allowed azp,
+3. Verify (`ovg-mcp-verify keycloak-token < token`, after `ovg-mcp-verify live-contract --expect-mcp`) the actual signed Keycloak access token has issuer, resource audience, allowed azp,
    gis:live scope, subject and expiry; test a wrong client/audience and logged-out user.
    Confirm MCP resource discovery, client discovery and a real Claude authorization-code exchange.
-4. Run a single non-root process at loopback port 9187 using the pinned uv environment:
-   uvicorn --factory remote_server:create_from_env --host 127.0.0.1 --port 9187 --workers 1 --no-access-log
-   Set remote.env.example values through the service environment, no provider secrets required
-   by the resource server. Verify loopback Core API 8019 is the correct trusted service.
-5. Add reviewed Nginx locations in canonical openvietgis.cloud HTTPS configuration; define
+4. Run a single non-root process of the native `openvietgis-mcp-rust` binary on loopback port 9188
+   (unit example: `apps/mcp-rust/deploy/openvietgis-mcp.service.example`). Set the variables of
+   `remote.env.example` (OVG_OIDC_ISSUER, OVG_MCP_RESOURCE, OVG_MCP_OAUTH_CLIENTS, OVG_OIDC_JWKS_URL) through
+   the service environment, no provider secrets are required by the resource server. The default is the restricted
+   live-only tool profile, OVG_MCP_FULL_TOOLS=1 (exactly) enables every native tool, as the retired Python server did; OVG_MCP_LISTEN must stay loopback. Verify loopback Core API 8019 is the trusted service.
+5. Add reviewed Nginx locations (`apps/mcp-rust/deploy/nginx.mcp.locations.example.conf`) in canonical openvietgis.cloud HTTPS configuration; define
    appropriate per-source request zones and monitor quotas. Test configuration and rollback before
    reload. Do not add /mcp to the legacy host. TLS and DNS already exist; not enabled by this branch.
 6. Integrate the first-party panel using the section below; deploy frontend through the normal

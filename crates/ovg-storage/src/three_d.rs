@@ -311,11 +311,12 @@ async fn scene_audit(
     version: i32,
     input: &SceneWrite,
 ) -> Result<(), SceneStoreError> {
+    let actor_display = edit.display_or(actor_display).to_owned();
     sqlx::query(
         "INSERT INTO audit.audit_events (
             id,organization_id,actor_type,actor_id,actor_display_snapshot,
             action,resource_type,resource_id,outcome,metadata,created_at
-         ) VALUES ($1,$2,'human',$3,$4,'3d.scene.save','scene_3d',$5,
+         ) VALUES ($1,$2,$8,$3,$4,'3d.scene.save','scene_3d',$5,
                    'success',$6,$7)",
     )
     .bind(Uuid::new_v4())
@@ -325,6 +326,7 @@ async fn scene_audit(
     .bind(scene_id)
     .bind(json!({"version":version,"name":input.name,"profile":input.profile}))
     .bind(Utc::now())
+    .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
     .map_err(scene_db)?;

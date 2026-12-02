@@ -323,6 +323,13 @@ fn enrolled(kind: &str, org: Uuid, project: Uuid, user: Uuid, device: Uuid) -> b
         .filter(|s| s.len() <= 65536)
         .is_some_and(|s| s.split(',').any(|entry| entry.trim() == wanted))
 }
+/// Per-action lease claims `(can_create, can_delete, can_export)`. Never broader than the edit claim: create is what
+/// an edit lease already allowed (the host now enforces it per action), delete needs an edit lease and the human
+/// session's own `can_delete`. There is no export permission in the session capabilities, so it stays false (the
+/// host denies absent claims).
+pub(crate) fn lease_action_claims(request_edit: bool, capabilities: &Value) -> (bool, bool, bool) {
+    (request_edit, request_edit && capabilities["can_delete"] == true, false)
+}
 fn edit_enrolled(context: &Context) -> bool {
     std::env::var("OVG_DESKTOP_ONLINE_EDIT_ENABLED").as_deref() == Ok("1")
         && enrolled(
@@ -522,11 +529,14 @@ async fn bootstrap(
         return Err(invalid());
     }
     let scope = context.scope();
+    let (can_create, can_delete, can_export) =
+        lease_action_claims(input.request_edit, &session["capabilities"]);
     let claims = json!({
         "version":1,"scope":scope,"key_id":key_id,
         "package_digest":hex::encode(Sha256::digest(&package)),
         "permission_epoch":epoch,"issued_ms":now,"expires_ms":expires,
-        "can_edit":input.request_edit
+        "can_edit":input.request_edit,
+        "can_create":can_create,"can_delete":can_delete,"can_export":can_export
     });
     let payload = serde_json::to_vec(&claims).map_err(|_| unavailable())?;
     let signature = signer.sign(&payload).to_bytes();
@@ -665,6 +675,7 @@ async fn commit(
                 base_content_revision: body.base_content_revision,
                 base_schema_revision: body.base_schema_revision,
                 acknowledge_native_crs: None,
+                lease_token: None,
                 summary: "Desktop managed edit".into(),
                 operations: body.operations,
             },
@@ -729,6 +740,7 @@ async fn historical_receipt(
                 base_content_revision: body.base_content_revision,
                 base_schema_revision: body.base_schema_revision,
                 acknowledge_native_crs: None,
+                lease_token: None,
                 summary: "Desktop managed edit".into(),
                 operations: body.operations,
             },
@@ -783,6 +795,7 @@ async fn historical_prepare(
                 base_content_revision: body.base_content_revision,
                 base_schema_revision: body.base_schema_revision,
                 acknowledge_native_crs: None,
+                lease_token: None,
                 summary: "Desktop managed edit".into(),
                 operations: body.operations,
             },
@@ -799,6 +812,14 @@ async fn historical_prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lease_action_claims_never_exceed_the_edit_claim() {
+        let caps = json!({"can_read":true,"can_edit":true,"can_delete":true});
+        assert_eq!(lease_action_claims(false, &caps), (false, false, false), "read lease carries no action");
+        assert_eq!(lease_action_claims(true, &caps), (true, true, false), "export is never granted");
+        assert_eq!(lease_action_claims(true, &json!({"can_edit":true})), (true, false, false), "delete needs its own permission");
+        assert_eq!(lease_action_claims(true, &json!({"can_delete":"true"})), (true, false, false), "only boolean true");
+    }
     #[test]
     fn managed_identity_is_deterministic_and_changes_with_each_authority_dimension() {
         let ids = [

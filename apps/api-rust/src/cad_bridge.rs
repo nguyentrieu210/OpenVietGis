@@ -535,9 +535,8 @@ async fn list_conversions(
 ) -> Result<Json<Value>, Failure> {
     let (mut parts, _) = request.into_parts();
     let session = authenticate_actor(&state, &mut parts, &org).await?;
-    let Some(mut scope) =
-        edit_auth::open(&state, &session, &org, &proj, Guard::ReadScopedAllowed).await?
-    else {
+    // FastAPI `SAFE_GET` has no CAD route: scoped (GIS ACL) accounts are denied.
+    let Some(mut scope) = edit_auth::open(&state, &session, &org, &proj, Guard::Read).await? else {
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Read).await?;
@@ -1615,8 +1614,8 @@ async fn authorize_cogo<T: serde::de::DeserializeOwned>(
 ) -> Result<T, Failure> {
     let (session, headers, body) = authenticate_json(state, request, org).await?;
     actor_csrf(state, &session, &headers)?;
-    let Some(mut scope) =
-        edit_auth::open(state, &session, org, proj, Guard::ReadScopedAllowed).await?
+    // FastAPI `SAFE_POST` has no COGO route: scoped (GIS ACL) accounts are denied.
+    let Some(mut scope) = edit_auth::open(state, &session, org, proj, Guard::ScopedDenied).await?
     else {
         return Err(EditError::InvalidRequest.into());
     };

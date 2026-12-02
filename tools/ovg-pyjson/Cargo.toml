@@ -1,0 +1,11 @@
+[package]
+name = "ovg-pyjson"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Order-preserving JSON value that reproduces CPython json.dumps output for the Rust replacements of OpenVietGIS Python tools (UNVERIFIED until built)"
+
+[lints]
+workspace = true

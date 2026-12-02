@@ -4,39 +4,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/api-rust apps/api-rust
-COPY apps/api/openvietgis_api/adapters/formats/raster_worker.py apps/api/openvietgis_api/adapters/formats/raster_worker.py
-COPY apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
 COPY crates crates
 COPY tools/qgis-packager-rust tools/qgis-packager-rust
 COPY tools/qgis-parity tools/qgis-parity
 COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
+# Native migration inputs for docker-compose.native.yml (ovg-migrate replaces alembic).
+COPY apps/api/migrations/sql apps/api/migrations/sql
+COPY modules/house_numbering/migrations/sql modules/house_numbering/migrations/sql
 COPY apps/api/openvietgis_api/domains/platform_errors.py apps/api/openvietgis_api/domains/platform_errors.py
 COPY apps/api/openvietgis_api/domains/tenancy/domain.py apps/api/openvietgis_api/domains/tenancy/domain.py
 COPY apps/api/openvietgis_api/domains/authorization/context.py apps/api/openvietgis_api/domains/authorization/context.py
 COPY apps/api/openvietgis_api/domains/spatial/crs.py apps/api/openvietgis_api/domains/spatial/crs.py
 COPY apps/api/openvietgis_api/domains/spatial/domain.py apps/api/openvietgis_api/domains/spatial/domain.py
 COPY apps/api/openvietgis_api/domains/editing/domain.py apps/api/openvietgis_api/domains/editing/domain.py
-COPY apps/api/openvietgis_api/domains/transfers/domain.py apps/api/openvietgis_api/domains/transfers/domain.py
-COPY apps/api/openvietgis_api/domains/transfers/ports.py apps/api/openvietgis_api/domains/transfers/ports.py
 COPY apps/api/openvietgis_api/domains/cad/domain.py apps/api/openvietgis_api/domains/cad/domain.py
 COPY apps/api/openvietgis_api/domains/cad/georeference.py apps/api/openvietgis_api/domains/cad/georeference.py
 COPY apps/api/openvietgis_api/adapters/cad/dxf_codec.py apps/api/openvietgis_api/adapters/cad/dxf_codec.py
 COPY apps/api/openvietgis_api/adapters/cad/native_delta.py apps/api/openvietgis_api/adapters/cad/native_delta.py
-COPY apps/api/openvietgis_api/adapters/formats/wkt_crs.py apps/api/openvietgis_api/adapters/formats/wkt_crs.py
-COPY apps/api/openvietgis_api/adapters/formats/geojson.py apps/api/openvietgis_api/adapters/formats/geojson.py
-COPY apps/api/openvietgis_api/adapters/formats/geopackage.py apps/api/openvietgis_api/adapters/formats/geopackage.py
-COPY apps/api/openvietgis_api/adapters/formats/shapefile_zip.py apps/api/openvietgis_api/adapters/formats/shapefile_zip.py
-COPY apps/api/openvietgis_api/adapters/formats/postgis_sql.py apps/api/openvietgis_api/adapters/formats/postgis_sql.py
-COPY apps/api/openvietgis_api/adapters/formats/offline_snapshot.py apps/api/openvietgis_api/adapters/formats/offline_snapshot.py
-COPY apps/api/openvietgis_api/domains/integration_hub/sync_diff.py apps/api/openvietgis_api/domains/integration_hub/sync_diff.py
-COPY apps/api/openvietgis_api/domains/external_sources/domain.py apps/api/openvietgis_api/domains/external_sources/domain.py
-COPY apps/api/openvietgis_api/domains/external_sources/provider.py apps/api/openvietgis_api/domains/external_sources/provider.py
-COPY apps/api/openvietgis_api/domains/external_sources/tile_provider.py apps/api/openvietgis_api/domains/external_sources/tile_provider.py
-COPY apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py
-COPY apps/api/openvietgis_api/domains/external_sources/cog_provider.py apps/api/openvietgis_api/domains/external_sources/cog_provider.py
-COPY apps/api/openvietgis_api/adapters/http/external_provider_transport.py apps/api/openvietgis_api/adapters/http/external_provider_transport.py
 # Preserve the existing core-only staging profile; the full candidate enables
 # the same house-numbering feature as the observed live Rust service.
 ARG OVG_RUST_PROFILE=core
@@ -49,19 +35,29 @@ RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/reg
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \
     esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust \
     && CARGO_TARGET_DIR=/src/target cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
-    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker
+    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker \
+    && CARGO_TARGET_DIR=/src/target cargo build --locked --release -p ovg-storage --bin ovg-migrate \
+    && install -m 0755 /src/target/release/ovg-migrate /out/ovg-migrate
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-gdal python3-numpy python3-pil python3-pyshp fonts-dejavu-core python3-venv \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-numpy fonts-dejavu-core python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/ovg-cad-venv \
-    && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf>=1.4.5" "pyshp==3.1.9" \
-    && useradd --system --uid 10001 --create-home openvietgis \
+    && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf==1.4.5" \
+    && groupadd --system --gid 10001 openvietgis \
+    && useradd --system --uid 10001 --gid 10001 --create-home openvietgis \
     && install -d -o openvietgis -g openvietgis -m 0700 /var/lib/openvietgis/artifacts
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
-ENV OPENVIETGIS_VECTOR_CODEC_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
 COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
-USER openvietgis
+# Native migration runner (SPEC 085): the release `migrate` service runs this image with
+# `ovg-migrate`; it reads the pinned SQL histories below, never Python/Alembic.
+COPY --from=build /out/ovg-migrate /usr/local/bin/ovg-migrate
+COPY apps/api/migrations/sql /app/apps/api/migrations/sql
+COPY modules/house_numbering/manifest.json /app/modules/house_numbering/manifest.json
+COPY modules/house_numbering/migrations/sql /app/modules/house_numbering/migrations/sql
+# Numeric so an orchestrator can verify non-root. Every worker (raster, CAD, provider, field,
+# connector) is a child of this process and inherits it; none drops privileges itself.
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/openvietgis-api-rust"]

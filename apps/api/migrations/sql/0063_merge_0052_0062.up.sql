@@ -1,0 +1,3 @@
+-- revision: 0063_merge_0052_0062
+-- down_revision: 0052_relation_write_scope, 0062_etl_job_delegations
+-- Draft converted from versions/0063_merge_0052_0062.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

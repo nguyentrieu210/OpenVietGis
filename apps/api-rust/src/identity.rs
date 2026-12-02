@@ -614,6 +614,8 @@ fn make_csrf_token(session_token: &str, secret: &str) -> Result<String, AppError
 }
 
 const OIDC_TX_COOKIE_NAME: &str = "ovg_oidc_tx";
+/// Starlette `SessionMiddleware` cookie of the retired FastAPI OIDC flow.
+const LEGACY_OIDC_STATE_COOKIE: &str = "ovg_oidc_state";
 const OIDC_TX_TTL_SECONDS: i64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -893,7 +895,17 @@ async fn begin_login(
         OIDC_TX_TTL_SECONDS,
         state.config.session_cookie_secure,
     );
-    redirect_response(auth_url.as_str(), &[tx_cookie])
+    let mut cookies = vec![tx_cookie];
+    // A FastAPI session cookie (`ovg_oidc_state`) cannot complete a Rust transaction; drop it.
+    if session_cookie(&headers, LEGACY_OIDC_STATE_COOKIE).is_some() {
+        cookies.push(format_cookie(
+            LEGACY_OIDC_STATE_COOKIE,
+            "",
+            0,
+            state.config.session_cookie_secure,
+        ));
+    }
+    redirect_response(auth_url.as_str(), &cookies)
 }
 
 async fn complete_login(

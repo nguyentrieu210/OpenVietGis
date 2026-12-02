@@ -15,6 +15,8 @@ function loopbackPort(name: string, fallback: number, legacyName: string): numbe
 }
 
 export function makeConfig(bootstrap = false) {
+  // Same disposable test secret tools/native-dev-runtime.mjs gives the API; the bootstrap spec reads it.
+  process.env.OPENVIETGIS_BOOTSTRAP_SECRET ??= "openvietgis-test-bootstrap-secret";
   const apiPort = loopbackPort("OPENVIETGIS_E2E_API_PORT", 8000, "OVG_E2E_API_PORT");
   const webPort = loopbackPort("OPENVIETGIS_E2E_WEB_PORT", 5178, "OVG_E2E_WEB_PORT");
   const oidcPort = loopbackPort("OPENVIETGIS_E2E_OIDC_PORT", 18080, "OVG_E2E_KEYCLOAK_PORT");
@@ -58,14 +60,15 @@ export function makeConfig(bootstrap = false) {
       timeout: 120_000
     }] : []),
     {
+      // SPEC 085: the E2E API is the Rust binary. The launcher migrates the dedicated test
+      // database with the native runner, seeds the installation marker and starts openvietgis-api-rust.
       command:
-        "uv run --project apps/api python -m tools.seed_identity_e2e" +
-        (bootstrap ? " --uninitialized" : "") + " && " +
-        "uv run --project apps/api uvicorn openvietgis_api.main:app " +
-        `--app-dir apps/api --host 127.0.0.1 --port ${apiPort} --no-access-log`,
+        `"${execPath}" tools/native-dev-runtime.mjs api --environment test --port ${apiPort} --migrate --seed-e2e` +
+        (bootstrap ? " --uninitialized" : ""),
       url: apiBase + "/api/v1/health/ready",
       reuseExistingServer: false,
-      timeout: 60_000,
+      // A cold `cargo run` compiles the migration runner and the API before it serves.
+      timeout: 900_000,
       env: {
         OPENVIETGIS_WEB_BASE_URL: webBase,
         OPENVIETGIS_API_PUBLIC_BASE_URL: apiBase,

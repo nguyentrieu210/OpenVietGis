@@ -20,6 +20,7 @@ pub(crate) mod external_sources;
 pub(crate) mod field_offline;
 pub mod field_snapshot;
 mod field_worker;
+pub mod forwarded;
 pub(crate) mod gis_access;
 #[cfg(feature = "house-numbering")]
 pub(crate) mod house_numbering;

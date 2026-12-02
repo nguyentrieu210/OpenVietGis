@@ -23,8 +23,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::raster_policy::{valid_geotiff_magic, validate_store_intent, RasterMethod, StoreIntent};
 use crate::transfers::store::multipart_parts;
 use crate::AppState;
@@ -147,21 +146,6 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-pub(crate) fn worker_nonroot() -> bool {
-    // Production image runs UID 10001. Fail closed rather than launch a codec
-    // as root if an operator overrides that security boundary.
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status.lines().find_map(|line| {
-                line.strip_prefix("Uid:")
-                    .and_then(|uid| uid.split_whitespace().nth(1))
-                    .and_then(|uid| uid.parse::<u32>().ok())
-            })
-        })
-        .is_some_and(|uid| uid != 0)
 }
 
 async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
@@ -388,7 +372,7 @@ fn parse_method(method: &str) -> Result<RasterMethod> {
 
 async fn authorize<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: (Uuid, Uuid),
     write: bool,
 ) -> Result<ProjectRead<'a>> {
@@ -397,16 +381,31 @@ async fn authorize<'a>(
     } else {
         ProjectReadPolicy::Unrestricted
     };
-    Ok(project_read(state, auth, ids.0, ids.1, policy).await?)
+    Ok(read_as(state, auth, ids.0, ids.1, policy).await?)
+}
+
+/// FastAPI `terrain_preview`: the project scope is authorized first, then machine principals
+/// are refused with 403.
+async fn human_only(
+    state: &AppState,
+    auth: &ReadActor,
+    ids: (Uuid, Uuid),
+    message: &str,
+) -> Result<()> {
+    if auth.is_human() {
+        return Ok(());
+    }
+    authorize(state, auth, ids, false).await?.commit().await?;
+    Err(detail(StatusCode::FORBIDDEN, message))
 }
 
 async fn analyze(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     authorize(&state, &auth, ids, false).await?.commit().await?;
     let _permit = gate()?;
     let (kind, data) = body(req, 65 * MIB).await?;
@@ -457,12 +456,20 @@ async fn analyze(
 
 async fn georeference(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
     use sha2::{Digest, Sha256};
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
+    // Rust-only route (no FastAPI counterpart): machine principals are not granted it.
+    human_only(
+        &state,
+        &auth,
+        ids,
+        "Georeferencing requires human project access",
+    )
+    .await?;
     authorize(&state, &auth, ids, false).await?.commit().await?;
     let _permit = gate()?;
     let (kind, data) = body(req, 33 * MIB).await?;
@@ -707,11 +714,11 @@ async fn read_tiles(scratch: &Scratch, manifest: Value, cog_len: usize) -> Resul
 
 async fn store(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<(StatusCode, Json<Value>)> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     let mut edit = authorize(&state, &auth, ids, true).await?;
     check_quota(&mut edit, 0).await?;
     edit.commit().await?;
@@ -833,6 +840,7 @@ async fn store(
             ));
         }
     }
+    let actor_id = edit.actor_id();
     let value = raster::insert_layer(
         &mut edit,
         NewRaster {
@@ -840,7 +848,7 @@ async fn store(
             metadata,
             cog,
             tiles,
-            actor_id: auth.actor_id(),
+            actor_id,
             actor_display: auth.display_name().to_owned(),
         },
     )
@@ -851,11 +859,11 @@ async fn store(
 
 async fn report(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     let mut read = authorize(&state, &auth, ids, false).await?;
     let _permit = gate()?;
     let (kind, bytes) = body(req, MIB).await?;
@@ -957,12 +965,19 @@ struct TerrainProfile {
 
 async fn terrain(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((org, project, layer)): Path<(Uuid, Uuid, Uuid)>,
     input: std::result::Result<Json<TerrainProfile>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, &headers)?;
+    human_only(
+        &state,
+        &auth,
+        (org, project),
+        "Terrain preview requires human project access",
+    )
+    .await?;
     let Json(input) = input.map_err(|_| ComputeError::InvalidRequest)?;
     if input.elevation_unit != "metre"
         || !input.acknowledge_dem

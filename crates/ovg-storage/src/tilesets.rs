@@ -242,20 +242,22 @@ pub async fn persist_tileset(
     audit_meta.insert("byte_size".to_owned(), json!(args.byte_size));
     audit_meta.insert("crs".to_owned(), json!("EPSG:4979/EPSG:4978"));
 
+    let actor_display = edit.display_or(args.actor_display).to_owned();
     sqlx::query(
         "INSERT INTO audit.audit_events (
             id, organization_id, actor_type, actor_id, actor_display_snapshot,
             action, resource_type, resource_id, outcome, metadata, created_at
-         ) VALUES ($1, $2, 'human', $3, $4, $5, 'tileset', $6, 'success', $7, $8)",
+         ) VALUES ($1, $2, $9, $3, $4, $5, 'tileset', $6, 'success', $7, $8)",
     )
     .bind(Uuid::new_v4())
     .bind(edit.organization_id())
     .bind(args.actor_id)
-    .bind(args.actor_display)
+    .bind(actor_display)
     .bind(args.action)
     .bind(tileset_id)
     .bind(Value::Object(audit_meta))
     .bind(Utc::now())
+    .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
     .map_err(store_db)?;

@@ -9,6 +9,8 @@ use uuid::Uuid;
 use crate::editing::{EditError, EditScope};
 use crate::tenancy::TenantTx;
 
+pub mod regions;
+
 fn db_err(e: sqlx::Error) -> EditError {
     tracing::error!(%e, "gis_access database error");
     EditError::Internal("gis_access database error".to_owned())

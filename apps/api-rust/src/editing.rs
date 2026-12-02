@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{Timelike, Utc};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
@@ -39,6 +39,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(list_changesets).post(commit_changeset),
         )
         .route(
+            &format!("{PROJECT}/sources/{{source_id}}/feature-versions"),
+            post(feature_versions),
+        )
+        .route(
             &format!("{PROJECT}/changesets/{{changeset_id}}"),
             get(get_changeset),
         )
@@ -55,6 +59,62 @@ pub(crate) fn router() -> Router<AppState> {
             post(delete_relation),
         )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
+        .route(
+            &format!("{PROJECT}/editing/capabilities"),
+            get(editing_capabilities),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches"),
+            get(list_branches).post(create_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}"),
+            get(get_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/draft"),
+            put(save_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/compare"),
+            get(compare_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/merge"),
+            post(merge_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/close"),
+            post(close_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/rebase"),
+            post(rebase_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/review"),
+            post(request_branch_review),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/review/decide"),
+            post(decide_branch_review),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/reject"),
+            post(reject_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/reopen"),
+            post(reopen_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/archive"),
+            post(archive_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/transfer"),
+            post(transfer_branch),
+        )
         .route(
             &format!("{PROJECT}/collaboration/activities"),
             get(list_activities),
@@ -191,6 +251,72 @@ async fn list_relations(
     Ok(Json(result))
 }
 
+/// Limits and profiles a client negotiates before it edits. Every number comes from the constant
+/// that enforces it; static values only, so a scoped member may read them.
+async fn editing_capabilities(
+    State(state): State<AppState>,
+    Path((organization, project)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let actor = authenticate_actor(&state, &mut parts, &organization).await?;
+    let Some(mut scope) = open(
+        &state,
+        &actor,
+        &organization,
+        &project,
+        Guard::ReadScopedAllowed,
+    )
+    .await?
+    else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    scope.authorize(Permission::Read).await?;
+    scope.commit().await?;
+    Ok(Json(capabilities()))
+}
+
+/// Probes the real request type instead of restating it, so the flag cannot drift from the code:
+/// CommitRequest denies unknown fields, hence it parses a `lease_token` only once it has one.
+fn commit_accepts_lease_token() -> bool {
+    serde_json::from_value::<CommitRequest>(json!({
+        "operation_id": "probe",
+        "base_content_revision": "probe",
+        "operations": [],
+        "lease_token": "00000000-0000-4000-8000-000000000000",
+    }))
+    .is_ok()
+}
+
+fn capabilities() -> Value {
+    use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+    use ovg_storage::editing::team::{MAX_ACTIVE_LEASES_PER_ACTOR, MAX_LEASE_SET};
+    use ovg_storage::editing::{
+        COMMIT_MAX_OPERATIONS, FEATURE_VERSIONS_MAX_FEATURES, REBASE_MAX_OPERATIONS,
+    };
+    let rebase_profiles: &[&str] = if cfg!(feature = "spec085-rebase-candidate") {
+        &[ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1]
+    } else {
+        &[]
+    };
+    json!({
+        "rebase_profiles": rebase_profiles,
+        "feature_revision_preconditions": true,
+        "feature_set_lease": {
+            "max_features_per_request": MAX_LEASE_SET,
+            "max_active_leases_per_actor": MAX_ACTIVE_LEASES_PER_ACTOR,
+        },
+        "lease_token": commit_accepts_lease_token(),
+        "branch_crs_acknowledgement": true,
+        "limits": {
+            "max_operations_per_commit": COMMIT_MAX_OPERATIONS,
+            "max_rebase_operations": REBASE_MAX_OPERATIONS,
+            "max_feature_versions_per_request": FEATURE_VERSIONS_MAX_FEATURES,
+            "max_offline_package_features": ovg_storage::field_packages::MAX_OFFLINE_PACKAGE_FEATURES,
+        },
+    })
+}
+
 async fn create_relation(
     State(state): State<AppState>,
     Path((organization, project)): Path<(String, String)>,
@@ -254,8 +380,8 @@ async fn commit_changeset(
     };
     // A new versioned profile is explicitly requested. Absence preserves
     // the established strict source-revision contract.
-    let rebase_attributes = extract_rebase_policy(&mut body)?;
-    if rebase_attributes && prevent_overlap {
+    let rebase = extract_rebase_policy(&mut body)?;
+    if rebase.is_some() && prevent_overlap {
         return Err(EditError::InvalidRequest.into());
     }
     let body: CommitRequest = decode(body)?;
@@ -269,9 +395,13 @@ async fn commit_changeset(
     let (Some(mut scope), Ok(source_id)) = (scope, Uuid::parse_str(&source)) else {
         return Err(EditError::InvalidRequest.into());
     };
-    let result = if rebase_attributes {
+    let result = if rebase == Some(ovg_core::collaboration::ATTRIBUTE_REBASE_V1) {
         scope
             .commit_changeset_rebase_attributes_v1(source_id, body)
+            .await?
+    } else if rebase == Some(ovg_core::collaboration::FEATURE_REBASE_V1) {
+        scope
+            .commit_changeset_rebase_features_v1(source_id, body)
             .await?
     } else if prevent_overlap {
         scope.commit_changeset_no_overlap(source_id, body).await?
@@ -282,20 +412,392 @@ async fn commit_changeset(
     Ok((StatusCode::CREATED, Json(result)))
 }
 
-fn extract_rebase_policy(body: &mut Option<Value>) -> Result<bool, Failure> {
+/// The requested versioned rebase profile, if any (candidate builds only).
+fn extract_rebase_policy(body: &mut Option<Value>) -> Result<Option<&'static str>, Failure> {
+    use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
     match body.as_mut().and_then(Value::as_object_mut) {
         Some(object) => match object.remove("rebase_policy") {
-            None => Ok(false),
-            Some(Value::String(policy))
-                if cfg!(feature = "spec085-rebase-candidate")
-                    && policy == ovg_core::collaboration::ATTRIBUTE_REBASE_V1 =>
-            {
-                Ok(true)
+            None => Ok(None),
+            Some(Value::String(policy)) if cfg!(feature = "spec085-rebase-candidate") => {
+                [ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1]
+                    .into_iter()
+                    .find(|known| *known == policy)
+                    .map(Some)
+                    .ok_or_else(|| EditError::InvalidRequest.into())
             }
             _ => Err(EditError::InvalidRequest.into()),
         },
-        None => Ok(false),
+        None => Ok(None),
     }
+}
+
+// SPEC 085 §06B data branches. Reads use the read guard; writes use the
+// same scoped guard and CSRF as a changeset commit, which merge reuses.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchCreate {
+    source_id: Uuid,
+    name: String,
+    #[serde(default)]
+    base_content_revision: Option<String>,
+    #[serde(default)]
+    require_review: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchDraft {
+    expected_draft_revision: i32,
+    operations: Value,
+    /// CRS the draft geometry is in; required (and must equal the layer's native EPSG) for an
+    /// extended native VN-2000 source, refused for any other.
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchMerge {
+    expected_draft_revision: i32,
+    #[serde(default)]
+    summary: Option<String>,
+    /// Versioned rebase profile, honoured only by candidate builds like the
+    /// changeset commit; absent keeps the strict source-revision contract.
+    #[serde(default)]
+    rebase_policy: Option<String>,
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchRebase {
+    expected_draft_revision: i32,
+    expected_current_content_revision: String,
+    #[serde(default)]
+    acknowledge_native_crs: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchReviewRequest {
+    expected_draft_revision: i32,
+    reviewer_user_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchDecision {
+    decision: String,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchNote {
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchTransfer {
+    owner_id: Uuid,
+}
+
+type ProjectIds = Path<(String, String)>;
+
+async fn branch_write_scope<'a>(
+    state: &'a AppState,
+    organization: &str,
+    project: &str,
+    request: Request,
+) -> Result<(ovg_storage::editing::EditScope<'a>, Option<Value>), Failure> {
+    let (session, headers, body) = authenticate_json(state, request, organization).await?;
+    let scope = open(state, &session, organization, project, Guard::ScopedAllowed).await?;
+    require_csrf(state, &session, &headers)?;
+    let scope = scope.ok_or(Failure::Edit(EditError::InvalidRequest))?;
+    Ok((scope, body))
+}
+
+async fn branch_read_scope<'a>(
+    state: &'a AppState,
+    organization: &str,
+    project: &str,
+    request: Request,
+) -> Result<ovg_storage::editing::EditScope<'a>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let session = authenticate_actor(state, &mut parts, organization).await?;
+    open(state, &session, organization, project, Guard::Read)
+        .await?
+        .ok_or(Failure::Edit(EditError::InvalidRequest))
+}
+
+fn branch_id(raw: &str) -> Result<Uuid, Failure> {
+    Uuid::parse_str(raw).map_err(|_| Failure::Edit(EditError::InvalidRequest))
+}
+
+async fn list_branches(
+    State(state): State<AppState>,
+    Path((organization, project)): ProjectIds,
+    uri: Uri,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(&uri)
+        .map_err(|_| EditError::InvalidRequest)?;
+    let include_archived = pairs
+        .iter()
+        .any(|(k, v)| k == "include_archived" && v == "true");
+    let source = match pairs.into_iter().find(|(k, _)| k == "source_id") {
+        Some((_, v)) => Some(branch_id(&v)?),
+        None => None,
+    };
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    let result = scope.list_branches(source, include_archived).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn create_branch(
+    State(state): State<AppState>,
+    Path((organization, project)): ProjectIds,
+    request: Request,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchCreate = decode(body)?;
+    let result = scope
+        .create_branch(
+            body.source_id,
+            &body.name,
+            body.base_content_revision.as_deref(),
+            body.require_review,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+async fn get_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    let result = scope.get_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn compare_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    // The conflict report requires edit permission, as for any rebase preview.
+    let result = scope.compare_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn save_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchDraft = decode(body)?;
+    let result = scope
+        .save_branch(
+            branch,
+            body.expected_draft_revision,
+            &body.operations,
+            body.acknowledge_native_crs,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn merge_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchMerge = decode(body)?;
+    let summary = body.summary.unwrap_or_else(|| "Branch merge".to_owned());
+    if summary.chars().count() > 500 {
+        return Err(EditError::InvalidRequest.into());
+    }
+    let rebase = match body.rebase_policy.as_deref() {
+        None => None,
+        Some(policy) if cfg!(feature = "spec085-rebase-candidate") => {
+            use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+            Some(
+                [ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1]
+                    .into_iter()
+                    .find(|known| *known == policy)
+                    .ok_or(EditError::InvalidRequest)?,
+            )
+        }
+        Some(_) => return Err(EditError::InvalidRequest.into()),
+    };
+    let result = scope
+        .merge_branch(
+            branch,
+            body.expected_draft_revision,
+            &summary,
+            rebase,
+            body.acknowledge_native_crs,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn close_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    scope.close_branch(branch).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rebase_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchRebase = decode(body)?;
+    let result = scope
+        .update_branch_base(
+            branch,
+            body.expected_draft_revision,
+            &body.expected_current_content_revision,
+            body.acknowledge_native_crs,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn request_branch_review(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchReviewRequest = decode(body)?;
+    let result = scope
+        .request_branch_review(branch, body.expected_draft_revision, body.reviewer_user_id)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn decide_branch_review(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchDecision = decode(body)?;
+    let result = scope
+        .decide_branch_review(branch, &body.decision, &body.note)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn reject_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let note = match body {
+        Some(_) => decode::<BranchNote>(body)?.note,
+        None => String::new(),
+    };
+    scope.reject_branch(branch, &note).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reopen_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    let result = scope.reopen_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn archive_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    scope.archive_branch(branch).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn transfer_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchTransfer = decode(body)?;
+    let result = scope.transfer_branch(branch, body.owner_id).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeatureVersions {
+    feature_ids: Vec<String>,
+}
+
+/// Read-only stable Feature revision/tombstone lookup (a POST only because the
+/// ID list is a body; it needs no CSRF token and writes nothing).
+async fn feature_versions(
+    State(state): State<AppState>,
+    Path((organization, project, source)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (session, _headers, body) = authenticate_json(&state, request, &organization).await?;
+    let scope = open(&state, &session, &organization, &project, Guard::Read).await?;
+    let body: FeatureVersions = decode(body)?;
+    let (Some(mut scope), Ok(source_id)) = (scope, Uuid::parse_str(&source)) else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    let result = scope.feature_versions(source_id, &body.feature_ids).await?;
+    scope.commit().await?;
+    Ok(Json(result))
 }
 
 async fn list_changesets(
@@ -534,9 +1036,11 @@ pub(crate) fn decode<T: DeserializeOwned>(body: Option<Value>) -> Result<T, Fail
         .ok_or(Failure::Edit(EditError::InvalidRequest))
 }
 
-/// Field-sync recovery operation IDs belong only to the internal repository.
+/// Field-sync recovery and branch-merge operation IDs are issued internally
+/// only, so a client cannot pre-empt or collide with their receipts.
 fn reserved(operation_id: &str) -> bool {
-    py_strip(operation_id).starts_with("field-sync-")
+    let id = py_strip(operation_id);
+    id.starts_with("field-sync-") || id.starts_with("branch-merge-")
 }
 
 fn query_limit(uri: &Uri) -> Result<i64, Failure> {
@@ -611,6 +1115,43 @@ impl IntoResponse for Failure {
 #[cfg(test)]
 mod tests {
     use crate::{build_router, AppConfig, AppState};
+
+    #[test]
+    fn capabilities_report_enforced_limits_and_candidate_profiles() {
+        let value = super::capabilities();
+        let profiles = value["rebase_profiles"].as_array().expect("array");
+        let expected = if cfg!(feature = "spec085-rebase-candidate") {
+            2
+        } else {
+            0
+        };
+        assert_eq!(profiles.len(), expected);
+        assert_eq!(value["feature_revision_preconditions"], true);
+        assert_eq!(value["branch_crs_acknowledgement"], true);
+        assert_eq!(
+            value["feature_set_lease"]["max_features_per_request"],
+            ovg_storage::editing::team::MAX_LEASE_SET
+        );
+        assert_eq!(
+            value["feature_set_lease"]["max_active_leases_per_actor"],
+            ovg_storage::editing::team::MAX_ACTIVE_LEASES_PER_ACTOR
+        );
+        assert_eq!(value["lease_token"], super::commit_accepts_lease_token());
+        let limits = &value["limits"];
+        assert_eq!(
+            limits["max_operations_per_commit"],
+            ovg_storage::editing::COMMIT_MAX_OPERATIONS
+        );
+        assert_eq!(
+            limits["max_feature_versions_per_request"],
+            ovg_storage::editing::FEATURE_VERSIONS_MAX_FEATURES
+        );
+        assert_eq!(
+            limits["max_offline_package_features"],
+            ovg_storage::field_packages::MAX_OFFLINE_PACKAGE_FEATURES
+        );
+    }
+
     use axum::body::Body;
     use http::{Request, StatusCode};
     use serde_json::Value;
@@ -650,15 +1191,20 @@ mod tests {
         use serde_json::json;
         assert!(matches!(
             extract_rebase_policy(&mut Some(json!({}))),
-            Ok(false)
+            Ok(None)
         ));
-        assert!(matches!(extract_rebase_policy(&mut None), Ok(false)));
+        assert!(matches!(extract_rebase_policy(&mut None), Ok(None)));
         let mut body =
             Some(json!({"rebase_policy":"independent-attributes-v1","operation_id":"x"}));
         let result = extract_rebase_policy(&mut body);
         if cfg!(feature = "spec085-rebase-candidate") {
-            assert!(matches!(result, Ok(true)));
+            assert!(matches!(result, Ok(Some("independent-attributes-v1"))));
             assert_eq!(body, Some(json!({"operation_id":"x"})));
+            let mut features = Some(json!({"rebase_policy":"independent-features-v1"}));
+            assert!(matches!(
+                extract_rebase_policy(&mut features),
+                Ok(Some("independent-features-v1"))
+            ));
         } else {
             assert!(result.is_err());
         }

@@ -68,6 +68,9 @@ impl Fixture {
             issued_ms: SERVER_MS,
             expires_ms: SERVER_MS + 60_000,
             can_edit: true,
+            can_create: false,
+            can_delete: false,
+            can_export: false,
         };
         Self {
             signer,

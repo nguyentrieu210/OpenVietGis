@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::identity::HumanSession;
+use crate::catalog::{scope_as, ReadActor};
 use crate::AppState;
 
 pub(crate) fn router() -> Router<AppState> {
@@ -93,7 +93,7 @@ const fn default_limit() -> i64 {
 }
 
 async fn execute_query(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     headers: HeaderMap,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
@@ -123,7 +123,8 @@ async fn execute_query(
         offset: body.offset,
     };
     let mut read = scope(&state, &auth, organization_id, project_id, false).await?;
-    let result = queries::execute_query(&mut read, auth.actor_id(), layer_id, &request)
+    let actor_id = read.actor_id();
+    let result = queries::execute_query(&mut read, actor_id, layer_id, &request)
         .await
         .map_err(QueryError::Domain)?;
     read.commit().await.map_err(QueryError::Domain)?;
@@ -131,7 +132,7 @@ async fn execute_query(
 }
 
 async fn create_saved_query(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     headers: HeaderMap,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
@@ -150,7 +151,8 @@ async fn create_saved_query(
         sort_direction: body.sort_direction,
     };
     let mut write = scope(&state, &auth, organization_id, project_id, true).await?;
-    let result = queries::create_saved_query(&mut write, auth.actor_id(), &input)
+    let actor_id = write.actor_id();
+    let result = queries::create_saved_query(&mut write, actor_id, &input)
         .await
         .map_err(QueryError::Domain)?;
     write.commit().await.map_err(QueryError::Domain)?;
@@ -158,7 +160,7 @@ async fn create_saved_query(
 }
 
 async fn list_saved_queries(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     query: Result<Query<ListQuery>, QueryRejection>,
@@ -174,7 +176,7 @@ async fn list_saved_queries(
 }
 
 async fn delete_saved_query(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     headers: HeaderMap,
     path: Result<Path<(Uuid, Uuid, Uuid)>, PathRejection>,
@@ -204,22 +206,8 @@ fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, QueryError> {
     serde_json::from_slice(body).map_err(|_| QueryError::InvalidRequest)
 }
 
-fn require_csrf(
-    auth: &HumanSession,
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), QueryError> {
-    let candidate = headers
-        .get("x-openvietgis-csrf")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let valid = !candidate.is_empty()
-        && state
-            .config
-            .csrf_secret
-            .as_deref()
-            .is_some_and(|secret| auth.csrf_matches(candidate, secret));
-    if valid {
+fn require_csrf(auth: &ReadActor, state: &AppState, headers: &HeaderMap) -> Result<(), QueryError> {
+    if auth.csrf_ok(state, headers) {
         Ok(())
     } else {
         Err(QueryError::Csrf)
@@ -230,32 +218,19 @@ fn require_csrf(
 /// (project.read, FOR SHARE); saved-query mutations need project.edit.
 async fn scope<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     organization_id: Uuid,
     project_id: Uuid,
     edit: bool,
 ) -> Result<ProjectRead<'a>, QueryError> {
-    let pool = state.db_pool.as_ref().ok_or_else(|| {
-        QueryError::Access(AppError::service_unavailable(
-            "DATABASE_UNAVAILABLE",
-            "database unavailable",
-        ))
-    })?;
-    let (actor, session) = (auth.actor_id(), auth.session_id());
-    let read = if edit {
-        ProjectRead::begin_edit(pool, organization_id, project_id, actor, session).await
+    let policy = if edit {
+        ProjectReadPolicy::UnrestrictedEdit
     } else {
-        ProjectRead::begin(
-            pool,
-            organization_id,
-            project_id,
-            actor,
-            session,
-            ProjectReadPolicy::Unrestricted,
-        )
-        .await
+        ProjectReadPolicy::Unrestricted
     };
-    read.map_err(QueryError::Access)
+    scope_as(state, auth, organization_id, project_id, policy)
+        .await
+        .map_err(QueryError::Access)
 }
 
 #[derive(Debug)]

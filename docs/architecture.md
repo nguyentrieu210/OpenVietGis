@@ -15,7 +15,8 @@ move implementation only with its imports, tests, assets and build references up
 | `apps/desktop/` | Native Tauri host, IPC and managed desktop host; no second frontend. |
 | `apps/mobile-flutter/` | Flutter application composition and device adapters. |
 | `apps/api-rust/`, `apps/mcp-rust/` | Rust HTTP and MCP application entry points. |
-| `apps/api/`, `apps/mcp/` | Existing Python implementations and compatibility/migration/test paths; retire only after verified parity. |
+| `apps/api/` | Existing Python implementation and compatibility/migration/test paths; retire only after verified parity. |
+| `apps/mcp/` | Non-Python MCP assets only (partner plugin, browser smoke scripts, Keycloak examples); the Python adapter is retired (archived ref `backup/085-before-python-retirement-20261202`) in favour of `apps/mcp-rust`. |
 | `crates/` | Reusable Rust platform engines, storage, sync, processing, native adapters and FFI. |
 | `packages/design-tokens/` | Canonical design definitions and generated platform tokens. |
 | `packages/ui-react/`, `packages/ui-flutter/` | Platform-specific component implementations sharing the design standard. |
@@ -121,7 +122,7 @@ lives under adapters/http/official_modules.py, and generic browser discovery
 lives in the respective extension registry. Domain code must not import
 transport or persistence frameworks. Reusable frontend runtime packages cannot
 depend on application internals; test fixtures may exercise applications.
-These constraints are checked by tools/check_architecture.py as part of the
+These constraints are checked by `ovg-ops check-architecture` as part of the
 existing CI architecture gate. The static check is not a substitute for
 security review or real runtime acceptance.
 

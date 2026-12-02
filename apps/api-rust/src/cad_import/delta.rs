@@ -62,6 +62,7 @@ pub(super) fn index(bytes: &[u8], unit: Unit) -> Result<Option<Index>> {
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, message)) => return Err(WorkerError::coded(code, &message)),
+        Err(CadError::Internal(message)) => return Err(WorkerError::internal(&message)),
     };
     if report["loss_report"]["requires_acknowledgement"] != false {
         return Err(invalid(

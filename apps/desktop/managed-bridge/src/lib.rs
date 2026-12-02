@@ -275,6 +275,8 @@ pub enum Command {
     },
     Close {},
     Lock {},
+    /// Explicit user unlink; the native host refuses while any unresolved work remains.
+    Unlink {},
 }
 impl Command {
     pub fn valid(&self) -> bool {
@@ -288,7 +290,8 @@ impl Command {
             | Self::SetOffline { .. }
             | Self::SyncTick {}
             | Self::Close {}
-            | Self::Lock {} => true,
+            | Self::Lock {}
+            | Self::Unlink {} => true,
             Self::ConfigureSync {
                 enabled,
                 allow_upload,
@@ -625,6 +628,7 @@ impl Native {
                 "unknown" => "MANAGED_UNKNOWN",
                 "reset" => "MANAGED_RESET",
                 "more" => "MANAGED_MORE",
+                "unlink_blocked" => "MANAGED_UNLINK_BLOCKED",
                 "storage" => "MANAGED_STORAGE_FAILED",
                 _ => "MANAGED_PROTOCOL_FAILED",
             }),
@@ -754,9 +758,12 @@ impl Bridge {
         }
         let mut guard = self.inner.lock().map_err(|_| "MANAGED_LOCKED")?;
         let native = guard.as_mut().ok_or("MANAGED_NOT_OPEN")?;
+        let unlink = matches!(cmd, Command::Unlink {});
         let closes = cmd.closes();
         let result = native.request(cmd);
+        // Unlink drops the child only when the host accepted it; a refusal keeps the workspace open.
         if closes
+            || unlink && result.is_ok()
             || matches!(
                 result,
                 Err("MANAGED_PIPE_FAILED"

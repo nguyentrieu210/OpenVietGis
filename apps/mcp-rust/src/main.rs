@@ -3,9 +3,9 @@
 use axum::{Router, extract::{State,Path,DefaultBodyLimit}, body::Bytes, http::{HeaderMap,StatusCode,header}, response::{IntoResponse,Response}, routing::{get,post}, Json};
 use jsonwebtoken::{decode,decode_header,Algorithm,DecodingKey,Validation,jwk::{JwkSet,AlgorithmParameters,EllipticCurve,KeyAlgorithm,PublicKeyUse}};
 use openvietgis_mcp_rust::{Store,Owner,Error,CommandState,tools::{Registry,dispatch}};
-use serde::{Deserialize,Deserializer,de::{self,Visitor,MapAccess,SeqAccess}};
-use serde_json::{Value,json,Map};
-use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Duration},collections::HashSet,fmt};
+use serde::Deserialize;
+use serde_json::{Value,json};
+use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Duration},collections::HashSet};
 use uuid::Uuid;
 use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 const ORIGIN:&str="https://openvietgis.cloud";
@@ -14,7 +14,50 @@ const RESOURCE:&str="https://openvietgis.cloud/mcp";
 const CORE:&str="http://127.0.0.1:8019/api/v1";
 const JWKS:&str="http://127.0.0.1:18080/realms/openvietgis/protocol/openid-connect/certs";
 const CLIENTS:[&str;2]=["openvietgis-mcp-chatgpt","openvietgis-mcp-claude"];
-const PROTOCOLS:[&str;4]=["2025-03-26","2025-06-18","2025-11-25","2026-07-28"];
+use openvietgis_mcp_rust::{PROTOCOLS,strict::Strict};
+/// Deployment profile. Defaults are the canonical production values (what the tests exercise); the
+/// environment replaces the former Python `create_from_env` (OVG_OIDC_ISSUER, OVG_MCP_RESOURCE,
+/// OVG_MCP_OAUTH_CLIENTS, OVG_OIDC_JWKS_URL, OVG_MCP_FULL_TOOLS) with the same fixed-HTTPS validation.
+struct Config{origin:String,host:String,issuer:String,resource:String,clients:Vec<String>,jwks_url:String,full_tools:bool}
+impl Default for Config{
+    fn default()->Self{Self{origin:ORIGIN.into(),host:"openvietgis.cloud".into(),issuer:ISSUER.into(),resource:RESOURCE.into(),clients:CLIENTS.iter().map(|c|(*c).into()).collect(),jwks_url:JWKS.into(),full_tools:false}}
+}
+static CONFIG:std::sync::OnceLock<Config>=std::sync::OnceLock::new();
+// Fail closed: the unit-test profile alone opts into the full tool set (production reads OVG_MCP_FULL_TOOLS in main).
+fn cfg()->&'static Config{CONFIG.get_or_init(||Config{full_tools:cfg!(test),..Config::default()})}
+/// `(origin, host[:port], path)` of a fixed HTTPS URL: no credentials, query or fragment.
+fn fixed_https(value:&str)->Result<(String,String,String),String>{
+    let url=reqwest::Url::parse(value).map_err(|_|"OIDC issuer and MCP resource must be fixed HTTPS URLs".to_string())?;
+    let host=url.host_str().filter(|_|url.scheme()=="https"&&url.username().is_empty()&&url.password().is_none()&&url.query().is_none()&&url.fragment().is_none()).ok_or("OIDC issuer and MCP resource must be fixed HTTPS URLs")?;
+    let host_port=match url.port(){Some(p)=>format!("{host}:{p}"),None=>host.to_string()};
+    Ok((url.origin().ascii_serialization(),host_port,url.path().to_string()))
+}
+impl Config{
+    fn from_env()->Result<Self,String>{
+        let var=|k:&str|std::env::var(k).ok().filter(|v|!v.is_empty());
+        let mut c=Self::default();
+        if let Some(v)=var("OVG_OIDC_ISSUER"){fixed_https(&v)?;c.issuer=v;}
+        if let Some(v)=var("OVG_MCP_RESOURCE"){
+            let(origin,host,path)=fixed_https(&v)?;
+            if path!="/mcp"{return Err("MCP resource path must be /mcp".into())}
+            c.origin=origin;c.host=host;c.resource=v;
+        }
+        if let Some(v)=var("OVG_MCP_OAUTH_CLIENTS"){
+            c.clients=v.split(',').map(str::trim).filter(|x|!x.is_empty()).map(String::from).collect();
+            if c.clients.is_empty()||c.clients.iter().any(|x|x.len()>200){return Err("Explicit approved OAuth client allowlist required".into())}
+        }
+        let public=format!("{}/protocol/openid-connect/certs",c.issuer.trim_end_matches('/'));
+        c.jwks_url=if c.issuer==ISSUER{JWKS.into()}else{public.clone()};
+        if let Some(u)=var("OVG_OIDC_JWKS_URL"){
+            if u!=public&&!(c.issuer==ISSUER&&u==JWKS){return Err("Unexpected internal Keycloak JWKS endpoint".into())}
+            c.jwks_url=u;
+        }
+        // Same as the retired Python server: the full tool set only when the variable is exactly "1"; otherwise live view/selection/navigate only.
+        c.full_tools=std::env::var("OVG_MCP_FULL_TOOLS").as_deref()==Ok("1");
+        Ok(c)
+    }
+}
+const LIVE_TOOLS:[&str;3]=["gis_live_view","gis_live_selection","gis_live_navigate"];
 #[derive(Clone)]
 struct OAuthIssuer {
     issuer:String,
@@ -28,16 +71,22 @@ impl OAuthIssuer {
         Self{issuer,audience,jwks_url,kanidm_client,cache:Arc::new(tokio::sync::Mutex::new(None))}
     }
 }
+// In-flight tools/call requests keyed by (OAuth subject, JSON-RPC id) so `notifications/cancelled`
+// can stop exactly the caller's own request; another subject can never address it.
+type Inflight=Arc<Mutex<std::collections::HashMap<(String,String),tokio::sync::watch::Sender<bool>>>>;
+const MAX_INFLIGHT:usize=64;
+const MAX_INFLIGHT_PER_SUBJECT:usize=16;
+const NOT_CONNECTED:&str="Open and connect your GIS workspace first";
 #[derive(Clone)]
-struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>}
+struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>,inflight:Inflight}
 impl App {
     fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
         let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
         if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.path()!="/"||url.query().is_some()||url.fragment().is_some(){return Err("invalid Kanidm origin")}
-        if browser_client.is_empty()||browser_client.len()>128||!browser_client.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||CLIENTS.contains(&browser_client){return Err("invalid distinct browser OAuth client")}
+        if browser_client.is_empty()||browser_client.len()>128||!browser_client.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||cfg().clients.iter().any(|c|c==browser_client){return Err("invalid distinct browser OAuth client")}
         let root=url.as_str().trim_end_matches('/');
         self.browser_issuer=format!("{root}/oauth2/openid/{browser_client}");
-        self.issuers=CLIENTS.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),(*id).into(),format!("{issuer}/public_key.jwk"),Some((*id).into()))}).collect();
+        self.issuers=cfg().clients.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),id.clone(),format!("{issuer}/public_key.jwk"),Some(id.clone()))}).collect();
         Ok(())
     }
 }
@@ -65,50 +114,42 @@ impl From<Error> for Failure{
 impl IntoResponse for Failure{
     fn into_response(self)->Response{respond(self.status,json!({"error":self.msg}))}
 }
+/// With no explicit session_id and no connected workspace the caller needs the reconnect instruction.
+fn workspace_failure(e:Error,target:Option<Uuid>)->Failure{
+    if e==Error::Unavailable&&target.is_none(){Failure::new(404,NOT_CONNECTED)}else{e.into()}
+}
+/// Actionable tool failure body; same states and codes as the legacy Python adapter's `bridge_failure`.
+fn failure_value(e:&Failure)->Value{
+    if e.status==404&&e.msg==NOT_CONNECTED{
+        return json!({"ok":false,"state":"workspace_not_connected","code":"WORKSPACE_NOT_CONNECTED","status":404,
+            "message":"Chưa kết nối phiên bản đồ OpenVietGIS với tài khoản AI này.",
+            "action":"Mở OpenVietGIS, đăng nhập cùng tài khoản, chọn dự án, nhấn AI Copilot → Kết nối AI và giữ tab bản đồ mở. Sau đó gọi lại lệnh.",
+            "url":cfg().origin});
+    }
+    json!({"ok":false,"state":"failed","code":"GIS_WORKSPACE_ERROR","message":e.msg,"status":e.status})
+}
 fn respond(status:u16,v:Value)->Response{
     let mut response=(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),Json(v)).into_response();
     response.headers_mut().insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));response
 }
 fn hdr<'a>(h:&'a HeaderMap,k:&str)->&'a str{h.get(k).and_then(|x|x.to_str().ok()).unwrap_or("")}
 fn uuid(s:&Value)->Result<Uuid,Failure>{s.as_str().and_then(|s|Uuid::parse_str(s).ok()).ok_or(Failure::new(422,"Invalid identifier"))}
-fn origin_ok(h:&HeaderMap)->bool{!h.contains_key(header::ORIGIN)||hdr(h,"origin")==ORIGIN}
-fn trusted_host(h:&HeaderMap)->bool{hdr(h,"host")=="openvietgis.cloud"}
+fn origin_ok(h:&HeaderMap)->bool{!h.contains_key(header::ORIGIN)||hdr(h,"origin")==cfg().origin}
+fn trusted_host(h:&HeaderMap)->bool{hdr(h,"host")==cfg().host}
 fn unix_now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn unauthorized()->Response{
     let mut r=respond(401,json!({"error":"invalid_token","error_description":"Authentication required"}));
-    r.headers_mut().insert(header::WWW_AUTHENTICATE,header::HeaderValue::from_static("Bearer resource_metadata=\"https://openvietgis.cloud/.well-known/oauth-protected-resource/mcp\""));
+    if let Ok(v)=header::HeaderValue::from_str(&format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",cfg().origin)){r.headers_mut().insert(header::WWW_AUTHENTICATE,v);}
     r
 }
-// Deserialize strict JSON and reject repeated members rather than accepting
-// last-member wins semantics at the authorization/command boundary.
-struct Strict(Value);
-impl<'de> Deserialize<'de> for Strict{
-    fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{
-        struct V;
-        impl<'de> Visitor<'de> for V{
-            type Value=Strict;
-            fn expecting(&self,f:&mut fmt::Formatter)->fmt::Result{write!(f,"strict JSON value")}
-            fn visit_bool<E:de::Error>(self,v:bool)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_i64<E:de::Error>(self,v:i64)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_u64<E:de::Error>(self,v:u64)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_f64<E:de::Error>(self,v:f64)->Result<Strict,E>{if v.is_finite(){Ok(Strict(json!(v)))}else{Err(E::custom("non-finite"))}}
-            fn visit_str<E:de::Error>(self,v:&str)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_string<E:de::Error>(self,v:String)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_unit<E:de::Error>(self)->Result<Strict,E>{Ok(Strict(Value::Null))}
-            fn visit_none<E:de::Error>(self)->Result<Strict,E>{Ok(Strict(Value::Null))}
-            fn visit_seq<A:SeqAccess<'de>>(self,mut a:A)->Result<Strict,A::Error>{let mut out=Vec::new();while let Some(v)=a.next_element::<Strict>()?{out.push(v.0);}Ok(Strict(Value::Array(out)))}
-            fn visit_map<A:MapAccess<'de>>(self,mut a:A)->Result<Strict,A::Error>{let mut out=Map::new();while let Some((k,v))=a.next_entry::<String,Strict>()?{if out.insert(k,v.0).is_some(){return Err(de::Error::custom("duplicate member"))}}Ok(Strict(Value::Object(out)))}
-        }
-        d.deserialize_any(V)
-    }
+/// poll/ping/prepare/close carry no required body (retired Python `optional_body` semantics): a non-JSON or empty request is `{}`.
+fn optional(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
+    if body.is_empty()||hdr(h,"content-type").split(';').next()!=Some("application/json"){return Ok(json!({}))}
+    parse(body,h)
 }
 fn parse(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
     if hdr(h,"content-type").split(';').next()!=Some("application/json"){return Err(Failure::new(415,"JSON required"))}
-    if body.len()>128_000{return Err(Failure::new(413,"Request too large"))}
-    let v=serde_json::from_slice::<Strict>(body).map_err(|_|Failure::new(422,"Invalid JSON"))?.0;
-    if !v.is_object(){return Err(Failure::new(422,"JSON object required"))}
-    let mut stack=vec![(&v,0)];while let Some((v,d))=stack.pop(){if d>64{return Err(Failure::new(422,"JSON nesting too deep"))}match v{Value::Array(a)=>stack.extend(a.iter().map(|v|(v,d+1))),Value::Object(m)=>stack.extend(m.values().map(|v|(v,d+1))),_=>{}}}
-    Ok(v)
+    openvietgis_mcp_rust::strict::object(body).map_err(|(status,msg)|Failure::new(status,msg))
 }
 #[derive(Deserialize)]
 struct Claims{iss:String,sub:String,azp:Option<String>,client_id:Option<String>,scope:String,typ:Option<String>,exp:u64,iat:u64}
@@ -147,13 +188,13 @@ async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     let claims=decode::<Claims>(token,&key,&v).map_err(|_|err())?.claims;
     let client_ok=match profile.kanidm_client.as_deref(){
         Some(client)=>claims.client_id.as_deref()==Some(client)&&Uuid::parse_str(&claims.sub).is_ok(),
-        None=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|CLIENTS.contains(&azp)),
+        None=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|cfg().clients.iter().any(|c|c==azp)),
     };
     if claims.iss!=profile.issuer||!client_ok||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
     Ok(claims)
 }
 fn browser_guard(h:&HeaderMap)->Result<String,Failure>{
-    if !trusted_host(h)||hdr(h,"origin")!=ORIGIN||hdr(h,"x-ovg-ai")!="1"{return Err(Failure::new(403,"Trusted GIS origin required"))}
+    if !trusted_host(h)||hdr(h,"origin")!=cfg().origin||hdr(h,"x-ovg-ai")!="1"{return Err(Failure::new(403,"Trusted GIS origin required"))}
     let cookies=hdr(h,"cookie");let mut values=cookies.split(';').filter_map(|c|c.trim().strip_prefix("ovg_session="));
     let cookie=values.next().filter(|v|!v.is_empty()&&v.len()<=1024).ok_or(Failure::new(401,"Sign in to OpenVietGIS"))?;
     if values.next().is_some()||cookie.chars().any(|c|c.is_control()||c.is_whitespace()){return Err(Failure::new(401,"Invalid GIS session"))}
@@ -177,7 +218,7 @@ async fn identity(app:&App,cookie:&str,org:Uuid,project:Uuid)->Result<Owner,Fail
 async fn open(State(app):State<App>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
     let cookie=browser_guard(&h)?;let v=parse(&body,&h)?;
     let org=uuid(&v["organization_id"])?;let project=uuid(&v["project_id"])?;
-    let version=v.get("workspace_version").and_then(Value::as_u64).filter(|v|*v==1||*v==2).unwrap_or(0) as u8;
+    let version=v.get("workspace_version").and_then(Value::as_u64).filter(|v|*v==1||*v==2).unwrap_or(0) as u8;let version=if cfg().full_tools{version}else{0};
     let owner=identity(&app,&cookie,org,project).await?;
     let mut store=app.store()?;let mode=v.get("workspace_mode").and_then(Value::as_str).unwrap_or("gis");if !["gis","cad","3d"].contains(&mode){return Err(Failure::new(422,"Invalid workspace mode"))}let result=store.open(owner.clone(),version,app.now())?;store.set_mode(result.session_id,&result.browser_token,&owner,mode,app.now())?;
     Ok(respond(201,json!(result)))
@@ -190,7 +231,7 @@ async fn browser_identity(app:&App,h:&HeaderMap,id:Uuid)->Result<(Owner,String),
     Ok((fresh,token))
 }
 async fn browser_action(State(app):State<App>,Path((id,action)):Path<(Uuid,String)>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
-    let v=parse(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
+    let v=optional(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
     let now=app.now();let mut s=app.store()?;
     if let Some(mode)=v.get("workspace_mode").and_then(Value::as_str){s.set_mode(id,&token,&owner,mode,now)?;}
     let r=match action.as_str(){
@@ -201,7 +242,7 @@ async fn browser_action(State(app):State<App>,Path((id,action)):Path<(Uuid,Strin
     };Ok(respond(200,r))
 }
 async fn browser_command(State(app):State<App>,Path((id,cid,action)):Path<(Uuid,Uuid,String)>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
-    let v=parse(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
+    let v=if action=="ack"{parse(&body,&h)?}else{optional(&body,&h)?};let(owner,token)=browser_identity(&app,&h,id).await?;
     let now=app.now();let mut s=app.store()?;
     if let Some(mode)=v.get("workspace_mode").and_then(Value::as_str){s.set_mode(id,&token,&owner,mode,now)?;}
     let r=match action.as_str(){
@@ -210,24 +251,89 @@ async fn browser_command(State(app):State<App>,Path((id,cid,action)):Path<(Uuid,
         _=>return Err(Failure::new(404,"Unknown action"))
     };Ok(respond(200,r))
 }
-async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource":RESOURCE,"authorization_servers":app.issuers.iter().map(|p|p.issuer.as_str()).collect::<Vec<_>>(),"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
+async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource":cfg().resource,"authorization_servers":app.issuers.iter().map(|p|p.issuer.as_str()).collect::<Vec<_>>(),"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
 fn rpc(id:Value,v:Value)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"result":v}))}
 fn rpc_error(id:Value,code:i64,msg:&str)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))}
 fn tool_result(v:Value,error:bool)->Value{json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v,"isError":error})}
+// --- in-flight request tracking, cancellation and progress streaming (UNVERIFIED: not compiled or run) ---
+struct Tracked{map:Inflight,key:(String,String)}
+impl Drop for Tracked{fn drop(&mut self){if let Ok(mut m)=self.map.lock(){m.remove(&self.key);}}}
+fn track(app:&App,subject:&str,id:&Value)->Result<(Tracked,tokio::sync::watch::Receiver<bool>),Failure>{
+    let key=(subject.to_owned(),id.to_string());
+    let mut m=app.inflight.lock().map_err(|_|Failure::new(503,"Request registry unavailable"))?;
+    if m.len()>=MAX_INFLIGHT||m.keys().filter(|k|k.0==subject).count()>=MAX_INFLIGHT_PER_SUBJECT||m.contains_key(&key){
+        return Err(Failure::new(429,"Too many in-flight requests or duplicate request id"))
+    }
+    let(tx,rx)=tokio::sync::watch::channel(false);
+    m.insert(key.clone(),tx);
+    Ok((Tracked{map:app.inflight.clone(),key},rx))
+}
+/// `notifications/cancelled`: only the same OAuth subject's own request id can be addressed.
+fn cancel_inflight(app:&App,subject:&str,request_id:&Value){
+    if let Ok(m)=app.inflight.lock(){if let Some(tx)=m.get(&(subject.to_owned(),request_id.to_string())){let _=tx.send(true);}}
+}
+/// JSON-RPC message for a finished tools/call; `None` is a cancelled request.
+fn call_message(id:Value,outcome:Option<Result<Value,Failure>>)->Value{
+    match outcome{
+        None=>json!({"jsonrpc":"2.0","id":id,"error":{"code":-32800,"message":"Request cancelled"}}),
+        Some(Ok(out))=>json!({"jsonrpc":"2.0","id":id,"result":tool_result(out,false)}),
+        Some(Err(e))=>json!({"jsonrpc":"2.0","id":id,"result":tool_result(failure_value(&e),true)}),
+    }
+}
+struct Events(tokio::sync::mpsc::Receiver<Bytes>);
+impl futures_core::Stream for Events{
+    type Item=Result<Bytes,std::convert::Infallible>;
+    fn poll_next(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>)->std::task::Poll<Option<Self::Item>>{
+        self.0.poll_recv(cx).map(|o|o.map(Ok))
+    }
+}
+fn sse_event(v:&Value)->Bytes{Bytes::from(format!("event: message\ndata: {v}\n\n"))}
+/// Streamable-HTTP SSE answer: `notifications/progress` every 2 s while the GIS user decides, then the
+/// final JSON-RPC response. A disconnecting client drops the work future, which cancels the pending command.
+fn stream_call(app:App,claims:Claims,id:Value,name:String,args:Value,token:Value,guard:Tracked,mut cancel:tokio::sync::watch::Receiver<bool>)->Response{
+    let(tx,rx)=tokio::sync::mpsc::channel::<Bytes>(8);
+    tokio::spawn(async move{
+        let _guard=guard;
+        let work=operate(&app,&claims,&name,&args);tokio::pin!(work);
+        let period=Duration::from_secs(2);
+        let mut tick=tokio::time::interval_at(tokio::time::Instant::now()+period,period);
+        let mut step=0u64;
+        let outcome=loop{
+            tokio::select!{
+                r=&mut work=>break Some(r),
+                _=cancel.wait_for(|c|*c)=>break None,
+                _=tx.closed()=>return,
+                _=tick.tick()=>{
+                    step+=1;
+                    let note=json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":token,"progress":step,"message":"Waiting for GIS workspace approval"}});
+                    if tx.send(sse_event(&note)).await.is_err(){return}
+                }
+            }
+        };
+        let _=tx.send(sse_event(&call_message(id,outcome))).await;
+    });
+    let mut response=Response::new(axum::body::Body::from_stream(Events(rx)));
+    let headers=response.headers_mut();
+    headers.insert(header::CONTENT_TYPE,header::HeaderValue::from_static("text/event-stream"));
+    headers.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
+    headers.insert("x-accel-buffering",header::HeaderValue::from_static("no"));
+    response
+}
 async fn operate(app:&App,claims:&Claims,name:&str,args:&Value)->Result<Value,Failure>{
     operate_subject(app,&claims.sub,claims.exp,name,args).await
 }
 async fn operate_subject(app:&App,subject:&str,expires:u64,name:&str,args:&Value)->Result<Value,Failure>{
+    if !cfg().full_tools&&!LIVE_TOOLS.contains(&name){return Err(Failure::new(422,"Tool unavailable in the restricted profile"))}
     let(target,params)=app.registry.call(name,args)?;
     if expires<=unix_now(){return Err(Failure::new(401,"OAuth token expired"))}
     if name=="gis_workspaces"{return Ok(json!({"workspaces":app.store()?.list(subject,app.now())}))}
     if name=="gis_operation_status"{
         let ticket=uuid(&params["operation_ticket"])?;let now=app.now();let mut s=app.store()?;
-        let id=s.resolve(subject,target,now)?;return Ok(json!(s.result(subject,id,ticket,now)?))
+        let id=s.resolve(subject,target,now).map_err(|e|workspace_failure(e,target))?;return Ok(json!(s.result(subject,id,ticket,now)?))
     }
     let(method,version,ttl)=dispatch(name);let now=app.now();
     let deadline=now.saturating_add(expires.saturating_sub(unix_now()).saturating_mul(1000));
-    let(id,cid)=app.store()?.submit(subject,target,method,params,version,ttl,deadline,now)?;
+    let(id,cid)=app.store()?.submit(subject,target,method,params,version,ttl,deadline,now).map_err(|e|workspace_failure(e,target))?;
     if ttl>40_000{return Ok(json!({"state":"queued","session_id":id,"operation_ticket":cid,"expires_in":ttl.min(deadline.saturating_sub(now))/1000,"next":"Wait for browser approval; call gis_operation_status with the same session_id and ticket. Do not resubmit."}))}
     // Cancellation of the HTTP future also cancels an uncompleted command.
     struct Cancel<'a>{app:&'a App,subject:&'a str,id:Uuid,cid:Uuid}
@@ -489,20 +595,34 @@ async fn mcp(State(app):State<App>,h:HeaderMap,body:Bytes)->Response{
     if v["jsonrpc"]!="2.0"||(!id.is_null()&&!id.is_string()&&!id.is_number()){return rpc_error(id,-32600,"Invalid request")}
     let method=v["method"].as_str().unwrap_or("");
     if method.is_empty(){return rpc_error(id,-32600,"Invalid method")}
-    if v.get("id").is_none(){return StatusCode::ACCEPTED.into_response()}
+    // Newer protocol revisions mirror the method in a header that gateways route on; a mismatch is never honoured.
+    let declared=hdr(&h,"mcp-method");
+    if !declared.is_empty()&&declared!=method{return respond(400,json!({"error":"Mcp-Method header does not match the request method"}))}
+    if v.get("id").is_none(){
+        if method=="notifications/cancelled"{cancel_inflight(&app,&claims.sub,&v["params"]["requestId"]);}
+        return StatusCode::ACCEPTED.into_response()
+    }
     let version=hdr(&h,"mcp-protocol-version");
     if !version.is_empty()&&!PROTOCOLS.contains(&version){return respond(400,json!({"error":"Unsupported MCP protocol version"}))}
     match method{
-        "initialize"=>{let requested=v["params"]["protocolVersion"].as_str().unwrap_or("");let protocol=if PROTOCOLS.contains(&requested){requested}else{PROTOCOLS[3]};rpc(id,json!({"protocolVersion":protocol,"serverInfo":{"name":"OpenVietGIS Live Rust","version":"0.2.0"},"capabilities":{"tools":{"listChanged":false},"prompts":{"listChanged":false},"experimental":{"openvietgis.aiPlatform":openvietgis_mcp_rust::platform::manifest()}},"instructions":"Discover built-in GIS workflows using prompts/list and prompts/get. Select an explicit workspace when several are connected. All persistent writes require browser approval; never retry a pending operation."}))},
+        "initialize"=>{let requested=v["params"]["protocolVersion"].as_str().unwrap_or("");let protocol=if PROTOCOLS.contains(&requested){requested}else{PROTOCOLS[3]};rpc(id,json!({"protocolVersion":protocol,"serverInfo":{"name":"OpenVietGIS Live Rust","version":"0.2.0"},"capabilities":{"tools":{"listChanged":false},"prompts":{"listChanged":false},"experimental":{"openvietgis.aiPlatform":openvietgis_mcp_rust::platform::manifest()}},"instructions":format!("{}{}",openvietgis_mcp_rust::policy::GIS_INSTRUCTIONS,openvietgis_mcp_rust::policy::PROMPT_HINT)}))},
         "ping"=>rpc(id,json!({})),
         "prompts/list"=>{if v.get("params").is_some_and(|p| !p.as_object().is_some_and(|o| o.is_empty())){rpc_error(id,-32602,"Invalid prompt list parameters")}else{rpc(id,openvietgis_mcp_rust::skills::list())}},
         "prompts/get"=>match openvietgis_mcp_rust::skills::get(&v["params"]){Some(p)=>rpc(id,p),None=>rpc_error(id,-32602,"Unknown prompt or invalid arguments")},
-        "tools/list"=>rpc(id,json!({"tools":app.registry.list()})),
-        "tools/call"=>{let name=v["params"]["name"].as_str().unwrap_or("");let args=v["params"].get("arguments").cloned().unwrap_or(json!({}));
-            match operate(&app,&claims,name,&args).await{
-                Ok(out)=>rpc(id,tool_result(out,false)),
-                Err(e)=>rpc(id,tool_result(json!({"ok":false,"status":e.status,"message":e.msg}),true))
-            }},
+        "tools/list"=>rpc(id,json!({"tools":app.registry.list().iter().filter(|t|cfg().full_tools||LIVE_TOOLS.contains(&t["name"].as_str().unwrap_or(""))).collect::<Vec<_>>()})),
+        "tools/call"=>{
+            let name=v["params"]["name"].as_str().unwrap_or("").to_owned();
+            let args=v["params"].get("arguments").cloned().unwrap_or(json!({}));
+            let (guard,mut cancel)=match track(&app,&claims.sub,&id){Ok(t)=>t,Err(e)=>return rpc_error(id,-32600,e.msg)};
+            // Progress streaming is opt-in: the client must send a progressToken and accept text/event-stream.
+            let progress=v["params"]["_meta"].get("progressToken").filter(|t|t.is_number()||t.as_str().is_some_and(|s|s.len()<=256)).cloned();
+            if let Some(token)=progress.filter(|_|hdr(&h,"accept").split(',').any(|p|p.trim().starts_with("text/event-stream"))){
+                return stream_call(app,claims,id,name,args,token,guard,cancel)
+            }
+            let outcome=tokio::select!{r=operate(&app,&claims,&name,&args)=>Some(r),_=cancel.wait_for(|c|*c)=>None};
+            drop(guard);
+            respond(200,call_message(id,outcome))
+        },
         _=>rpc_error(id,-32601,"Method not found")
     }
 }
@@ -512,7 +632,7 @@ async fn mcp_get(State(app):State<App>,h:HeaderMap)->Response{
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 fn app(core:String,jwks_url:String)->Result<App,reqwest::Error>{
-    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:ISSUER.into(),issuers:vec![OAuthIssuer::new(ISSUER.into(),RESOURCE.into(),jwks_url,None)]})
+    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:cfg().issuer.clone(),issuers:vec![OAuthIssuer::new(cfg().issuer.clone(),cfg().resource.clone(),jwks_url,None)],inflight:Arc::default()})
 }
 fn routes(app:App)->Router{
     Router::new()
@@ -531,15 +651,18 @@ fn routes(app:App)->Router{
 }
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
-    let mut app=app(CORE.into(),JWKS.into())?;
+    CONFIG.set(Config::from_env()?).map_err(|_|"deployment profile already initialised")?;
+    let mut app=app(CORE.into(),cfg().jwks_url.clone())?;
     if let Some(origin)=std::env::var_os("OVG_MCP_KANIDM_ORIGIN"){
         let origin=origin.into_string().map_err(|_|"invalid Kanidm origin encoding")?;
         let browser=std::env::var("OVG_MCP_KANIDM_BROWSER_CLIENT").map_err(|_|"Kanidm browser client required")?;
         app.configure_kanidm(&origin,&browser)?;
     }
-    // Separate loopback candidate port, never shadow the production relay.
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:9188").await?;
-    println!("native MCP candidate listening on loopback :9188");
+    // Loopback only, behind the reviewed reverse proxy; /mcp and /ai-copilot/** must reach this one process.
+    let listen:std::net::SocketAddr=std::env::var("OVG_MCP_LISTEN").unwrap_or_else(|_|"127.0.0.1:9188".into()).parse()?;
+    if !listen.ip().is_loopback(){return Err("OVG_MCP_LISTEN must be a loopback address".into())}
+    let listener=tokio::net::TcpListener::bind(listen).await?;
+    println!("native MCP service listening on {listen}");
     axum::serve(listener,routes(app)).await?;Ok(())
 }
 #[cfg(test)]mod tests{
@@ -577,9 +700,16 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     #[tokio::test]
     async fn kanidm_access_tokens_are_bound_to_dedicated_mcp_clients() {
-        // Synthetic P-256 fixture only; never a deployed key.
-        let private=B64URL.decode("MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrGLPM6NqREu0NwxB0WOpeBv5nY_lBEIcFzzmILeREhahRANCAARCxKOk1-YmMLOye51mxqc_Xkp0jbRLrW6flNuUpWOgfti9RBOujbwAaS_fCWJROxaAXk8NFIw-seqfPdt9uK4Z").unwrap();
-        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":"QsSjpNfmJjCzsnudZsanP15KdI20S61un5TblKVjoH4","y":"2L1EE66NvABpL98JYlE7FoBeTw0UjD6x6p892324rhk"}]});
+        // Ephemeral P-256 key generated per run (ring); no key material in the source.
+        let (private,x,y)={
+            use ring::{rand::SystemRandom,signature::{EcdsaKeyPair,KeyPair,ECDSA_P256_SHA256_FIXED_SIGNING as P256}};
+            let rng=SystemRandom::new();
+            let pkcs8=EcdsaKeyPair::generate_pkcs8(&P256,&rng).unwrap();
+            let pair=EcdsaKeyPair::from_pkcs8(&P256,pkcs8.as_ref(),&rng).unwrap();
+            let point=pair.public_key().as_ref().to_vec();
+            (pkcs8.as_ref().to_vec(),B64URL.encode(&point[1..33]),B64URL.encode(&point[33..]))
+        };
+        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":x,"y":y}]});
         let (keys,keys_task)=serve(Router::new().route("/jwks",get(move||{let j=jwks.clone();async move{Json(j)}}))).await;
         let mut service=app("http://127.0.0.1:1/api/v1".into(),format!("{keys}/jwks")).unwrap();
         assert!(service.configure_kanidm("http://identity.invalid","openvietgis-web").is_err());
@@ -595,7 +725,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let headers=|token:String|{let mut h=HeaderMap::new();h.insert(header::AUTHORIZATION,header::HeaderValue::from_str(&format!("Bearer {token}")).unwrap());h};
         assert!(verify(&service,&headers(sign(&claims,"at+jwt"))).await.is_ok());
         assert!(verify(&service,&headers(sign(&claims,"JWT"))).await.is_err());
-        for (field,bad) in [("iss",json!(service.browser_issuer)),("aud",json!("finance-web")),("client_id",json!(CLIENTS[1])),("scope",json!("openid")),("sub",json!("not-a-uuid")),("exp",json!(now)),("nbf",json!(now+900))]{let mut c=claims.clone();c[field]=bad;assert!(verify(&service,&headers(sign(&c,"at+jwt"))).await.is_err(),"accepted {field}");}
+        for (field,bad) in [("iss",json!(service.browser_issuer)),("aud",json!("finance-web")),("client_id",json!(CLIENTS[1])),("scope",json!("openid")),("sub",json!("not-a-uuid")),("exp",json!(now)),("nbf",json!(now+900)),("exp",json!(now+3601)),("iat",json!(now+60))]{let mut c=claims.clone();c[field]=bad;assert!(verify(&service,&headers(sign(&c,"at+jwt"))).await.is_err(),"accepted {field}");}
         keys_task.abort();
     }
     #[tokio::test]
@@ -700,7 +830,84 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         };
         let (report,())=tokio::join!(run,browser_driver);
         let report=report.unwrap();assert_eq!(report.stop,Stop::Complete);assert_eq!(report.calls,1);
+        // A header that contradicts the body method is refused before any work happens.
+        let mismatch=client.post(format!("{url}/mcp")).header("host","openvietgis.cloud").header("mcp-method","tools/call").bearer_auth(&valid).json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap();
+        assert_eq!(mismatch.status(),400);
+        // notifications/cancelled: only the owner's own request id can be cancelled.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let sb_owned=sb.to_string();
+        let (c,u,t)=(client.clone(),url.clone(),valid.clone());
+        let pending=tokio::spawn(async move{c.post(format!("{u}/mcp")).header("host","openvietgis.cloud").bearer_auth(&t).json(&json!({"jsonrpc":"2.0","id":"cancel-me","method":"tools/call","params":{"name":"gis_live_view","arguments":{"session_id":sb_owned}}})).send().await.unwrap().json::<Value>().await.unwrap()});
+        let notify=|token:String|{let c=client.clone();let u=url.clone();async move{c.post(format!("{u}/mcp")).header("host","openvietgis.cloud").bearer_auth(token).json(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"cancel-me"}})).send().await.unwrap().status()}};
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(notify(other.clone()).await,202);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!pending.is_finished(),"another subject cancelled the request");
+        assert_eq!(notify(valid.clone()).await,202);
+        let cancelled=pending.await.unwrap();
+        assert_eq!(cancelled["error"]["code"],-32800);
+        // Opt-in SSE: progressToken + Accept text/event-stream returns the final message as an event.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let streamed=client.post(format!("{url}/mcp")).header("host","openvietgis.cloud").header("accept","application/json, text/event-stream").bearer_auth(&valid)
+            .json(&json!({"jsonrpc":"2.0","id":"sse","method":"tools/call","params":{"name":"gis_live_view","arguments":{"session_id":sa},"_meta":{"progressToken":"p1"}}})).send();
+        let approve=async{
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let cmd:Value=browser(&client,&url,&format!("/{sa}/poll"),Some(ta),json!({})).await.json().await.unwrap();
+            let cid=cmd["command"]["id"].as_str().unwrap();
+            assert_eq!(browser(&client,&url,&format!("/{sa}/commands/{cid}/prepare"),Some(ta),json!({})).await.status(),200);
+            let ack=browser(&client,&url,&format!("/{sa}/commands/{cid}/ack"),Some(ta),json!({"ok":true,"result":{"crs":"EPSG:4326","center":[1,2],"bbox":[0,0,3,3],"zoom":6}})).await;
+            assert_eq!(ack.status(),200);
+        };
+        let (streamed,())=tokio::join!(streamed,approve);
+        let streamed=streamed.unwrap();
+        assert_eq!(streamed.headers()["content-type"].to_str().unwrap(),"text/event-stream");
+        let text=streamed.text().await.unwrap();
+        assert!(text.contains("event: message")&&text.contains("\"acknowledged\":true"),"{text}");
         task.abort();core_task.abort();
+    }
+    #[test]fn deployment_profile_urls_are_fixed_https(){
+        for bad in ["http://x.example/mcp","https://u@x.example/mcp","https://x.example/mcp?q=1","https://x.example/mcp#f","not a url"]{assert!(fixed_https(bad).is_err(),"{bad}");}
+        let(origin,host,path)=fixed_https("https://mcp.example:8443/mcp").unwrap();
+        assert_eq!((origin.as_str(),host.as_str(),path.as_str()),("https://mcp.example:8443","mcp.example:8443","/mcp"));
+        assert!(Config::default().clients.len()==2&&!Config::default().full_tools,"production default is the restricted profile");
+        assert!(cfg().full_tools,"unit tests opt into the full tool set explicitly");
+        assert_eq!(LIVE_TOOLS.len(),3);
+    }
+    // Ported from the retired Python test_same_origin_identity_and_restricted_scope (session-cookie boundary).
+    #[test]fn browser_guard_requires_trusted_origin_and_one_session_cookie(){
+        let mut h=HeaderMap::new();
+        h.insert("host",cfg().host.parse().unwrap());h.insert("origin",cfg().origin.parse().unwrap());h.insert("x-ovg-ai","1".parse().unwrap());
+        assert_eq!(browser_guard(&h).unwrap_err().status,401,"no cookie");
+        h.insert("cookie","ovg_session=alice".parse().unwrap());assert_eq!(browser_guard(&h).unwrap(),"alice");
+        h.insert("cookie","ovg_session=a; ovg_session=b".parse().unwrap());assert_eq!(browser_guard(&h).unwrap_err().status,401,"duplicate cookie");
+        h.insert("cookie","ovg_session=alice".parse().unwrap());h.remove("x-ovg-ai");assert_eq!(browser_guard(&h).unwrap_err().status,403,"missing AI marker");
+    }
+    // Ported from the retired Python test_invalid_token_dates: exp/iat are JSON integers only.
+    #[test]fn token_dates_must_be_integers(){
+        let base=json!({"iss":"i","sub":"s","scope":"gis:live","iat":1,"exp":2});
+        assert!(serde_json::from_value::<Claims>(base.clone()).is_ok());
+        for(k,v)in [("exp",json!("300")),("exp",json!(300.5)),("iat",json!(true)),("exp",json!(null))]{let mut c=base.clone();c[k]=v;assert!(serde_json::from_value::<Claims>(c).is_err(),"{k}");}
+    }
+    #[test]fn failures_are_actionable_and_cancellation_is_a_protocol_error(){
+        let none=failure_value(&workspace_failure(Error::Unavailable,None));
+        assert_eq!((none["code"].as_str(),none["state"].as_str()),(Some("WORKSPACE_NOT_CONNECTED"),Some("workspace_not_connected")));
+        let targeted=failure_value(&workspace_failure(Error::Unavailable,Some(Uuid::new_v4())));
+        assert_eq!((targeted["code"].as_str(),targeted["status"].as_u64()),(Some("GIS_WORKSPACE_ERROR"),Some(404)));
+        assert_eq!(call_message(json!(1),None)["error"]["code"],-32800);
+        assert_eq!(call_message(json!(1),Some(Err(Failure::new(409,"x"))))["result"]["isError"],true);
+    }
+    #[tokio::test]
+    async fn request_tracking_is_per_subject_bounded_and_released(){
+        let service=app("http://127.0.0.1:1/api/v1".into(),"http://127.0.0.1:1/jwks".into()).unwrap();
+        let(guard,rx)=track(&service,"alice",&json!("r1")).unwrap();
+        assert!(track(&service,"alice",&json!("r1")).is_err(),"duplicate id");
+        assert!(track(&service,"bob",&json!("r1")).is_ok(),"ids are scoped to the subject");
+        cancel_inflight(&service,"mallory",&json!("r1"));assert!(!*rx.borrow());
+        cancel_inflight(&service,"alice",&json!("r1"));assert!(*rx.borrow());
+        drop(guard);assert!(track(&service,"alice",&json!("r1")).is_ok(),"released on drop");
+        let mut held=vec![];
+        for i in 0..MAX_INFLIGHT_PER_SUBJECT{held.push(track(&service,"carol",&json!(i)).unwrap());}
+        assert!(track(&service,"carol",&json!("one more")).is_err());
     }
 }
 

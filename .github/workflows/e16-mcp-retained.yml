@@ -10,13 +10,11 @@ on:
     paths:
       - 'apps/mcp/**'
       - 'apps/mcp-rust/contracts/**'
-      - 'tools/benchmark/spec066/mcp-contract-parity.py'
       - '.github/workflows/e16-mcp-retained.yml'
   pull_request:
     paths:
       - 'apps/mcp/**'
       - 'apps/mcp-rust/contracts/**'
-      - 'tools/benchmark/spec066/mcp-contract-parity.py'
       - '.github/workflows/e16-mcp-retained.yml'
   workflow_dispatch:
 
@@ -29,18 +27,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.13'
-          enable-cache: true
-          cache-dependency-glob: apps/mcp/uv.lock
       - name: MCP protocol and relay policy contracts
         working-directory: apps/mcp
-        run: uv run --locked pytest -q
+        run: cargo test --locked --manifest-path ../mcp-rust/Cargo.toml
       - name: Record exact-source cross-language discovery evidence
         run: |
           mkdir -p dist/mcp
-          uv run --locked --project apps/mcp python tools/benchmark/spec066/mcp-contract-parity.py > dist/mcp/parity.json
+          cargo run --locked --manifest-path apps/mcp-rust/Cargo.toml --bin ovg-mcp-parity > dist/mcp/parity.json
           git rev-parse HEAD > dist/mcp/source-sha.txt
       - uses: actions/upload-artifact@v4
         with:

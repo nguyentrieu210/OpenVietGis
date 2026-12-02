@@ -12,6 +12,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use ovg_core::AppError;
+use ovg_module_house_numbering::domain::{
+    certificate_issuance, is_public_export_field, public_export_record, validate_import_counts,
+    Rule,
+};
 use ovg_storage::catalog::ProjectRead;
 use ovg_storage::house_numbering as store;
 use serde::Deserialize;
@@ -308,6 +312,9 @@ async fn import_evidence(
             rows,
             row_numbers: row_numbers.as_deref(),
             artifact_id: artifact.id,
+            validate_counts: |read, accepted, rejected| {
+                validate_import_counts(read, accepted, rejected).map_err(|error| error.0)
+            },
         },
     )
     .await?;
@@ -354,6 +361,20 @@ fn validate_document(body: &DocumentRequest) -> HnResult<()> {
     }
     Ok(())
 }
+/// Rebuild the numbering rule from the dossier snapshot, as the Python `_rule` does.
+fn document_rule(snapshot: &Value) -> Result<Rule, AppError> {
+    let invalid = |error: ovg_module_house_numbering::domain::DomainError| {
+        AppError::internal(format!("invalid numbering rule: {}", error.0))
+    };
+    Rule::new(
+        snapshot["rule_version"].as_str().unwrap_or_default(),
+        snapshot["left_odd"].as_bool().unwrap_or(false),
+        snapshot["suffix_style"].as_str().unwrap_or_default(),
+        snapshot["max_distance_m"].as_f64().unwrap_or(f64::NAN),
+        snapshot["authority_ref"].as_str().filter(|s| !s.is_empty()),
+    )
+    .map_err(invalid)
+}
 async fn issue_one(
     state: &AppState,
     auth: &HumanSession,
@@ -366,7 +387,11 @@ async fn issue_one(
     let snapshot = store::document_snapshot(&mut edit, body.building_id).await?;
     let number = snapshot["number_text"].as_str().unwrap_or("");
     let approved = snapshot["number_kind"] == "approved";
-    let has_rule = snapshot["rule_id"].as_str().is_some();
+    let rule = snapshot["rule_id"]
+        .as_str()
+        .map(|_| document_rule(&snapshot))
+        .transpose()?;
+    let has_rule = rule.is_some();
     if body.doc_type != "inspection" && (!approved || number.is_empty() || !has_rule) {
         return Err(AppError::conflict(
             "APPROVED_NUMBER_REQUIRED",
@@ -374,13 +399,11 @@ async fn issue_one(
         )
         .into());
     }
-    let official = body.template_verified
-        && has_rule
-        && approved
-        && snapshot["authority_ref"]
-            .as_str()
-            .is_some_and(|s| !s.trim().is_empty());
-    let status = if official { "official" } else { "draft" };
+    let status = match &rule {
+        Some(rule) if approved => certificate_issuance("approved", body.template_verified, rule)
+            .map_err(|error| AppError::internal(error.0))?,
+        _ => "draft",
+    };
     let title = match body.doc_type.as_str() {
         "inspection" => "PHIẾU KIỂM TRA THÔNG TIN NHÀ",
         "certificate" => "HỒ SƠ XÁC NHẬN SỐ NHÀ",
@@ -558,6 +581,10 @@ async fn create_export(
         &request.fields,
         request.include_private,
         request.purpose.as_deref().unwrap_or(""),
+        store::PublicExportPolicy {
+            allows: is_public_export_field,
+            record: public_export_record,
+        },
     )
     .await?;
     let count = rows.len();

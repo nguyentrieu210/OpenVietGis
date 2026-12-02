@@ -425,6 +425,191 @@ pub fn locate_on_route(
     best.ok_or_else(|| DomainError::new("no usable route"))
 }
 
+/// Port of the `building_linked=False` branch of `classify_reconciliation`.
+pub fn classify_unlinked_reconciliation(
+    certificate: Option<&str>,
+) -> Result<&'static str, DomainError> {
+    if certificate.is_none_or(str::is_empty) {
+        return Err(DomainError::new(
+            "unmatched case requires certificate evidence",
+        ));
+    }
+    Ok("certificate_unmatched")
+}
+
+/// Port of `proposal_transition`: legal state change only. The adapter still
+/// enforces actor, revision and uniqueness constraints.
+pub fn proposal_transition(
+    state: &str,
+    action: &str,
+    reviewer: bool,
+    comment: Option<&str>,
+    rule: Option<&Rule>,
+    eligible: bool,
+) -> Result<&'static str, DomainError> {
+    match (state, action) {
+        ("draft", "submit") => {
+            if !eligible {
+                return Err(DomainError::new(
+                    "ineligible building cannot enter proposal",
+                ));
+            }
+            Ok("submitted")
+        }
+        ("submitted", "reject") => {
+            if !reviewer || comment.is_none_or(|value| value.trim().is_empty()) {
+                return Err(DomainError::new("rejection requires reviewer and reason"));
+            }
+            Ok("draft")
+        }
+        ("submitted", "approve") => {
+            if !reviewer || !eligible || rule.is_none_or(|rule| rule.authority.is_none()) {
+                return Err(DomainError::new(
+                    "approval requires reviewer, authoritative rule and eligibility",
+                ));
+            }
+            Ok("approved")
+        }
+        _ => Err(DomainError(format!(
+            "invalid proposal transition: {state}/{action}"
+        ))),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurveyResult {
+    pub building_id: String,
+    pub condition: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressSummary {
+    pub positions: usize,
+    pub houses: usize,
+    pub vacant: usize,
+    pub other: usize,
+    /// Percentage of `target`; absent without a positive target.
+    pub completion: Option<f64>,
+}
+
+/// Port of `summarize_progress`: latest accepted result per building; a
+/// conflicting accepted snapshot fails instead of being guessed.
+pub fn summarize_progress(
+    surveys: &[SurveyResult],
+    target: Option<i64>,
+) -> Result<ProgressSummary, DomainError> {
+    if target.is_some_and(|value| value < 0) {
+        return Err(DomainError::new(
+            "target must be a nonnegative integer or absent",
+        ));
+    }
+    let mut accepted: Vec<(&str, &str)> = Vec::new();
+    for row in surveys {
+        if row.building_id.is_empty()
+            || !matches!(row.condition.as_str(), "house" | "vacant" | "other")
+        {
+            return Err(DomainError::new("invalid survey result"));
+        }
+        if !matches!(
+            row.state.as_str(),
+            "accepted" | "draft" | "submitted" | "rejected"
+        ) {
+            return Err(DomainError::new("invalid survey state"));
+        }
+        if row.state != "accepted" {
+            continue;
+        }
+        match accepted.iter().find(|(id, _)| *id == row.building_id) {
+            Some((_, condition)) if *condition != row.condition => {
+                return Err(DomainError::new(
+                    "conflicting accepted snapshots; resolve latest before metrics",
+                ));
+            }
+            Some(_) => {}
+            None => accepted.push((row.building_id.as_str(), row.condition.as_str())),
+        }
+    }
+    let count = |condition: &str| accepted.iter().filter(|(_, c)| *c == condition).count();
+    Ok(ProgressSummary {
+        positions: accepted.len(),
+        houses: count("house"),
+        vacant: count("vacant"),
+        other: count("other"),
+        completion: target
+            .filter(|value| *value > 0)
+            .map(|value| accepted.len() as f64 / value as f64 * 100.0),
+    })
+}
+
+/// Port of `validate_import_counts`: `read == accepted + rejected`, all nonnegative.
+pub fn validate_import_counts(read: i64, accepted: i64, rejected: i64) -> Result<i64, DomainError> {
+    if read < 0 || accepted < 0 || rejected < 0 {
+        return Err(DomainError::new(
+            "import counts must be nonnegative integers",
+        ));
+    }
+    if accepted.checked_add(rejected) != Some(read) {
+        return Err(DomainError::new("import counts must reconcile"));
+    }
+    Ok(read)
+}
+
+const SAFE_EXPORT_FIELDS: &[&str] = &[
+    "building_id",
+    "house_number",
+    "old_number",
+    "proposed_number",
+    "approved_number",
+    "route_name",
+    "area_name",
+    "parcel_number",
+    "sheet_number",
+    "state",
+    "crs",
+];
+
+/// Whether `field` may appear in a public (non-private) export.
+pub fn is_public_export_field(field: &str) -> bool {
+    SAFE_EXPORT_FIELDS.contains(&field)
+}
+
+/// Port of `public_export_record`: allowlisted flat scalar fields only (null,
+/// string or integer; nested, boolean and float values are dropped).
+pub fn public_export_record(
+    record: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::Value;
+    record
+        .iter()
+        .filter(|(key, value)| {
+            SAFE_EXPORT_FIELDS.contains(&key.as_str())
+                && match value {
+                    Value::Null | Value::String(_) => true,
+                    Value::Number(number) => number.is_i64() || number.is_u64(),
+                    _ => false,
+                }
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// Port of `certificate_issuance`: pure status gate, not authorization.
+pub fn certificate_issuance(
+    state: &str,
+    template_verified: bool,
+    rule: &Rule,
+) -> Result<&'static str, DomainError> {
+    if state != "approved" {
+        return Err(DomainError::new("certificate requires approved number"));
+    }
+    Ok(if template_verified && rule.authority.is_some() {
+        "official"
+    } else {
+        "draft"
+    })
+}
+
 /// Port of `classify_reconciliation`.
 pub fn classify_reconciliation(
     certificate: Option<&str>,
@@ -563,6 +748,316 @@ mod tests {
         assert!((loc.measure - 20.0).abs() < 1e-9 && (loc.distance - 10.0).abs() < 1e-9);
     }
 
+    fn suggested(rows: &[Address], measure: f64, side: &str, rule: &Rule) -> Option<String> {
+        suggest_number(rows, measure, side, rule, SuggestOptions::default())
+            .unwrap()
+            .number
+    }
+
+    // Mirrors `NumberingTests` in tests/modules/test_house_numbering_domain.py.
+    #[test]
+    fn numbering_cases_match_python_oracle() {
+        let r = rule();
+        let row = |id: &str, number: &str, measure: f64, state: &str| {
+            Address::new(id, number, measure, "right", state).unwrap()
+        };
+        let (a, b, c) = (
+            row("a", "100", 10.0, "approved"),
+            row("b", "102", 30.0, "approved"),
+            row("c", "106", 30.0, "approved"),
+        );
+        let even = Rule::new("v1", true, "letters", 150.0, None).unwrap();
+        // gap before suffix, suffixes and existing number
+        assert_eq!(
+            suggested(&[a.clone(), c.clone()], 20.0, "right", &even).as_deref(),
+            Some("102")
+        );
+        assert_eq!(
+            suggested(&[a.clone(), b.clone()], 20.0, "right", &even).as_deref(),
+            Some("100A")
+        );
+        let taken = [a.clone(), b.clone(), row("x", "100A", 15.0, "proposed")];
+        assert_eq!(
+            suggested(&taken, 20.0, "right", &even).as_deref(),
+            Some("100B")
+        );
+        let existing = SuggestOptions {
+            existing_id: Some("a"),
+            ..SuggestOptions::default()
+        };
+        assert_eq!(
+            suggest_number(&[a.clone(), b.clone()], 20.0, "right", &even, existing)
+                .unwrap()
+                .number
+                .as_deref(),
+            Some("100")
+        );
+        let dash = Rule::new("v2", true, "dash", 150.0, None).unwrap();
+        assert_eq!(
+            suggested(&[a.clone(), b.clone()], 20.0, "right", &dash).as_deref(),
+            Some("100-1")
+        );
+        // alley prefix
+        let alley = [
+            row("x", "155/3/2", 10.0, "approved"),
+            row("y", "155/3/4", 30.0, "approved"),
+        ];
+        let options = SuggestOptions {
+            prefix: "155/3",
+            ..SuggestOptions::default()
+        };
+        assert_eq!(
+            suggest_number(&alley, 20.0, "right", &even, options)
+                .unwrap()
+                .number
+                .as_deref(),
+            Some("155/3/2A")
+        );
+        // parity, direction and bounds
+        assert_eq!(suggested(&[], 20.0, "left", &r).as_deref(), Some("1"));
+        assert_eq!(suggested(&[], 20.0, "right", &r).as_deref(), Some("2"));
+        assert_eq!(
+            suggested(&[a.clone()], 40.0, "right", &r).as_deref(),
+            Some("102")
+        );
+        assert_eq!(
+            suggested(&[a.clone()], 0.0, "right", &r).as_deref(),
+            Some("98")
+        );
+        assert_eq!(
+            suggested(&[row("first", "2", 10.0, "approved")], 0.0, "right", &r),
+            None
+        );
+        let far = SuggestOptions {
+            distance: 151.0,
+            ..SuggestOptions::default()
+        };
+        assert_eq!(
+            suggest_number(&[], 20.0, "right", &r, far).unwrap().number,
+            None
+        );
+        let even_left = Rule::new("v3", false, "letters", 150.0, None).unwrap();
+        assert_eq!(
+            suggested(&[], 20.0, "left", &even_left).as_deref(),
+            Some("2")
+        );
+        // reserved slots occupy numbers but are not anchors; other side ignored
+        let mixed = [
+            a.clone(),
+            c.clone(),
+            row("r", "102", 25.0, "reserved"),
+            Address::new("l", "103", 18.0, "left", "approved").unwrap(),
+        ];
+        assert_eq!(
+            suggested(&mixed, 20.0, "right", &even).as_deref(),
+            Some("104")
+        );
+        // ambiguous, inconsistent and nonmonotonic anchors never guess
+        assert_eq!(
+            suggested(
+                &[a.clone(), row("tie", "104", 10.0, "approved")],
+                20.0,
+                "right",
+                &even
+            ),
+            None
+        );
+        assert_eq!(
+            suggested(
+                &[row("raw", "C5/2", 10.0, "approved")],
+                20.0,
+                "right",
+                &even
+            ),
+            None
+        );
+        assert_eq!(
+            suggested(
+                &[
+                    row("x", "106", 10.0, "approved"),
+                    row("y", "100", 30.0, "approved")
+                ],
+                20.0,
+                "right",
+                &even
+            ),
+            None
+        );
+        assert!(suggest_number(&[], 20.0, "middle", &even, SuggestOptions::default()).is_err());
+        assert!(suggest_number(&[], f64::NAN, "right", &even, SuggestOptions::default()).is_err());
+    }
+
+    // Mirrors `AdditionalDomainTests` oriented-measure and certificate cases.
+    #[test]
+    fn locates_orientation_and_matches_certificates_uniquely() {
+        let metre = "verified-meter";
+        let a = locate_on_route((5.0, 3.0), &[(0.0, 0.0), (10.0, 0.0)], metre).unwrap();
+        assert_eq!((a.measure, a.distance, a.side), (5.0, 3.0, Some("left")));
+        let b = locate_on_route((5.0, 3.0), &[(10.0, 0.0), (0.0, 0.0)], metre).unwrap();
+        assert_eq!(b.side, Some("right"));
+        let on_line = locate_on_route((5.0, 0.0), &[(0.0, 0.0), (10.0, 0.0)], metre).unwrap();
+        assert_eq!(on_line.side, None);
+        let corner =
+            locate_on_route((2.0, 2.0), &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)], metre).unwrap();
+        assert_eq!(corner.side, None);
+        assert!(locate_on_route((5.0, 0.0), &[(0.0, 0.0), (10.0, 0.0)], "").is_err());
+        assert!(locate_on_route((5.0, 0.0), &[(0.0, 0.0), (0.0, 0.0)], metre).is_err());
+
+        let cand = |id: &str, route: &str, old: &str, new: &str| EvidenceCandidate {
+            building_id: id.to_owned(),
+            route_id: route.to_owned(),
+            old_number: Some(old.to_owned()),
+            new_number: Some(new.to_owned()),
+        };
+        let mut candidates = vec![
+            cand("a", "r", "old1", "100"),
+            cand("b", "r", "old2", "102"),
+            cand("foreign", "other", "old1", "100"),
+        ];
+        let matched = |rows: &[EvidenceCandidate], old: Option<&str>, new: Option<&str>| {
+            match_certificate(rows, "r", old, new).unwrap().0
+        };
+        assert_eq!(
+            matched(&candidates, Some("old1"), Some("102")).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            matched(&candidates, None, Some("102")).as_deref(),
+            Some("b")
+        );
+        assert_eq!(matched(&candidates, Some("none"), Some("999")), None);
+        candidates.push(cand("c", "r", "old1", "104"));
+        assert_eq!(matched(&candidates, Some("old1"), Some("100")), None);
+    }
+
+    #[test]
+    fn proposal_transitions_require_reviewer_authority_and_reason() {
+        let official = Rule::new("official", true, "letters", 150.0, Some("ref")).unwrap();
+        let draft = Rule::new("draft", true, "letters", 150.0, None).unwrap();
+        assert_eq!(
+            proposal_transition("draft", "submit", false, None, None, true).unwrap(),
+            "submitted"
+        );
+        assert_eq!(
+            proposal_transition("submitted", "reject", true, Some("fix"), None, true).unwrap(),
+            "draft"
+        );
+        assert_eq!(
+            proposal_transition("submitted", "approve", true, None, Some(&official), true).unwrap(),
+            "approved"
+        );
+        for (state, action, reviewer, comment, rule, eligible) in [
+            ("submitted", "approve", true, None, Some(&draft), true),
+            ("submitted", "approve", false, None, Some(&official), true),
+            ("submitted", "approve", true, None, Some(&official), false),
+            ("submitted", "approve", true, None, None, true),
+            ("approved", "submit", false, None, None, true),
+            ("submitted", "reject", true, None, None, true),
+            ("submitted", "reject", true, Some("  "), None, true),
+            ("draft", "submit", false, None, None, false),
+        ] {
+            assert!(
+                proposal_transition(state, action, reviewer, comment, rule, eligible).is_err(),
+                "{state}/{action} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn unlinked_reconciliation_needs_certificate() {
+        assert_eq!(
+            classify_unlinked_reconciliation(Some("100")).unwrap(),
+            "certificate_unmatched"
+        );
+        assert!(classify_unlinked_reconciliation(None).is_err());
+        assert!(classify_unlinked_reconciliation(Some("")).is_err());
+    }
+
+    fn survey(id: &str, condition: &str, state: &str) -> SurveyResult {
+        SurveyResult {
+            building_id: id.to_owned(),
+            condition: condition.to_owned(),
+            state: state.to_owned(),
+        }
+    }
+
+    #[test]
+    fn progress_and_import_accounting() {
+        let mut surveys = vec![
+            survey("a", "house", "accepted"),
+            survey("b", "vacant", "accepted"),
+            survey("c", "house", "draft"),
+            survey("a", "house", "accepted"),
+        ];
+        assert_eq!(
+            summarize_progress(&surveys, Some(4)).unwrap(),
+            ProgressSummary {
+                positions: 2,
+                houses: 1,
+                vacant: 1,
+                other: 0,
+                completion: Some(50.0)
+            }
+        );
+        assert_eq!(summarize_progress(&surveys, None).unwrap().completion, None);
+        assert_eq!(
+            summarize_progress(&surveys, Some(0)).unwrap().completion,
+            None
+        );
+        assert!(summarize_progress(&surveys, Some(-1)).is_err());
+        assert!(summarize_progress(&[survey("", "house", "accepted")], None).is_err());
+        assert!(summarize_progress(&[survey("a", "removed", "accepted")], None).is_err());
+        assert!(summarize_progress(&[survey("a", "house", "closed")], None).is_err());
+        surveys.push(survey("a", "vacant", "accepted"));
+        assert!(summarize_progress(&surveys, Some(4)).is_err());
+        assert_eq!(validate_import_counts(10, 7, 3).unwrap(), 10);
+        assert!(validate_import_counts(10, 7, 2).is_err());
+        assert!(validate_import_counts(-1, 0, -1).is_err());
+        assert!(validate_import_counts(1, i64::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn safe_exports_and_certificate_gate() {
+        let record = serde_json::json!({
+            "house_number": "100",
+            "route_name": "Đường A",
+            "parcel_number": null,
+            "state": 3,
+            "crs": 1.5,
+            "sheet_number": true,
+            "name": "secret",
+            "cccd": "secret",
+            "phone": "secret",
+            "nested": {"name": "secret"}
+        });
+        let safe = public_export_record(record.as_object().unwrap());
+        let mut keys: Vec<&str> = safe.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["house_number", "parcel_number", "route_name", "state"]
+        );
+        assert!(is_public_export_field("house_number") && is_public_export_field("crs"));
+        assert!(!is_public_export_field("cccd") && !is_public_export_field("_geometry"));
+        let nested = serde_json::json!({"house_number": {"cccd": "secret"}});
+        assert!(public_export_record(nested.as_object().unwrap()).is_empty());
+        let official = Rule::new("v", true, "letters", 150.0, Some("ref")).unwrap();
+        assert_eq!(
+            certificate_issuance("approved", true, &official).unwrap(),
+            "official"
+        );
+        assert_eq!(
+            certificate_issuance("approved", false, &official).unwrap(),
+            "draft"
+        );
+        let draft = Rule::new("v", true, "letters", 150.0, None).unwrap();
+        assert_eq!(
+            certificate_issuance("approved", true, &draft).unwrap(),
+            "draft"
+        );
+        assert!(certificate_issuance("proposed", true, &official).is_err());
+    }
+
     #[test]
     fn classifies_reconciliation() {
         assert_eq!(
@@ -577,5 +1072,44 @@ mod tests {
             classify_reconciliation(Some("1"), Some("2"), None, false, true).unwrap(),
             "cad_certificate_mismatch"
         );
+    }
+
+    // Port of tests/modules/test_house_numbering_domain.py::ReconciliationTests (all categories).
+    #[test]
+    fn reconciliation_all_categories_and_no_guess() {
+        let cases: [(Option<&str>, Option<&str>, Option<&str>, bool, bool, &str); 6] = [
+            (Some("100"), Some("100"), Some("100"), true, true, "matched"),
+            (
+                Some("100"),
+                Some("100"),
+                Some("102"),
+                true,
+                true,
+                "number_mismatch",
+            ),
+            (
+                Some("100"),
+                Some("102"),
+                Some("100"),
+                true,
+                true,
+                "cad_certificate_mismatch",
+            ),
+            (None, None, None, true, true, "new_building"),
+            (Some("100"), None, None, true, false, "no_longer_exists"),
+            (Some("100"), None, None, false, true, "not_surveyed"),
+        ];
+        for (certificate, cad, survey, surveyed, exists, expected) in cases {
+            assert_eq!(
+                classify_reconciliation(certificate, cad, survey, surveyed, exists).unwrap(),
+                expected
+            );
+        }
+        // `building_linked=False` cases (Python flag) are `classify_unlinked_reconciliation`.
+        assert_eq!(
+            classify_unlinked_reconciliation(Some("100")).unwrap(),
+            "certificate_unmatched"
+        );
+        assert!(classify_unlinked_reconciliation(None).is_err());
     }
 }

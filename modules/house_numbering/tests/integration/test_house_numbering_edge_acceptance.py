@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 from dataclasses import replace
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from PIL import Image
@@ -17,8 +19,8 @@ from modules.house_numbering.migrate import upgrade as migrate_house_numbering
 from modules.house_numbering.tests.integration.test_house_numbering_runtime import (
     _seed_source,
 )
-from modules.land_asset.workflow import build_inspection_payload
-from modules.land_asset.workflow import load_manifest as load_land_manifest
+
+_LAND_MANIFEST = Path(__file__).resolve().parents[4] / "modules/land_asset/manifest.json"
 
 
 def _activate_house(client, world):
@@ -166,7 +168,7 @@ def test_lifecycle_scope_and_land_asset_coexistence(migrated_database: None) -> 
         assert owner.get(f"{sibling_module}/routes").status_code == 404
 
         land_manifest = owner.post(
-            f"{org}/extensions/manifests", json=load_land_manifest()
+            f"{org}/extensions/manifests", json=json.loads(_LAND_MANIFEST.read_text(encoding="utf-8"))
         )
         assert land_manifest.status_code == 201, land_manifest.text
         land_active = owner.post(
@@ -174,13 +176,13 @@ def test_lifecycle_scope_and_land_asset_coexistence(migrated_database: None) -> 
             json={"manifest_id": land_manifest.json()["id"]},
         )
         assert land_active.status_code == 201, land_active.text
-        inspection = build_inspection_payload(
-            asset_code="HN019-LAND",
-            land_use_code="ODT",
-            area_m2=123.5,
-            condition_score=5,
-            inspector_note="Synthetic coexistence",
-        )
+        inspection = {
+            "asset_code": "HN019-LAND",
+            "land_use_code": "ODT",
+            "area_m2": 123.5,
+            "condition_score": 5,
+            "inspector_note": "Synthetic coexistence",
+        }
         stored = owner.post(
             f"{project}/extensions/land_asset/records",
             json={"entity_name": "asset_inspection", "payload": inspection},

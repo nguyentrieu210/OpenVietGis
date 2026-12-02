@@ -32,9 +32,9 @@
       "approved_retire": 0
     },
     "rust_route_status": {
-      "native": 57,
-      "retain": 6,
-      "pending": 9
+      "native": 72,
+      "retain": 0,
+      "pending": 0
     }
   },
   "auth_and_tenant_boundaries": {
@@ -2199,8 +2199,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Renders inspection/certificate DOCX/PDF templates with the Python document engine; Rust serves history and downloads."
+      "rust_status": "native",
+      "rust_note": "Rust issues inspection/certificate/house_form/plate DOCX/PDF natively (file_codec document encoder, embedded fonts, QR); the embedded Python document renderer is no longer on this path. Python runtime.py remains only as the retained oracle until acceptance."
     },
     {
       "methods": [
@@ -2282,8 +2282,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Same Python document renderer as single issue, batched."
+      "rust_status": "native",
+      "rust_note": "Same native Rust document encoder as the single issue route, batched (1-100 unique buildings, all-or-nothing in one transaction)."
     },
     {
       "methods": [
@@ -2446,8 +2446,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Rust authorizes exports and serves stored artifacts. A bounded native process writes CSV, GeoJSON and R2010 DXF with optional house-number labels at native XY. The same native process writes Shapefile ZIP with ordered UTF-8 DBF columns, native point coordinates and a projection taken from PostGIS. Ambiguous DBF names or spatial rows without one known CRS return 422. The Shapefile receipt reports the number of points written."
+      "rust_status": "native",
+      "rust_note": "Rust authorizes exports and serves stored artifacts. A bounded native process writes CSV, GeoJSON and R2010 DXF with optional house-number labels at native XY, and Shapefile ZIP with ordered UTF-8 DBF columns, native point coordinates and a projection taken from PostGIS. Ambiguous DBF names or spatial rows without one known CRS return 422. The Shapefile receipt reports the number of points written."
     },
     {
       "methods": [
@@ -3200,8 +3200,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Rust verifies project edit permission and source CRS, computes the original import fingerprint and replays committed batches under a transaction lock. A bounded Rust subprocess parses new GeoJSON evidence in UTF-8 (optional BOM) or Windows-1258. The native XLSX reader resolves the first worksheet in workbook order, preserves sparse cell addresses and reports source row numbers. New CSV, DXF and Shapefile ZIP imports still require the Python parser."
+      "rust_status": "native",
+      "rust_note": "Rust verifies project edit permission and source CRS, computes the original import fingerprint and replays committed batches under a transaction lock. A bounded Rust subprocess parses new GeoJSON (UTF-8 with optional BOM or Windows-1258), CSV, XLSX (first worksheet in workbook order, sparse cell addresses, source row numbers), text DXF and Shapefile ZIP evidence. No Python parser remains on the Rust path."
     },
     {
       "methods": [
@@ -3857,8 +3857,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Builds the progress workbook with openpyxl; the JSON progress summary is Rust-native."
+      "rust_status": "native",
+      "rust_note": "Rust builds the progress workbook as bounded dependency-free OOXML (typed cells and inline strings, never formulas); no openpyxl on the Rust path."
     },
     {
       "methods": [
@@ -4190,8 +4190,8 @@
         "tests/modules/test_house_numbering_domain.py",
         "tests/modules/test_reference_modules.py"
       ],
-      "rust_status": "retain",
-      "rust_note": "Renders decision/appendix/plate PDFs and the register XLSX with Pillow, qrcode and openpyxl; authorization stays in the shared module scope."
+      "rust_status": "native",
+      "rust_note": "Rust renders the decision and appendix PDFs, QR plate sheets and the register XLSX natively; authorization stays in the shared module scope."
     },
     {
       "methods": [
@@ -5768,7 +5768,7 @@
         "tests/modules/test_reference_modules.py"
       ],
       "rust_status": "native",
-      "rust_note": "Multipart photo ingestion into the module artifact store; Rust has no multipart stack yet (sync already validates stored photos).",
+      "rust_note": "Rust reads the multipart file part directly (15 MiB limit plus framing), validates and stores the photo in the module artifact store; sync validates stored photos.",
       "rust_parity": "tests/rust-parity/e15_full_parity.py"
     },
     {

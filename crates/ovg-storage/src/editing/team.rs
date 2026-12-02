@@ -20,6 +20,12 @@ const TASK_COLS: &str = "id,creator_id,creator_name,assignee_id,assignee_name,ti
     status,priority,due_date,longitude,latitude,revision,created_at,updated_at,source_message_id,\
     source_id,feature_id";
 const LEASE_COLS: &str = "source_id,feature_id,actor_id,actor_name,expires_at";
+/// Most features one feature-set lease request may name.
+pub const MAX_LEASE_SET: usize = 100;
+/// Most live leases one actor may hold in a project through feature-set requests.
+pub const MAX_ACTIVE_LEASES_PER_ACTOR: i64 = 500;
+/// How long a feature-set lease call waits for the source row lock before failing as busy.
+const LEASE_LOCK_TIMEOUT_MS: u32 = 2000;
 
 type MessageAnchor = (Option<Uuid>, Option<String>, Option<f64>, Option<f64>);
 type SourceState = (String, String, String, String);
@@ -84,6 +90,50 @@ fn comment_wire(row: &PgRow) -> Result<Value, EditError> {
     }))
 }
 
+/// Validated, de-duplicated feature IDs of a lease-set request (order kept).
+fn lease_set_ids(features: &[String]) -> Result<Vec<String>, EditError> {
+    if features.is_empty() || features.len() > MAX_LEASE_SET {
+        return Err(EditError::validation(
+            "INVALID_FEATURE_SET",
+            format!("request 1..{MAX_LEASE_SET} feature IDs"),
+        ));
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(features.len());
+    for raw in features {
+        let id = validate_feature_id(raw)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// A lock timeout or deadlock victim is a retryable 503, not a server fault.
+fn lease_db_error(error: sqlx::Error) -> EditError {
+    match error.as_database_error().and_then(|e| e.code()).as_deref() {
+        Some("55P03" | "40P01") => {
+            platform(503, "LIFECYCLE_BUSY", "the project is busy; retry shortly")
+        }
+        _ => db_error(error),
+    }
+}
+
+fn lease_cap_exceeded(held_elsewhere: i64, requested: usize) -> bool {
+    held_elsewhere.saturating_add(i64::try_from(requested).unwrap_or(i64::MAX))
+        > MAX_ACTIVE_LEASES_PER_ACTOR
+}
+
+/// Features whose current lease belongs to someone else or to another token.
+fn lease_conflicts(held: &[(String, Uuid, Uuid)], actor: Uuid, token: Uuid) -> Vec<String> {
+    let mut out: Vec<String> = held
+        .iter()
+        .filter(|(_, holder, held_token)| *holder != actor || *held_token != token)
+        .map(|(feature, _, _)| feature.clone())
+        .collect();
+    out.sort();
+    out
+}
+
 fn detail(status: u16, message: &str) -> EditError {
     EditError::detail(status, message)
 }
@@ -142,7 +192,7 @@ impl EditScope<'_> {
     }
 
     /// Active unrestricted project editors (or owners/admins), by display name.
-    async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
+    pub(super) async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
         let (organization, project) = self.org_project();
         sqlx::query_as(
             "SELECT DISTINCT u.id, u.display_name FROM org.organization_memberships m
@@ -799,6 +849,179 @@ impl EditScope<'_> {
         Ok(json!({ "released": true }))
     }
 
+    /// All-or-nothing lease for 1..=100 features, same 45 s TTL and token rule as the single
+    /// lease, decided under one source row lock. Any conflict acquires none.
+    pub async fn acquire_edit_lease_set(
+        &mut self,
+        source: Uuid,
+        features: &[String],
+        token: Uuid,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        let ids = lease_set_ids(features)?;
+        let (organization, project) = self.org_project();
+        self.limit_lease_wait().await?;
+        let editable: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active'
+               AND validation_state='ready' AND kind<>'reference_fixture'
+             FOR UPDATE",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        let present: i64 = if editable.is_some() {
+            sqlx::query_scalar(
+                "SELECT count(*) FROM spatial.reference_features
+                 WHERE organization_id=$1 AND project_id=$2 AND source_id=$3
+                   AND feature_id = ANY($4)",
+            )
+            .bind(organization)
+            .bind(project)
+            .bind(source)
+            .bind(&ids)
+            .fetch_one(&mut **self.tx.tx_mut())
+            .await
+            .map_err(lease_db_error)?
+        } else {
+            0
+        };
+        if usize::try_from(present).ok() != Some(ids.len()) {
+            return Err(platform(404, "NOT_FOUND", "editable feature not found"));
+        }
+        sqlx::query(
+            "DELETE FROM collaboration.feature_edit_leases
+             WHERE organization_id=$1 AND project_id=$2 AND source_id=$3
+               AND expires_at<=clock_timestamp()",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        let held: Vec<(String, Uuid, Uuid)> = sqlx::query_as(
+            "SELECT feature_id, actor_id, token FROM collaboration.feature_edit_leases
+             WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id = ANY($4)",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .bind(&ids)
+        .fetch_all(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        let conflicts = lease_conflicts(&held, self.actor_id, token);
+        if !conflicts.is_empty() {
+            // Nothing has been written: the caller drops the transaction.
+            return Err(
+                platform(409, "FEATURE_LOCKED", "feature already being edited")
+                    .with_details(json!({ "feature_ids": conflicts })),
+            );
+        }
+        let others: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM collaboration.feature_edit_leases
+             WHERE organization_id=$1 AND project_id=$2 AND actor_id=$3
+               AND expires_at>clock_timestamp()
+               AND NOT (source_id=$4 AND feature_id = ANY($5))",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(self.actor_id)
+        .bind(source)
+        .bind(&ids)
+        .fetch_one(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        if lease_cap_exceeded(others, ids.len()) {
+            return Err(platform(
+                429,
+                "LEASE_LIMIT_EXCEEDED",
+                format!("at most {MAX_ACTIVE_LEASES_PER_ACTOR} active leases per member"),
+            ));
+        }
+        let rows = sqlx::query(&format!(
+            "INSERT INTO collaboration.feature_edit_leases (organization_id, project_id,
+                 source_id, feature_id, actor_id, actor_name, token, expires_at)
+             SELECT $1::uuid, $2::uuid, $3::uuid, f, $5::uuid, $6::text, $7::uuid, clock_timestamp()+interval '45 seconds'
+             FROM unnest($4::text[]) AS f
+             ON CONFLICT (organization_id, project_id, source_id, feature_id) DO UPDATE
+               SET expires_at=EXCLUDED.expires_at, actor_name=EXCLUDED.actor_name
+               WHERE collaboration.feature_edit_leases.actor_id=EXCLUDED.actor_id
+                 AND collaboration.feature_edit_leases.token=EXCLUDED.token
+             RETURNING {LEASE_COLS}"
+        ))
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .bind(&ids)
+        .bind(self.actor_id)
+        .bind(self.display_200())
+        .bind(token)
+        .fetch_all(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        if rows.len() != ids.len() {
+            return Err(platform(
+                409,
+                "FEATURE_LOCKED",
+                "feature already being edited",
+            ));
+        }
+        Ok(json!({ "items": rows_json(&rows)? }))
+    }
+
+    pub async fn release_edit_lease_set(
+        &mut self,
+        source: Uuid,
+        features: &[String],
+        token: Uuid,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        let ids = lease_set_ids(features)?;
+        let (organization, project) = self.org_project();
+        self.limit_lease_wait().await?;
+        sqlx::query(
+            "SELECT id FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        let released = sqlx::query(
+            "DELETE FROM collaboration.feature_edit_leases
+             WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id = ANY($4)
+               AND actor_id=$5 AND token=$6",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .bind(&ids)
+        .bind(self.actor_id)
+        .bind(token)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?
+        .rows_affected();
+        Ok(json!({ "released": true, "count": released }))
+    }
+
+    /// Fail fast instead of queueing behind another writer's source lock (transaction-local).
+    async fn limit_lease_wait(&mut self) -> Result<(), EditError> {
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(format!("{LEASE_LOCK_TIMEOUT_MS}ms"))
+            .execute(&mut **self.tx.tx_mut())
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     async fn record_activity(
         &mut self,
         event_kind: &str,
@@ -1316,6 +1539,46 @@ fn analyze_draft_conflicts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lease_set_partial_conflict_acquires_nothing() {
+        let (me, other, token) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let held = vec![
+            ("a".to_owned(), me, token),
+            ("c".to_owned(), other, Uuid::from_u128(4)),
+            ("b".to_owned(), me, Uuid::from_u128(5)),
+        ];
+        // c is someone else's, b is mine under another token: both conflict, a renews.
+        assert_eq!(lease_conflicts(&held, me, token), vec!["b", "c"]);
+        assert!(lease_conflicts(&held[..1], me, token).is_empty());
+        assert!(lease_conflicts(&[], me, token).is_empty());
+    }
+
+    #[test]
+    fn lease_cap_counts_other_leases_plus_the_request() {
+        assert!(!lease_cap_exceeded(0, MAX_LEASE_SET));
+        assert!(!lease_cap_exceeded(MAX_ACTIVE_LEASES_PER_ACTOR - 1, 1));
+        assert!(lease_cap_exceeded(MAX_ACTIVE_LEASES_PER_ACTOR, 1));
+        assert!(lease_cap_exceeded(
+            MAX_ACTIVE_LEASES_PER_ACTOR - 99,
+            MAX_LEASE_SET
+        ));
+        // The cap fits at least five full sets, so ordinary bulk use is never blocked.
+        assert!(MAX_ACTIVE_LEASES_PER_ACTOR >= 5 * i64::try_from(MAX_LEASE_SET).unwrap());
+    }
+
+    #[test]
+    fn lease_set_bounds_and_dedup() {
+        assert!(lease_set_ids(&[]).is_err());
+        let many: Vec<String> = (0..=MAX_LEASE_SET).map(|n| format!("f{n}")).collect();
+        assert!(lease_set_ids(&many).is_err());
+        assert_eq!(
+            lease_set_ids(&many[..MAX_LEASE_SET]).unwrap().len(),
+            MAX_LEASE_SET
+        );
+        let dup = vec!["x".to_owned(), "y".to_owned(), "x".to_owned()];
+        assert_eq!(lease_set_ids(&dup).unwrap(), vec!["x", "y"]);
+    }
 
     #[test]
     fn uuid5_matches_python() {

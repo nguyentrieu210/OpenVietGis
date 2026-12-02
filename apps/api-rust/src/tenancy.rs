@@ -21,12 +21,16 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+use crate::catalog::ReadActor;
 use crate::identity::{require_csrf, HumanSession, IdentityError};
 use crate::AppState;
+
+mod lifecycle;
 
 pub(crate) fn router() -> Router<AppState> {
     const ORG: &str = "/organizations/{organization_id}";
     Router::new()
+        .merge(lifecycle::router())
         .route("/auth/providers", get(list_identity_providers))
         .route("/auth/logout", post(logout))
         .route("/auth/logout-all", post(logout_all))
@@ -180,6 +184,63 @@ pub(crate) async fn begin(state: &AppState, session: &HumanSession) -> Result<Te
         session.display_name(),
     )
     .await?)
+}
+
+/// `begin` for a human session or a service credential pinned to `organization_id`.
+/// A bearer that fails verification is 401; one that passes is bound like Python's
+/// `require_tenant_access`, so organization-level permissions then answer 403.
+pub(crate) async fn open_as(
+    state: &AppState,
+    actor: &ReadActor,
+    organization_id: Option<Uuid>,
+) -> std::result::Result<TenantTx, AppError> {
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
+    })?;
+    match actor {
+        ReadActor::Human(session) => {
+            TenantTx::begin(
+                pool,
+                session.actor_id(),
+                session.session_id(),
+                session.display_name(),
+            )
+            .await
+        }
+        ReadActor::Bearer(raw) => {
+            let organization_id = organization_id
+                .ok_or_else(|| AppError::unauthorized("invalid service credential"))?;
+            let service = ovg_storage::editing::authenticate_service(pool, organization_id, raw)
+                .await
+                .map_err(|error| match error {
+                    ovg_storage::editing::EditError::Detail(401, message) => {
+                        AppError::unauthorized(message)
+                    }
+                    ovg_storage::editing::EditError::Detail(_, message)
+                    | ovg_storage::editing::EditError::Internal(message) => {
+                        AppError::internal(message)
+                    }
+                    _ => AppError::unauthorized("invalid service credential"),
+                })?;
+            TenantTx::begin_service(pool, organization_id, &service).await
+        }
+    }
+}
+
+pub(crate) async fn begin_as(
+    state: &AppState,
+    actor: &ReadActor,
+    organization_id: Option<Uuid>,
+) -> Result<TenantTx> {
+    Ok(open_as(state, actor, organization_id).await?)
+}
+
+/// Python `require_csrf`: only a cookie session carries CSRF; bearers skip it.
+pub(crate) fn csrf_as(state: &AppState, actor: &ReadActor, headers: &HeaderMap) -> Result<()> {
+    match actor {
+        ReadActor::Human(session) => Ok(require_csrf(state, session, headers)?),
+        ReadActor::Bearer(_) => Ok(()),
+    }
 }
 
 pub(crate) fn uuid(value: &str) -> Result<Uuid> {
@@ -712,11 +773,11 @@ async fn effective_permissions(
 
 async fn list_workspaces(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     Path(organization_id): Path<String>,
 ) -> Result<Json<Vec<Workspace>>> {
     let organization_id = uuid(&organization_id)?;
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member(organization_id, false, false).await?;
     let all = tx
         .permissions(organization_id, None, None)
@@ -739,18 +800,18 @@ async fn list_workspaces(
 
 async fn create_workspace(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     headers: HeaderMap,
     Path(organization_id): Path<String>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<Workspace>)> {
-    require_csrf(&state, &session, &headers)?;
+    csrf_as(&state, &session, &headers)?;
     let organization_id = uuid(&organization_id)?;
     let body = Body::parse(&body, &["name", "slug"])?;
     let name = body.required_text("name", 200, false)?;
     let slug = body.required_text("slug", 120, false)?;
 
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member(organization_id, true, false).await?;
     tx.require(organization_id, None, None, WORKSPACE_MANAGE)
         .await?;
@@ -763,12 +824,12 @@ async fn create_workspace(
 
 async fn update_workspace(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     headers: HeaderMap,
     Path((organization_id, workspace_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Json<Workspace>> {
-    require_csrf(&state, &session, &headers)?;
+    csrf_as(&state, &session, &headers)?;
     let organization_id = uuid(&organization_id)?;
     let workspace_id = uuid(&workspace_id)?;
     let body = Body::parse(&body, &["name", "status"])?;
@@ -778,7 +839,7 @@ async fn update_workspace(
         return Err(TenancyError::InvalidRequest);
     }
 
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member(organization_id, true, false).await?;
     let existing = tx
         .workspace(organization_id, workspace_id)
@@ -825,7 +886,7 @@ struct WorkspaceFilter {
 
 async fn list_projects(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     Path(organization_id): Path<String>,
     query: std::result::Result<Query<WorkspaceFilter>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<Project>>> {
@@ -833,7 +894,7 @@ async fn list_projects(
     let Query(query) = query.map_err(|_| TenancyError::InvalidRequest)?;
     let workspace_id = query.workspace_id.as_deref().map(uuid).transpose()?;
 
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member(organization_id, false, false).await?;
     if let Some(workspace_id) = workspace_id {
         let workspace = tx.workspace(organization_id, workspace_id).await?;
@@ -862,19 +923,19 @@ async fn list_projects(
 
 async fn create_project(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     headers: HeaderMap,
     Path(organization_id): Path<String>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<Project>)> {
-    require_csrf(&state, &session, &headers)?;
+    csrf_as(&state, &session, &headers)?;
     let organization_id = uuid(&organization_id)?;
     let body = Body::parse(&body, &["name", "slug", "workspace_id"])?;
     let name = body.required_text("name", 200, true)?;
     let slug = body.required_text("slug", 120, false)?;
     let workspace_id = body.uuid("workspace_id")?;
 
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member(organization_id, true, false).await?;
     let workspace = match workspace_id {
         Some(workspace_id) => Some(
@@ -898,19 +959,19 @@ async fn create_project(
 
 async fn get_project(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     Path((organization_id, project_id)): Path<(String, String)>,
 ) -> Result<Json<Project>> {
     let organization_id = uuid(&organization_id)?;
     let project_id = uuid(&project_id)?;
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     // Reading the project itself is a GIS-safe operation for scoped members.
     tx.project_guard(organization_id, project_id, true).await?;
     tx.member(organization_id, false, false).await?;
     let project = tx
         .project(organization_id, project_id)
         .await?
-        .filter(|project| project.status != "deleted")
+        .filter(|project| !matches!(project.status.as_str(), "deleted" | "staged"))
         .ok_or_else(|| not_found("project not found"))?;
     tx.require(organization_id, None, Some(project_id), PROJECT_READ)
         .await?;
@@ -920,20 +981,20 @@ async fn get_project(
 
 async fn update_project(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Json<Project>> {
     // The project access guard precedes CSRF and payload validation.
     let ids = uuid(&organization_id).and_then(|org| Ok((org, uuid(&project_id)?)));
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, ids.as_ref().ok().map(|ids| ids.0)).await?;
     if let Ok((organization_id, project_id)) = ids {
         if tx.project_guard(organization_id, project_id, false).await? {
             return Err(forbidden("Thao tác chưa được cấp quyền trong phạm vi GIS"));
         }
     }
-    require_csrf(&state, &session, &headers)?;
+    csrf_as(&state, &session, &headers)?;
     let (organization_id, project_id) = ids?;
     let body = Body::parse(&body, &["name", "workspace_id", "status"])?;
     let name = body.text("name", 200, true)?;
@@ -948,6 +1009,7 @@ async fn update_project(
     let existing = tx
         .project(organization_id, project_id)
         .await?
+        .filter(|project| project.status != ovg_storage::tenancy::STAGED)
         .ok_or_else(|| not_found("project not found"))?;
     if let Some(workspace_id) = workspace_id {
         if tx.workspace(organization_id, workspace_id).await?.is_none() {

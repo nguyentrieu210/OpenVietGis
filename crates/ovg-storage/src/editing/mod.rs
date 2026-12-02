@@ -6,10 +6,12 @@
 // Borrowed binds keep the long statement sequences readable.
 #![allow(clippy::needless_borrows_for_generic_args)]
 
+pub mod branches;
 pub mod domain;
 pub mod managed;
 mod rebase;
 pub mod team;
+mod versions;
 
 use std::collections::HashSet;
 
@@ -28,6 +30,11 @@ use domain::{
     validate_feature_id, validate_operation_id, FieldDef,
 };
 pub use domain::{snap, EditError, EditOperation, OpType};
+pub use rebase::MAX_OPERATIONS as REBASE_MAX_OPERATIONS;
+pub use versions::MAX_FEATURES as FEATURE_VERSIONS_MAX_FEATURES;
+
+/// Most operations one changeset commit may carry (the commit path enforces this).
+pub const COMMIT_MAX_OPERATIONS: usize = 2000;
 
 use crate::collaboration::{self, Activity, ActivityPosition};
 use crate::{DbPool, TenantTransaction};
@@ -98,6 +105,12 @@ pub struct CommitRequest {
     pub base_schema_revision: Option<String>,
     #[serde(default)]
     pub acknowledge_native_crs: Option<i32>,
+    /// Token of the feature-set lease this commit relies on. When present, every existing
+    /// feature the changeset touches must be leased by this actor under THIS token (else 409
+    /// FEATURE_LOCKED), which fences a second device of the same account; absent keeps the
+    /// per-actor rule. Needs unrestricted edit permission, like expected_feature_revision.
+    #[serde(default)]
+    pub lease_token: Option<Uuid>,
     #[serde(default = "default_summary")]
     pub summary: String,
     pub operations: Vec<EditOperation>,
@@ -616,8 +629,20 @@ impl<'a> EditScope<'a> {
         let (status, workspace_id) = self
             .project
             .clone()
-            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived"))
+            .filter(|(status, _)| matches!(status.as_str(), "active" | "archived" | "staged"))
             .ok_or_else(|| EditError::detail(404, "project not found"))?;
+        if status == "staged" {
+            // §04A: a staged project exists only for its publisher's open publication.
+            let organization_id = self.tx.organization_id();
+            crate::tenancy::lifecycle::require_staged_publisher(
+                &mut **self.tx.tx_mut(),
+                organization_id,
+                self.project_id,
+                self.actor_id,
+            )
+            .await
+            .map_err(|_| EditError::detail(404, "project not found"))?;
+        }
         let granted = self
             .grant(permission, workspace_id)
             .await?
@@ -629,7 +654,7 @@ impl<'a> EditScope<'a> {
                 format!("missing permission: {name}"),
             ));
         }
-        if permission != Permission::Read && status != "active" {
+        if permission != Permission::Read && !matches!(status.as_str(), "active" | "staged") {
             return Err(EditError::Spatial(
                 409,
                 "PROJECT_NOT_WRITABLE",
@@ -809,7 +834,7 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, false)
+        self.commit_inner(source_id, request, None, false, None)
             .await
     }
 
@@ -819,7 +844,7 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, true, false)
+        self.commit_inner(source_id, request, None, true, None)
             .await
     }
 
@@ -830,8 +855,31 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, true)
-            .await
+        self.commit_inner(
+            source_id,
+            request,
+            None,
+            false,
+            Some(rebase::Policy::Attributes),
+        )
+        .await
+    }
+
+    /// Versioned opt-in profile: independent features rebase as submitted,
+    /// touched features use the attribute merge or conflict.
+    pub async fn commit_changeset_rebase_features_v1(
+        &mut self,
+        source_id: Uuid,
+        request: CommitRequest,
+    ) -> Result<Value, EditError> {
+        self.commit_inner(
+            source_id,
+            request,
+            None,
+            false,
+            Some(rebase::Policy::Features),
+        )
+        .await
     }
 
     /// Commit the inverse of the latest changeset as a new `reverted` changeset.
@@ -864,6 +912,7 @@ impl<'a> EditScope<'a> {
                 feature_id,
                 geometry,
                 properties,
+                expected_feature_revision: None,
             });
         }
         let source_id = target["source_id"]
@@ -878,12 +927,13 @@ impl<'a> EditScope<'a> {
                 .to_owned(),
             base_schema_revision: None,
             acknowledge_native_crs: None,
+            lease_token: None,
             summary: summary
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("Revert changeset {changeset_id}")),
             operations,
         };
-        self.commit_inner(source_id, request, Some(changeset_id), false, false)
+        self.commit_inner(source_id, request, Some(changeset_id), false, None)
             .await
     }
 
@@ -1108,10 +1158,11 @@ impl<'a> EditScope<'a> {
         mut request: CommitRequest,
         reverted_from: Option<Uuid>,
         prevent_overlap: bool,
-        rebase_attributes: bool,
+        rebase: Option<rebase::Policy>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
-        if rebase_attributes {
+        let rebase_attributes = rebase.is_some();
+        if let Some(policy) = rebase {
             // This initial profile is deliberately limited to unrestricted
             // human Web changesets. Native lease/session and scoped profiles
             // require separate end-to-end qualification.
@@ -1128,7 +1179,7 @@ impl<'a> EditScope<'a> {
                     "attribute rebase is unavailable for this authorization profile",
                 ));
             }
-            rebase::validate_request(&request)?;
+            rebase::validate_request(&request, policy)?;
             // Recheck web identity after acquiring the canonical project
             // write guards. Native or service credentials cannot use this profile.
             let session = self.web_human_session.ok_or(EditError::InvalidRequest)?;
@@ -1223,10 +1274,10 @@ impl<'a> EditScope<'a> {
         } else {
             summary
         };
-        if request.operations.len() > 2000 {
+        if request.operations.len() > COMMIT_MAX_OPERATIONS {
             return Err(EditError::validation(
                 "CHANGESET_TOO_LARGE",
-                "changeset exceeds maximum 2000 operations",
+                format!("changeset exceeds maximum {COMMIT_MAX_OPERATIONS} operations"),
             ));
         }
         let digest = request_digest(
@@ -1239,12 +1290,26 @@ impl<'a> EditScope<'a> {
 
         let digest = if rebase_attributes {
             domain::sha256_py_json(
-                &json!({"request": digest, "rebase_policy": rebase::REBASE_POLICY}),
+                &json!({"request": digest, "rebase_policy": rebase.map(rebase::Policy::name)}),
             )
         } else if prevent_overlap {
             domain::sha256_py_json(&json!({"request": digest, "prevent_overlap": true}))
         } else {
             digest
+        };
+        // Only when present (like expected_feature_revision): receipts of requests without a
+        // lease token keep their digests, and a replay under another token is a new request.
+        let digest = match request.lease_token {
+            Some(token) => {
+                if self.scoped {
+                    return Err(EditError::forbidden(
+                        "GIS_SCOPE_DENIED",
+                        "lease tokens require unrestricted project edit permission",
+                    ));
+                }
+                domain::sha256_py_json(&json!({"request": digest, "lease_token": token}))
+            }
+            None => digest,
         };
 
         // Serialize replay lookup with source mutation (row lock) like the oracle.
@@ -1425,7 +1490,8 @@ impl<'a> EditScope<'a> {
                     "the initial attribute rebase profile requires native WGS84",
                 ));
             }
-            self.prepare_attribute_rebase(
+            self.prepare_rebase(
+                rebase.unwrap_or(rebase::Policy::Attributes),
                 source_id,
                 &mut request,
                 &content_revision,
@@ -1448,6 +1514,29 @@ impl<'a> EditScope<'a> {
                     "DUPLICATE_FEATURE_OP",
                     format!("duplicate feature_id '{fid}' in same changeset"),
                 ));
+            }
+            if let Some(expected) = op.expected_feature_revision {
+                // Same exposure rule as feature_versions: a revision token can reveal
+                // changes to features outside a scoped member's grants.
+                if self.scoped {
+                    return Err(EditError::forbidden(
+                        "GIS_SCOPE_DENIED",
+                        "feature revision preconditions require unrestricted project edit permission",
+                    ));
+                }
+                // The source row is locked FOR UPDATE above, so no commit can interleave.
+                let actual = self.journal_feature_token(source_id, &fid).await?;
+                if actual != expected {
+                    return Err(EditError::conflict(
+                        "FEATURE_REVISION_CONFLICT",
+                        format!("feature '{fid}' changed since the expected revision"),
+                    )
+                    .with_details(json!({
+                        "feature_id": fid,
+                        "expected_feature_revision": expected,
+                        "current_feature_revision": actual,
+                    })));
+                }
             }
             let current = sqlx::query(
                 "SELECT attributes, ST_AsEWKB(geometry) AS geom_wkb
@@ -1560,6 +1649,37 @@ impl<'a> EditScope<'a> {
 
         // The source row is locked: lease acquisition cannot race this commit.
         let feature_ids: Vec<String> = seen.into_iter().collect();
+        if let Some(token) = request.lease_token {
+            // Existing features only: a lease can be taken only on a feature that exists.
+            let touched: Vec<&str> = request
+                .operations
+                .iter()
+                .filter(|op| op.op_type != OpType::Create)
+                .map(|op| op.feature_id.as_str())
+                .collect();
+            let held: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM collaboration.feature_edit_leases
+                 WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
+                   AND feature_id = ANY(CAST($4 AS varchar[])) AND expires_at > clock_timestamp()
+                   AND actor_id = $5 AND token = $6",
+            )
+            .bind(org)
+            .bind(proj)
+            .bind(source_id)
+            .bind(&touched)
+            .bind(self.actor_id)
+            .bind(token)
+            .fetch_one(&mut **self.tx.tx_mut())
+            .await
+            .map_err(db_error)?;
+            if usize::try_from(held).ok() != Some(touched.len()) {
+                return Err(EditError::conflict(
+                    "FEATURE_LOCKED",
+                    "every edited feature must be leased under this lease token",
+                )
+                .with_details(json!({ "draft_preserved": true })));
+            }
+        }
         let leased: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM collaboration.feature_edit_leases
              WHERE organization_id = $1 AND project_id = $2 AND source_id = $3
@@ -1781,7 +1901,7 @@ impl<'a> EditScope<'a> {
             "resulting_content_revision": new_content,
         });
         if rebase_attributes {
-            audit_metadata["rebase_policy"] = json!(rebase::REBASE_POLICY);
+            audit_metadata["rebase_policy"] = json!(rebase.map(rebase::Policy::name));
             audit_metadata["submitted_content_revision"] = json!(request.base_content_revision);
         }
         sqlx::query(
@@ -2194,4 +2314,21 @@ fn db_error(error: sqlx::Error) -> EditError {
         }
     }
     EditError::Internal(format!("editing database operation failed: {error}"))
+}
+
+#[cfg(test)]
+mod lease_token_tests {
+    use super::*;
+
+    #[test]
+    fn lease_token_is_optional_and_must_be_a_uuid() {
+        let base = r#"{"operation_id":"op-1","base_content_revision":"r","operations":[]"#;
+        let plain: CommitRequest = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert!(plain.lease_token.is_none(), "absent keeps the per-actor rule");
+        let token = "00000000-0000-0000-0000-000000000009";
+        let with: CommitRequest =
+            serde_json::from_str(&format!(r#"{base},"lease_token":"{token}"}}"#)).unwrap();
+        assert_eq!(with.lease_token.map(|t| t.to_string()).as_deref(), Some(token));
+        assert!(serde_json::from_str::<CommitRequest>(&format!(r#"{base},"lease_token":"x"}}"#)).is_err());
+    }
 }

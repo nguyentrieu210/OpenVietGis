@@ -22,18 +22,16 @@ export default defineConfig({
       timeout: 120_000
     },
     {
+      // SPEC 085: the native runner migrates core and official modules; the Rust API binary serves.
       command:
-        "uv run --project apps/api python tools/configure_keycloak_e2e_redirect.py " +
+        `"${execPath}" tools/native-dev-runtime.mjs keycloak-redirect ` +
         "--redirect-uri http://127.0.0.1:8019/api/v1/auth/callback/keycloak " +
-        "--web-origin http://127.0.0.1:5178 && " +
-        "uv run --project apps/api alembic -c apps/api/alembic.ini upgrade head && " +
-        "PYTHONPATH=apps/api:. uv run --project apps/api python tools/migrate_official_modules.py && " +
-        "uv run --project apps/api python -m tools.seed_identity_e2e && " +
-        "PYTHONPATH=apps/api:. uv run --project apps/api uvicorn openvietgis_api.main:app " +
-        "--app-dir apps/api --host 127.0.0.1 --port 8019 --no-access-log",
+        `--web-origin http://127.0.0.1:5178 && "${execPath}" tools/native-dev-runtime.mjs api ` +
+        "--environment test --port 8019 --migrate --seed-e2e",
       url: "http://127.0.0.1:8019/api/v1/health/ready",
       reuseExistingServer: false,
-      timeout: 90_000,
+      // A cold `cargo run` compiles the migration runner and the API before it serves.
+      timeout: 900_000,
       env: {
         OPENVIETGIS_ENVIRONMENT: "test",
         OPENVIETGIS_DATABASE_URL: "postgresql+psycopg://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_test",

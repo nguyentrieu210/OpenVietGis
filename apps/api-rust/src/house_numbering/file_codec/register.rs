@@ -139,4 +139,34 @@ mod tests {
             })
         ));
     }
+
+    // Port of tests/test_proposal_packet.py::test_register_contains_all_rows_and_valid_xlsx.
+    #[test]
+    fn register_contains_all_rows_and_valid_xlsx() {
+        let rows: Vec<Value> = (0..30)
+            .map(|_| {
+                serde_json::json!({
+                    "building_id": uuid::Uuid::new_v4().to_string(), "number_text": "C19/2",
+                    "proposed_number": "C19/2", "number_kind": "approved", "retired_at": null,
+                    "building_state": "active", "route_name": "Đường Mẫu / Hẻm C19",
+                    "prefix": "C19", "parcel_ref": "123", "area_name": "Phường Kiểm thử",
+                })
+            })
+            .collect();
+        let request = serde_json::json!({
+            "proposal": {"id": "p", "status": "approved", "authority_ref": "THAM-CHIEU-TEST"},
+            "rows": rows,
+        });
+        let bytes = encode(&request, 10_000_000).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut sheet = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut sheet,
+        )
+        .unwrap();
+        roxmltree::Document::parse(&sheet).unwrap();
+        assert_eq!(sheet.matches("<row r=").count(), 36);
+        assert!(sheet.contains("ĐÃ DUYỆT NỘI BỘ"));
+    }
 }

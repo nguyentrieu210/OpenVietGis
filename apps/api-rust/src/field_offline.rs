@@ -23,10 +23,9 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::edit_auth::{self, authenticate_json, require_csrf as actor_csrf, Actor, Failure};
 use crate::field_worker::{self, WorkerError};
-use crate::identity::{require_csrf, HumanSession};
 use crate::transfers::store::{file_stream, Store};
 use crate::AppState;
 
@@ -84,13 +83,12 @@ async fn create_package(
         .map_err(|_| FieldError::Access(CatalogError::InvalidRequest))?;
     let req: CreateOfflinePackageRequest = serde_json::from_slice(&raw)
         .map_err(|_| FieldError::Access(CatalogError::InvalidRequest))?;
-    let auth = HumanSession::from_request_parts(&mut parts, &state)
+    let auth = ReadActor::from_request_parts(&mut parts, &state)
         .await
         .map_err(|err| FieldError::Access(CatalogError::Identity(err)))?;
-    require_csrf(&state, &auth, &parts.headers)
-        .map_err(|error| FieldError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &parts.headers).map_err(FieldError::Access)?;
 
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -99,7 +97,8 @@ async fn create_package(
     )
     .await
     .map_err(FieldError::Access)?;
-    if !req.local_storage_confirmed {
+    // FastAPI: a machine principal can never confirm local-storage eligibility.
+    if !req.local_storage_confirmed || !auth.is_human() {
         return Err(FieldError::Domain(AppError::forbidden(
             "human operator must confirm data is eligible for local storage",
         )));
@@ -154,12 +153,12 @@ async fn create_package(
 
 async fn list_packages(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, FieldError> {
     // Python list_packages intentionally requires project.edit because the only
     // issued package profile is writable and this endpoint revalidates it.
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -168,7 +167,8 @@ async fn list_packages(
     )
     .await
     .map_err(FieldError::Access)?;
-    let result = field_packages::list_packages(&mut edit, auth.actor_id())
+    let actor_id = edit.actor_id();
+    let result = field_packages::list_packages(&mut edit, actor_id)
         .await
         .map_err(FieldError::Domain)?;
     edit.commit().await.map_err(FieldError::Domain)?;
@@ -177,10 +177,10 @@ async fn list_packages(
 
 async fn download_package(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id, package_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, FieldError> {
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -189,7 +189,8 @@ async fn download_package(
     )
     .await
     .map_err(FieldError::Access)?;
-    let info = field_packages::download_info(&mut edit, auth.actor_id(), package_id)
+    let actor_id = edit.actor_id();
+    let info = field_packages::download_info(&mut edit, actor_id, package_id)
         .await
         .map_err(FieldError::Domain)?;
     edit.commit().await.map_err(FieldError::Domain)?;
@@ -355,10 +356,10 @@ async fn read_snapshot_json(
 
 async fn download_snapshot(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id, package_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, FieldError> {
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -367,7 +368,8 @@ async fn download_snapshot(
     )
     .await
     .map_err(FieldError::Access)?;
-    let info = field_packages::download_info(&mut edit, auth.actor_id(), package_id)
+    let actor_id = edit.actor_id();
+    let info = field_packages::download_info(&mut edit, actor_id, package_id)
         .await
         .map_err(FieldError::Domain)?;
     let digest = info.snapshot_sha256.as_deref().ok_or_else(|| {
@@ -418,13 +420,12 @@ async fn download_snapshot(
 
 async fn revoke_package(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, package_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<Value>, FieldError> {
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| FieldError::Access(CatalogError::Identity(error)))?;
-    let mut edit = project_read(
+    csrf_as(&state, &auth, &headers).map_err(FieldError::Access)?;
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -607,6 +608,7 @@ async fn sync_outbox(
             feature_id: feature_id.clone(),
             geometry,
             properties,
+            expected_feature_revision: None,
         });
     }
 
@@ -617,6 +619,7 @@ async fn sync_outbox(
             pkg.source_id,
             CommitRequest {
                 acknowledge_native_crs: None,
+                lease_token: None,
                 operation_id: core_op,
                 base_content_revision: pkg.base_rev,
                 base_schema_revision: None,

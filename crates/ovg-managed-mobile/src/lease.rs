@@ -4,7 +4,17 @@ use ed25519_dalek::{Signature,VerifyingKey};
 use serde::{Serialize,Deserialize};
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Claims{pub version:u8,pub scope:Scope,pub key_id:String,pub package_digest:String,pub permission_epoch:i64,pub issued_ms:i64,pub expires_ms:i64,pub can_edit:bool}
+pub struct Claims{pub version:u8,pub scope:Scope,pub key_id:String,pub package_digest:String,pub permission_epoch:i64,pub issued_ms:i64,pub expires_ms:i64,pub can_edit:bool,
+ /// Per-action claims. v1 payloads omit them and parse as false: absence never grants anything.
+ #[serde(default)] pub can_create:bool,#[serde(default)] pub can_delete:bool,#[serde(default)] pub can_export:bool}
+/// What a caller is about to do under the lease. `From<bool>` keeps the former `edit` flag call sites (true = Edit).
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Action{Read,Edit,Create,Delete,Export}
+impl From<bool> for Action{fn from(edit:bool)->Self{if edit{Self::Edit}else{Self::Read}}}
+impl Claims{
+ /// Deny by default: only an explicit true claim permits a non-read action.
+ pub fn allows(&self,action:Action)->bool{match action{Action::Read=>true,Action::Edit=>self.can_edit,Action::Create=>self.can_create,Action::Delete=>self.can_delete,Action::Export=>self.can_export}}
+}
 #[derive(Clone,Debug)]
 pub struct Clock{pub boot_id:String,pub monotonic_ms:u64,pub wall_ms:i64}
 pub struct Lease{claims:Claims,anchor:Clock,server_ms:i64}
@@ -18,10 +28,11 @@ impl Lease{
   if c.version!=1||!rev(&c.package_digest)||c.permission_epoch<1||c.issued_ms<=0||c.issued_ms>server_ms||c.expires_ms<=server_ms||c.expires_ms.checked_sub(c.issued_ms).is_none_or(|n|n>86400000){return Err(Error::Locked);}
   Ok(Self{claims:c,anchor,server_ms})
  }
- pub fn check(&self,clock:&Clock,scope:&Scope,epoch:i64,edit:bool)->Result<(),Error>{
+ pub fn check(&self,clock:&Clock,scope:&Scope,epoch:i64,action:impl Into<Action>)->Result<(),Error>{
+  let action=action.into();
   if &self.claims.scope!=scope||epoch!=self.claims.permission_epoch{return Err(Error::Scope);}
   let elapsed=clock.monotonic_ms.checked_sub(self.anchor.monotonic_ms).and_then(|n|i64::try_from(n).ok()).ok_or(Error::Locked)?;
-  if clock.boot_id!=self.anchor.boot_id||clock.wall_ms<self.anchor.wall_ms||self.server_ms.checked_add(elapsed).is_none_or(|t|t>=self.claims.expires_ms)|| (edit&&!self.claims.can_edit){return Err(Error::Locked);}Ok(())
+  if clock.boot_id!=self.anchor.boot_id||clock.wall_ms<self.anchor.wall_ms||self.server_ms.checked_add(elapsed).is_none_or(|t|t>=self.claims.expires_ms)|| !self.claims.allows(action){return Err(Error::Locked);}Ok(())
  }
  /// Time remaining according to the SAME verified anchor used by check.
  /// A display/read operation never re-anchors the signed lease.

@@ -72,9 +72,6 @@ impl Draft {
                 "Inverse preview requires 1–10000 features",
             ));
         }
-        if !placement.receipt_compatible_profile() {
-            return Ok((json!({"requires_format_adapter":true}), Vec::new()));
-        }
         let mut local = Vec::with_capacity(self.features.len());
         let mut total = 0;
         for feature in &self.features {

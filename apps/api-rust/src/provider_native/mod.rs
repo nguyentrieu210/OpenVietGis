@@ -4,11 +4,12 @@
 //! approval, limits, error codes/messages and output fields.
 //!
 //! Fetching is injected (`Fetch`/`RangeFetch`) so the format logic is tested
-//! with fixtures; production uses `transport`. `Fail::Unsupported` is returned
-//! only for explicitly unported variants and selects the retained Python
-//! child; validation, security and transport failures never do.
+//! with fixtures; production uses `transport` (a request target the HTTP client
+//! would re-encode takes `raw_target`). Every outcome is final; no variant is
+//! delegated to an interpreter.
 mod json;
 mod png;
+mod raw_target;
 mod tiff;
 mod tile;
 pub(crate) mod transport;
@@ -33,8 +34,6 @@ pub(super) type BBox = [f64; 4];
 pub(crate) enum Fail {
     /// Final customer-safe error: 403, 422 or 502 with `{code,message,details?}`.
     Domain(StatusCode, Value),
-    /// Explicitly unported provider profile/format variant.
-    Unsupported,
 }
 
 pub(crate) fn unavailable() -> Fail {
@@ -110,9 +109,9 @@ fn py_repr(s: &str) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// `repr()` of a JSON-decoded scalar; containers are not ported.
-fn py_repr_value(v: &Value) -> Result<String, Fail> {
-    Ok(match v {
+/// `repr()` of a JSON-decoded value (list and dict keep the decoded order).
+fn py_repr_value(v: &Value) -> String {
+    match v {
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
         Value::String(s) => py_repr(s),
@@ -120,8 +119,18 @@ fn py_repr_value(v: &Value) -> Result<String, Fail> {
             crate::transfers::codec::py_float(n.as_f64().unwrap_or_default())
         }
         Value::Number(n) => n.to_string(),
-        _ => return Err(Fail::Unsupported),
-    })
+        Value::Array(items) => {
+            let items: Vec<_> = items.iter().map(py_repr_value).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Value::Object(map) => {
+            let items: Vec<_> = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", py_repr(k), py_repr_value(v)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
 }
 
 /// Unicode decimal digit value (Python `int()`/`float()` accept all Nd).
@@ -271,7 +280,14 @@ pub(super) fn urlsplit(url: &str) -> Split<'_> {
 impl Split<'_> {
     fn hostinfo(&self) -> (&str, Option<&str>) {
         let host = self.netloc.rsplit_once('@').map_or(self.netloc, |(_, h)| h);
-        let (name, port) = host.split_once(':').unwrap_or((host, ""));
+        // `_hostinfo`: a bracketed host ends at `]`; the port follows its colon.
+        let (name, port) = match host.split_once('[') {
+            Some((_, bracketed)) => {
+                let (name, rest) = bracketed.split_once(']').unwrap_or((bracketed, ""));
+                (name, rest.split_once(':').map_or("", |(_, port)| port))
+            }
+            None => host.split_once(':').unwrap_or((host, "")),
+        };
         (name, (!port.is_empty()).then_some(port))
     }
     /// `.hostname`: lowercased up to a `%` zone separator.
@@ -309,6 +325,104 @@ fn printable_ascii(s: &str) -> bool {
 
 fn has_brackets(s: &str) -> bool {
     s.contains(['[', ']'])
+}
+
+/// CPython 3.13 `ipaddress.IPv6Address(text)` acceptance, zone id included.
+fn python_ipv6(text: &str) -> bool {
+    if text.contains('/') {
+        return false;
+    }
+    let addr = match text.split_once('%') {
+        None => text,
+        Some((_, scope)) if scope.is_empty() || scope.contains('%') => return false,
+        Some((addr, _)) => addr,
+    };
+    let mut parts: Vec<String> = addr.split(':').map(str::to_owned).collect();
+    if addr.is_empty() || parts.len() < 3 {
+        return false;
+    }
+    if parts.last().is_some_and(|p| p.contains('.')) {
+        let Some(v4) = parts.pop().as_deref().and_then(strict_ipv4) else {
+            return false;
+        };
+        let n = u32::from(v4);
+        parts.push(format!("{:x}", n >> 16));
+        parts.push(format!("{:x}", n & 0xffff));
+    }
+    if parts.len() > 9 {
+        return false;
+    }
+    let last = parts.len() - 1;
+    let mut skip = None;
+    for i in 1..last {
+        if parts[i].is_empty() {
+            if skip.is_some() {
+                return false;
+            }
+            skip = Some(i);
+        }
+    }
+    let (hi, lo) = match skip {
+        Some(i) => {
+            let (mut hi, mut lo) = (i, last - i);
+            if parts[0].is_empty() {
+                hi -= 1;
+                if hi != 0 {
+                    return false;
+                }
+            }
+            if parts[last].is_empty() {
+                lo -= 1;
+                if lo != 0 {
+                    return false;
+                }
+            }
+            if hi + lo > 7 {
+                return false;
+            }
+            (hi, lo)
+        }
+        None => {
+            if parts.len() != 8 || parts[0].is_empty() || parts[last].is_empty() {
+                return false;
+            }
+            (8, 0)
+        }
+    };
+    let hextet =
+        |h: &String| !h.is_empty() && h.len() <= 4 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    parts[..hi].iter().all(hextet) && parts[parts.len() - lo..].iter().all(hextet)
+}
+
+/// `urlsplit`'s bracket rules (CPython 3.13): balanced brackets, nothing before
+/// `[` or between `]` and the port, and an IPv6 or IPvFuture host.
+fn bracketed_netloc_valid(netloc: &str) -> bool {
+    if netloc.contains('[') != netloc.contains(']') {
+        return false;
+    }
+    let host_port = netloc.rsplit_once('@').map_or(netloc, |(_, h)| h);
+    let host = match host_port.split_once('[') {
+        Some((before, bracketed)) => {
+            let (host, rest) = bracketed.split_once(']').unwrap_or((bracketed, ""));
+            if !before.is_empty() || !(rest.is_empty() || rest.starts_with(':')) {
+                return false;
+            }
+            host
+        }
+        None => host_port.split_once(':').map_or(host_port, |(h, _)| h),
+    };
+    // CPython 3.13.18 `_check_bracketed_host`: `startswith(('v', 'V'))` then
+    // `A[vV][a-fA-F0-9]+..+Z` (probed: both `[v1.x]` and `[V1.x]` are accepted).
+    match host.strip_prefix(['v', 'V']) {
+        Some(future) => {
+            let digits = future.bytes().take_while(u8::is_ascii_hexdigit).count();
+            digits > 0
+                && future[digits..]
+                    .strip_prefix('.')
+                    .is_some_and(|r| !r.is_empty())
+        }
+        None => python_ipv6(host),
+    }
 }
 
 /// `endpoint_is_public_profile`
@@ -568,9 +682,9 @@ fn validate_endpoint(endpoint_url: &str, allow: &Allow) -> Result<(), Fail> {
         return Err(invalid("INVALID_URL", "invalid endpoint URL"));
     }
     let parsed = urlsplit(clean);
-    if has_brackets(parsed.netloc) {
-        // Bracketed-authority validation is interpreter-version dependent.
-        return Err(Fail::Unsupported);
+    // `urlparse` raises ValueError (CPython 3.13 rules) for an invalid bracketed authority.
+    if has_brackets(parsed.netloc) && !bracketed_netloc_valid(parsed.netloc) {
+        return Err(invalid("INVALID_URL", "invalid endpoint URL"));
     }
     let port = parsed
         .port()
@@ -605,7 +719,7 @@ fn validate_endpoint(endpoint_url: &str, allow: &Allow) -> Result<(), Fail> {
             &format!(
                 "host {} does not match allowlisted host {}",
                 py_repr(&host),
-                py_repr_value(&allow.hostname)?
+                py_repr_value(&allow.hostname)
             ),
         ));
     }

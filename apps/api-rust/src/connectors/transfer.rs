@@ -813,6 +813,7 @@ async fn push_integration_layer_sync(
             feature_id,
             geometry,
             properties,
+            expected_feature_revision: None,
         });
     }
 
@@ -821,6 +822,7 @@ async fn push_integration_layer_sync(
             prepared.source_id,
             CommitRequest {
                 acknowledge_native_crs: None,
+                lease_token: None,
                 operation_id,
                 base_content_revision: parsed.base_content_revision,
                 base_schema_revision: Some(parsed.base_schema_revision),

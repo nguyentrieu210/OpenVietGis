@@ -1,0 +1,3 @@
+-- revision: 0035_consolidated_scenes
+-- down_revision: 0034_consolidated_heads, 0031_saved_scenes
+-- Draft converted from versions/0035_consolidated_scenes.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

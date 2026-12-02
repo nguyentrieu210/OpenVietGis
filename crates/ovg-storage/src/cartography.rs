@@ -991,20 +991,23 @@ async fn designer_audit(
     action: &str,
     name: &str,
 ) -> Result<(), DesignerStoreError> {
+    let actor_type = edit.actor_type();
+    let actor_display = edit.display_or(actor_display).to_owned();
     sqlx::query(
         "INSERT INTO audit.audit_events (
             id, organization_id, actor_type, actor_id, actor_display_snapshot,
             action, resource_type, resource_id, outcome, metadata, created_at
-         ) VALUES ($1,$2,'human',$3,$4,$5,'designer_layout',$6,'success',$7,$8)",
+         ) VALUES ($1,$2,$9,$3,$4,$5,'designer_layout',$6,'success',$7,$8)",
     )
     .bind(Uuid::new_v4())
     .bind(edit.organization_id())
     .bind(actor_id)
-    .bind(actor_display)
+    .bind(&actor_display)
     .bind(action)
     .bind(resource_id)
     .bind(json!({"name": name}))
     .bind(Utc::now())
+    .bind(actor_type)
     .execute(&mut **edit.transaction())
     .await
     .map_err(designer_db_error)?;

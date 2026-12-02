@@ -802,3 +802,73 @@ pub fn managed_accept_signed_receipt(scope_json:String,payload:Vec<u8>,signature
  #[cfg(not(feature="managed-sync-candidate"))]
  {let _=(scope_json,payload,signature);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }
+
+// Connection controller and sync plan, shared with Desktop. Local-only: none of these performs network I/O,
+// accepts a credential, key, clock or source selection, or changes the lease.
+/// Explicit user Unlink of the managed workspace. `UNLINK_BLOCKED` while any queued, uncertain, conflict,
+/// awaiting-delta, historical or draft work remains. Never deletes data and never touches a Standalone workspace.
+pub fn managed_unlink(scope_json:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  scope.validate().map_err(|e|e.to_string())?;
+  return crate::managed_host::unlink(&scope);
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+/// Transport-failure report: `offline`, `server_unavailable` or `protocol_error` only (the shared link-state enum;
+/// anything else is INVALID). It never marks the link Online, needs no open tick and grants no authority.
+pub fn managed_report_link(scope_json:String,state:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if state.len()>32{return Err("INVALID".into());}
+  let state:ovg_managed_mobile::connection::LinkState=serde_json::from_value(serde_json::Value::String(state)).map_err(|_|"INVALID".to_owned())?;
+  scoped_managed(&scope_json,|host|host.report_link(state).and_then(|s|serde_json::to_string(&s).map_err(|_|ovg_managed_mobile::Error::Invalid)))
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,state);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+/// Read-only plan over the installed snapshot's own sources.
+pub fn managed_sync_plan(scope_json:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.sync_plan(false).map(|p|crate::managed_host::plan_json(&p).to_string()))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+pub fn managed_connection_status(scope_json:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.connection_status().and_then(|s|serde_json::to_string(&s).map_err(|_|ovg_managed_mobile::Error::Invalid)))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+/// Manual offline forces Manual mode and never clears a review hold.
+pub fn managed_set_offline(scope_json:String,offline:bool)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.set_offline(offline).and_then(|s|serde_json::to_string(&s).map_err(|_|ovg_managed_mobile::Error::Invalid)))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,offline);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+/// Explicit consent: upload needs sync enabled and a lease that allows editing; it never survives a new session.
+pub fn managed_configure_sync(scope_json:String,enabled:bool,allow_upload:bool)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|host.configure_sync(enabled,allow_upload).and_then(|s|serde_json::to_string(&s).map_err(|_|ovg_managed_mobile::Error::Invalid)))}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,enabled,allow_upload);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
+/// \`outcome=None\` asks whether a tick is due and returns its single bounded step; the caller runs the existing
+/// authority/receipt/send path and then reports \`progress|idle|retry|review|local_error\`. A report without an open
+/// tick is refused.
+pub fn managed_sync_tick(scope_json:String,outcome:Option<String>)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {scoped_managed(&scope_json,|host|{
+  let status_json=|s:&ovg_managed_mobile::connection::ConnectionStatus|serde_json::to_value(s).map_err(|_|ovg_managed_mobile::Error::Invalid);
+  match outcome.as_deref(){
+   None=>{let t=host.tick_begin()?;Ok(serde_json::json!({"status":status_json(&t.status)?,"due":t.plan.is_some(),"allow_upload":t.allow_upload,"plan":t.plan.as_ref().map(crate::managed_host::plan_json)}).to_string())}
+   Some(result)=>{let s=host.tick_finish(crate::managed_host::parse_tick_result(result)?)?;Ok(serde_json::json!({"status":status_json(&s)?,"due":false,"allow_upload":false,"plan":null}).to_string())}
+  }
+ })}
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,outcome);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}

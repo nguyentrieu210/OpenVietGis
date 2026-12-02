@@ -25,6 +25,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(not(feature = "house-numbering"))]
         return Err("house-numbering module is disabled".into());
     }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--healthcheck")) {
+        if args.next().is_some() {
+            return Err("unexpected healthcheck argument".into());
+        }
+        return healthcheck();
+    }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--identity-migration")) {
         return openvietgis_api_rust::identity_migration_cli(args);
     }
@@ -71,6 +77,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     serve()
 }
 
+/// Container health probe without curl: one loopback request to the readiness route.
+fn healthcheck() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let port = std::env::var("OPENVIETGIS_BIND_ADDR")
+        .or_else(|_| std::env::var("OVG_BIND_ADDR"))
+        .ok()
+        .and_then(|address| address.rsplit(':').next().map(str::to_owned))
+        .unwrap_or_else(|| "8080".to_owned());
+    let timeout = Duration::from_secs(3);
+    let mut stream =
+        std::net::TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse()?, timeout)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    stream.write_all(
+        b"GET /api/v1/ops/health/ready HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )?;
+    let mut status = [0_u8; 12];
+    stream.read_exact(&mut status)?;
+    if status.ends_with(b" 200") {
+        Ok(())
+    } else {
+        Err("api-rust is not ready".into())
+    }
+}
+
 #[tokio::main]
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env();
@@ -100,9 +133,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(bind_addr).await?;
     tracing::info!(addr = %bind_addr, "openvietgis-api-rust listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // The peer address lets `forwarded::*` ignore forwarded-proxy headers from untrusted callers.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     tracing::info!("openvietgis-api-rust shutdown complete");
     Ok(())

@@ -36,13 +36,15 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libgdal-dev
           cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
           CARGO_TARGET_DIR="$PWD/target" cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
-          (cd target/debug && sha256sum openvietgis-api-rust ovg-raster-worker > openvietgis-api-rust.sha256)
+          cargo build --locked -p ovg-storage --bin ovg-migrate
+          (cd target/debug && sha256sum openvietgis-api-rust ovg-raster-worker ovg-migrate > openvietgis-api-rust.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: native-api-${{ github.sha }}
           path: |
             target/debug/openvietgis-api-rust
             target/debug/ovg-raster-worker
+            target/debug/ovg-migrate
             target/debug/openvietgis-api-rust.sha256
           if-no-files-found: error
           retention-days: 2
@@ -54,14 +56,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: dtolnay/rust-toolchain@master
         with:
-          python-version: "3.13"
-          enable-cache: true
-      - name: Install locked test dependencies
-        run: uv sync --project apps/api --frozen
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
       - name: Check workflow concurrency and trigger coverage
-        run: uv run --project apps/api pytest -q tools/tests/test_spec066_build_pipeline.py
+        run: cargo test --locked -p ovg-ops --test spec066_port
 
   backend:
     needs: native-api
@@ -80,6 +80,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -96,7 +100,7 @@ jobs:
       - name: Verify exact candidate binary
         run: |
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker
+          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker target/debug/ovg-migrate
           echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
@@ -110,11 +114,11 @@ jobs:
         run: |
           uv run --project apps/api ruff check apps/api tools tests
           uv run --project apps/api mypy apps/api/openvietgis_api
-          uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests tests/architecture --show-capture=no
-          uv run --project apps/api python tools/check_contracts.py
-          uv run --project apps/api python tools/check_scope.py
-          uv run --project apps/api python tools/check_architecture.py
-          uv run --project apps/api python tools/check_docs.py
+          uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests --show-capture=no
+          cargo run --locked -q -p ovg-ops -- check-contracts
+          cargo run --locked -q -p ovg-ops -- check-scope
+          cargo run --locked -q -p ovg-ops -- check-architecture
+          cargo run --locked -q -p ovg-ops -- check-docs
 
       - name: Start dedicated test database and reference identity provider
         run: >-
@@ -136,20 +140,20 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database python -c
+          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
           "from openvietgis_api.adapters.persistence.db import get_engine;
           connection = get_engine().connect(); connection.close()"
 
       - name: Validate restricted-runtime integration, migration and performance
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
           pytest apps/api/tests/integration apps/api/tests/performance tests/modules --show-capture=no
 
       - name: Verify live synthetic Keycloak OIDC code and PKCE
         env:
           OPENVIETGIS_LIVE_OIDC: "1"
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
           pytest apps/api/tests/integration/identity/test_live_keycloak_oidc.py --show-capture=no
 
   validate:
@@ -169,6 +173,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
 
       - uses: pnpm/action-setup@v4
         with:
@@ -198,7 +206,7 @@ jobs:
       - name: Verify exact candidate binary
         run: |
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
-          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker
+          chmod +x target/debug/openvietgis-api-rust target/debug/ovg-raster-worker target/debug/ovg-migrate
           echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
@@ -231,7 +239,7 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database python -c
+          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
           "from openvietgis_api.adapters.persistence.db import get_engine;
           connection = get_engine().connect(); connection.close()"
 
@@ -265,9 +273,7 @@ jobs:
       - name: Test MCP contracts and ticket lifecycle
         if: ${{ !inputs.browser_only }}
         working-directory: apps/mcp
-        run: |
-          uv sync --frozen
-          uv run --frozen pytest -q
+        run: cargo test --locked --manifest-path ../mcp-rust/Cargo.toml
 
       - name: Run focused browser diagnosis
         if: ${{ inputs.browser_only }}
@@ -278,10 +284,10 @@ jobs:
       - name: Scan explicit synthetic test evidence
         run: |
           docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml logs --no-color keycloak > dist/security-evidence/keycloak.log
-          uv run --project apps/api python tools/check_secret_surfaces.py dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json dist/security-evidence/keycloak.log
+          cargo run --locked -q -p ovg-ops -- check-secret-surfaces dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json dist/security-evidence/keycloak.log
 
       - name: Verify measured tenant timing evidence
-        run: uv run --project apps/api python tools/check_tenant_timing.py dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
+        run: cargo run --locked -q -p ovg-ops -- check-tenant-timing dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
 
   secrets:
     runs-on: ubuntu-latest

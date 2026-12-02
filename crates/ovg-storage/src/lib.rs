@@ -14,6 +14,7 @@ pub mod house_numbering;
 pub mod identity;
 pub mod identity_migration;
 pub mod integration_hub;
+pub mod migrations;
 pub mod mobile_identity;
 mod native_projection;
 pub mod navigation_bookmarks;

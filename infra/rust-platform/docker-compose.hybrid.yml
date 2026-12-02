@@ -1,3 +1,4 @@
+# NON-DEFAULT ROLLBACK/REFERENCE (SPEC 064 hybrid). The SPEC 085 native runtime is docker-compose.native.yml.
 # Isolated hybrid staging. Build both pinned application images from the same revision.
 name: ovg-064-hybrid-staging
 
@@ -84,6 +85,8 @@ services:
       <<: *shared-environment
       OPENVIETGIS_DATABASE_URL: "${STAGING_RUST_DATABASE_URL:?set STAGING_RUST_DATABASE_URL}"
       OPENVIETGIS_BIND_ADDR: 0.0.0.0:8080
+      OPENVIETGIS_OIDC_PROVIDERS: "${STAGING_OIDC_PROVIDERS_JSON:?set STAGING_OIDC_PROVIDERS_JSON}"
+      OPENVIETGIS_BOOTSTRAP_SECRET: "${STAGING_BOOTSTRAP_SECRET:?set STAGING_BOOTSTRAP_SECRET}"
       OPENVIETGIS_DB_MAX_CONNECTIONS: "12"
       OVG_CORS_ORIGINS: "${STAGING_WEB_ORIGIN:?set STAGING_WEB_ORIGIN}"
       TOKIO_WORKER_THREADS: "2"

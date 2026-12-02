@@ -14,8 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::tilesets::sha256_hex;
 use crate::tilesets_codec::{validate_model_asset, CodecError, MAX_GLB_BYTES};
 use crate::transfers::store::multipart_parts;
@@ -59,12 +58,13 @@ fn headers() -> HeaderMap {
 }
 async fn list_models(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p)): Path<(Uuid, Uuid)>,
 ) -> Result<(HeaderMap, Json<Value>), ThreeDError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::list_models(&mut r)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -73,12 +73,13 @@ async fn list_models(
 }
 async fn model_history(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<(HeaderMap, Json<Value>), ThreeDError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::model_history(&mut r, id)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -101,12 +102,13 @@ fn python_quote_filename(filename: &str) -> String {
 
 async fn download_model(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, ThreeDError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let binary = three_d::model_binary(&mut r, id)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -320,14 +322,13 @@ fn scene_write(
 
 async fn create_scene(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p)): Path<(Uuid, Uuid)>,
     body: Result<Json<SceneCreateRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ThreeDError> {
     let Json(body) = body.map_err(|_| ThreeDError::InvalidRequest)?;
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|error| ThreeDError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &request_headers).map_err(ThreeDError::Access)?;
     let input = scene_write(
         body.name,
         body.models,
@@ -335,12 +336,14 @@ async fn create_scene(
         body.dem,
         body.footprint,
     )?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
+    let actor_id = edit.actor_id();
     let value = three_d::save_scene(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         auth.display_name(),
         Uuid::new_v4(),
         0,
@@ -354,7 +357,7 @@ async fn create_scene(
 
 async fn revise_scene(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p, scene_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<SceneReviseRequest>, JsonRejection>,
@@ -363,8 +366,7 @@ async fn revise_scene(
     if !(1..=50).contains(&body.expected_version) {
         return Err(ThreeDError::InvalidRequest);
     }
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|error| ThreeDError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &request_headers).map_err(ThreeDError::Access)?;
     let expected = body.expected_version;
     let input = scene_write(
         body.name,
@@ -373,12 +375,14 @@ async fn revise_scene(
         body.dem,
         body.footprint,
     )?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
+    let actor_id = edit.actor_id();
     let value = three_d::save_scene(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         auth.display_name(),
         scene_id,
         expected,
@@ -392,12 +396,13 @@ async fn revise_scene(
 
 async fn open_scene(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, scene_id, version)): Path<(Uuid, Uuid, Uuid, i32)>,
 ) -> Result<(HeaderMap, Json<Value>), ThreeDError> {
-    let mut read = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut read = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let value = three_d::open_scene(&mut read, scene_id, version)
         .await
         .map_err(ThreeDError::SceneStore)?;
@@ -409,12 +414,13 @@ async fn open_scene(
 
 async fn list_scenes(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p)): Path<(Uuid, Uuid)>,
 ) -> Result<(HeaderMap, Json<Value>), ThreeDError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::list_scenes(&mut r)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -423,12 +429,13 @@ async fn list_scenes(
 }
 async fn scene_history(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<(HeaderMap, Json<Value>), ThreeDError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::scene_history(&mut r, id)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -520,16 +527,16 @@ fn validate_placement(req: PlacementRequest) -> Result<ModelPlacementInput, Thre
 
 async fn create_model(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p)): Path<(Uuid, Uuid)>,
     body: Body,
 ) -> Result<(StatusCode, Json<Value>), ThreeDError> {
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|e| ThreeDError::Access(CatalogError::Identity(e)))?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    csrf_as(&state, &auth, &request_headers).map_err(ThreeDError::Access)?;
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
 
     let bytes = to_bytes(body, MAX_GLB_BYTES + 256 * 1024)
         .await
@@ -575,10 +582,11 @@ async fn create_model(
     let fmt = validate_model_asset(filename, payload).map_err(ThreeDError::Codec)?;
     let digest = sha256_hex(payload);
 
+    let actor_id = edit.actor_id();
     let created = three_d::create_model(
         &mut edit,
         CreateModelArgs {
-            actor_id: auth.actor_id(),
+            actor_id,
             actor_display: auth.display_name(),
             filename,
             format: fmt,
@@ -595,16 +603,16 @@ async fn create_model(
 
 async fn revise_model(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p, model_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<RevisePlacementRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ThreeDError> {
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|e| ThreeDError::Access(CatalogError::Identity(e)))?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    csrf_as(&state, &auth, &request_headers).map_err(ThreeDError::Access)?;
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let Json(req) = body.map_err(|_| ThreeDError::InvalidRequest)?;
     if !(1..=50).contains(&req.expected_version) {
         return Err(ThreeDError::InvalidRequest);
@@ -620,9 +628,10 @@ async fn revise_model(
         vertical_reference: req.vertical_reference,
         reference_label: req.reference_label,
     })?;
+    let actor_id = edit.actor_id();
     let revised = three_d::revise_model(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         auth.display_name(),
         model_id,
         expected,
@@ -632,6 +641,18 @@ async fn revise_model(
     .map_err(ThreeDError::ModelStore)?;
     edit.commit().await.map_err(ThreeDError::Domain)?;
     Ok((StatusCode::CREATED, Json(revised)))
+}
+
+/// FastAPI `model_vault._scope` (also the guard of `saved_scenes` and `tilesets`): the project
+/// scope is authorized first, then machine principals are refused.
+fn model_vault_human(auth: &ReadActor) -> Result<(), ThreeDError> {
+    match auth {
+        ReadActor::Human(_) => Ok(()),
+        ReadActor::Bearer(_) => Err(ThreeDError::Access(CatalogError::Detail(
+            StatusCode::FORBIDDEN,
+            "Model vault requires human access".to_owned(),
+        ))),
+    }
 }
 
 enum ThreeDError {

@@ -7,7 +7,7 @@ use uuid::Uuid;
 fn scope()->Scope{Scope{origin:"https://gis.example.invalid".into(),issuer:"instance-test".into(),subject:Uuid::new_v4(),organization:Uuid::new_v4(),project:Uuid::new_v4(),device:Uuid::new_v4(),session:Uuid::new_v4()}}
 fn clock()->Clock{Clock{boot_id:"boot1".into(),monotonic_ms:100,wall_ms:1700000000000}}
 fn lease(s:&Scope,bytes:&[u8])->Lease{
- let key=SigningKey::from_bytes(&[7;32]);let c=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:true};
+ let key=SigningKey::from_bytes(&[7;32]);let c=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:true,can_create:false,can_delete:false,can_export:false};
  let b=serde_json::to_vec(&c).unwrap();Lease::verify(&b,&key.sign(&b).to_bytes(),&key.verifying_key(),"fixture",s,2000,clock()).unwrap()
 }
 fn fixture()->(Scope,Uuid,Uuid,Vec<u8>){
@@ -43,6 +43,64 @@ fn lease_tamper_scope_and_expiry(){
  assert!(l.check(&c,&s,1,true).is_ok());assert!(l.check(&c,&scope(),1,false).is_err());assert!(l.check(&c,&s,2,false).is_err());
  let mut expired=c.clone();expired.monotonic_ms+=60000;assert!(l.check(&expired,&s,1,false).is_err());
  let mut rollback=c.clone();rollback.wall_ms-=1;assert!(l.check(&rollback,&s,1,false).is_err());
+}
+#[test]
+fn store_enforces_create_and_delete_claims_per_operation_before_any_write(){
+ let (s,_,src,b)=fixture();let d=temp();let c=clock();
+ let commit=|ops:Vec<serde_json::Value>,deletes:bool,id:&str|Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:deletes,operations:ops};
+ let update=json!({"op_type":"update","feature_id":"feature1","properties":{"name":"edited"}});
+ let create=json!({"op_type":"create","feature_id":"feature2","geometry":{"type":"Point","coordinates":[106.,10.]},"properties":{}});
+ let delete=json!({"op_type":"delete","feature_id":"feature1"});
+ // The fixture lease has can_edit only: update passes, create and delete are denied (and revoke the store).
+ let mut db=open(&d.join("a.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ db.enqueue(&c,&commit(vec![update.clone()],false,"mobile-u")).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![create],false,"mobile-c")).is_err());assert!(db.cursor(&c).is_err());
+ let mut db=open(&d.join("b.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![delete],true,"mobile-d")).is_err());assert!(db.cursor(&c).is_err());
+ // allow_deletes alone, without any delete operation, is also a Delete request.
+ let mut db=open(&d.join("c.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![update],true,"mobile-e")).is_err());assert!(db.cursor(&c).is_err());
+ std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
+fn cached_sources_come_from_the_installed_snapshot_only(){
+ let (s,_,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();let mut db=open(&p,&s,&b);
+ assert!(db.cached_sources(&c).is_err(),"nothing is listed before a snapshot is installed");
+ db.install_snapshot(&c,&b).unwrap();
+ assert_eq!(db.cached_sources(&c).unwrap(),vec![src]);
+ let sources=db.cached_sources(&c).unwrap();let plan=db.sync_plan(&c,&sources,false).unwrap();
+ assert!(!plan.progress.unlink_blocked()&&plan.next.is_none());
+ db.lock().unwrap();std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
+fn unlink_is_blocked_by_every_unresolved_progress_counter_and_the_draft_flag(){
+ use ovg_managed_mobile::sync::SyncProgress;
+ assert!(!SyncProgress{cursor:7,..Default::default()}.unlink_blocked());
+ let base=SyncProgress::default();
+ for blocked in [SyncProgress{queued:1,..base.clone()},SyncProgress{uncertain:1,..base.clone()},SyncProgress{conflicts:1,..base.clone()},SyncProgress{awaiting_delta:1,..base.clone()},SyncProgress{historical_pending:1,..base.clone()},SyncProgress{draft_pending:true,..base.clone()}]{assert!(blocked.unlink_blocked(),"{blocked:?}");}
+}
+#[test]
+fn lease_per_action_claims_are_deny_by_default_and_v1_compatible(){
+ use ovg_managed_mobile::lease::Action;
+ let (s,_,_,b)=fixture();let c=clock();
+ // A v1 payload written before the per-action claims existed parses with all three false.
+ let key=SigningKey::from_bytes(&[7;32]);
+ let mut v1=serde_json::to_value(Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(&b).iter().map(|x|format!("{x:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:true,can_create:false,can_delete:false,can_export:false}).unwrap();
+ for k in ["can_create","can_delete","can_export"]{v1.as_object_mut().unwrap().remove(k);}
+ let payload=serde_json::to_vec(&v1).unwrap();
+ let l=Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap();
+ assert!((l.claims().can_create,l.claims().can_delete,l.claims().can_export)==(false,false,false));
+ assert!(l.check(&c,&s,1,Action::Read).is_ok()&&l.check(&c,&s,1,Action::Edit).is_ok());
+ for denied in [Action::Create,Action::Delete,Action::Export]{assert!(l.check(&c,&s,1,denied).is_err(),"{denied:?}");}
+ // Each explicit claim unlocks exactly its own action.
+ for (action,pick) in [(Action::Create,0),(Action::Delete,1),(Action::Export,2)]{
+  let flags=[pick==0,pick==1,pick==2];
+  let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(&b).iter().map(|x|format!("{x:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false,can_create:flags[0],can_delete:flags[1],can_export:flags[2]};
+  let p=serde_json::to_vec(&claims).unwrap();
+  let l=Lease::verify(&p,&key.sign(&p).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap();
+  assert!(l.check(&c,&s,1,action).is_ok());
+  for other in [Action::Edit,Action::Create,Action::Delete,Action::Export].into_iter().filter(|o|*o!=action){assert!(l.check(&c,&s,1,other).is_err(),"{action:?} must not unlock {other:?}");}
+ }
 }
 #[test]
 fn deterministic_100_unknown_ack_restarts(){
@@ -92,7 +150,7 @@ fn signed_read_only_refresh_preserves_cursor_floor_and_pending_intents(){
  let(s,l,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
  let sign=|bytes:&[u8]|{
   let key=SigningKey::from_bytes(&[7;32]);
-  let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(bytes),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false};
+  let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(bytes),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false,can_create:false,can_delete:false,can_export:false};
   let payload=serde_json::to_vec(&claims).unwrap();
   Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap()
  };
@@ -180,7 +238,7 @@ fn read_only_reopen_cannot_expose_or_clear_saved_edit_form(){
  let(s,_,_,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();
  let mut db=open(&p,&s,&b);db.install_snapshot(&c,&b).unwrap();
  db.save_workbench_state(&c,0,b"protected-form",true).unwrap();drop(db);
- let key=SigningKey::from_bytes(&[7;32]);let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(&b),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false};
+ let key=SigningKey::from_bytes(&[7;32]);let claims=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:hex_digest(&b),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:false,can_create:false,can_delete:false,can_export:false};
  let payload=serde_json::to_vec(&claims).unwrap();
  let read=Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&s,2000,c.clone()).unwrap();
  assert!(matches!(Store::open(&p,Zeroizing::new([9;32]),s.clone(),read,&c),Err(Error::Conflict)));

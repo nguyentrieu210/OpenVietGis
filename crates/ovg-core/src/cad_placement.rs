@@ -59,7 +59,83 @@ fn grid(p: Point, crs: i32) -> bool {
     }
 }
 fn distance(a: Point, b: Point) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    py_hypot(a[0] - b[0], a[1] - b[1])
+}
+
+/// CPython >= 3.12 `sum()` of floats: Neumaier compensated summation. The
+/// placement receipt hashes the reference's float results, so the kernel
+/// must reproduce them bit for bit (naive summation drifts on non-integer
+/// or rotated control grids).
+fn py_sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let (mut total, mut c) = (0.0f64, 0.0f64);
+    for x in values {
+        let t = total + x;
+        c += if total.abs() >= x.abs() {
+            (total - t) + x
+        } else {
+            (x - t) + total
+        };
+        total = t;
+    }
+    if c != 0.0 && c.is_finite() {
+        total += c;
+    }
+    total
+}
+
+/// CPython `math.hypot(x, y)` / `math.dist` (`vector_norm`): power-of-two
+/// scaling, exact squares and sums as double-length values, then one
+/// differential correction. Differs from libm `hypot` in the last bit.
+fn py_hypot(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    if x.is_infinite() || y.is_infinite() {
+        return f64::INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    let max = x.max(y);
+    if max == 0.0 {
+        return max;
+    }
+    // frexp: max = m * 2^e with m in [0.5, 1).
+    let bits = max.to_bits();
+    let raw_exp = ((bits >> 52) & 0x7ff) as i32;
+    let e = if raw_exp != 0 {
+        raw_exp - 1022
+    } else {
+        let mantissa = bits & ((1u64 << 52) - 1);
+        (63 - mantissa.leading_zeros() as i32) - 1073
+    };
+    if e < -1023 {
+        // As CPython: rescale tiny inputs by DBL_MIN and recurse.
+        return f64::MIN_POSITIVE * py_hypot(x / f64::MIN_POSITIVE, y / f64::MIN_POSITIVE);
+    }
+    // scale = 2^-e exactly (2^-1024 is the only subnormal case).
+    let scale = if 1023 - e >= 1 {
+        f64::from_bits(((1023 - e) as u64) << 52)
+    } else {
+        f64::from_bits(1u64 << 51)
+    };
+    // dl_mul (exact square via FMA) and dl_fast_sum (|csum| >= |hi|).
+    let (mut csum, mut frac1, mut frac2) = (1.0f64, 0.0f64, 0.0f64);
+    for v in [x * scale, y * scale] {
+        let hi = v * v;
+        let lo = v.mul_add(v, -hi);
+        let sum = csum + hi;
+        frac2 += hi - (sum - csum);
+        frac1 += lo;
+        csum = sum;
+    }
+    let mut h = (csum - 1.0 + (frac1 + frac2)).sqrt();
+    let hi = -h * h;
+    let lo = (-h).mul_add(h, -hi);
+    let sum = csum + hi;
+    frac2 += hi - (sum - csum);
+    frac1 += lo;
+    csum = sum;
+    h += (csum - 1.0 + (frac1 + frac2)) / (2.0 * h);
+    h / scale
 }
 
 impl Placement {
@@ -121,44 +197,6 @@ impl Placement {
         Ok(q)
     }
 
-    /// Initial receipt-compatible numerical profile. For a unit-scale
-    /// orthogonal control fit on an integer-metre grid, the legacy receipt
-    /// representation has been qualified. General rotations/scale/noisy
-    /// controls still require independent compatibility qualification.
-    pub fn receipt_compatible_profile(&self) -> bool {
-        let u = self.unit.metres();
-        let integer = |p: Point| p.iter().all(|v| v.is_finite() && v.fract() == 0.0);
-        let Some([d0, p0]) = self.controls.first() else {
-            return false;
-        };
-        let d0 = [d0[0] * u, d0[1] * u];
-        if self
-            .controls
-            .iter()
-            .any(|[d, p]| !integer([d[0] * u, d[1] * u]) || !integer(*p))
-        {
-            return false;
-        }
-        let orthogonal = (0..4).any(|turn| {
-            self.controls.iter().all(|[d, p]| {
-                let x = d[0] * u - d0[0];
-                let y = d[1] * u - d0[1];
-                let q = match turn {
-                    0 => [x, y],
-                    1 => [-y, x],
-                    2 => [-x, -y],
-                    _ => [y, -x],
-                };
-                [p[0] - p0[0], p[1] - p0[1]] == q
-            })
-        });
-        orthogonal
-            && self
-                .native
-                .as_ref()
-                .is_none_or(|n| n.receipt_compatible_profile())
-    }
-
     pub fn tolerance(&self) -> f64 {
         self.tolerance
     }
@@ -173,9 +211,8 @@ impl Placement {
 
     pub fn metadata(&self, document_id: Uuid, version: i32) -> Value {
         let max = self.residuals.iter().copied().fold(0., f64::max);
-        let rmse = (self.residuals.iter().map(|x| x * x).sum::<f64>()
-            / self.residuals.len() as f64)
-            .sqrt();
+        let rmse =
+            (py_sum(self.residuals.iter().map(|x| x * x)) / self.residuals.len() as f64).sqrt();
         let mut value = json!({
             "algorithm":"similarity-grid-2d-v1",
             "cad_document_id":document_id,
@@ -239,12 +276,12 @@ fn fit(
     let u = unit.metres();
     let n = controls.len() as f64;
     let origin = [
-        controls.iter().map(|[d, _]| d[0] * u).sum::<f64>() / n,
-        controls.iter().map(|[d, _]| d[1] * u).sum::<f64>() / n,
+        py_sum(controls.iter().map(|[d, _]| d[0] * u)) / n,
+        py_sum(controls.iter().map(|[d, _]| d[1] * u)) / n,
     ];
     let translation = [
-        controls.iter().map(|[_, p]| p[0]).sum::<f64>() / n,
-        controls.iter().map(|[_, p]| p[1]).sum::<f64>() / n,
+        py_sum(controls.iter().map(|[_, p]| p[0])) / n,
+        py_sum(controls.iter().map(|[_, p]| p[1])) / n,
     ];
     let (mut xx, mut yy, mut xy, mut a, mut b) = (0., 0., 0., 0., 0.);
     for [d, p] in controls {
@@ -262,7 +299,7 @@ fn fit(
     if norm < 1e-12 || xx * yy - xy * xy <= 1e-10 * norm * norm {
         return Err("Control points are collinear or degenerate");
     }
-    let scale = a.hypot(b) / norm;
+    let scale = py_hypot(a, b) / norm;
     if !scale.is_finite() || scale <= 0. || (scale - 1.).abs() > deviation + 1e-9 {
         return Err("Scale is inconsistent with declared drawing units");
     }
@@ -330,6 +367,178 @@ pub fn fit_web(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Bit-exact against CPython 3.13.18 `math.hypot` and `sum()`; the hypot
+    /// inputs were chosen where CPython differs from `sqrt(x*x + y*y)` and the
+    /// sums where it differs from naive left-to-right addition.
+    #[test]
+    fn cpython_hypot_and_sum_are_bit_exact() {
+        let f = f64::from_bits;
+        let hypot: [(u64, u64, u64); 17] = [
+            (
+                13752079323855698335,
+                13793779236989232809,
+                4570407211751637623,
+            ),
+            (
+                13753793658862302638,
+                13777538495097138541,
+                4554168170097320089,
+            ),
+            (
+                4587385678176994298,
+                13813641905471907938,
+                4591333055226726030,
+            ),
+            (
+                4675218688943466590,
+                13850325788870964173,
+                4675218689880578472,
+            ),
+            (
+                13760762246239671576,
+                4571859057457810079,
+                4571859124566225230,
+            ),
+            (
+                4637927240680027044,
+                13752602700792198608,
+                4637927240680027057,
+            ),
+            (
+                13902449598367973080,
+                13904361785132775493,
+                4682395498727251346,
+            ),
+            (
+                4576502742737863117,
+                4590473838099713568,
+                4590512190371490974,
+            ),
+            (
+                13821441661884973912,
+                13706828322065991166,
+                4598069625030198106,
+            ),
+            (
+                13726760400749872789,
+                4486818385591732241,
+                4503417546291758908,
+            ),
+            (
+                13936694877584878107,
+                13835345391895810176,
+                4713322840730102391,
+            ),
+            (
+                4681266282169864660,
+                13821832618481865036,
+                4681266282169890215,
+            ),
+            (0, 0, 0),
+            (
+                4613937818241073152,
+                4616189618054758400,
+                4617315517961601024,
+            ),
+            (1, 0, 1),
+            (20240225330731, 60720675992193, 64005212400145),
+            (13836183955189006336, 0, 4612811918334230528),
+        ];
+        for (x, y, expected) in hypot {
+            assert_eq!(
+                py_hypot(f(x), f(y)).to_bits(),
+                expected,
+                "hypot({}, {})",
+                f(x),
+                f(y)
+            );
+        }
+        let sums: [(&[u64], u64); 8] = [
+            (
+                &[
+                    4704041189831114233,
+                    13890060028544971783,
+                    4680605768356867135,
+                    4647977420058114032,
+                    4627686172998552146,
+                ],
+                4704204486743963467,
+            ),
+            (
+                &[
+                    4704264211215339530,
+                    4680797814855161551,
+                    4636111982262890427,
+                ],
+                4704453825682178605,
+            ),
+            (
+                &[
+                    13858370117214304362,
+                    13882352558816579035,
+                    4635535597338805238,
+                    13824513692857695640,
+                    4600375173267067748,
+                    13858249390021185579,
+                ],
+                13882497634232936851,
+            ),
+            (
+                &[
+                    13898580797386090512,
+                    13871128678622165975,
+                    13861091429626250321,
+                    4709606937828967841,
+                    4688507630283402159,
+                    4665575597698512329,
+                ],
+                4709873783212785316,
+            ),
+            (
+                &[
+                    13934202857170108078,
+                    4665895762509140829,
+                    13852383183310074648,
+                    13875239825602821920,
+                    13844294713119708393,
+                    4680764820492864522,
+                ],
+                13934151748280899939,
+            ),
+            (
+                &[
+                    13825823025384506176,
+                    13896399912106476565,
+                    4628411601203021084,
+                ],
+                13896392508585103193,
+            ),
+            (
+                &[
+                    13928866438610829454,
+                    4670452422313421734,
+                    4641196097922967548,
+                    4709232470182309974,
+                    13851778051061447098,
+                    4601289426902372944,
+                ],
+                4704000608246042941,
+            ),
+            (
+                &[
+                    4601259934066124132,
+                    4626316742791405434,
+                    13851877154480291454,
+                    4589710314511265280,
+                    13827571548072424902,
+                ],
+                13844011479352010938,
+            ),
+        ];
+        for (values, expected) in sums {
+            assert_eq!(py_sum(values.iter().map(|&b| f(b))).to_bits(), expected);
+        }
+    }
     #[test]
     fn translation_rotation_units_and_invalid_controls() {
         let controls = [

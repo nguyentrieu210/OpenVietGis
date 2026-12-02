@@ -9,10 +9,11 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use ovg_module_house_numbering::domain::{summarize_progress, SurveyResult};
 use ovg_storage::house_numbering as store;
 use ovg_storage::integration_hub::{self, EffectiveProjectLevel};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use super::{
@@ -262,6 +263,29 @@ async fn sync_surveys(
     Ok(Json(result))
 }
 
+/// Module-owned progress rule handed to storage, which cannot depend on a vertical module.
+fn progress_summary(
+    surveys: &[(String, String, String)],
+    target: Option<i64>,
+) -> Result<Value, String> {
+    let surveys: Vec<SurveyResult> = surveys
+        .iter()
+        .map(|(building_id, condition, state)| SurveyResult {
+            building_id: building_id.clone(),
+            condition: condition.clone(),
+            state: state.clone(),
+        })
+        .collect();
+    let summary = summarize_progress(&surveys, target).map_err(|error| error.0)?;
+    Ok(json!({
+        "positions": summary.positions,
+        "houses": summary.houses,
+        "vacant": summary.vacant,
+        "other": summary.other,
+        "completion": summary.completion,
+    }))
+}
+
 async fn progress(
     State(state): State<AppState>,
     auth: HumanSession,
@@ -269,7 +293,7 @@ async fn progress(
 ) -> HnResult<Json<Value>> {
     let (org, project) = scope_ids(&params)?;
     let mut read = module_read(&state, &auth, org, project).await?;
-    let result = store::progress(&mut read).await?;
+    let result = store::progress(&mut read, progress_summary).await?;
     read.commit().await?;
     Ok(Json(result))
 }
@@ -288,7 +312,7 @@ async fn progress_xlsx(
             "Progress report workers are busy.".to_owned(),
         )
     })?;
-    let summary = store::progress(&mut read).await?;
+    let summary = store::progress(&mut read, progress_summary).await?;
     let rows = store::progress_report_rows(&mut read).await?;
     read.commit().await?;
     let bytes = tokio::task::spawn_blocking(move || {

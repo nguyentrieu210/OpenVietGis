@@ -12,8 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::tenancy::{self, TenancyError};
 use crate::AppState;
 
@@ -79,45 +78,36 @@ impl IntoResponse for ExternalError {
 
 async fn register_allowlist(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(organization_id): Path<Uuid>,
     input: Result<Json<AllowlistInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ExternalError> {
     let Json(input) = input.map_err(|_| CatalogError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
-    let pool = state.db_pool.as_ref().ok_or_else(|| {
-        CatalogError::Application(AppError::service_unavailable(
-            "DATABASE_UNAVAILABLE",
-            "database unavailable",
-        ))
-    })?;
-    let mut tx = ovg_storage::tenancy::TenantTx::begin(
-        pool,
-        auth.actor_id(),
-        auth.session_id(),
-        auth.display_name(),
-    )
-    .await
-    .map_err(ExternalError::Domain)?;
-    let result =
-        external_sources::register_allowlist(&mut tx, organization_id, auth.actor_id(), input)
-            .await
-            .map_err(ExternalError::Domain)?;
+    csrf_as(&state, &auth, &headers)?;
+    // A verified service credential reaches the permission check and is refused there (403):
+    // no resource role holds organization.manage_settings, as in FastAPI.
+    let mut tx = tenancy::open_as(&state, &auth, Some(organization_id))
+        .await
+        .map_err(ExternalError::Domain)?;
+    let actor_id = tx.actor_id();
+    let result = external_sources::register_allowlist(&mut tx, organization_id, actor_id, input)
+        .await
+        .map_err(ExternalError::Domain)?;
     tx.commit().await.map_err(ExternalError::Domain)?;
     Ok((StatusCode::CREATED, Json(result)))
 }
 
 async fn create_connection(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
     input: Result<Json<ConnectionInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ExternalError> {
     let Json(input) = input.map_err(|_| CatalogError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
-    let mut edit = project_read(
+    csrf_as(&state, &auth, &headers)?;
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -125,7 +115,8 @@ async fn create_connection(
         ProjectReadPolicy::UnrestrictedEdit,
     )
     .await?;
-    let result = external_sources::create_connection(&mut edit, auth.actor_id(), input)
+    let actor_id = edit.actor_id();
+    let result = external_sources::create_connection(&mut edit, actor_id, input)
         .await
         .map_err(ExternalError::Domain)?;
     edit.commit().await.map_err(ExternalError::Domain)?;
@@ -134,10 +125,11 @@ async fn create_connection(
 
 async fn list_allowlist(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Value>, TenancyError> {
-    let mut tx = tenancy::begin(&state, &auth).await?;
+    // FastAPI lets a verified service credential read the allowlist.
+    let mut tx = tenancy::begin_as(&state, &auth, Some(organization_id)).await?;
     let result = external_sources::list_allowlisted_hosts(&mut tx, organization_id).await?;
     tx.commit().await?;
     Ok(Json(result))
@@ -145,10 +137,10 @@ async fn list_allowlist(
 
 async fn list_connections(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, ExternalError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -165,7 +157,7 @@ async fn list_connections(
 
 async fn invalidate_cache(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(scope): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<Value>, ExternalError> {
@@ -174,7 +166,7 @@ async fn invalidate_cache(
 
 async fn revoke(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(scope): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<Value>, ExternalError> {
@@ -183,13 +175,13 @@ async fn revoke(
 
 async fn update(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     headers: &HeaderMap,
     (organization_id, project_id, connection_id): (Uuid, Uuid, Uuid),
     revoke: bool,
 ) -> Result<Json<Value>, ExternalError> {
-    require_csrf(state, auth, headers).map_err(CatalogError::Identity)?;
-    let mut edit = project_read(
+    csrf_as(state, auth, headers)?;
+    let mut edit = read_as(
         state,
         auth,
         organization_id,
@@ -215,7 +207,7 @@ struct Viewport {
 
 async fn preview(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(scope): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, ExternalError> {
@@ -224,7 +216,7 @@ async fn preview(
 
 async fn viewport(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(scope): Path<(Uuid, Uuid, Uuid)>,
     input: Result<Json<Viewport>, JsonRejection>,
@@ -245,13 +237,13 @@ async fn viewport(
 
 async fn prove(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     headers: &HeaderMap,
     (org, project, id): (Uuid, Uuid, Uuid),
     viewport: Option<Value>,
 ) -> Result<Response, ExternalError> {
-    require_csrf(state, auth, headers).map_err(CatalogError::Identity)?;
-    let mut read = project_read(state, auth, org, project, ProjectReadPolicy::Unrestricted).await?;
+    csrf_as(state, auth, headers)?;
+    let mut read = read_as(state, auth, org, project, ProjectReadPolicy::Unrestricted).await?;
     let original = external_sources::provider_context(&mut read, id)
         .await
         .map_err(ExternalError::Domain)?;
@@ -260,7 +252,7 @@ async fn prove(
         .map_err(|(status, body)| ExternalError::Provider(status, body))?;
     read.commit().await.map_err(ExternalError::Domain)?;
     // Fresh authorization and comparison before returning any external data.
-    let mut read = project_read(state, auth, org, project, ProjectReadPolicy::Unrestricted).await?;
+    let mut read = read_as(state, auth, org, project, ProjectReadPolicy::Unrestricted).await?;
     let current = external_sources::provider_context(&mut read, id)
         .await
         .map_err(ExternalError::Domain)?;

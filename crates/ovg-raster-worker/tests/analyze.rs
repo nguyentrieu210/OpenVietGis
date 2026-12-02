@@ -234,7 +234,7 @@ fn float32_sentinel_collision_is_masked_consistently() {
 }
 
 #[test]
-#[ignore = "requires pinned Debian GDAL/NumPy reference raster_worker.py"]
+#[ignore = "requires pinned Debian GDAL/NumPy reference raster_worker.py; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
 fn analysis_matches_reference_pixels_statistics_and_rgba_preview() {
     let oracle = std::env::var_os("OVG_ANALYZE_REFERENCE").expect("reference");
     let d = tempfile::tempdir().unwrap();

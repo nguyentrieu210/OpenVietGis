@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -12,18 +13,9 @@ if str(ROOT) not in sys.path:
 from tests.fixtures.identity_tenancy import seed_access_world
 from tests.integration.spatial.test_sources import _client
 
-from modules.house_numbering.workflow import (
-    assign_even_odd_sequence,
-)
-from modules.house_numbering.workflow import (
-    load_manifest as load_house_manifest,
-)
-from modules.land_asset.workflow import (
-    build_inspection_payload,
-)
-from modules.land_asset.workflow import (
-    load_manifest as load_land_manifest,
-)
+
+def _manifest(name: str) -> dict:
+    return json.loads((ROOT / "modules" / name / "manifest.json").read_text("utf-8"))
 
 
 def test_two_independent_reference_modules_validate_core_extension_model() -> None:
@@ -31,8 +23,8 @@ def test_two_independent_reference_modules_validate_core_extension_model() -> No
     org_base = f"/api/v1/organizations/{world.organization_id}"
     proj_base = f"{org_base}/projects/{world.project_id}"
 
-    house_manifest = load_house_manifest()
-    land_manifest = load_land_manifest()
+    house_manifest = _manifest("house_numbering")
+    land_manifest = _manifest("land_asset")
 
     with _client(world.owner_user_id) as client:
         # Register & activate Reference Module 1: House Numbering
@@ -47,9 +39,16 @@ def test_two_independent_reference_modules_validate_core_extension_model() -> No
         )
         assert a1.status_code == 201, a1.text
 
-        plates = assign_even_odd_sequence(
-            street_name="Tran Hung Dao", side="left", start_number=1, count=3
-        )
+        plates = [
+            {
+                "street_name": "Tran Hung Dao",
+                "house_number": str(number),
+                "side": "left",
+                "ward_code": "W01",
+                "verified": True,
+            }
+            for number in (1, 3, 5)
+        ]
         for plate in plates:
             r = client.post(
                 f"{proj_base}/extensions/house_numbering/records",
@@ -66,13 +65,13 @@ def test_two_independent_reference_modules_validate_core_extension_model() -> No
         )
         assert a2.status_code == 201, a2.text
 
-        insp = build_inspection_payload(
-            asset_code="LND-QN-0042",
-            land_use_code="ODT",
-            area_m2=185.5,
-            condition_score=5,
-            inspector_note="Verified boundary markers",
-        )
+        insp = {
+            "asset_code": "LND-QN-0042",
+            "land_use_code": "ODT",
+            "area_m2": 185.5,
+            "condition_score": 5,
+            "inspector_note": "Verified boundary markers",
+        }
         r2 = client.post(
             f"{proj_base}/extensions/land_asset/records",
             json={"entity_name": "asset_inspection", "payload": insp},
