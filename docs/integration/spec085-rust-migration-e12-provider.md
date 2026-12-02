@@ -60,6 +60,23 @@ Differential parity against the unmodified reference: Python 3.13.18 + Pillow 13
 
 76 native successes and 192 error results were identical (58 images pixel-identical), each with an identical fetch/range call sequence (337 calls recorded across all cases). Delegated: `gray16`, `bilevel`, `palette_short_index` (reference success) and a hand-built `interlaced` PNG (reference 502). Mismatch: `xyz_extra_member_deep_1500` (interpreter recursion limit, above). PNG zlib framing follows Pillow exactly (extra rows, truncated trailer, bytes after stream end accepted; Adler mismatch at the last row and corrupt streams rejected); COG/GeoTIFF Deflate keeps the reference's exact `decompressobj` checks.
 
+## Reproducible synthetic provider replay (2026-12-02)
+
+The tracked [E12 fixture replay](../../tests/rust-parity/e12_provider_replay.py) extracts the unmodified embedded Python driver and reuses the three provider unit-test fixture modules from Git `3d10cf34087548e6461a20d6cef02722c733d0be`. The synthetic matrix covers approval and operator policy, WMS XML and PNG, WFS XML and GeoJSON, XYZ, WMTS, GeoTIFF, and COG preview and viewport. It uses recorded local bodies and range responses. The harness blocks live DNS and connections during fixture generation. On Windows it supplies the missing `resource.setrlimit` stub.
+
+From the repository root, set `OUT` to a writable scratch directory and `API_TEST_EXE` to the API library test executable for the candidate SHA under comparison. The same scratch directory holds both outputs.
+
+```sh
+export UV_PROJECT_ENVIRONMENT="$OUT/oracle-venv"
+uv run --project apps/api --frozen --python 3.13.18 python -I -B tests/rust-parity/e12_provider_replay.py generate --repo . --out "$OUT"
+export OVG_E12_CASES="$OUT/cases.json"
+export OVG_E12_NATIVE="$OUT/native.json"
+"$API_TEST_EXE" provider_native::tests::differential_replay_of_python_reference_fixtures --ignored --exact
+uv run --project apps/api --frozen --python 3.13.18 python -I -B tests/rust-parity/e12_provider_replay.py compare --out "$OUT" --native "$OVG_E12_NATIVE"
+```
+
+Windows replay on candidate `c3a5ec2f4bf588c4e89e1683dea4c4ca50cd30ab` matched all 136 cases against CPython 3.13.18 and Pillow 13.0.0. This includes 36 successes, 100 errors, 22 pixel-identical PNGs and 184 identical fetch and range calls. The comparison checks every JSON field by type and value and compares PNG mode, dimensions and decoded RGBA. Two independent generations produced the same fixture and reference output hashes. This matrix is a new reproducible sample. Real HTTPS transport, HTTP/PostGIS authorization and production host qualification remain separate.
+
 ## Security review fixes (after independent review)
 
 An independent read-only security review of 9e4b29e6 found the transport's SSRF policy matched the reference. It also found:
