@@ -107,11 +107,11 @@ async fn run<T:Send+'static>(window:WebviewWindow,host:Host,f:impl FnOnce(Host)-
     tauri::async_runtime::spawn_blocking(move||{let _permit=permit;f(host)}).await.map_err(|_|"SESSION_FAILED".to_owned())?.map_err(str::to_owned)
 }
 #[derive(Serialize)]
-struct Capabilities { protocol_version:u32, standalone:bool, managed:bool, cloud:bool, local_tiles:bool, transform:bool, local_edit:bool, viewport:bool, raster_archive:bool, native_window:bool, photo_sparse:bool, photo_dense:bool, photo_sparse_import:bool }
+struct Capabilities { protocol_version:u32, standalone:bool, managed:bool, cloud:bool, local_tiles:bool, transform:bool, local_edit:bool, viewport:bool, raster_archive:bool, native_window:bool, photo_sparse:bool, photo_dense:bool, photo_sparse_import:bool, photo_sparse_reason:Option<&'static str>, photo_dense_reason:Option<&'static str> }
 #[tauri::command]
 fn desktop_capabilities(window:WebviewWindow)->Reply<Capabilities>{
     trusted(&window)?;
-    let (photo_sparse, photo_dense) = photo_workspace::reconstruction_providers_configured();
+    let (photo_sparse_reason, photo_dense_reason) = photo_workspace::reconstruction_unsupported_reasons();
     Ok(Capabilities {
         protocol_version: 1,
         standalone: true,
@@ -124,8 +124,10 @@ fn desktop_capabilities(window:WebviewWindow)->Reply<Capabilities>{
         raster_archive: true,
         native_window: true,
         photo_sparse_import: cfg!(windows),
-        photo_sparse,
-        photo_dense,
+        photo_sparse: photo_sparse_reason.is_none(),
+        photo_dense: photo_dense_reason.is_none(),
+        photo_sparse_reason,
+        photo_dense_reason,
     })
 }
 #[tauri::command]
