@@ -211,6 +211,9 @@ impl Fixture {
             issued_ms: 1000,
             expires_ms: 60000,
             can_edit: true,
+            can_create: false,
+            can_delete: false,
+            can_export: false,
         };
         let payload = serde_json::to_vec(&claims).unwrap();
         let anchor = Clock {
