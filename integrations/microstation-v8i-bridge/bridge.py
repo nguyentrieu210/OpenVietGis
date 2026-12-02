@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,6 +43,15 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("previous")
     compare.add_argument("current")
     args = parser.parse_args(argv)
+    # Opt-in until the Rust port is proven equivalent on shared fixtures; probe/scan need COM.
+    ops = os.environ.get("OVG_OPS_BIN")
+    if ops and args.cmd in ("validate", "diff"):
+        if not os.path.isabs(ops) or not os.path.isfile(ops):
+            message = "ERROR: OVG_OPS_BIN must be the absolute path of the ovg-ops binary"
+            print(message, file=sys.stderr)
+            return 2
+        files = [args.snapshot] if args.cmd == "validate" else [args.previous, args.current]
+        return subprocess.run([ops, "v8i-bridge", args.cmd, *files], check=False).returncode
     try:
         if args.cmd == "probe":
             result = probe_running_v8i()
