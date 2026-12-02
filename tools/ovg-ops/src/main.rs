@@ -83,7 +83,7 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
     ("bench-runner", "tools/benchmark/rust-platform/benchmark_runner.py", bench_runner::run),
     ("bench-e13", "tools/benchmark/rust-platform/e13_bench.py", bench_e13::run),
     ("bench-e13-parity", "tools/benchmark/rust-platform/e13_parity.py", bench_e13::run_parity),
-    ("bench-e16-mcp", "tools/benchmark/rust-platform/e16_mcp.py", bench_e16::run),
+    ("bench-e16-mcp", "apps/mcp-rust ovg-mcp-bench driver (was e16_mcp.py)", bench_e16::run),
     ("bench-mobile-collect-android", "tools/benchmark/mobile/collect_android.py", bench_mobile::collect_android),
     ("bench-mobile-screen-formats", "tools/benchmark/mobile/columnar/screen_formats.py", bench_mobile::screen_formats),
     ("spec066-blocking-inventory", "tools/benchmark/spec066/blocking-inventory.py", spec066::blocking_inventory),

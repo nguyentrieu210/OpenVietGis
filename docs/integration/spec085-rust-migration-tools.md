@@ -79,7 +79,9 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   templating, response/parameter/schema shape); not the full OpenAPI meta-schema.
 - `check-secret-surfaces`: limited `html_unescape`.
 - `bench-runner --spawn-isolated` starts the native API and `ovg-migrate` instead of
-  uvicorn/Alembic; `bench-e16-mcp` needs worker commands (no native MCP measuring worker yet);
+  uvicorn/Alembic; `bench-e16-mcp` runs lane 04's `ovg-mcp-bench` (it always measures its own build; set
+  `OVG_MCP_BENCH_BASELINE_BIN` to an absolute path of a baseline-built binary, else both labels
+  measure the current build and the JSON carries a `note`);
   `bench-mobile-screen-formats` drives `ogr2ogr`/`ogrinfo` (timings not comparable with pyogrio).
 - `smoke-org-chat-sse` targets a running native API from env (`OVG_SMOKE_*`); there is no
   native test-world seeding command yet.
@@ -95,7 +97,6 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 | `tools/check_secret_surfaces.py`, `tools/tests/test_secret_surfaces.py` | library for one test | `apps/api/tests/integration/identity/test_p2_secret_surfaces.py` imports `scan_text` | that test is removed; Rust: `ovg-ops check-secret-surfaces` |
 | `tools/backup_restore.py`, `tools/recovery_authority.py` (+ their tests) | house-numbering recovery drill library | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` | that drill is ported to `ovg-ops backup-restore` (lane 05) |
 | `tools/benchmark/rust-platform/benchmark_runner.py` | library oracle | imported by 30 `tests/rust-parity/*.py` (seed, Alembic, load) and parsed by `infra/rust-platform/tests/test_safety.py` | the parity tests are pinned to the archived ref or removed (lane 08) |
-| `tools/benchmark/rust-platform/e16_mcp.py` | Python MCP bridge benchmark | no native measuring worker in `apps/mcp-rust` for `bench-e16-mcp` to drive | native MCP worker exists (lane 04) |
 | `tools/smoke_qgis_native.py`, `tools/spike_r029_*.py`, `tools/tests/test_managed_*`, `test_qgis_*` | QGIS host binding | mandatory exception: the QGIS plugin API is Python | never, unless QGIS offers a non-Python binding |
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
 | `tools/benchmark/spec066/mcp-contract-parity.py` | MCP parity probe | lane 04 owns it | lane 04 |
