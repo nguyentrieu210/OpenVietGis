@@ -1,4 +1,4 @@
-# SPEC 085 §02/§10 retained-Python ledger. UNVERIFIED: written without running the scanner.
+# SPEC 085 §02/§10 retained-Python ledger. Validate with ovg-python-ledger --check.
 # Columns (TAB): class, pattern, owner lane, role, next required implementation.
 # Pattern: exact path | "dir/" prefix | "prefix*". First matching rule wins, so keep specific rules first.
 # Class (why the path still exists; there is NO "oracle" class: reference implementations are pinned to the archived

@@ -1,6 +1,6 @@
 # SPEC 085 §02/§10 — Retained-Python ledger, round 2 (lane 08)
 
-Scope: every tracked `.py` file and every site that invokes or embeds an interpreter, classified by **why it still exists**. Governing requirements: [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) §02 (convert owned Python by caller, count interpreter paths, do not retire before parity), §09A and §10 (no unclassified Python runtime), and the owner addendum of 2026-12-02 (remove owned Python through reversible commits; no arbitrary "oracle" exception; do not claim zero while exceptions remain). Baseline: `3d10cf34`, recovery ref `backup/085-before-python-retirement-20261202` (full pre-retirement source). **UNVERIFIED: nothing here was compiled, run or exercised; the ledger numbers come from a `git ls-files` + Node emulation of the same rules because the Rust scanner could not be built on this machine.**
+Scope: every tracked `.py` file and every site that invokes or embeds an interpreter, classified by **why it still exists**. Governing requirements: [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) §02 (convert owned Python by caller, count interpreter paths, do not retire before parity), §09A and §10 (no unclassified Python runtime), and the owner addendum of 2026-12-02 (remove owned Python through reversible commits; no arbitrary "oracle" exception; do not claim zero while exceptions remain). Baseline: `3d10cf34`, recovery ref `backup/085-before-python-retirement-20261202` (full pre-retirement source). The baseline inventory used a Node emulation. The Windows Rust scanner run is recorded below.
 
 ## Tool
 
@@ -89,7 +89,7 @@ Web, Desktop, Mobile and `client-sdk` sources contain no Python invocation (sear
 
 `contracts/runtime/engines/e01..e18.json` are the frozen pre-migration inventories; their `.py` paths name the source as pinned at the archived ref and are data, not executable Python. `apps/api-rust/tests/spec066_route_inventory.rs` reads only method/path pairs from them, so they must not be rewritten when Python files are deleted. `contracts/openapi/*.yaml` and the generated client SDK reference HTTP operations, not Python modules; `tools/check_contracts.py` (lane 06) is the only Python on the contract path. Region/data-branch contract and SDK consumers from round 1 (`collaboration-scope-api.yaml`, `regions.ts`, `data-branches.ts`) are unchanged.
 
-## Acceptance commands (not executed)
+## Original acceptance commands
 
 ```sh
 node --test tools/native-dev-runtime.test.mjs
@@ -98,3 +98,12 @@ cargo run  --locked --manifest-path tools/python-ledger/Cargo.toml -- --root . -
 pnpm validate:arch && pnpm validate:docs && pnpm validate:scope
 pnpm validate:e2e && pnpm validate:e2e:bootstrap   # needs docker compose postgres-test + keycloak, and the Rust binaries
 ```
+
+## Windows scanner verification on 2026-12-02
+
+At `ceec9fca56f004225caf5b2d3c03d98e668e1382`, Rust 1.89.0 passed all eight
+scanner tests and the repository scan exited zero with `--check`. The scan
+classified 659 tracked Python files and 31 files containing interpreter
+invocations or embedded source. Of these, 636 Python files and 24 interpreter
+sites retain the `unresolved-dependency` classification. Python retirement
+remains in progress.
