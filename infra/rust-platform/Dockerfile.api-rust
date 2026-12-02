@@ -30,27 +30,42 @@ COPY apps/api/openvietgis_api/adapters/cad/native_delta.py apps/api/openvietgis_
 # Preserve the existing core-only staging profile; the full candidate enables
 # the same house-numbering feature as the observed live Rust service.
 ARG OVG_RUST_PROFILE=core
+# Opt-in performance candidates only; empty (the default) leaves the shipped feature set unchanged.
+ARG OVG_RUST_FEATURES=
 RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=ovg-cargo-git-rust185,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=ovg-cargo-target-rust189-${OVG_RUST_PROFILE},target=/src/target,sharing=locked \
-    case "$OVG_RUST_PROFILE" in \
-      core) cargo build --locked --release --no-default-features -p openvietgis-api-rust ;; \
-      full) cargo build --locked --release -p openvietgis-api-rust ;; \
+    case "$OVG_RUST_FEATURES" in \
+      ""|geoarrow-viewport-candidate) ;; \
+      *) echo "Unsupported Rust feature" >&2; exit 1 ;; \
+    esac && case "$OVG_RUST_PROFILE" in \
+      core) cargo build --locked --release --no-default-features --features "$OVG_RUST_FEATURES" -p openvietgis-api-rust ;; \
+      full) cargo build --locked --release --features "$OVG_RUST_FEATURES" -p openvietgis-api-rust ;; \
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \
     esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust \
-    && CARGO_TARGET_DIR=/src/target cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
+    && CARGO_TARGET_DIR=/src/target CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
     && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker \
     && CARGO_TARGET_DIR=/src/target cargo build --locked --release -p ovg-storage --bin ovg-migrate \
     && install -m 0755 /src/target/release/ovg-migrate /out/ovg-migrate
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-numpy fonts-dejavu-core python3-venv \
+# CAD fallback environment, built apart so pip and python3-venv never reach the runtime image.
+# Same base as the runtime stage: the venv links to that stage's /usr/bin/python3.
+FROM debian:bookworm-slim AS cad-venv
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3-numpy python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/ovg-cad-venv \
     && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf==1.4.5" \
+    && /opt/ovg-cad-venv/bin/pip uninstall -y pip setuptools
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libgdal32 python3 python3-numpy fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 openvietgis \
     && useradd --system --uid 10001 --gid 10001 --create-home openvietgis \
     && install -d -o openvietgis -g openvietgis -m 0700 /var/lib/openvietgis/artifacts
+COPY --from=cad-venv /opt/ovg-cad-venv /opt/ovg-cad-venv
+# Fail the build, not the first CAD request, if the copied environment is incomplete.
+RUN /opt/ovg-cad-venv/bin/python3 -B -c "import ezdxf.filemanagement, ezdxf.entities.lwpolyline, numpy"
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
 COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
