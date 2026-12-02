@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 Own: documentation report docs/qa/agent-04-release.md only.
-Read: infra, docs/adr/ADR-012-deployment.md, tools/control_kit_audit.py and CI.
+Read: infra, docs/adr/ADR-012-deployment.md, tools/ovg-ops/src/control_kit.rs and CI.
 No service restart, environment changes, data mutations, symlink changes or push.
 
 ## Task

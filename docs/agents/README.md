@@ -19,11 +19,11 @@ specification workflow; this kit is its worktree/ownership dispatch layer.
 
 ~~~bash
 cd /opt/openvietgis-control-kit-20261123
-python3 tools/agent_kit.py prepare \
+cargo run --locked -q -p ovg-ops -- agent-kit prepare \
   --repo /opt/openvietgis-control-kit-20261123 \
   --base maintenance/control-kit-20261123 \
   --root /opt/openvietgis-agent-worktrees
-python3 tools/agent_kit.py status --root /opt/openvietgis-agent-worktrees
+cargo run --locked -q -p ovg-ops -- agent-kit status --root /opt/openvietgis-agent-worktrees
 ~~~
 
 Each lane is a real Git worktree plus a distinct agentkit/<track>-20261123
@@ -40,13 +40,13 @@ or install/authenticate an agent CLI securely on the target host.
 Dry-run (no AI invoked):
 
 ~~~bash
-python3 tools/agent_kit.py run --track frontend --engine codex
+cargo run --locked -q -p ovg-ops -- agent-kit run --track frontend --engine codex
 ~~~
 
 Explicit real execution (one agent at a time):
 
 ~~~bash
-python3 tools/agent_kit.py run --track frontend --engine codex --execute
+cargo run --locked -q -p ovg-ops -- agent-kit run --track frontend --engine codex --execute
 ~~~
 
 Claude engine is optional via --engine claude. If model usage quota is exhausted
@@ -85,8 +85,8 @@ Five isolated tracks: windows, backend, frontend, qa, release. Each track owns a
 
 Prepare:
 ```sh
-python3 tools/agent_kit_v8i.py prepare --repo /opt/openvietgis-v8i-bridge --base feature/025-microstation-v8i-bridge --root /opt/openvietgis-v8i-agent-worktrees --suffix v8i-20261123
-python3 tools/agent_kit_v8i.py status --root /opt/openvietgis-v8i-agent-worktrees
+cargo run --locked -q -p ovg-ops -- agent-kit-v8i prepare --repo /opt/openvietgis-v8i-bridge --base feature/025-microstation-v8i-bridge --root /opt/openvietgis-v8i-agent-worktrees --suffix v8i-20261123
+cargo run --locked -q -p ovg-ops -- agent-kit-v8i status --root /opt/openvietgis-v8i-agent-worktrees
 ```
 
 Once an authorized agent CLI is actually installed on the execution host, run one track at a time using `--execute`. Without `--execute`, only a **dry-run** is printed. Do not copy OAuth tokens from user devices to VPS, do not alter existing live services, and do not claim the agents are actively running based on prepared worktrees.

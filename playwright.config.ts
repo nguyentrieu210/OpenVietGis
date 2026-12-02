@@ -59,7 +59,7 @@ export function makeConfig(bootstrap = false) {
     }] : []),
     {
       command:
-        "uv run --project apps/api python -m tools.seed_identity_e2e" +
+        "cargo run --locked -q -p ovg-ops -- seed-identity-e2e" +
         (bootstrap ? " --uninitialized" : "") + " && " +
         "uv run --project apps/api uvicorn openvietgis_api.main:app " +
         `--app-dir apps/api --host 127.0.0.1 --port ${apiPort} --no-access-log`,

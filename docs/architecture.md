@@ -122,7 +122,7 @@ lives under adapters/http/official_modules.py, and generic browser discovery
 lives in the respective extension registry. Domain code must not import
 transport or persistence frameworks. Reusable frontend runtime packages cannot
 depend on application internals; test fixtures may exercise applications.
-These constraints are checked by tools/check_architecture.py as part of the
+These constraints are checked by `ovg-ops check-architecture` as part of the
 existing CI architecture gate. The static check is not a substitute for
 security review or real runtime acceptance.
 

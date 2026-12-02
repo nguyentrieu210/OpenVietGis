@@ -50,25 +50,25 @@ Each scenario runs **cold** (first uncached requests after startup) and **warm**
 
 ## Usage
 
-### 1. Isolated Python Baseline Capture (Spawns Temp DB + Isolated Uvicorn, Cleans Up Automatically)
+### 1. Isolated Capture (Spawns Temp DB + Isolated Native API, Cleans Up Automatically)
+
+The runner is the `bench-runner` subcommand of `ovg-ops` (`cargo build -p ovg-ops`, binary `target/<profile>/ovg-ops`); it replaces the retired `benchmark_runner.py`. `--spawn-python-isolated` keeps its historical name (alias `--spawn-isolated`): it creates the temporary database, applies the schema with the native runner (`OVG_MIGRATE_BIN`, default `target/debug/ovg-migrate`, `upgrade --target head --engine native --apply`) and starts the native API (`OVG_API_BIN`, default `target/debug/openvietgis-api-rust`). The Python/FastAPI baseline in `specs/064-rust-platform/evidence/baseline-benchmark.*` was captured by the retired script; its source is pinned at git ref `backup/085-before-python-retirement-20261202`.
 
 ```bash
-PYTHONPATH=/opt/openvietgis-rust-platform-spec:/opt/openvietgis-rust-platform-spec/apps/api \
-/opt/openvietgis/apps/api/.venv/bin/python \
-  tools/benchmark/rust-platform/benchmark_runner.py \
+target/debug/ovg-ops bench-runner \
   --spawn-python-isolated \
   --scale 1k,10k,30k \
   --concurrencies 1,10,20 \
   --requests-per-level 60 \
-  --output-json specs/064-rust-platform/evidence/baseline-benchmark.json \
-  --output-md specs/064-rust-platform/evidence/baseline-benchmark.md
+  --output-json specs/064-rust-platform/evidence/native-isolated-benchmark.json \
+  --output-md specs/064-rust-platform/evidence/native-isolated-benchmark.md
 ```
 
-### 2. Comparative Run Against an External Candidate Server (Rust `apps/api-rust` or Python)
+### 2. Comparative Run Against an External Candidate Server (Rust `apps/api-rust` or any server speaking the same API)
 
 ```bash
 # Seed once and keep DB (or reuse an existing seeded test DB + manifest):
-python3 tools/benchmark/rust-platform/benchmark_runner.py \
+target/debug/ovg-ops bench-runner \
   --target-url http://127.0.0.1:18900 \
   --server-pid <CANDIDATE_PID> \
   --db-url postgresql://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_bench_064 \
@@ -79,8 +79,16 @@ python3 tools/benchmark/rust-platform/benchmark_runner.py \
   --output-md specs/064-rust-platform/evidence/rust-candidate-benchmark.md
 ```
 
+### 3. Other tools in this directory
+
+| Subcommand | Replaces | Purpose |
+|---|---|---|
+| `ovg-ops bench-e13` | `e13_bench.py` | Paired validation microbenchmark; the Rust worker is the `e13_validate` example of `ovg-sync`; set `OVG_E13_BASELINE_WORKER` to also run a baseline worker. |
+| `ovg-ops bench-e13-parity` | `e13_parity.py` | Regenerates `fixtures/rust-platform/e13-fixtures.json`; refuses to change any verdict already pinned in that file. |
+| `ovg-ops bench-e16-mcp --baseline CMD --candidate CMD` | `e16_mcp.py` | Drives baseline/candidate MCP bridge workers (each prints the worker JSON for `--count N`). |
+
 ### Safety Guarantees
 
 - **NEVER** targets `openvietgis_live` or any production database (requires a dedicated loopback PostGIS port 54330 and database names matching `openvietgis_bench_*`).
-- In `--spawn-python-isolated` mode, creates an isolated uniquely named temporary database (`openvietgis_bench_064_<random>`) on `dev-postgres-test-1` (`127.0.0.1:54330`), runs the server under `openvietgis_runtime` (`NOBYPASSRLS`), and **always** stops the temporary server, removes temporary artifacts, and drops the temporary database in `finally`.
+- In `--spawn-python-isolated` mode, creates an isolated uniquely named temporary database (`openvietgis_bench_064_<random>`) on `dev-postgres-test-1` (`127.0.0.1:54330`), runs the native API under `openvietgis_runtime` (`NOBYPASSRLS`), and **always** stops the temporary server, removes temporary artifacts, and drops the temporary database in `finally`.
 External HTTP targets must use a dedicated loopback port 18890–18999 and an explicit isolated database URL, even when reusing a manifest. Never point the runner at live services. A collision is an error, not authorization to overwrite a database.

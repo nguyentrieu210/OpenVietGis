@@ -67,7 +67,7 @@ rejects public origins and refuses unverified fixture readiness masquerading
 as release certification:
 
 ```sh
-uv run --project apps/api --locked python tools/check_self_host_fixture.py \
+cargo run --locked -q -p ovg-ops -- check-self-host-fixture \
   --origin https://localhost:43291 --ca-cert /path/to/synthetic-localhost.crt
 ```
 

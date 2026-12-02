@@ -9,7 +9,7 @@ Trong clone/worktree sạch, cài dependency khóa bằng pnpm và uv theo TEST_
 ```bash
 pnpm install --frozen-lockfile
 uv sync --locked --project apps/api
-PYTHONPATH=apps/api:. uv run --project apps/api python -m tools.local_candidate_gate \
+cargo run --locked -q -p ovg-ops -- local-candidate-gate \
   --output "/tmp/ovg-candidate-$(git rev-parse --short HEAD)-$(date +%s)"
 ```
 
@@ -21,7 +21,7 @@ Runner thực hiện kiểm tra local tuần tự, ghi SHA, lockfile hashes, exi
 2. Kiểm thử PostGIS mới, quyền tenant/RLS, import/export/reopen, revision/delta và plugin. Chạy benchmark đã chốt, không hạ ngưỡng để qua.
 3. Audit manifest chính thức hiện hữu trước rollout Spec039; không sửa/xóa history tự động. Kiểm tra Windows QGIS native, CAD relay, 3D thật và OAuth/consent.
 4. Kiểm tra dependency/license, secret/history, security review. Chạy restore gồm DB + artifacts trên hệ cô lập, chứng minh rollback.
-5. Ghi bằng chứng CQ-00–17 theo phạm vi và reviewer. Dùng tools/check_release_gate.py để kiểm tra hồ sơ chứng nhận đúng SHA. Gate local không cấp production_approved; không tự thay NOT_RUN thành PASS.
+5. Ghi bằng chứng CQ-00–17 theo phạm vi và reviewer. Dùng `ovg-ops check-release-gate` để kiểm tra hồ sơ chứng nhận đúng SHA. Gate local không cấp production_approved; không tự thay NOT_RUN thành PASS.
 6. Chỉ sau quyết định của maintainer có thẩm quyền mới merge/push/tag/deploy, migrate hoặc đổi live. Giữ phiên bản rollback và không xóa worktree/ref đang dùng.
 
 Xem [RELEASE_POLICY](RELEASE_POLICY.md), [ACCEPTANCE_MATRIX](ACCEPTANCE_MATRIX.md), [TEST_RUNBOOK](TEST_RUNBOOK.md).

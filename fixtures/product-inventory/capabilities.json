@@ -474,8 +474,8 @@
     "owner": "Release",
     "source_patterns": [
       "infra/*",
-      "tools/backup_restore.py",
-      "tools/check_release_gate.py"
+      "tools/ovg-ops/src/backup_restore.rs",
+      "tools/ovg-ops/src/release_gate.rs"
     ],
     "test_patterns": [
       "*test*release*",
@@ -491,7 +491,7 @@
     "owner": "Release",
     "source_patterns": [
       ".github/workflows/*",
-      "tools/control_kit_audit.py",
+      "tools/ovg-ops/src/control_kit.rs",
       "specs/030-v1-unified-release/*"
     ],
     "test_patterns": [

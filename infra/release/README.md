@@ -29,12 +29,12 @@ set -eu
 repo=nguyentrieu210/openvietgis
 # Set SHA independently to the exact approved source commit.
 : "${SHA:?Set independently verified candidate SHA}"
-python3 infra/release/image_manifest.py release-images.json \
+cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
   --repository "$repo" --candidate "$SHA" > release-images.override.yml
-python3 infra/release/image_manifest.py release-images.json \
+cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
   --repository "$repo" --candidate "$SHA" --format refs > image-refs.txt
 while IFS= read -r ref; do docker pull "$ref" || exit 1; done < image-refs.txt
-python3 infra/release/image_manifest.py release-images.json \
+cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
   --repository "$repo" --candidate "$SHA" --format verify-local
 ```
 
@@ -52,7 +52,7 @@ as appropriate; pipe resolved config directly into the verifier, never log it.
 set -o pipefail
 docker compose -p "$PROJECT" --env-file "$ENV_FILE" \
   -f "$BASE_COMPOSE" -f release-images.override.yml config --format json |
-  python3 infra/release/image_manifest.py release-images.json \
+  cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
     --repository "$repo" --candidate "$SHA" --format verify-compose
 ```
 The verifier refuses hybrid profiles and any remaining local build. Override
@@ -77,7 +77,7 @@ After the approved rollout and successful app smoke, record the actual operator-
 start and completion Unix seconds using the exact receipt:
 
 ```sh
-python3 infra/release/deployment_receipt.py release-images.json \\
+cargo run --locked -q -p ovg-ops -- deploy-observation release-images.json \\
   --repository "$repo" --candidate "$SHA" --project "$PROJECT" \\
   --started "$ROLLOUT_STARTED" --completed "$ROLLOUT_COMPLETED" \\
   --output deployment-observation.json
@@ -96,12 +96,12 @@ hybrid fixture or the existing deployment. No production credentials belong in
 the generated pins. Generate the four validated digest environment entries:
 
 ```sh
-python3 infra/release/image_manifest.py release-images.json \\
+cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \\
   --repository "$repo" --candidate "$SHA" --format env > release-images.env
 set -o pipefail
 docker compose -p "$STAGING_PROJECT" --env-file "$STAGING_ENV" \\
   --env-file release-images.env -f infra/release/docker-compose.rust.yml \\
-  config --format json | python3 infra/release/image_manifest.py release-images.json \\
+  config --format json | cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \\
     --repository "$repo" --candidate "$SHA" --format verify-compose
 ```
 
