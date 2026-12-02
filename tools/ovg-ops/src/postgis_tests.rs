@@ -18,7 +18,7 @@
 //!     the dev test port) plus the usual `OVG_ALLOW_DESTRUCTIVE_RESET=<db>@<port>` confirmation
 //!     and, under CI, `OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1`.
 //!
-//! `spec085_rls_inventory` is not in the tree; add a `Suite` row when it lands.
+//! `spec085_rls_inventory` (lane 02) is the `rls_inventory` suite: it needs only the scratch URL.
 //!
 //! UNVERIFIED: not compiled or run.
 
@@ -116,6 +116,14 @@ pub const SUITES: &[Suite] = &[
         name: "migration_runner",
         package: STORAGE,
         test: "spec085_migration_runner",
+        prefix: P085,
+        derived: &[("MIGRATION_URL", Source::Scratch)],
+        fixtures: &[],
+    },
+    Suite {
+        name: "rls_inventory",
+        package: STORAGE,
+        test: "spec085_rls_inventory",
         prefix: P085,
         derived: &[("MIGRATION_URL", Source::Scratch)],
         fixtures: &[],

@@ -89,8 +89,7 @@ cargo run --locked -q -p ovg-ops -- spec085-postgis-tests [--only regions,logout
 Each child is `cargo test --locked -p <package> --test <target> -- --ignored --test-threads=1`
 (`-p ovg-storage --test spec085_regions | spec085_project_publish | spec085_features_branches |
 spec085_attribute_rebase | spec085_migration_runner | spec085_identity_migration | spec085_logout_all`,
-and `-p openvietgis-api-rust --test house_numbering_integration`; `spec085_rls_inventory` is not in the
-tree yet). `OVG085_TEST_*` / `OVG_HN_TEST_*` variables exist only in the child environment:
+and `-p openvietgis-api-rust --test house_numbering_integration`, and `spec085_rls_inventory`). `OVG085_TEST_*` / `OVG_HN_TEST_*` variables exist only in the child environment:
 
 - `ISOLATED=1`, `RUNTIME_URL` and (house numbering) `ADMIN_URL` are derived from the validated test
   database; values of those names in the caller's environment are dropped.
