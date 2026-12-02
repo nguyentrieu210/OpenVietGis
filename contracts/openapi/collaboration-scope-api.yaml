@@ -6,7 +6,7 @@ info:
     SPEC 085 section 07 (regions), 06B (data branches and review), 06A (feature versions) and
     04A (project publish, clone and lineage), as implemented by apps/api-rust (gis_access.rs,
     editing.rs, tenancy/lifecycle.rs). UNVERIFIED: written from the Rust handlers without a live
-    contract run; not yet in tools/check_contracts.py or the SDK generator, so
+    contract run; not yet listed in tools/check_contracts.py (openapi-spec-validator, full OpenAPI 3.1; no ovg-ops reader exists) or the SDK generator, so
     packages/client-sdk/src/collaboration-lifecycle.ts and project-lifecycle.ts are hand-written
     against it (they are the single client for these routes).
     Region assignment never grants access; access exists only through an explicit grant rule.
@@ -380,6 +380,7 @@ paths:
       security: [{sessionCookie: []}]
       parameters: [{name: status, in: query, required: false, schema: {enum: [staged, committed, aborted]}}]
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Up to 100 publications, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Publication'}}}}}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -392,6 +393,7 @@ paths:
       parameters: [{$ref: '#/components/parameters/Csrf'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PublishRequest'}}}}
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Replay of an earlier identical request, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
         '201': {description: Staged, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
         '401': {$ref: '#/components/responses/Error'}
@@ -408,6 +410,7 @@ paths:
       x-required-permission: publisher only
       security: [{sessionCookie: []}]
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Exact publication state, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -423,6 +426,7 @@ paths:
       parameters: [{$ref: '#/components/parameters/Csrf'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitPublication'}}}}
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Committed (or replayed), content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -440,6 +444,7 @@ paths:
       security: [{sessionCookie: []}]
       parameters: [{$ref: '#/components/parameters/Csrf'}]
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Aborted, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -456,6 +461,8 @@ paths:
       parameters: [{$ref: '#/components/parameters/Csrf'}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CloneRequest'}}}}
       responses:
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Replay of an earlier identical clone, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
         '201': {description: Cloned, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
         '401': {$ref: '#/components/responses/Error'}
@@ -473,6 +480,7 @@ paths:
       description: Provenance of a published or cloned project; null for a project created natively on the Server. The origin project is named only to callers who can read it themselves.
       security: [{sessionCookie: []}]
       responses:
+        '503': {$ref: '#/components/responses/Unavailable'}
         '200': {description: Lineage or null, content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/ProjectLineage'}, {type: 'null'}]}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -491,11 +499,24 @@ components:
     Error:
       description: Denial or failure. Bodies never reveal data outside the caller's scope.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    RateLimited:
+      description: Too many requests (RATE_LIMITED). Retry after the Retry-After seconds; nothing was changed.
+      headers:
+        Retry-After: {description: Seconds to wait, schema: {type: integer}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: Retryable contention or timeout (LIFECYCLE_BUSY when a lock could not be taken within 5 seconds, LIFECYCLE_TIMEOUT when the statement limit was reached). The transaction was rolled back; retry the same request with the same operation_id.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
     Error:
       type: object
-      description: Standard envelope (code, message, optional details) for coded errors; plain detail for authorization and lookup failures.
-      properties: {code: {type: string}, message: {type: string}, detail: {type: string}}
+      description: 'Standard envelope for coded errors: code (stable, for example PROJECT_SLUG_EXISTS, RATE_LIMITED, LIFECYCLE_BUSY, LIFECYCLE_TIMEOUT), message and optional details. Authorization and lookup failures return a plain detail string.'
+      properties:
+        code: {type: string}
+        message: {type: string}
+        details: {description: Optional structured context}
+        detail: {type: string}
+        request_id: {type: [string, 'null']}
       additionalProperties: true
     Boundary:
       type: object
