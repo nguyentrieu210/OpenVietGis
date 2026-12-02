@@ -63,8 +63,16 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   `ovg-ops` runs. They must be absolute paths (relative ones are refused, also by `bench-runner` and the r015 drill) and must not be
   exported in CI jobs that run untrusted pull-request code. Seed (`seed-identity-e2e`) only
   accepts the compose test cluster: port 54330, `openvietgis_test`.
-- Keycloak redirect configuration accepts only `http` URLs on `127.0.0.1`, `localhost` or
-  `[::1]` with an explicit port, no userinfo and no wildcard.
+- `configure-keycloak-e2e-redirect` accepts only `http` URLs on `127.0.0.1`, `localhost` (unbracketed)
+  or `[::1]` (bracketed) with a digits-only nonzero port, no userinfo and no wildcard. It also needs
+  `OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=<realm>@<host:port>` naming the target exactly (for the
+  compose dev Keycloak: `openvietgis@127.0.0.1:18080`), so an ssh tunnel to a loopback port cannot
+  silently edit a real client. The admin password comes from
+  `OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD` and is never printed; only the compose dev Keycloak
+  (`127.0.0.1:18080` / `localhost:18080`, `infra/dev/compose.identity.yaml`) falls back to its
+  documented bootstrap password. The Playwright launchers call lane 08's
+  `tools/native-dev-runtime.mjs keycloak-redirect`, not this command; that script keeps its own
+  defaults and is outside this lane.
 
 ## Behaviour differences (documented, not hidden)
 
