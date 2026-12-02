@@ -6,6 +6,7 @@
 // Borrowed binds keep the long statement sequences readable.
 #![allow(clippy::needless_borrows_for_generic_args)]
 
+pub mod branches;
 pub mod domain;
 pub mod managed;
 mod rebase;

@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{Timelike, Utc};
 use ovg_core::{ActorContext, ActorType, AppError, TenantScope};
@@ -55,6 +55,30 @@ pub(crate) fn router() -> Router<AppState> {
             post(delete_relation),
         )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
+        .route(
+            &format!("{PROJECT}/editing/branches"),
+            get(list_branches).post(create_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}"),
+            get(get_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/draft"),
+            put(save_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/compare"),
+            get(compare_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/merge"),
+            post(merge_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/close"),
+            post(close_branch),
+        )
         .route(
             &format!("{PROJECT}/collaboration/activities"),
             get(list_activities),
@@ -298,6 +322,171 @@ fn extract_rebase_policy(body: &mut Option<Value>) -> Result<bool, Failure> {
     }
 }
 
+// SPEC 085 §06B data branches. Reads use the read guard; writes use the
+// same scoped guard and CSRF as a changeset commit, which merge reuses.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchCreate {
+    source_id: Uuid,
+    name: String,
+    #[serde(default)]
+    base_content_revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchDraft {
+    expected_draft_revision: i32,
+    operations: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchMerge {
+    expected_draft_revision: i32,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+type ProjectIds = Path<(String, String)>;
+
+async fn branch_write_scope<'a>(
+    state: &'a AppState,
+    organization: &str,
+    project: &str,
+    request: Request,
+) -> Result<(ovg_storage::editing::EditScope<'a>, Option<Value>), Failure> {
+    let (session, headers, body) = authenticate_json(state, request, organization).await?;
+    let scope = open(state, &session, organization, project, Guard::ScopedAllowed).await?;
+    require_csrf(state, &session, &headers)?;
+    let scope = scope.ok_or(Failure::Edit(EditError::InvalidRequest))?;
+    Ok((scope, body))
+}
+
+async fn branch_read_scope<'a>(
+    state: &'a AppState,
+    organization: &str,
+    project: &str,
+    request: Request,
+) -> Result<ovg_storage::editing::EditScope<'a>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let session = authenticate_actor(state, &mut parts, organization).await?;
+    open(state, &session, organization, project, Guard::Read)
+        .await?
+        .ok_or(Failure::Edit(EditError::InvalidRequest))
+}
+
+fn branch_id(raw: &str) -> Result<Uuid, Failure> {
+    Uuid::parse_str(raw).map_err(|_| Failure::Edit(EditError::InvalidRequest))
+}
+
+async fn list_branches(
+    State(state): State<AppState>,
+    Path((organization, project)): ProjectIds,
+    uri: Uri,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(&uri)
+        .map_err(|_| EditError::InvalidRequest)?;
+    let source = match pairs.into_iter().find(|(k, _)| k == "source_id") {
+        Some((_, v)) => Some(branch_id(&v)?),
+        None => None,
+    };
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    let result = scope.list_branches(source).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn create_branch(
+    State(state): State<AppState>,
+    Path((organization, project)): ProjectIds,
+    request: Request,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchCreate = decode(body)?;
+    let result = scope
+        .create_branch(
+            body.source_id,
+            &body.name,
+            body.base_content_revision.as_deref(),
+        )
+        .await?;
+    scope.commit().await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+async fn get_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    let result = scope.get_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn compare_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
+    // The conflict report requires edit permission, as for any rebase preview.
+    let result = scope.compare_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn save_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchDraft = decode(body)?;
+    let result = scope
+        .save_branch(branch, body.expected_draft_revision, &body.operations)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn merge_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchMerge = decode(body)?;
+    let summary = body.summary.unwrap_or_else(|| "Branch merge".to_owned());
+    if summary.chars().count() > 500 {
+        return Err(EditError::InvalidRequest.into());
+    }
+    let result = scope
+        .merge_branch(branch, body.expected_draft_revision, &summary)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn close_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    scope.close_branch(branch).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_changesets(
     State(state): State<AppState>,
     Path((organization, project, source)): Ids,
@@ -534,9 +723,11 @@ pub(crate) fn decode<T: DeserializeOwned>(body: Option<Value>) -> Result<T, Fail
         .ok_or(Failure::Edit(EditError::InvalidRequest))
 }
 
-/// Field-sync recovery operation IDs belong only to the internal repository.
+/// Field-sync recovery and branch-merge operation IDs are issued internally
+/// only, so a client cannot pre-empt or collide with their receipts.
 fn reserved(operation_id: &str) -> bool {
-    py_strip(operation_id).starts_with("field-sync-")
+    let id = py_strip(operation_id);
+    id.starts_with("field-sync-") || id.starts_with("branch-merge-")
 }
 
 fn query_limit(uri: &Uri) -> Result<i64, Failure> {
