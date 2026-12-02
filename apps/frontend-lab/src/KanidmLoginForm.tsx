@@ -127,6 +127,8 @@ export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete,emailLo
      username:username.trim(),...(emailMode?{email_login:true}:{}),
      ...(rememberSupported?{remember_me:remember}:{}),
     },signal);
+    if(start.phase==="challenge"&&start.challenges.some(c=>c.kind==="password"))
+     return advanceKanidmAuthentication(apiClient,{step:"credential",kind:"password",value:answer},signal);
     if(start.phase!=="choose")return start;
     const preferred=start.methods.find(m=>m==="password")??start.methods.find(m=>m==="passwordmfa"||m==="passwordbackupcode");
     if(!preferred)return start;

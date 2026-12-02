@@ -221,7 +221,7 @@ export interface components {
         KanidmAuthKind: "password" | "totp" | "backupcode" | "passkey" | "securitykey";
         KanidmAuthStart: {
             username: string;
-            /** @description Resolve an existing verified email to a unique provider subject; provider authentication is still required. */
+            /** @description Request a generic password challenge; resolve a uniquely verified email only on credential submission. */
             email_login?: boolean;
             /** @description Persist the application session cookie up to its existing server expiry if true; omit Max-Age if false. */
             remember_me?: boolean;
