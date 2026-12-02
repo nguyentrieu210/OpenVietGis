@@ -78,7 +78,7 @@ async fn foreign_source(env: &Env, project: Uuid, fid: &str, wkt: &str) -> Uuid 
     .bind(source)
     .bind(env.org)
     .bind(project)
-    .bind(support::unique("hn-seg-out"))
+    .bind(format!("hn_ref_{}", source.simple()))
     .bind(&manifest)
     .bind(json!({"min_x": 300, "min_y": 0, "max_x": 400, "max_y": 0, "crs_code": 3857}))
     .bind(&content)
@@ -347,18 +347,31 @@ async fn grouped_segments_alpha_hierarchy_and_alias() {
         .unwrap()
         .parse::<Uuid>()
         .unwrap();
-    sqlx::query("UPDATE spatial.data_sources SET content_revision=$1 WHERE id=$2")
-        .bind("e".repeat(64))
-        .bind(main_b_source)
-        .execute(&env.admin)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE spatial.reference_features SET content_revision=$1 WHERE source_id=$2")
-        .bind("e".repeat(64))
-        .bind(main_b_source)
-        .execute(&env.admin)
-        .await
-        .unwrap();
+    let revision = "e".repeat(64);
+    let mut tx = env.admin.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE spatial.data_sources SET content_revision=$1
+         WHERE id=$2 AND organization_id=$3 AND project_id=$4",
+    )
+    .bind(&revision)
+    .bind(main_b_source)
+    .bind(env.org)
+    .bind(env.project)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE spatial.reference_features SET content_revision=$1
+         WHERE source_id=$2 AND organization_id=$3 AND project_id=$4",
+    )
+    .bind(&revision)
+    .bind(main_b_source)
+    .bind(env.org)
+    .bind(env.project)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let (status, stale) = env
         .post(
             Who::Owner,

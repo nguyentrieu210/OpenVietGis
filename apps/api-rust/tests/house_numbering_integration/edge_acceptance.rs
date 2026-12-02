@@ -49,7 +49,7 @@ async fn post_empty(env: &Env, who: Who, path: &str) -> Resp {
 
 async fn user_id(env: &Env, who: Who) -> Uuid {
     let body = ok(env.get(who, "/api/v1/me").await, StatusCode::OK);
-    uid(body["user"]["id"].as_str().expect("user id"))
+    uid(body["id"].as_str().expect("user id"))
 }
 
 /// Port of `_grant(owner, world, "membership", member_membership_id, role)` for the harness
@@ -321,7 +321,23 @@ fn png_8x8_white() -> Vec<u8> {
 #[tokio::test]
 #[ignore = "requires a disposable migrated PostGIS fixture (see support.rs); mutates it"]
 async fn lifecycle_scope_and_land_asset_coexistence() {
-    let env = support::fixture().await;
+    let mut env = support::fixture().await;
+    let member = user_id(&env, Who::Member).await;
+    // Registration must start with an empty tenant, as in the Python scenario.
+    let world = crate::extension_portability::fresh_world(&env, Who::Owner).await;
+    env.org = world.org_id;
+    env.project = world.project_id;
+    sqlx::query(
+        "INSERT INTO org.organization_memberships
+         (id, organization_id, user_id, role, status, created_at, activated_at)
+         VALUES ($1, $2, $3, 'member', 'active', now(), now())",
+    )
+    .bind(Uuid::new_v4())
+    .bind(env.org)
+    .bind(member)
+    .execute(&env.admin)
+    .await
+    .unwrap();
     let org = env.org_path();
     let project = env.project_path();
     let editor_grant = grant_member(&env, "editor").await;
@@ -356,17 +372,14 @@ async fn lifecycle_scope_and_land_asset_coexistence() {
         denied_activate.1
     );
 
-    // DIFF: the shared fixture may already have the module active, so 409 is also accepted.
-    let (status, body) = env
-        .post(
+    ok(
+        env.post(
             Who::Owner,
             &activations,
             json!({"manifest_id": manifest_id}),
         )
-        .await;
-    assert!(
-        status == StatusCode::CREATED || status == StatusCode::CONFLICT,
-        "{status} {body}"
+        .await,
+        StatusCode::CREATED,
     );
 
     let denied_disable = post_empty(
@@ -418,33 +431,19 @@ async fn lifecycle_scope_and_land_asset_coexistence() {
 
     // Land-asset coexistence.
     let land: Value = serde_json::from_str(LAND_MANIFEST).unwrap();
-    let (status, body) = env
-        .post(
+    let land_id = id_of(&ok(
+        env.post(
             Who::Owner,
             &format!("{org}/extensions/manifests"),
-            land.clone(),
+            land,
         )
-        .await;
-    let land_id = if status == StatusCode::CREATED {
-        id_of(&body)
-    } else {
-        // DIFF: the shared fixture may already hold land_asset 1.0.0 from another test; reuse it.
-        let listed = ok(
-            env.get(Who::Owner, &format!("{org}/extensions/manifests"))
-                .await,
-            StatusCode::OK,
-        );
-        let found = listed["items"].as_array().unwrap().iter().find(|item| {
-            item["extension_key"] == land["extension_key"] && item["version"] == land["version"]
-        });
-        id_of(found.unwrap_or_else(|| panic!("land manifest register failed: {status} {body}")))
-    };
-    let (status, body) = env
-        .post(Who::Owner, &activations, json!({"manifest_id": land_id}))
-        .await;
-    assert!(
-        status == StatusCode::CREATED || status == StatusCode::CONFLICT,
-        "{status} {body}"
+        .await,
+        StatusCode::CREATED,
+    ));
+    ok(
+        env.post(Who::Owner, &activations, json!({"manifest_id": land_id}))
+            .await,
+        StatusCode::CREATED,
     );
 
     let asset_code = unique("HN019-LAND");
