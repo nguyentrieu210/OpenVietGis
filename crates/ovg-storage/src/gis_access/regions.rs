@@ -44,8 +44,14 @@ pub struct RegionUpdate {
     pub name: Option<String>,
     #[serde(default)]
     pub boundary: Option<Value>,
+    /// Only "archived" (needs every grant revoked first) or, from archived, "active".
     #[serde(default)]
     pub status: Option<String>,
+    /// Replace the validity window ends. Assignment and validity never grant access.
+    #[serde(default)]
+    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +61,8 @@ pub struct AssignmentInput {
     pub user_id: Option<Uuid>,
     #[serde(default)]
     pub group_id: Option<Uuid>,
+    #[serde(default)]
+    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -235,6 +243,24 @@ pub async fn update(
     let Some((revision, status)) = current else {
         return Err(EditError::detail(404, "region not found"));
     };
+    type Window = (Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>);
+    let (valid_from, valid_until): Window = sqlx::query_as(
+        "SELECT valid_from, valid_until FROM gis_access.regions
+         WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .fetch_one(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let window = (
+        input.valid_from.or(valid_from),
+        input.valid_until.or(valid_until),
+    );
+    if matches!(window, (Some(a), Some(b)) if b <= a) {
+        return Err(invalid("region validity window is empty"));
+    }
     if revision != input.expected_boundary_revision {
         return Err(EditError::detail(
             409,
@@ -246,12 +272,19 @@ pub async fn update(
             return Err(invalid("invalid region name"));
         }
     }
-    let archive = match input.status.as_deref() {
-        None => false,
-        Some(s) if s == status => false,
-        Some("archived") => true,
-        Some(_) => return Err(invalid("a region can only be archived")),
+    let (archive, restore) = match input.status.as_deref() {
+        None => (false, false),
+        Some(s) if s == status => (false, false),
+        Some("archived") => (true, false),
+        Some("active") if status == "archived" => (false, true),
+        Some(_) => return Err(invalid("a region can only be archived or restored")),
     };
+    if restore && input.boundary.is_some() {
+        return Err(EditError::detail(
+            409,
+            "restore the region first, then change its boundary",
+        ));
+    }
     let linked: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM gis_access.rules WHERE organization_id=$1 AND project_id=$2
            AND region_id=$3 AND revoked_at IS NULL",
@@ -282,7 +315,8 @@ pub async fn update(
            boundary = CASE WHEN $5::text IS NULL THEN boundary
                       ELSE ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($5), 4326)) END,
            boundary_revision = $6,
-           status = CASE WHEN $7 THEN 'archived' ELSE status END,
+           status = CASE WHEN $7 THEN 'archived' WHEN $8 THEN 'active' ELSE status END,
+           valid_from = $9, valid_until = $10,
            updated_at = now()
          WHERE organization_id=$1 AND project_id=$2 AND id=$3",
     )
@@ -293,6 +327,9 @@ pub async fn update(
     .bind(&boundary)
     .bind(new_revision)
     .bind(archive)
+    .bind(restore)
+    .bind(window.0)
+    .bind(window.1)
     .execute(&mut **t.tx_mut())
     .await
     .map_err(db_err)?;
@@ -327,7 +364,9 @@ pub async fn update(
         region,
         json!({
             "from_revision": revision, "boundary_revision": new_revision,
-            "renamed": input.name.is_some(), "archived": archive, "rules_moved": moved,
+            "renamed": input.name.is_some(), "archived": archive, "restored": restore,
+            "window_changed": input.valid_from.is_some() || input.valid_until.is_some(),
+            "rules_moved": moved,
         }),
     )
     .await
@@ -370,6 +409,9 @@ pub async fn assign(
     if input.user_id.is_some() == input.group_id.is_some() {
         return Err(invalid("assign exactly one user or group"));
     }
+    if matches!((input.valid_from, input.valid_until), (Some(a), Some(b)) if b <= a) {
+        return Err(invalid("assignment window is empty"));
+    }
     active_region(t, org, project, region).await?;
     if let Some(user) = input.user_id {
         let member: Option<i32> = sqlx::query_scalar(
@@ -402,8 +444,8 @@ pub async fn assign(
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO gis_access.region_assignments(organization_id, project_id, id, region_id,
-             user_id, group_id, valid_until, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             user_id, group_id, valid_from, valid_until, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(org)
     .bind(project)
@@ -411,6 +453,7 @@ pub async fn assign(
     .bind(region)
     .bind(input.user_id)
     .bind(input.group_id)
+    .bind(input.valid_from)
     .bind(input.valid_until)
     .bind(actor.id)
     .execute(&mut **t.tx_mut())

@@ -39,6 +39,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(list_changesets).post(commit_changeset),
         )
         .route(
+            &format!("{PROJECT}/sources/{{source_id}}/feature-versions"),
+            post(feature_versions),
+        )
+        .route(
             &format!("{PROJECT}/changesets/{{changeset_id}}"),
             get(get_changeset),
         )
@@ -678,6 +682,30 @@ async fn transfer_branch(
     let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
     let body: BranchTransfer = decode(body)?;
     let result = scope.transfer_branch(branch, body.owner_id).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeatureVersions {
+    feature_ids: Vec<String>,
+}
+
+/// Read-only stable Feature revision/tombstone lookup (a POST only because the
+/// ID list is a body; it needs no CSRF token and writes nothing).
+async fn feature_versions(
+    State(state): State<AppState>,
+    Path((organization, project, source)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (session, _headers, body) = authenticate_json(&state, request, &organization).await?;
+    let scope = open(&state, &session, &organization, &project, Guard::Read).await?;
+    let body: FeatureVersions = decode(body)?;
+    let (Some(mut scope), Ok(source_id)) = (scope, Uuid::parse_str(&source)) else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    let result = scope.feature_versions(source_id, &body.feature_ids).await?;
     scope.commit().await?;
     Ok(Json(result))
 }
