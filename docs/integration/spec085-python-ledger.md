@@ -83,7 +83,7 @@ Web, Desktop, Mobile and `client-sdk` sources contain no Python invocation (sear
 - `tests/architecture/` (2): Python `find_violations` cases (11); `ovg-ops` has one equivalent test. Port the rest with the same fixtures, then change the `ci.yml` pytest arguments.
 - `package.json`: `validate:py`, `validate:integration`, `validate:contracts` and `bootstrap:python-reference` still call `uv` for the Python that remains.
 - Python dependency manifests are all still consumed: `apps/api/pyproject.toml` + `uv.lock`, `apps/mcp/pyproject.toml` + `uv.lock`, root `pytest.ini`, `apps/api/alembic.ini`. No dependency was pruned because no consumer was removed.
-- Compose/Dockerfiles still invoking Python (other lanes' areas): `infra/prod/*`, `infra/release/docker-compose.rust.yml` (venv Alembic + `migrate_official_modules.py`; replace by `ovg-migrate`), `infra/rust-platform/docker-compose.hybrid.yml` (explicit non-default reference), and the Python layers of `Dockerfile.api-rust` (`python3-gdal/numpy/pil/pyshp`, `ezdxf` venv, `OPENVIETGIS_CAD_PYTHON`) that lane 03 drops with the embedded workers.
+- The production, immutable release and native staging candidate profiles invoke `ovg-migrate` for Core and official modules. The explicit non-default hybrid profile and `pnpm db:migrate:alembic` still invoke Alembic and `migrate_official_modules.py`. Keep those reference and rollback paths until the native migration is qualified on existing data and the application rollback is rehearsed with the exact release images. The Python runtime needed by embedded CAD workers is tracked separately.
 
 ## Contract hygiene
 
