@@ -234,7 +234,7 @@ impl TenantTx {
     async fn slug_taken(&mut self, organization_id: Uuid, slug: &str) -> Result<bool, AppError> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workspace.projects
-                            WHERE organization_id = $1 AND slug = $2)",
+                            WHERE organization_id = $1 AND slug = $2 AND status <> 'staged')",
         )
         .bind(organization_id)
         .bind(slug)
@@ -564,6 +564,28 @@ impl TenantTx {
             .await?;
         let total: i64 = layers.iter().map(|layer| layer.feature_count).sum();
 
+        // Staged rows do not hold a slug (partial unique index), so a competing project
+        // may have taken it since staging; refuse before activation. The index is the
+        // backstop for a race between two commits.
+        let slug_lost: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM workspace.projects AS s
+                 JOIN workspace.projects AS o
+                   ON o.organization_id = s.organization_id AND o.slug = s.slug
+                  AND o.id <> s.id AND o.status <> 'staged'
+                 WHERE s.organization_id = $1 AND s.id = $2)",
+        )
+        .bind(organization_id)
+        .bind(project_id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        if slug_lost {
+            return Err(AppError::conflict(
+                "PROJECT_SLUG_EXISTS",
+                "a project with this slug already exists; abort and publish under another slug",
+            ));
+        }
         let now = Utc::now();
         let activated = sqlx::query(
             "UPDATE workspace.projects SET status = 'active', updated_at = $3
@@ -800,7 +822,10 @@ impl TenantTx {
         .await
     }
 
-    /// Release the slugs held by this actor's expired, uncommitted publications.
+    /// Retire this actor's expired, uncommitted publications (project becomes `deleted`,
+    /// data kept). Other actors' expired rows need no cleanup for correctness: staged
+    /// rows hold no slug and are invisible to them. Lineage exists only for committed
+    /// projects, so there is none to clean here.
     async fn abort_expired(&mut self, organization_id: Uuid) -> Result<(), AppError> {
         let expired: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT id, project_id FROM workspace.project_publications

@@ -472,9 +472,9 @@
     },
     "0069_project_publish_lineage": {
       "python": "0069_project_publish_lineage.py",
-      "python_sha256": "9248cf11c332839b636a74558fc9bba1dd72c14df8eaa312f04b665e96893093",
-      "up_sha256": "5c667332f940669c5464f636613309dc1e0a6030bfaa104045ee428db2b25299",
-      "down_sha256": "9ffe99587c410ed654bd1d1dfa5fe332ad5d320f258314effe170ba5deed7275"
+      "python_sha256": "504d12ee9d2633dc672f1baa98402986ea07125b75dd6f34621539776d34783f",
+      "up_sha256": "1a639a95f1b0580a39bee88957c7c50b5e197834dee77be05f2d57d69a7e7a27",
+      "down_sha256": "24b2f1eb993dd6ef4efa7f616fc42ba5de10099bcb45f752526cf75f17e2f2f5"
     }
   }
 }

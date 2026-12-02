@@ -7,7 +7,9 @@ projects are invisible to lists, reads and every normal write path; only the
 publisher's open publication may stage layers and features into it. The commit
 step verifies the staged inventory against the signed manifest and flips the
 project to `active` in one transaction, so an interrupted publish never looks
-like a finished one. Lineage rows are immutable provenance (publish from a local
+like a finished one. Staged rows do not hold a slug (partial unique index) and are
+hidden from every reader of the table by a restrictive row-level policy, so an
+abandoned or expired publication blocks nobody and leaks nothing. Lineage rows are immutable provenance (publish from a local
 store, clone from another project); they never grant access to the origin.
 """
 
@@ -27,6 +29,9 @@ def upgrade():
       ALTER TABLE workspace.projects
         ADD CONSTRAINT ck_projects_status
           CHECK (status IN ('active','archived','deleted','staged'));
+      CREATE UNIQUE INDEX uq_projects_organization_slug_settled
+        ON workspace.projects(organization_id,slug) WHERE status <> 'staged';
+      ALTER TABLE workspace.projects DROP CONSTRAINT uq_projects_organization_slug;
       CREATE TABLE workspace.project_publications (
         organization_id uuid NOT NULL, id uuid NOT NULL, project_id uuid NOT NULL,
         operation_id uuid NOT NULL, requested_by uuid NOT NULL,
@@ -89,15 +94,43 @@ def upgrade():
         )
     op.execute("GRANT SELECT,INSERT,UPDATE ON workspace.project_publications TO openvietgis_runtime")
     op.execute("GRANT SELECT,INSERT ON workspace.project_lineage TO openvietgis_runtime")
+    # A staged project exists only for the actor of its open publication; text comparison
+    # avoids a cast error on a non-UUID actor GUC. Expiry is not checked here so the
+    # publisher can still abort an expired publication; catalog and editing paths check it.
+    op.execute("""
+      CREATE FUNCTION workspace.staged_project_visible(org uuid, project uuid)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS (
+          SELECT 1 FROM workspace.project_publications pb
+          WHERE pb.organization_id = org AND pb.project_id = project AND pb.status = 'staged'
+            AND pb.requested_by::text = current_setting('openvietgis.actor_user_id', true)
+        )
+      $$
+    """)
+    op.execute("""
+      CREATE POLICY projects_staged_hidden ON workspace.projects
+        AS RESTRICTIVE FOR SELECT TO openvietgis_runtime
+        USING (status <> 'staged' OR workspace.staged_project_visible(organization_id, id))
+    """)
 
 
 def downgrade():
+    # Order: policy and function first (they read the publications table), then the
+    # lineage and publication tables, then staged rows are retired (never deleted: they
+    # may own staged data) with a unique slug, and only then is the full slug constraint
+    # restored. Committed projects are untouched.
     op.execute("""
+      DROP POLICY projects_staged_hidden ON workspace.projects;
+      DROP FUNCTION workspace.staged_project_visible(uuid, uuid);
       DROP TABLE workspace.project_lineage;
       DROP TABLE workspace.project_publications;
       UPDATE workspace.projects
-         SET status='deleted', deleted_at=COALESCE(deleted_at, now())
+         SET status='deleted', deleted_at=COALESCE(deleted_at, now()),
+             slug=left(slug,70) || '-staged-' || id::text
        WHERE status='staged';
+      DROP INDEX workspace.uq_projects_organization_slug_settled;
+      ALTER TABLE workspace.projects
+        ADD CONSTRAINT uq_projects_organization_slug UNIQUE (organization_id, slug);
       ALTER TABLE workspace.projects DROP CONSTRAINT ck_projects_status;
       ALTER TABLE workspace.projects
         ADD CONSTRAINT ck_projects_status CHECK (status IN ('active','archived','deleted'));

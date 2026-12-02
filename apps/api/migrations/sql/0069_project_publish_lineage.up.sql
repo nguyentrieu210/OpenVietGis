@@ -5,6 +5,9 @@ ALTER TABLE workspace.projects DROP CONSTRAINT ck_projects_status;
       ALTER TABLE workspace.projects
         ADD CONSTRAINT ck_projects_status
           CHECK (status IN ('active','archived','deleted','staged'));
+      CREATE UNIQUE INDEX uq_projects_organization_slug_settled
+        ON workspace.projects(organization_id,slug) WHERE status <> 'staged';
+      ALTER TABLE workspace.projects DROP CONSTRAINT uq_projects_organization_slug;
       CREATE TABLE workspace.project_publications (
         organization_id uuid NOT NULL, id uuid NOT NULL, project_id uuid NOT NULL,
         operation_id uuid NOT NULL, requested_by uuid NOT NULL,
@@ -73,3 +76,22 @@ CREATE POLICY project_lineage_tenant ON workspace.project_lineage FOR ALL TO ope
 GRANT SELECT,INSERT,UPDATE ON workspace.project_publications TO openvietgis_runtime;
 
 GRANT SELECT,INSERT ON workspace.project_lineage TO openvietgis_runtime;
+
+-- A staged project exists only for the actor of its open publication; text comparison
+
+-- avoids a cast error on a non-UUID actor GUC. Expiry is not checked here so the
+
+-- publisher can still abort an expired publication; catalog and editing paths check it.
+
+CREATE FUNCTION workspace.staged_project_visible(org uuid, project uuid)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS (
+          SELECT 1 FROM workspace.project_publications pb
+          WHERE pb.organization_id = org AND pb.project_id = project AND pb.status = 'staged'
+            AND pb.requested_by::text = current_setting('openvietgis.actor_user_id', true)
+        )
+      $$;
+
+CREATE POLICY projects_staged_hidden ON workspace.projects
+        AS RESTRICTIVE FOR SELECT TO openvietgis_runtime
+        USING (status <> 'staged' OR workspace.staged_project_visible(organization_id, id));
