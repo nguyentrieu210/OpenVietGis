@@ -33,6 +33,10 @@ export async function renderNativeQueryPage(features:readonly Feature[],camera:N
   try{return await Promise.race([cancellation,start()])}
   finally{signal.removeEventListener("abort",abort);clearTimeout(timer)}
  };
+ // navigator.gpu alone does not prove hardware; the interactive map stays on the compatible renderer.
+ const gpu=(navigator as Navigator&{gpu?:{requestAdapter():Promise<{info?:{isFallbackAdapter?:boolean}}|null>}}).gpu;
+ const adapter=await timed(async()=>gpu?.requestAdapter());
+ if(!adapter||adapter.info?.isFallbackAdapter)throw Error("NATIVE_WEBGPU_HARDWARE_REQUIRED");
  const api=await timed(loadNativeWebGpu);
  // A late-created runtime must not survive cancellation.
  let runtime:Awaited<ReturnType<typeof api.RuntimeHandle.create>>;
