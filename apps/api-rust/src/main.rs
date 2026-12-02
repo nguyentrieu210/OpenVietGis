@@ -133,9 +133,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(bind_addr).await?;
     tracing::info!(addr = %bind_addr, "openvietgis-api-rust listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // The peer address lets `forwarded::*` ignore forwarded-proxy headers from untrusted callers.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     tracing::info!("openvietgis-api-rust shutdown complete");
     Ok(())

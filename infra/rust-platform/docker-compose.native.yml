@@ -61,6 +61,8 @@ services:
       <<: *api-environment
       OPENVIETGIS_DATABASE_URL: "${STAGING_RUST_DATABASE_URL:?set STAGING_RUST_DATABASE_URL}"
       OPENVIETGIS_BIND_ADDR: 0.0.0.0:8080
+      # Only the gateway on the fixed ingress subnet may set forwarded-proxy headers.
+      OPENVIETGIS_TRUSTED_PROXIES: "127.0.0.1,172.29.85.0/24"
       OPENVIETGIS_DB_MAX_CONNECTIONS: "12"
       OVG_CORS_ORIGINS: "${STAGING_WEB_ORIGIN:?set STAGING_WEB_ORIGIN}"
       TOKIO_WORKER_THREADS: "2"
@@ -104,7 +106,10 @@ services:
 networks:
   data:
     internal: true
-  ingress: {}
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.29.85.0/24
 
 volumes:
   postgres-data:

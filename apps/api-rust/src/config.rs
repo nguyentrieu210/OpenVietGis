@@ -55,6 +55,8 @@ pub struct AppConfig {
     pub marketplace_operator_public_key: Option<String>,
     pub marketplace_reviewer_user_ids: BTreeSet<Uuid>,
     pub service_version: String,
+    /// Peers whose forwarded-proxy headers are honoured (`OPENVIETGIS_TRUSTED_PROXIES`); default loopback.
+    pub trusted_proxies: crate::forwarded::TrustedProxies,
 }
 
 impl Default for AppConfig {
@@ -93,6 +95,7 @@ impl Default for AppConfig {
             marketplace_operator_public_key: None,
             marketplace_reviewer_user_ids: BTreeSet::new(),
             service_version: env!("CARGO_PKG_VERSION").to_string(),
+            trusted_proxies: crate::forwarded::TrustedProxies::loopback(),
         }
     }
 }
@@ -142,6 +145,9 @@ impl AppConfig {
         }
         if let Ok(url) = std::env::var("OPENVIETGIS_WEB_BASE_URL") {
             cfg.web_base_url = url;
+        }
+        if let Ok(list) = std::env::var("OPENVIETGIS_TRUSTED_PROXIES") {
+            cfg.trusted_proxies = crate::forwarded::TrustedProxies::parse(&list);
         }
         if let Ok(url) = std::env::var("OPENVIETGIS_API_PUBLIC_BASE_URL") {
             cfg.api_public_base_url = url;

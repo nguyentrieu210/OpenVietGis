@@ -64,6 +64,8 @@ services:
     environment:
       <<: *app-environment
       OPENVIETGIS_BIND_ADDR: 0.0.0.0:8080
+      # Only the web proxy on the fixed compose subnet may set forwarded-proxy headers.
+      OPENVIETGIS_TRUSTED_PROXIES: "127.0.0.1,172.29.86.0/24"
       OPENVIETGIS_DATABASE_URL: ${RUST_RUNTIME_DATABASE_URL:?set RUST_RUNTIME_DATABASE_URL}
       OPENVIETGIS_DB_MAX_CONNECTIONS: "8"
       OVG_CORS_ORIGINS: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
@@ -85,6 +87,12 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.86.0/24
 
 volumes:
   pgdata:
