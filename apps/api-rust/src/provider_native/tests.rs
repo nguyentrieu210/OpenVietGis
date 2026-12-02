@@ -289,6 +289,30 @@ fn approval_errors_match_reference_codes_and_messages() {
             json!({"code": "HOST_NOT_ALLOWLISTED", "message": "host 'provider.example.org' does not match allowlisted host 'other.example.org'"})
         )
     );
+    // A non-string allowlist host is reported with Python's repr of the decoded
+    // container or scalar.
+    for (value, repr) in [
+        (json!(["a.example.org", "b"]), "['a.example.org', 'b']"),
+        (
+            json!({"k": [1, 2.5, null, true, false]}),
+            "{'k': [1, 2.5, None, True, False]}",
+        ),
+        (json!([]), "[]"),
+        (json!({}), "{}"),
+        (json!(["it's"]), "[\"it's\"]"),
+        (json!(7), "7"),
+        (json!(null), "None"),
+    ] {
+        let mut odd_host = context(&endpoint, "wms", 4326);
+        odd_host["allowlist"]["hostname"] = value;
+        assert_eq!(
+            check(odd_host, &env),
+            (
+                403,
+                json!({"code": "HOST_NOT_ALLOWLISTED", "message": format!("host 'provider.example.org' does not match allowlisted host {repr}")})
+            )
+        );
+    }
     let cases = [
         (
             "https://127.0.0.1/wms",
@@ -595,6 +619,7 @@ fn python_ipv6_and_bracketed_authorities() {
         "[::1]:443",
         "u@[::1]:443",
         "[v1.x]",
+        "[V1.x]",
         "[fe80::1%25en0]",
     ] {
         assert!(bracketed_netloc_valid(ok), "{ok}");
@@ -606,6 +631,7 @@ fn python_ipv6_and_bracketed_authorities() {
         "[::1]x",
         "[1.2.3.4]",
         "[v1.]",
+        "[V1.]",
         "[vz.x]",
         "[]",
     ] {

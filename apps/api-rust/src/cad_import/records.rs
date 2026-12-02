@@ -7,6 +7,64 @@
 //! decoder; see the `Compatibility` sites.
 use super::{CadError, Result};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+/// The reference refuses uploads above this size (also enforced by the callers).
+pub(super) const MAX_BYTES: usize = 25 * 1024 * 1024;
+/// The reference raises CAD_ENTITY_LIMIT at the 10 001st model-space entity;
+/// `read` keeps one more so the caller can raise it at the same position.
+pub(super) const MAX_ENTITIES: usize = 10_000;
+
+/// Resource caps for hostile input; every breach is a stable 422 code.
+pub(super) struct Limits {
+    pub deadline: Instant,
+    /// Group pairs kept by `pairs`.
+    pub tags: usize,
+    /// Pairs of a single record.
+    pub entity_tags: usize,
+    /// VERTEX/ATTRIB records of one compound entity.
+    pub children: usize,
+    /// Bytes retained for handles (our copy, the database key, hash overhead).
+    pub retained: usize,
+}
+impl Limits {
+    pub(super) fn standard() -> Self {
+        Self {
+            deadline: Instant::now() + Duration::from_secs(10),
+            tags: 3_000_000,
+            entity_tags: 500_000,
+            children: 200_000,
+            retained: 48 * 1024 * 1024,
+        }
+    }
+    fn within(&self) -> Result<()> {
+        if Instant::now() >= self.deadline {
+            return Err(CadError::coded(
+                "CAD_PARSE_DEADLINE",
+                "DXF parse deadline exceeded",
+            ));
+        }
+        Ok(())
+    }
+    /// Checks the deadline on the first call and then every 1024th.
+    fn tick(&self, n: &mut usize) -> Result<()> {
+        let due = *n & 0x3FF == 0;
+        *n += 1;
+        if due {
+            self.within()?;
+        }
+        Ok(())
+    }
+    fn guard(&self, record: &Tags<'_>) -> Result<()> {
+        if record.len() > self.entity_tags {
+            return Err(CadError::coded(
+                "CAD_ENTITY_TAG_LIMIT",
+                "DXF entity tag limit exceeded",
+            ));
+        }
+        Ok(())
+    }
+}
 
 pub(super) type Tags<'a> = [(u16, &'a str)];
 pub(super) struct Entity<'a> {
@@ -85,26 +143,31 @@ fn py_int(text: &str, radix: u32) -> Result<Option<i128>> {
 }
 
 /// ezdxf `ascii_tags_loader` + the code-0 strip of `tag_compiler`: lines end
-/// at `\n` only (a `\r` stays in the value), reading stops after the first
-/// `(0, EOF)` and silently at a trailing code line without a value.
-pub(super) fn pairs(text: &str) -> Result<Vec<(u16, &str)>> {
+/// at `\n` only (a `\r` stays in the value), comments (code 999) are dropped, and
+/// reading stops after the first pair whose raw value is exactly `EOF` under code
+/// 0 (probed with ezdxf 1.4.5: "EOF\r" does not stop it, later tags are read) or
+/// silently at a trailing code line without a value.
+pub(super) fn pairs<'a>(text: &'a str, limits: &Limits) -> Result<Vec<(u16, &'a str)>> {
     let mut lines = text.split_inclusive('\n');
     let mut pairs = Vec::new();
+    let mut seen = 0usize;
     while let Some(code_line) = lines.next() {
         let Some(value_line) = lines.next() else {
             break;
         };
+        limits.tick(&mut seen)?;
         let code = py_int(code_line, 10)?
             .and_then(|c| u16::try_from(c).ok())
             .ok_or(CadError::Compatibility)?;
         let value = value_line.strip_suffix('\n').unwrap_or(value_line);
-        pairs.push((code, if code == 0 { value.trim() } else { value }));
+        if code != 999 {
+            if pairs.len() >= limits.tags {
+                return Err(CadError::coded("CAD_TAG_LIMIT", "DXF tag limit exceeded"));
+            }
+            pairs.push((code, if code == 0 { value.trim() } else { value }));
+        }
         if code == 0 && value == "EOF" {
             break;
-        }
-        // Bound tag storage even for a file made entirely of single-byte fields.
-        if pairs.len() > 2_000_000 {
-            return Err(CadError::Compatibility);
         }
     }
     Ok(pairs)
@@ -188,19 +251,38 @@ fn base_identity<'a>(
 
 /// The entity database as it is when ENTITIES is bound: every TABLES handle is
 /// taken, a missing handle is generated from `$HANDSEED` like `EntityDB.add`.
+/// BLOCKS and OBJECTS are bound after ENTITIES in ezdxf and are not in it
+/// (probed with ezdxf 1.4.5: generated handles may collide with BLOCKS handles).
 struct Db {
     used: HashSet<String>,
     next: i128,
     /// A TABLES record without handle consumed generated handles we cannot
     /// reproduce without loading the table entry.
     unreproducible: bool,
+    retained: usize,
+    cap: usize,
+}
+fn check_handle(handle: &str) -> Result<()> {
+    if handle == "0" || py_int(handle, 16)?.is_none() {
+        return Err(invalid_dxf(&format!("Invalid handle {handle}.")));
+    }
+    Ok(())
 }
 impl Db {
+    fn keep(&mut self, handle: &str) -> Result<()> {
+        self.retained += handle.len() * 2 + 64;
+        if self.retained > self.cap {
+            return Err(CadError::coded(
+                "CAD_RETAINED_LIMIT",
+                "DXF retained data limit exceeded",
+            ));
+        }
+        Ok(())
+    }
     fn bind(&mut self, handle: Option<&str>) -> Result<String> {
         if let Some(handle) = handle {
-            if handle == "0" || py_int(handle, 16)?.is_none() {
-                return Err(invalid_dxf(&format!("Invalid handle {handle}.")));
-            }
+            check_handle(handle)?;
+            self.keep(handle)?;
             self.used.insert(handle.to_owned());
             return Ok(handle.to_owned());
         }
@@ -211,6 +293,7 @@ impl Db {
             let candidate = format!("{:X}", self.next);
             self.next = self.next.checked_add(1).ok_or(CadError::Compatibility)?;
             if self.used.insert(candidate.clone()) {
+                self.keep(&candidate)?;
                 return Ok(candidate);
             }
         }
@@ -224,7 +307,35 @@ fn bind_record(db: &mut Db, full: &Tags<'_>) -> Result<String> {
     db.bind(base_identity(&plain, 5).0)
 }
 
-pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
+/// ezdxf `entity_linker`: the first record that is neither the expected child
+/// nor SEQEND inside a POLYLINE or INSERT-with-attributes compound. The message
+/// names the offending record type (ezdxf/entities/subentity.py), not the
+/// expected one.
+fn link_error(recs: &[&Tags<'_>]) -> Result<Option<String>> {
+    let mut expected: Option<&str> = None;
+    for rec in recs {
+        let kind = rec[0].1;
+        match expected {
+            Some(_) if kind == "SEQEND" => expected = None,
+            Some(child) if kind == child => {}
+            Some(_) => {
+                return Ok(Some(format!(
+                    "invalid DXF document: Expected DXF entity {kind} or SEQEND"
+                )))
+            }
+            None => match kind {
+                "POLYLINE" => expected = Some("VERTEX"),
+                "INSERT" if num(&rec[..entity_end(rec)], 66, 0.)? != 0. => {
+                    expected = Some("ATTRIB")
+                }
+                _ => {}
+            },
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
     let sections = sections(tags)?;
     let section = |name: &str| sections.iter().find(|s| s.0 == name).map(|s| s.1);
     let (mut version, mut units, mut seed) = (None, 0, None);
@@ -238,6 +349,11 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             _ => {}
         }
     }
+    // CLASS records carry no handles; if one does, ezdxf marks it used before
+    // ENTITIES and that is not modelled.
+    if section("CLASSES").is_some_and(|s| s.iter().any(|p| p.0 == 5)) {
+        return Err(CadError::Compatibility);
+    }
     // Drawing._validate_handle_seed + HandleGenerator: invalid or < 1 means 1.
     let next = match seed {
         Some(seed) => py_int(seed, 16)?.filter(|&v| v >= 1).unwrap_or(1),
@@ -247,9 +363,14 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         used: HashSet::new(),
         next,
         unreproducible: false,
+        retained: 0,
+        cap: limits.retained,
     };
     let (mut model_owner, mut paper_owner) = (None, None);
+    let mut ticks = 0usize;
     for rec in records(section("TABLES").unwrap_or_default()) {
+        limits.tick(&mut ticks)?;
+        limits.guard(rec)?;
         let full = rec;
         let rec = &full[..entity_end(full)];
         let plain = strip_groups(rec)?;
@@ -281,7 +402,9 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
     let mut out = Vec::new();
     let mut k = 0;
     while k < recs.len() {
+        limits.tick(&mut ticks)?;
         let full = recs[k];
+        limits.guard(full)?;
         k += 1;
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
@@ -300,7 +423,17 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             _ => None,
         };
         if let Some(child) = child {
+            let mut children = 0usize;
             while recs.get(k).is_some_and(|r| r[0] == (0, child)) {
+                limits.tick(&mut ticks)?;
+                children += 1;
+                if children > limits.children {
+                    return Err(CadError::coded(
+                        "CAD_VERTEX_LIMIT",
+                        "DXF compound entity child limit exceeded",
+                    ));
+                }
+                limits.guard(recs[k])?;
                 bind_record(&mut db, recs[k])?;
                 k += 1;
             }
@@ -323,9 +456,15 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                 }
             }
         }
+        // The reference stops at the 10 001st model-space entity; later records
+        // only matter for the binding errors above.
+        if out.len() > MAX_ENTITIES {
+            continue;
+        }
         let unknown = !REGISTERED.contains(&kind);
         // Loaders that read every subclass (`simple_dxfattribs_loader`) keep the
-        // last value of each group code; the others read AcDbEntity only.
+        // last value of each group code across all subclasses, the base class
+        // included (probed for every SIMPLE kind); the others read AcDbEntity only.
         let simple = SIMPLE.contains(&kind);
         let paper = match owner {
             Some(o) if Some(o) == model_owner => false,
@@ -361,8 +500,13 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             "MLINE" => &["AcDbEntity", "AcDbMline"],
             // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
             _ if unknown => &[],
+            // Registered classes without a verified loader. TABLE and CLASS are
+            // registered too (TableHead, DXFClass) and fail differently from
+            // unknown types, so they defer.
             _ => return Err(CadError::Compatibility),
         };
+        // A chain cut short (for example by XDATA before the subclass) leaves the
+        // entity at its defaults in ezdxf; that is not reproduced, so it defers.
         if classes.first() != Some(&"AcDbEntity") || (!expected.is_empty() && classes != expected) {
             return Err(CadError::Compatibility);
         }
@@ -391,12 +535,6 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                 }
             }
         }
-        if out.len() >= 10_000 {
-            return Err(CadError::coded(
-                "CAD_ENTITY_LIMIT",
-                "DXF entity limit exceeded",
-            ));
-        }
         out.push(Entity {
             kind,
             handle,
@@ -404,6 +542,22 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             tags: rec,
             unknown,
         });
+    }
+    // ezdxf binds BLOCKS and OBJECTS after ENTITIES; only their handles can fail
+    // there (they are not part of the database consulted above).
+    let blocks = records(section("BLOCKS").unwrap_or_default());
+    let objects = records(section("OBJECTS").unwrap_or_default());
+    for rec in blocks.iter().chain(&objects) {
+        limits.tick(&mut ticks)?;
+        limits.guard(rec)?;
+        let rec = &rec[..entity_end(rec)];
+        if let (Some(handle), _) = base_identity(&strip_groups(rec)?, 5) {
+            check_handle(handle)?;
+        }
+    }
+    // BlocksSection is built (and linked) before EntitySection.
+    if let Some(message) = link_error(&blocks)? {
+        return Err(CadError::Validation("INVALID_DXF", message));
     }
     if let Some(message) = structure_error {
         return Err(CadError::Validation("INVALID_DXF", message));
@@ -589,8 +743,13 @@ const REGISTERED: &[&str] = &[
 fn without_annotations<'a>(rec: &'a Tags<'a>) -> Result<Vec<(u16, &'a str)>> {
     let mut plain = Vec::with_capacity(rec.len());
     let mut group = false;
+    let mut subclass = false;
     for &(code, value) in rec {
+        subclass |= code == 100;
         match (group, code) {
+            // ezdxf reads application groups only in the base class; later ones
+            // stay ordinary tags and are not modelled.
+            (false, 102) if subclass => return Err(CadError::Compatibility),
             (false, 102) if value.starts_with('{') && value.len() > 1 => group = true,
             (true, 102) if value == "}" => group = false,
             (true, 330 | 360) => {}
@@ -623,8 +782,8 @@ mod tests {
 
     fn kinds(entities: &str) -> Result<Vec<(String, String)>> {
         let text = drawing(entities);
-        let tags = pairs(&text)?;
-        let doc = read(&tags)?;
+        let tags = pairs(&text, &Limits::standard())?;
+        let doc = read(&tags, &Limits::standard())?;
         Ok(doc
             .entities
             .iter()
@@ -724,8 +883,8 @@ mod tests {
         };
         let handles = |text: String| -> Result<Vec<String>> {
             let text = drawing(&text);
-            let tags = pairs(&text)?;
-            Ok(read(&tags)?
+            let tags = pairs(&text, &Limits::standard())?;
+            Ok(read(&tags, &Limits::standard())?
                 .entities
                 .into_iter()
                 .map(|e| e.handle)
@@ -758,7 +917,9 @@ mod tests {
     /// outside sections are ignored and CR bytes stay in the values.
     #[test]
     fn structure_errors_and_line_endings_follow_ezdxf() {
-        let message = |text: &str| match pairs(text).and_then(|t| read(&t).map(|_| ())) {
+        let message = |text: &str| match pairs(text, &Limits::standard())
+            .and_then(|t| read(&t, &Limits::standard()).map(|_| ()))
+        {
             Err(CadError::Validation("INVALID_DXF", m)) => m,
             other => panic!("{other:?}"),
         };
@@ -781,8 +942,11 @@ mod tests {
         // A CRLF file keeps "\r" in every value except group 0, so $ACADVER is
         // not found and the reference reads it as DXF R12.
         let crlf = drawing("").replace('\n', "\r\n");
-        let tags = pairs(&crlf).unwrap();
-        assert!(matches!(read(&tags), Err(CadError::Compatibility)));
+        let tags = pairs(&crlf, &Limits::standard()).unwrap();
+        assert!(matches!(
+            read(&tags, &Limits::standard()),
+            Err(CadError::Compatibility)
+        ));
     }
 
     /// UNVERIFIED (not run). Annotation kinds with the class chain ezdxf writes
@@ -844,24 +1008,212 @@ mod tests {
         }
     }
 
-    /// UNVERIFIED (not run). ezdxf 1.4.5 probe: tags after the first XDATA or
-    /// embedded object marker are not class data, so the entity keeps only the
-    /// tags before it (a LINE whose AcDbLine subclass follows XDATA has no
-    /// geometry of its own).
+    /// UNVERIFIED (not run). ezdxf 1.4.5 probes: tags after the first XDATA or
+    /// embedded object marker are not class data (a repeated AcDbLine subclass
+    /// after XDATA does not override the real one); an entity whose own subclass
+    /// is lost behind XDATA would be loaded with defaults by ezdxf (zero-length
+    /// LINE, INVALID_DXF in the reference), which is not reproduced and defers.
     #[test]
     fn tags_after_xdata_or_embedded_object_are_not_entity_data() {
-        let after_xdata = "0\nLINE\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n\
-                           100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
+        let after_xdata = "0\nLINE\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\nX\n\
+                           100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n\
+                           1001\nAPP\n1000\nv\n100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
         let after_embedded = "0\nLINE\n5\nE2\n330\n1F\n100\nAcDbEntity\n8\nY\n100\nAcDbLine\n\
                               10\n0\n20\n0\n11\n1\n21\n1\n101\nEmbedded Object\n70\n1\n";
         let text = drawing(&format!("{after_xdata}{after_embedded}"));
-        let tags = pairs(&text).unwrap();
-        let doc = read(&tags).unwrap();
+        let tags = pairs(&text, &Limits::standard()).unwrap();
+        let doc = read(&tags, &Limits::standard()).unwrap();
         assert_eq!(doc.entities.len(), 2);
-        assert!(attr(doc.entities[0].tags, 10).is_none());
+        assert_eq!(attr(doc.entities[0].tags, 10), Some("0"));
         assert_eq!(attr(doc.entities[0].tags, 8), Some("X"));
         assert_eq!(attr(doc.entities[1].tags, 11), Some("1"));
         assert!(attr(doc.entities[1].tags, 70).is_none());
+        let lost = "0\nLINE\n5\nE3\n330\n1F\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n\
+                    100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
+        assert!(matches!(kinds(lost), Err(CadError::Compatibility)));
+    }
+
+    fn code(result: Result<()>) -> &'static str {
+        match result {
+            Err(CadError::Validation(code, _)) => code,
+            other => panic!("{other:?}"),
+        }
+    }
+    fn run(text: &str, limits: &Limits) -> Result<()> {
+        let tags = pairs(text, limits)?;
+        read(&tags, limits).map(|_| ())
+    }
+
+    /// UNVERIFIED (not run). Probed with ezdxf 1.4.5 for every SIMPLE kind: the
+    /// last 8 and 67 across ALL subclasses (the base class too) win; a loader
+    /// that is not simple defers on the same repeat.
+    #[test]
+    fn simple_kinds_take_the_last_graphic_attribute_across_subclasses() {
+        let line = |ent: &str, sub: &str, base: &str| {
+            format!(
+                "0\nLINE\n5\nA1\n{base}100\nAcDbEntity\n{ent}100\nAcDbLine\n{sub}\
+                 10\n0\n20\n0\n11\n1\n21\n1\n"
+            )
+        };
+        let layers = |text: String| -> Vec<String> {
+            kinds(&text).unwrap().into_iter().map(|e| e.1).collect()
+        };
+        assert_eq!(layers(line("8\nA\n", "8\nB\n", "")), ["B"]);
+        assert_eq!(layers(line("8\nA\n", "", "8\nZ\n")), ["A"]);
+        assert_eq!(layers(line("", "", "8\nZ\n")), ["Z"]);
+        // No owner: the paperspace flag decides, again the last one.
+        assert!(layers(line("8\nA\n67\n0\n", "67\n1\n", "")).is_empty());
+        assert_eq!(layers(line("8\nA\n67\n1\n", "67\n0\n", "")), ["A"]);
+        assert!(layers(line("8\nA\n", "", "67\n1\n")).is_empty());
+        let lw = "0\nLWPOLYLINE\n5\nA2\n330\n1F\n100\nAcDbEntity\n8\nA\n100\nAcDbPolyline\n8\nB\n\
+                  90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n";
+        assert!(matches!(kinds(lw), Err(CadError::Compatibility)));
+    }
+
+    /// UNVERIFIED (not run). Probed with ezdxf 1.4.5: comments (999) are dropped
+    /// by the tag loader; only a raw `EOF` value ends reading ("EOF\r" does not).
+    #[test]
+    fn comments_are_dropped_and_only_a_raw_eof_stops_reading() {
+        let limits = Limits::standard();
+        let tags = pairs("999\nhi\n9\n$ACADVER\n999\nx\n1\nAC1024\n", &limits).unwrap();
+        assert_eq!(tags, [(9, "$ACADVER"), (1, "AC1024")]);
+        assert_eq!(pairs("0\nEOF\n0\nSECTION\n", &limits).unwrap().len(), 1);
+        let carriage = pairs("0\nEOF\r\n0\nSECTION\n", &limits).unwrap();
+        assert_eq!(carriage, [(0, "EOF"), (0, "SECTION")]);
+        match read(&carriage, &limits) {
+            Err(CadError::Validation(_, m)) => assert!(m.ends_with("missing ENDSEC tag."), "{m}"),
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        // A comment must not break the header scan.
+        let text = drawing("").replace("9\n$ACADVER\n1\n", "9\n$ACADVER\n999\nc\n1\n");
+        let tags = pairs(&text, &limits).unwrap();
+        assert_eq!(read(&tags, &limits).unwrap().version, "AC1024");
+    }
+
+    /// UNVERIFIED (not run). ezdxf binds ENTITIES before BLOCKS and OBJECTS
+    /// (probed: a generated handle may equal a BLOCKS handle), then fails on a
+    /// bad BLOCKS/OBJECTS handle and on a broken compound inside BLOCKS before the
+    /// ENTITIES linker runs.
+    #[test]
+    fn blocks_and_objects_do_not_consume_handles_but_can_fail_the_load() {
+        let with = |blocks: &str, objects: &str| {
+            drawing(LINE_NO_HANDLE).replace(
+                "0\nENDSEC\n0\nEOF\n",
+                &format!(
+                    "0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n\
+                     0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n"
+                ),
+            )
+        };
+        let limits = Limits::standard();
+        let ok = with(
+            "0\nBLOCK\n5\n1\n2\nB\n0\nENDBLK\n5\n2\n",
+            "0\nDICTIONARY\n5\nC\n",
+        );
+        let tags = pairs(&ok, &limits).unwrap();
+        assert_eq!(read(&tags, &limits).unwrap().entities[0].handle, "1");
+        let bad_block = with("0\nBLOCK\n5\nZZ\n2\nB\n", "");
+        assert_eq!(
+            match run(&bad_block, &limits) {
+                Err(CadError::Validation(_, m)) => m,
+                other => panic!("{other:?}"),
+            },
+            "invalid DXF document: Invalid handle ZZ."
+        );
+        let bad_object = with("", "0\nDICTIONARY\n5\n0\n");
+        assert_eq!(code(run(&bad_object, &limits)), "INVALID_DXF");
+        let broken = with(
+            "0\nBLOCK\n5\nB1\n2\nB\n0\nPOLYLINE\n5\nB2\n66\n1\n0\nENDBLK\n5\nB3\n",
+            "",
+        );
+        match run(&broken, &limits) {
+            Err(CadError::Validation(_, m)) => {
+                assert_eq!(
+                    m,
+                    "invalid DXF document: Expected DXF entity ENDBLK or SEQEND"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    const LINE_NO_HANDLE: &str = "0\nLINE\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                                  10\n0\n20\n0\n11\n1\n21\n1\n";
+
+    /// UNVERIFIED (not run). Registered classes without a verified loader defer
+    /// (TABLE and CLASS are ENTITY_CLASSES keys but fail differently); unknown
+    /// names are DXFTagStorage rows; `REGISTERED` is the 1.4.5 factory table
+    /// (93 names, diffed against `factory.ENTITY_CLASSES`).
+    #[test]
+    fn registered_names_follow_the_ezdxf_factory() {
+        assert_eq!(REGISTERED.len(), 93);
+        let mut sorted = REGISTERED.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted, REGISTERED);
+        for kind in ["TABLE", "CLASS"] {
+            let rec = format!("0\n{kind}\n5\nF1\n100\nAcDbEntity\n8\n0\n");
+            assert!(
+                matches!(kinds(&rec), Err(CadError::Compatibility)),
+                "{kind}"
+            );
+        }
+        let tags_text = drawing("0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n");
+        let tags = pairs(&tags_text, &Limits::standard()).unwrap();
+        let doc = read(&tags, &Limits::standard()).unwrap();
+        assert!(doc.entities[0].unknown);
+    }
+
+    /// UNVERIFIED (not run). Application groups after the base class stay
+    /// ordinary tags in ezdxf; that is not modelled.
+    #[test]
+    fn application_groups_after_the_base_class_defer() {
+        let rec = "0\nLINE\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\n0\n102\n{ACAD_REACTORS\n330\n1\n\
+                   102\n}\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n";
+        assert!(matches!(kinds(rec), Err(CadError::Compatibility)));
+    }
+
+    /// UNVERIFIED (not run). Each cap returns its stable 422 code.
+    #[test]
+    fn resource_caps_return_stable_codes() {
+        let text = drawing(LINE_NO_HANDLE);
+        let tight = |f: fn(&mut Limits)| {
+            let mut l = Limits::standard();
+            f(&mut l);
+            l
+        };
+        assert_eq!(code(run(&text, &tight(|l| l.tags = 4))), "CAD_TAG_LIMIT");
+        assert_eq!(
+            code(run(&text, &tight(|l| l.entity_tags = 5))),
+            "CAD_ENTITY_TAG_LIMIT"
+        );
+        assert_eq!(
+            code(run(&text, &tight(|l| l.retained = 100))),
+            "CAD_RETAINED_LIMIT"
+        );
+        let expired = tight(|l| l.deadline = Instant::now());
+        assert_eq!(code(run(&text, &expired)), "CAD_PARSE_DEADLINE");
+        let poly = "0\nPOLYLINE\n5\nB1\n100\nAcDbEntity\n8\nP\n66\n1\n\
+                    0\nVERTEX\n5\nB2\n10\n0\n20\n0\n0\nVERTEX\n5\nB3\n10\n1\n20\n0\n\
+                    0\nVERTEX\n5\nB4\n10\n2\n20\n0\n0\nSEQEND\n5\nB5\n";
+        assert_eq!(
+            code(run(&drawing(poly), &tight(|l| l.children = 2))),
+            "CAD_VERTEX_LIMIT"
+        );
+        assert!(run(&drawing(poly), &Limits::standard()).is_ok());
+    }
+
+    /// UNVERIFIED (not run). Entities beyond the reference limit are not kept:
+    /// the 10 001st is, so the caller can raise CAD_ENTITY_LIMIT at its position.
+    #[test]
+    fn entities_are_retained_only_up_to_the_reference_limit() {
+        let text = drawing(&LINE_NO_HANDLE.repeat(MAX_ENTITIES + 2));
+        let limits = Limits::standard();
+        let tags = pairs(&text, &limits).unwrap();
+        assert_eq!(
+            read(&tags, &limits).unwrap().entities.len(),
+            MAX_ENTITIES + 1
+        );
     }
 
     #[test]

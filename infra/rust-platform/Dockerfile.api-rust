@@ -38,7 +38,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-numpy fonts-dejavu-core python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/ovg-cad-venv \
-    && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf>=1.4.5" \
+    && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf==1.4.5" \
     && useradd --system --uid 10001 --create-home openvietgis \
     && install -d -o openvietgis -g openvietgis -m 0700 /var/lib/openvietgis/artifacts
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3

@@ -139,9 +139,16 @@ impl Inspect {
                 "curve tolerance must be within [0.000001, 1000] grid metres",
             ));
         }
+        if bytes.len() > records::MAX_BYTES {
+            return Err(CadError::coded(
+                "CAD_FILE_LIMIT",
+                "CAD upload size unsupported",
+            ));
+        }
         let text = std::str::from_utf8(bytes).map_err(|_| CadError::Compatibility)?;
-        let tags = records::pairs(text)?;
-        let doc = records::read(&tags)?;
+        let limits = records::Limits::standard();
+        let tags = records::pairs(text, &limits)?;
+        let doc = records::read(&tags, &limits)?;
         if !matches!(doc.version, "AC1024" | "AC1027" | "AC1032") {
             return Err(CadError::coded(
                 "CAD_VERSION_UNSUPPORTED",
@@ -169,6 +176,14 @@ impl Inspect {
         let mut buckets: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
         let mut total = 0usize;
         for (i, e) in doc.entities.iter().enumerate() {
+            // The reference raises at the 10 001st entity, after the errors of the
+            // first 10 000 (version and unit checks above come first as well).
+            if i >= records::MAX_ENTITIES {
+                return Err(CadError::coded(
+                    "CAD_ENTITY_LIMIT",
+                    "DXF entity limit exceeded",
+                ));
+            }
             // The reference reads `ent.dxf.get("layer")` first; a type without a
             // layer attribute raises DXFAttributeError, reported as HTTP 500.
             if e.unknown {
@@ -237,21 +252,26 @@ impl Inspect {
             )
         })?;
         let dropped: BTreeMap<_, _> = buckets.into_iter().map(|(f, b)| (f, b.len())).collect();
+        // The reference excludes curve details by HANDLE (dxf_codec.py), so
+        // entities that share a handle share the exclusion.
+        let mut excluded = std::collections::BTreeSet::new();
         for row in &mut mapping {
             if row["family"].as_str().is_some_and(|f| f != family) {
                 row["disposition"] = json!("excluded_secondary_family");
                 row["feature_id"] = Value::Null;
+                excluded.insert(row["handle"].as_str().unwrap_or("").to_owned());
             }
         }
         let details: Vec<_> = curves
             .into_iter()
-            .map(|(f, mut c)| {
-                c["disposition"] = json!(if f == family {
-                    "approximated"
-                } else {
+            .map(|(_, mut c)| {
+                let out = excluded.contains(c["handle"].as_str().unwrap_or(""));
+                c["disposition"] = json!(if out {
                     "excluded_secondary_family"
+                } else {
+                    "approximated"
                 });
-                if f != family {
+                if out {
                     c["feature_id"] = Value::Null;
                 }
                 c
@@ -283,5 +303,89 @@ impl Inspect {
         Ok(
             json!({"ok":true,"family":family,"crs_code":self.crs_code,"sha256":sha,"inspection_fingerprint":fingerprint,"schema_rev":schema,"entity_summary":summary,"loss_report":report,"wkts":wkts,"features":features,"has_placement":false}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inspect(entities: &str, tolerance: Option<f64>) -> Result<Value> {
+        let text = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n\
+             0\nBLOCK_RECORD\n5\n1B\n2\n*Paper_Space\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n"
+        );
+        Inspect {
+            units: crate::cad_dxf::Unit::Meter,
+            crs_code: 3857,
+            curve_tolerance_m: tolerance,
+        }
+        .inspect(text.as_bytes(), false)
+    }
+    fn code(result: Result<Value>) -> &'static str {
+        match result {
+            Err(CadError::Validation(code, _)) => code,
+            other => panic!("{other:?}"),
+        }
+    }
+    const LINE: &str = "0\nLINE\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                        10\n0\n20\n0\n11\n1\n21\n1\n";
+
+    /// UNVERIFIED (not run). Reference probe (dxf_codec.py, ezdxf 1.4.5): the
+    /// CIRCLE keeps its row but its curve detail is excluded because another
+    /// excluded row (the LINE) shares handle B1 and exclusion is keyed by handle.
+    #[test]
+    fn curve_details_are_excluded_by_handle_like_the_reference() {
+        let circle = "0\nCIRCLE\n5\nB1\n330\n1F\n100\nAcDbEntity\n8\nC\n100\nAcDbCircle\n\
+                      10\n0\n20\n0\n40\n5\n";
+        let ring = "0\nLWPOLYLINE\n5\nB2\n330\n1F\n100\nAcDbEntity\n8\nP\n100\nAcDbPolyline\n\
+                    90\n4\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n";
+        let line = "0\nLINE\n5\nB1\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                    10\n0\n20\n0\n11\n1\n21\n1\n";
+        let report = inspect(&format!("{circle}{ring}{line}"), Some(0.01)).unwrap();
+        let rows = &report["entity_summary"]["entity_mapping"];
+        assert_eq!(rows[0]["disposition"], "approximated");
+        assert_eq!(rows[2]["disposition"], "excluded_secondary_family");
+        let detail = &report["loss_report"]["curve_details"][0];
+        assert_eq!(detail["handle"], "B1");
+        assert_eq!(detail["disposition"], "excluded_secondary_family");
+        assert!(detail["feature_id"].is_null());
+        // Without the clashing handle the detail stays approximated.
+        let line = line.replace("B1", "B3");
+        let report = inspect(&format!("{circle}{ring}{line}"), Some(0.01)).unwrap();
+        let detail = &report["loss_report"]["curve_details"][0];
+        assert_eq!(detail["disposition"], "approximated");
+        assert_eq!(detail["feature_id"], "dxf_1");
+    }
+
+    /// UNVERIFIED (not run). The reference raises CAD_ENTITY_LIMIT at the 10 001st
+    /// entity, after the errors of the earlier ones; oversized files are refused.
+    #[test]
+    fn limits_are_raised_in_the_reference_order() {
+        let many = LINE.repeat(records::MAX_ENTITIES + 1);
+        assert_eq!(code(inspect(&many, None)), "CAD_ENTITY_LIMIT");
+        let zero = "0\nLINE\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                    10\n0\n20\n0\n11\n0\n21\n0\n";
+        assert_eq!(
+            code(inspect(&format!("{zero}{many}"), None)),
+            "INVALID_DXF"
+        );
+        assert!(inspect(&LINE.repeat(records::MAX_ENTITIES), None).is_ok());
+    }
+
+    #[test]
+    fn oversized_uploads_are_refused_before_parsing() {
+        let big = vec![b' '; records::MAX_BYTES + 1];
+        let request = Inspect {
+            units: crate::cad_dxf::Unit::Meter,
+            crs_code: 3857,
+            curve_tolerance_m: None,
+        };
+        match request.inspect(&big, false) {
+            Err(CadError::Validation(code, _)) => assert_eq!(code, "CAD_FILE_LIMIT"),
+            other => panic!("{other:?}"),
+        }
     }
 }

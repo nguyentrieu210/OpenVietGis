@@ -99,7 +99,7 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
             writer.flush()?;
         }
         Request::InspectCad(request) => {
-            let result = request.run(&std::fs::read(dir.join("upload"))?)?;
+            let result = request.run(&read_cad_input(dir, "upload")?)?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &result)?;
             writer.flush()?;
