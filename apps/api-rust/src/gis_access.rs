@@ -7,11 +7,11 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use ovg_core::AppError;
 use ovg_storage::editing::{EditError, Guard, Permission};
-use ovg_storage::gis_access::{self, RuleInput};
+use ovg_storage::gis_access::{self, regions, RuleInput};
 use ovg_storage::tenancy::{self, AUTHORIZATION_MANAGE_GRANTS, PROJECT_MANAGE, PROJECT_READ};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,6 +40,159 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{BASE}/reviews/{{changeset_id}}"),
             post(decide_review),
         )
+        .route(
+            &format!("{BASE}/regions"),
+            get(list_regions).post(create_region),
+        )
+        .route(
+            &format!("{BASE}/regions/{{region_id}}"),
+            patch(update_region),
+        )
+        .route(
+            &format!("{BASE}/regions/{{region_id}}/assignments"),
+            post(assign_region),
+        )
+        .route(
+            &format!("{BASE}/regions/{{region_id}}/assignments/{{assignment_id}}"),
+            delete(unassign_region),
+        )
+        .route(
+            &format!("{BASE}/regions/{{region_id}}/grants"),
+            post(grant_region),
+        )
+}
+
+// SPEC 085 §07 regions: same admin scope as rules (grant management and
+// project manage permission, CSRF). Assignment never changes access.
+fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, GisAccessError> {
+    serde_json::from_slice(body)
+        .map_err(|_| GisAccessError::Unprocessable("invalid region payload"))
+}
+
+fn region_actor(auth: &HumanSession) -> regions::Actor<'_> {
+    regions::Actor {
+        id: auth.actor_id(),
+        display: auth.display_name(),
+    }
+}
+
+async fn list_regions(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, GisAccessError> {
+    let mut tx = open_admin_scope(&state, &auth, org, project, false).await?;
+    let body = regions::list(&mut tx, org, project)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(Json(body))
+}
+
+async fn create_region(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), GisAccessError> {
+    require_csrf(&state, &auth, &headers).map_err(GisAccessError::Identity)?;
+    let input: regions::RegionInput = parse(&body)?;
+    let mut tx = open_admin_scope(&state, &auth, org, project, true).await?;
+    let id = regions::create(&mut tx, org, project, &region_actor(&auth), &input)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "boundary_revision": 1 })),
+    ))
+}
+
+async fn update_region(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path((org, project, region)): Path<(Uuid, Uuid, Uuid)>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, GisAccessError> {
+    require_csrf(&state, &auth, &headers).map_err(GisAccessError::Identity)?;
+    let input: regions::RegionUpdate = parse(&body)?;
+    let mut tx = open_admin_scope(&state, &auth, org, project, true).await?;
+    let revision = regions::update(&mut tx, org, project, region, &region_actor(&auth), &input)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(Json(json!({ "id": region, "boundary_revision": revision })))
+}
+
+async fn assign_region(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path((org, project, region)): Path<(Uuid, Uuid, Uuid)>,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), GisAccessError> {
+    require_csrf(&state, &auth, &headers).map_err(GisAccessError::Identity)?;
+    let input: regions::AssignmentInput = parse(&body)?;
+    let mut tx = open_admin_scope(&state, &auth, org, project, true).await?;
+    let id = regions::assign(&mut tx, org, project, region, &region_actor(&auth), &input)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "grants_access": false })),
+    ))
+}
+
+async fn unassign_region(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path((org, project, region, assignment)): Path<(Uuid, Uuid, Uuid, Uuid)>,
+) -> Result<StatusCode, GisAccessError> {
+    require_csrf(&state, &auth, &headers).map_err(GisAccessError::Identity)?;
+    let mut tx = open_admin_scope(&state, &auth, org, project, true).await?;
+    regions::unassign(
+        &mut tx,
+        org,
+        project,
+        region,
+        assignment,
+        &region_actor(&auth),
+    )
+    .await
+    .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn grant_region(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    headers: HeaderMap,
+    Path((org, project, region)): Path<(Uuid, Uuid, Uuid)>,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), GisAccessError> {
+    require_csrf(&state, &auth, &headers).map_err(GisAccessError::Identity)?;
+    let input: regions::RegionGrantInput = parse(&body)?;
+    // Same action/subject validation as any rule grant.
+    validate_rule_body(RuleBody {
+        user_id: input.user_id,
+        group_id: input.group_id,
+        layer_id: input.layer_id,
+        actions: input.actions.clone(),
+        feature_ids: None,
+        attribute_filter: None,
+        region: None,
+    })?;
+    let mut tx = open_admin_scope(&state, &auth, org, project, true).await?;
+    let id = regions::grant(&mut tx, org, project, region, &region_actor(&auth), &input)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok((StatusCode::CREATED, Json(json!({ "rule_id": id }))))
 }
 
 #[derive(Debug, Deserialize)]
