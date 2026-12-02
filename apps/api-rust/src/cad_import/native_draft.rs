@@ -47,8 +47,16 @@ fn span_pair(
     scale: f64,
     patches: &mut Vec<Patch>,
 ) -> Result<bool> {
+    // ezdxf keeps the last duplicate and `doc.write` drops the others; patching
+    // one span would leave them behind, so a repeated code defers.
+    if codes
+        .iter()
+        .any(|c| tags.iter().filter(|p| p.0 == *c).count() > 1)
+    {
+        return Ok(false);
+    }
     for (code, value) in codes.into_iter().zip(point) {
-        let Some(raw) = records::first(tags, code) else {
+        let Some(raw) = records::attr(tags, code) else {
             return Ok(false);
         };
         patches.push(patch(text, raw, value / scale)?);
@@ -165,7 +173,7 @@ fn rewrite_vertices(
     {
         return Ok(false);
     }
-    let Some(count) = records::first(tags, 90) else {
+    let Some(count) = records::attr(tags, 90) else {
         return Ok(false);
     };
     let offset = |raw: &str| -> Result<(usize, usize)> {
@@ -258,11 +266,13 @@ pub(super) fn rewrite(
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, msg)) => return Err(WorkerError::coded(code, &msg)),
+        Err(CadError::Internal(msg)) => return Err(WorkerError::internal(&msg)),
     };
     let drawing = match records::read(&tags) {
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, msg)) => return Err(WorkerError::coded(code, &msg)),
+        Err(CadError::Internal(msg)) => return Err(WorkerError::internal(&msg)),
     };
     let entities: BTreeMap<_, _> = drawing
         .entities

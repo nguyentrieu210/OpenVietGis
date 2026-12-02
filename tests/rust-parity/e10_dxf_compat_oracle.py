@@ -3,6 +3,10 @@
 usage (venv with apps/api dependencies, incl. ezdxf):
   PYTHONPATH=apps/api python e10_dxf_compat_oracle.py <repo> <openvietgis-api-rust exe>
 
+<repo> must be a checkout of the archived pre-retirement ref
+(backup/085-before-python-retirement-20261202): the reference decoder is the
+Python source that ref preserves, not a module this branch keeps live.
+
 For each generated R2010 drawing, the same requests go to the unmodified
 embedded Python DRIVER (from apps/api-rust/src/cad_worker.rs) and to the
 native child (`--connector-transfer`, with a nonexistent interpreter so it
@@ -182,6 +186,12 @@ EXTRAS = {
         msp.add_mesh(),
     ),
     "attdef": lambda doc, msp, s: msp.add_attdef("FREE", (1, 1)),
+    # UNVERIFIED (not run): VERTEX/SEQEND outside a POLYLINE are ordinary
+    # identity-only rows in ezdxf's model space.
+    "orphan_vertex_seqend": lambda doc, msp, s: (
+        msp.new_entity("VERTEX", {"layer": "Orphan", "location": (1, 2, 0)}),
+        msp.new_entity("SEQEND", {"layer": "Orphan"}),
+    ),
     # Annotation kinds the reference lists as unsupported rows.
     "image": lambda doc, msp, s: msp.add_image(
         doc.add_image_def("a.png", (100, 100)), (0, 0), (1, 1)

@@ -36,7 +36,7 @@ impl WorkerError {
             ..Self::invalid(msg)
         }
     }
-    pub(super) fn internal(msg: &str) -> Self {
+    pub(crate) fn internal(msg: &str) -> Self {
         Self {
             code: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,

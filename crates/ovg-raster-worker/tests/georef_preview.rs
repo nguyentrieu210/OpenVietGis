@@ -77,7 +77,7 @@ fn inspect_keeps_source_and_mask_and_rejects_a_referenced_tiff() {
 }
 
 #[test]
-#[ignore = "requires the pinned Linux GDAL Python reference"]
+#[ignore = "requires the pinned Linux GDAL Python reference; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
 fn downscaled_thumbnail_matches_pre_migration_worker_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("inspect.json");

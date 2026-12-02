@@ -123,7 +123,6 @@ fn run(
 fn status(result: &Result<Value, Fail>) -> (u16, String) {
     match result {
         Err(Fail::Domain(s, body)) => (s.as_u16(), body["code"].as_str().unwrap_or("").to_owned()),
-        Err(Fail::Unsupported) => (0, "UNSUPPORTED".into()),
         Ok(_) => (200, String::new()),
     }
 }
@@ -377,10 +376,27 @@ fn approval_errors_match_reference_codes_and_messages() {
     let mut bracketed = context("https://[::1]/wms", "wms", 4326);
     bracketed["allowlist"]["hostname"] = json!("::1");
     let mut fixture = Fixture::new(&[]);
-    assert!(matches!(
-        run(&bracketed, None, &env, &mut fixture),
-        Err(Fail::Unsupported)
-    ));
+    // A valid bracketed IPv6 authority parses; its hostname then contains ':'.
+    let result = run(&bracketed, None, &env, &mut fixture);
+    assert_eq!(status(&result), (422, "INVALID_HOSTNAME".to_owned()));
+    // CPython 3.13 `urlsplit` rejects malformed brackets before any hostname check.
+    for url in [
+        "https://[::1/wms",
+        "https://::1]/wms",
+        "https://x[::1]/wms",
+        "https://[::1]x/wms",
+        "https://[1.2.3.4]/wms",
+        "https://[zz::1]/wms",
+        "https://[::1%]/wms",
+        "https://[1:2:3:4:5:6:7:8:9]/wms",
+        "https://[1::2::3]/wms",
+        "https://[v1.]/wms",
+    ] {
+        let mut bad = context(url, "wms", 4326);
+        bad["allowlist"]["hostname"] = json!("::1");
+        let result = run(&bad, None, &env, &mut fixture);
+        assert_eq!(status(&result), (422, "INVALID_URL".to_owned()), "{url}");
+    }
 }
 
 #[test]
@@ -495,7 +511,6 @@ fn differential_replay_of_python_reference_fixtures() {
             Err(Fail::Domain(status, body)) => {
                 json!({"kind": "error", "status": status.as_u16(), "body": body})
             }
-            Err(Fail::Unsupported) => json!({"kind": "unsupported"}),
         };
         let mut entry = entry;
         entry["calls"] = Value::Array(calls.into_inner());
@@ -540,4 +555,63 @@ fn json_duplicate_detection_is_linear_and_exact() {
     assert!(json::parse(&format!("{{{},\"k7\":1}}", many.join(","))).is_none());
     // A lone surrogate key never equals the valid key that shares its text.
     assert!(json::parse(r#"{"\ud800":1,"a":2}"#).is_some());
+}
+
+/// UNVERIFIED (not run). Cases follow CPython 3.13 `ipaddress.IPv6Address`.
+#[test]
+fn python_ipv6_and_bracketed_authorities() {
+    for ok in [
+        "::1",
+        "::",
+        "1::",
+        "2001:db8::1",
+        "fe80::1%en0",
+        "::ffff:1.2.3.4",
+        "1:2:3:4:5:6:7:8",
+    ] {
+        assert!(python_ipv6(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        ":",
+        "1:2:3",
+        "1::2::3",
+        "::1%",
+        "::1%a%b",
+        "1:2:3:4:5:6:7",
+        "12345::1",
+        "::01.2.3.4",
+        "1.2.3.4",
+        ":1::",
+        "1:::2",
+        "::1/64",
+        "g::1",
+        "1:2:3:4:5:6:7:8:9",
+    ] {
+        assert!(!python_ipv6(bad), "{bad}");
+    }
+    for ok in [
+        "[::1]",
+        "[::1]:443",
+        "u@[::1]:443",
+        "[v1.x]",
+        "[fe80::1%25en0]",
+    ] {
+        assert!(bracketed_netloc_valid(ok), "{ok}");
+    }
+    for bad in [
+        "[::1",
+        "::1]",
+        "x[::1]",
+        "[::1]x",
+        "[1.2.3.4]",
+        "[v1.]",
+        "[vz.x]",
+        "[]",
+    ] {
+        assert!(!bracketed_netloc_valid(bad), "{bad}");
+    }
+    let split = urlsplit("https://u@[2001:DB8::1%en0]:8443/a");
+    assert_eq!(split.hostname().as_deref(), Some("2001:db8::1%en0"));
+    assert_eq!(split.port(), Ok(Some(8443)));
 }

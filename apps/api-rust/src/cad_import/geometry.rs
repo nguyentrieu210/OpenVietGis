@@ -1,4 +1,4 @@
-use super::records::{first, num, Entity};
+use super::records::{attr, num, Entity};
 use super::{CadError, Result};
 use std::f64::consts::{FRAC_PI_2, TAU};
 pub(super) type XY = [f64; 2];
@@ -217,14 +217,14 @@ pub(super) fn convert(e: &Entity<'_>, scale: f64, tol: Option<f64>) -> Result<Op
     if e.kind == "LWPOLYLINE" {
         return poly(e, scale, tol).map(Some);
     }
-    if first(e.tags, 10).is_none() || first(e.tags, 20).is_none() {
+    if attr(e.tags, 10).is_none() || attr(e.tags, 20).is_none() {
         return Err(CadError::Compatibility);
     }
     let a = coord(n(10)? * scale, n(20)? * scale)?;
     let (family, points, deviation) = match e.kind {
         "POINT" => ("Point", vec![a], None),
         "LINE" => {
-            if first(e.tags, 11).is_none() || first(e.tags, 21).is_none() {
+            if attr(e.tags, 11).is_none() || attr(e.tags, 21).is_none() {
                 return Err(CadError::Compatibility);
             }
             let b = coord(n(11)? * scale, n(21)? * scale)?;

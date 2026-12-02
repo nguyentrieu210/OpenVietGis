@@ -306,6 +306,12 @@ async fn resolve(host: &str, deadline: Instant) -> Option<Ipv4Addr> {
     pick_public_ipv4(&addresses)
 }
 
+/// Would the URL parser change the path or query the reference sends verbatim?
+fn reencoded(parsed: &reqwest::Url, split: &super::Split<'_>) -> bool {
+    parsed.path() != split.path
+        || parsed.query() != (!split.query.is_empty()).then_some(split.query)
+}
+
 async fn fetch_response(
     url: &str,
     media: Media,
@@ -314,14 +320,11 @@ async fn fetch_response(
     timeout: f64,
 ) -> Result<(Vec<u8>, Option<(u64, String)>), Fail> {
     let host = request_host(url, media, limit, advanced, timeout).ok_or_else(unavailable)?;
-    // The request target must be sent exactly as the reference sends it.
+    // The request target must be sent exactly as the reference sends it; a
+    // target the URL parser would re-encode takes the raw-target client.
     let parsed = reqwest::Url::parse(url).map_err(|_| unavailable())?;
     let split = urlsplit(url);
-    if parsed.path() != split.path
-        || parsed.query() != (!split.query.is_empty()).then_some(split.query)
-    {
-        return Err(Fail::Unsupported);
-    }
+    let raw_target = reencoded(&parsed, &split);
     // The resolve() pin applies only to a DNS name. If the URL parser reads the
     // host as anything else (e.g. a numeric-looking label), refuse before any
     // request is sent rather than let the client connect to an unvetted address.
@@ -335,6 +338,29 @@ async fn fetch_response(
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(unavailable());
+    }
+    if raw_target {
+        let target = if split.query.is_empty() {
+            split.path.to_owned()
+        } else {
+            format!("{}?{}", split.path, split.query)
+        };
+        let range = (media == Media::Tiff).then(|| match advanced {
+            Some(a) => format!("bytes={}-{}", a.first, a.last),
+            None => format!("bytes=0-{}", limit - 1),
+        });
+        let accept = media_types(media).join(", ");
+        let request = super::raw_target::Request {
+            host: &host,
+            pinned,
+            target: &target,
+            accept: &accept,
+            range,
+            if_match: advanced
+                .and_then(|a| a.etag)
+                .filter(|_| media == Media::Tiff),
+        };
+        return super::raw_target::fetch(request, media, limit, advanced, deadline).await;
     }
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -622,12 +648,11 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let (plain, unpinnable, rewritten, range) = runtime.block_on(async {
+        let (plain, unpinnable, range) = runtime.block_on(async {
             tokio::task::spawn_blocking(|| {
                 (
                     fetch_bytes("http://maps.example.org/a", Media::Png, 10),
                     fetch_bytes("https://localhost/a", Media::Png, 10),
-                    fetch_bytes("https://maps.example.org/a{b}", Media::Png, 10),
                     fetch_range(
                         "https://maps.example.org/a",
                         0,
@@ -643,8 +668,15 @@ mod tests {
         });
         assert!(matches!(plain, Err(Fail::Domain(s, _)) if s.as_u16() == 502));
         assert!(matches!(unpinnable, Err(Fail::Domain(s, _)) if s.as_u16() == 502));
-        // A target the HTTP client would re-encode is not sent natively.
-        assert!(matches!(rewritten, Err(Fail::Unsupported)));
         assert!(range.is_err());
+    }
+
+    #[test]
+    fn re_encoded_targets_take_the_raw_target_client() {
+        let check = |url: &str| reencoded(&reqwest::Url::parse(url).unwrap(), &urlsplit(url));
+        assert!(check("https://maps.example.org/a{b}"));
+        assert!(check("https://maps.example.org/a?x=<1>"));
+        assert!(!check("https://maps.example.org/a/b?x=1&y=2"));
+        assert!(!check("https://maps.example.org/a%7Bb%7D"));
     }
 }

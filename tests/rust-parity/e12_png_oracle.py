@@ -173,6 +173,25 @@ def with_ihdr_byte(raw, index, value):
     return bytes(data)
 
 
+def rechunk(raw, after_idat=(), split_with=None):
+    """Re-emit a PNG with chunks after the IDAT run, or split IDAT around one chunk."""
+    pos, parts = 8, []
+    while pos < len(raw):
+        n = struct.unpack(">I", raw[pos : pos + 4])[0]
+        parts.append((raw[pos + 4 : pos + 8], raw[pos + 8 : pos + 8 + n]))
+        pos += 12 + n
+    out = raw[:8]
+    for kind, data in parts:
+        if kind == b"IDAT" and split_with:
+            half = len(data) // 2
+            out += chunk(b"IDAT", data[:half]) + chunk(*split_with) + chunk(b"IDAT", data[half:])
+        elif kind == b"IEND":
+            out += b"".join(chunk(k, d) for k, d in after_idat) + chunk(kind, data)
+        else:
+            out += chunk(kind, data)
+    return out
+
+
 def header_and_chunk_cases():
     """Variants that used to be delegated to the Python child (Pillow decides)."""
     rng = random.Random(20261203)
@@ -217,6 +236,23 @@ def header_and_chunk_cases():
         8, 0, gray, 0, [(b"tRNS", bytes([0, 5])), (b"tRNS", bytes([0, 9]))]
     )
     yield "pal2_plte_768", encode(2, 3, image(rng, 3, 2), 0, [(b"PLTE", bytes(range(256)) * 3)])
+    # Chunks between and after the IDAT run (Pillow load_end semantics).
+    base_rgb = encode(8, 2, rgb, 0, [])
+    base_pal = encode(2, 3, small, 0, [(b"PLTE", a)])
+    for name, extra in (
+        ("text", (b"tEXt", b"k\0v")),
+        ("gama", (b"gAMA", bytes(4))),
+        ("gama_short", (b"gAMA", bytes(2))),
+        ("srgb", (b"sRGB", b"\0")),
+        ("phys", (b"pHYs", bytes(9))),
+        ("unknown", (b"zzZz", b"x")),
+        ("trns_rgb", (b"tRNS", bytes(6))),
+    ):
+        yield f"after_idat_{name}", rechunk(base_rgb, after_idat=[extra])
+        yield f"between_idat_{name}", rechunk(base_rgb, split_with=extra)
+    yield "after_idat_plte", rechunk(base_pal, after_idat=[(b"PLTE", b)])
+    yield "between_idat_plte", rechunk(base_pal, split_with=(b"PLTE", b))
+    yield "after_idat_trns_pal", rechunk(base_pal, after_idat=[(b"tRNS", bytes([7, 8]))])
 
 
 def main():

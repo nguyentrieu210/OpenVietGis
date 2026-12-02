@@ -205,7 +205,7 @@ fn zonal_preserves_blockwise_reduction_across_512_pixel_boundaries() {
 }
 
 #[test]
-#[ignore = "requires the pinned Python/GDAL persistent raster reference"]
+#[ignore = "requires the pinned Python/GDAL persistent raster reference; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
 fn zonal_matches_reference_for_projected_rasters_and_multiple_zones() {
     use gdal::spatial_ref::CoordTransform;
     let oracle = std::env::var_os("OVG_ZONAL_REFERENCE").expect("reference worker path");
