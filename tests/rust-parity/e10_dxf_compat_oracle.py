@@ -1015,16 +1015,44 @@ CLASS_CASES = {
 
 UNDERLAY = f"0\nPDFUNDERLAY\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nOverlay\n"
 UNDERLAY_REF = "100\nAcDbUnderlayReference\n"
+UNDERLAY_ALTERNATE_REF = "100\nAcDbWrongReference\n340\nDEADBEEF\n10\n7\n20\n8\n"
 PAPER_UNDERLAY = UNDERLAY.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n") + "67\n1\n"
 UNDERLAY_CASES = {
     "underlay-missing-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF),
     "underlay-dangling-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nDEADBEEF\n"),
     "underlay-nonhex-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nZZ\n"),
     "underlay-graphic-as-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nA0\n"),
-    "underlay-model-missing-subclass": dict(entities=line("A0") + UNDERLAY, must_defer=True),
-    "underlay-paper-missing-subclass": dict(entities=line("A0") + PAPER_UNDERLAY, must_defer=True),
+    "underlay-model-missing-subclass": dict(entities=line("A0") + UNDERLAY),
+    "underlay-paper-missing-subclass": dict(entities=line("A0") + PAPER_UNDERLAY),
     "underlay-paper-unknown-subclass": dict(
         entities=line("A0") + PAPER_UNDERLAY + "100\nAcDbWrongReference\n",
+    ),
+    "underlay-missing-subclass-without-handle": dict(
+        entities=line("A0") + UNDERLAY.replace("5\nF1\n", "")
+    ),
+    "underlay-missing-subclass-invalid-own-handle": dict(
+        entities=line("A0") + UNDERLAY.replace("5\nF1\n", "5\nZZ\n")
+    ),
+    "underlay-missing-subclass-before-later-binding": dict(entities=UNDERLAY + line("ZZ")),
+    "underlay-earlier-binding-before-missing-subclass": dict(entities=line("ZZ") + UNDERLAY),
+    "underlay-missing-subclass-before-link-check": dict(
+        entities=line("A0") + POLYLINE_OPEN + UNDERLAY
+    ),
+    "underlay-tag-compiler-before-missing-subclass": dict(
+        entities=line("A0") + UNDERLAY + "41\nBAD\n"
+    ),
+    "underlay-missing-subclass-before-block-binding": dict(
+        entities=line("A0") + UNDERLAY, mutate=in_blocks(line("ZZ"))
+    ),
+    "underlay-xdata-instead-of-subclass": dict(
+        entities=line("A0") + UNDERLAY + "1001\nAPP\n1000\nignored\n"
+    ),
+    "underlay-noncanonical-entity-class": dict(
+        entities=line("A0") + UNDERLAY.replace("AcDbEntity", "DifferentEntity") + UNDERLAY_ALTERNATE_REF,
+        must_defer=True,
+    ),
+    "underlay-extra-subclass": dict(
+        entities=line("A0") + UNDERLAY + UNDERLAY_ALTERNATE_REF + "100\nExtra\n",
         must_defer=True,
     ),
     "underlay-bad-format": dict(entities=line("A0") + PAPER_UNDERLAY + UNDERLAY_REF + "41\nBAD\n"),
@@ -1033,6 +1061,15 @@ UNDERLAY_CASES = {
         entities=line("A0"), mutate=in_blocks(UNDERLAY + UNDERLAY_REF), must_defer=True
     ),
 }
+UNDERLAY_CASES.update({
+    f"underlay-indexed-{fmt.lower()}-{version}-{space}": dict(
+        entities=line("A0") + record.replace("PDFUNDERLAY", fmt + "UNDERLAY") + UNDERLAY_ALTERNATE_REF,
+        version=version,
+    )
+    for fmt in ("PDF", "DWF", "DGN")
+    for version in ("R2010", "R2013", "R2018")
+    for space, record in (("model", UNDERLAY), ("paper", PAPER_UNDERLAY))
+})
 QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES
 
 

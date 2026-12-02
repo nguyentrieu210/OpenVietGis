@@ -571,19 +571,35 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             }
             continue;
         }
+        let (handle, owner) = base_identity(&plain, 5);
         let underlay = is_underlay(kind);
         if underlay {
-            // Underlay's indexed loader fails without its reference subclass,
-            // even for paper-space records or rows past the report limit.
-            let classes = plain
+            // The reference loader reads subclass 2 by position and reports a
+            // missing one before binding this record or excluding paper space.
+            let mut classes = plain
                 .iter()
                 .filter_map(|&(code, value)| (code == 100).then_some(value));
-            if !classes.eq(["AcDbEntity", "AcDbUnderlayReference"]) {
+            let entity_class = classes.next();
+            let reference_class = classes.next();
+            if entity_class != Some("AcDbEntity") || classes.next().is_some() {
                 return Err(CadError::Compatibility);
+            }
+            if reference_class != Some("AcDbUnderlayReference") {
+                if !matches!(version, "AC1024" | "AC1027" | "AC1032") {
+                    return Err(CadError::Compatibility);
+                }
+                if reference_class.is_none() {
+                    let handle = handle.unwrap_or("None");
+                    if handle.len() > 128 {
+                        return Err(CadError::Compatibility);
+                    }
+                    return Err(invalid_dxf(&format!(
+                        "missing 'AcDbUnderlayReference' subclass in {kind}(#{handle})"
+                    )));
+                }
             }
             needs_standard_layout = true;
         }
-        let (handle, owner) = base_identity(&plain, 5);
         let handle = db.bind(handle)?;
         // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
         // records and the closing SEQEND are not separate entities (entity_linker
@@ -698,8 +714,8 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
             "LEADER" => &["AcDbEntity", "AcDbLeader"],
             "MLINE" => &["AcDbEntity", "AcDbMline"],
-            // The chain is checked before paper-space exclusion. Reference
-            // and geometry tags stay opaque; only identity reaches mapping.
+            // The indexed loader is checked before paper-space exclusion.
+            // Reference and geometry tags stay opaque to mapping.
             _ if underlay => &[],
             // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
             _ if unknown => &[],
