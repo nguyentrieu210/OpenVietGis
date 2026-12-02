@@ -17,6 +17,7 @@
 // compose port (openvietgis 54329, openvietgis_test 54330), and `reset` (a downgrade) additionally needs
 // OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port> naming exactly that target. Children run with an allow-listed
 // environment (no inherited PG* variables) and receive only the validated owner URL.
+// `api` in development signs in through the dev compose Kanidm unless OPENVIETGIS_OIDC_PROVIDERS is set.
 // Binaries: target/debug/ovg-migrate and target/debug/openvietgis-api-rust are used when present (CI downloads
 // the latter); override with OVG_MIGRATE_BIN / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
 import { spawn, spawnSync } from "node:child_process";
@@ -243,6 +244,40 @@ export function seed(owner, uninitialized) {
   console.log(`E2E installation marker ${uninitialized ? "uninitialized" : "initialized"} (dedicated test database only).`);
 }
 
+/**
+ * Development sign-in defaults to the dev compose Kanidm (public PKCE client, no secret). Any explicit
+ * OPENVIETGIS_OIDC_PROVIDERS (Keycloak, Rauthy, `{}`) wins. The API honours the private CA only in
+ * development/test on a loopback bind.
+ */
+function kanidmDefaults() {
+  if (process.env.OPENVIETGIS_OIDC_PROVIDERS !== undefined) return {};
+  const ca = resolve(root, "dist", "dev-identity", "kanidm-ca.pem");
+  mkdirSync(dirname(ca), { recursive: true });
+  const copied = spawnSync(
+    "docker",
+    ["compose", "-f", "infra/dev/compose.yaml", "-f", "infra/dev/compose.kanidm.yaml", "cp", "kanidm:/data/ca.pem", ca],
+    { cwd: root, env: childEnv(), stdio: "ignore" },
+  );
+  if (copied.status !== 0) {
+    console.warn("native-dev-runtime: warning: dev Kanidm is not available (pnpm dev:identity); starting without a sign-in provider");
+    return {};
+  }
+  // The callback goes through the web dev proxy, matching the redirect URL registered by dev:identity:setup.
+  const web = process.env.OPENVIETGIS_WEB_BASE_URL ?? "http://127.0.0.1:5173";
+  return {
+    OPENVIETGIS_WEB_BASE_URL: web,
+    OPENVIETGIS_API_PUBLIC_BASE_URL: process.env.OPENVIETGIS_API_PUBLIC_BASE_URL ?? web,
+    OPENVIETGIS_OIDC_PROVIDERS: JSON.stringify({
+      kanidm: {
+        issuer: "https://localhost:18444/oauth2/openid/openvietgis-web",
+        client_id: "openvietgis-web",
+        display_name: "OpenVietGIS Development",
+        development_loopback_ca_file: ca,
+      },
+    }),
+  };
+}
+
 function serve(args, runtime) {
   const test = args.environment === "test";
   const artifacts = test ? mkdtempSync(join(tmpdir(), "ovg-native-e2e-")) : resolve(root, "dist", "dev-artifacts");
@@ -256,6 +291,7 @@ function serve(args, runtime) {
         }
       : {}),
     ...childEnv(),
+    ...(test ? {} : kanidmDefaults()),
     OPENVIETGIS_ENVIRONMENT: args.environment,
     OPENVIETGIS_BIND_ADDR: process.env.OPENVIETGIS_BIND_ADDR ?? `127.0.0.1:${args.port}`,
     OPENVIETGIS_DATABASE_URL: runtime.href,

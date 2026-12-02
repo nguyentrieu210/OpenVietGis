@@ -1,0 +1,9 @@
+# Kanidm for local development only (infra/dev/compose.kanidm.yaml, published on 127.0.0.1).
+# The TLS files are generated into the data volume by `kanidmd cert-generate`; nothing here is secret.
+version = "2"
+bindaddress = "0.0.0.0:18444"
+db_path = "/data/kanidm.db"
+tls_chain = "/data/chain.pem"
+tls_key = "/data/key.pem"
+domain = "localhost"
+origin = "https://localhost:18444"
