@@ -26,6 +26,11 @@ pub fn atomic_replace(temp: &Path, destination: &Path) -> R<()> {
 pub fn verify_pipes() -> R<()> {
     imp::verify_pipes()
 }
+/// Close the inherited stdin/stdout pipe handles once the protocol has ended, so the parent sees EOF while the
+/// process finishes bounded cleanup. Neither stream may be used afterwards.
+pub fn release_pipes() {
+    imp::release_pipes()
+}
 
 /// Encrypt with current-user DPAPI and an authenticated native binding.
 /// The caller's manifest must include its complete scope and generation.
@@ -160,6 +165,7 @@ mod imp {
     pub fn verify_pipes() -> R<()> {
         Err(Error::Locked)
     }
+    pub fn release_pipes() {}
     pub fn crypt(_: &[u8], _: &[u8], _: bool) -> R<Zeroizing<Vec<u8>>> {
         Err(Error::Locked)
     }
@@ -549,6 +555,14 @@ mod imp {
             return Err(Error::Locked);
         }
         Ok(())
+    }
+    pub fn release_pipes() {
+        for stream in [-10i32, -11i32] {
+            let handle = unsafe { GetStdHandle(stream as u32) };
+            if !handle.is_null() && handle as isize != -1 {
+                unsafe { CloseHandle(handle) };
+            }
+        }
     }
     pub fn verify_pipes() -> R<()> {
         for stream in [-10i32, -11i32] {

@@ -10,6 +10,11 @@ fn lease(s:&Scope,bytes:&[u8])->Lease{
  let key=SigningKey::from_bytes(&[7;32]);let c=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:true,can_create:false,can_delete:false,can_export:false};
  let b=serde_json::to_vec(&c).unwrap();Lease::verify(&b,&key.sign(&b).to_bytes(),&key.verifying_key(),"fixture",s,2000,clock()).unwrap()
 }
+/// Same as lease() but with the create claim, for tests whose point is a rejection other than the missing claim.
+fn lease_create(s:&Scope,bytes:&[u8])->Lease{
+ let key=SigningKey::from_bytes(&[7;32]);let c=Claims{version:1,scope:s.clone(),key_id:"fixture".into(),package_digest:Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect(),permission_epoch:1,issued_ms:1000,expires_ms:60000,can_edit:true,can_create:true,can_delete:false,can_export:false};
+ let b=serde_json::to_vec(&c).unwrap();Lease::verify(&b,&key.sign(&b).to_bytes(),&key.verifying_key(),"fixture",s,2000,clock()).unwrap()
+}
 fn fixture()->(Scope,Uuid,Uuid,Vec<u8>){
  let s=scope();let l=Uuid::new_v4();let src=Uuid::new_v4();
  let bytes=serde_json::to_vec(&[Bootstrap{layer_id:l,source_id:src,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),cursor:10,permission_epoch:1,cacheable:true,features:vec![Feature{feature_id:"feature1".into(),geometry:json!({"type":"Point","coordinates":[106.,10.]}),properties:json!({"name":"secret-fixture-xyz"}),content_revision:"a".repeat(64)}],has_more:false,next_offset:None}]).unwrap();
@@ -357,7 +362,8 @@ fn historical_replacement_requires_terminal_proof_and_preserves_original_and_lin
  pages[0].cursor=11;pages[0].content_revision="c".repeat(64);pages[0].features[0].content_revision="c".repeat(64);
  let fresh=serde_json::to_vec(&pages).unwrap();
  Store::recover_session(&p,Zeroizing::new([9;32]),&s,&next,&lease(&next,&fresh),&c,&fresh).unwrap();
- let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease(&next,&fresh),&c).unwrap();
+ // can_create so the "create" op below is rejected for being the wrong operation type, not for a missing claim.
+ let mut db=Store::open(&p,Zeroizing::new([9;32]),next.clone(),lease_create(&next,&fresh),&c).unwrap();
  let replacement=make(&next,Uuid::from_u128(12),"c","reviewed");
  assert!(matches!(db.replace_historical(&c,&old.operation_id,&replacement),Err(Error::Unknown)));
  let proof=HistoricalFence{status:"not_applied".into(),operation_id:old.operation_id.clone(),previous_session:s.session,source_id:src,permission_epoch:1,request_sha256:"d".repeat(64)};

@@ -34,11 +34,13 @@ const SNAPSHOT_LIMIT: usize = 10 * 1024 * 1024;
 /// Maximum server-side revoke attempts after a local Unlink.
 pub const REVOKE_ATTEMPTS: u8 = 5;
 /// Server-side revoke of a session that was just unlinked locally. In memory only: the bearer is never persisted,
-/// logged or printed (the header is marked sensitive), so a lost process simply lets the token expire.
+/// logged or printed, so a lost process simply lets the token expire. The bearer is held as a zeroizing string and
+/// the sensitive header is rebuilt for each attempt (an HTTP header value cannot be wiped in place; it only lives
+/// for that request, like every other request in this crate).
 /// shortcut: no durable retry queue, because retrying needs the bearer and persisting it would store a secret.
 pub struct PendingRevoke {
     url: Url,
-    auth: Option<ureq::http::HeaderValue>,
+    token: Option<Zeroizing<String>>,
     agent: Agent,
     attempts: u8,
 }
@@ -49,16 +51,22 @@ impl PendingRevoke {
         &mut self,
         send: impl FnOnce(&Url, &ureq::http::HeaderValue) -> R<u16>,
     ) -> bool {
-        let Some(auth) = self.auth.as_ref() else {
+        let Some(token) = self.token.as_ref() else {
             return true;
         };
         self.attempts += 1;
-        let done = !matches!(send(&self.url, auth), Err(_) | Ok(408 | 429 | 500..=599));
+        let done = match authorization(token) {
+            Ok(auth) => !matches!(send(&self.url, &auth), Err(_) | Ok(408 | 429 | 500..=599)),
+            Err(_) => true, // A malformed credential can never succeed.
+        };
         if done || self.attempts >= REVOKE_ATTEMPTS {
-            self.auth = None;
+            self.token = None; // Zeroizing drop wipes the bearer.
             return true;
         }
         false
+    }
+    pub fn pending(&self) -> bool {
+        self.token.is_some()
     }
     /// Bounded loop with 1, 2, 4, 8 s waits between attempts (at most 15 s in total).
     pub fn run_with(
@@ -331,7 +339,8 @@ impl NativeSession {
     /// Explicit Unlink: capture the server credential for one final revoke, then invalidate and drop every local
     /// token exactly like `revoke`, but without any network I/O here. The caller retries the returned value in memory.
     pub fn begin_revoke(&mut self) -> R<PendingRevoke> {
-        let auth = self.header()?;
+        self.header()?;
+        let token = Zeroizing::new(self.access.as_ref().ok_or(Error::Locked)?.to_string());
         let url = self.auth_url("revoke")?;
         let invalidated = self.authority.invalidate_checked();
         self.access.take();
@@ -339,7 +348,7 @@ impl NativeSession {
         invalidated?;
         Ok(PendingRevoke {
             url,
-            auth: Some(auth),
+            token: Some(token),
             agent: self.agent.clone(),
             attempts: 0,
         })

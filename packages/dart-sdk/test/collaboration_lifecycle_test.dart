@@ -137,13 +137,19 @@ void main() {
       'rebase_profiles': [],
       'limits': {},
       'feature_revision_preconditions': true,
-      'feature_set_lease': true,
+      'feature_set_lease': {'max_features_per_request': 100, 'max_active_leases_per_actor': 300},
       'lease_token': false,
       'branch_crs_acknowledgement': true,
     };
     caps = await c.capabilities();
-    expect([caps.featureRevisionPreconditions, caps.featureSetLease, caps.leaseToken, caps.branchCrsAcknowledgement],
-        [true, true, false, true]);
+    expect([caps.featureRevisionPreconditions, caps.leaseToken, caps.branchCrsAcknowledgement], [true, false, true]);
+    expect(caps.featureSetLease?.maxFeaturesPerRequest, 100);
+    expect(caps.featureSetLease?.maxActiveLeasesPerActor, 300);
+    // A missing, boolean or incomplete object is "not advertised", never a guess.
+    for (final bad in [null, true, <String, dynamic>{'max_features_per_request': 100}]) {
+      t.body = {'rebase_profiles': [], 'limits': {}, if (bad != null) 'feature_set_lease': bad};
+      expect((await c.capabilities()).featureSetLease, isNull);
+    }
     t.body = {'rebase_profiles': 'x', 'limits': {}};
     await expectLater(c.capabilities(), throwsFormatException);
   });
