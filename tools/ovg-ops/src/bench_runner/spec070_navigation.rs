@@ -5,19 +5,11 @@
 //! OVG_API_BIN to the built binaries. From the repository root:
 //! cargo test --locked -p ovg-ops bench_runner::spec070_navigation -- --ignored --test-threads=1
 
-use super::{
-    assert_safe_admin_url, assert_safe_http_target, connect, create_temp_bench_db,
-    drop_temp_bench_db, repo_root, run_migrations, runtime_url_for, seed_benchmark_database,
-    spawn_native_server, stop_server, urlparse, uuid4_hex_prefix, wait_for_ready, Cleanup,
-    DEFAULT_ADMIN_PG_URL, DEFAULT_CSRF_SECRET,
-};
+use super::{connect, native_fixture, DEFAULT_EDIT_FEATURES};
 use ovg_pyjson::dumps;
 use reqwest::{header, redirect::Policy, Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{json, Value};
 use sqlx::PgConnection;
-use std::fs;
-use std::net::TcpListener;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -363,97 +355,31 @@ async fn check_network_guards(nav: &Navigation) {
 #[test]
 #[ignore = "requires the dedicated loopback 54330 PostGIS fixture and built Rust API and migrations"]
 fn spec070_navigation_http_on_migrated_postgis() {
-    let root = repo_root(None).expect("repository root");
-    let admin = std::env::var("OVG_PARITY_PG_ADMIN_URL")
-        .unwrap_or_else(|_| DEFAULT_ADMIN_PG_URL.to_owned());
-    assert_safe_admin_url(&admin).expect("isolated PostGIS admin URL");
-    let parsed = urlparse(&admin);
-    assert_eq!(parsed.port, Some(54330), "benchmark fixture port");
-    assert_eq!(
-        parsed.username.as_deref(),
-        Some("openvietgis"),
-        "fixture owner"
-    );
-    let suffix = uuid4_hex_prefix(12).expect("unique disposable fixture suffix");
-    let database = format!("openvietgis_bench_parity_test_{suffix}");
-    let artifacts = std::env::temp_dir().join(format!("ovg-spec070-navigation-{suffix}"));
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("navigation Tokio runtime");
-    let mut cleanup = Cleanup::default();
-
-    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
-        let (listener, port) = (18890..19000)
-            .find_map(|port| {
-                TcpListener::bind(("127.0.0.1", port))
-                    .ok()
-                    .map(|sock| (sock, port))
+    native_fixture::run(
+        20_261_130,
+        &["1k".to_owned()],
+        DEFAULT_EDIT_FEATURES,
+        |rt, fixture| {
+            rt.block_on(async {
+                let client = Client::builder()
+                    .no_proxy()
+                    .redirect(Policy::none())
+                    .timeout(Duration::from_secs(10))
+                    .build()
+                    .map_err(|err| err.to_string())?;
+                let seed =
+                    serde_json::from_str(&dumps(fixture.seed)).map_err(|err| err.to_string())?;
+                let navigation = Navigation {
+                    client,
+                    origin: fixture.origin.to_owned(),
+                    seed,
+                };
+                let mut db = connect(fixture.owner).await?;
+                check_bookmarks(&navigation, &mut db).await;
+                check_locator(&navigation, &mut db).await;
+                check_network_guards(&navigation).await;
+                Ok(())
             })
-            .ok_or("no available isolated benchmark API port")?;
-        let origin = format!("http://127.0.0.1:{port}");
-        assert_safe_http_target(&origin)?;
-        let owner = rt.block_on(create_temp_bench_db(&admin, &database))?;
-        cleanup.created_db = true;
-        let runtime_url = runtime_url_for(&owner);
-        run_migrations(&root, &owner, &runtime_url)?;
-        let seed = rt.block_on(seed_benchmark_database(
-            &owner,
-            20_261_130,
-            &["1k".to_owned()],
-            DEFAULT_CSRF_SECRET,
-        ))?;
-        fs::create_dir(&artifacts).map_err(|err| err.to_string())?;
-        cleanup.temp_dir = Some(artifacts.clone());
-        drop(listener);
-        spawn_native_server(&root, port, &runtime_url, &owner, &artifacts, &mut cleanup)?;
-        wait_for_ready(&origin, 30.0)?;
-        if let Some(status) = cleanup
-            .server
-            .as_mut()
-            .expect("owned native API child")
-            .try_wait()
-            .map_err(|err| err.to_string())?
-        {
-            return Err(format!("native API exited during startup ({status})"));
-        }
-        rt.block_on(async {
-            let client = Client::builder()
-                .no_proxy()
-                .redirect(Policy::none())
-                .timeout(Duration::from_secs(10))
-                .build()
-                .map_err(|err| err.to_string())?;
-            let seed = serde_json::from_str(&dumps(&seed)).map_err(|err| err.to_string())?;
-            let navigation = Navigation {
-                client,
-                origin,
-                seed,
-            };
-            let mut db = connect(&owner).await?;
-            check_bookmarks(&navigation, &mut db).await;
-            check_locator(&navigation, &mut db).await;
-            check_network_guards(&navigation).await;
-            Ok(())
-        })
-    }));
-    if let Some(mut server) = cleanup.server.take() {
-        stop_server(&mut server);
-    }
-    let files = cleanup.temp_dir.map(fs::remove_dir_all).transpose();
-    let database_removed = cleanup
-        .created_db
-        .then(|| rt.block_on(drop_temp_bench_db(&admin, &database)))
-        .transpose();
-    if let Err(err) = &files {
-        eprintln!("navigation artifact cleanup failed: {err}");
-    }
-    if let Err(err) = &database_removed {
-        eprintln!("navigation database cleanup failed: {err}");
-    }
-    outcome
-        .unwrap_or_else(|panic| resume_unwind(panic))
-        .expect("SPEC 070 navigation fixture and checks");
-    files.expect("remove the owned navigation artifact directory");
-    database_removed.expect("drop the owned navigation test database");
+        },
+    );
 }

@@ -46,6 +46,7 @@ const SCALE_MAP: [(&str, usize); 5] = [
 ];
 
 // Development-only fixture credentials of the isolated loopback benchmark database.
+const DEFAULT_EDIT_FEATURES: usize = 50;
 const DEFAULT_ADMIN_PG_URL: &str = "postgresql://openvietgis:openvietgis@127.0.0.1:54330/postgres"; // gitleaks:allow
 const DEFAULT_BENCH_DB_NAME: &str = "openvietgis_bench_064";
 const DEFAULT_RUNTIME_USER: &str = "openvietgis_runtime";
@@ -1338,6 +1339,7 @@ async fn seed_benchmark_database(
     admin_db_url: &str,
     seed: i64,
     scales: &[String],
+    edit_count: usize,
     csrf_secret: &str,
 ) -> Result<J, String> {
     assert_safe_bench_db(admin_db_url, 54330)?;
@@ -1639,10 +1641,10 @@ async fn seed_benchmark_database(
                 "manual",
                 4326,
                 "Point",
-                50,
+                edit_count,
                 national(),
             ),
-            gen_4326_points(seed, 777, 50, "ed".to_owned()),
+            gen_4326_points(seed, 777, edit_count, "ed".to_owned()),
         )
         .await?,
     ));
@@ -3135,6 +3137,7 @@ fn execute(
             &owner,
             config.seed,
             &config.scales,
+            DEFAULT_EDIT_FEATURES,
             DEFAULT_CSRF_SECRET,
         ))?;
         println!(
@@ -3178,6 +3181,7 @@ fn execute(
                 owner,
                 config.seed,
                 &config.scales,
+                DEFAULT_EDIT_FEATURES,
                 &secret,
             ))?;
         }
@@ -3319,6 +3323,9 @@ pub fn run(rest: &[String]) -> i32 {
         }
     }
 }
+
+#[cfg(test)]
+mod native_fixture;
 
 #[cfg(test)]
 mod spec070_navigation;
