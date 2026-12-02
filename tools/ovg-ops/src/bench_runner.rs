@@ -2163,12 +2163,92 @@ fn run_geojson_export_benchmark(
     Ok(J::obj(vec![("cold", cold), ("warm", J::Obj(warm))]))
 }
 
-struct Scenario {
+struct Scenario<'a> {
     name: &'static str,
     description: &'static str,
+    client: &'a Client,
     method_post: bool,
     path: String,
     body: Option<String>,
+}
+
+fn expect_fixture_json(response: Resp, expected: u16, operation: &str) -> Result<J, String> {
+    if response.status != expected {
+        return Err(format!(
+            "{operation}: expected HTTP {expected}, got {}",
+            response.status
+        ));
+    }
+    response.json()
+}
+
+fn hvs_reprojection_scenario<'a>(
+    client: &'a Client,
+    project: &str,
+) -> Result<(Scenario<'a>, J), String> {
+    const KEY: &str = "reference_points_5899";
+    let mut probe = client.fork();
+    let registered = expect_fixture_json(
+        probe.post(
+            &format!("{project}/spatial/sources"),
+            compact(&J::obj(vec![
+                ("reference_key", J::s(KEY)),
+                ("name", J::s("Benchmark canonical HVS 5899 controls")),
+            ])),
+        )?,
+        201,
+        "register canonical HVS source",
+    )?;
+    let layer = expect_fixture_json(
+        probe.post(
+            &format!("{project}/layers"),
+            compact(&J::obj(vec![
+                ("source_id", J::s(&jstr(&registered, &["resource_id"])?)),
+                ("name", J::s("Benchmark canonical HVS controls")),
+            ])),
+        )?,
+        201,
+        "create canonical HVS layer",
+    )?;
+    let layer_url = format!("{project}/layers/{}", jstr(&layer, &["resource_id"])?);
+    let metadata = expect_fixture_json(probe.get(&layer_url)?, 200, "read canonical HVS pins")?;
+    let path = format!(
+        "{layer_url}/features?content_revision={}&schema_revision={}&response_crs=4326&limit=100",
+        jstr(&metadata, &["source", "content_revision"])?,
+        jstr(&metadata, &["source", "schema_revision"])?
+    );
+    let response = expect_fixture_json(probe.get(&path)?, 200, "reproject canonical HVS controls")?;
+    let items = jget(&response, &["items"])
+        .as_array()
+        .ok_or("HVS feature page has no items")?;
+    let transformation = jget(&response, &["context", "transformation"]);
+    if items.len() != 4
+        || jnum(jget(transformation, &["source_code"])) != 5899.0
+        || jnum(jget(transformation, &["target_code"])) != 4326.0
+        || items
+            .iter()
+            .any(|item| jnum(jget(item, &["geometry", "coordinate_reference", "code"])) != 4326.0)
+    {
+        return Err(
+            "canonical HVS read must return four transformed EPSG:4326 control points".to_owned(),
+        );
+    }
+    let evidence = J::obj(vec![
+        ("reference_key", J::s(KEY)),
+        ("status_code", J::i(200)),
+        ("feature_count", J::i(items.len() as i64)),
+    ]);
+    Ok((
+        Scenario {
+            name: "features_vn2000_hvs_5899_to_4326",
+            description: "Pinned feature page reprojects four canonical HVS 5899 controls to WGS84",
+            client,
+            method_post: false,
+            path,
+            body: None,
+        },
+        evidence,
+    ))
 }
 
 fn viewport_query(
@@ -2201,7 +2281,11 @@ fn run_all_benchmarks(
         &jstr(manifest, &["session_a_token"])?,
         &jstr(manifest, &["csrf_a_token"])?,
     )?;
-    let client_b = Client::new(base_url, &jstr(manifest, &["session_b_token"])?, "")?;
+    let client_b = Client::new(
+        base_url,
+        &jstr(manifest, &["session_b_token"])?,
+        &jstr(manifest, &["csrf_b_token"])?,
+    )?;
     let project = format!("/api/v1/organizations/{org_a}/projects/{proj_a}");
 
     let mut probe = client_a.fork();
@@ -2268,6 +2352,7 @@ fn run_all_benchmarks(
     let get = |name, description, path: String| Scenario {
         name,
         description,
+        client: &client_a,
         method_post: false,
         path,
         body: None,
@@ -2392,6 +2477,7 @@ fn run_all_benchmarks(
         scenarios.push(Scenario {
             name: "spatial_bbox_query_30k",
             description: "POST .../layers/{30k_pt}/query (ST_Intersects bbox over 30k points)",
+            client: &client_a,
             method_post: true,
             path: format!("{project}/layers/{layer}/query"),
             body: Some(body),
@@ -2407,16 +2493,40 @@ fn run_all_benchmarks(
         ));
     }
     if has("vn2000_5899_1k") {
-        scenarios.push(get(
-            "features_vn2000_5899_to_4326",
-            "GET .../layers/{vn2000_5899}/features?response_crs=4326 (VN-2000 -> WGS84)",
-            format!(
+        let synthetic = probe.get(&format!(
                 "{project}/layers/{}/features?content_revision={}&schema_revision={}&response_crs=4326&limit=100",
                 layer_field("vn2000_5899_1k", "layer_id")?,
                 layer_field("vn2000_5899_1k", "content_revision")?,
                 layer_field("vn2000_5899_1k", "schema_revision")?
-            ),
+        ))?;
+        let code = jstr(&synthetic.json()?, &["code"])?;
+        if synthetic.status != 422 || code != "TRANSFORMATION_OUT_OF_AREA" {
+            return Err(format!(
+                "synthetic VN-2000 reprojection expected 422 TRANSFORMATION_OUT_OF_AREA, got {} {code}",
+                synthetic.status
+            ));
+        }
+        preflight.push((
+            "synthetic_vn2000_transform_probe".to_owned(),
+            J::obj(vec![
+                ("status_code", J::i(i64::from(synthetic.status))),
+                ("code", J::s(&code)),
+                (
+                    "feature_count",
+                    jget(layers, &["vn2000_5899_1k", "feature_count"]).clone(),
+                ),
+            ]),
         ));
+        // The synthetic Alpha fixture already uses this reference key. Keep
+        // it intact and materialize the canonical controls under Beta's own session.
+        let controls_project = format!(
+            "/api/v1/organizations/{}/projects/{}",
+            jstr(manifest, &["org_b_id"])?,
+            jstr(manifest, &["project_b_id"])?
+        );
+        let (scenario, evidence) = hvs_reprojection_scenario(&client_b, &controls_project)?;
+        preflight.push(("hvs_vn2000_transform_probe".to_owned(), evidence));
+        scenarios.push(scenario);
     }
 
     let mut results: Vec<(String, J)> = Vec::new();
@@ -2429,7 +2539,7 @@ fn run_all_benchmarks(
                 client.get(&scenario.path)
             }
         };
-        let cold = run_load_step(&client_a, 1, cold_requests, &call, &[200]);
+        let cold = run_load_step(scenario.client, 1, cold_requests, &call, &[200]);
         let mut warm: Vec<(String, J)> = Vec::new();
         for &c in concurrencies {
             let requests = match scenario.name {
@@ -2439,7 +2549,7 @@ fn run_all_benchmarks(
             };
             warm.push((
                 c.to_string(),
-                run_load_step(&client_a, c, requests, &call, &[200]),
+                run_load_step(scenario.client, c, requests, &call, &[200]),
             ));
         }
         results.push((
@@ -2533,7 +2643,7 @@ fn render_markdown_report(report: &J) -> String {
         "## Pre-Flight & Contract Findings".into(),
         String::new(),
         format!(
-            "- **Health Endpoints**: `/api/v1/health` -> `{}` (not mounted; canonical probes are `/api/v1/health/live` -> `{}` and `/api/v1/health/ready` -> `{}`).",
+            "- **Health Endpoints**: `/api/v1/health` -> `{}`, `/api/v1/health/live` -> `{}`, `/api/v1/health/ready` -> `{}`.",
             status("/api/v1/health"), status("/api/v1/health/live"), status("/api/v1/health/ready")
         ),
         format!(
@@ -2546,6 +2656,22 @@ fn render_markdown_report(report: &J) -> String {
         lines.push(format!(
             "- **30k Viewport Probe (`GET .../layers/{{30k}}/viewport`)**: HTTP `{}` \u{2014} `{}`.",
             jrepr(jget(vp30, &["status_code"])), jrepr(jget(vp30, &["body_excerpt"]))
+        ));
+    }
+    if let Some(probe) = pf.get("synthetic_vn2000_transform_probe") {
+        lines.push(format!(
+            "- **Synthetic VN-2000 policy check**: {} seeded rows, HTTP `{}`, error `{}`.",
+            jrepr(jget(probe, &["feature_count"])),
+            jrepr(jget(probe, &["status_code"])),
+            jrepr(jget(probe, &["code"]))
+        ));
+    }
+    if let Some(probe) = pf.get("hvs_vn2000_transform_probe") {
+        lines.push(format!(
+            "- **Canonical HVS reprojection**: {} control points from `{}`, HTTP `{}`.",
+            jrepr(jget(probe, &["feature_count"])),
+            jrepr(jget(probe, &["reference_key"])),
+            jrepr(jget(probe, &["status_code"]))
         ));
     }
     lines.extend([
@@ -2623,7 +2749,7 @@ fn render_markdown_report(report: &J) -> String {
         String::new(),
         "When running this exact harness with `--target-url <rust_api>` on the same host and database:".into(),
         "- **Viewport p95 at 20 concurrent clients**: Rust MUST achieve `<= 70%` of Python baseline (`viewport_bbox_1k_polygon`, `viewport_bbox_10k_point`, `spatial_bbox_query_30k`).".into(),
-        "- **Feature API p95 at 20 concurrent clients**: Rust MUST achieve `<= 100%` of Python baseline (`features_page_30k`, `features_vn2000_5899_to_4326`, `feature_edit_and_conflict`).".into(),
+        "- **Feature API p95 at 20 concurrent clients**: Rust MUST achieve `<= 100%` of Python baseline on the same workloads, including `features_page_30k` and `feature_edit_and_conflict`. A comparison for `features_vn2000_hvs_5899_to_4326` requires a baseline using the same four controls.".into(),
         "- **Error Rate**: Rust MUST have `<=` Python baseline error rate (`0.00%`).".into(),
         "- **Memory**: Aggregate Rust app RSS `<= 1024 MiB` on isolated 4 GiB profile with zero swap growth.".into(),
         String::new(),
@@ -3234,6 +3360,7 @@ mod tests {
         assert!(markdown.starts_with("# Spec 064 HTTP Benchmark Report"));
         assert!(markdown.contains("`rust-debug`"));
         assert!(!markdown.contains("Uvicorn"));
+        assert!(!markdown.contains("not mounted"));
         assert!(!markdown.contains("Across Concurrency 1, 10, and 20"));
         assert!(markdown.contains("| `sample` | 20 |"));
         assert!(markdown
