@@ -91,9 +91,23 @@ impl LocalTiles{
   let mut zip=checked_zip(file.reopen().map_err(|_|"INVALID_TILE_ZIP")?)?;
   if zip.len()<2||zip.len()>MAX_TILES+1{return Err("TILESET_HIERARCHY_LIMIT")}
   let mut sizes=BTreeMap::new();let mut total=0;
-  for i in 0..zip.len(){let f=zip.by_index(i).map_err(|_|"INVALID_TILE_ZIP")?;
-   let p=f.name();let size=f.size();
-   if f.is_dir()||f.is_symlink()||!matches!(f.compression(),zip::CompressionMethod::Stored|zip::CompressionMethod::Deflated)||!(p=="tileset.json"||name(p))||size==0||size>if p=="tileset.json"{256*1024}else{CONTENT_MAX}||size>f.compressed_size().max(1).saturating_mul(200)||sizes.insert(p.to_owned(),size).is_some(){return Err("INVALID_TILE_ZIP_ENTRY")}
+  for i in 0..zip.len() {
+   let entry = zip.by_index(i).map_err(|_| "INVALID_TILE_ZIP")?;
+   let path = entry.name().map_err(|_| "INVALID_TILE_ZIP_ENTRY")?;
+   let size = entry.size();
+   let manifest = path == "tileset.json";
+   let limit = if manifest { 256 * 1024 } else { CONTENT_MAX };
+   if entry.is_dir()
+       || entry.is_symlink()
+       || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated)
+       || (!manifest && !name(path.as_ref()))
+       || size == 0
+       || size > limit
+       || size > entry.compressed_size().max(1).saturating_mul(200)
+       || sizes.insert(path.into_owned(), size).is_some()
+   {
+       return Err("INVALID_TILE_ZIP_ENTRY");
+   }
    total+=size;if total>TOTAL_MAX{return Err("TILE_ZIP_LIMIT")}
   }
   let raw=read_zip(&mut zip,"tileset.json",256*1024)?;
@@ -134,8 +148,16 @@ impl LocalTiles{
   b.extend(36u32.to_le_bytes());b.extend(0x004e4942u32.to_le_bytes());for x in [0f32,0.,0.,1.,0.,0.,0.,1.,0.]{b.extend(x.to_le_bytes())}b
  }
  fn archive(path:&Path,doc:&Value,extra:Option<&str>){
+  archive_with_compression(path, doc, extra, zip::CompressionMethod::Stored);
+ }
+ fn archive_with_compression(
+  path: &Path,
+  doc: &Value,
+  extra: Option<&str>,
+  compression: zip::CompressionMethod,
+ ) {
   let mut w=zip::ZipWriter::new(fs::File::create(path).unwrap());
-  let opt=zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+  let opt=zip::write::SimpleFileOptions::default().compression_method(compression);
   w.start_file("tileset.json",opt).unwrap();w.write_all(&serde_json::to_vec(doc).unwrap()).unwrap();
   for name in ["root.glb","detail/child.glb"]{w.start_file(name,opt).unwrap();w.write_all(&triangle()).unwrap();}
   if let Some(name)=extra{w.start_file(name,opt).unwrap();w.write_all(&triangle()).unwrap();}
@@ -153,6 +175,15 @@ impl LocalTiles{
   let t=LocalTiles::open(&p).unwrap();fs::remove_file(&p).unwrap();assert_eq!(t.count(),2);
   assert_eq!(t.manifest.anchor,[0.,0.,0.]);assert_eq!(t.manifest.tiles[0].children,vec![1]);assert_eq!(t.manifest.tiles[1].offset,[2.,3.,4.]);
   assert_eq!(t.read(1,&AtomicBool::new(false)).unwrap(),triangle());assert!(t.read(2,&AtomicBool::new(false)).is_err());assert!(t.read(0,&AtomicBool::new(true)).is_err());
+ }
+ #[test]
+ fn deflated_tileset_roundtrip() {
+  let directory = tempfile::tempdir().unwrap();
+  let path = directory.path().join("tiles.zip");
+  archive_with_compression(&path, &fixture_doc(), None, zip::CompressionMethod::Deflated);
+  let tiles = LocalTiles::open(&path).unwrap();
+  assert_eq!(tiles.count(), 2);
+  assert_eq!(tiles.read(1, &AtomicBool::new(false)).unwrap(), triangle());
  }
  #[test]fn real_tiles_backup_and_reopen(){
   use ovg_project_store::Store;use uuid::Uuid;

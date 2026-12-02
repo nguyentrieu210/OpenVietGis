@@ -58,7 +58,14 @@ pub fn restore_bundle(source:&Path,stage:&Path)->Result<()>{
  let mut seen=HashSet::new();let mut total=0u64;
  for i in 0..zip.len(){
    let f=zip.by_index(i).map_err(|_|"INVALID_PROJECT")?;
-   if f.is_dir()||f.compression()!=CompressionMethod::Stored||!allowed.contains(f.name())||!seen.insert(f.name().to_owned()){return Err("INVALID_PROJECT")}
+   let name = f.name().map_err(|_| "INVALID_PROJECT")?;
+   if f.is_dir()
+       || f.compression() != CompressionMethod::Stored
+       || !allowed.contains(name.as_ref())
+       || !seen.insert(name.into_owned())
+   {
+       return Err("INVALID_PROJECT");
+   }
    let size=f.size();
    total=total.checked_add(size).ok_or("RESOURCE_LIMIT")?;
    if size>MAX_FILE||total>MAX_TOTAL{return Err("RESOURCE_LIMIT")}
