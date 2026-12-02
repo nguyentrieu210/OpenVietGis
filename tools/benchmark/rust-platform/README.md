@@ -27,7 +27,9 @@ Optional larger scale tiers (`100k`, `1m`) are supported via `--scale 1k,10k,30k
 
 ## Measured Workload Scenarios
 
-Each scenario runs **cold** (first uncached requests after startup) and **warm** across concurrency levels **`1`, `10`, and `20`**, recording **p50, p95, p99, min, max, mean latency (ms)**, **throughput (req/s)**, **error rate (%)**, and **server process RSS / peak RSS (`VmRSS` / `VmHWM` MiB)** plus CPU time:
+Each scenario records an initial sample followed by warm requests at configurable concurrency levels, defaulting to **`1`, `10`, and `20`**. OS and database caches stay in place. The reports include **p50, p95, p99, min, max, mean latency (ms)**, **throughput (req/s)**, and **error rate (%)**. Server process RSS, peak RSS, and CPU time are sampled via Linux `/proc` when a server PID is known. Unavailable measurements appear as `null` in JSON and `Unavailable` in Markdown.
+
+Concurrent requests reuse the Alpha fixture session. The separate Beta session is used for the cross-tenant preflight. This workload measures HTTP request concurrency. SPEC 085's 100- and 1,000-user collaboration profiles require independently authenticated users and a qualified deployment topology.
 
 1. **Health & Readiness**: `GET /api/v1/health/live`, `GET /api/v1/health/ready`
 2. **Auth / Bootstrap / Tenancy**: `GET /api/v1/bootstrap/status`, `GET /api/v1/me`, `GET /api/v1/me/organizations`, `GET /api/v1/organizations/{org_id}/projects`
@@ -70,6 +72,7 @@ target/debug/ovg-ops bench-runner \
 # Seed once and keep DB (or reuse an existing seeded test DB + manifest):
 target/debug/ovg-ops bench-runner \
   --target-url http://127.0.0.1:18900 \
+  --target-label rust-candidate \
   --server-pid <CANDIDATE_PID> \
   --db-url postgresql://openvietgis:openvietgis@127.0.0.1:54330/openvietgis_bench_064 \
   --scale 1k,10k,30k \
@@ -78,6 +81,8 @@ target/debug/ovg-ops bench-runner \
   --output-json specs/064-rust-platform/evidence/rust-candidate-benchmark.json \
   --output-md specs/064-rust-platform/evidence/rust-candidate-benchmark.md
 ```
+
+The report records the benchmark checkout SHA. Record the externally started server's artifact SHA and toolchain with the comparative evidence.
 
 ### 3. Other tools in this directory
 

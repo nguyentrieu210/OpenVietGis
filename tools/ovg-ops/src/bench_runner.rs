@@ -433,45 +433,52 @@ fn utc_now_iso() -> String {
 
 // ----------------------------------------------------------- process monitor
 
-fn read_proc_mem(pid: u32) -> (f64, f64) {
-    let (mut rss_kb, mut hwm_kb) = (0.0f64, 0.0f64);
-    if let Ok(text) = fs::read_to_string(format!("/proc/{pid}/status")) {
-        for line in text.lines() {
-            let value = || {
-                line.split_whitespace()
-                    .nth(1)
-                    .and_then(|v| v.parse::<f64>().ok())
-            };
-            if line.starts_with("VmRSS:") {
-                rss_kb = value().unwrap_or(0.0);
-            } else if line.starts_with("VmHWM:") {
-                hwm_kb = value().unwrap_or(0.0);
-            }
-        }
-    }
-    (rss_kb / 1024.0, hwm_kb / 1024.0)
+fn read_proc_mem(pid: u32) -> (Option<f64>, Option<f64>) {
+    let Ok(text) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return (None, None);
+    };
+    let mib = |key| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .split_whitespace()
+            .next()?
+            .parse::<f64>()
+            .ok()
+            .map(|kib| kib / 1024.0)
+    };
+    (mib("VmRSS:"), mib("VmHWM:"))
 }
 
-fn read_proc_cpu(pid: u32) -> f64 {
-    let Ok(text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return 0.0;
-    };
-    let Some((_, tail)) = text.rsplit_once(')') else {
-        return 0.0;
-    };
+fn read_proc_cpu(pid: u32) -> Option<f64> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, tail) = text.rsplit_once(')')?;
     let parts: Vec<&str> = tail.split_whitespace().collect();
     let tick = |index: usize| parts.get(index).and_then(|v| v.parse::<f64>().ok());
-    match (tick(11), tick(12)) {
-        (Some(user), Some(system)) => (user + system) / 100.0,
-        _ => 0.0,
+    Some((tick(11)? + tick(12)?) / 100.0)
+}
+
+fn update_peak(peak: &Mutex<Option<f64>>, rss: Option<f64>, hwm: Option<f64>) -> Option<f64> {
+    let mut peak = peak.lock().unwrap();
+    *peak = [*peak, rss, hwm].into_iter().flatten().reduce(f64::max);
+    *peak
+}
+
+fn measurement(value: Option<f64>, digits: usize) -> J {
+    value.map_or(J::Null, |value| jround(value, digits))
+}
+
+fn measurement_text(value: &J, unit: &str) -> String {
+    match value {
+        J::Null => "Unavailable".to_owned(),
+        value => format!("{}{unit}", jrepr(value)),
     }
 }
 
 struct Monitor {
     pid: Option<u32>,
-    idle_rss: f64,
-    start_cpu: f64,
-    peak: Arc<Mutex<f64>>,
+    idle_rss: Option<f64>,
+    start_cpu: Option<f64>,
+    peak: Arc<Mutex<Option<f64>>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -480,9 +487,9 @@ impl Monitor {
     fn start(pid: Option<u32>) -> Monitor {
         let mut monitor = Monitor {
             pid,
-            idle_rss: 0.0,
-            start_cpu: 0.0,
-            peak: Arc::new(Mutex::new(0.0)),
+            idle_rss: None,
+            start_cpu: None,
+            peak: Arc::new(Mutex::new(None)),
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
         };
@@ -491,16 +498,15 @@ impl Monitor {
         };
         let (rss, hwm) = read_proc_mem(pid);
         monitor.idle_rss = rss;
-        *monitor.peak.lock().unwrap() = rss.max(hwm);
         monitor.start_cpu = read_proc_cpu(pid);
+        if update_peak(&monitor.peak, rss, hwm).is_none() {
+            return monitor;
+        }
         let (peak, stop) = (Arc::clone(&monitor.peak), Arc::clone(&monitor.stop));
         monitor.thread = Some(std::thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
-                let (r, h) = read_proc_mem(pid);
-                {
-                    let mut guard = peak.lock().unwrap();
-                    *guard = (*guard).max(r).max(h);
-                }
+                let (rss, hwm) = read_proc_mem(pid);
+                update_peak(&peak, rss, hwm);
                 std::thread::sleep(Duration::from_millis(100));
             }
         }));
@@ -508,42 +514,33 @@ impl Monitor {
     }
 
     fn snapshot(&self) -> J {
-        let Some(pid) = self.pid else {
-            return J::obj(vec![
-                ("current_rss_mib", jround(0.0, 2)),
-                ("peak_hwm_mib", jround(0.0, 2)),
-            ]);
-        };
-        let (r, h) = read_proc_mem(pid);
-        let mut guard = self.peak.lock().unwrap();
-        *guard = (*guard).max(r).max(h);
+        let (rss, hwm) = self.pid.map(read_proc_mem).unwrap_or_default();
         J::obj(vec![
-            ("current_rss_mib", jround(r, 2)),
-            ("peak_hwm_mib", jround(*guard, 2)),
+            ("current_rss_mib", measurement(rss, 2)),
+            (
+                "peak_hwm_mib",
+                measurement(update_peak(&self.peak, rss, hwm), 2),
+            ),
         ])
     }
 
     fn stop(mut self) -> J {
-        let Some(pid) = self.pid else {
-            return J::obj(vec![
-                ("idle_rss_mib", jround(0.0, 2)),
-                ("end_rss_mib", jround(0.0, 2)),
-                ("peak_rss_mib", jround(0.0, 2)),
-                ("cpu_seconds", jround(0.0, 3)),
-            ]);
-        };
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
-        let (end_rss, end_hwm) = read_proc_mem(pid);
-        let peak = (*self.peak.lock().unwrap()).max(end_rss).max(end_hwm);
-        let cpu = (read_proc_cpu(pid) - self.start_cpu).max(0.0);
+        let (end_rss, end_hwm) = self.pid.map(read_proc_mem).unwrap_or_default();
+        let peak = update_peak(&self.peak, end_rss, end_hwm);
+        let cpu = self
+            .start_cpu
+            .zip(self.pid.and_then(read_proc_cpu))
+            .map(|(start, end)| end - start)
+            .filter(|elapsed| *elapsed >= 0.0);
         J::obj(vec![
-            ("idle_rss_mib", jround(self.idle_rss, 2)),
-            ("end_rss_mib", jround(end_rss, 2)),
-            ("peak_rss_mib", jround(peak, 2)),
-            ("cpu_seconds", jround(cpu, 3)),
+            ("idle_rss_mib", measurement(self.idle_rss, 2)),
+            ("end_rss_mib", measurement(end_rss, 2)),
+            ("peak_rss_mib", measurement(peak, 2)),
+            ("cpu_seconds", measurement(cpu, 3)),
         ])
     }
 }
@@ -1745,7 +1742,7 @@ async fn collect_environment_metadata(
                 .nth(1)
                 .and_then(|v| v.parse::<f64>().ok())
         })
-        .map_or(0.0, |kib| round_to(kib / 1024.0, 1));
+        .map(|kib| kib / 1024.0);
     let (mut pg_version, mut postgis_version) = ("unknown".to_owned(), "unknown".to_owned());
     let probe = async {
         let mut conn = connect(db_url).await?;
@@ -1789,7 +1786,7 @@ async fn collect_environment_metadata(
             J::i(std::thread::available_parallelism().map_or(1, |n| n.get()) as i64),
         ),
         ("cpu_model", J::s(&cpu_model)),
-        ("mem_total_mib", jfloat(mem_total_mib)),
+        ("mem_total_mib", measurement(mem_total_mib, 1)),
         ("python_version", J::s("none (native ovg-ops runner)")),
         ("postgres_version", J::s(&pg_version)),
         ("postgis_version", J::s(&postgis_version)),
@@ -2500,7 +2497,7 @@ fn render_markdown_report(report: &J) -> String {
     let ds = jget(report, &["dataset"]);
     let scenarios = jget(report, &["benchmark", "scenarios"]);
     let e = |key: &str| jrepr(jget(env, &[key]));
-    let r = |key: &str| jrepr(jget(res, &[key]));
+    let r = |key: &str, unit| measurement_text(jget(res, &[key]), unit);
     let status = |key: &str| jrepr(jget(pf, &["health_routes", key]));
     let scales: Vec<String> = jget(ds, &["scales"])
         .as_array()
@@ -2508,14 +2505,15 @@ fn render_markdown_report(report: &J) -> String {
         .unwrap_or_default();
 
     let mut lines: Vec<String> = vec![
-        "# Spec 064 Baseline Benchmark Report (Python/FastAPI Reference)".into(),
+        "# Spec 064 HTTP Benchmark Report".into(),
         String::new(),
         format!("- **Generated (UTC)**: `{}`", e("timestamp_utc")),
         format!("- **Target**: `{}` (`{}`)", e("target_label"), e("target_url")),
-        format!("- **Git Commit**: `{}` (branch `{}`)", e("git_sha"), e("git_branch")),
+        format!("- **Benchmark Checkout**: `{}` (branch `{}`)", e("git_sha"), e("git_branch")),
         format!(
-            "- **Host**: `{}` \u{2014} `{} vCPU` (`{}`), `{} MiB RAM`, `{}`",
-            e("hostname"), e("cpu_count"), e("cpu_model"), e("mem_total_mib"), e("os")
+            "- **Host**: `{}` \u{2014} `{} vCPU` (`{}`), RAM `{}`, `{}`",
+            e("hostname"), e("cpu_count"), e("cpu_model"),
+            measurement_text(jget(env, &["mem_total_mib"]), " MiB"), e("os")
         ),
         format!("- **Python**: `{}`", e("python_version")),
         format!("- **PostgreSQL**: `{}`", e("postgres_version")),
@@ -2525,17 +2523,17 @@ fn render_markdown_report(report: &J) -> String {
             jrepr(jget(ds, &["seed"])), scales.join(", "), jrepr(jget(ds, &["seed_duration_s"]))
         ),
         String::new(),
-        "## Process Resource Footprint (Isolated Single-Worker Uvicorn, `openvietgis_runtime` RLS)".into(),
+        "## Process Resource Footprint (Sampled Server Process)".into(),
         String::new(),
         "| Metric | Measured Value | Spec 064 Target (`SC-005`) |".into(),
         "|---|---:|---|".into(),
-        format!("| Idle RSS (`VmRSS`) | `{} MiB` | \u{2014} |", r("idle_rss_mib")),
-        format!("| End-of-Run RSS (`VmRSS`) | `{} MiB` | \u{2014} |", r("end_rss_mib")),
+        format!("| Idle RSS (`VmRSS`) | `{}` | \u{2014} |", r("idle_rss_mib", " MiB")),
+        format!("| End-of-Run RSS (`VmRSS`) | `{}` | \u{2014} |", r("end_rss_mib", " MiB")),
         format!(
-            "| **Peak RSS (`VmHWM`)** | **`{} MiB`** | `<= 1024 MiB` aggregate app RSS on 4 GiB host |",
-            r("peak_rss_mib")
+            "| **Peak RSS (`VmHWM`)** | **`{}`** | `<= 1024 MiB` aggregate app RSS on 4 GiB host |",
+            r("peak_rss_mib", " MiB")
         ),
-        format!("| Server CPU Time (user+sys) | `{} s` | \u{2014} |", r("cpu_seconds")),
+        format!("| Server CPU Time (user+sys) | `{}` | \u{2014} |", r("cpu_seconds", " s")),
         String::new(),
         "## Pre-Flight & Contract Findings".into(),
         String::new(),
@@ -2551,7 +2549,7 @@ fn render_markdown_report(report: &J) -> String {
     ];
     if let Some(vp30) = pf.get("viewport_30k_probe") {
         lines.push(format!(
-            "- **30k Viewport Ceiling Probe (`GET .../layers/{{30k}}/viewport`)**: HTTP `{}` \u{2014} `{}` (confirms current Python `map_viewport.py` `LIMIT 10001` count-mismatch ceiling above 10k features, motivating Spec 064 US2 / `SC-004` bounded tile delivery).",
+            "- **30k Viewport Probe (`GET .../layers/{{30k}}/viewport`)**: HTTP `{}` \u{2014} `{}`.",
             jrepr(jget(vp30, &["status_code"])), jrepr(jget(vp30, &["body_excerpt"]))
         ));
     }
@@ -2579,7 +2577,8 @@ fn render_markdown_report(report: &J) -> String {
     let scenario_list = scenarios.as_object().map(Vec::as_slice).unwrap_or_default();
     lines.extend([
         String::new(),
-        "## Cold Start Latency Summary (First Uncached Requests)".into(),
+        "## Initial Sample Latency by Scenario".into(),
+        "Database and OS caches are left in place.".into(),
         String::new(),
         "| Scenario | Reqs | p50 (ms) | p95 (ms) | p99 (ms) | Max (ms) | Error % |".into(),
         "|---|---:|---:|---:|---:|---:|---:|".into(),
@@ -2599,13 +2598,13 @@ fn render_markdown_report(report: &J) -> String {
     }
     lines.extend([
         String::new(),
-        "## Warm Performance Across Concurrency 1, 10, and 20".into(),
+        "## Warm Performance by Configured Concurrency".into(),
         String::new(),
         "| Scenario | Concurrency | Reqs | p50 (ms) | p95 (ms) | p99 (ms) | Throughput (req/s) | Error % | Peak RSS After (MiB) |".into(),
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|".into(),
     ]);
     for (name, data) in scenario_list {
-        let rss_peak = jnum(jget(data, &["rss_after", "peak_hwm_mib"]));
+        let rss_peak = measurement_text(jget(data, &["rss_after", "peak_hwm_mib"]), "");
         for (conc, m) in jget(data, &["warm"])
             .as_object()
             .map(Vec::as_slice)
@@ -2613,9 +2612,13 @@ fn render_markdown_report(report: &J) -> String {
         {
             let f = |key: &str| jnum(jget(m, &[key]));
             lines.push(format!(
-                "| `{name}` | {conc} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2}% | {rss_peak:.1} |",
-                jrepr(jget(m, &["requests"])), f("p50_ms"), f("p95_ms"), f("p99_ms"),
-                f("throughput_rps"), f("error_rate_pct")
+                "| `{name}` | {conc} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2}% | {rss_peak} |",
+                jrepr(jget(m, &["requests"])),
+                f("p50_ms"),
+                f("p95_ms"),
+                f("p99_ms"),
+                f("throughput_rps"),
+                f("error_rate_pct")
             ));
         }
     }
@@ -3076,19 +3079,16 @@ fn execute(
     let bench = bench?;
 
     let metadata_db = owner_db_url.as_deref().unwrap_or(&config.admin_pg_url);
-    let label = config.target_label.clone().unwrap_or_else(|| {
-        if config.spawn {
-            "rust-native-isolated"
-        } else {
-            "python-fastapi-reference"
-        }
-        .to_owned()
+    let label = config.target_label.as_deref().unwrap_or(if config.spawn {
+        "rust-native-isolated"
+    } else {
+        "external-candidate"
     });
     let environment = runtime.block_on(collect_environment_metadata(
         root,
         metadata_db,
         &target_url,
-        &label,
+        label,
     ));
     let dataset = match &manifest {
         J::Obj(entries) => J::Obj(
@@ -3142,9 +3142,9 @@ fn execute(
         config.output_json, config.output_md
     );
     println!(
-        "[summary] peak_rss={} MiB cpu={}s",
-        jrepr(jget(&process_resources, &["peak_rss_mib"])),
-        jrepr(jget(&process_resources, &["cpu_seconds"]))
+        "[summary] peak_rss={} cpu={}",
+        measurement_text(jget(&process_resources, &["peak_rss_mib"]), " MiB"),
+        measurement_text(jget(&process_resources, &["cpu_seconds"]), " s")
     );
     Ok(())
 }
@@ -3202,6 +3202,49 @@ pub fn run(rest: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_process_observations_are_not_zero_measurements() {
+        let monitor = Monitor::start(None);
+        let snapshot = monitor.snapshot();
+        for key in ["current_rss_mib", "peak_hwm_mib"] {
+            assert!(matches!(snapshot.get(key), Some(J::Null)), "{key}");
+        }
+        let result = monitor.stop();
+        for key in ["idle_rss_mib", "end_rss_mib", "peak_rss_mib", "cpu_seconds"] {
+            assert!(matches!(result.get(key), Some(J::Null)), "{key}");
+        }
+    }
+
+    #[test]
+    fn report_uses_observed_target_and_configured_profiles() {
+        let report = J::obj(vec![
+            (
+                "environment",
+                J::obj(vec![("target_label", J::s("rust-debug"))]),
+            ),
+            ("process_resources", Monitor::start(None).stop()),
+            (
+                "benchmark",
+                J::obj(vec![(
+                    "scenarios",
+                    J::obj(vec![(
+                        "sample",
+                        J::obj(vec![("warm", J::obj(vec![("20", J::Null)]))]),
+                    )]),
+                )]),
+            ),
+        ]);
+        let markdown = render_markdown_report(&report);
+        assert!(markdown.starts_with("# Spec 064 HTTP Benchmark Report"));
+        assert!(markdown.contains("`rust-debug`"));
+        assert!(!markdown.contains("Uvicorn"));
+        assert!(!markdown.contains("Across Concurrency 1, 10, and 20"));
+        assert!(markdown.contains("| `sample` | 20 |"));
+        assert!(markdown
+            .lines()
+            .any(|line| { line.contains("| `sample` | 20 |") && line.ends_with("Unavailable |") }));
+    }
 
     #[test]
     fn benchmark_guards_match_the_python_safety_test() {
