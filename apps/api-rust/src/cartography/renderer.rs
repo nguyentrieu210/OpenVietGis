@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::OnceLock;
 
-use ab_glyph::{point, Font, FontRef, Glyph, GlyphId, PxScale, ScaleFont};
+use ab_glyph_rasterizer::{point, Point, Rasterizer};
 use ovg_core::AppError;
 use ovg_storage::cartography::PrintLayerSnapshot;
 use serde_json::{json, Value};
+use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont};
 
 use super::{pythonish_str, Orientation, PaperSize, PrintFormat};
 
@@ -1084,19 +1086,52 @@ impl Canvas {
         size: f32,
         clip: Option<[i32; 4]>,
     ) {
-        let font = text_font();
-        let (glyphs, _) = layout_text(&font, text, x as f32, y as f32, size);
-        for glyph in glyphs {
-            let Some(outlined) = font.outline_glyph(glyph) else {
-                continue;
-            };
-            let bounds = outlined.px_bounds();
-            let (ox, oy) = (bounds.min.x as i32, bounds.min.y as i32);
-            outlined.draw(|gx, gy, coverage| {
-                let alpha = (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
-                self.blend_pixel(ox + gx as i32, oy + gy as i32, color, alpha, clip);
-            });
-        }
+        let font = noto_sans();
+        let metrics = font.linear_glyph_metrics();
+        layout_text(
+            font,
+            text,
+            x as f32,
+            y as f32,
+            size,
+            |glyph, x, y, scale| {
+                let (Some(bounds), Some(outline)) = (metrics.extents(glyph), font.outline(glyph))
+                else {
+                    return;
+                };
+                // Round local bounds before adding the whole-pixel origin.
+                let left = (bounds.x_bearing * scale + x.fract()).floor() + x.trunc();
+                let right =
+                    ((bounds.x_bearing + bounds.width) * scale + x.fract()).ceil() + x.trunc();
+                let top = (bounds.y_bearing * -scale + y.fract()).floor() + y.trunc();
+                let bottom =
+                    ((bounds.y_bearing - bounds.height) * -scale + y.fract()).ceil() + y.trunc();
+                if right <= left || bottom <= top {
+                    return;
+                }
+                let mut raster = Rasterizer::new((right - left) as usize, (bottom - top) as usize);
+                let mut pen = GlyphRasterizer {
+                    raster: &mut raster,
+                    scale,
+                    offset: point(x - left, y - top),
+                    current: point(0.0, 0.0),
+                    start: point(0.0, 0.0),
+                };
+                if outline.draw(DrawMemory::Scratch, &mut pen).is_err() {
+                    return;
+                }
+                raster.for_each_pixel_2d(|gx, gy, coverage| {
+                    let alpha = (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    self.blend_pixel(
+                        left as i32 + gx as i32,
+                        top as i32 + gy as i32,
+                        color,
+                        alpha,
+                        clip,
+                    );
+                });
+            },
+        );
     }
 }
 
@@ -1136,39 +1171,98 @@ fn clip_segment(
 }
 
 // Noto Sans Regular (SIL OFL 1.1, see assets/fonts/OFL.txt): covers Vietnamese.
-const FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
+pub(crate) const NOTO_SANS_BYTES: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
 /// Pillow's default `ImageDraw.text` font is a 10 px em FreeType font.
 const TEXT_EM_PX: f32 = 10.0;
 
-fn text_font() -> FontRef<'static> {
-    FontRef::try_from_slice(FONT_BYTES).expect("bundled font parses")
+pub(crate) fn noto_sans() -> &'static ScalerFont {
+    static FONT: OnceLock<ScalerFont> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let font = Font::new(NOTO_SANS_BYTES, 0).expect("bundled Noto Sans parses");
+        ScalerFont::force_unhinted(font, None)
+    })
 }
 
 /// Lays out `text` with its top (ascender) at `y`, like Pillow's default "la" anchor.
-/// Returns positioned glyphs and the caret x after the last glyph.
-fn layout_text(font: &FontRef<'_>, text: &str, x: f32, y: f32, size: f32) -> (Vec<Glyph>, f32) {
-    let upem = font.units_per_em().unwrap_or(1000.0);
-    let scaled = font.as_scaled(PxScale::from(size * font.height_unscaled() / upem));
-    let baseline = y + scaled.ascent();
+/// Visits positioned glyphs and returns the final caret x.
+fn layout_text(
+    font: &ScalerFont,
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    mut glyph_at: impl FnMut(GlyphId, f32, f32, f32),
+) -> f32 {
+    let metrics = font.metrics();
+    let line = metrics
+        .h_line()
+        .expect("bundled Noto Sans has line metrics");
+    let height = line.ascender - line.descender;
+    let scale = (size * height / f32::from(metrics.units_per_em())) / height;
+    let baseline = y + scale * line.ascender;
+    let map = font.font().charmap();
+    let glyph_metrics = font.linear_glyph_metrics();
     let mut caret = x;
-    let mut prev: Option<GlyphId> = None;
-    let mut glyphs = Vec::with_capacity(text.len());
+    // The bundled Noto Sans has no legacy `kern` table. Keep its nominal advances.
     for ch in text.chars().filter(|c| !c.is_control()) {
-        let id = scaled.glyph_id(ch);
-        if let Some(prev) = prev {
-            caret += scaled.kern(prev, id);
-        }
-        glyphs.push(id.with_scale_and_position(scaled.scale(), point(caret, baseline)));
-        caret += scaled.h_advance(id);
-        prev = Some(id);
+        let id = map.map_unicode(ch).unwrap_or(GlyphId::NOTDEF);
+        glyph_at(id, caret, baseline, scale);
+        caret += scale * glyph_metrics.h_advance(id);
     }
-    (glyphs, caret)
+    caret
 }
 
 fn text_width(text: &str) -> i32 {
-    layout_text(&text_font(), text, 0.0, 0.0, TEXT_EM_PX)
-        .1
-        .ceil() as i32
+    layout_text(noto_sans(), text, 0.0, 0.0, TEXT_EM_PX, |_, _, _, _| {}).ceil() as i32
+}
+
+struct GlyphRasterizer<'a> {
+    raster: &'a mut Rasterizer,
+    scale: f32,
+    offset: Point,
+    current: Point,
+    start: Point,
+}
+
+impl GlyphRasterizer<'_> {
+    fn pixel(&self, x: f32, y: f32) -> Point {
+        point(
+            x * self.scale + self.offset.x,
+            y * -self.scale + self.offset.y,
+        )
+    }
+}
+
+impl PathSink for GlyphRasterizer<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.current = self.pixel(x, y);
+        self.start = self.current;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let next = self.pixel(x, y);
+        self.raster.draw_line(self.current, next);
+        self.current = next;
+    }
+
+    fn quad_to(&mut self, x0: f32, y0: f32, x: f32, y: f32) {
+        let next = self.pixel(x, y);
+        self.raster
+            .draw_quad(self.current, self.pixel(x0, y0), next);
+        self.current = next;
+    }
+
+    fn curve_to(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, x: f32, y: f32) {
+        let next = self.pixel(x, y);
+        self.raster
+            .draw_cubic(self.current, self.pixel(x0, y0), self.pixel(x1, y1), next);
+        self.current = next;
+    }
+
+    fn close(&mut self) {
+        self.raster.draw_line(self.current, self.start);
+        self.current = self.start;
+    }
 }
 
 // ----- PNG and PDF encoders -----
@@ -1507,15 +1601,30 @@ mod tests {
 
     #[test]
     fn vietnamese_text_renders_real_glyphs() {
-        let font = text_font();
+        use sha2::{Digest, Sha256};
+
+        let map = noto_sans().font().charmap();
         for ch in "Bản đồ Việt Nam ạỹ".chars().filter(|c| !c.is_whitespace()) {
-            assert_ne!(font.glyph_id(ch).0, 0, "missing glyph for {ch}");
+            assert!(map.map_unicode(ch).is_some(), "missing glyph for {ch}");
         }
         let mut canvas = Canvas::new(200, 30, [255, 255, 255]);
         canvas.draw_text(2, 2, "Bản đồ Việt Nam", [0, 0, 0]);
         let ink = canvas.rgb.iter().filter(|&&v| v < 128).count();
         assert!(ink > 50, "only {ink} dark channels");
         assert!(text_width("Bản đồ") > 0);
+        canvas.draw_text_at_size(
+            -9,
+            8,
+            "Thanh ho\u{0301}a / \u{ffff} / 🙂",
+            [10, 78, 195],
+            18.0,
+            Some([1, 3, 125, 29]),
+        );
+        let png = encode_png(canvas.width as u32, canvas.height as u32, 150, &canvas.rgb);
+        assert_eq!(
+            hex::encode(Sha256::digest(png)),
+            "a4debb0e201fff661c0b4604145a42873eca1135d41c624dfb0bba25eb9839fe",
+        );
         assert_eq!(pdf_text_string("Bản"), "<FEFF00421EA3006E>");
         assert_eq!(pdf_text_string("Map (1)"), "(Map \\(1\\))");
     }

@@ -2,16 +2,16 @@
 pub(super) mod document;
 pub(super) mod plates;
 use super::export::{invalid_record, too_large};
+use crate::cartography::renderer::{noto_sans, NOTO_SANS_BYTES};
 use chrono::Local;
 use ovg_core::AppError;
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, TextRenderingMode, UnicodeCmap};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use serde_json::Value;
+use skrifa::{font::charmap::Charmap, font::metrics::GlyphMetrics, GlyphId};
 use std::collections::BTreeMap;
-use ttf_parser::{Face, GlyphId};
 use unicode_normalization::UnicodeNormalization;
 
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
 const FONT_NAME: Name = Name(b"NotoSans-Regular");
 const PT: f32 = 72.0 / 150.0;
 const HEIGHT: f32 = 1754.0;
@@ -19,28 +19,31 @@ const FONT_REF: Ref = Ref::new(3);
 const PAGES: Ref = Ref::new(2);
 
 struct Typesetter {
-    face: Face<'static>,
+    charmap: Charmap<'static>,
+    glyph_metrics: GlyphMetrics<'static>,
+    units_per_em: f32,
     // Assign a separate CID per character even when two characters share a glyph.
     characters: BTreeMap<char, u16>,
-    glyphs: Vec<(char, GlyphId, f32)>,
+    glyphs: Vec<(char, u16, f32)>,
 }
 
 impl Typesetter {
     fn new() -> Self {
+        let font = noto_sans().font();
         Self {
-            face: Face::parse(FONT, 0).expect("bundled Noto Sans parses"),
+            charmap: font.charmap(),
+            glyph_metrics: font.glyph_metrics(),
+            units_per_em: f32::from(font.units_per_em()),
             characters: BTreeMap::new(),
             glyphs: Vec::new(),
         }
     }
 
-    fn metrics(&self, c: char) -> (GlyphId, f32) {
-        let glyph = self.face.glyph_index(c).unwrap_or(GlyphId(0));
-        let advance = self.face.glyph_hor_advance(glyph).unwrap_or(0);
-        (
-            glyph,
-            f32::from(advance) / f32::from(self.face.units_per_em()),
-        )
+    fn metrics(&self, c: char) -> (u16, f32) {
+        let glyph = self.charmap.map_unicode(c).unwrap_or(GlyphId::NOTDEF);
+        let advance = self.glyph_metrics.h_advance(glyph) / self.units_per_em;
+        let gid = u16::try_from(glyph.to_u32()).expect("bundled TrueType glyph ID fits u16");
+        (gid, advance)
     }
 
     fn put(
@@ -125,9 +128,13 @@ impl Typesetter {
             .widths()
             .consecutive(1, self.glyphs.iter().map(|(_, _, a)| a * 1000.0));
         descendant.finish();
-        let unit = 1000.0 / f32::from(self.face.units_per_em());
-        let scale = |n: i16| f32::from(n) * unit;
-        let b = self.face.global_bounding_box();
+        let unit = 1000.0 / self.units_per_em;
+        let scale = |n| n * unit;
+        let metrics = noto_sans().metrics();
+        let line = metrics
+            .h_line()
+            .expect("bundled Noto Sans has line metrics");
+        let b = metrics.bounds();
         pdf.font_descriptor(descriptor)
             .name(FONT_NAME)
             .flags(FontFlags::SYMBOLIC)
@@ -137,25 +144,23 @@ impl Typesetter {
                 scale(b.x_max),
                 scale(b.y_max),
             ))
-            .ascent(scale(self.face.ascender()))
-            .descent(scale(self.face.descender()))
-            .cap_height(scale(
-                self.face.capital_height().unwrap_or(self.face.ascender()),
-            ))
+            .ascent(scale(line.ascender))
+            .descent(scale(line.descender))
+            .cap_height(scale(metrics.cap_height().unwrap_or(line.ascender)))
             .italic_angle(0.)
             .stem_v(80.)
             .font_file2(file);
-        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(FONT, 5);
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(NOTO_SANS_BYTES, 5);
         let mut stream = pdf.stream(file, &compressed);
         stream
             .filter(pdf_writer::Filter::FlateDecode)
-            .pair(Name(b"Length1"), FONT.len() as i32);
+            .pair(Name(b"Length1"), NOTO_SANS_BYTES.len() as i32);
         stream.finish();
         let mut cmap = UnicodeCmap::new(Name(b"OVGUnicode"), info);
         let mut map = vec![0, 0];
         for (index, &(c, glyph, _)) in self.glyphs.iter().enumerate() {
             cmap.pair((index + 1) as u16, c);
-            map.extend(glyph.0.to_be_bytes());
+            map.extend(glyph.to_be_bytes());
         }
         pdf.stream(gids, &map);
         pdf.stream(unicode, &cmap.finish());
@@ -404,7 +409,7 @@ mod tests {
             font.glyphs.iter().map(|(c, _, _)| *c).collect::<String>(),
             "Đ…"
         );
-        assert!(font.glyphs.iter().all(|(_, glyph, _)| glyph.0 != 0));
+        assert!(font.glyphs.iter().all(|(_, glyph, _)| *glyph != 0));
     }
 
     #[test]
@@ -452,7 +457,15 @@ mod tests {
     // Port of tests/test_proposal_packet.py::test_appendix_is_separate_and_printable.
     #[test]
     fn appendix_is_separate_and_printable() {
-        let request = json!({"proposal": {"id": "p", "status": "draft"}, "rows": [packet_row()]});
-        assert!(appendix(&request, 10_000_000).unwrap().starts_with(b"%PDF"));
+        use sha2::{Digest, Sha256};
+
+        let request =
+            json!({"proposal": {"id": "p-\u{ffff}-🙂", "status": "draft"}, "rows": [packet_row()]});
+        let pdf = appendix(&request, 10_000_000).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+        assert_eq!(
+            hex::encode(Sha256::digest(pdf)),
+            "933d1bf79f0596306da3669ae19ffa3c21c60604fa46e846f11b1d8c46308f5a",
+        );
     }
 }
