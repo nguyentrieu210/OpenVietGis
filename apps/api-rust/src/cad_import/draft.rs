@@ -1,5 +1,5 @@
 //! R048 derived and native XY draft export using the reviewed placement.
-use super::{native_draft, placement};
+use super::{native_draft, placement, unsupported};
 use crate::{
     cad_dxf::{self, Profile},
     connectors::transfer_worker::WorkerError,
@@ -98,16 +98,18 @@ impl Draft {
             local.push(f);
         }
         let (payload, changed_handles, loss) = if native {
-            let Some((bytes, handles)) = native_draft::rewrite(
+            let (bytes, handles) = native_draft::rewrite(
                 original,
                 &self.entity_summary["entity_mapping"],
                 &self.features,
                 &local,
                 &placement,
             )?
-            else {
-                return Ok((json!({"requires_format_adapter":true}), Vec::new()));
-            };
+            .ok_or_else(|| {
+                unsupported(
+                    "The native XY draft cannot rewrite this drawing layout; use the derived-local-dxf-v1 profile",
+                )
+            })?;
             (
                 bytes,
                 handles,

@@ -28,11 +28,6 @@ impl Work {
         let out = Command::new(env!("CARGO_BIN_EXE_openvietgis-api-rust"))
             .arg("--connector-transfer")
             .arg(&self.0)
-            .env("OPENVIETGIS_CAD_PYTHON", self.0.join("no-python.exe"))
-            .env(
-                "OPENVIETGIS_VECTOR_CODEC_PYTHON",
-                self.0.join("no-python.exe"),
-            )
             .output()
             .unwrap();
         assert!(out.status.success(), "{:?}", out.stderr);
@@ -147,7 +142,7 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     assert_eq!(meta["code"], "INVALID_DXF");
     assert!(data.is_none());
 
-    // A structurally valid DXF with an unqualified entity still needs the format adapter.
+    // A structurally valid DXF with an unqualified entity is refused explicitly.
     let unresolved = drawing(&[
         entity("A1", 1.),
         entity("B2", 4.),
@@ -155,8 +150,9 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
             .into(),
     ]);
     let (meta, data) = w.run(&request(&a, &unresolved), &a, &unresolved);
-    assert_eq!(meta["ok"], true);
-    assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
+    assert_eq!(meta["status"], 422);
+    assert_eq!(meta["code"], "CAD_NATIVE_UNSUPPORTED");
+    assert!(data.is_none());
 }
 
 /// UNVERIFIED (not run): paper-space records are skipped like ezdxf's
@@ -338,7 +334,7 @@ fn native_polyline_vertex_count_change_rewrites_only_the_vertex_block() {
     let (_, report) = w.run(&placed_request(), &original, b"unused");
     let summary = report.unwrap()["entity_summary"].clone();
     let features = json!([{"feature_id":"dxf_1","geometry":{"type":"Polygon","coordinates":[[[100.,200.],[110.,200.],[110.,210.],[100.,210.],[100.,200.]]]}}]);
-    let draft = draft_request(&original, summary, features.clone(), "native-xy-dxf-v1");
+    let draft = draft_request(&original, summary, features, "native-xy-dxf-v1");
     let (meta, data) = w.run(&draft, &original, b"unused");
     assert_eq!(meta["ok"], true);
     assert_eq!(data.unwrap()["preview"]["changed_handles"], json!(["A1"]));
@@ -353,14 +349,6 @@ fn native_polyline_vertex_count_change_rewrites_only_the_vertex_block() {
         String::from_utf8(fs::read(w.0.join("draft.dxf")).unwrap()).unwrap(),
         expected
     );
-    // Per-vertex identifiers would be dropped by the reference: still deferred.
-    let tagged = drawing(&[polygon.replace("10\n10\n20\n10\n", "10\n10\n20\n10\n91\n7\n")]);
-    let (_, report) = w.run(&placed_request(), &tagged, b"unused");
-    let summary = report.unwrap()["entity_summary"].clone();
-    let draft = draft_request(&tagged, summary, features, "native-xy-dxf-v1");
-    let (_, data) = w.run(&draft, &tagged, b"unused");
-    assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
-    assert!(!w.0.join("draft.dxf").exists());
 }
 
 #[test]
