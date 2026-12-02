@@ -877,29 +877,118 @@ pub fn load_verified(dir: &Path) -> Result<(RevisionSet, Lock)> {
 
 /// Only the exact values `development` and `test` are a local scratch context. Anything
 /// else (unset, `production`, a typo such as `prod` or `Production`) is treated as real.
+/// The environment string is self-declared, so on its own it never relaxes a guard: see
+/// `is_local_dev_target`.
 pub fn is_dev_or_test(environment: Option<&str>) -> bool {
     matches!(environment, Some("development" | "test"))
 }
 
+/// Database name -> the one port the dev compose publishes it on (`infra/dev/compose.yaml`:
+/// postgres 54329, postgres-test 54330). `openvietgis` is also the production default name,
+/// so the port is what makes a target the dev compose cluster. Same table as
+/// `tools/native-dev-runtime.mjs` and `tools/ovg-ops/src/testdb.rs` (`DATABASE_PORTS`); a
+/// test in `tests/spec085_migration_runner.rs` reads those files and the compose file.
+pub const DEV_DATABASE_PORTS: [(&str, u16); 3] = [
+    ("openvietgis", 54329),
+    ("openvietgis_dev", 54329),
+    ("openvietgis_test", 54330),
+];
+
+/// Host, explicit port and database of a `postgresql://` / `postgres://` URL, parsed as
+/// strictly as `tools/ovg-ops/src/testdb.rs::parse_url`: no query (`?`), fragment or
+/// backslash anywhere, no raw second `@` in the userinfo, no `%`, whitespace or control
+/// characters in the host or database. `None` for anything ambiguous.
+fn strict_target(url: &str) -> Option<(String, Option<u16>, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "postgresql" | "postgres") || rest.contains(['#', '\\', '?']) {
+        return None;
+    }
+    let (authority, tail) = rest.split_at(rest.find('/')?);
+    let hostport = match authority.rfind('@') {
+        Some(at) => {
+            if authority[..at].contains('@') {
+                return None;
+            }
+            &authority[at + 1..]
+        }
+        None => authority,
+    };
+    let (host, port_text) = if let Some(inner) = hostport.strip_prefix('[') {
+        let close = inner.rfind(']')?;
+        let after = &inner[close + 1..];
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        (&inner[..close], port)
+    } else {
+        match hostport.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (hostport, None),
+        }
+    };
+    let port = match port_text {
+        Some(text) if !text.is_empty() => Some(text.parse::<u16>().ok()?),
+        _ => None,
+    };
+    let database = tail.strip_prefix('/')?;
+    let odd = |text: &str| text.chars().any(|c| c.is_whitespace() || c.is_control());
+    if host.is_empty()
+        || database.is_empty()
+        || host.contains('%')
+        || database.contains(['/', '%'])
+        || odd(host)
+        || odd(database)
+    {
+        return None;
+    }
+    Some((host.to_owned(), port, database.to_owned()))
+}
+
+/// True only for the dev compose cluster: host exactly `localhost`, `127.0.0.1` or `::1`
+/// (`[::1]` in the URL), an explicit port, and a (database, port) pair from
+/// `DEV_DATABASE_PORTS`. Anything else, including a tunnel to a real server on another
+/// port or a prod-looking host, is not a local dev target whatever the environment says.
+pub fn is_local_dev_target(url: &str) -> bool {
+    let Some((host, Some(port), database)) = strict_target(url) else {
+        return false;
+    };
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
+        && DEV_DATABASE_PORTS
+            .iter()
+            .any(|(name, dev_port)| *name == database && *dev_port == port)
+}
+
 /// Owner/migration connection URL, failing closed: only `development`/`test` may fall back
-/// to OPENVIETGIS_DATABASE_URL / DATABASE_URL; every other environment value needs the
-/// explicit migration URL. The restricted runtime role never migrates.
+/// to OPENVIETGIS_DATABASE_URL / DATABASE_URL, and only when that URL is the local dev
+/// compose database (`is_local_dev_target`); every other case needs the explicit migration
+/// URL. The restricted runtime role never migrates.
 pub fn database_url_from_env(get: impl Fn(&str) -> Option<String>) -> Result<String> {
     let non_empty = |name: &str| get(name).filter(|v| !v.is_empty());
     let local = is_dev_or_test(get("OPENVIETGIS_ENVIRONMENT").as_deref());
-    let raw =
-        match non_empty("OPENVIETGIS_MIGRATION_DATABASE_URL") {
-            Some(url) => url,
-            None if !local => return Err(MigrationError::new(
+    let (raw, fallback) = match non_empty("OPENVIETGIS_MIGRATION_DATABASE_URL") {
+        Some(url) => (url, false),
+        None if !local => {
+            return Err(MigrationError::new(
                 "OPENVIETGIS_MIGRATION_DATABASE_URL is required unless OPENVIETGIS_ENVIRONMENT \
                  is exactly development or test",
-            )),
-            None => non_empty("OPENVIETGIS_DATABASE_URL")
+            ))
+        }
+        None => (
+            non_empty("OPENVIETGIS_DATABASE_URL")
                 .or_else(|| non_empty("DATABASE_URL"))
                 .ok_or_else(|| MigrationError::new("no migration database URL is configured"))?,
-        };
+            true,
+        ),
+    };
     // SQLAlchemy URLs carry a driver suffix that libpq style parsers reject.
     let url = raw.replacen("postgresql+psycopg://", "postgresql://", 1);
+    if fallback && !is_local_dev_target(&url) {
+        return Err(MigrationError::new(
+            "the fallback database URL is not the local dev compose database; \
+             set OPENVIETGIS_MIGRATION_DATABASE_URL",
+        ));
+    }
     let options = PgConnectOptions::from_str(&url)
         .map_err(|_| MigrationError::new("migration database URL is invalid"))?;
     if options.get_username() == RUNTIME_ROLE {
@@ -921,15 +1010,18 @@ pub fn database_name(url: &str) -> Result<String> {
         .ok_or_else(|| MigrationError::new("migration database URL names no database"))
 }
 
-/// What a run may destroy. A downgrade outside `development`/`test` needs the caller to
-/// name the database it means to roll back (`--allow-destructive <database name>`).
+/// What a run may destroy. A downgrade needs the caller to name the database it means to
+/// roll back (`--allow-destructive <database name>`) unless the target really is the local
+/// dev compose database AND the environment says development/test.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
-    /// OPENVIETGIS_ENVIRONMENT as given; only the exact dev/test values relax the rule.
+    /// OPENVIETGIS_ENVIRONMENT as given (informational; it never relaxes the rule alone).
     pub environment: Option<String>,
     /// Database name taken from the migration URL (never the URL itself).
     pub database: Option<String>,
     pub allow_destructive: Option<String>,
+    /// `is_dev_or_test(environment)` AND `is_local_dev_target(url)`, decided at `new`.
+    pub local_dev: bool,
 }
 
 impl Policy {
@@ -939,16 +1031,17 @@ impl Policy {
         allow_destructive: Option<String>,
     ) -> Result<Self> {
         Ok(Self {
+            local_dev: is_dev_or_test(environment.as_deref()) && is_local_dev_target(url),
             environment,
             database: Some(database_name(url)?),
             allow_destructive,
         })
     }
 
-    /// Refuse unless dev/test or the confirmation equals the URL's database name. The
-    /// message never carries the URL.
+    /// Refuse unless the target is the local dev database in a dev/test environment, or the
+    /// confirmation equals the URL's database name. The message never carries the URL.
     pub fn authorize_destructive(&self) -> Result<()> {
-        if is_dev_or_test(self.environment.as_deref()) {
+        if self.local_dev {
             return Ok(());
         }
         match (&self.database, &self.allow_destructive) {
@@ -956,9 +1049,10 @@ impl Policy {
                 Ok(())
             }
             _ => Err(MigrationError::new(
-                "refused: a downgrade outside OPENVIETGIS_ENVIRONMENT=development|test needs \
-                 --allow-destructive <database name>, and the value must equal the database \
-                 name of the migration URL",
+                "refused: a downgrade needs --allow-destructive <database name> (equal to the \
+                 database name of the migration URL) unless the target is the local dev compose \
+                 database (localhost, 127.0.0.1 or [::1] on its published port) and \
+                 OPENVIETGIS_ENVIRONMENT is exactly development or test",
             )),
         }
     }
@@ -1467,14 +1561,24 @@ mod tests {
             ))
             .is_ok());
         }
+        // Even then the fallback must be the local dev compose database: a prod-looking
+        // URL is refused, and so is a local one on the wrong port or database.
+        let local = "postgresql+psycopg://owner:pw@localhost:54330/openvietgis_test";
         for environment in ["development", "test"] {
-            assert!(database_url_from_env(env_with(
-                environment,
-                "OPENVIETGIS_DATABASE_URL",
-                owner
-            ))
-            .is_ok());
-            assert!(database_url_from_env(env_with(environment, "DATABASE_URL", owner)).is_ok());
+            for name in ["OPENVIETGIS_DATABASE_URL", "DATABASE_URL"] {
+                assert!(database_url_from_env(env_with(environment, name, local)).is_ok());
+                for bad in [
+                    owner,
+                    "postgresql://owner:pw@localhost:5432/openvietgis_test",
+                    "postgresql://owner:pw@localhost:54330/openvietgis",
+                    "postgresql://owner:pw@db.example.com:54330/openvietgis_test",
+                ] {
+                    assert!(
+                        database_url_from_env(env_with(environment, name, bad)).is_err(),
+                        "{bad} must not be a fallback"
+                    );
+                }
+            }
         }
         // Unset environment is not a local context.
         assert!(database_url_from_env(env(&[("OPENVIETGIS_DATABASE_URL", owner)])).is_err());
@@ -1504,11 +1608,14 @@ mod tests {
             )
             .unwrap()
         };
-        // Dev and test (exact values) need no confirmation.
-        assert!(policy(Some("development"), None)
-            .authorize_destructive()
-            .is_ok());
-        assert!(policy(Some("test"), None).authorize_destructive().is_ok());
+        // `url` is not the dev compose database, so even the exact development/test values
+        // do not relax the rule: the environment string is self-declared.
+        for environment in [Some("development"), Some("test")] {
+            assert!(policy(environment, None).authorize_destructive().is_err());
+            assert!(policy(environment, Some("ovg_live"))
+                .authorize_destructive()
+                .is_ok());
+        }
         // Everything else is refused without it, including unset and near-misses.
         for environment in [
             Some("production"),
@@ -1537,6 +1644,93 @@ mod tests {
         assert!(!message.contains("ovg_live"));
         // The default policy (used by dry runs and status) refuses a destructive run.
         assert!(Policy::default().authorize_destructive().is_err());
+    }
+
+    #[test]
+    fn dev_test_relaxation_needs_the_local_dev_compose_target() {
+        let policy = |environment: Option<&str>, url: &str, allow: Option<&str>| {
+            Policy::new(environment.map(str::to_owned), url, allow.map(str::to_owned)).unwrap()
+        };
+        // The compose table, on the loopback names, with the exact dev/test environment.
+        for url in [
+            "postgresql://o:pw@127.0.0.1:54330/openvietgis_test",
+            "postgresql://o:pw@localhost:54330/openvietgis_test",
+            "postgresql://o:pw@localhost:54329/openvietgis",
+            "postgres://o:pw@localhost:54329/openvietgis_dev",
+            "postgresql://o:pw@[::1]:54329/openvietgis",
+        ] {
+            for environment in ["development", "test"] {
+                assert!(
+                    policy(Some(environment), url, None)
+                        .authorize_destructive()
+                        .is_ok(),
+                    "{url} / {environment}"
+                );
+            }
+            // The environment string alone is never enough, whatever the target.
+            for environment in [None, Some("production"), Some("Test")] {
+                assert!(policy(environment, url, None)
+                    .authorize_destructive()
+                    .is_err());
+            }
+        }
+        // A prod-looking host or a non-loopback address is refused even with environment=test,
+        // with the compose port and database name; only the explicit flag lets it through.
+        for url in [
+            "postgresql://o:pw@db.example.com:54330/openvietgis_test",
+            "postgresql://o:pw@10.0.0.5:54329/openvietgis",
+            "postgresql://o:pw@localhost.example.com:54329/openvietgis",
+            "postgresql://o:pw@0.0.0.0:54329/openvietgis",
+        ] {
+            let refused = policy(Some("test"), url, None);
+            assert!(refused.authorize_destructive().is_err(), "{url}");
+        }
+        let name = "openvietgis_test";
+        assert!(
+            policy(
+                Some("test"),
+                "postgresql://o:pw@db.example.com:54330/openvietgis_test",
+                Some(name)
+            )
+            .authorize_destructive()
+            .is_ok()
+        );
+        // Wrong port, default port, no port, or a database on the other compose port.
+        for url in [
+            "postgresql://o:pw@localhost:5432/openvietgis_test",
+            "postgresql://o:pw@localhost:54329/openvietgis_test",
+            "postgresql://o:pw@localhost:54330/openvietgis",
+            "postgresql://o:pw@localhost/openvietgis_test",
+            "postgresql://o:pw@localhost:54330/ovg_live",
+        ] {
+            assert!(
+                policy(Some("test"), url, None).authorize_destructive().is_err(),
+                "{url}"
+            );
+        }
+        // Ambiguous URLs are never local: query, fragment, backslash, escapes, second `@`.
+        for url in [
+            "postgresql://o:pw@localhost:54330/openvietgis_test?host=db.example.com",
+            "postgresql://o:pw@localhost:54330/openvietgis_test?",
+            "postgresql://o:pw@localhost:54330/openvietgis_test#x",
+            "postgresql://o:pw@localhost:54330\\@db.example.com/openvietgis_test",
+            "postgresql://o:pw@lo%63alhost:54330/openvietgis_test",
+            "postgresql://o:pw@localhost:54330/openvietgis%5Ftest",
+            "mysql://o:pw@localhost:54330/openvietgis_test",
+            "postgresql://o:pw@localhost@db.example.com:54329/openvietgis",
+        ] {
+            assert!(!is_local_dev_target(url), "{url}");
+        }
+        // The refusal still never carries the URL.
+        let message = policy(
+            Some("test"),
+            "postgresql://o:secret@db.example.com:54330/openvietgis_test",
+            None,
+        )
+        .authorize_destructive()
+        .unwrap_err()
+        .to_string();
+        assert!(!message.contains("secret") && !message.contains("db.example.com"));
     }
 
     #[test]

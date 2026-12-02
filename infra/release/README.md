@@ -117,12 +117,17 @@ test coverage, not proof of a successful GHCR build, staging run or live rollout
 
 Migration runner guards (`ovg-migrate`): only the exact `OPENVIETGIS_ENVIRONMENT`
 values `development` and `test` may fall back to `OPENVIETGIS_DATABASE_URL` /
-`DATABASE_URL`; any other value (unset, `production`, a typo such as `prod`)
-requires `OPENVIETGIS_MIGRATION_DATABASE_URL`. A local `pnpm db:migrate` therefore
-needs `OPENVIETGIS_ENVIRONMENT=development` exported. Outside those two values an
-applied downgrade (any target, `base` included, for Core and for `modules`) is
-refused unless `--allow-destructive <database name>` equals the database name in the
-migration URL; the refusal never prints the URL. Scripts are scanned statement by
+`DATABASE_URL`, and only when that URL is the local dev compose database; any other
+value (unset, `production`, a typo such as `prod`) requires
+`OPENVIETGIS_MIGRATION_DATABASE_URL`. A local `pnpm db:migrate` therefore needs
+`OPENVIETGIS_ENVIRONMENT=development` exported. The environment string is
+self-declared, so it never relaxes the downgrade guard by itself: an applied downgrade
+(any target, `base` included, for Core and for `modules`) is refused unless
+`--allow-destructive <database name>` equals the database name in the migration URL,
+except for the local dev compose database (host `localhost`, `127.0.0.1` or `[::1]`;
+`openvietgis` / `openvietgis_dev` on port 54329, `openvietgis_test` on 54330) with
+`OPENVIETGIS_ENVIRONMENT` exactly `development` or `test`; the refusal never prints
+the URL. Scripts are scanned statement by
 statement and may not contain transaction control or psql meta commands, and the
 runner aborts if a script changes the transaction. `modules` refuses a module whose
 directory, manifest or SQL history resolves outside `--modules-dir`.
