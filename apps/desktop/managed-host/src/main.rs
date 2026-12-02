@@ -56,8 +56,14 @@ fn run() -> Result<(), ()> {
     };
     let mut handler = workspace.into_handler().map_err(|_| ())?;
     let served = ipc::serve(&mut input, &mut io::stdout().lock(), &mut handler).map_err(|_| ());
-    // Only an accepted Unlink leaves anything to do: a bounded in-memory server revoke.
-    handler.finish_revoke();
+    // Only an accepted Unlink leaves anything to do: a bounded in-memory server revoke. The reply has been written,
+    // so release the protocol pipes first; otherwise the parent would wait on a process that only lingers for
+    // retries while the server is unreachable.
+    if handler.revoke_pending() {
+        drop(input);
+        platform::release_pipes();
+        handler.finish_revoke();
+    }
     served
 }
 #[cfg(not(target_os = "windows"))]
