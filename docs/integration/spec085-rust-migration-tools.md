@@ -109,7 +109,6 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 | `tools/benchmark/rust-platform/benchmark_runner.py` | library oracle | imported by 30 `tests/rust-parity/*.py` (seed, Alembic, load) and parsed by `infra/rust-platform/tests/test_safety.py` | the parity tests are pinned to the archived ref or removed (lane 08) |
 | `tools/smoke_qgis_native.py`, `tools/tests/test_managed_*`, `test_qgis_*` | QGIS host binding | mandatory exception: the QGIS plugin API is Python | never, unless QGIS offers a non-Python binding |
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
-| `tools/benchmark/spec066/mcp-contract-parity.py` | MCP parity probe | lane 04 owns it | lane 04 |
 | `tools/__init__.py` | package marker | the retained modules above import `tools.*` | the last of them is removed |
 
 ## Shared-file edits for the coordinator
