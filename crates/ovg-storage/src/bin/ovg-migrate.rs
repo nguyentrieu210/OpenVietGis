@@ -144,14 +144,42 @@ async fn connect(args: &Args) -> Result<(PgConnection, Policy), String> {
     Ok((conn, policy))
 }
 
+/// Authorize an applied bridge downgrade and return the database it was authorized for, in
+/// SQLAlchemy spelling. The bridge cannot plan, so any applied downgrade counts as destructive.
+fn authorize_bridge(args: &Args, direction: Direction) -> Result<Option<String>, String> {
+    if !args.apply || direction != Direction::Down {
+        return Ok(None);
+    }
+    policy_from_env(args)?
+        .authorize_destructive()
+        .map_err(|e| e.to_string())?;
+    let url = database_url_from_env(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
+    let pinned = match url.split_once("://") {
+        Some(("postgres" | "postgresql", rest)) => format!("postgresql+psycopg://{rest}"),
+        _ => url.clone(),
+    };
+    Ok(Some(pinned))
+}
+
 /// Run an external bridge command (no shell involved); a dry run only prints it.
-fn bridge_command(apply: bool, program: &str, argv: &[String]) -> Result<(), String> {
+/// `database_url` pins the child (environment only, never printed): the Python settings also
+/// read `.env`, so without it a downgrade could reach another database than the authorized one.
+fn bridge_command(
+    apply: bool,
+    program: &str,
+    argv: &[String],
+    database_url: Option<&str>,
+) -> Result<(), String> {
     if !apply {
         println!("dry run, would execute: {program} {}", argv.join(" "));
         return Ok(());
     }
-    let status = Command::new(program)
-        .args(argv)
+    let mut command = Command::new(program);
+    command.args(argv);
+    if let Some(url) = database_url {
+        command.env("OPENVIETGIS_MIGRATION_DATABASE_URL", url);
+    }
+    let status = command
         .status()
         .map_err(|e| format!("cannot start {program}: {e}"))?;
     if status.success() {
@@ -163,14 +191,9 @@ fn bridge_command(apply: bool, program: &str, argv: &[String]) -> Result<(), Str
 
 /// Compatibility bridge: the historical Alembic runner for Core.
 fn bridge(args: &Args, direction: Direction, target: &str) -> Result<(), String> {
-    // The bridge cannot plan, so any applied downgrade counts as destructive.
-    if args.apply && direction == Direction::Down {
-        policy_from_env(args)?
-            .authorize_destructive()
-            .map_err(|e| e.to_string())?;
-    }
+    let url = authorize_bridge(args, direction)?;
     let argv = alembic_args(&args.alembic_ini, direction, target);
-    bridge_command(args.apply, &args.alembic_bin, &argv)
+    bridge_command(args.apply, &args.alembic_bin, &argv, url.as_deref())
 }
 
 fn parse_direction(command: &str) -> Direction {
@@ -247,16 +270,20 @@ async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
                     args.engine.as_str()
                 };
                 if engine == "alembic" && action != "status" {
-                    if direction == Direction::Down && target_text != "base" {
-                        return Err("the Alembic module bridge only downgrades to base".into());
+                    // migrate.py takes no revision: never run further than was asked.
+                    let supported = match direction {
+                        Direction::Up => matches!(target_text, "head" | "heads"),
+                        Direction::Down => target_text == "base",
+                    };
+                    if !supported {
+                        return Err(
+                            "the Alembic module bridge only upgrades to head or downgrades to base"
+                                .into(),
+                        );
                     }
-                    if args.apply && direction == Direction::Down {
-                        policy_from_env(args)?
-                            .authorize_destructive()
-                            .map_err(|e| e.to_string())?;
-                    }
+                    let url = authorize_bridge(args, direction)?;
                     let argv = module_bridge_args(&args.modules_dir, &module.key, direction);
-                    bridge_command(args.apply, &args.python_bin, &argv)?;
+                    bridge_command(args.apply, &args.python_bin, &argv, url.as_deref())?;
                     continue;
                 }
                 if conn.is_none() {
