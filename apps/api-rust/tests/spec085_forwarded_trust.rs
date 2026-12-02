@@ -62,17 +62,18 @@ fn infra(relative: &str) -> String {
 }
 
 #[test]
-fn gateways_overwrite_forwarded_headers_instead_of_appending_client_values() {
+fn gateways_extend_the_chain_only_for_the_pinned_edge_subnet() {
     for file in [
         "infra/rust-platform/native-gateway.conf",
         "infra/prod/nginx.conf",
     ] {
         let text = infra(file);
-        assert!(
-            !text.contains("$proxy_add_x_forwarded_for"),
-            "{file} must not append a client-supplied X-Forwarded-For"
-        );
-        assert!(text.contains("proxy_set_header X-Forwarded-For $remote_addr;"));
+        // Appending is allowed only through the trusted-peer map; a bare append would let any
+        // caller forge the chain, and the whole 172.16.0.0/12 range is far wider than the subnet.
+        assert_eq!(text.matches("$proxy_add_x_forwarded_for").count(), 1);
+        assert!(text.contains("1 $proxy_add_x_forwarded_for;\n    default $remote_addr;"));
+        assert!(text.contains("proxy_set_header X-Forwarded-For $ovg_forwarded_for;"));
+        assert!(!text.contains("172.16.0.0/12"));
         assert!(text.contains("proxy_set_header X-Real-IP $remote_addr;"));
         assert!(text.contains("proxy_set_header X-Forwarded-Proto $ovg_forwarded_proto;"));
     }

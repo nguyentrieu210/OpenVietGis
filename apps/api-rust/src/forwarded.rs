@@ -21,24 +21,25 @@ impl TrustedProxies {
         Self::parse("127.0.0.0/8,::1")
     }
 
-    /// Parse IPs or CIDRs. An invalid entry is dropped, so a typo trusts less, never more.
+    /// Parse IPs or CIDRs. An invalid entry is dropped (and logged by position, never by
+    /// value), so a typo trusts less, never more.
     #[must_use]
     pub fn parse(list: &str) -> Self {
-        let entries = list
+        let mut entries = Vec::new();
+        for (index, entry) in list
             .split(',')
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
-            .filter_map(|entry| {
-                let (address, prefix) = match entry.split_once('/') {
-                    Some((address, prefix)) => (address, Some(prefix.parse::<u8>().ok()?)),
-                    None => (entry, None),
-                };
-                let address = address.parse::<IpAddr>().ok()?.to_canonical();
-                let max = if address.is_ipv4() { 32 } else { 128 };
-                let prefix = prefix.unwrap_or(max);
-                (prefix <= max).then_some((address, prefix))
-            })
-            .collect();
+            .enumerate()
+        {
+            match parse_entry(entry) {
+                Some(parsed) => entries.push(parsed),
+                None => tracing::warn!(
+                    position = index + 1,
+                    "ignoring invalid OPENVIETGIS_TRUSTED_PROXIES entry"
+                ),
+            }
+        }
         Self(entries)
     }
 
@@ -59,6 +60,17 @@ impl TrustedProxies {
     }
 }
 
+fn parse_entry(entry: &str) -> Option<(IpAddr, u8)> {
+    let (address, prefix) = match entry.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix.parse::<u8>().ok()?)),
+        None => (entry, None),
+    };
+    let address = address.parse::<IpAddr>().ok()?.to_canonical();
+    let max = if address.is_ipv4() { 32 } else { 128 };
+    let prefix = prefix.unwrap_or(max);
+    (prefix <= max).then_some((address, prefix))
+}
+
 impl Default for TrustedProxies {
     fn default() -> Self {
         Self::loopback()
@@ -75,37 +87,6 @@ fn last_token(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::trim)
         .rfind(|token| !token.is_empty())
         .map(str::to_owned)
-}
-
-/// Client address for audit and rate limiting. A direct (untrusted) peer is returned as is and
-/// its `X-Forwarded-For` is ignored; a trusted proxy lets the chain be walked from the right to
-/// the first address that is not itself a trusted proxy. A malformed chain falls back to the peer.
-#[must_use]
-pub fn client_ip(
-    peer: Option<IpAddr>,
-    headers: &HeaderMap,
-    trusted: &TrustedProxies,
-) -> Option<IpAddr> {
-    let peer = peer?.to_canonical();
-    if !trusted.contains(peer) {
-        return Some(peer);
-    }
-    let hops: Vec<&str> = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .collect();
-    for hop in hops.into_iter().rev() {
-        match hop.parse::<IpAddr>() {
-            Ok(ip) if trusted.contains(ip) => {}
-            Ok(ip) => return Some(ip.to_canonical()),
-            Err(_) => return Some(peer),
-        }
-    }
-    Some(peer)
 }
 
 /// Request scheme: `https` only when a trusted proxy says so. Used for URLs echoed to clients;
@@ -155,6 +136,21 @@ mod tests {
     }
 
     #[test]
+    fn invalid_entries_are_dropped_one_by_one() {
+        assert_eq!(parse_entry("10.0.0.0/40"), None);
+        assert_eq!(parse_entry("bogus"), None);
+        assert_eq!(parse_entry("10.0.0.0/x"), None);
+        assert_eq!(parse_entry("10.0.0.1"), Some((ip("10.0.0.1"), 32)));
+        // Two bad entries between good ones leave exactly the good ones.
+        assert_eq!(
+            TrustedProxies::parse("1.1.1.1, nope, 2.2.2.2/33, 3.3.3.3")
+                .0
+                .len(),
+            2
+        );
+    }
+
+    #[test]
     fn default_trusts_only_loopback() {
         let trusted = TrustedProxies::default();
         assert!(trusted.contains(ip("127.0.0.1")));
@@ -171,42 +167,14 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_peer_cannot_set_the_client_address_or_scheme() {
+    fn untrusted_peer_cannot_set_the_scheme() {
         let trusted = TrustedProxies::default();
-        let spoof = headers(&[
-            ("x-forwarded-for", "198.51.100.7"),
-            ("x-forwarded-proto", "https"),
-        ]);
-        let peer = Some(ip("203.0.113.9"));
-        assert_eq!(client_ip(peer, &spoof, &trusted), peer);
-        assert_eq!(request_scheme(peer, &spoof, &trusted), "http");
+        let spoof = headers(&[("x-forwarded-proto", "https")]);
+        assert_eq!(
+            request_scheme(Some(ip("203.0.113.9")), &spoof, &trusted),
+            "http"
+        );
         assert_eq!(request_scheme(None, &spoof, &trusted), "http");
-        assert_eq!(client_ip(None, &spoof, &trusted), None);
-    }
-
-    #[test]
-    fn trusted_proxy_chain_is_walked_from_the_right() {
-        let trusted = TrustedProxies::parse("127.0.0.1, 10.0.0.2");
-        // The client prepends a forged hop; the nearest untrusted address still wins.
-        let chain = headers(&[("x-forwarded-for", "9.9.9.9, 198.51.100.7, 10.0.0.2")]);
-        assert_eq!(
-            client_ip(Some(ip("127.0.0.1")), &chain, &trusted),
-            Some(ip("198.51.100.7"))
-        );
-        let plain = headers(&[("x-forwarded-for", "198.51.100.7")]);
-        assert_eq!(
-            client_ip(Some(ip("127.0.0.1")), &plain, &trusted),
-            Some(ip("198.51.100.7"))
-        );
-    }
-
-    #[test]
-    fn malformed_or_missing_chain_falls_back_to_the_proxy_peer() {
-        let trusted = TrustedProxies::default();
-        let peer = Some(ip("127.0.0.1"));
-        let garbage = headers(&[("x-forwarded-for", "not-an-ip")]);
-        assert_eq!(client_ip(peer, &garbage, &trusted), peer);
-        assert_eq!(client_ip(peer, &HeaderMap::new(), &trusted), peer);
     }
 
     #[test]

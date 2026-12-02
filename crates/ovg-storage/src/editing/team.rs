@@ -22,6 +22,10 @@ const TASK_COLS: &str = "id,creator_id,creator_name,assignee_id,assignee_name,ti
 const LEASE_COLS: &str = "source_id,feature_id,actor_id,actor_name,expires_at";
 /// Most features one feature-set lease request may name.
 pub const MAX_LEASE_SET: usize = 100;
+/// Most live leases one actor may hold in a project through feature-set requests.
+pub const MAX_ACTIVE_LEASES_PER_ACTOR: i64 = 500;
+/// How long a feature-set lease call waits for the source row lock before failing as busy.
+const LEASE_LOCK_TIMEOUT_MS: u32 = 2000;
 
 type MessageAnchor = (Option<Uuid>, Option<String>, Option<f64>, Option<f64>);
 type SourceState = (String, String, String, String);
@@ -102,6 +106,21 @@ fn lease_set_ids(features: &[String]) -> Result<Vec<String>, EditError> {
         }
     }
     Ok(ids)
+}
+
+/// A lock timeout or deadlock victim is a retryable 503, not a server fault.
+fn lease_db_error(error: sqlx::Error) -> EditError {
+    match error.as_database_error().and_then(|e| e.code()).as_deref() {
+        Some("55P03" | "40P01") => {
+            platform(503, "LIFECYCLE_BUSY", "the project is busy; retry shortly")
+        }
+        _ => db_error(error),
+    }
+}
+
+fn lease_cap_exceeded(held_elsewhere: i64, requested: usize) -> bool {
+    held_elsewhere.saturating_add(i64::try_from(requested).unwrap_or(i64::MAX))
+        > MAX_ACTIVE_LEASES_PER_ACTOR
 }
 
 /// Features whose current lease belongs to someone else or to another token.
@@ -841,6 +860,7 @@ impl EditScope<'_> {
         self.authorize(Permission::Edit).await?;
         let ids = lease_set_ids(features)?;
         let (organization, project) = self.org_project();
+        self.limit_lease_wait().await?;
         let editable: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM spatial.data_sources
              WHERE organization_id=$1 AND project_id=$2 AND id=$3 AND lifecycle='active'
@@ -852,7 +872,7 @@ impl EditScope<'_> {
         .bind(source)
         .fetch_optional(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(lease_db_error)?;
         let present: i64 = if editable.is_some() {
             sqlx::query_scalar(
                 "SELECT count(*) FROM spatial.reference_features
@@ -865,7 +885,7 @@ impl EditScope<'_> {
             .bind(&ids)
             .fetch_one(&mut **self.tx.tx_mut())
             .await
-            .map_err(db_error)?
+            .map_err(lease_db_error)?
         } else {
             0
         };
@@ -882,7 +902,7 @@ impl EditScope<'_> {
         .bind(source)
         .execute(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(lease_db_error)?;
         let held: Vec<(String, Uuid, Uuid)> = sqlx::query_as(
             "SELECT feature_id, actor_id, token FROM collaboration.feature_edit_leases
              WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id = ANY($4)",
@@ -893,7 +913,7 @@ impl EditScope<'_> {
         .bind(&ids)
         .fetch_all(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(lease_db_error)?;
         let conflicts = lease_conflicts(&held, self.actor_id, token);
         if !conflicts.is_empty() {
             // Nothing has been written: the caller drops the transaction.
@@ -901,6 +921,27 @@ impl EditScope<'_> {
                 platform(409, "FEATURE_LOCKED", "feature already being edited")
                     .with_details(json!({ "feature_ids": conflicts })),
             );
+        }
+        let others: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM collaboration.feature_edit_leases
+             WHERE organization_id=$1 AND project_id=$2 AND actor_id=$3
+               AND expires_at>clock_timestamp()
+               AND NOT (source_id=$4 AND feature_id = ANY($5))",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(self.actor_id)
+        .bind(source)
+        .bind(&ids)
+        .fetch_one(&mut **self.tx.tx_mut())
+        .await
+        .map_err(lease_db_error)?;
+        if lease_cap_exceeded(others, ids.len()) {
+            return Err(platform(
+                429,
+                "LEASE_LIMIT_EXCEEDED",
+                format!("at most {MAX_ACTIVE_LEASES_PER_ACTOR} active leases per member"),
+            ));
         }
         let rows = sqlx::query(&format!(
             "INSERT INTO collaboration.feature_edit_leases (organization_id, project_id,
@@ -922,7 +963,7 @@ impl EditScope<'_> {
         .bind(token)
         .fetch_all(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(lease_db_error)?;
         if rows.len() != ids.len() {
             return Err(platform(
                 409,
@@ -942,6 +983,7 @@ impl EditScope<'_> {
         self.authorize(Permission::Edit).await?;
         let ids = lease_set_ids(features)?;
         let (organization, project) = self.org_project();
+        self.limit_lease_wait().await?;
         sqlx::query(
             "SELECT id FROM spatial.data_sources
              WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE",
@@ -951,7 +993,7 @@ impl EditScope<'_> {
         .bind(source)
         .execute(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?;
+        .map_err(lease_db_error)?;
         let released = sqlx::query(
             "DELETE FROM collaboration.feature_edit_leases
              WHERE organization_id=$1 AND project_id=$2 AND source_id=$3 AND feature_id = ANY($4)
@@ -965,9 +1007,19 @@ impl EditScope<'_> {
         .bind(token)
         .execute(&mut **self.tx.tx_mut())
         .await
-        .map_err(db_error)?
+        .map_err(lease_db_error)?
         .rows_affected();
         Ok(json!({ "released": true, "count": released }))
+    }
+
+    /// Fail fast instead of queueing behind another writer's source lock (transaction-local).
+    async fn limit_lease_wait(&mut self) -> Result<(), EditError> {
+        sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+            .bind(format!("{LEASE_LOCK_TIMEOUT_MS}ms"))
+            .execute(&mut **self.tx.tx_mut())
+            .await
+            .map_err(db_error)?;
+        Ok(())
     }
 
     async fn record_activity(
@@ -1500,6 +1552,19 @@ mod tests {
         assert_eq!(lease_conflicts(&held, me, token), vec!["b", "c"]);
         assert!(lease_conflicts(&held[..1], me, token).is_empty());
         assert!(lease_conflicts(&[], me, token).is_empty());
+    }
+
+    #[test]
+    fn lease_cap_counts_other_leases_plus_the_request() {
+        assert!(!lease_cap_exceeded(0, MAX_LEASE_SET));
+        assert!(!lease_cap_exceeded(MAX_ACTIVE_LEASES_PER_ACTOR - 1, 1));
+        assert!(lease_cap_exceeded(MAX_ACTIVE_LEASES_PER_ACTOR, 1));
+        assert!(lease_cap_exceeded(
+            MAX_ACTIVE_LEASES_PER_ACTOR - 99,
+            MAX_LEASE_SET
+        ));
+        // The cap fits at least five full sets, so ordinary bulk use is never blocked.
+        assert!(MAX_ACTIVE_LEASES_PER_ACTOR >= 5 * i64::try_from(MAX_LEASE_SET).unwrap());
     }
 
     #[test]
