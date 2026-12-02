@@ -184,24 +184,28 @@ async fn every_org_table_is_forced_rls_with_an_org_policy() {
     let url = std::env::var("OVG085_TEST_MIGRATION_URL").expect("disposable database URL");
     let set = RevisionSet::load_dir(&sql_dir()).expect("load revisions");
     let mut conn = PgConnection::connect(&url).await.expect("connect");
-    // Upgrade only, so the scratch URL needs no destructive confirmation; it is named anyway
-    // because the environment string alone never relaxes the runner's guard.
+    // The scratch database name is the explicit confirmation for the downgrade below; the
+    // environment string alone never relaxes the runner's guard.
     let name = database_name(&url).expect("database name");
     let policy = Policy::new(Some("test".into()), &url, Some(name)).expect("policy");
-    run(
-        &mut conn,
-        &set,
-        "ovg085_rls_inventory_version",
-        Direction::Up,
-        &Target::Head,
-        true,
-        &policy,
-    )
-    .await
-    .expect("upgrade to head");
+    let table = "ovg085_rls_inventory_version";
+    run(&mut conn, &set, table, Direction::Up, &Target::Head, true, &policy)
+        .await
+        .expect("upgrade to head");
 
+    // Collect every failure first (no panic in between), then always leave the scratch
+    // database empty again: the migration_runner / project_publish round trips expect that.
+    let failures = inventory_failures(&mut conn).await;
+    let down = run(&mut conn, &set, table, Direction::Down, &Target::Base, true, &policy).await;
+
+    assert!(failures.is_empty(), "tenant isolation gaps:\n{}", failures.join("\n"));
+    down.expect("downgrade back to base");
+}
+
+/// Every problem found in the migrated database; never panics, so the caller can clean up.
+async fn inventory_failures(conn: &mut PgConnection) -> Vec<String> {
     let schemas: Vec<String> = SCHEMAS.iter().map(|s| (*s).to_owned()).collect();
-    let rows: Vec<(String, String, bool, bool, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, bool, bool, i64, i64)> = match sqlx::query_as(
         "SELECT n.nspname::text, c.relname::text, c.relrowsecurity, c.relforcerowsecurity,
                 (SELECT count(*) FROM pg_policies p
                   WHERE p.schemaname = n.nspname AND p.tablename = c.relname
@@ -218,9 +222,12 @@ async fn every_org_table_is_forced_rls_with_an_org_policy() {
           ORDER BY 1, 2",
     )
     .bind(&schemas)
-    .fetch_all(&mut conn)
+    .fetch_all(&mut *conn)
     .await
-    .expect("inventory query");
+    {
+        Ok(rows) => rows,
+        Err(error) => return vec![format!("inventory query failed: {error}")],
+    };
 
     let mut checked = Vec::new();
     let mut skipped = Vec::new();
@@ -244,25 +251,32 @@ async fn every_org_table_is_forced_rls_with_an_org_policy() {
         checked.push(qualified);
     }
     println!("org-scoped tables checked: {checked:?}\nallowlisted (no RLS): {skipped:?}");
-    assert!(failures.is_empty(), "tenant isolation gaps:\n{}", failures.join("\n"));
     for expected in CREATED_BY_0066_0071 {
-        assert!(
-            checked.iter().chain(&skipped).any(|t| t == expected),
-            "{expected} not found in the migrated database"
-        );
+        if !checked.iter().chain(&skipped).any(|t| t == expected) {
+            failures.push(format!("{expected} not found in the migrated database"));
+        }
     }
 
     // The runtime role may only read and append region history.
-    let privileges: Vec<(String, bool)> = sqlx::query_as(
+    let privileges: Result<Vec<(String, bool)>, _> = sqlx::query_as(
         "SELECT p, has_table_privilege('openvietgis_runtime', 'gis_access.region_revisions', p)
            FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'])
                 AS t(p)",
     )
-    .fetch_all(&mut conn)
-    .await
-    .expect("privilege query");
-    for (privilege, held) in privileges {
-        let expected = matches!(privilege.as_str(), "SELECT" | "INSERT");
-        assert_eq!(held, expected, "runtime role {privilege} on gis_access.region_revisions");
+    .fetch_all(&mut *conn)
+    .await;
+    match privileges {
+        Ok(privileges) => {
+            for (privilege, held) in privileges {
+                let expected = matches!(privilege.as_str(), "SELECT" | "INSERT");
+                if held != expected {
+                    failures.push(format!(
+                        "runtime role {privilege} on gis_access.region_revisions is {held}, expected {expected}"
+                    ));
+                }
+            }
+        }
+        Err(error) => failures.push(format!("privilege query failed: {error}")),
     }
+    failures
 }
