@@ -185,6 +185,53 @@ mod tests {
         assert!(call(&c, "gis_get_layer", &json!({})).await.is_err());
         assert!(call(&c, "gis_changeset", &json!({})).await.is_err());
     }
+    // Ported from the retired Python test_mcp (oracle: backup/085-before-python-retirement-20261202).
+    // Loopback HTTP fixtures build Settings directly; production Settings::new still demands HTTPS.
+    async fn serve(router: axum::Router) -> GisClient {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
+        GisClient::new(Settings { api_base: base, organization_id: ORG.parse().unwrap(), project_id: PROJECT.parse().unwrap(), token: "test-credential".into() }).unwrap()
+    }
+    const SCOPE: &str = "/api/v1/organizations/{org}/projects/{project}";
+    #[tokio::test]
+    async fn requests_are_scoped_to_the_configured_project_with_the_bearer_credential() {
+        use axum::{extract::{Path, Query}, http::HeaderMap, routing::get, Json};
+        let router = axum::Router::new().route(&format!("{SCOPE}/layers"), get(|Path((org, project)): Path<(String, String)>, h: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+            Json(json!({"org": org, "project": project, "auth": h["authorization"].to_str().unwrap(), "limit": q["limit"]}))
+        }));
+        let out = serve(router).await.layers(5, None).await.unwrap();
+        assert_eq!(out, json!({"org": ORG, "project": PROJECT, "auth": "Bearer test-credential", "limit": "5"}));
+    }
+    #[tokio::test]
+    async fn feature_pages_send_pins_and_explicit_wgs84() {
+        use axum::{extract::Query, routing::get, Json};
+        let router = axum::Router::new().route(&format!("{SCOPE}/layers/{{layer}}/features"), get(|Query(q): Query<std::collections::HashMap<String, String>>| async move { Json(json!(q)) }));
+        let out = serve(router).await.features(&Uuid::nil().to_string(), &"a".repeat(64), &"b".repeat(64), 20, None, false).await.unwrap();
+        assert_eq!((out["content_revision"].as_str(), out["schema_revision"].as_str()), (Some("a".repeat(64).as_str()), Some("b".repeat(64).as_str())));
+        assert_eq!((out["response_crs"].as_str(), out["include_geometry"].as_str()), (Some("4326"), Some("false")));
+    }
+    #[tokio::test]
+    async fn failures_are_closed_never_followed_and_never_echo_the_credential() {
+        use axum::{http::{header, StatusCode}, routing::get, Json};
+        use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+        for status in [302u16, 401, 403, 404, 409, 500] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let seen = calls.clone();
+            let router = axum::Router::new().route(SCOPE, get(move || { seen.fetch_add(1, Ordering::SeqCst); async move {
+                (StatusCode::from_u16(status).unwrap(), [(header::LOCATION, "https://evil.example/")], Json(json!({"secret": "test-credential"})))
+            }}));
+            let err = serve(router).await.project().await.unwrap_err().0;
+            assert!(err.contains(&format!("HTTP {status}")) && !err.contains("test-credential"), "{err}");
+            assert_eq!(calls.load(Ordering::SeqCst), 1, "redirect must not be followed or retried");
+        }
+    }
+    #[tokio::test]
+    async fn oversized_responses_are_rejected() {
+        use axum::routing::get;
+        let router = axum::Router::new().route(SCOPE, get(|| async { vec![b'x'; MAX_BYTES + 1] }));
+        assert!(serve(router).await.project().await.unwrap_err().0.contains("too large"));
+    }
     #[test]
     fn tool_surface_is_read_only_and_matches_the_legacy_names() {
         let names: Vec<_> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();

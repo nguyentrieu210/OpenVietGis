@@ -225,6 +225,11 @@ fn call(name:&str,request:Value)->Result<Value,Error>{Registry::new().call(name,
     assert!(call("gis_layout_save",layout).is_err());
     assert!(call("gis_plugin_records",json!({"extension_key":"../admin"})).is_err());
 }
+#[test]fn selection_results_are_sanitized_to_wgs84_geometry(){
+    let raw=json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[106.6,10.6],"secret":"x"},"attributes":{"private":"x"}});
+    assert_eq!(clean_result("map_selection",&raw).unwrap(),json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[106.6,10.6]}}));
+    assert!(clean_result("map_selection",&json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[0,0,0]}})).is_err());
+}
 #[test]fn changeset_validation(){
     let pin=json!({"layer_id":L,"content_revision":"a".repeat(64),"schema_revision":"b".repeat(64)});
     let create=json!({"op_type":"create","feature_id":"point_1","geometry":{"type":"Point","coordinates":[106,11]},"properties":{}});

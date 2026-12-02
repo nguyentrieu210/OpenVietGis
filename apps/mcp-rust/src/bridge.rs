@@ -164,6 +164,38 @@ mod tests {
         assert!(command_params("cad_select_handle", &json!({"document_id":doc,"version":21,"handle":"A"})).is_err());
         assert!(command_params("cad_select_handle", &json!({"document_id":"x","version":2,"handle":"A"})).is_err());
     }
+    // Ported from the retired Python test_bridge_client_and_mcp (oracle: backup/085-before-python-retirement-20261202).
+    #[tokio::test]
+    async fn client_polls_the_relay_with_the_bearer_token_until_done() {
+        use axum::{http::{HeaderMap, StatusCode}, routing::{get, post}, Json};
+        use std::sync::{atomic::{AtomicUsize, Ordering}, Arc};
+        let (session, token) = ("s".repeat(24), "a".repeat(43));
+        let bearer = format!("Bearer {token}");
+        let (b1, b2, polls) = (bearer.clone(), bearer, Arc::new(AtomicUsize::new(0)));
+        let router = axum::Router::new()
+            .route("/v1/sessions/{sid}/commands", post(move |h: HeaderMap| {
+                let ok = h["authorization"].to_str().is_ok_and(|v| v == b1);
+                async move { if ok { (StatusCode::CREATED, Json(json!({"command_id": "c".repeat(24)}))) } else { (StatusCode::NOT_FOUND, Json(json!({}))) } }
+            }))
+            .route("/v1/sessions/{sid}/commands/{cid}/result", get(move |h: HeaderMap| {
+                let ok = h["authorization"].to_str().is_ok_and(|v| v == b2);
+                let n = polls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    match (ok, n) {
+                        (false, _) => (StatusCode::NOT_FOUND, Json(json!({}))),
+                        (true, 0) => (StatusCode::OK, Json(json!({"state": "queued"}))),
+                        _ => (StatusCode::OK, Json(json!({"state": "done", "result": {"crs": "EPSG:4326"}}))),
+                    }
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = BridgeClient::new(BridgeSettings::new(&base, &session, &token, true).unwrap()).unwrap();
+        let out = call(&client, "gis_live_view", &json!({})).await.unwrap();
+        assert_eq!(out, json!({"acknowledged": true, "result": {"crs": "EPSG:4326"}}));
+        assert!(BridgeSettings::new("http://bridge.example/v1", &session, &token, false).is_err());
+    }
     #[test]
     fn tool_surface_matches_the_legacy_live_server() {
         let names: Vec<_> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();

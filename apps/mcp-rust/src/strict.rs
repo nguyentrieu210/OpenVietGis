@@ -54,4 +54,12 @@ mod tests {
         assert_eq!(object(deep.as_bytes()).unwrap_err().0, 422);
         assert_eq!(object(&vec![b' '; MAX_BODY + 1]).unwrap_err().0, 413);
     }
+    // Ported from the retired Python test_invalid_bridge_json (oracle: backup/085-before-python-retirement-20261202).
+    #[test]
+    fn rejects_non_finite_overflowing_and_pathologically_nested_numbers() {
+        let nested = format!(r#"{{"x":{}0{}}}"#, "[".repeat(1100), "]".repeat(1100));
+        for payload in [r#"{"x":NaN}"#, r#"{"x":1e999}"#, r#"{"x":1,"x":2}"#, nested.as_str()] {
+            assert_eq!(object(payload.as_bytes()).unwrap_err().0, 422, "{payload:.40}");
+        }
+    }
 }

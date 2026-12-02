@@ -141,6 +141,11 @@ fn unauthorized()->Response{
     if let Ok(v)=header::HeaderValue::from_str(&format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",cfg().origin)){r.headers_mut().insert(header::WWW_AUTHENTICATE,v);}
     r
 }
+/// poll/ping/prepare/close carry no required body (retired Python `optional_body` semantics): a non-JSON or empty request is `{}`.
+fn optional(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
+    if body.is_empty()||hdr(h,"content-type").split(';').next()!=Some("application/json"){return Ok(json!({}))}
+    parse(body,h)
+}
 fn parse(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
     if hdr(h,"content-type").split(';').next()!=Some("application/json"){return Err(Failure::new(415,"JSON required"))}
     openvietgis_mcp_rust::strict::object(body).map_err(|(status,msg)|Failure::new(status,msg))
@@ -225,7 +230,7 @@ async fn browser_identity(app:&App,h:&HeaderMap,id:Uuid)->Result<(Owner,String),
     Ok((fresh,token))
 }
 async fn browser_action(State(app):State<App>,Path((id,action)):Path<(Uuid,String)>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
-    let v=parse(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
+    let v=optional(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
     let now=app.now();let mut s=app.store()?;
     if let Some(mode)=v.get("workspace_mode").and_then(Value::as_str){s.set_mode(id,&token,&owner,mode,now)?;}
     let r=match action.as_str(){
@@ -236,7 +241,7 @@ async fn browser_action(State(app):State<App>,Path((id,action)):Path<(Uuid,Strin
     };Ok(respond(200,r))
 }
 async fn browser_command(State(app):State<App>,Path((id,cid,action)):Path<(Uuid,Uuid,String)>,h:HeaderMap,body:Bytes)->Result<Response,Failure>{
-    let v=parse(&body,&h)?;let(owner,token)=browser_identity(&app,&h,id).await?;
+    let v=if action=="ack"{parse(&body,&h)?}else{optional(&body,&h)?};let(owner,token)=browser_identity(&app,&h,id).await?;
     let now=app.now();let mut s=app.store()?;
     if let Some(mode)=v.get("workspace_mode").and_then(Value::as_str){s.set_mode(id,&token,&owner,mode,now)?;}
     let r=match action.as_str(){
@@ -858,6 +863,21 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         assert_eq!((origin.as_str(),host.as_str(),path.as_str()),("https://mcp.example:8443","mcp.example:8443","/mcp"));
         assert!(cfg().full_tools&&cfg().clients.len()==2,"tests run with the canonical default profile");
         assert_eq!(LIVE_TOOLS.len(),3);
+    }
+    // Ported from the retired Python test_same_origin_identity_and_restricted_scope (session-cookie boundary).
+    #[test]fn browser_guard_requires_trusted_origin_and_one_session_cookie(){
+        let mut h=HeaderMap::new();
+        h.insert("host",cfg().host.parse().unwrap());h.insert("origin",cfg().origin.parse().unwrap());h.insert("x-ovg-ai","1".parse().unwrap());
+        assert_eq!(browser_guard(&h).unwrap_err().status,401,"no cookie");
+        h.insert("cookie","ovg_session=alice".parse().unwrap());assert_eq!(browser_guard(&h).unwrap(),"alice");
+        h.insert("cookie","ovg_session=a; ovg_session=b".parse().unwrap());assert_eq!(browser_guard(&h).unwrap_err().status,401,"duplicate cookie");
+        h.insert("cookie","ovg_session=alice".parse().unwrap());h.remove("x-ovg-ai");assert_eq!(browser_guard(&h).unwrap_err().status,403,"missing AI marker");
+    }
+    // Ported from the retired Python test_invalid_token_dates: exp/iat are JSON integers only.
+    #[test]fn token_dates_must_be_integers(){
+        let base=json!({"iss":"i","sub":"s","scope":"gis:live","iat":1,"exp":2});
+        assert!(serde_json::from_value::<Claims>(base.clone()).is_ok());
+        for(k,v)in [("exp",json!("300")),("exp",json!(300.5)),("iat",json!(true)),("exp",json!(null))]{let mut c=base.clone();c[k]=v;assert!(serde_json::from_value::<Claims>(c).is_err(),"{k}");}
     }
     #[test]fn failures_are_actionable_and_cancellation_is_a_protocol_error(){
         let none=failure_value(&workspace_failure(Error::Unavailable,None));
