@@ -37,7 +37,8 @@ pub struct DbUrl {
     pub host: Option<String>,
     pub port: Option<u32>,
     pub database: Option<String>,
-    /// `url.query` is truthy (`parse_qsl` drops pairs without a value).
+    /// A `?` is present at all: libpq options (`host=`, `hostaddr=`, `service=`...) can hide
+    /// in any query pair, including an empty-valued one.
     pub has_query: bool,
     query_text: String,
 }
@@ -91,21 +92,31 @@ pub fn parse_url(text: &str) -> Result<DbUrl, String> {
     {
         return Err(bad());
     }
-    let (mut username, mut password, mut rest) = (None, None, rest);
-    if let Some(at) = rest.find('@') {
-        let head = &rest[..at];
-        let (user, pass) = match head.split_once(':') {
-            Some((user, pass)) => (user, Some(pass)),
-            None => (head, None),
-        };
-        if !user.contains('/') {
-            username = Some(percent_decode(user));
-            password = pass.map(percent_decode);
-            rest = &rest[at + 1..];
-        }
+    // url-crate / sqlx semantics: the authority ends at the first '/' or '?', and the userinfo
+    // ends at the LAST '@' of the authority. Fragments, backslashes and a raw '@' inside the
+    // userinfo are ambiguous between parsers, so they are refused.
+    if rest.contains(['#', '\\']) {
+        return Err(bad());
     }
     let split = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(split);
+    let (mut username, mut password) = (None, None);
+    let authority = match authority.rfind('@') {
+        Some(at) => {
+            let info = &authority[..at];
+            if info.contains('@') {
+                return Err(bad());
+            }
+            let (user, pass) = match info.split_once(':') {
+                Some((user, pass)) => (user, Some(pass)),
+                None => (info, None),
+            };
+            username = Some(percent_decode(user));
+            password = pass.map(percent_decode);
+            &authority[at + 1..]
+        }
+        None => authority,
+    };
     let (host, port_text) = if let Some(inner) = authority.strip_prefix('[') {
         let close = inner.rfind(']').ok_or_else(bad)?;
         let after = &inner[close + 1..];
@@ -123,25 +134,26 @@ pub fn parse_url(text: &str) -> Result<DbUrl, String> {
         }
     };
     let port = match port_text {
-        Some(port) if !port.is_empty() => Some(port.parse::<u32>().map_err(|_| bad())?),
+        Some(port) if !port.is_empty() => Some(u32::from(port.parse::<u16>().map_err(|_| bad())?)),
         _ => None,
     };
-    let (database, query_text) = match tail.strip_prefix('/') {
-        Some(after) => match after.split_once('?') {
-            Some((database, query)) => (database, query),
-            None => (after, ""),
-        },
-        None => ("", tail.strip_prefix('?').unwrap_or("")),
+    let (path, query) = match tail.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (tail, None),
     };
-    let has_query = query_text.split('&').any(|pair| {
-        pair.split_once('=')
-            .is_some_and(|(_, value)| !value.is_empty())
-    });
+    let database = path.strip_prefix('/').unwrap_or("");
+    // An escaped host or database name could be decoded differently by the consumer.
+    if host.contains('%') || database.contains(['/', '%']) {
+        return Err(bad());
+    }
+    // Any '?' counts, even an empty one or an empty-valued pair such as `?host=`.
+    let has_query = query.is_some();
+    let query_text = query.unwrap_or("");
     Ok(DbUrl {
         driver: driver.to_owned(),
         username,
         password,
-        host: (!host.is_empty()).then(|| percent_decode(host)),
+        host: (!host.is_empty()).then(|| host.to_owned()),
         port,
         database: (!database.is_empty()).then(|| database.to_owned()),
         has_query,
@@ -214,6 +226,92 @@ pub fn assert_safe_test_target(database_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Database name -> the one port the dev compose publishes it on (`infra/dev/compose.yaml`:
+/// postgres 54329, postgres-test 54330); the same table as `tools/native-dev-runtime.mjs`.
+/// `openvietgis` is also the production default name, so the port is what makes a target the
+/// dev compose cluster: a tunnel to a real server on another port is refused.
+pub const DATABASE_PORTS: [(&str, u32); 3] = [
+    ("openvietgis", 54329),
+    ("openvietgis_dev", 54329),
+    ("openvietgis_test", 54330),
+];
+
+/// libpq may take a host, host address or service from the environment, and an omitted port
+/// from PGPORT; never depend on those for a guarded target.
+pub fn assert_no_libpq_overrides(
+    action: &str,
+    url: &DbUrl,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let set = |key: &str| get(key).is_some_and(|value| !value.is_empty());
+    if ["PGHOST", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"]
+        .iter()
+        .any(|key| set(key))
+        || (url.port.is_none() && set("PGPORT"))
+    {
+        return Err(format!(
+            "Refusing {action} with libpq destination overrides"
+        ));
+    }
+    Ok(())
+}
+
+/// Extra guard for reset, any `downgrade` and any drop: an explicit dev compose port plus
+/// `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>` that equals the target exactly.
+pub fn assert_destructive_allowed(
+    url: &DbUrl,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let database = url.database.as_deref().unwrap_or("");
+    let compose_port = DATABASE_PORTS
+        .iter()
+        .find_map(|(name, port)| (*name == database).then_some(*port));
+    let Some(port) = url.port.filter(|port| Some(*port) == compose_port) else {
+        return Err(format!(
+            "Refusing reset: {database} is only resettable on its dev compose port ({})",
+            compose_port.map_or("none".to_owned(), |port| port.to_string())
+        ));
+    };
+    let expected = format!("{database}@{port}");
+    if get("OVG_ALLOW_DESTRUCTIVE_RESET").as_deref() != Some(expected.as_str()) {
+        return Err(format!(
+            "Refusing reset: set OVG_ALLOW_DESTRUCTIVE_RESET={expected} to confirm this destructive action"
+        ));
+    }
+    Ok(())
+}
+
+/// Environment for the schema runner: the validated owner URL and environment replace any
+/// inherited values (as `native-dev-runtime.mjs` passes `owner.href`).
+pub fn pinned_environment(
+    base: &BTreeMap<String, String>,
+    environment: &str,
+    owner_url: &str,
+    database_url: &str,
+) -> BTreeMap<String, String> {
+    let mut out = base.clone();
+    for (key, value) in [
+        ("OPENVIETGIS_ENVIRONMENT", environment),
+        ("OPENVIETGIS_MIGRATION_DATABASE_URL", owner_url),
+        ("OPENVIETGIS_DATABASE_URL", database_url),
+    ] {
+        out.insert(key.to_owned(), value.to_owned());
+    }
+    out
+}
+
+/// An executable chosen by an environment variable must be an absolute path.
+pub fn env_executable(
+    environment: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<PathBuf>, String> {
+    match environment.get(key).filter(|value| !value.is_empty()) {
+        None => Ok(None),
+        Some(value) if Path::new(value).is_absolute() => Ok(Some(PathBuf::from(value))),
+        Some(_) => Err(format!("Refusing relative executable path in {key}")),
+    }
+}
+
 pub fn build_test_environment(
     environ: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
@@ -222,6 +320,9 @@ pub fn build_test_environment(
         .map_or(DEFAULT_TEST_DATABASE_URL, String::as_str)
         .to_owned();
     assert_safe_test_target(&database_url)?;
+    assert_no_libpq_overrides("tests", &parse_url(&database_url)?, &|key| {
+        environ.get(key).cloned()
+    })?;
     let mut runtime = parse_url(&database_url)?;
     runtime.username = Some("openvietgis_runtime".to_owned());
     runtime.password = Some("openvietgis-runtime-dev".to_owned());
@@ -249,25 +350,52 @@ pub fn build_test_environment(
     Ok(out)
 }
 
-fn migrate_binary(environment: &BTreeMap<String, String>, root: &Path) -> PathBuf {
-    environment.get("OVG_MIGRATE_BIN").map_or_else(
-        || root.join("target/debug/ovg-migrate"),
-        |path| PathBuf::from(path),
-    )
+fn migrate_binary(
+    environment: &BTreeMap<String, String>,
+    root: &Path,
+) -> Result<PathBuf, String> {
+    Ok(env_executable(environment, "OVG_MIGRATE_BIN")?
+        .unwrap_or_else(|| root.join("target/debug/ovg-migrate")))
 }
 
-/// Run the native schema runner with `args` against the environment's owner URL.
+/// Run the native schema runner with `args` against the environment's owner URL. The
+/// environment must come from `pinned_environment`/`build_test_environment`; libpq `PG*`
+/// variables are never passed on. Every `downgrade`/`drop` re-checks the destructive guard
+/// against the URL the runner will actually use.
 pub fn run_migrate(
     environment: &BTreeMap<String, String>,
     root: &Path,
     args: &[&str],
 ) -> Result<(), String> {
-    let binary = migrate_binary(environment, root);
+    let binary = migrate_binary(environment, root)?;
+    let mut destructive_database = None;
+    if args
+        .iter()
+        .any(|arg| matches!(*arg, "downgrade" | "drop"))
+    {
+        let get = |key: &str| environment.get(key).cloned();
+        let owner = get("OPENVIETGIS_MIGRATION_DATABASE_URL")
+            .ok_or_else(|| "Refusing reset without an owner database URL".to_owned())?;
+        assert_safe_target(&get("OPENVIETGIS_ENVIRONMENT").unwrap_or_default(), &owner)?;
+        let url = parse_url(&owner)?;
+        assert_no_libpq_overrides("reset", &url, &get)?;
+        assert_destructive_allowed(&url, &get)?;
+        destructive_database = url.database.clone();
+    }
+    let mut full: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    if let Some(database) = destructive_database {
+        // ovg-migrate (lane 02) wants the database named again for an applied downgrade.
+        full.extend(["--allow-destructive".to_owned(), database]);
+    }
     let status = Command::new(&binary)
-        .args(args)
+        .args(&full)
         .current_dir(root)
         .env_clear()
-        .envs(environment)
+        .envs(
+            environment
+                .iter()
+                .filter(|(key, _)| !key.to_ascii_uppercase().starts_with("PG")),
+        )
         .status()
         .map_err(|error| format!("cannot start {}: {error}", binary.display()))?;
     if status.success() {
@@ -348,10 +476,8 @@ fn with_native_e08(
     environment: &BTreeMap<String, String>,
     root: &Path,
 ) -> Result<i32, String> {
-    let binary = environment.get("OPENVIETGIS_RUST_TEST_BINARY").map_or_else(
-        || root.join("target/debug/openvietgis-api-rust"),
-        |path| PathBuf::from(path),
-    );
+    let binary = env_executable(environment, "OPENVIETGIS_RUST_TEST_BINARY")?
+        .unwrap_or_else(|| root.join("target/debug/openvietgis-api-rust"));
     if !binary.is_file() {
         // Tests not exercising native E08 still run; E08 requests fail closed without the binary.
         let mut plain = environment.clone();
@@ -405,6 +531,7 @@ pub fn run(rest: &[String]) -> i32 {
     }
     let current: BTreeMap<String, String> = std::env::vars().collect();
     let outcome = (|| -> Result<i32, String> {
+        // build_test_environment already pins ENVIRONMENT=test and the validated owner URL.
         let environment = build_test_environment(&current)?;
         let root = repo_root(None)?;
         migrate_up(&environment, &root)?;
@@ -493,8 +620,134 @@ mod tests {
             (url.port, url.database.as_deref()),
             (Some(5432), Some("db"))
         );
-        assert!(!url.has_query, "blank values are dropped like parse_qsl");
+        assert!(url.has_query, "any query pair counts, even empty-valued ones");
         assert!(parse_url("localhost/db").is_err());
         assert!(parse_url("postgresql+psycopg://h:notaport/db").is_err());
+        assert!(parse_url("postgresql+psycopg://h:70000/db").is_err());
+    }
+
+    #[test]
+    fn parser_splits_userinfo_at_the_last_at_sign_like_the_url_crate() {
+        // The consumer would connect to `evil.example`; a first-`@` split would see localhost.
+        let url = parse_url("postgresql+psycopg://u:p@localhost@evil.example/openvietgis_test");
+        assert!(url.is_err(), "raw '@' inside the userinfo is refused");
+        let url = parse_url("postgresql+psycopg://u:p%40x@localhost:54330/openvietgis_test").unwrap();
+        assert_eq!(url.password.as_deref(), Some("p@x"));
+        assert_eq!(url.host.as_deref(), Some("localhost"));
+        // A '@' after the authority is part of the path/query, never of the userinfo.
+        assert!(parse_url("postgresql+psycopg://localhost/db@evil").unwrap().username.is_none());
+        for odd in [
+            "postgresql+psycopg://localhost/db#frag",
+            "postgresql+psycopg://localhost\\@evil/db",
+            "postgresql+psycopg://lo%63alhost/db",
+            "postgresql+psycopg://localhost/openvietgis%5Ftest",
+        ] {
+            assert!(parse_url(odd).is_err(), "{odd}");
+        }
+    }
+
+    #[test]
+    fn empty_valued_query_pairs_are_refused() {
+        for target in [
+            "postgresql+psycopg://u:p@localhost:54330/openvietgis_test?host=",
+            "postgresql+psycopg://u:p@localhost:54330/openvietgis_test?",
+            "postgresql+psycopg://u:p@localhost:54330/openvietgis_test?service",
+        ] {
+            let error = build_test_environment(&env(&[("OPENVIETGIS_TEST_DATABASE_URL", target)]))
+                .unwrap_err();
+            assert!(error.starts_with("Refusing"), "{target}: {error}");
+        }
+    }
+
+    #[test]
+    fn test_path_refuses_libpq_environment_overrides() {
+        for (key, value) in [
+            ("PGHOST", "live.example.com"),
+            ("PGHOSTADDR", "192.0.2.1"),
+            ("PGSERVICE", "live"),
+            ("PGSERVICEFILE", "/tmp/pg_service.conf"),
+        ] {
+            let error = build_test_environment(&env(&[(key, value)])).unwrap_err();
+            assert!(error.starts_with("Refusing tests with libpq"), "{key}: {error}");
+        }
+        // PGPORT only matters when the URL leaves the port out.
+        let portless = "postgresql+psycopg://u:p@localhost/openvietgis_test";
+        let error = build_test_environment(&env(&[
+            ("OPENVIETGIS_TEST_DATABASE_URL", portless),
+            ("PGPORT", "5433"),
+        ]))
+        .unwrap_err();
+        assert!(error.starts_with("Refusing tests with libpq"), "{error}");
+        build_test_environment(&env(&[("PGPORT", "5433")])).unwrap();
+    }
+
+    fn destructive_get(confirm: Option<&'static str>) -> impl Fn(&str) -> Option<String> {
+        move |key: &str| {
+            (key == "OVG_ALLOW_DESTRUCTIVE_RESET")
+                .then(|| confirm.map(str::to_owned))
+                .flatten()
+        }
+    }
+
+    #[test]
+    fn destructive_actions_refuse_a_tunnel_to_localhost_5433() {
+        // `openvietgis` is also the production database name: a port-forward to a real
+        // server on localhost must not be resettable, even with a matching confirmation.
+        let url = parse_url("postgresql+psycopg://o:p@localhost:5433/openvietgis").unwrap();
+        let error =
+            assert_destructive_allowed(&url, &destructive_get(Some("openvietgis@5433"))).unwrap_err();
+        assert!(error.starts_with("Refusing reset"), "{error}");
+        let portless = parse_url("postgresql+psycopg://o:p@localhost/openvietgis").unwrap();
+        assert!(assert_destructive_allowed(&portless, &destructive_get(Some("openvietgis@5432"))).is_err());
+    }
+
+    #[test]
+    fn destructive_actions_need_the_exact_confirmation() {
+        let url = parse_url("postgresql+psycopg://o:p@127.0.0.1:54330/openvietgis_test").unwrap();
+        for confirm in [
+            None,
+            Some(""),
+            Some("openvietgis_test"),
+            Some("openvietgis_test@54329"),
+            Some("openvietgis@54330"),
+            Some("openvietgis_test@54330 "),
+            Some("true"),
+        ] {
+            let error = assert_destructive_allowed(&url, &destructive_get(confirm)).unwrap_err();
+            assert!(error.starts_with("Refusing reset"), "{confirm:?}: {error}");
+        }
+        assert_destructive_allowed(&url, &destructive_get(Some("openvietgis_test@54330"))).unwrap();
+        let dev = parse_url("postgresql+psycopg://o:p@localhost:54329/openvietgis").unwrap();
+        assert_destructive_allowed(&dev, &destructive_get(Some("openvietgis@54329"))).unwrap();
+    }
+
+    #[test]
+    fn schema_runner_refuses_downgrade_without_the_guard_and_pins_nothing_inherited() {
+        let root = Path::new(".");
+        let base = env(&[("OPENVIETGIS_ENVIRONMENT", "production")]);
+        let pinned = pinned_environment(
+            &base,
+            "development",
+            "postgresql+psycopg://o:p@localhost:5433/openvietgis",
+            "postgresql+psycopg://o:p@localhost:5433/openvietgis",
+        );
+        assert_eq!(pinned["OPENVIETGIS_ENVIRONMENT"], "development");
+        for args in [&MIGRATE_DOWN_BASE[..], &["modules", "downgrade", "--apply"][..]] {
+            let error = run_migrate(&pinned, root, args).unwrap_err();
+            assert!(error.starts_with("Refusing reset"), "{error}");
+        }
+    }
+
+    #[test]
+    fn executable_overrides_must_be_absolute() {
+        let relative = env(&[("OVG_MIGRATE_BIN", "target/evil/ovg-migrate")]);
+        assert!(run_migrate(&relative, Path::new("."), &MIGRATE_UP_CORE)
+            .unwrap_err()
+            .starts_with("Refusing relative executable path"));
+        assert_eq!(env_executable(&env(&[]), "OVG_MIGRATE_BIN").unwrap(), None);
+        #[cfg(unix)]
+        assert!(env_executable(&env(&[("OVG_PSQL_BIN", "/usr/bin/psql")]), "OVG_PSQL_BIN")
+            .unwrap()
+            .is_some());
     }
 }

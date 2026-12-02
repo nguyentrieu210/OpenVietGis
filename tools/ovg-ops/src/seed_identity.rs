@@ -12,7 +12,8 @@
 
 use crate::args;
 use crate::reset_dev::Settings;
-use crate::testdb::{assert_safe_test_target, parse_url, DbUrl};
+use crate::testdb::{assert_safe_test_target, env_executable, parse_url, DbUrl};
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,6 +29,10 @@ pub fn assert_safe_seed_target(
     assert_safe_test_target(runtime_url)?;
     let migration = parse_url(migration_url)?;
     let runtime = parse_url(runtime_url)?;
+    // Same pin as native-dev-runtime.mjs: only the dev compose test cluster.
+    if migration.port != Some(54330) || runtime.port != Some(54330) {
+        return Err("Refusing identity E2E seed outside the dev compose test port".to_owned());
+    }
     if (&migration.host, migration.port, &migration.database)
         != (&runtime.host, runtime.port, &runtime.database)
     {
@@ -92,7 +97,11 @@ pub fn update_sql(uninitialized: bool, now: &str) -> String {
 }
 
 fn psql_execute(url: &DbUrl, sql: &str) -> Result<(), String> {
-    let program = std::env::var("OVG_PSQL_BIN").unwrap_or_else(|_| "psql".to_owned());
+    let current: BTreeMap<String, String> = std::env::vars().collect();
+    let program = env_executable(&current, "OVG_PSQL_BIN")?.map_or_else(
+        || "psql".to_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    );
     let mut command = Command::new(&program);
     command.args(["-X", "-q", "-v", "ON_ERROR_STOP=1"]);
     if let Some(host) = &url.host {
@@ -107,8 +116,8 @@ fn psql_execute(url: &DbUrl, sql: &str) -> Result<(), String> {
     if let Some(database) = &url.database {
         command.args(["-d", database]);
     }
-    // Never let ambient libpq settings redirect the write.
-    for key in ["PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGPASSWORD"] {
+    // Never let ambient libpq settings (any PG* variable) redirect the write.
+    for key in current.keys().filter(|key| key.to_ascii_uppercase().starts_with("PG")) {
         command.env_remove(key);
     }
     if let Some(password) = &url.password {
@@ -229,6 +238,19 @@ mod tests {
                 RUNTIME.replace("localhost", "live.example.com"),
             ),
             ("test", OWNER.to_owned(), RUNTIME.replace("54330", "5432")),
+            // both URLs on the same non-compose port (a tunnel to localhost:5433)
+            (
+                "test",
+                OWNER.replace("54330", "5433"),
+                RUNTIME.replace("54330", "5433"),
+            ),
+            (
+                "test",
+                OWNER.replace("54330", "54329"),
+                RUNTIME.replace("54330", "54329"),
+            ),
+            // an empty-valued query pair is still a query
+            ("test", format!("{OWNER}?host="), RUNTIME.to_owned()),
             (
                 "test",
                 OWNER.to_owned(),

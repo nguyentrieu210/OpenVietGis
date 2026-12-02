@@ -8,7 +8,10 @@
 //! UNVERIFIED: not compiled or run.
 
 use crate::fsutil::repo_root;
-use crate::testdb::{assert_safe_target, migrate_down_base, migrate_up_core, parse_url};
+use crate::testdb::{
+    assert_destructive_allowed, assert_no_libpq_overrides, assert_safe_target, migrate_down_base,
+    migrate_up_core, parse_url, pinned_environment,
+};
 use std::collections::BTreeMap;
 
 /// The database-related subset of `openvietgis_api.config.Settings`.
@@ -89,17 +92,10 @@ pub fn assert_safe_reset(
             "Refusing reset when application and migration database targets differ".to_owned(),
         );
     }
-    // libpq may take a host address or service from the environment, and an omitted port
-    // from PGPORT; never depend on those for destructive commands.
-    let set = |key: &str| get(key).is_some_and(|value| !value.is_empty());
-    if ["PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"]
-        .iter()
-        .any(|key| set(key))
-        || (migration.port.is_none() && set("PGPORT"))
-    {
-        return Err("Refusing reset with libpq destination overrides".to_owned());
-    }
-    Ok(())
+    assert_no_libpq_overrides("reset", &migration, get)?;
+    // `openvietgis` is also the production default name: only the dev compose port for that
+    // database, named exactly in OVG_ALLOW_DESTRUCTIVE_RESET, may be reset.
+    assert_destructive_allowed(&migration, get)
 }
 
 pub fn run(_rest: &[String]) -> i32 {
@@ -115,8 +111,15 @@ pub fn run(_rest: &[String]) -> i32 {
             &get,
         )?;
         let root = repo_root(None)?;
-        migrate_down_base(&current, &root)?;
-        migrate_up_core(&current, &root)
+        // The runner gets the validated owner URL and environment, never the inherited ones.
+        let pinned = pinned_environment(
+            &current,
+            &settings.environment,
+            &migration,
+            &settings.database_url,
+        );
+        migrate_down_base(&pinned, &root)?;
+        migrate_up_core(&pinned, &root)
     })();
     match outcome {
         Ok(()) => {
@@ -246,15 +249,67 @@ mod tests {
         }
     }
 
+    fn confirm(value: &'static str) -> impl Fn(&str) -> Option<String> {
+        move |key: &str| (key == "OVG_ALLOW_DESTRUCTIVE_RESET").then(|| value.to_owned())
+    }
+
     #[test]
-    fn accepts_distinct_credentials_for_same_local_target() {
+    fn accepts_distinct_credentials_for_same_local_target_with_exact_confirmation() {
         assert_safe_reset(
             "test",
             "postgresql+psycopg://runtime:dummy@localhost:54330/openvietgis_test",
             "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis_test",
-            &none,
+            &confirm("openvietgis_test@54330"),
         )
         .unwrap();
+        assert_safe_reset(
+            "development",
+            "postgresql+psycopg://runtime:dummy@127.0.0.1:54329/openvietgis_dev",
+            "postgresql+psycopg://owner:dummy@127.0.0.1:54329/openvietgis_dev",
+            &confirm("openvietgis_dev@54329"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn refuses_reset_without_or_with_the_wrong_confirmation() {
+        let url = "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis_test";
+        for wrong in ["", "openvietgis_test", "openvietgis_test@54329", "openvietgis@54330"] {
+            let error = assert_safe_reset("test", url, url, &confirm(wrong)).unwrap_err();
+            assert!(error.starts_with("Refusing reset"), "{wrong}: {error}");
+        }
+        let error = assert_safe_reset("test", url, url, &none).unwrap_err();
+        assert!(error.contains("OVG_ALLOW_DESTRUCTIVE_RESET=openvietgis_test@54330"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_tunnel_to_a_real_server_on_localhost() {
+        // SSH port-forward of production Postgres: same host, same default database name.
+        for url in [
+            "postgresql+psycopg://owner:dummy@localhost:5433/openvietgis",
+            "postgresql+psycopg://owner:dummy@127.0.0.1:5432/openvietgis",
+            "postgresql+psycopg://owner:dummy@localhost/openvietgis",
+            // right database name on the other compose port
+            "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis",
+            "postgresql+psycopg://owner:dummy@localhost:54329/openvietgis_test",
+        ] {
+            let port = parse_url(url).unwrap().port.map_or(String::new(), |p| p.to_string());
+            let wrong = format!("{}@{port}", parse_url(url).unwrap().database.unwrap());
+            let get = move |key: &str| (key == "OVG_ALLOW_DESTRUCTIVE_RESET").then(|| wrong.clone());
+            let error = assert_safe_reset("development", url, url, &get).unwrap_err();
+            assert!(error.starts_with("Refusing reset"), "{url}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_libpq_host_override() {
+        let url = "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis_test";
+        let get = |key: &str| match key {
+            "PGHOST" => Some("live.example.com".to_owned()),
+            "OVG_ALLOW_DESTRUCTIVE_RESET" => Some("openvietgis_test@54330".to_owned()),
+            _ => None,
+        };
+        assert!(assert_safe_reset("test", url, url, &get).is_err());
     }
 
     #[test]

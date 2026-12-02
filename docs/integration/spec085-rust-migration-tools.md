@@ -42,6 +42,30 @@ pinned toolchain and `rust-cache`; `run-with-test-database` also needs `ovg-migr
 (`target/debug/ovg-migrate` or `$OVG_MIGRATE_BIN`), which `ci.yml` builds once in `native-api`
 and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 
+## Destructive-database guards and executable overrides
+
+- `dev:reset` / `ovg-ops reset-dev` (and any `downgrade`/`drop` that `ovg-ops` starts) refuse
+  unless the owner URL is loopback, on the one dev compose port of its database (`openvietgis`
+  and `openvietgis_dev` on 54329, `openvietgis_test` on 54330; the same table as
+  `tools/native-dev-runtime.mjs`), has no query parameters at all, and
+  `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>` equals the target exactly (for example
+  `openvietgis_dev@54329`). `openvietgis` is also the production default name, so an SSH
+  tunnel to localhost:5433 is refused even with a matching confirmation. After the check
+  `ovg-ops` passes `--allow-destructive <database>` to `ovg-migrate`.
+- The schema runner always receives the validated owner URL in
+  `OPENVIETGIS_MIGRATION_DATABASE_URL` and the validated `OPENVIETGIS_ENVIRONMENT`, never the
+  inherited values, and no `PG*` variables. `PGHOST`, `PGHOSTADDR`, `PGSERVICE`,
+  `PGSERVICEFILE` (and `PGPORT` when the URL has no port) make the guards refuse, in the test
+  path as well as in reset.
+- Local `pnpm db:migrate` (lane 02's `ovg-migrate`) needs `OPENVIETGIS_ENVIRONMENT=development`
+  (or `test`); only those two values may fall back to `OPENVIETGIS_DATABASE_URL`.
+- `OVG_MIGRATE_BIN`, `OPENVIETGIS_RUST_TEST_BINARY` and `OVG_PSQL_BIN` select executables that
+  `ovg-ops` runs. They must be absolute paths (relative ones are refused) and must not be
+  exported in CI jobs that run untrusted pull-request code. Seed (`seed-identity-e2e`) only
+  accepts the compose test cluster: port 54330, `openvietgis_test`.
+- Keycloak redirect configuration accepts only `http` URLs on `127.0.0.1`, `localhost` or
+  `[::1]` with an explicit port, no userinfo and no wildcard.
+
 ## Behaviour differences (documented, not hidden)
 
 - Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
