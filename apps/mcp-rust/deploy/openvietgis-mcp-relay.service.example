@@ -1,0 +1,25 @@
+# CANDIDATE ONLY (SPEC 085, UNVERIFIED). Partner plugin host + paired relay; loopback only, never a public listener.
+[Unit]
+Description=OpenVietGIS native live relay (partner plugin mode)
+After=network-online.target
+
+[Service]
+Type=simple
+User=openvietgis-mcp
+Group=openvietgis-mcp
+Environment=OVG_HOST_ORIGIN=https://openvietgis.cloud
+Environment=OVG_RELAY_LISTEN=127.0.0.1:9186
+Environment=OVG_BRIDGE_PLUGIN_DIR=/opt/openvietgis/apps/mcp/plugin
+# OVG_PARTNER_SDK_PATH (approved SDK artifact) belongs in the root-owned EnvironmentFile.
+EnvironmentFile=-/etc/openvietgis/mcp-relay.env
+ExecStart=/opt/openvietgis/bin/ovg-mcp-relay
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

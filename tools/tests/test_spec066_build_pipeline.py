@@ -47,8 +47,8 @@ def test_mcp_contract_changes_trigger_both_parity_implementations() -> None:
     for event in ("push", "pull_request"):
         assert "apps/mcp-rust/contracts/**" in retained["on"][event]["paths"]
     runs = "\n".join(step.get("run", "") for step in retained["jobs"]["adapter-contracts"]["steps"])
-    assert "uv run --locked pytest -q" in runs
-    assert "tools/benchmark/spec066/mcp-contract-parity.py" in runs
+    assert "cargo test --locked --manifest-path ../mcp-rust/Cargo.toml" in runs
+    assert "--bin ovg-mcp-parity" in runs
     assert "git rev-parse HEAD" in runs
 
 

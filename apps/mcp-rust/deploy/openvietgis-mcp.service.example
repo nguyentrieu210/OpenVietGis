@@ -1,0 +1,26 @@
+# CANDIDATE ONLY (SPEC 085, UNVERIFIED). Review before use; do not enable automatically.
+# Single loopback process: /mcp and /ai-copilot/** must reach this same instance (in-memory workspace store).
+[Unit]
+Description=OpenVietGIS native MCP (Streamable HTTP + browser workspace routes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openvietgis-mcp
+Group=openvietgis-mcp
+# Variables (no secrets in this file): see native.env.example. Put real values in a root-owned 0600 EnvironmentFile.
+EnvironmentFile=/etc/openvietgis/mcp.env
+ExecStart=/opt/openvietgis/bin/openvietgis-mcp-rust
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

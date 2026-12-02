@@ -6,7 +6,7 @@ Set OVG_ORG_ID, OVG_PROJECT_ID, OVG_SERVICE_TOKEN in a protected local environme
 optionally OVG_API_BASE (HTTPS /api/v1). Never commit or paste credentials into a prompt.
 The server cannot choose another organization/project; the GIS API authorizes every call.
 
-Run: `uv run --project apps/mcp python apps/mcp/server.py` from repo root.
+Run the native binary built from `apps/mcp-rust`: `cargo run --release --manifest-path apps/mcp-rust/Cargo.toml --bin ovg-mcp-readonly` (or the built `ovg-mcp-readonly`).
 Configure a compatible local MCP host to launch that command with protected variables.
 Use a separate credential for each project and revoke it when no longer needed.
 
@@ -18,7 +18,7 @@ The separate live MCP server needs no GIS service credential. The user opens the
 AI Copilot external plugin and presses Kết nối AI. It shows a 15-minute pairing capability,
 bound only to that iframe session. Configure a local MCP host to launch:
 
-`uv run --project apps/mcp python apps/mcp/live_server.py`
+`ovg-mcp-live` (`cargo run --release --manifest-path apps/mcp-rust/Cargo.toml --bin ovg-mcp-live`)
 
 Inject the three variables displayed in the plugin as protected MCP host environment variables:
 OVG_BRIDGE_BASE, OVG_BRIDGE_SESSION, OVG_BRIDGE_TOKEN. No browser GIS session or provider
@@ -33,11 +33,11 @@ in memory; no log of payloads; single worker only.
 ## Isolated browser test
 Run the bridge on loopback only with OVG_HOST_ORIGIN set to the test WebGIS origin and
 OVG_PARTNER_SDK_PATH set to the approved partner SDK 1.0 from the source checkout.
-`uv run --project apps/mcp uvicorn --app-dir apps/mcp bridge_http:app --host 127.0.0.1 --port 9186 --no-access-log`
+`OVG_BRIDGE_PLUGIN_DIR=apps/mcp/plugin ovg-mcp-relay` (listens on loopback 127.0.0.1:9186 by default; OVG_RELAY_LISTEN overrides, loopback only)
 Run the web-next Vite fixture on 4198 with base /rewrite/, then
-`node apps/mcp/live-browser-smoke.mjs` (OVG_SOURCE_ROOT defaults to /opt/openvietgis).
+`node apps/mcp/live-browser-smoke.mjs` (OVG_SOURCE_ROOT defaults to /opt/openvietgis; OVG_MCP_BIN_DIR points at the built `ovg-mcp-*` binaries, default apps/mcp-rust/target/release).
 The smoke routes the example HTTPS partner host to the loopback relay and mocks GIS data;
-it runs a real local stdio MCP client and real MapLibre host consent/navigation.
+it runs the native `ovg-mcp-probe` (a real local stdio MCP client against `ovg-mcp-live`) and real MapLibre host consent/navigation.
 OVG_BRIDGE_DEV=1 permits loopback HTTP only for this fixture.
 
 ## Remote OAuth candidate
@@ -49,9 +49,9 @@ The token subject can only address its own connected tab. No web session token i
 Each approved operation rechecks current Core authorization and command expiry. The previous
 local/partner plugin mode remains independent.
 
-27 backend/MCP tests and a first-party browser fixture passed. The HTTP tests use signed
+The native suite (`cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml`) and a first-party browser fixture cover this path. The HTTP tests use signed
 fixture tokens; they are not evidence of a real Claude OAuth login. See deploy/README.md
-for dedicated Keycloak client/scope, Nginx locations and first-party UI integration.
+for dedicated Keycloak client/scope, the native service (`openvietgis-mcp-rust`), Nginx locations and first-party UI integration.
 The canonical /mcp route is not enabled yet.
 
 ## Public release — NOT enabled
@@ -63,10 +63,12 @@ compatible remote MCP clients, and secure multi-process storage or an expressly 
 single process. A sandbox Origin:null header is NOT proof of GIS identity.
 No production route or tenant plugin is registered by this candidate.
 
-## Native Rust replacements (SPEC 085 candidates, UNVERIFIED)
-`apps/mcp-rust` now carries native equivalents of every Python entry point: the Streamable HTTP
-server (`openvietgis-mcp-rust`, with `notifications/cancelled` and opt-in SSE progress),
-`ovg-mcp-readonly` (stdio, replaces `server.py` + `gis_client.py`) and `ovg-mcp-live`
-(stdio, replaces `live_server.py` + `bridge_client.py`). The Python files above stay in place as the
-production caller and parity oracle until real consumer, negative-security and recovery evidence exists.
-The paired-relay HTTP service (`bridge_http.py`) and the Keycloak deploy smoke scripts are not yet ported.
+## Native runtime (SPEC 085, UNVERIFIED)
+The Python adapter was retired from this tree; the reference source remains in Git at
+`backup/085-before-python-retirement-20261202`. `apps/mcp-rust` provides every entry point:
+`openvietgis-mcp-rust` (Streamable HTTP + browser workspace routes, `notifications/cancelled`, SSE progress),
+`ovg-mcp-readonly` (stdio, fixed project), `ovg-mcp-live` (stdio, paired live tab), `ovg-mcp-relay`
+(partner plugin host and loopback relay, port 9186), and the operator tools `ovg-mcp-probe` (one tool call
+through `ovg-mcp-live`), `ovg-mcp-verify` (`live-contract`, `keycloak-token`) and `ovg-mcp-parity`
+(frozen-contract drift report). This directory keeps only the non-Python assets: `plugin/`, `web/`,
+`deploy/` and the browser smoke scripts. Variable names: `apps/mcp-rust/deploy/native.env.example`.

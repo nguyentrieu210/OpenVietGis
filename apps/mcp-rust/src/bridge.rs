@@ -1,7 +1,7 @@
 //! Paired live-workspace relay client and its stdio tool surface. Native port of
 //! `apps/mcp/bridge_client.py` + `apps/mcp/live_server.py` + `command_params` of
 //! `apps/mcp/live_bridge.py`. No GIS account secret: only the pairing capability shown
-//! by the GIS host. The relay itself (Python `bridge_http`) is unchanged.
+//! by the GIS host. The relay itself is the native `ovg-mcp-relay` binary.
 //! UNVERIFIED: not compiled or run in this pass.
 use reqwest::Url;
 use serde_json::{json, Value};
