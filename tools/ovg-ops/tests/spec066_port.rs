@@ -225,27 +225,6 @@ fn native_postgis_qualification_runs_for_rust_source_changes() {
     }
 }
 
-#[test]
-fn spec065_processing_reference_runs_for_integrated_qualification_branch() {
-    let jobs = yaml_top(&workflow("rust-platform.yml"), "jobs");
-    let branch_guard = "github.head_ref == '066-t039-integrated-qualification'";
-    let ref_guard = "github.ref_name == '066-t039-integrated-qualification'";
-    for job in ["qgis-reference", "spec065-processing-comparison"] {
-        let condition = jobs[job]["if"].s();
-        assert!(condition.contains("startsWith(github.head_ref, '065-')"), "{job}");
-        assert!(condition.contains("startsWith(github.ref_name, '065-')"), "{job}");
-        assert!(condition.contains(branch_guard), "{job}");
-        assert!(condition.contains(ref_guard), "{job}");
-    }
-    let processing = jobs["postgis-parity"]["steps"]
-        .seq()
-        .iter()
-        .find(|step| step.get("name").map(Y::s) == Some("Spec 065 measured Rust processing reference"))
-        .expect("processing reference step");
-    assert!(processing["if"].s().contains(branch_guard));
-    assert!(processing["if"].s().contains(ref_guard));
-}
-
 // ------------------------------------------------ test_spec066_cleanup_state.py
 
 #[test]

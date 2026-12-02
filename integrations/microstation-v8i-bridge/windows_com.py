@@ -12,8 +12,6 @@ from collections import Counter
 from pathlib import PureWindowsPath
 from typing import Any
 
-from bridge_contract import ContractError, validate_snapshot
-
 
 class V8iProbeError(RuntimeError):
     """The running CAD application could not be safely inspected."""
@@ -134,7 +132,7 @@ def scan_model_preview(
                     "geometry": geom,
                     "properties": {"cad_type": cad_type},
                 })
-            except (AttributeError, TypeError, ValueError, ContractError) as exc:
+            except (AttributeError, TypeError, ValueError) as exc:
                 # Never convert a known but malformed geometry to an apparently
                 # complete snapshot. A type may vary between V8i COM builds.
                 raise V8iProbeError(
@@ -145,17 +143,15 @@ def scan_model_preview(
     except Exception as exc:
         raise V8iProbeError("COM model enumeration failed; no partial snapshot returned") from exc
 
-    try:
-        snapshot = validate_snapshot({
-            "schema_version": "ovg.v8i.snapshot.v1",
-            "drawing_id": drawing_id,
-            "model_id": model_id,
-            "source_crs": source_crs,
-            "unsupported_count": unsupported,
-            "elements": elements,
-        })
-    except ContractError as exc:
-        raise V8iProbeError("Snapshot failed contract validation; no output returned") from exc
+    # Unvalidated here: bridge.py must pass it through `ovg-ops v8i-bridge validate` before saving.
+    snapshot = {
+        "schema_version": "ovg.v8i.snapshot.v1",
+        "drawing_id": drawing_id,
+        "model_id": model_id,
+        "source_crs": source_crs,
+        "unsupported_count": unsupported,
+        "elements": sorted(elements, key=lambda item: item["element_id"]),
+    }
     return {
         "snapshot": snapshot,
         "scan_stats": {

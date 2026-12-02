@@ -134,41 +134,6 @@ pub fn b64(text: &str) -> String {
     out
 }
 
-// ------------------------------------------------------------------------- URL
-
-pub struct Url {
-    pub scheme: String,
-    pub username: String,
-    pub hostname: String,
-    pub port: Option<u16>,
-    pub path: String,
-}
-
-/// `urllib.parse.urlsplit` fields used by the CI assertions.
-pub fn urlsplit(value: &str) -> Url {
-    let (scheme, rest) = value.split_once("://").expect("url scheme");
-    let (authority, path) = match rest.find(['/', '?', '#']) {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, ""),
-    };
-    let path = path.split(['?', '#']).next().unwrap_or("");
-    let (userinfo, host) = match authority.rsplit_once('@') {
-        Some((user, host)) => (user, host),
-        None => ("", authority),
-    };
-    let (hostname, port) = match host.rsplit_once(':') {
-        Some((name, port)) => (name, port.parse().ok()),
-        None => (host, None),
-    };
-    Url {
-        scheme: scheme.to_owned(),
-        username: userinfo.split(':').next().unwrap_or("").to_owned(),
-        hostname: hostname.to_owned(),
-        port,
-        path: path.to_owned(),
-    }
-}
-
 // ------------------------------------------------------------------------ YAML
 
 #[derive(Debug, Clone, PartialEq)]

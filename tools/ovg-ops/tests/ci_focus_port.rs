@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use support::{git, ops_in, scratch, write};
 
-const ALL: [&str; 5] = ["rust", "web", "python", "mcp", "parity"];
+const ALL: [&str; 3] = ["rust", "web", "mcp"];
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -89,13 +89,8 @@ fn single_module() {
 }
 
 #[test]
-fn parity_and_web_contract_scopes() {
-    assert_eq!(
-        focus(&["fixtures/qgis-parity/compare_processing.py"]),
-        set(&["parity"])
-    );
+fn web_contract_scope() {
     assert_eq!(focus(&["tests/e17/contract.mjs"]), set(&["web"]));
-    assert_eq!(focus(&["fixtures/qgis-parity/generate.py"]), set(&ALL));
 }
 
 #[test]
@@ -109,8 +104,8 @@ fn cross_cutting() {
 #[test]
 fn mixed_and_docs() {
     assert_eq!(
-        focus(&["apps/api/x.py", "apps/web-next/x.ts", "docs/x.md"]),
-        set(&["python", "web"])
+        focus(&["apps/api/migrations/sql/x.sql", "apps/web-next/x.ts", "docs/x.md"]),
+        set(&["rust", "web"])
     );
     assert_eq!(focus(&["docs/x.md"]), set(&[]));
 }

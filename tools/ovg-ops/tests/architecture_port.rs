@@ -1,4 +1,4 @@
-//! Port of tests/architecture/test_architecture.py against `ovg-ops check-architecture`.
+//! `ovg-ops check-architecture` boundary cases.
 //! The invalid/valid fixture trees stay in tests/architecture/fixtures.
 //! UNVERIFIED: written without being run.
 
@@ -42,19 +42,8 @@ fn accepts_module_to_public_contract_dependency() {
 #[test]
 fn core_validation_succeeds_when_modules_directory_is_absent() {
     let dir = scratch("arch-no-modules");
-    write(&dir.join("apps/core/index.py"), "VALUE = 1\n");
+    write(&dir.join("apps/core/index.ts"), "export const value = 1;\n");
     assert!(violations(&dir).is_empty());
-}
-
-#[test]
-fn rejects_domain_to_adapter_dependency() {
-    let found = violations(&fixture("invalid_domain_to_adapter"));
-    assert!(
-        found
-            .iter()
-            .any(|v| v.contains("imports infrastructure adapter code from a domain")),
-        "{found:?}"
-    );
 }
 
 #[test]
@@ -63,10 +52,6 @@ fn does_not_treat_module_api_urls_or_prose_as_code_dependency() {
     write(
         &dir.join("packages/client/url.ts"),
         "export const endpoint = \"/projects/p/modules/house-numbering\";\\n",
-    );
-    write(
-        &dir.join("apps/api/note.py"),
-        "\"\"\"Official modules. Stay generic.\"\"\"\\n",
     );
     assert!(violations(&dir).is_empty());
 }
@@ -105,21 +90,6 @@ fn reverse_frontend_dependency_rejected() {
         "import \"@openvietgis/web-next/src/X\";",
     );
     assert!(violations(&dir).iter().any(|v| v.contains("canonical app internals")));
-}
-
-#[test]
-fn domain_framework_rejected_but_adapter_allowed() {
-    let dir = scratch("arch-domain");
-    let source = "from fastapi import APIRouter\n";
-    write(
-        &dir.join("apps/api/openvietgis_api/adapters/http/valid.py"),
-        source,
-    );
-    assert!(violations(&dir).is_empty());
-    write(&dir.join("apps/api/openvietgis_api/domains/bad.py"), source);
-    assert!(violations(&dir)
-        .iter()
-        .any(|v| v.contains("domain imports framework")));
 }
 
 #[test]

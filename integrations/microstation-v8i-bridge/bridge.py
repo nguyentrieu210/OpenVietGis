@@ -1,4 +1,4 @@
-"""OpenVietGIS MicroStation Bridge proof-of-contract CLI (no remote connection)."""
+"""OpenVietGIS MicroStation Bridge CLI: COM probe/scan here, contract checks in `ovg-ops v8i-bridge`."""
 
 from __future__ import annotations
 
@@ -7,25 +7,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from bridge_contract import (
-    ContractError,
-    diff_snapshots,
-    stable_digest,
-    validate_snapshot,
-)
 from windows_com import V8iProbeError, probe_running_v8i, scan_running_v8i
-
-MAX_BYTES = 4 * 1024 * 1024
-
-
-def read_snapshot(filename: str) -> dict:
-    path = Path(filename)
-    if path.stat().st_size > MAX_BYTES:
-        raise ContractError("snapshot exceeds 4 MiB local preview limit")
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,22 +28,32 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("previous")
     compare.add_argument("current")
     args = parser.parse_args(argv)
-    # Opt-in until the Rust port is proven equivalent on shared fixtures; probe/scan need COM.
-    ops = os.environ.get("OVG_OPS_BIN")
-    if ops and args.cmd in ("validate", "diff"):
-        if not os.path.isabs(ops) or not os.path.isfile(ops):
-            message = "ERROR: OVG_OPS_BIN must be the absolute path of the ovg-ops binary"
-            print(message, file=sys.stderr)
-            return 2
-        files = [args.snapshot] if args.cmd == "validate" else [args.previous, args.current]
-        return subprocess.run([ops, "v8i-bridge", args.cmd, *files], check=False).returncode
+    ops = os.environ.get("OVG_OPS_BIN", "")
+    if args.cmd != "probe" and not (os.path.isabs(ops) and os.path.isfile(ops)):
+        print("ERROR: OVG_OPS_BIN must be the absolute path of the ovg-ops binary", file=sys.stderr)
+        return 2
     try:
+        if args.cmd in ("validate", "diff"):
+            files = [args.snapshot] if args.cmd == "validate" else [args.previous, args.current]
+            return subprocess.run([ops, "v8i-bridge", args.cmd, *files], check=False).returncode
         if args.cmd == "probe":
             result = probe_running_v8i()
-        elif args.cmd == "scan":
+        else:
             scanned = scan_running_v8i(
                 drawing_id=args.drawing_id, model_id=args.model_id, source_crs=args.source_crs
             )
+            # Nothing reaches --output until the Rust contract has accepted the scan.
+            with tempfile.TemporaryDirectory() as folder:
+                candidate = Path(folder) / "snapshot.json"
+                candidate.write_text(
+                    json.dumps(scanned["snapshot"], ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8",
+                )
+                checked = subprocess.run(
+                    [ops, "v8i-bridge", "validate", str(candidate)], stdout=subprocess.DEVNULL, check=False
+                )
+            if checked.returncode != 0:
+                return 2
             # Use exclusive mode to avoid accidental overwrite of CAD exports.
             with Path(args.output).open("x", encoding="utf-8") as stream:
                 json.dump(scanned["snapshot"], stream, ensure_ascii=False, indent=2)
@@ -70,24 +65,12 @@ def main(argv: list[str] | None = None) -> int:
                 "file_uploaded": False,
                 "scan_stats": scanned["scan_stats"],
             }
-        elif args.cmd == "validate":
-            snapshot = validate_snapshot(read_snapshot(args.snapshot))
-            result = {
-                "status": "validated",
-                "revision_digest": stable_digest(snapshot),
-                "source_crs": snapshot["source_crs"],
-                "element_count": len(snapshot["elements"]),
-                "unsupported_count": snapshot["unsupported_count"],
-                "cadastral_completeness_verified": False,
-                "uploaded": False,
-            }
-        else:
-            result = diff_snapshots(read_snapshot(args.previous), read_snapshot(args.current))
         print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
         return 0
-    except (ContractError, V8iProbeError, OSError, UnicodeError, json.JSONDecodeError) as exc:
+    except (V8iProbeError, OSError, UnicodeError) as exc:
         # Never print raw DGN data or full local paths in diagnostics.
-        print(f"ERROR: {type(exc).__name__}: {str(exc) if isinstance(exc, (ContractError, V8iProbeError)) else 'cannot read snapshot'}", file=sys.stderr)
+        detail = str(exc) if isinstance(exc, V8iProbeError) else "local file or ovg-ops failure"
+        print(f"ERROR: {type(exc).__name__}: {detail}", file=sys.stderr)
         return 2
 
 
