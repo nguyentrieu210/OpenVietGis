@@ -1,6 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {ApiClient, ApiError} from "../src/http";
 import {
+  acquireFeatureLease, listFeatureLeases, releaseFeatureLease,
   archiveBranch, assignRegion, closeBranch, compareBranch, createBranch, createRegion, decideBranchReview,
   getBranch, getFeatureVersions, grantRegion, listBranches, listRegions, mergeBranch, rebaseBranch,
   rejectBranch, reopenBranch, requestBranchReview, saveBranchDraft, transferBranch, unassignRegion,
@@ -18,6 +19,24 @@ function recorder(status = 200, body: unknown = {}) {
 
 const csrfOf = (call: Parameters<typeof fetch> | undefined) =>
   new Headers(call?.[1]?.headers).get("x-openvietgis-csrf");
+
+describe("single feature lease callers", () => {
+  it("use the edit-locks paths with CSRF on writes", async () => {
+    const {fetchMock, client} = recorder();
+    const body = {source_id: "src", feature_id: "f1", token: "tok"};
+    await listFeatureLeases(client, "org", "proj");
+    await acquireFeatureLease(client, "org", "proj", "csrf", body);
+    await releaseFeatureLease(client, "org", "proj", "csrf", body);
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      root + "/collaboration/edit-locks",
+      root + "/collaboration/edit-locks",
+      root + "/collaboration/edit-locks/release",
+    ]);
+    expect(fetchMock.mock.calls.map(call => call[1]?.method)).toEqual([undefined, "POST", "POST"]);
+    expect(csrfOf(fetchMock.mock.calls[1])).toBe("csrf");
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual(body);
+  });
+});
 
 describe("branch, feature-version and region callers", () => {
   it("use the Rust API paths, methods, CSRF and bodies", async () => {

@@ -406,10 +406,10 @@ paths:
     get:
       operationId: getEditingCapabilities
       x-required-permission: project.read
-      description: Negotiation of the editing profiles and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
+      description: Negotiation of the editing profiles, feature flags and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
       security: [{sessionCookie: []}]
       responses:
-        '200': {description: Profiles and limits, content: {application/json: {schema: {type: object, required: [rebase_profiles, limits], properties: {rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}, limits: {type: object, required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features], properties: {max_operations_per_commit: {type: integer}, max_rebase_operations: {type: integer}, max_feature_versions_per_request: {type: integer}, max_offline_package_features: {type: integer}}}}}}}}
+        '200': {description: Profiles, flags and limits, content: {application/json: {schema: {$ref: '#/components/schemas/EditingCapabilities'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -446,6 +446,141 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureSetLeaseRequest'}}}}
       responses:
         '200': {description: Released, content: {application/json: {schema: {type: object, required: [released, count], properties: {released: {const: true}, count: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/sources/{source_id}/changesets:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: source_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: listChangesets
+      x-required-permission: project.read
+      description: Newest first, without operation bodies (operations is empty); use getChangeset for the operations. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}]
+      responses:
+        '200': {description: Changesets of the source, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/Changeset'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: commitChangeset
+      x-required-permission: project.edit
+      description: 'Atomic, audited commit of 1..2000 operations against one source, idempotent by operation_id (a retry of the same request returns the same receipt). base_content_revision must be the current source revision unless a rebase_policy is negotiated through getEditingCapabilities. expected_feature_revision on an operation is an opt-in per-feature precondition: absent means no check, null means the feature has no journaled change yet, a UUID must equal the feature_revision from getFeatureVersions; scoped members cannot use it. lease_token is optional: a feature leased by another account or token is refused with 409 FEATURE_LOCKED. Native-CRS sources need acknowledge_native_crs and base_schema_revision.'
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitChangesetRequest'}}}}
+      responses:
+        '201': {description: Committed changeset including its operations, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: 'GIS_SCOPE_DENIED, SOURCE_READ_ONLY, PROJECT_NOT_WRITABLE or REBASE_PROFILE_FORBIDDEN', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'STALE_CONTENT_REVISION, STALE_SCHEMA_REVISION, OPERATION_ID_CONFLICT, FEATURE_EXISTS, NO_MATERIAL_CHANGE, POLYGON_OVERLAP, FEATURE_LOCKED (another account or lease token holds the feature) or FEATURE_REVISION_CONFLICT (details name feature_id, expected_feature_revision and current_feature_revision)', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'NATIVE_CRS_ACK_REQUIRED, UNSUPPORTED_CRS, EMPTY_CHANGESET, CHANGESET_TOO_LARGE, SOURCE_NOT_READY, REBASE_PROFILE_UNSUPPORTED, DUPLICATE_FEATURE_OP, INVALID_GEOMETRY or an invalid body', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/changesets/{changeset_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: changeset_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getChangeset
+      x-required-permission: project.read
+      description: One changeset with its ordered operations (before and after geometry and properties). Scoped members are refused.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: The changeset, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/changesets/{changeset_id}/revert:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: changeset_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: revertChangeset
+      x-required-permission: project.edit
+      description: Commits the inverse of a changeset as a new changeset (the journal is never rewritten). Idempotent by operation_id; operation_ids starting field-sync- or branch-merge- are reserved. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [operation_id], properties: {operation_id: {type: string, minLength: 1, maxLength: 128}, summary: {type: string, maxLength: 500}}}}}}
+      responses:
+        '201': {description: The new reverting changeset, content: {application/json: {schema: {$ref: '#/components/schemas/Changeset'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'STALE_CONTENT_REVISION, OPERATION_ID_CONFLICT, FEATURE_LOCKED or FEATURE_REVISION_CONFLICT', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/activities:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectActivities
+      x-required-permission: project.read
+      description: Edits merged with reviews, newest first, keyset paged. The cursor is bound to the actor, credential and project; an expired or foreign cursor is 422 INVALID_ACTIVITY_CURSOR. Scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}, {name: cursor, in: query, required: false, schema: {type: string, minLength: 1, maxLength: 512}}]
+      responses:
+        '200': {description: One page, content: {application/json: {schema: {$ref: '#/components/schemas/ActivityPage'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listFeatureLeases
+      x-required-permission: project.read
+      description: Live (unexpired) feature leases of the project, at most 2000. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Live leases, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/FeatureLease'}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: acquireFeatureLease
+      x-required-permission: project.edit
+      description: Acquires or renews a 45 second lease on one feature under the source lock. The same account and token renew it; any other holder gives 409 FEATURE_LOCKED. Pass the token as lease_token on commitChangeset. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [source_id, feature_id, token], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string, minLength: 1, maxLength: 128}, token: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: The lease, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureLease'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'FEATURE_LOCKED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/release:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: releaseFeatureLease
+      x-required-permission: project.edit
+      description: Releases the caller's lease on one feature (same token); releasing a lease that is not held is a no-op. Human project members only.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [source_id, feature_id, token], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string, minLength: 1, maxLength: 128}, token: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: Released, content: {application/json: {schema: {type: object, required: [released], properties: {released: {const: true}}}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -588,6 +723,123 @@ components:
       description: Retryable contention or timeout (LIFECYCLE_BUSY when a lock could not be taken within 5 seconds, LIFECYCLE_TIMEOUT when the statement limit was reached). The transaction was rolled back; retry the same request with the same operation_id.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
+    EditingCapabilities:
+      type: object
+      description: Static values read from the constants and code paths that enforce them. A client must not assume a feature whose flag is false or absent.
+      required: [rebase_profiles, limits, feature_revision_preconditions, feature_set_lease, lease_token, branch_crs_acknowledgement]
+      properties:
+        rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}
+        feature_revision_preconditions: {type: boolean, description: 'EditOperation.expected_feature_revision is honoured (409 FEATURE_REVISION_CONFLICT).'}
+        feature_set_lease:
+          type: object
+          description: The all-or-nothing feature-set lease routes.
+          required: [max_features_per_request, max_active_leases_per_actor]
+          properties:
+            max_features_per_request: {type: integer}
+            max_active_leases_per_actor: {type: integer}
+        lease_token: {type: boolean, description: 'CommitChangesetRequest.lease_token is accepted; false means a commit ignores leases it is not told about.'}
+        branch_crs_acknowledgement: {type: boolean, description: 'Branch merge, rebase and review accept acknowledge_native_crs for native-CRS sources.'}
+        limits:
+          type: object
+          required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features]
+          properties:
+            max_operations_per_commit: {type: integer}
+            max_rebase_operations: {type: integer}
+            max_feature_versions_per_request: {type: integer}
+            max_offline_package_features: {type: integer}
+    EditOperation:
+      type: object
+      additionalProperties: false
+      required: [op_type, feature_id]
+      properties:
+        op_type: {enum: [create, update, delete]}
+        feature_id: {type: string, minLength: 1, maxLength: 128}
+        geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        properties: {oneOf: [{type: object}, {type: 'null'}]}
+        expected_feature_revision:
+          description: 'Opt-in per-feature precondition. Absent means no check. null means the feature has no journaled change yet. A UUID must equal the feature_revision reported by getFeatureVersions. A mismatch is 409 FEATURE_REVISION_CONFLICT. Scoped members are refused (GIS_SCOPE_DENIED).'
+          oneOf: [{type: string, format: uuid}, {type: 'null'}]
+    CommitChangesetRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, base_content_revision, operations]
+      properties:
+        operation_id: {type: string, minLength: 1, maxLength: 128, description: 'Idempotency key, ASCII letters, digits and _ . : -. The prefixes field-sync- and branch-merge- are reserved.'}
+        base_content_revision: {type: string, description: Current content revision of the source unless a rebase_policy is used.}
+        base_schema_revision: {type: string, minLength: 64, maxLength: 64, description: Required for a native-CRS source.}
+        acknowledge_native_crs: {type: integer, description: 'EPSG code of the source native CRS; required before editing a native-CRS source (otherwise 422 NATIVE_CRS_ACK_REQUIRED). An unsupported CRS is 422 UNSUPPORTED_CRS.'}
+        summary: {type: string, maxLength: 500, default: Feature edit}
+        prevent_overlap: {type: boolean, description: 'Polygon sources only, at most 100 operations; refused with a rebase_policy.'}
+        rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Negotiated through getEditingCapabilities; any other value, or any value on a server without the candidate profiles, is 422.'}
+        lease_token: {type: string, format: uuid, description: 'Optional. The token the caller used with acquireFeatureLease or acquireFeatureSetLease; a feature leased by another account or token is 409 FEATURE_LOCKED.'}
+        operations: {type: array, minItems: 1, maxItems: 2000, items: {$ref: '#/components/schemas/EditOperation'}}
+    ChangesetOperation:
+      type: object
+      required: [id, ordinal, op_type, feature_id, before_geometry, after_geometry, before_properties, after_properties, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        ordinal: {type: integer}
+        op_type: {enum: [create, update, delete]}
+        feature_id: {type: string}
+        before_geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        after_geometry: {oneOf: [{type: object}, {type: 'null'}]}
+        before_properties: {oneOf: [{type: object}, {type: 'null'}]}
+        after_properties: {oneOf: [{type: object}, {type: 'null'}]}
+        created_at: {type: string, format: date-time}
+    Changeset:
+      type: object
+      required: [id, organization_id, project_id, source_id, actor_type, actor_id, actor_display_snapshot, operation_id, base_content_revision, resulting_content_revision, base_catalog_revision, resulting_catalog_revision, summary, status, operation_count, audit_event_id, reverted_from_changeset_id, created_at, operations]
+      properties:
+        id: {type: string, format: uuid}
+        organization_id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        actor_type: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_display_snapshot: {type: string}
+        operation_id: {type: string}
+        base_content_revision: {type: string}
+        resulting_content_revision: {type: string}
+        base_catalog_revision: {type: integer}
+        resulting_catalog_revision: {type: integer}
+        summary: {type: string}
+        status: {type: string}
+        operation_count: {type: integer}
+        audit_event_id: {type: string, format: uuid}
+        reverted_from_changeset_id: {oneOf: [{type: string, format: uuid}, {type: 'null'}]}
+        created_at: {type: string, format: date-time}
+        operations: {type: array, items: {$ref: '#/components/schemas/ChangesetOperation'}}
+    FeatureLease:
+      type: object
+      required: [source_id, feature_id, actor_id, actor_name, expires_at]
+      properties:
+        source_id: {type: string, format: uuid}
+        feature_id: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_name: {type: string}
+        expires_at: {type: string, format: date-time}
+    Activity:
+      type: object
+      required: [id, actor_type, actor_id, actor_display, event_kind, resource_type, resource_id, revision_ref, summary, metadata, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        actor_type: {type: string}
+        actor_id: {type: string, format: uuid}
+        actor_display: {type: string}
+        event_kind: {type: string}
+        resource_type: {type: string}
+        resource_id: {type: string, format: uuid}
+        revision_ref: {oneOf: [{type: string}, {type: 'null'}]}
+        summary: {type: string}
+        metadata: {type: object}
+        created_at: {type: string, format: date-time}
+    ActivityPage:
+      type: object
+      required: [items, cutoff, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Activity'}}
+        cutoff: {type: string, format: date-time}
+        next_cursor: {oneOf: [{type: string}, {type: 'null'}]}
     FeatureSetLeaseRequest:
       type: object
       additionalProperties: false

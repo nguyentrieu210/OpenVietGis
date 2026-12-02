@@ -30,7 +30,9 @@ const SCOPE_PREFIXES: &[&str] = &[
     "/projects/{}/lineage",
     "/feature-versions",
     "/editing/capabilities",
-    "/edit-locks/batch",
+    "/edit-locks",
+    "/changesets",
+    "/collaboration/activities",
 ];
 
 /// `(method or "*", needle in the normalised path, owner)`: routes that are being added by

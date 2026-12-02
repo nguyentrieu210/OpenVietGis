@@ -276,8 +276,21 @@ async fn editing_capabilities(
     Ok(Json(capabilities()))
 }
 
+/// Probes the real request type instead of restating it, so the flag cannot drift from the code:
+/// CommitRequest denies unknown fields, hence it parses a `lease_token` only once it has one.
+fn commit_accepts_lease_token() -> bool {
+    serde_json::from_value::<CommitRequest>(json!({
+        "operation_id": "probe",
+        "base_content_revision": "probe",
+        "operations": [],
+        "lease_token": "00000000-0000-4000-8000-000000000000",
+    }))
+    .is_ok()
+}
+
 fn capabilities() -> Value {
     use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+    use ovg_storage::editing::team::{MAX_ACTIVE_LEASES_PER_ACTOR, MAX_LEASE_SET};
     use ovg_storage::editing::{
         COMMIT_MAX_OPERATIONS, FEATURE_VERSIONS_MAX_FEATURES, REBASE_MAX_OPERATIONS,
     };
@@ -288,6 +301,13 @@ fn capabilities() -> Value {
     };
     json!({
         "rebase_profiles": rebase_profiles,
+        "feature_revision_preconditions": true,
+        "feature_set_lease": {
+            "max_features_per_request": MAX_LEASE_SET,
+            "max_active_leases_per_actor": MAX_ACTIVE_LEASES_PER_ACTOR,
+        },
+        "lease_token": commit_accepts_lease_token(),
+        "branch_crs_acknowledgement": true,
         "limits": {
             "max_operations_per_commit": COMMIT_MAX_OPERATIONS,
             "max_rebase_operations": REBASE_MAX_OPERATIONS,
@@ -1106,6 +1126,17 @@ mod tests {
             0
         };
         assert_eq!(profiles.len(), expected);
+        assert_eq!(value["feature_revision_preconditions"], true);
+        assert_eq!(value["branch_crs_acknowledgement"], true);
+        assert_eq!(
+            value["feature_set_lease"]["max_features_per_request"],
+            ovg_storage::editing::team::MAX_LEASE_SET
+        );
+        assert_eq!(
+            value["feature_set_lease"]["max_active_leases_per_actor"],
+            ovg_storage::editing::team::MAX_ACTIVE_LEASES_PER_ACTOR
+        );
+        assert_eq!(value["lease_token"], super::commit_accepts_lease_token());
         let limits = &value["limits"];
         assert_eq!(
             limits["max_operations_per_commit"],

@@ -206,6 +206,13 @@ export function getFeatureVersions(
 
 export interface EditingCapabilities {
   rebase_profiles: RebasePolicy[];
+  /** expected_feature_revision on commit operations is honoured (409 FEATURE_REVISION_CONFLICT). */
+  feature_revision_preconditions: boolean;
+  feature_set_lease: {max_features_per_request: number; max_active_leases_per_actor: number};
+  /** The commit request accepts lease_token. */
+  lease_token: boolean;
+  /** Branch merge, rebase and review accept acknowledge_native_crs. */
+  branch_crs_acknowledgement: boolean;
   limits: {
     max_operations_per_commit: number;
     max_rebase_operations: number;
@@ -225,6 +232,26 @@ export interface FeatureLease {
   actor_id: string;
   actor_name: string;
   expires_at: string;
+}
+
+/** Live leases of the project (human project members only). */
+export function listFeatureLeases(client: ApiClient, organization: string, project: string): Promise<{items: FeatureLease[]}> {
+  return client.request(projectApiPath(organization, project) + "/collaboration/edit-locks");
+}
+
+/** Acquire or renew a 45 s lease on one feature; another holder is 409 FEATURE_LOCKED. */
+export function acquireFeatureLease(
+  client: ApiClient, organization: string, project: string, csrfToken: string,
+  body: {source_id: string; feature_id: string; token: string},
+): Promise<FeatureLease> {
+  return post(client, projectApiPath(organization, project) + "/collaboration/edit-locks", csrfToken, body);
+}
+
+export function releaseFeatureLease(
+  client: ApiClient, organization: string, project: string, csrfToken: string,
+  body: {source_id: string; feature_id: string; token: string},
+): Promise<{released: true}> {
+  return post(client, projectApiPath(organization, project) + "/collaboration/edit-locks/release", csrfToken, body);
 }
 
 /** All-or-nothing 45 s lease for up to 100 features; a conflict (409 FEATURE_LOCKED) acquires none. */
