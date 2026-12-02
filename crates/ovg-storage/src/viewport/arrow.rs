@@ -10,7 +10,7 @@ use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema};
 
 use super::{
-    decode_display_geometry, read_unavailable, AppError, RenderRow, Value, MAX_VIEWPORT_BYTES,
+    is_display_geometry, read_unavailable, AppError, RenderRow, Value, MAX_VIEWPORT_BYTES,
     MAX_VIEWPORT_POSITIONS,
 };
 
@@ -43,9 +43,11 @@ pub(super) fn build_viewport_arrow(
             AppError::internal("bounded geometry marker has inconsistent positions")
         })?;
         // Reuse the same strict CRS/domain/WKB checks as the JSON route.
-        decode_display_geometry(wkb, count).ok_or_else(|| {
-            AppError::internal("geometry cannot be presented in map display domain")
-        })?;
+        if !is_display_geometry(wkb, count) {
+            return Err(AppError::internal(
+                "geometry cannot be presented in map display domain",
+            ));
+        }
         if feature.feature_id.is_empty()
             || feature.feature_id.len() > 128
             || !feature
@@ -114,8 +116,10 @@ fn encode(
         ],
         metadata,
     ));
-    let mut ids = StringBuilder::new();
-    let mut geometries = BinaryBuilder::new();
+    let id_bytes: usize = prefix.iter().map(|(id, _)| id.len()).sum();
+    let wkb_bytes: usize = prefix.iter().map(|(_, wkb)| wkb.len()).sum();
+    let mut ids = StringBuilder::with_capacity(prefix.len(), id_bytes);
+    let mut geometries = BinaryBuilder::with_capacity(prefix.len(), wkb_bytes);
     for (id, wkb) in prefix {
         ids.append_value(id);
         geometries.append_value(wkb);
@@ -125,7 +129,9 @@ fn encode(
         vec![Arc::new(ids.finish()), Arc::new(geometries.finish())],
     )
     .map_err(|_| serialization_failed())?;
-    let mut bytes = Vec::new();
+    // Data, two i32 offset columns, the context metadata and IPC framing.
+    let mut bytes =
+        Vec::with_capacity(id_bytes + wkb_bytes + 8 * prefix.len() + context.len() + 2048);
     {
         let mut writer = StreamWriter::try_new(&mut bytes, schema.as_ref())
             .map_err(|_| serialization_failed())?;

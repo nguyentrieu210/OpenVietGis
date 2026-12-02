@@ -1020,6 +1020,8 @@ struct WkbReader<'a> {
     bytes: &'a [u8],
     offset: usize,
     remaining: u32,
+    /// `false` only validates: no coordinates are collected or allocated.
+    keep: bool,
 }
 
 impl<'a> WkbReader<'a> {
@@ -1041,7 +1043,8 @@ impl<'a> WkbReader<'a> {
         }
         self.remaining -= count;
         let bytes = self.take(usize::try_from(count).ok()?.checked_mul(16)?)?;
-        let mut positions = Vec::with_capacity(bytes.len() / 16);
+        let mut positions = Vec::with_capacity(if self.keep { bytes.len() / 16 } else { 0 });
+        let mut previous_x: Option<f64> = None;
         for chunk in bytes.chunks_exact(16) {
             let (x, y) = chunk.split_at(8);
             let x = f64::from_le_bytes(x.try_into().ok()?);
@@ -1052,20 +1055,38 @@ impl<'a> WkbReader<'a> {
             if y.abs() > WEB_MERCATOR_MAX_LATITUDE {
                 return None;
             }
-            positions.push([x, y]);
+            if previous_x.is_some_and(|previous| (previous - x).abs() > 180.0) {
+                return None;
+            }
+            previous_x = Some(x);
+            if self.keep {
+                positions.push([x, y]);
+            }
         }
-        let wraps = positions
-            .windows(2)
-            .any(|pair| (pair[0][0] - pair[1][0]).abs() > 180.0);
-        (!wraps).then_some(positions)
+        Some(positions)
     }
 }
 
 fn decode_display_geometry(wkb: &[u8], expected_positions: i64) -> Option<DecodedGeometry> {
+    read_display_geometry(wkb, expected_positions, true)
+}
+
+/// The same strict checks as the decoder, for transports that forward the WKB.
+#[cfg(feature = "geoarrow-viewport-candidate")]
+fn is_display_geometry(wkb: &[u8], expected_positions: i64) -> bool {
+    read_display_geometry(wkb, expected_positions, false).is_some()
+}
+
+fn read_display_geometry(
+    wkb: &[u8],
+    expected_positions: i64,
+    keep: bool,
+) -> Option<DecodedGeometry> {
     let mut reader = WkbReader {
         bytes: wkb,
         offset: 0,
         remaining: 4096,
+        keep,
     };
     if reader.take(1)?[0] != 1 {
         return None;
@@ -1073,32 +1094,38 @@ fn decode_display_geometry(wkb: &[u8], expected_positions: i64) -> Option<Decode
     let (geom, total) = match reader.word()? {
         1 => {
             let part = reader.part(1)?;
-            (DecodedGeometry::Point(part[0]), 1_usize)
+            let point = part.first().copied().unwrap_or_default();
+            (DecodedGeometry::Point(point), 1_u32)
         }
         2 => {
             let count = reader.word()?;
-            let part = reader.part(count)?;
-            let total = part.len();
-            (DecodedGeometry::LineString(part), total)
+            (DecodedGeometry::LineString(reader.part(count)?), count)
         }
         3 => {
             let rings = reader.word()?;
             if !(1..=1024).contains(&rings) {
                 return None;
             }
-            let mut parts = Vec::with_capacity(usize::try_from(rings).ok()?);
-            let mut total = 0_usize;
+            let mut parts = Vec::with_capacity(if keep {
+                usize::try_from(rings).ok()?
+            } else {
+                0
+            });
+            let mut total = 0_u32;
             for _ in 0..rings {
                 let count = reader.word()?;
                 let part = reader.part(count)?;
-                total += part.len();
-                parts.push(part);
+                // `part` bounds the sum of counts by `remaining`, so this cannot overflow.
+                total += count;
+                if keep {
+                    parts.push(part);
+                }
             }
             (DecodedGeometry::Polygon(parts), total)
         }
         _ => return None,
     };
-    if reader.offset != wkb.len() || i64::try_from(total).ok()? != expected_positions {
+    if reader.offset != wkb.len() || i64::from(total) != expected_positions {
         return None;
     }
     Some(geom)
