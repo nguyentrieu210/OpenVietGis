@@ -79,3 +79,6 @@ rusqlite = { version = "=0.37.0", features = ["limits"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+sqlx.workspace = true
