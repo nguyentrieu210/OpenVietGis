@@ -4,7 +4,7 @@ use unified::{Unified,work};
 #[tauri::command]
 pub fn native_provider_status(window:WebviewWindow)->Reply<Value>{
  trusted(&window)?;
- Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(any(feature="native-analytics",feature="native-columnar-candidate")),"analytics_provider":if cfg!(feature="native-columnar-candidate"){"datafusion"}else if cfg!(feature="native-analytics"){"duckdb"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"gpu_preview_linked":cfg!(feature="native-vello"),"cubecl_linked":cfg!(feature="native-cubecl"),"plugin_sandbox_linked":cfg!(feature="native-sandbox"),"qualification":"candidate","spatial":if cfg!(feature="native-columnar-candidate"){"GeoDataFusion point summary"}else{"requires signed locally installed extension"},"parquet":"requires GDAL Parquet driver"}))
+ Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(feature="native-analytics"),"analytics_provider":if cfg!(feature="native-analytics"){"datafusion"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"gpu_preview_linked":cfg!(feature="native-vello"),"cubecl_linked":cfg!(feature="native-cubecl"),"plugin_sandbox_linked":cfg!(feature="native-sandbox"),"qualification":"candidate","spatial":if cfg!(feature="native-analytics"){"GeoDataFusion point summary"}else{"unavailable"},"parquet":"requires GDAL Parquet driver"}))
 }
 #[tauri::command]
 pub async fn native_import_ogr(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,index:usize,expected:String)->Reply<Option<Value>>{
@@ -29,29 +29,34 @@ pub async fn native_proj(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,so
 }
 #[tauri::command]
 pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,spatial:bool)->Reply<Value>{
- #[cfg(any(feature="native-analytics",feature="native-columnar-candidate"))]{
-  work(window,u.inner().clone(),move|s|s.with(handle,|store|{
+ #[cfg(feature="native-analytics")]{
+  work(window,u.inner().clone(),move|s|{
    let rev=unified::number(&expected)?;
-   let mut pts=Vec::new();let mut after=0;
-   loop{
-    let p=store.query(layer,[-180.,-90.,180.,90.],after,200,rev).map_err(|_|"STORE_QUERY_FAILED")?;
-    for r in p.rows{
-     let g=ovg_spatial::parse_xy_wkb(&r.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
-     let v=ovg_spatial::to_geojson(&g.geometry);
-     if v["type"]!="Point"{return Err("POINT_LAYER_REQUIRED")}
-     let x=v["coordinates"][0].as_f64().ok_or("INVALID_POINT")?;let y=v["coordinates"][1].as_f64().ok_or("INVALID_POINT")?;
-     if pts.len()>=100_000{return Err("RESOURCE_LIMIT")}pts.push([x,y]);
+   // Read a bounded snapshot using the existing project/revision authority.
+   // No JSON geometry conversion, and no project mutex held during analysis.
+   let pts=s.with(handle,|store|{
+    let mut pts=Vec::new();let mut after=0;
+    loop{
+     let p=store.query(layer,[-180.,-90.,180.,90.],after,200,rev).map_err(|e|if e==ovg_project_store::Error::Conflict{"STALE_REVISION"}else{"STORE_QUERY_FAILED"})?;
+     for r in p.rows{
+      let g=ovg_spatial::parse_xy_wkb(&r.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+      let geo::Geometry::Point(point)=g.geometry else{return Err("POINT_LAYER_REQUIRED")};
+      if pts.len()>=ovg_native_providers::analytics::MAX_POINTS{return Err("RESOURCE_LIMIT")}
+      pts.push([point.x(),point.y()]);
+     }
+     match p.next{Some(n) if n>after=>after=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
     }
-    match p.next{Some(n) if n>after=>after=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
-   }
-   #[cfg(feature="native-columnar-candidate")]
+    Ok(pts)
+   })?;
    let report=ovg_native_accelerator_candidates::columnar::summarize_columnar(&pts,spatial)?;
-   #[cfg(all(feature="native-analytics",not(feature="native-columnar-candidate")))]
-   let report=ovg_native_providers::analytics::summarize(&pts,spatial)?;
+   s.with(handle,|store|{
+    if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=rev{return Err("STALE_REVISION")}
+    Ok(())
+   })?;
    serde_json::to_value(report).map_err(|_|"INVALID_REPORT")
-  })).await
+  }).await
  }
- #[cfg(not(any(feature="native-analytics",feature="native-columnar-candidate")))]{let _=(u,handle,layer,expected,spatial);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
+ #[cfg(not(feature="native-analytics"))]{let _=(u,handle,layer,expected,spatial);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
 }
 
 #[tauri::command]

@@ -63,7 +63,7 @@ async fn summarize(points: &[[f64; 2]], spatial: bool) -> Result<Summary> {
     let table = MemTable::try_new(schema, vec![batches]).map_err(|_| "COLUMNAR_TABLE")?;
     ctx.register_table("points", Arc::new(table))
         .map_err(|_| "COLUMNAR_TABLE")?;
-    // Fixed plan, identical summary semantics to the existing DuckDB adapter.
+    // Fixed plan, preserving the existing point summary contract.
     let sql = if spatial {
         "SELECT count(*), min(ST_X(ST_Point(x,y))), min(ST_Y(ST_Point(x,y))), \
          max(ST_X(ST_Point(x,y))), max(ST_Y(ST_Point(x,y))) FROM points"

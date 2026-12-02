@@ -403,10 +403,17 @@ pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,l
  let b=work(window,u.inner().clone(),move|s|{
   let _slot=slot;
   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
-  let b=s.with(handle,|store|crate::mvt::unified_tile(store,layer,number(&expected)?,z,x,y,&read.token.flag))?;
-  if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
-  #[cfg(feature="native-mlt-candidate")]
-  let b=if format=="mlt"{ovg_native_accelerator_candidates::mlt::transcode_generated_mvt(&b)?}else{b};
+  let b=s.with(handle,|store|{
+   let revision=number(&expected)?;
+   #[cfg(feature="native-mlt-candidate")]
+   if format=="mlt"{
+    let records=ovg_project_store::mvt::query_tile_records(store,layer,revision,z,x,y,&read.token.flag)?;
+    let bytes=ovg_native_accelerator_candidates::mlt::encode_local_records(records.into_iter().map(|r|(r.id.to_string(),r.geometry)),&read.token.flag)?;
+    if store.revision().map_err(|_|"STORAGE_UNAVAILABLE")?!=revision{return Err("STALE_REVISION")}
+    return Ok(bytes)
+   }
+   crate::mvt::unified_tile(store,layer,revision,z,x,y,&read.token.flag)
+  })?;
   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}Ok(b)
  }).await?;
  Ok(tauri::ipc::Response::new(b))

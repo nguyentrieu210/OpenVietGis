@@ -10,6 +10,9 @@ const DENIED: &[&str] = &[
     "ovg-storage",
     "ovg-mobile-ffi",
     "flutter_rust_bridge",
+    // Retired by SPEC 085 C5: DataFusion is the native analytics owner.
+    "duckdb",
+    "libduckdb-sys",
 ];
 
 pub fn violations(metadata: &Value) -> Result<Vec<String>, String> {
@@ -95,6 +98,14 @@ mod tests {
         assert_eq!(
             violations(&graph(&[("1", "axum"), ("2", "ovg-spatial")])).unwrap(),
             ["axum"]
+        );
+    }
+
+    #[test]
+    fn rejects_retired_native_analytics_runtime() {
+        assert_eq!(
+            violations(&graph(&[("1", "duckdb"), ("2", "libduckdb-sys"), ("3", "datafusion")])).unwrap(),
+            ["duckdb", "libduckdb-sys"]
         );
     }
 

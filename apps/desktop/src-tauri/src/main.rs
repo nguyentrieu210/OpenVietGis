@@ -437,7 +437,7 @@ fn desktop_providers(window:WebviewWindow)->Reply<Value>{
       {"id":"point","format":"LAS/LAZ/COPC","modes":["snapshot_read"],"profile":"local bounded XYZ and COPC LOD","candidate":true},
       {"id":"glb","format":"GLB","modes":["snapshot_read"],"profile":"self-contained <=4 MiB","candidate":true},
       {"id":"gdal","format":"SHP/KML/KMZ/GML/FGB/GeoTIFF/COG","modes":[],"profile":"driver packaging and review required","candidate":false},
-      {"id":"duckdb","format":"DuckDB/Parquet/GeoParquet","modes":[],"profile":"analytics provider not linked","candidate":false},
+      {"id":"datafusion","format":"DataFusion / GeoDataFusion","modes":if cfg!(feature="native-analytics"){vec!["point_summary"]}else{Vec::<&str>::new()},"profile":"bounded local point summary; GeoParquet exchange through GDAL","candidate":cfg!(feature="native-analytics")},
       {"id":"other","format":"DWG/DGN/E57/IFC/3D Tiles/remote COPC","modes":[],"profile":"specialist provider not linked","candidate":false}
     ]))
 }

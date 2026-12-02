@@ -2,6 +2,11 @@
 
 Source integration, not hardware or production qualification.
 
+- Desktop default analytics is DataFusion / GeoDataFusion; the old DuckDB
+  execution code, build features and direct dependencies are removed.
+- Desktop local tiles use the direct MLT path from the shared clipped feature
+  records when linked. MVT is retained as an explicit interchange and
+  older-host codec, not an intermediate MLT format.
 - Desktop built-in workspace inspection: `native-sandbox` is a default feature.
   The existing consent, catalog and revision checks precede execution of a bundled
   import-free Wasmtime guest; the guest receives only typed-layer flags, with fuel
