@@ -392,7 +392,12 @@ impl NativeSession {
         };
         if verified
             .lease()?
-            .check(&now, &verified.scope, verified.epoch, request_edit)
+            .check(
+                &now,
+                &verified.scope,
+                verified.epoch,
+                ovg_managed_mobile::lease::Action::from(request_edit),
+            )
             .is_err()
         {
             self.close();

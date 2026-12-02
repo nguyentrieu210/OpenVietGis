@@ -273,7 +273,12 @@ impl Vault {
             return Err(Error::Locked);
         }
         let lease = package.lease()?;
-        lease.check(now, &self.scope, package.epoch, false)?;
+        lease.check(
+            now,
+            &self.scope,
+            package.epoch,
+            ovg_managed_mobile::lease::Action::Read,
+        )?;
         if lease.claims().issued_ms != package.server_ms
             || lease
                 .claims()
