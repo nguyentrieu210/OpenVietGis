@@ -84,4 +84,22 @@ mod tests {
             assert!(canonical_prefix(bad).is_err(), "should reject {bad:?}");
         }
     }
+
+    // Port of tests/test_address_prefix.py::test_prefix_valid / test_prefix_invalid (exact cases).
+    #[test]
+    fn python_prefix_parametrized_cases() {
+        for (raw, expected) in [
+            ("30a", "30A"),
+            ("c19/94/60", "C19/94/60"),
+            ("580/A11", "580/A11"),
+            ("155/3", "155/3"),
+        ] {
+            assert_eq!(canonical_prefix(raw).unwrap(), expected, "{raw}");
+        }
+        for bad in [
+            "0", "A0", "01", "ABC", "1 Test", "1//2", "1/", "/1", "A-1", "É1",
+        ] {
+            assert!(canonical_prefix(bad).is_err(), "should reject {bad:?}");
+        }
+    }
 }

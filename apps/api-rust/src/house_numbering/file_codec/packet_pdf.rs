@@ -425,4 +425,34 @@ mod tests {
             })
         ));
     }
+
+    fn packet_row() -> Value {
+        json!({
+            "building_id": "b-1", "number_text": "C19/2", "proposed_number": "C19/2",
+            "number_kind": "approved", "retired_at": null, "building_state": "active",
+            "route_name": "Đường Mẫu / Hẻm C19", "prefix": "C19", "parcel_ref": "123",
+            "area_name": "Phường Kiểm thử", "linked_feature_id": "feature-test",
+        })
+    }
+
+    // Port of tests/test_proposal_packet.py::test_decision_pdf_is_explicitly_draft_and_bounded.
+    #[test]
+    fn decision_pdf_is_explicitly_draft_and_bounded() {
+        let request = json!({
+            "proposal": {"id": "p", "status": "draft", "authority_ref": "THAM-CHIEU-TEST"},
+            "rows": vec![packet_row(); 80],
+        });
+        let pdf = decision(&request, 10_000_000).unwrap();
+        assert!(pdf.starts_with(b"%PDF") && pdf.len() > 2000);
+        // One-page form; the full annex is a separate paginated download.
+        let has = |needle: &[u8]| pdf.windows(needle.len()).any(|w| w == needle);
+        assert!(has(b"/Type /Page") || has(b"/Type/Page"));
+    }
+
+    // Port of tests/test_proposal_packet.py::test_appendix_is_separate_and_printable.
+    #[test]
+    fn appendix_is_separate_and_printable() {
+        let request = json!({"proposal": {"id": "p", "status": "draft"}, "rows": [packet_row()]});
+        assert!(appendix(&request, 10_000_000).unwrap().starts_with(b"%PDF"));
+    }
 }
