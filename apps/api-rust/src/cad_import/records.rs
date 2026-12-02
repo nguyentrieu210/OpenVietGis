@@ -335,8 +335,92 @@ fn link_error(recs: &[&Tags<'_>]) -> Result<Option<String>> {
     Ok(None)
 }
 
+/// ASCII text of a numeric tag: whitespace (Python's strip set) around an
+/// optionally signed decimal integer, or float without exponent/inf/nan tricks.
+fn strict_number(value: &str, float: bool) -> bool {
+    let space = |c: char| c.is_ascii_whitespace() || matches!(c, '\x0b' | '\x1c'..='\x1f');
+    let text = value.trim_matches(space);
+    let text = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !float {
+        return digits(text);
+    }
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
+        None => (text, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let plain = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    (digits(whole) || (whole.is_empty() && digits(fraction)))
+        && plain(whole)
+        && plain(fraction)
+        && exponent.is_none_or(digits)
+}
+
+/// ezdxf `tag_compiler` raises DXFStructureError for a value it cannot convert
+/// to the type of its group code, for a point without its y coordinate and for
+/// odd binary data, anywhere in the file (probed with ezdxf 1.4.5). Only values
+/// that are plainly valid pass; anything else defers, so a native answer is
+/// never given for a stream the reference would reject.
+fn compile_check(tags: &Tags<'_>) -> Result<()> {
+    let mut i = 0;
+    while i < tags.len() {
+        let (code, value) = tags[i];
+        i += 1;
+        let ok = match code {
+            10..=18 | 110..=112 | 210..=213 | 1010..=1013 => {
+                let Some(&(y_code, y)) = tags.get(i) else {
+                    return Err(CadError::Compatibility);
+                };
+                i += 1;
+                let mut ok = y_code == code + 10 && strict_number(y, true);
+                if let Some(&(z_code, z)) = tags.get(i) {
+                    if z_code == code + 20 {
+                        ok &= strict_number(z, true);
+                        i += 1;
+                    }
+                }
+                ok && strict_number(value, true)
+            }
+            310..=319 | 1004 => {
+                value.len() % 2 == 0 && value.bytes().all(|b| b.is_ascii_hexdigit())
+            }
+            60..=79
+            | 90..=99
+            | 160..=179
+            | 270..=299
+            | 370..=389
+            | 400..=409
+            | 420..=429
+            | 440..=459
+            | 1060..=1071 => strict_number(value, false),
+            19..=59 | 113..=149 | 214..=239 | 460..=469 | 1014..=1059 => strict_number(value, true),
+            _ => true,
+        };
+        if !ok {
+            return Err(CadError::Compatibility);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
+    // The compiler runs while the structure loader consumes the stream, so a
+    // conversion error anywhere beats a structure error; defer before either.
+    compile_check(tags)?;
     let sections = sections(tags)?;
+    // A CRLF file (what AutoCAD writes) keeps the CR in every value, so no
+    // section name matches and ezdxf loads an empty R12 document; the caller
+    // then reports the version as unsupported (336 of 336 CRLF variants of the
+    // oracle drawings and a bad-handle and a broken-compound variant, probed).
+    // Anything else without a readable $ACADVER still defers.
+    if !sections.is_empty() && sections.iter().all(|s| s.0.ends_with('\r')) {
+        return Ok(Drawing {
+            version: "AC1009",
+            units: 0,
+            entities: Vec::new(),
+        });
+    }
     let section = |name: &str| sections.iter().find(|s| s.0 == name).map(|s| s.1);
     let (mut version, mut units, mut seed) = (None, 0, None);
     for pair in section("HEADER").unwrap_or_default().windows(2) {
@@ -492,6 +576,30 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID"
             | "DIMENSION" | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH"
             | "ATTDEF" | "VERTEX" | "SEQEND" => &[],
+            // UNVERIFIED (not run): model, annotation and tolerance records with the
+            // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
+            // reference lists them as unsupported rows. Any other chain defers
+            // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
+            // REVOLVEDSURFACE, SWEPTSURFACE, HELIX, underlays, MULTILEADER and
+            // ACAD_TABLE are not probed and keep deferring.
+            "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
+            "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
+            "SURFACE" | "PLANESURFACE" => &["AcDbEntity", "AcDbModelerGeometry", "AcDbSurface"],
+            "EXTRUDEDSURFACE" => &[
+                "AcDbEntity",
+                "AcDbModelerGeometry",
+                "AcDbSurface",
+                "AcDbExtrudedSurface",
+            ],
+            "TOLERANCE" => &["AcDbEntity", "AcDbFcf"],
+            "LIGHT" => &["AcDbEntity", "AcDbLight"],
+            "SHAPE" => &["AcDbEntity", "AcDbShape"],
+            "OLE2FRAME" | "ACAD_PROXY_ENTITY" => &["AcDbEntity"],
+            "ARC_DIMENSION" => &["AcDbEntity", "AcDbDimension", "AcDbArcDimension"],
+            "LARGE_RADIAL_DIMENSION" => {
+                &["AcDbEntity", "AcDbDimension", "AcDbRadialDimensionLarge"]
+            }
+            "MPOLYGON" => &["AcDbEntity", "AcDbMPolygon"],
             // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
             // reference lists them as unsupported rows. Any other chain defers.
             "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
@@ -515,6 +623,11 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         // repeated identity or mapped field defers (vertex fields may repeat
         // only for LWPOLYLINE).
         if !simple && !unknown {
+            // Only the AcDbEntity subclass is read for the layer; an `8` elsewhere
+            // may be recovered, ignored or kept depending on the loader.
+            if (0..plain.len()).any(|i| plain[i].0 == 8 && !in_entity_class(&plain, i)) {
+                return Err(CadError::Compatibility);
+            }
             let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
             let mut seen = [false; 391];
             for &(code, _) in &plain {
@@ -569,6 +682,20 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     })
 }
 
+/// Whether tag `i` lies between the first `100` marker and the next one.
+fn in_entity_class(plain: &[(u16, &str)], i: usize) -> bool {
+    let marker = plain.iter().position(|p| p.0 == 100);
+    let end = marker
+        .and_then(|m| {
+            plain[m + 1..]
+                .iter()
+                .position(|p| p.0 == 100)
+                .map(|n| m + 1 + n)
+        })
+        .unwrap_or(plain.len());
+    marker.is_some_and(|m| i > m && i < end)
+}
+
 /// `EntitySection._build` fallback when the owner does not name a layout: the
 /// `paperspace` attribute, which the loaders fill differently. A flag we cannot
 /// attribute to one subclass defers.
@@ -585,17 +712,7 @@ fn paper_flag(plain: &[(u16, &str)], simple: bool, unknown: bool) -> Result<bool
     if simple {
         return flags.last().map_or(Ok(false), |&i| value(i));
     }
-    let marker = plain.iter().position(|p| p.0 == 100);
-    let end = marker
-        .and_then(|m| {
-            plain[m + 1..]
-                .iter()
-                .position(|p| p.0 == 100)
-                .map(|n| m + 1 + n)
-        })
-        .unwrap_or(plain.len());
-    let inside = |i: usize| marker.is_some_and(|m| i > m && i < end);
-    if flags.iter().any(|&i| !inside(i)) || (!unknown && flags.len() > 1) {
+    if flags.iter().any(|&i| !in_entity_class(plain, i)) || (!unknown && flags.len() > 1) {
         return Err(CadError::Compatibility);
     }
     // DXFTagStorage keeps the first `67` of AcDbEntity; other loaders the last.
@@ -636,7 +753,7 @@ fn strip_groups<'a>(rec: &'a Tags<'a>) -> Result<Vec<(u16, &'a str)>> {
 /// Kinds loaded by `simple_dxfattribs_loader` (all subclasses, last value wins).
 const SIMPLE: &[&str] = &[
     "POINT", "LINE", "CIRCLE", "ARC", "INSERT", "POLYLINE", "VERTEX", "SEQEND", "SOLID", "TRACE",
-    "3DFACE", "TEXT", "ELLIPSE",
+    "3DFACE", "TEXT", "ELLIPSE", "SHAPE",
 ];
 
 /// Every class in ezdxf 1.4.5 `factory.ENTITY_CLASSES`; any other type is a
@@ -939,14 +1056,108 @@ mod tests {
             message("0\nSECTION\n2\nHEADER\n0\nENDSEC\n"),
             "invalid DXF document: DXFStructureError: missing EOF tag."
         );
-        // A CRLF file keeps "\r" in every value except group 0, so $ACADVER is
-        // not found and the reference reads it as DXF R12.
-        let crlf = drawing("").replace('\n', "\r\n");
+        // A CRLF file keeps the CR in every value, so no section name matches
+        // and the reference loads an empty R12 document (version unsupported).
+        let crlf = drawing(LINE).replace('\n', "\r\n");
         let tags = pairs(&crlf, &Limits::standard()).unwrap();
+        let doc = read(&tags, &Limits::standard()).unwrap();
+        assert_eq!(doc.version, "AC1009");
+        assert!(doc.entities.is_empty());
+        // A header without $ACADVER in an LF file is not that case: it defers.
+        let text = drawing("").replace("9\n$ACADVER\n1\nAC1024\n", "");
+        let tags = pairs(&text, &Limits::standard()).unwrap();
         assert!(matches!(
             read(&tags, &Limits::standard()),
             Err(CadError::Compatibility)
         ));
+    }
+
+    /// UNVERIFIED (not run). ezdxf's tag compiler rejects bad numbers and
+    /// points without y anywhere in the file; only plainly valid streams pass.
+    #[test]
+    fn tags_the_compiler_could_reject_defer() {
+        let limits = Limits::standard();
+        let run = |extra: &str| {
+            let text = drawing(extra);
+            let tags = pairs(&text, &limits).unwrap();
+            read(&tags, &limits).map(|d| d.entities.len())
+        };
+        let ok = "0\nLINE\n5\nA1\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                  10\n 1.5e-3\n20\n-.5\n30\n0.\n11\n1\n21\n1\n40\n1\n70\n 3 \n310\nAB01\n";
+        assert!(run(ok).is_ok());
+        for bad in [
+            "40\nabc\n",
+            "70\n1.5\n",
+            "70\n\n",
+            "40\n1_0\n",
+            "40\nnan\n",
+            "10\n1\n40\n2\n",
+            "10\n1\n",
+            "310\nABC\n",
+            "10\n1\n20\nx\n",
+        ] {
+            let rec = format!("0\nLINE\n5\nA1\n330\n1F\n100\nAcDbEntity\n8\nL\n{bad}");
+            assert!(matches!(run(&rec), Err(CadError::Compatibility)), "{bad:?}");
+        }
+    }
+
+    /// UNVERIFIED (not run). Model, tolerance and annotation kinds written by
+    /// ezdxf 1.4.5 are unsupported rows with the AcDbEntity layer and exactly the
+    /// class chain ezdxf writes; MULTILEADER, ACAD_TABLE and HELIX keep deferring.
+    #[test]
+    fn more_graphic_kinds_are_unsupported_rows() {
+        let chains: [(&str, &[&str]); 14] = [
+            ("3DSOLID", &["AcDbModelerGeometry", "AcDb3dSolid"]),
+            ("REGION", &["AcDbModelerGeometry"]),
+            ("BODY", &["AcDbModelerGeometry"]),
+            ("SURFACE", &["AcDbModelerGeometry", "AcDbSurface"]),
+            ("PLANESURFACE", &["AcDbModelerGeometry", "AcDbSurface"]),
+            (
+                "EXTRUDEDSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbExtrudedSurface"],
+            ),
+            ("TOLERANCE", &["AcDbFcf"]),
+            ("LIGHT", &["AcDbLight"]),
+            ("SHAPE", &["AcDbShape"]),
+            ("OLE2FRAME", &[]),
+            ("ACAD_PROXY_ENTITY", &[]),
+            ("ARC_DIMENSION", &["AcDbDimension", "AcDbArcDimension"]),
+            (
+                "LARGE_RADIAL_DIMENSION",
+                &["AcDbDimension", "AcDbRadialDimensionLarge"],
+            ),
+            ("MPOLYGON", &["AcDbMPolygon"]),
+        ];
+        for (kind, rest) in chains {
+            let tail: String = rest.iter().map(|c| format!("100\n{c}\n70\n1\n")).collect();
+            let rec = |entity: &str, tail: &str| {
+                format!("0\n{kind}\n5\nF1\n330\n1F\n100\nAcDbEntity\n{entity}{tail}")
+            };
+            let got = kinds(&rec("8\nS\n", &tail)).unwrap();
+            assert_eq!(got, [(kind.to_owned(), "S".to_owned())], "{kind}");
+            // Another chain, a missing subclass or a layer outside AcDbEntity defers.
+            let other = format!("{tail}100\nAcDbOther\n");
+            let mut bad = vec![rec("8\nS\n", &other)];
+            if !rest.is_empty() {
+                bad.push(rec("8\nS\n", ""));
+                if kind != "SHAPE" {
+                    bad.push(rec("", &format!("{tail}8\nS\n")));
+                }
+            }
+            for text in bad {
+                assert!(
+                    matches!(kinds(&text), Err(CadError::Compatibility)),
+                    "{text:?}"
+                );
+            }
+        }
+        for kind in ["MULTILEADER", "MLEADER", "ACAD_TABLE", "HELIX"] {
+            let rec = format!("0\n{kind}\n5\nF1\n330\n1F\n100\nAcDbEntity\n8\nS\n");
+            assert!(
+                matches!(kinds(&rec), Err(CadError::Compatibility)),
+                "{kind}"
+            );
+        }
     }
 
     /// UNVERIFIED (not run). Annotation kinds with the class chain ezdxf writes
