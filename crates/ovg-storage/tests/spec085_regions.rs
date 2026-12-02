@@ -345,7 +345,10 @@ async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     assert_eq!(items[0]["current"], true);
     assert_eq!(items[1]["replaced_by"], json!(f.a.admin));
     assert_eq!(items[2]["name"], "renamed");
-    assert_eq!(items[3]["boundary"]["coordinates"][0][0], json!([80.0, 5.0]));
+    // Stored as a MultiPolygon: coordinates[polygon][ring][point][axis]; GeoJSON from PostGIS
+    // writes 80, not 80.0, so compare as numbers rather than as JSON values.
+    let first_point = &items[3]["boundary"]["coordinates"][0][0][0];
+    assert_eq!((first_point[0].as_f64(), first_point[1].as_f64()), (Some(80.0), Some(5.0)));
     assert_ne!(items[3]["name"], "renamed", "the first snapshot keeps the original name");
     assert!(items.iter().all(|i| i["status"] == "active"));
 
