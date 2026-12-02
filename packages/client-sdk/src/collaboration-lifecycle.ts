@@ -256,6 +256,22 @@ export function updateRegion(
   });
 }
 
+export interface MyRegion {
+  /** Region id. */
+  id: string;
+  assignment_id: string;
+  code: string;
+  name: string;
+  valid_from: string | null;
+  valid_until: string | null;
+  expired: boolean;
+}
+
+/** The caller's own assignments only: no boundary, grants or other assignees. */
+export function listMyRegions(client: ApiClient, organization: string, project: string): Promise<{items: MyRegion[]}> {
+  return client.request(regionsPath(organization, project) + "/mine");
+}
+
 export interface RegionHistoryItem {
   boundary_revision: number;
   current: boolean;

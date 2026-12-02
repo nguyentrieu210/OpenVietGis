@@ -474,6 +474,12 @@ final class CollaborationLifecycleClient {
     return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
   }
 
+  /// The caller's own assignments only (no boundary, grants or other assignees).
+  Future<List<Json>> myRegions() async {
+    final v = await _object('GET', _uri([..._regions, 'mine']));
+    return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
   /// Current boundary revision first, then every replaced one, newest first.
   Future<List<Json>> regionHistory(String id) async {
     _id(id);

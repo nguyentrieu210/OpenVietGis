@@ -415,6 +415,54 @@ pub async fn update(
     Ok(new_revision)
 }
 
+/// The caller's own active assignments (direct or through a group they belong to): no
+/// boundary, no grants, no other assignees. Assignment is not authorization, so this only
+/// tells an assignee what work is theirs and whether its window has run out.
+pub async fn mine(
+    t: &mut TenantTx,
+    org: Uuid,
+    project: Uuid,
+    user: Uuid,
+) -> Result<Value, EditError> {
+    let rows = sqlx::query(
+        "SELECT a.id AS assignment_id, r.id AS region_id, r.code, r.name,
+                a.valid_from, a.valid_until,
+                COALESCE(a.valid_until <= now() OR r.valid_until <= now(), false) AS expired
+         FROM gis_access.region_assignments a
+         JOIN gis_access.regions r
+           ON r.organization_id=a.organization_id AND r.project_id=a.project_id
+          AND r.id=a.region_id
+         WHERE a.organization_id=$1 AND a.project_id=$2 AND a.revoked_at IS NULL
+           AND r.status='active'
+           AND (a.user_id=$3 OR a.group_id IN (
+                SELECT group_id FROM gis_access.group_members
+                WHERE organization_id=$1 AND project_id=$2 AND user_id=$3))
+         ORDER BY r.code, a.created_at LIMIT 500",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(user)
+    .fetch_all(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            Ok::<_, sqlx::Error>(json!({
+                "id": r.try_get::<Uuid, _>("region_id")?,
+                "assignment_id": r.try_get::<Uuid, _>("assignment_id")?,
+                "code": r.try_get::<String, _>("code")?,
+                "name": r.try_get::<String, _>("name")?,
+                "valid_from": r.try_get::<Option<Instant>, _>("valid_from")?,
+                "valid_until": r.try_get::<Option<Instant>, _>("valid_until")?,
+                "expired": r.try_get::<bool, _>("expired")?,
+            }))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(db_err)?;
+    Ok(json!({ "items": items }))
+}
+
 /// Boundary history: the current revision first, then every replaced one, newest first.
 pub async fn history(
     t: &mut TenantTx,

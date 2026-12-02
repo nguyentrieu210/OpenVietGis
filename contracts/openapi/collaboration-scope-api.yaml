@@ -46,6 +46,20 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/mine:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listMyRegions
+      x-required-permission: project.read
+      description: The caller's own active assignments, direct or through a group. No boundary, grant or other assignee is returned; assignment never grants access. expired is true once the assignment or region window has ended.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: The caller's assignments, content: {application/json: {schema: {$ref: '#/components/schemas/MyRegionList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -566,6 +580,21 @@ components:
       type: object
       required: [items]
       properties: {items: {type: array, items: {$ref: '#/components/schemas/Region'}}}
+    MyRegion:
+      type: object
+      required: [id, assignment_id, code, name, valid_from, valid_until, expired]
+      properties:
+        id: {type: string, format: uuid, description: Region id}
+        assignment_id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        expired: {type: boolean}
+    MyRegionList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/MyRegion'}}}
     RegionHistoryItem:
       type: object
       required: [boundary_revision, current, name, boundary, valid_from, valid_until, replaced_by, replaced_at]
