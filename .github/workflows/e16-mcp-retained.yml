@@ -10,13 +10,11 @@ on:
     paths:
       - 'apps/mcp/**'
       - 'apps/mcp-rust/contracts/**'
-      - 'tools/benchmark/spec066/mcp-contract-parity.py'
       - '.github/workflows/e16-mcp-retained.yml'
   pull_request:
     paths:
       - 'apps/mcp/**'
       - 'apps/mcp-rust/contracts/**'
-      - 'tools/benchmark/spec066/mcp-contract-parity.py'
       - '.github/workflows/e16-mcp-retained.yml'
   workflow_dispatch:
 
@@ -29,11 +27,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.13'
-          enable-cache: true
-          cache-dependency-glob: apps/mcp/uv.lock
       - name: MCP protocol and relay policy contracts
         working-directory: apps/mcp
         run: cargo test --locked --manifest-path ../mcp-rust/Cargo.toml
