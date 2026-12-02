@@ -154,6 +154,13 @@ confirmation variables above. Heavy build and test work belongs there, not on a 
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
 | `tools/__init__.py` | package marker | the retained modules above import `tools.*` | the last of them is removed |
 
+The E18 safety job runs the two staging backup command tests in
+`infra/rust-platform/tests/staging_backup_restore.rs`. They check the original
+five unsafe input combinations and a database-name collision with synthetic
+`docker` and `df` commands. The Python URL guard test stays with the legacy
+benchmark callers. The job's separate PostGIS rehearsal still exercises the
+real backup and restore path.
+
 ### Test map for the backup/recovery pair (ready for deletion once `run_recovery.py` retires)
 
 Python test (`tools/tests/`) -> Rust test (`tools/ovg-ops/src/`). Each Rust test mirrors the Python case and its error phrases (spot-checked for the first eight backup tests: File exists, corrupt, missing, symbolic links, Unsafe, Missing CAD document table, isolated instance, unsupported backup, Quiesce); no Python case lacks a Rust twin, so no test needed writing.

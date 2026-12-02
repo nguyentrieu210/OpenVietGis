@@ -75,9 +75,9 @@ host-mandated	tools/tests/test_managed_*	06-tools	test	Tests the Python QGIS plu
 host-mandated	tools/tests/test_qgis_*	06-tools	test	Tests the Python QGIS plugin; stays with the plugin
 unresolved-dependency	crates/ovg-storage/src/bin/ovg-migrate.rs	02-migrations	migration	The `--engine alembic` compatibility bridge (python_bin, alembic_bin) is the rollback path to the historical runner; drop it when the native engine is the lock default and the owner accepts the Alembic history as archive-only
 unresolved-dependency	tools/ovg-ops/src/local_gate.rs	06-tools	ci-tool	Spawns the Python gates that remain (ruff, mypy, pytest over apps/api and the MCP-era suites) through OVG_PYTHON; each step is replaced as its suite is ported or retired
+unresolved-dependency	infra/rust-platform/tests/test_safety.py	06-tools	test	Checks the legacy benchmark URL guards still used by the Python parity callers. Remove with those callers; the staging backup command tests now run in Rust.
 unresolved-dependency	tools/tests/	06-tools	test	Each tool ported; its test ported with it
 unresolved-dependency	tools/	06-tools	ci-tool	Each check ported to Rust (ovg-ops) with the same exit codes and output
-unresolved-dependency	infra/	06-tools	ci-tool	Each script ported to Rust with the same exit codes and output
 unresolved-dependency	.github/workflows/	06-tools	ci-workflow	Workflows call the Rust tools; trigger policy is owner-controlled
 # --- Spec Kit scaffolding (third-party developer tool, not product code) ---
 external-engine	.specify/	08-retirement	dev-tool	Spec Kit's PowerShell helpers look for python3 to parse JSON; third-party scaffolding outside the product runtime
