@@ -431,6 +431,8 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {description: 'FEATURE_LOCKED; details.feature_ids lists the conflicting features', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '422': {$ref: '#/components/responses/Error'}
+        '429': {description: 'LEASE_LIMIT_EXCEEDED; at most 500 active leases per member', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '503': {description: 'LIFECYCLE_BUSY; the source lock was not available within 2 s, retry shortly', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
   /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/batch/release:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
