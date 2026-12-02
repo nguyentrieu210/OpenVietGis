@@ -54,6 +54,33 @@ export function listIdentityProviders(client: ApiClient): Promise<IdentityProvid
   return client.request<IdentityProviderSummary[]>("/auth/providers");
 }
 
+/** How a browser host drives sign-in for a provider listed by `/auth/providers`. */
+export type SignInMode = "native" | "framed" | "redirect";
+
+// The contract has no capability flag for the legacy same-origin themed pages
+// (framed sign-in and the password action), so that provider id lives only here.
+const FRAMED_PROVIDER = "keycloak";
+
+export function signInMode(provider: IdentityProviderSummary): SignInMode {
+  // `/auth/kanidm/*` is the only first-party interaction in the contract, and the
+  // server answers 410 to a Kanidm redirect sign-in while it advertises `headless`.
+  if (provider.id === "kanidm" && provider.headless === true) return "native";
+  return provider.id === FRAMED_PROVIDER ? "framed" : "redirect";
+}
+
+export type PasswordChange =
+  | { mode: "external"; url: string }
+  /** `path` is API-relative: pass it through `client.url`. */
+  | { mode: "framed"; path: string };
+
+/** Where the signed-in user can change the password; undefined when the provider offers no such action. */
+export function passwordChange(user: CurrentUser, providers: readonly IdentityProviderSummary[]): PasswordChange | undefined {
+  if (user.identity_management) return { mode: "external", url: user.identity_management.credentials_url };
+  // `identity_provider` is optional in the contract; without it, rely on what the server lists.
+  const own = user.identity_provider ?? providers.find(p => p.id === FRAMED_PROVIDER)?.id;
+  return own === FRAMED_PROVIDER ? { mode: "framed", path: "/auth/login/" + FRAMED_PROVIDER + "?action=password" } : undefined;
+}
+
 /** Cached per client for the session; ApiClient refreshes it once on a 403. */
 export async function loadCsrfToken(client: ApiClient): Promise<string> {
   const cached = client.getCsrfToken();

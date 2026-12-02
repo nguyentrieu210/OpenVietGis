@@ -95,3 +95,16 @@
 @media(prefers-reduced-motion:reduce){.landing-page *{scroll-behavior:auto;transition:none}}
 
 .ovg-account-link-provider{display:block;padding:9px 8px;color:var(--color-text-1);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+
+.auth-native-form{display:grid;gap:12px;padding:16px 22px;font-size:13px}
+.auth-native-form label{display:grid;gap:5px;font-weight:600}
+.auth-native-form input:not([type=checkbox]):not([type=radio]){min-height:40px;box-sizing:border-box;width:100%;padding:8px 11px;border:1px solid #8aa3ab;border-radius:8px;background:#fff;color:#10212a;font:inherit;font-size:16px;font-weight:400}
+.auth-native-form fieldset{display:grid;gap:4px;margin:0;padding:0;border:0}
+.auth-native-form .auth-native-check{display:flex;align-items:center;gap:8px;min-height:40px;font-weight:400}
+.auth-native-form p{margin:0;line-height:1.45}
+.auth-native-form .auth-native-hint{color:#527078;font-size:12px}
+.auth-native-form .auth-native-error{color:#a73445}
+.auth-native-submit{min-height:44px;border:0;border-radius:9px;background:#14615b;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.landing-auth .auth-native-link{min-height:32px;border:0;background:none;color:#14615b;font:inherit;text-decoration:underline;cursor:pointer}
+.auth-native-form button:disabled{opacity:.6;cursor:default}
+.landing-auth :is(.auth-native-form input,.auth-native-form button,.auth-native-link):focus-visible{outline:2px solid #168680;outline-offset:2px}
