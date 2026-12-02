@@ -290,10 +290,20 @@ async function keycloakRedirect(args) {
   const base = loopbackUrl(args.baseUrl ?? "http://127.0.0.1:18080", "base_url");
   const redirect = loopbackUrl(args.redirectUri, "redirect_uri");
   const origin = loopbackUrl(args.webOrigin, "web_origin");
+  // Same rules as ovg-ops keycloak_redirect.rs: the dev bootstrap password is used only for the compose dev port
+  // (infra/dev/compose.identity.yaml publishes 18080); any other target needs an explicit password and an exact
+  // OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=openvietgis@<host:port> confirmation before the realm client is edited.
+  const target = new URL(base);
+  const devTarget = target.port === "18080" && ["127.0.0.1", "localhost"].includes(target.hostname);
+  if (!devTarget && process.env.OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT !== `openvietgis@${target.host}`) {
+    fail(`refusing to edit Keycloak at ${target.host}: set OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=openvietgis@${target.host} to confirm`);
+  }
+  const adminPassword = process.env.OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD ?? (devTarget ? "openvietgis-development-only" : undefined);
+  if (!adminPassword) fail("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD is required for this Keycloak target");
   const form = new URLSearchParams({
     client_id: "admin-cli",
     username: process.env.OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER ?? "openvietgis-admin",
-    password: process.env.OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD ?? "openvietgis-development-only",
+    password: adminPassword,
     grant_type: "password",
   });
   let last;
