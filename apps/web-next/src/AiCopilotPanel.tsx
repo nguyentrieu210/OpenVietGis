@@ -31,7 +31,7 @@ export function AiCopilotPanel({org,pid,bridge,mode,docked=false,onDismiss}:{org
        if(!response.ok||!response.headers.get("content-type")?.includes("application/json"))return;
        const metadata=await response.json();
        if(metadata.resource!==origin+"/mcp"||!Array.isArray(metadata.authorization_servers)||
-          !metadata.authorization_servers.includes(origin+"/realms/openvietgis"))return;
+          !metadata.authorization_servers.some((s:unknown)=>typeof s==="string"&&s.startsWith("https://")&&s.endsWith("/auth/v1/")))return;
        if(controller.signal.aborted||!host.current)return;
        unmount=mountAiCopilot(host.current,{organizationId:org,projectId:pid,getBridge:()=>bridge.current,getMode:()=>modeRef.current,getContextEpoch:()=>modeEpoch.current,requestAgent:requestAi,docked,onDismiss:()=>dismissRef.current?.(),runCad:(method,args)=>executeCadCopilot(org,pid,method,args)});
        setAvailable(true);

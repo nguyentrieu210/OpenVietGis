@@ -813,7 +813,7 @@ async function runOptionalBrowserSmoke() {
         });
       }
       if (pathname.endsWith("/auth/providers")) {
-        return route.fulfill({ json: [{ id: "keycloak", display_name: "Keycloak" }] });
+        return route.fulfill({ json: [{ id: "rauthy", display_name: "Rauthy" }] });
       }
       if (pathname.endsWith("/auth/csrf")) {
         return route.fulfill({ json: { token: "smoke-csrf" } });

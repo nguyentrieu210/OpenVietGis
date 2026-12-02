@@ -25,13 +25,8 @@ try{
   const toggle=page.getByRole("button",{name:"Hiển thị Ranh giới"});await toggle.click();assert.equal(await toggle.getAttribute("aria-pressed"),"false");
   await toggle.click();assert.equal(await toggle.getAttribute("aria-pressed"),"true");
   await page.reload({waitUntil:"domcontentloaded"});await canvas.locator("xpath=self::*[@data-active='true']").waitFor();
-  await page.getByRole("button",{name:"Đăng nhập",exact:true}).click();await page.locator("dialog[open]").waitFor();
-  assert.equal(await canvas.getAttribute("data-active"),"false");await page.frameLocator("dialog iframe").locator("#kc-login").waitFor({timeout:20000});
-  await page.getByRole("button",{name:"Đóng",exact:true}).click();assert.equal(new URL(page.url()).pathname,"/");
-  await page.getByRole("button",{name:"Đăng ký",exact:true}).click();await page.frameLocator("dialog iframe").locator("#kc-register-form").waitFor({timeout:20000});
-  await page.getByRole("button",{name:"Đóng",exact:true}).click();
   await page.screenshot({path:"/tmp/ovg-swarm-complete-"+width+".png",fullPage:true});
-  assert.equal(errors.length,0,errors.join("\n"));console.log("PASS landing",width,"cursor count, visible drawing, skip and clean finish, no overflow, demo layers, real modal login and register");
+  assert.equal(errors.length,0,errors.join("\n"));console.log("PASS landing",width,"cursor count, visible drawing, skip and clean finish, no overflow, demo layers");
   await page.reload({waitUntil:"domcontentloaded"});await canvas.locator("xpath=self::*[@data-active=\'true\']").waitFor({timeout:20000});console.log("PASS auto-replay on refresh",width);
   await page.close();
  }

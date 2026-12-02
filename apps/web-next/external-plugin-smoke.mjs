@@ -18,7 +18,7 @@ try {
  await page.route("**/api/v1/**",async route=>{
   const r=route.request(),p=new URL(r.url()).pathname,m=r.method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Partner test",status:"active"};
-  else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+  else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
   else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Bình Hưng",role:"owner",status:"active"}];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Dự án kiểm thử",status:"active"}];

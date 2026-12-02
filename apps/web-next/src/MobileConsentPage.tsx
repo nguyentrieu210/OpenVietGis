@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
-import {getCurrentUser,listIdentityProviders,signInMode,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
+import {getCurrentUser,listIdentityProviders,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
 import {apiClient} from "./workbenches/app/api";
 import {Brand} from "./Brand";
 import {desktopAppCallback,grantNativeConsent,nativeConsentProfiles,parseNativeConsent,type NativeConsent,type NativeConsentTarget} from "./native-consent";
@@ -31,8 +31,7 @@ function NativeConsentPage({target}:{target:NativeConsentTarget}){
   finally{if(alive.current)setBusy(false)}
  }
  const valid=!!request&&window.isSecureContext&&location.protocol==="https:"&&window.top===window.self;
- // This page signs in by redirect, so a first-party ("native") provider cannot be used here.
- const redirects=providers.filter(p=>signInMode(p)!=="native"),signInWith=redirects.find(p=>p.id==="rauthy")??redirects[0];
+ const signInWith=providers.find(p=>p.id==="rauthy")??providers[0];
  return <main className="auth-complete" style={{maxWidth:540,margin:"48px auto",padding:24}}>
   <Brand/><h1>Cấp quyền OpenVietGIS {profile.name}</h1>
   {!valid?<p>Yêu cầu không hợp lệ. Mở lại từ ứng dụng {profile.name}.</p>:loading?<p role="status">Đang kiểm tra phiên…</p>:<>

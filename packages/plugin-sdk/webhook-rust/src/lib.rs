@@ -3,9 +3,9 @@
 //! `packages/plugin-sdk/{native_webhook_worker,webhook_relay}.py`: same environment
 //! variables, SQLite state schema, signed payload bytes, ordering and retry policy.
 //!
-//! UNVERIFIED: written without being compiled or run. The Python workers stay the
-//! documented production path until this crate passes its tests and an operator-run
-//! side-by-side comparison on a synthetic receiver.
+//! UNVERIFIED: written without being compiled or run. The Python workers are deleted;
+//! do not rely on this crate in production until it passes its tests and an operator-run
+//! run against a synthetic receiver.
 
 pub mod core;
 pub mod fault;
