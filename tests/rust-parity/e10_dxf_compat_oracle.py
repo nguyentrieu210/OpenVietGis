@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 from uuid import UUID
 
@@ -571,6 +572,117 @@ def run(unit, kind, crs, rotated, extra, deco):
         return "pass (delta refused identically)" if not odelta["ok"] else "pass"
 
 
+def line_coordinates(payload, handle, codes):
+    """Remove only the listed coordinate groups from one canonical LINE."""
+    lines = payload.splitlines(keepends=True)
+    tags = list(zip(lines[::2], lines[1::2], strict=True))
+    start = next(
+        i for i, (code, value) in enumerate(tags[:-1])
+        if code.strip() == b"0" and value == b"LINE\n"
+        and tags[i + 1][0].strip() == b"5"
+        and tags[i + 1][1].strip() == handle.encode("ascii")
+    )
+    end = next(i for i in range(start + 1, len(tags)) if tags[i][0].strip() == b"0")
+    coordinate_codes = {str(code).encode("ascii") for code in codes}
+    kept = [(code, value) for code, value in tags[start:end] if code.strip() not in coordinate_codes]
+    result = b"".join(code + value for code, value in tags[:start] + kept + tags[end:])
+    return result, end - start - len(kept)
+
+
+def run_missing_line_draft(version, missing, edited, *, extended=False, present_z=True, misplaced_owner=False):
+    doc = ezdxf.new(version)
+    doc.units = 6  # metre
+    doc.layers.new("Control", dxfattribs={"color": 3})
+    props = {"layer": "Control", "color": 2, "lineweight": 25}
+    line = doc.modelspace().add_line((2, 3), (5, 8), dxfattribs=props)
+    other = doc.modelspace().add_line((10, 20), (12, 24), dxfattribs=props)
+    if extended:
+        doc.appids.new("OVG_FIXTURE")
+        line.set_xdata("OVG_FIXTURE", [(1000, "opaque annotation")])
+    handle = line.dxf.handle
+    original, removed = line_coordinates(encode(doc), handle, (10 + missing, 20 + missing, 30 + missing))
+    assert removed == 3
+    if not present_z:
+        original, removed_z = line_coordinates(original, handle, (30 + 1 - missing,))
+        assert removed_z == 1
+    if misplaced_owner:
+        base = f"  0\nLINE\n  5\n{handle}\n".encode("ascii")
+        owner = f"330\n{line.dxf.owner}\n".encode("ascii")
+        marker = b"100\nAcDbEntity\n"
+        assert original.count(base + owner + marker) == 1
+        original = original.replace(base + owner + marker, base + marker + owner, 1)
+    before = ezdxf.read(io.StringIO(original.decode("utf-8")))
+    assert tuple((before.entitydb[handle].dxf.start, before.entitydb[handle].dxf.end)[missing]) == (0, 0, 0)
+
+    req, _, _ = case("meter", "LineString", 3857, False, "none", "plain")
+    _, features, _, _ = parse_dxf_2d(original, units=CadUnit.METER)
+    place_features(features, fit(req))
+    features = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in features]
+    target = deepcopy(features)
+    target[0]["geometry"]["coordinates"][edited][0] += 1.5
+
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-missing-line-draft-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        (d / "original.dxf").write_bytes(original)
+        inspected = oracle(dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        assert inspected["ok"], inspected
+        native_inspection = native(dict(req, action="inspect_placed_cad"), original, None, d)
+        assert native_inspection["ok"], native_inspection
+        close(native_inspection["entity_summary"], inspected["entity_summary"], "placed LINE identity")
+        draft = {
+            "document_id": DOC,
+            "version": 1,
+            "document_sha256": sha(original),
+            "conversion_id": str(UUID(int=2)),
+            "source_id": str(UUID(int=3)),
+            "layer_id": str(UUID(int=4)),
+            "content_revision": "a" * 64,
+            "schema_revision": "b" * 64,
+            "layer_name": "Control",
+            "entity_summary": inspected["entity_summary"],
+            "features": target,
+            "profile": "native-xy-dxf-v1",
+        }
+        expected = oracle(
+            dict(
+                draft, action="export_georef_draft",
+                original_path=str(d / "original.dxf"), output_path=str(d / "oracle-draft.dxf"),
+            ),
+            d,
+        )
+        assert expected["ok"] and expected["preview"]["changed_handles"] == [handle], expected
+        expected_bytes = (d / "oracle-draft.dxf").read_bytes()
+        assert expected["payload_sha256"] == sha(expected_bytes)
+        actual = native(dict(draft, action="export_placed_cad"), original, None, d)
+        if extended or misplaced_owner:
+            assert actual == {"requires_format_adapter": True}, actual
+            return "pass (noncanonical LINE stays with the adapter)"
+        assert not actual.get("requires_format_adapter"), ("changed LINE deferred", actual)
+        assert actual["ok"], actual
+        assert actual["preview"] == expected["preview"], (actual, expected)
+        assert actual["preview_fingerprint"] == expected["preview_fingerprint"], (actual, expected)
+        payload = (d / "draft.dxf").read_bytes()
+        assert actual["payload_sha256"] == sha(payload)
+        assert line_coordinates(payload, handle, (10 + missing, 20 + missing))[1] == 2
+        all_codes = (10, 20, 30, 11, 21, 31)
+        assert line_coordinates(payload, handle, all_codes)[0] == line_coordinates(original, handle, all_codes)[0]
+        close(geometry_list(expected_bytes, "meter"), geometry_list(payload, "meter"), "reopened geometry")
+        reopened = ezdxf.read(io.StringIO(payload.decode("utf-8")))
+        assert [entity.dxf.handle for entity in reopened.modelspace()] == [handle, other.dxf.handle]
+        for entity in reopened.modelspace():
+            assert entity.dxftype() == "LINE"
+            assert all(entity.dxf.get(key) == value for key, value in props.items())
+            assert entity.dxf.start.z == entity.dxf.end.z == 0
+        assert reopened.entitydb[other.dxf.handle].dxf.start == other.dxf.start
+        assert reopened.entitydb[other.dxf.handle].dxf.end == other.dxf.end
+
+        unchanged = native(dict(draft, features=features, action="export_placed_cad"), original, None, d)
+        assert unchanged["preview"]["changed_handles"] == [], unchanged
+        assert (d / "draft.dxf").read_bytes() == original
+        return "pass"
+
+
 def same_outcome(o, n, label):
     """True when both refused with the same status/code/message.
 
@@ -887,6 +999,31 @@ def main():
                 except Exception as exc:  # noqa: BLE001 - report every failure
                     results[name] = f"FAIL {exc!r}"[:400]
                 print(name, results[name], flush=True)
+    for version in ("R2010", "R2013", "R2018"):
+        for missing, endpoint in enumerate(("start", "end")):
+            for suffix, edited in (("edit-omitted", missing), ("edit-present", 1 - missing)):
+                name = f"draft-missing-line-{version}-{endpoint}-{suffix}"
+                if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+                    continue
+                try:
+                    results[name] = run_missing_line_draft(version, missing, edited)
+                except Exception as exc:  # noqa: BLE001 - report every failure
+                    results[name] = f"FAIL {exc!r}"[:400]
+                print(name, results[name], flush=True)
+    draft_controls = (
+        ("draft-missing-line-R2010-start-xdata", 0, {"extended": True}),
+        ("draft-missing-line-R2010-start-misplaced-owner", 0, {"misplaced_owner": True}),
+        ("draft-missing-line-R2010-start-xy-only", 0, {"present_z": False}),
+        ("draft-missing-line-R2010-end-xy-only", 1, {"present_z": False}),
+    )
+    for name, missing, options in draft_controls:
+        if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+            continue
+        try:
+            results[name] = run_missing_line_draft("R2010", missing, missing, **options)
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            results[name] = f"FAIL {exc!r}"[:400]
+        print(name, results[name], flush=True)
     for raw_name, spec in RAW.items():
         name = f"raw-{raw_name}"
         if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):

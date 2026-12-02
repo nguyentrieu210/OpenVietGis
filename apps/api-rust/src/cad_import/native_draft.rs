@@ -1,6 +1,6 @@
 //! Conservative byte-preserving native XY DXF rewrite. Reuse the qualified
-//! decoder/mapping; change only existing coordinate-value spans. Unresolved
-//! layout/vertex-count profiles retain their explicit compatibility adapter.
+//! decoder/mapping; patch coordinate values or insert a qualified LINE pair.
+//! Unresolved layouts and vertex-count changes retain the compatibility adapter.
 use super::{delta, placement, records, CadError};
 use crate::{
     connectors::transfer_worker::WorkerError,
@@ -18,10 +18,7 @@ struct Patch {
     value: String,
 }
 
-fn patch(text: &str, raw: &str, value: f64) -> Result<Patch> {
-    if !value.is_finite() {
-        return Err(delta::invalid("Native coordinate is not finite"));
-    }
+fn raw_span(text: &str, raw: &str) -> Result<(usize, usize)> {
     let start = (raw.as_ptr() as usize)
         .checked_sub(text.as_ptr() as usize)
         .ok_or_else(|| delta::invalid("Invalid native coordinate span"))?;
@@ -32,6 +29,14 @@ fn patch(text: &str, raw: &str, value: f64) -> Result<Patch> {
     if text.get(start..end) != Some(raw) {
         return Err(delta::invalid("Invalid native coordinate span"));
     }
+    Ok((start, end))
+}
+
+fn patch(text: &str, raw: &str, value: f64) -> Result<Patch> {
+    if !value.is_finite() {
+        return Err(delta::invalid("Native coordinate is not finite"));
+    }
+    let (start, end) = raw_span(text, raw)?;
     Ok(Patch {
         start,
         end,
@@ -64,6 +69,113 @@ fn span_pair(
     Ok(true)
 }
 
+fn plan_line(
+    text: &str,
+    tags: &records::Tags<'_>,
+    points: [Point; 2],
+    scale: f64,
+    patches: &mut Vec<Patch>,
+) -> Result<bool> {
+    let codes = [[10, 20], [11, 21]];
+    let missing = match codes.map(|pair| pair.map(|code| records::attr(tags, code).is_some())) {
+        [[false, false], [true, true]] => 0,
+        [[true, true], [false, false]] => 1,
+        _ => {
+            return Ok(span_pair(text, tags, codes[0], points[0], scale, patches)?
+                && span_pair(text, tags, codes[1], points[1], scale, patches)?);
+        }
+    };
+    let present = 1 - missing;
+    let mut classes = tags
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &(code, value))| (code == 100).then_some((index, value)));
+    let (Some((entity_class, "AcDbEntity")), Some((subclass, "AcDbLine")), None) =
+        (classes.next(), classes.next(), classes.next())
+    else {
+        return Ok(false);
+    };
+    let [x, y] = codes[present];
+    if tags[..subclass]
+        .iter()
+        .any(|&(code, _)| matches!(code, 10 | 11 | 20 | 21 | 30 | 31 | 102))
+        || [5, 330].iter().any(|&code| {
+            tags[..entity_class]
+                .iter()
+                .filter(|tag| tag.0 == code)
+                .count()
+                != 1
+                || tags[entity_class..].iter().any(|tag| tag.0 == code)
+        })
+    {
+        return Ok(false);
+    }
+    let geometry = &tags[subclass + 1..];
+    let [(first, raw_x), (second, raw_y), trailing @ ..] = geometry else {
+        return Ok(false);
+    };
+    if (*first, *second) != (x, y)
+        || trailing.len() > 1
+        || trailing.first().is_some_and(|&(code, _)| code != x + 20)
+    {
+        return Ok(false);
+    }
+
+    // Require an explicit next-record tag. The decoder hides XDATA and
+    // embedded objects from the entity tags, so neither can anchor insertion.
+    let (record_start, _) = raw_span(text, tags[0].1)?;
+    let raw_end = trailing.first().map_or(*raw_y, |&(_, value)| value);
+    let (_, end) = raw_span(text, raw_end)?;
+    let record = text
+        .get(record_start..end)
+        .ok_or_else(|| delta::invalid("Invalid native coordinate span"))?;
+    if record.contains('\r') {
+        return Ok(false);
+    }
+    let Some((next_code, _)) = text[end..]
+        .strip_prefix('\n')
+        .and_then(|text| text.split_once('\n'))
+    else {
+        return Ok(false);
+    };
+    if next_code.trim() != "0" {
+        return Ok(false);
+    }
+    let insert_at = if missing == 0 {
+        let (x_start, _) = raw_span(text, raw_x)?;
+        let Some((prefix, code)) = text[..x_start]
+            .strip_suffix('\n')
+            .and_then(|text| text.rsplit_once('\n'))
+        else {
+            return Ok(false);
+        };
+        if code.trim().parse::<u16>().ok() != Some(x) {
+            return Ok(false);
+        }
+        prefix.len() + 1
+    } else {
+        end + 1
+    };
+    let coordinates = points[missing].map(|value| value / scale);
+    if coordinates.iter().any(|value| !value.is_finite()) {
+        return Err(delta::invalid("Native coordinate is not finite"));
+    }
+    if !span_pair(text, tags, codes[present], points[present], scale, patches)? {
+        return Ok(false);
+    }
+    let [x, y] = codes[missing];
+    patches.push(Patch {
+        start: insert_at,
+        end: insert_at,
+        value: format!(
+            "{x:3}\n{}\n{y:3}\n{}\n",
+            py_float(coordinates[0]),
+            py_float(coordinates[1])
+        ),
+    });
+    Ok(true)
+}
+
 fn plan_entity(
     text: &str,
     ent: &records::Entity<'_>,
@@ -85,8 +197,7 @@ fn plan_entity(
                     "Native LINE requires two distinct endpoints",
                 ));
             }
-            Ok(span_pair(text, ent.tags, [10, 20], p[0], scale, patches)?
-                && span_pair(text, ent.tags, [11, 21], p[1], scale, patches)?)
+            plan_line(text, ent.tags, [p[0], p[1]], scale, patches)
         }
         ("LWPOLYLINE", Geom::Line(_) | Geom::Polygon(_)) => {
             // Per-vertex identifiers or extra coordinate semantics are not
@@ -175,20 +286,10 @@ fn rewrite_vertices(
     let Some(count) = records::attr(tags, 90) else {
         return Ok(false);
     };
-    let offset = |raw: &str| -> Result<(usize, usize)> {
-        let start = (raw.as_ptr() as usize)
-            .checked_sub(text.as_ptr() as usize)
-            .ok_or_else(|| delta::invalid("Invalid native coordinate span"))?;
-        let end = start + raw.len();
-        if text.get(start..end) != Some(raw) {
-            return Err(delta::invalid("Invalid native coordinate span"));
-        }
-        Ok((start, end))
-    };
-    let (x0, x0_end) = offset(block[0].1)?;
-    let (y0, y0_end) = offset(block[1].1)?;
-    let (x1, _) = offset(block[2].1)?;
-    let (_, end) = offset(block[block.len() - 1].1)?;
+    let (x0, x0_end) = raw_span(text, block[0].1)?;
+    let (y0, y0_end) = raw_span(text, block[1].1)?;
+    let (x1, _) = raw_span(text, block[2].1)?;
+    let (_, end) = raw_span(text, block[block.len() - 1].1)?;
     // Separators between values carry the original code lines verbatim.
     let (xy, yx) = (&text[x0_end..y0], &text[y0_end..x1]);
     let mut value = String::new();
