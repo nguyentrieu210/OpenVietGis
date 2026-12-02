@@ -128,7 +128,7 @@ fn keygen_publisher_proof_and_release_signing_are_api_verifiable() {
     let pem = fs::read_to_string(&private).unwrap();
     let (label, document) = pkcs8::SecretDocument::from_pem(&pem).unwrap();
     assert_eq!(label, "PRIVATE KEY");
-    let info = pkcs8::PrivateKeyInfo::try_from(document.as_bytes()).unwrap();
+    let info = pkcs8::PrivateKeyInfoRef::try_from(document.as_bytes()).unwrap();
     assert!(
         info.public_key.is_none(),
         "legacy consumers require PKCS#8 v1"
