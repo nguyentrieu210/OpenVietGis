@@ -1,0 +1,61 @@
+# Rauthy 0.38.0 loopback development profile for OpenVietGIS. Holds no secrets: ENC_KEYS,
+# ENC_KEY_ACTIVE, HQL_SECRET_RAFT and HQL_SECRET_API come from the environment (.env.example).
+# Environment variables override these values (PUB_URL, RP_ID, RP_ORIGIN, SMTP_URL, ...).
+# Not a shared or production configuration.
+
+[cluster]
+node_id = 1
+nodes = ["1 localhost:8100 localhost:8200"]
+
+[server]
+scheme = 'https'
+port_https = 8443
+# The issuer is https://<pub_url>/auth/v1/
+pub_url = 'localhost:18443'
+proxy_mode = false
+
+[tls]
+cert_path = 'tls/tls.crt'
+key_path = 'tls/tls.key'
+
+[bootstrap]
+bootstrap_dir = 'bootstrap'
+# Keeps the OpenVietGIS client equal to bootstrap/clients.json on every start; admin UI edits
+# to that client are overwritten. A generated secret is never rotated by this.
+reconcile = true
+generated_secrets_ttl = '1h'
+
+# MFA: passkeys with user verification; Rauthy administrators must enrol one.
+[webauthn]
+rp_id = 'localhost'
+rp_origin = 'https://localhost:18443'
+rp_name = 'OpenVietGIS DEV'
+force_uv = true
+
+[mfa]
+admin_force_mfa = true
+
+# Account lifecycle. Self-deletion stays disabled (Rauthy default) so that an upstream account
+# cannot disappear underneath its OpenVietGIS internal user.
+[user_registration]
+enable = true
+
+[user_delete]
+enable_self_delete = false
+
+[lifetimes]
+magic_link_pwd_reset = '30m'
+
+[access]
+token_revoke_on_logout = true
+
+# Plain SMTP is only for the loopback-published mail sink in compose.rauthy.yaml. For a real
+# relay set SMTP_URL, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD and SMTP_TLS_MODE=starttls or tls.
+[email]
+smtp_url = 'rauthy-mail'
+smtp_port = 1025
+smtp_tls_mode = 'danger-insecure'
+smtp_from = 'OpenVietGIS DEV <rauthy@localhost>'
+
+# Google and Microsoft are not bootstrappable: add them as auth providers in the admin UI and
+# register https://localhost:18443/auth/v1/providers/callback with each of them.

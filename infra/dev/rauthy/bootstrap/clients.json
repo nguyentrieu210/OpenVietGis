@@ -1,0 +1,21 @@
+[
+  {
+    "id": "openvietgis",
+    "name": "OpenVietGIS",
+    "secret": "generate",
+    "redirect_uris": [
+      "http://127.0.0.1:8000/api/v1/auth/callback/rauthy",
+      "http://127.0.0.1:8010/api/v1/auth/callback/rauthy"
+    ],
+    "enabled": true,
+    "flows_enabled": ["authorization_code"],
+    "access_token_alg": "RS256",
+    "id_token_alg": "RS256",
+    "auth_code_lifetime": 60,
+    "access_token_lifetime": 1800,
+    "scopes": ["openid", "email", "profile"],
+    "default_scopes": ["openid", "email", "profile"],
+    "challenges": ["S256"],
+    "force_mfa": false
+  }
+]
