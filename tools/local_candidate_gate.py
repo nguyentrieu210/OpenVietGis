@@ -64,9 +64,10 @@ def commands(mcp_python: str) -> dict[str, tuple[list[str], Path]]:
             ["pnpm", "--filter", "@openvietgis/spatial-workspace", "test"],
             root,
         ),
+        # Native MCP suite (retired Python suite: backup/085-before-python-retirement-20261202).
         "mcp": (
-            [mcp_python, "-m", "pytest", "-q", "-o", "addopts="],
-            root / "apps/mcp",
+            ["cargo", "test", "--locked", "--manifest-path", "apps/mcp-rust/Cargo.toml"],
+            root,
         ),
         "web_build": (["pnpm", "--filter", "@openvietgis/web-next", "build"], root),
         "browser": (["pnpm", "validate:canonical-smoke"], root),
@@ -163,7 +164,7 @@ def run(output: Path, mcp_python: str) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--mcp-python", required=True)
+    parser.add_argument("--mcp-python", default="", help="ignored; kept for old callers")
     args = parser.parse_args()
     report = run(args.output, args.mcp_python)
     print(

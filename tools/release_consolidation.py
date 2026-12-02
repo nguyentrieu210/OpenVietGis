@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 SHA = re.compile(r"[0-9a-f]{40}")
-LOCKS = ("pnpm-lock.yaml", "apps/api/uv.lock", "apps/mcp/uv.lock")
+LOCKS = ("pnpm-lock.yaml", "apps/api/uv.lock", "apps/mcp-rust/Cargo.lock")
 PLUGIN = "downloads/openvietgis_connector-1.0.0.zip"
 
 
@@ -105,7 +105,7 @@ def candidate_manifest(repo: Path, dist: Path, migration_head: str) -> dict[str,
         "source_sha": source,
         "frontend": "apps/web-next",
         "backend": "apps/api",
-        "mcp": "apps/mcp",
+        "mcp": "apps/mcp-rust",
         "migration_graph_head": migration_head,
         "lockfiles": {name: hash_file(repo / name) for name in LOCKS},
         "web_files": artifact_hashes(dist),

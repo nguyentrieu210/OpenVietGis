@@ -1,4 +1,4 @@
-//! Native replacement candidate for `apps/mcp/bridge_http.py`: loopback HTTP relay and partner
+//! Native replacement for `apps/mcp/bridge_http.py`: loopback HTTP relay and partner
 //! plugin host for the paired live-workspace mode. Never exposed without release review.
 //! Config: OVG_HOST_ORIGIN (default https://openvietgis.cloud), OVG_RELAY_LISTEN (loopback only,
 //! default 127.0.0.1:9186), OVG_BRIDGE_PLUGIN_DIR (directory holding index.html, plugin.js, style.css),
@@ -50,7 +50,8 @@ async fn create(State(a): State<App>, h: HeaderMap, b: Bytes) -> Reply {
 }
 async fn poll(State(a): State<App>, Path(sid): Path<String>, h: HeaderMap, b: Bytes) -> Reply { body(&h, &b)?; Ok(Json(a.relay()?.poll(&sid, token(&h)?, a.now())?)) }
 async fn ping(State(a): State<App>, Path(sid): Path<String>, h: HeaderMap, b: Bytes) -> Reply { body(&h, &b)?; Ok(Json(a.relay()?.ping(&sid, token(&h)?, a.now())?)) }
-async fn close(State(a): State<App>, Path(sid): Path<String>, h: HeaderMap, b: Bytes) -> Reply { body(&h, &b)?; Ok(Json(a.relay()?.close(&sid, token(&h)?, a.now())?)) }
+// The partner plugin closes with a body-less POST (as the retired Python relay accepted): no body is parsed.
+async fn close(State(a): State<App>, Path(sid): Path<String>, h: HeaderMap) -> Reply { Ok(Json(a.relay()?.close(&sid, token(&h)?, a.now())?)) }
 async fn submit(State(a): State<App>, Path(sid): Path<String>, h: HeaderMap, b: Bytes) -> Reply {
     let v = body(&h, &b)?;
     let method = v["method"].as_str().ok_or(Failure((422, "Invalid method".into())))?;
@@ -145,5 +146,38 @@ mod tests {
         assert!(host_origin("https://openvietgis.cloud").is_ok());
         assert!(host_origin("http://127.0.0.1:4198").is_ok());
         for bad in ["ftp://x", "https://u@x", "https://x/path", "https://x?q=1", "https://", "x"] { assert!(host_origin(bad).is_err(), "{bad}"); }
+    }
+    // Ported from the retired Python test_http_browser_and_ai / test_invalid_bridge_json (oracle: backup/085-before-python-retirement-20261202).
+    #[tokio::test]
+    async fn http_pairing_round_trip_and_invalid_json() {
+        let app = App { relay: Arc::default(), clock: Instant::now(), origin: Arc::new("https://openvietgis.cloud".into()) };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, routes(app)).await.unwrap() });
+        let client = reqwest::Client::new();
+        let post = |path: String, origin: Option<&'static str>, token: Option<String>, body: String| {
+            let mut r = client.post(format!("{url}{path}")).header("content-type", "application/json").body(body);
+            if let Some(o) = origin { r = r.header("origin", o); }
+            if let Some(t) = token { r = r.bearer_auth(t); }
+            async move { r.send().await.unwrap() }
+        };
+        assert_eq!(post("/v1/sessions".into(), None, None, "{}".into()).await.status(), 403);
+        for bad in ["{\"x\":NaN}", "{\"x\":1e999}", "{\"x\":1,\"x\":2}"] {
+            assert_eq!(post("/v1/sessions".into(), Some("null"), None, bad.into()).await.status(), 422, "{bad}");
+        }
+        let session: Value = post("/v1/sessions".into(), Some("null"), None, "{}".into()).await.json().await.unwrap();
+        let base = format!("/v1/sessions/{}", session["session_id"].as_str().unwrap());
+        let (ai, browser) = (session["ai_token"].as_str().unwrap().to_string(), session["browser_token"].as_str().unwrap().to_string());
+        let nav = r#"{"method":"map_navigate","params":{"longitude":106.6,"latitude":10.6,"zoom":15}}"#;
+        assert_eq!(post(format!("{base}/commands"), None, Some(browser.clone()), nav.into()).await.status(), 404, "browser token cannot submit");
+        let cid = post(format!("{base}/commands"), None, Some(ai.clone()), nav.into()).await.json::<Value>().await.unwrap()["command_id"].as_str().unwrap().to_string();
+        let polled: Value = post(format!("{base}/poll"), None, Some(browser.clone()), "{}".into()).await.json().await.unwrap();
+        assert_eq!(polled["command"]["id"], cid.as_str());
+        assert_eq!(post(format!("{base}/commands/{cid}/ack"), None, Some(browser.clone()), r#"{"ok":true,"result":null}"#.into()).await.status(), 200);
+        let result: Value = client.get(format!("{url}{base}/commands/{cid}/result")).bearer_auth(&ai).send().await.unwrap().json().await.unwrap();
+        assert_eq!(result, json!({"state":"done","result":null}));
+        assert_eq!(post(format!("{base}/close"), None, Some(browser.clone()), "{}".into()).await.status(), 200);
+        assert_eq!(post(format!("{base}/poll"), None, Some(browser), "{}".into()).await.status(), 404);
+        server.abort();
     }
 }

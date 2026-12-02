@@ -74,9 +74,10 @@ try {
  await frame.getByText(/Đã tạo phiên ghép nối/).waitFor({timeout:15000});
  const pair=JSON.parse(await frame.locator("#paircode").inputValue());
  const env={...process.env,...pair,OVG_BRIDGE_BASE:relay+"/v1",OVG_BRIDGE_DEV:"1"};
- const probePath=fileURLToPath(new URL("./live_probe.py",import.meta.url));
- const python=fileURLToPath(new URL("./.venv/bin/python",import.meta.url));
- const probe=(name,args={})=>exec(python,[probePath,name,JSON.stringify(args)],{env,timeout:55000}).then(x=>JSON.parse(x.stdout));
+ // Native operator probe + stdio server (apps/mcp-rust); OVG_MCP_BIN_DIR overrides the release directory.
+ const bin=process.env.OVG_MCP_BIN_DIR||fileURLToPath(new URL("../mcp-rust/target/release/",import.meta.url));
+ const probePath=bin.replace(/[/]?$/,"/")+"ovg-mcp-probe"+(process.platform==="win32"?".exe":"");
+ const probe=(name,args={})=>exec(probePath,[name,JSON.stringify(args)],{env,timeout:55000}).then(x=>JSON.parse(x.stdout));
  const consent=hub.getByRole("region",{name:"Yêu cầu quyền GIS"});
  const call=async(name,args={},approve=true)=>{
    const pending=probe(name,args);

@@ -4,15 +4,13 @@ Spec 031–047 là chương trình ổn định hóa nền tảng, không phải
 
 ## Kiểm tra local có thể tái hiện
 
-Trong clone/worktree sạch, cài dependency khóa bằng pnpm và uv theo TEST_RUNBOOK. Sử dụng Python API và MCP environment riêng. Không dùng dữ liệu production.
+Trong clone/worktree sạch, cài dependency khóa bằng pnpm và uv theo TEST_RUNBOOK. Sử dụng Python API environment riêng; MCP kiểm thử bằng cargo (apps/mcp-rust). Không dùng dữ liệu production.
 
 ```bash
 pnpm install --frozen-lockfile
 uv sync --locked --project apps/api
-uv sync --locked --project apps/mcp
 PYTHONPATH=apps/api:. uv run --project apps/api python -m tools.local_candidate_gate \
-  --output "/tmp/ovg-candidate-$(git rev-parse --short HEAD)-$(date +%s)" \
-  --mcp-python "$(pwd)/apps/mcp/.venv/bin/python"
+  --output "/tmp/ovg-candidate-$(git rev-parse --short HEAD)-$(date +%s)"
 ```
 
 Runner thực hiện kiểm tra local tuần tự, ghi SHA, lockfile hashes, exit code, thời gian, log hashes và kiểm tra artifact của canonical web-next. Thư mục evidence phải mới và ngoài checkout. Log chỉ là evidence kỹ thuật local; cần kiểm tra nội dung nhạy cảm trước khi chia sẻ. CI chạy canonical browser và MCP suite bổ sung vào workflow hiện hữu. Browser synthetic không thay thế API/PostGIS/OIDC E2E.

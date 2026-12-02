@@ -1,7 +1,7 @@
-//! Native replacement candidate for `apps/mcp/live_server.py`: local stdio MCP for a
+//! Native replacement for `apps/mcp/live_server.py`: local stdio MCP for a
 //! paired live GIS workspace. No GIS account secret; OVG_BRIDGE_BASE, OVG_BRIDGE_SESSION,
 //! OVG_BRIDGE_TOKEN (and OVG_BRIDGE_DEV=1 for the loopback fixture) come from the host.
-//! UNVERIFIED: not compiled or run in this pass; the Python server stays until parity is proven.
+//! UNVERIFIED: not compiled or run in this pass. The Python server was retired (archived ref backup/085-before-python-retirement-20261202).
 use openvietgis_mcp_rust::{bridge::{self, BridgeClient, BridgeSettings}, policy::GIS_INSTRUCTIONS, stdio};
 
 #[tokio::main]

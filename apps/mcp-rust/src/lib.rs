@@ -280,6 +280,42 @@ mod tests {
         let (id,c)=s.submit("a",Some(x.session_id),"map_view",json!({}),0,40_000,10_000,0).unwrap();
         assert_eq!(s.cancel("a",id,c,1),Ok(()));assert_eq!(s.result("a",id,c,2),Err(Error::CommandUnavailable));
     }
+    // Ported from the retired Python test_advanced_tools (oracle: backup/085-before-python-retirement-20261202).
+    #[test] fn long_ticket_is_bound_to_subject_version_and_receipt(){
+        let mut s=Store::default();let a=owner("alice");
+        let old=s.open(a.clone(),1,0).unwrap();
+        assert_eq!(s.submit("alice",None,"gis_raster_process",json!({}),2,150_000,600_000,0),Err(Error::Version));
+        s.close(old.session_id,&old.browser_token,&a,1).unwrap();
+        let x=s.open(a.clone(),2,1).unwrap();s.open(owner("bob"),2,1).unwrap();
+        let (id,cid)=s.submit("alice",Some(x.session_id),"gis_raster_process",json!({}),2,150_000,600_000,2).unwrap();
+        assert_eq!(s.result("alice",id,cid,3).unwrap().state,CommandState::Queued);
+        assert_eq!(s.result("bob",id,cid,3),Err(Error::Unavailable));
+        assert_eq!(s.poll(id,&x.browser_token,&a,4).unwrap().unwrap().id,cid);
+        assert_eq!(s.result("alice",id,cid,5).unwrap().state,CommandState::Claimed);
+        assert_eq!(s.prepare(id,&x.browser_token,&a,cid,6).unwrap(),150_000+2-6);
+        assert_eq!(s.submit("alice",Some(id),"map_view",json!({}),0,40_000,600_000,2_100),Err(Error::PreviousUnread));
+        s.ack(id,&x.browser_token,&a,cid,true,json!({"id":"layer"}),7).unwrap();
+        let done=s.result("alice",id,cid,8).unwrap();
+        assert_eq!((done.state,done.result.clone()),(CommandState::Done,Some(json!({"id":"layer"}))));
+        assert_eq!(s.result("alice",id,cid,9).unwrap(),done,"terminal receipt can be read again");
+        let newer=s.open(a.clone(),2,10).unwrap();
+        assert_eq!(s.result("alice",id,cid,11).unwrap(),done,"a newer tab does not discard the receipt");
+        assert_eq!(s.result("alice",newer.session_id,cid,11),Err(Error::CommandUnavailable),"a ticket never targets another tab");
+    }
+    #[test] fn long_ticket_denial_and_expiry(){
+        let mut s=Store::default();let a=owner("alice");let x=s.open(a.clone(),2,0).unwrap();
+        let (id,cid)=s.submit("alice",None,"gis_raster_report",json!({}),2,150_000,500_000,0).unwrap();
+        s.poll(id,&x.browser_token,&a,1).unwrap();
+        s.ack(id,&x.browser_token,&a,cid,false,Value::Null,2).unwrap();
+        let denied=s.result("alice",id,cid,3).unwrap();
+        assert_eq!((denied.state,denied.result),(CommandState::Denied,None));
+        s.ping(id,&x.browser_token,&a,10_000).unwrap();
+        let (_,late)=s.submit("alice",None,"gis_raster_report",json!({}),2,150_000,500_000,10_001).unwrap();
+        s.ping(id,&x.browser_token,&a,20_000).unwrap();
+        s.ping(id,&x.browser_token,&a,30_000).unwrap();
+        s.ping(id,&x.browser_token,&a,40_000).unwrap();
+        assert_eq!(s.result("alice",id,late,500_000),Err(Error::Unavailable),"workspace gone after the heartbeat stopped");
+    }
     #[test] fn wrong_owner_heartbeat_and_version(){
         let mut s=Store::default();let a=owner("a");let x=s.open(a.clone(),0,0).unwrap();let mut wrong=a.clone();wrong.project_id=Uuid::new_v4();
         assert_eq!(s.ping(x.session_id,&x.browser_token,&wrong,1),Err(Error::Unavailable));assert_eq!(s.submit("a",None,"gis_layers",json!({}),1,40_000,90_000,1),Err(Error::Version));assert_eq!(s.resolve("a",None,15_001),Err(Error::Unavailable));

@@ -205,3 +205,44 @@ pub fn validate_result(method:&str,result:&Value)->Result<(),Error>{
 }
 #[test]fn strict_required_and_uuid(){let r=Registry::new();assert!(r.call("gis_processing_job",&json!({"request":{"job_id":"not-uuid"}})).is_err());assert!(r.call("gis_layers",&json!({"request":{"raw_sql":"select *"}})).is_err());assert!(r.call("gis_live_view",&json!({"unexpected":true})).is_err());}
 }
+// Ported from the retired Python test_advanced_tools / test_workspace_tools
+// (oracle: backup/085-before-python-retirement-20261202).
+#[cfg(test)]mod ported_python_cases{use super::*;
+const L:&str="00000000-0000-4000-8000-000000000003";
+const S:&str="00000000-0000-4000-8000-000000000004";
+const OP:&str="00000000-0000-4000-8000-000000000005";
+fn call(name:&str,request:Value)->Result<Value,Error>{Registry::new().call(name,&json!({"request":request})).map(|x|x.1)}
+#[test]fn raster_model_layout_and_plugin_validation(){
+    let p=json!({"method":"ndvi","name":"NDVI","source_id":L});
+    assert_eq!(call("gis_raster_process",p.clone()).unwrap()["band_a"],1);
+    let with=|k:&str,v:Value|{let mut x=p.clone();x[k]=v;x};
+    for bad in [with("source_id",json!("../secret")),with("method",json!("mosaic")),with("formula",json!("A+B")),with("org_id",json!(OP))]{assert!(call("gis_raster_process",bad).is_err());}
+    let cycle=json!({"name":"bad","graph":{"nodes":[{"id":S,"algorithm":"band","name":"loop","a":{"type":"step","id":S}}]}});
+    assert!(call("gis_model_save",cycle).is_err());
+    let mut layout=json!({"name":"map","document":{"items":[{"id":S,"kind":"map","x":0,"y":0,"w":200,"h":200,"camera":{"lng":106,"lat":11,"zoom":12}}]}});
+    assert_eq!(call("gis_layout_save",layout.clone()).unwrap()["document"]["paper"],"A4");
+    layout["document"]["items"][0]["w"]=json!(999);
+    assert!(call("gis_layout_save",layout).is_err());
+    assert!(call("gis_plugin_records",json!({"extension_key":"../admin"})).is_err());
+}
+#[test]fn selection_results_are_sanitized_to_wgs84_geometry(){
+    let raw=json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[106.6,10.6],"secret":"x"},"attributes":{"private":"x"}});
+    assert_eq!(clean_result("map_selection",&raw).unwrap(),json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[106.6,10.6]}}));
+    assert!(clean_result("map_selection",&json!({"crs":"EPSG:4326","geometry":{"type":"Point","coordinates":[0,0,0]}})).is_err());
+}
+#[test]fn changeset_validation(){
+    let pin=json!({"layer_id":L,"content_revision":"a".repeat(64),"schema_revision":"b".repeat(64)});
+    let create=json!({"op_type":"create","feature_id":"point_1","geometry":{"type":"Point","coordinates":[106,11]},"properties":{}});
+    let edit=|ops:Value|{let mut e=pin.clone();e["operation_id"]=json!(OP);e["summary"]=json!("Draw point");e["operations"]=ops;e};
+    assert_eq!(call("gis_changeset",edit(json!([create.clone()]))).unwrap()["operations"][0]["geometry"]["coordinates"],json!([106,11]));
+    let mut extra=edit(json!([create.clone()]));extra["project_id"]=json!(OP);
+    let mut stale=edit(json!([create.clone()]));stale["content_revision"]=json!("latest");
+    for bad in [extra,stale,
+        edit(json!([{"op_type":"delete","feature_id":"y","properties":{"x":1}}])),
+        edit(json!([create.clone(),create.clone()])),
+        edit(json!([{"op_type":"create","feature_id":"z","properties":{}}])),
+        edit(json!([{"op_type":"create","feature_id":"z","properties":{},"geometry":{"type":"Point","coordinates":[181,11]}}]))]{
+        assert!(call("gis_changeset",bad).is_err());
+    }
+}
+}

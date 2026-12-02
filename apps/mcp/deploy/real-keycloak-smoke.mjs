@@ -50,12 +50,12 @@ try{
    assert.equal(await new Promise(r=>refresh.on("close",r)),0,"ChatGPT refresh failed");
    const rotated=JSON.parse(Buffer.concat(refreshed).toString());
    assert.ok(rotated.access_token&&rotated.refresh_token,"ChatGPT refresh response incomplete");
-   const py=fileURLToPath(new URL("../.venv/bin/python",import.meta.url)),helper=fileURLToPath(new URL("./verify-keycloak-token.py",import.meta.url));
-   const check=spawn(py,[helper],{stdio:["pipe","inherit","inherit"]});check.stdin.end(rotated.access_token);
+   const verifier=(process.env.OVG_MCP_BIN_DIR||fileURLToPath(new URL("../../mcp-rust/target/release/",import.meta.url))).replace(/[\/]?$/,"/")+"ovg-mcp-verify"+(process.platform==="win32"?".exe":"");
+   const check=spawn(verifier,["keycloak-token"],{stdio:["pipe","inherit","inherit"]});check.stdin.end(rotated.access_token);
    assert.equal(await new Promise(r=>check.on("close",r)),0,"Refreshed ChatGPT access token rejected");
    console.log("PASS ChatGPT requested scopes and refresh grant");
  }
- const py=fileURLToPath(new URL("../.venv/bin/python",import.meta.url)),helper=fileURLToPath(new URL("./verify-keycloak-token.py",import.meta.url));
- const verify=spawn(py,[helper],{stdio:["pipe","inherit","inherit"]});verify.stdin.end(token);
+ const verifier=(process.env.OVG_MCP_BIN_DIR||fileURLToPath(new URL("../../mcp-rust/target/release/",import.meta.url))).replace(/[\/]?$/,"/")+"ovg-mcp-verify"+(process.platform==="win32"?".exe":"");
+ const verify=spawn(verifier,["keycloak-token"],{stdio:["pipe","inherit","inherit"]});verify.stdin.end(token);
  assert.equal(await new Promise(r=>verify.on("close",r)),0,"Actual signed token failed resource validation");
 }finally{await browser.close()}

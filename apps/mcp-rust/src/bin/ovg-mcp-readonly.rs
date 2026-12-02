@@ -1,7 +1,7 @@
-//! Native replacement candidate for `apps/mcp/server.py`: local stdio MCP, read-only,
+//! Native replacement for `apps/mcp/server.py`: local stdio MCP, read-only,
 //! fixed organization and project, scoped service credential from the environment
 //! (OVG_ORG_ID, OVG_PROJECT_ID, OVG_SERVICE_TOKEN, optional OVG_API_BASE).
-//! UNVERIFIED: not compiled or run in this pass; the Python server stays until parity is proven.
+//! UNVERIFIED: not compiled or run in this pass. The Python server was retired (archived ref backup/085-before-python-retirement-20261202).
 use openvietgis_mcp_rust::{gis_client::{self, GisClient, Settings}, policy::GIS_INSTRUCTIONS, stdio};
 
 #[tokio::main]

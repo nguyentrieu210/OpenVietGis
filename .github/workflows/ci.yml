@@ -265,9 +265,7 @@ jobs:
       - name: Test MCP contracts and ticket lifecycle
         if: ${{ !inputs.browser_only }}
         working-directory: apps/mcp
-        run: |
-          uv sync --frozen
-          uv run --frozen pytest -q
+        run: cargo test --locked --manifest-path ../mcp-rust/Cargo.toml
 
       - name: Run focused browser diagnosis
         if: ${{ inputs.browser_only }}

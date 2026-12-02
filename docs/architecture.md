@@ -15,7 +15,8 @@ move implementation only with its imports, tests, assets and build references up
 | `apps/desktop/` | Native Tauri host, IPC and managed desktop host; no second frontend. |
 | `apps/mobile-flutter/` | Flutter application composition and device adapters. |
 | `apps/api-rust/`, `apps/mcp-rust/` | Rust HTTP and MCP application entry points. |
-| `apps/api/`, `apps/mcp/` | Existing Python implementations and compatibility/migration/test paths; retire only after verified parity. |
+| `apps/api/` | Existing Python implementation and compatibility/migration/test paths; retire only after verified parity. |
+| `apps/mcp/` | Non-Python MCP assets only (partner plugin, browser smoke scripts, Keycloak examples); the Python adapter is retired (archived ref `backup/085-before-python-retirement-20261202`) in favour of `apps/mcp-rust`. |
 | `crates/` | Reusable Rust platform engines, storage, sync, processing, native adapters and FFI. |
 | `packages/design-tokens/` | Canonical design definitions and generated platform tokens. |
 | `packages/ui-react/`, `packages/ui-flutter/` | Platform-specific component implementations sharing the design standard. |
