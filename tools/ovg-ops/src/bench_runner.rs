@@ -16,11 +16,8 @@
 //!   one persistent connection per concurrent worker, like the httpx pool it replaces.
 //! - `environment.python_version` is the constant `none (native ovg-ops runner)`.
 //!
-//! shortcut: entropy is read from `/dev/urandom` (Unix hosts only, the benchmark hosts);
-//! `CLK_TCK` is assumed to be 100; a keep-alive connection that dies before the first
-//! response byte is reopened once, even for POST. Upgrade when a non-Unix runner is needed.
-//!
-//! UNVERIFIED: not compiled or run.
+//! Linux process CPU sampling assumes CLK_TCK=100. A keep-alive connection that dies before
+//! the first response byte is reopened once, even for POST.
 
 use crate::args;
 use crate::fsutil::repo_root;
@@ -323,9 +320,7 @@ fn det_uuid(seed: i64, key: &str) -> String {
 
 fn random_bytes(count: usize) -> Result<Vec<u8>, String> {
     let mut bytes = vec![0u8; count];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|error| format!("no entropy source (/dev/urandom): {error}"))?;
+    getrandom::getrandom(&mut bytes).map_err(|error| format!("OS entropy unavailable: {error}"))?;
     Ok(bytes)
 }
 
