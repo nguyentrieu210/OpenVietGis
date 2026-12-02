@@ -79,7 +79,7 @@ jobs:
       - name: Install Rust toolchain (pinned via rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
           components: rustfmt, clippy
 
       - name: Cache Cargo registry and target
@@ -120,7 +120,7 @@ jobs:
       - name: Install Rust toolchain (pinned via rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
 
       - name: Cache Cargo registry and target
         uses: Swatinem/rust-cache@v2
@@ -400,7 +400,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # cargo-audit needs a newer rustc than the pinned 1.85.1 toolchain.
+      # cargo-audit uses a separate stable toolchain.
       - name: Install stable toolchain for cargo-audit
         run: rustup toolchain install stable --profile minimal
 

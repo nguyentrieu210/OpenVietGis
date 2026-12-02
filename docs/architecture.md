@@ -54,8 +54,10 @@ The native hosts now declare in-repository path dependencies for the shared mobi
 project-store and managed crates. Plain SQLite consumers pin the same rusqlite version;
 the Desktop managed SQLCipher host remains independent. The Mobile managed candidate
 explicitly opts into SQLCipher using that same SQLite ABI; default Mobile builds do not. Native candidates
-use Rust 1.89.0 or a compatible newer toolchain; the server workspace retains its own
-1.85.1 baseline. Independent workspaces remain intentional. A common checkout is not
+use Rust 1.89.0 or a compatible newer toolchain. The server workspace builds with pinned
+Rust 1.89.0. Its Rust API and webhook relay share the same lockfile-pinned, bundled
+SQLite to avoid the vulnerable SQLite in Debian Bookworm. The Desktop managed host keeps
+its separate SQLCipher linkage. Independent workspaces remain intentional. A common checkout is not
 proof of a qualified resolved dependency graph; native build and runtime evidence is required. Do not remove
 legacy runtime or migration directories based solely on their names.
 

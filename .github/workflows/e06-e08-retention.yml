@@ -63,7 +63,7 @@ jobs:
       - run: uv sync --project apps/api --frozen
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p openvietgis-api-rust
       - run: cargo build --locked -p ovg-storage --bin ovg-migrate

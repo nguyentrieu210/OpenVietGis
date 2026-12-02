@@ -1,14 +1,18 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.85.1-slim-bookworm AS build
-RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev libgdal-dev pkg-config && rm -rf /var/lib/apt/lists/*
+FROM rust:1.89.0-slim-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends libgdal-dev pkg-config && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/api-rust apps/api-rust
 COPY crates crates
 COPY tools/qgis-packager-rust tools/qgis-packager-rust
 COPY tools/qgis-parity tools/qgis-parity
+COPY tools/ovg-ops tools/ovg-ops
+COPY tools/ovg-pyjson tools/ovg-pyjson
+COPY packages/plugin-sdk/webhook-rust packages/plugin-sdk/webhook-rust
 COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
+COPY modules/land_asset/rust modules/land_asset/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
 # Native migration inputs for docker-compose.native.yml (ovg-migrate replaces alembic).
 COPY apps/api/migrations/sql apps/api/migrations/sql
@@ -28,7 +32,7 @@ COPY apps/api/openvietgis_api/adapters/cad/native_delta.py apps/api/openvietgis_
 ARG OVG_RUST_PROFILE=core
 RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=ovg-cargo-git-rust185,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=ovg-cargo-target-rust185-${OVG_RUST_PROFILE},target=/src/target,sharing=locked \
+    --mount=type=cache,id=ovg-cargo-target-rust189-${OVG_RUST_PROFILE},target=/src/target,sharing=locked \
     case "$OVG_RUST_PROFILE" in \
       core) cargo build --locked --release --no-default-features -p openvietgis-api-rust ;; \
       full) cargo build --locked --release -p openvietgis-api-rust ;; \
