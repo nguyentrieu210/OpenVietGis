@@ -76,7 +76,7 @@ async fn fixture() -> Fixture {
     f
 }
 
-fn code(error: &EditError) -> &'static str {
+fn code(error: &EditError) -> &str {
     match error {
         EditError::Platform { code, .. } => code,
         other => panic!("unexpected error class: {other:?}"),
@@ -547,26 +547,26 @@ async fn acl_a_geometry_crossing_the_region_border_is_not_covered() {
 async fn acl_overlapping_grants_union_per_action() {
     let f = fixture().await;
     let feature = uniq("union");
-    f.seed(vec![create_op(&feature, square(180.0, 10.2, 0.1))]).await;
+    f.seed(vec![create_op(&feature, square(100.0, 10.2, 0.1))]).await;
     // Two adjacent zones: each snapshot must be covered by SOME rule that grants the action.
-    let west = f.rule(&["read", "geometry"], Some(region(179.0, 10.0, 1.0, 1.0)), None).await;
-    let east = f.rule(&["read", "geometry"], Some(region(180.0, 10.0, 1.0, 1.0)), None).await;
-    // The feature starts at x=180.0..180.1, covered only by the east zone. Moving it into the
+    let west = f.rule(&["read", "geometry"], Some(region(99.0, 10.0, 1.0, 1.0)), None).await;
+    let east = f.rule(&["read", "geometry"], Some(region(100.0, 10.0, 1.0, 1.0)), None).await;
+    // The feature starts at x=100.0..100.1, covered only by the east zone. Moving it into the
     // west zone and back needs one covering rule per snapshot (before and after).
-    f.as_scoped(vec![update_geometry(&feature, square(179.5, 10.2, 0.1))]).await.unwrap();
-    f.as_scoped(vec![update_geometry(&feature, square(180.5, 10.2, 0.1))]).await.unwrap();
+    f.as_scoped(vec![update_geometry(&feature, square(99.5, 10.2, 0.1))]).await.unwrap();
+    f.as_scoped(vec![update_geometry(&feature, square(100.5, 10.2, 0.1))]).await.unwrap();
     // Geometry grants say nothing about attributes: that action has no covering rule yet.
     let error = f.as_scoped(vec![update_name(&feature, "renamed")]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED");
     // An attribute rule filtered on the current name matches the BEFORE snapshot but not the
     // renamed AFTER snapshot, so it alone cannot authorize a rename.
     let filtered = f
-        .rule(&["read", "attributes"], Some(region(180.0, 10.0, 1.0, 1.0)), Some(json!({"nm": feature})))
+        .rule(&["read", "attributes"], Some(region(100.0, 10.0, 1.0, 1.0)), Some(json!({"nm": feature})))
         .await;
     let error = f.as_scoped(vec![update_name(&feature, "renamed")]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED");
     // An overlapping, unfiltered rule with the same action completes the union.
-    let names = f.rule(&["read", "attributes"], Some(region(180.0, 10.0, 1.0, 1.0)), None).await;
+    let names = f.rule(&["read", "attributes"], Some(region(100.0, 10.0, 1.0, 1.0)), None).await;
     f.as_scoped(vec![update_name(&feature, "renamed")]).await.unwrap();
     for rule in [west, east, filtered, names] {
         f.revoke(rule).await;
@@ -578,13 +578,13 @@ async fn acl_overlapping_grants_union_per_action() {
 async fn acl_revoke_takes_effect_immediately() {
     let f = fixture().await;
     let feature = uniq("revoke");
-    f.seed(vec![create_op(&feature, square(190.2, 10.2, 0.1))]).await;
-    let rule = f.rule(&["read", "geometry"], Some(region(190.0, 10.0, 1.0, 1.0)), None).await;
-    f.as_scoped(vec![update_geometry(&feature, square(190.5, 10.5, 0.1))]).await.unwrap();
+    f.seed(vec![create_op(&feature, square(110.2, 10.2, 0.1))]).await;
+    let rule = f.rule(&["read", "geometry"], Some(region(110.0, 10.0, 1.0, 1.0)), None).await;
+    f.as_scoped(vec![update_geometry(&feature, square(110.5, 10.5, 0.1))]).await.unwrap();
     f.revoke(rule).await;
     // The member stays restricted with no rule at all: everything is refused, not opened up.
-    let error = f.as_scoped(vec![update_geometry(&feature, square(190.4, 10.4, 0.1))]).await.unwrap_err();
+    let error = f.as_scoped(vec![update_geometry(&feature, square(110.4, 10.4, 0.1))]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED");
-    let error = f.as_scoped(vec![create_op(&uniq("revoked"), square(190.6, 10.6, 0.1))]).await.unwrap_err();
+    let error = f.as_scoped(vec![create_op(&uniq("revoked"), square(110.6, 10.6, 0.1))]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED");
 }

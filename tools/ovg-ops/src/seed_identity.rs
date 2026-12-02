@@ -96,7 +96,7 @@ pub fn update_sql(uninitialized: bool, now: &str) -> String {
     )
 }
 
-fn psql_execute(url: &DbUrl, sql: &str) -> Result<(), String> {
+pub fn psql_execute(url: &DbUrl, sql: &str) -> Result<(), String> {
     let current: BTreeMap<String, String> = std::env::vars().collect();
     let program = env_executable(&current, "OVG_PSQL_BIN")?.map_or_else(
         || "psql".to_owned(),
