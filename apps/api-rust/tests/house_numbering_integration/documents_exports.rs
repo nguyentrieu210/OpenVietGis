@@ -214,7 +214,10 @@ async fn house_numbering_us6_documents_and_us7_search_exports_privacy() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(&bytes[..2], b"PK");
     let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-    let names: HashSet<String> = archive.file_names().map(str::to_owned).collect();
+    let names: HashSet<_> = archive
+        .file_names()
+        .collect::<Result<_, _>>()
+        .expect("valid DOCX archive entry names");
     assert!(names.contains("word/document.xml"), "{names:?}");
     for map in [
         "word/media/map1.png",
