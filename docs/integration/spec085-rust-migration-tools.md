@@ -42,6 +42,30 @@ pinned toolchain and `rust-cache`; `run-with-test-database` also needs `ovg-migr
 (`target/debug/ovg-migrate` or `$OVG_MIGRATE_BIN`), which `ci.yml` builds once in `native-api`
 and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 
+## Destructive-database guards and executable overrides
+
+- `dev:reset` / `ovg-ops reset-dev` (and any `downgrade`/`drop` that `ovg-ops` starts) refuse
+  unless the owner URL is loopback, on the one dev compose port of its database (`openvietgis`
+  and `openvietgis_dev` on 54329, `openvietgis_test` on 54330; the same table as
+  `tools/native-dev-runtime.mjs`), has no query parameters at all, and
+  `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>` equals the target exactly (for example
+  `openvietgis_dev@54329`). `openvietgis` is also the production default name, so an SSH
+  tunnel to localhost:5433 is refused even with a matching confirmation. After the check
+  `ovg-ops` passes `--allow-destructive <database>` to `ovg-migrate`.
+- The schema runner always receives the validated owner URL in
+  `OPENVIETGIS_MIGRATION_DATABASE_URL` and the validated `OPENVIETGIS_ENVIRONMENT`, never the
+  inherited values, and no `PG*` variables. `PGHOST`, `PGHOSTADDR`, `PGSERVICE`,
+  `PGSERVICEFILE` (and `PGPORT` when the URL has no port) make the guards refuse, in the test
+  path as well as in reset.
+- Local `pnpm db:migrate` (lane 02's `ovg-migrate`) needs `OPENVIETGIS_ENVIRONMENT=development`
+  (or `test`); only those two values may fall back to `OPENVIETGIS_DATABASE_URL`.
+- `OVG_MIGRATE_BIN`, `OPENVIETGIS_RUST_TEST_BINARY` and `OVG_PSQL_BIN` select executables that
+  `ovg-ops` runs. They must be absolute paths (relative ones are refused) and must not be
+  exported in CI jobs that run untrusted pull-request code. Seed (`seed-identity-e2e`) only
+  accepts the compose test cluster: port 54330, `openvietgis_test`.
+- Keycloak redirect configuration accepts only `http` URLs on `127.0.0.1`, `localhost` or
+  `[::1]` with an explicit port, no userinfo and no wildcard.
+
 ## Behaviour differences (documented, not hidden)
 
 - Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
@@ -55,7 +79,9 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   templating, response/parameter/schema shape); not the full OpenAPI meta-schema.
 - `check-secret-surfaces`: limited `html_unescape`.
 - `bench-runner --spawn-isolated` starts the native API and `ovg-migrate` instead of
-  uvicorn/Alembic; `bench-e16-mcp` needs worker commands (no native MCP measuring worker yet);
+  uvicorn/Alembic; `bench-e16-mcp` runs lane 04's `ovg-mcp-bench` (it always measures its own build; set
+  `OVG_MCP_BENCH_BASELINE_BIN` to an absolute path of a baseline-built binary, else both labels
+  measure the current build and the JSON carries a `note`);
   `bench-mobile-screen-formats` drives `ogr2ogr`/`ogrinfo` (timings not comparable with pyogrio).
 - `smoke-org-chat-sse` targets a running native API from env (`OVG_SMOKE_*`); there is no
   native test-world seeding command yet.
@@ -71,7 +97,6 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 | `tools/check_secret_surfaces.py`, `tools/tests/test_secret_surfaces.py` | library for one test | `apps/api/tests/integration/identity/test_p2_secret_surfaces.py` imports `scan_text` | that test is removed; Rust: `ovg-ops check-secret-surfaces` |
 | `tools/backup_restore.py`, `tools/recovery_authority.py` (+ their tests) | house-numbering recovery drill library | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` | that drill is ported to `ovg-ops backup-restore` (lane 05) |
 | `tools/benchmark/rust-platform/benchmark_runner.py` | library oracle | imported by 30 `tests/rust-parity/*.py` (seed, Alembic, load) and parsed by `infra/rust-platform/tests/test_safety.py` | the parity tests are pinned to the archived ref or removed (lane 08) |
-| `tools/benchmark/rust-platform/e16_mcp.py` | Python MCP bridge benchmark | no native measuring worker in `apps/mcp-rust` for `bench-e16-mcp` to drive | native MCP worker exists (lane 04) |
 | `tools/smoke_qgis_native.py`, `tools/spike_r029_*.py`, `tools/tests/test_managed_*`, `test_qgis_*` | QGIS host binding | mandatory exception: the QGIS plugin API is Python | never, unless QGIS offers a non-Python binding |
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
 | `tools/benchmark/spec066/mcp-contract-parity.py` | MCP parity probe | lane 04 owns it | lane 04 |

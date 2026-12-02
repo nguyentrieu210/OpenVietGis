@@ -85,7 +85,7 @@ target/debug/ovg-ops bench-runner \
 |---|---|---|
 | `ovg-ops bench-e13` | `e13_bench.py` | Paired validation microbenchmark; the Rust worker is the `e13_validate` example of `ovg-sync`; set `OVG_E13_BASELINE_WORKER` to also run a baseline worker. |
 | `ovg-ops bench-e13-parity` | `e13_parity.py` | Regenerates `fixtures/rust-platform/e13-fixtures.json`; refuses to change any verdict already pinned in that file. |
-| `ovg-ops bench-e16-mcp --baseline CMD --candidate CMD` | `e16_mcp.py` | Drives baseline/candidate MCP bridge workers (each prints the worker JSON for `--count N`). |
+| `ovg-ops bench-e16-mcp --baseline SRC --candidate SRC [--count N]` | the former Python MCP bridge benchmark | Runs the native `apps/mcp-rust` `ovg-mcp-bench` worker 3 times per label (`signed_token`, `request_json`, `relay_lifecycle` at concurrency 1 and 4). SRC is ignored by the binary. For a real comparison set `OVG_MCP_BENCH_BASELINE_BIN` to an absolute path of a baseline-built binary; otherwise both labels measure the current build and the output has a `note`. Release build: run on the VPS or Actions. |
 
 ### Safety Guarantees
 

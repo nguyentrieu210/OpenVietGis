@@ -13,20 +13,40 @@ use crate::http_mini;
 use ovg_pyjson::{dumps_with, parse, COMPACT_SORTED, J};
 use std::time::Duration;
 
-const ALLOWED_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+const ALLOWED_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
-/// `_local_url`: http scheme, loopback host, trailing slashes trimmed.
+/// `_local_url`: http scheme, exact loopback host with an explicit port, no userinfo and no
+/// wildcard (same strictness as the WHATWG `URL` checks in `tools/native-dev-runtime.mjs`),
+/// trailing slashes trimmed.
 pub fn local_url(value: &str, label: &str) -> Result<String, String> {
-    let fail = || format!("{label} must be an http localhost URL");
+    let fail = || {
+        format!(
+            "{label} must be an http loopback URL (127.0.0.1, localhost or [::1]) with an explicit port, without credentials or wildcards"
+        )
+    };
+    // A wildcard in a Keycloak redirect/origin would trust more than the one local app.
+    if value.contains(['*', '\\', '#', '%'])
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(fail());
+    }
     let (scheme, rest) = value.split_once("://").ok_or_else(fail)?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or("");
-    let host = host_port
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !scheme.eq_ignore_ascii_case("http") || !ALLOWED_HOSTS.contains(&host.as_str()) {
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if !scheme.eq_ignore_ascii_case("http") || authority.contains('@') {
+        return Err(fail());
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => {
+            let (host, after) = inner.split_once(']').ok_or_else(fail)?;
+            (host, after.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port != 0));
+    if !port_ok || !ALLOWED_HOSTS.contains(&host.to_ascii_lowercase().as_str()) {
         return Err(fail());
     }
     Ok(value.trim_end_matches('/').to_owned())
@@ -216,18 +236,49 @@ mod tests {
             "http://localhost:5173"
         );
         for bad in [
-            "https://localhost",
-            "http://example.com",
-            "http://localhost.evil.test",
-            "http://user@evil.test",
+            "https://localhost:5173",
+            "http://example.com:5173",
+            "http://localhost.evil.test:5173",
+            "http://user@evil.test:5173",
             "localhost",
         ] {
-            assert_eq!(
-                local_url(bad, "redirect_uri").unwrap_err(),
-                "redirect_uri must be an http localhost URL"
-            );
+            let error = local_url(bad, "redirect_uri").unwrap_err();
+            assert!(error.starts_with("redirect_uri must be an http loopback URL"), "{bad}");
         }
-        assert!(local_url("http://evil@127.0.0.1:1/cb", "x").is_ok());
+    }
+
+    #[test]
+    fn userinfo_wildcards_and_missing_ports_are_refused() {
+        for bad in [
+            "http://user@127.0.0.1:1/cb",
+            "http://evil@127.0.0.1:1/cb",
+            "http://:pw@localhost:5173",
+            "http://@localhost:5173",
+            "http://localhost@evil.test:5173",
+            "http://127.0.0.1/cb",
+            "http://localhost",
+            "http://localhost:",
+            "http://localhost:0",
+            "http://localhost:99999",
+            "http://localhost:5173/*",
+            "http://localhost:*",
+            "http://*.localhost:5173",
+            "http://127.0.0.1:5173/cb#frag",
+            "http://localhost:5173\\@evil.test",
+            "http://localhost:5173/a b",
+            "http://127.0.0.1.evil.test:5173",
+            "http://[::1]",
+            "http://[::2]:5173",
+        ] {
+            assert!(local_url(bad, "x").is_err(), "{bad}");
+        }
+        for good in [
+            "http://127.0.0.1:18080",
+            "http://LOCALHOST:5173/cb",
+            "http://[::1]:5173/cb/",
+        ] {
+            assert!(local_url(good, "x").is_ok(), "{good}");
+        }
     }
 
     #[test]
