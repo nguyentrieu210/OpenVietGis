@@ -104,6 +104,11 @@ and `-p openvietgis-api-rust --test house_numbering_integration`, and `spec085_r
 - `migration_runner` and the round-trip half of `project_publish` downgrade an empty database, so they need
   `--scratch-url`: loopback, port 54330, no query, database `ovg085_scratch_<lowercase/digits/_>`, plus
   `OVG_ALLOW_DESTRUCTIVE_RESET=<scratch db>@54330` (and `OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1` when `CI` is set).
+  The scratch database must be fresh and empty for every invocation: `rls_inventory` leaves it migrated, so the
+  command runs the empty-database suites (`migration_runner`, `project_publish`) first and `rls_inventory` last, and
+  refuses to start (via `psql`, `OVG_PSQL_BIN` honoured as in `seed-identity-e2e`) when the scratch database already
+  has `alembic_version`. `project_publish` also gets `OWNER_URL` = the owner connection to the migrated test database
+  (the same one as `RUNTIME_URL`), not the scratch URL; only its `MIGRATION_URL` is the scratch database.
 - The child never inherits `PG*`, other `OVG085_TEST_*`/`OVG_HN_TEST_*` values or the destructive confirmations.
 
 A CI job (not wired; workflows are outside this lane) would run, on the VPS or Actions with the compose

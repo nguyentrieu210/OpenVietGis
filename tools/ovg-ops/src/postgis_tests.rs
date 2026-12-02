@@ -20,18 +20,25 @@
 //!
 //! `spec085_rls_inventory` (lane 02) is the `rls_inventory` suite: it needs only the scratch URL.
 //!
+//! `--scratch-url` must be a FRESH, EMPTY database for each invocation (migration_runner and the
+//! project_publish round trip start from empty; rls_inventory may leave it at head). The command
+//! runs the suites that need an empty database first, the ones that leave it migrated last, and
+//! refuses to start when the database already has `alembic_version` (checked with `psql`,
+//! `OVG_PSQL_BIN` as in `seed-identity-e2e`).
+//!
 //! UNVERIFIED: not compiled or run.
 
 use crate::args;
 use crate::fsutil::repo_root;
+use crate::seed_identity::psql_execute;
 use crate::testdb::{
     assert_no_libpq_overrides, assert_scratch_destructive_allowed, build_test_environment,
-    migrate_up, parse_url,
+    migrate_up, parse_url, DbUrl,
 };
 use std::collections::BTreeMap;
 use std::process::Command;
 
-const USAGE: &str = "usage: ovg-ops spec085-postgis-tests [--only a,b] [--scratch-url URL] [--allow-missing-fixtures] [--dry-run]";
+const USAGE: &str = "usage: ovg-ops spec085-postgis-tests [--only a,b] [--scratch-url URL] [--allow-missing-fixtures] [--dry-run]\n  --scratch-url must be a fresh, empty ovg085_scratch_<name> database for each invocation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
@@ -86,7 +93,8 @@ pub const SUITES: &[Suite] = &[
         derived: &[
             ("RUNTIME_URL", Source::Runtime),
             ("MIGRATION_URL", Source::Scratch),
-            ("OWNER_URL", Source::Scratch),
+            // owner connection to the SAME migrated test database as RUNTIME_URL
+            ("OWNER_URL", Source::Owner),
         ],
         fixtures: &[
             "ORG",
@@ -180,6 +188,9 @@ pub const SUITES: &[Suite] = &[
     },
 ];
 
+/// Suites that leave the scratch database migrated; they run after those needing it empty.
+const LEAVES_SCRATCH_MIGRATED: &[&str] = &["rls_inventory"];
+
 /// Arguments after `cargo`.
 pub fn cargo_args(suite: &Suite) -> Vec<String> {
     [
@@ -236,7 +247,12 @@ pub fn plan(
                 env.insert(format!("{}{name}", suite.prefix), sqlx_url(&url));
             }
             None => {
-                let label = "--scratch-url (an ovg085_scratch_<name> database)".to_owned();
+                let label = match source {
+                    Source::Scratch => "--scratch-url (an ovg085_scratch_<name> database)",
+                    Source::Runtime => "runtime URL of the validated test database",
+                    Source::Owner => "owner URL of the validated test database",
+                }
+                .to_owned();
                 if !missing.contains(&label) {
                     missing.push(label);
                 }
@@ -258,6 +274,22 @@ pub fn plan(
         env,
         missing,
     }
+}
+
+const SCRATCH_NOT_EMPTY: &str = "ovg085-scratch-not-empty";
+const SCRATCH_EMPTY_SQL: &str = "DO $$ BEGIN IF to_regclass('alembic_version') IS NOT NULL THEN RAISE EXCEPTION 'ovg085-scratch-not-empty'; END IF; END $$";
+
+/// Maps the `psql` failure of the emptiness check to a clear refusal.
+fn scratch_check_error(stderr: &str) -> String {
+    if stderr.contains(SCRATCH_NOT_EMPTY) {
+        "Refusing to run: the scratch database already has alembic_version; use a fresh empty ovg085_scratch_<name> database per invocation".to_owned()
+    } else {
+        format!("cannot check that the scratch database is empty: {stderr}")
+    }
+}
+
+fn assert_scratch_empty(url: &DbUrl) -> Result<(), String> {
+    psql_execute(url, SCRATCH_EMPTY_SQL).map_err(|stderr| scratch_check_error(&stderr))
 }
 
 /// Inherited variables the child must not see: libpq settings, any fixture variable of the
@@ -314,6 +346,7 @@ fn run_inner(rest: &[String]) -> Result<i32, String> {
     let get = |key: &str| caller.get(key).cloned();
     let validated = build_test_environment(&caller)?;
     let scratch = parsed.opt("scratch-url");
+    let mut scratch_url = None;
     if let Some(url) = scratch.filter(|_| {
         suites
             .iter()
@@ -322,7 +355,11 @@ fn run_inner(rest: &[String]) -> Result<i32, String> {
         let parsed_url = parse_url(url)?;
         assert_no_libpq_overrides("scratch tests", &parsed_url, &get)?;
         assert_scratch_destructive_allowed(&parsed_url, &get)?;
+        scratch_url = Some(parsed_url);
     }
+    let mut suites = suites;
+    // stable: empty-database suites first, those that leave it migrated last
+    suites.sort_by_key(|suite| LEAVES_SCRATCH_MIGRATED.contains(&suite.name));
     let plans: Vec<Plan> = suites
         .into_iter()
         .map(|suite| plan(suite, &validated, &caller, scratch))
@@ -352,6 +389,13 @@ fn run_inner(rest: &[String]) -> Result<i32, String> {
             );
         }
         return Ok(0);
+    }
+    if let Some(url) = scratch_url.as_ref().filter(|_| {
+        ready
+            .iter()
+            .any(|plan| plan.suite.derived.iter().any(|(_, source)| *source == Source::Scratch))
+    }) {
+        assert_scratch_empty(url)?;
     }
     let root = repo_root(None)?;
     migrate_up(&validated, &root)?;
@@ -506,8 +550,41 @@ mod tests {
         let with = plan(suite("project_publish"), &validated(), &caller, Some(url));
         assert!(with.missing.is_empty(), "{:?}", with.missing);
         assert_eq!(with.env["OVG085_TEST_MIGRATION_URL"], url);
-        assert_eq!(with.env["OVG085_TEST_OWNER_URL"], url);
+        // OWNER_URL is the owner connection to the migrated test database, not the scratch one
+        assert_eq!(
+            with.env["OVG085_TEST_OWNER_URL"],
+            "postgresql://openvietgis:openvietgis@localhost:54330/openvietgis_test"
+        );
         assert!(with.env["OVG085_TEST_RUNTIME_URL"].ends_with("/openvietgis_test"));
+    }
+
+    #[test]
+    fn missing_validated_urls_are_not_reported_as_a_missing_scratch_url() {
+        let mut broken = validated();
+        broken.remove("OPENVIETGIS_RUNTIME_DATABASE_URL");
+        broken.remove("OPENVIETGIS_MIGRATION_DATABASE_URL");
+        let plan = plan(suite("project_publish"), &broken, &BTreeMap::new(), Some("postgresql://o:p@localhost:54330/ovg085_scratch_x"));
+        assert!(plan.missing.contains(&"runtime URL of the validated test database".to_owned()));
+        assert!(plan.missing.contains(&"owner URL of the validated test database".to_owned()));
+        assert!(!plan.missing.iter().any(|entry| entry.starts_with("--scratch-url")));
+    }
+
+    #[test]
+    fn empty_scratch_suites_run_before_those_leaving_it_migrated() {
+        let mut suites: Vec<&Suite> = SUITES.iter().collect();
+        suites.sort_by_key(|suite| LEAVES_SCRATCH_MIGRATED.contains(&suite.name));
+        let at = |name: &str| suites.iter().position(|suite| suite.name == name).unwrap();
+        assert!(at("migration_runner") < at("rls_inventory"));
+        assert!(at("project_publish") < at("rls_inventory"));
+        assert_eq!(at("rls_inventory"), suites.len() - 1);
+    }
+
+    #[test]
+    fn non_empty_scratch_database_is_refused_with_a_clear_error() {
+        assert!(SCRATCH_EMPTY_SQL.contains(SCRATCH_NOT_EMPTY));
+        let refused = scratch_check_error("ERROR:  ovg085-scratch-not-empty\n");
+        assert!(refused.starts_with("Refusing to run") && refused.contains("fresh empty"));
+        assert!(scratch_check_error("connection refused").starts_with("cannot check"));
     }
 
     #[test]
