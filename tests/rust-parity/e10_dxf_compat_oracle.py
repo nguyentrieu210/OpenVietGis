@@ -219,6 +219,21 @@ EXTRAS = {
         base=(0, 2), p1=(0, 0), p2=(3, 0)
     ).render(),
     "face": lambda doc, msp, s: msp.add_3dface([(0, 0, 0), (1, 0, 0), (1, 1, 0)]),
+    # UNVERIFIED (not run): model, annotation and underlay records the reference
+    # lists as unsupported rows (ezdxf 1.4.5 probes loaded each without error).
+    # (ezdxf exports a modeler entity only when it has SAT data.)
+    "model_kinds": lambda doc, msp, s: [
+        setattr(e, "sat", ["400 0 1 0", "foo bar"])
+        for e in (
+            msp.new_entity(k, {"layer": "Model"})
+            for k in ("3DSOLID", "REGION", "BODY", "SURFACE", "PLANESURFACE", "EXTRUDEDSURFACE")
+        )
+    ],
+    "misc_kinds": lambda doc, msp, s: [
+        msp.new_entity(k, {"layer": "Misc"})
+        for k in ("TOLERANCE", "LIGHT", "SHAPE", "OLE2FRAME", "ACAD_PROXY_ENTITY",
+                  "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "MPOLYGON")
+    ],
     "annotated_insert": lambda doc, msp, s: (
         doc.blocks.new("TAGGED").add_point((0, 0)),
         msp.add_blockref("TAGGED", (5, 5)).set_xdata("OVG_TEST", [(1000, "x")]),
@@ -706,12 +721,54 @@ RAW = {
         + line() * 10001
     ),
     "entity-limit": dict(entities=line() * 10001),
+    # UNVERIFIED (not run). A CRLF file (what AutoCAD writes) keeps the CR in
+    # every value, so no section name matches and ezdxf loads an empty R12
+    # document: the reference answers CAD_VERSION_UNSUPPORTED (336/336 probed,
+    # also with a bad handle or a broken compound). An LF file whose header lacks
+    # $ACADVER is a different failure (INVALID_DXF in the reference): it defers.
+    "crlf-file": dict(entities=line("A0"), mutate=lambda t: t.replace("\n", "\r\n")),
+    "crlf-file-bad-handle": dict(
+        entities=line("ZZ"), mutate=lambda t: t.replace("\n", "\r\n")
+    ),
+    "crlf-file-broken-compound": dict(
+        entities=line("A0") + POLYLINE_OPEN + line("A1"),
+        mutate=lambda t: t.replace("\n", "\r\n"),
+    ),
+    "no-acadver": dict(
+        entities=line("A0"),
+        mutate=lambda t: re.sub(r"  9\n\$ACADVER\n  1\n[^\n]*\n", "", t, count=1),
+    ),
+    # ezdxf's tag compiler rejects a bad number anywhere; the native reader defers.
+    "bad-number-in-line": dict(entities=line("A0", sub="40\nabc\n")),
+    "float-in-int-code": dict(entities=line("A0", sub="70\n1.5\n")),
+    "point-without-y": dict(entities=line("A0", sub="10\n1\n40\n2\n")),
+    # UNVERIFIED (not run). Bytes that are not UTF-8 (ANSI_1258 and other code
+    # pages): the reference answers INVALID_DXF with CPython's decode message.
+    "non-utf8-invalid-start": dict(
+        entities=line("A0"), bytes=lambda b: b.replace(b"8\nL\n", b"8\nL\xff\n", 1)
+    ),
+    "non-utf8-invalid-continuation": dict(
+        entities=line("A0"), bytes=lambda b: b.replace(b"8\nL\n", b"8\nL\xe1\x80A\n", 1)
+    ),
+    "non-utf8-cp1258-name": dict(
+        entities=line("A0"), bytes=lambda b: b.replace(b"8\nL\n", b"8\n\xd0\xe0\n", 1)
+    ),
+    "non-utf8-truncated-tail": dict(
+        entities=line("A0"), bytes=lambda b: b + b"\xc3"
+    ),
+    # A layer outside AcDbEntity on a non-simple kind defers.
+    "misplaced-layer-tolerance": dict(
+        entities=line("A0")
+        + f"0\nTOLERANCE\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbFcf\n8\nS\n"
+    ),
 }
 
 
 def run_raw(name, spec):
     original = raw_text(spec["entities"], spec.get("mutate"))
-    plain = {"units": "meter", "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
+    if "bytes" in spec:  # byte-level damage (legacy code pages)
+        original = spec["bytes"](original)
+    plain ={"units": "meter", "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
     with tempfile.TemporaryDirectory(prefix="ovg-cad-raw-") as td:
         d = Path(td)
         (d / "driver.py").write_text(DRIVER, encoding="utf-8")

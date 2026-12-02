@@ -27,6 +27,38 @@ impl CadError {
 }
 type Result<T> = std::result::Result<T, CadError>;
 
+/// The reference decodes the payload with `bytes.decode("utf-8")` and reports a
+/// failure as INVALID_DXF with CPython's message, which depends only on the
+/// bytes (probed with CPython 3.13.18; legacy ANSI_1258 drawings land here):
+/// one bad byte is named with its value, a longer bad or truncated sequence by
+/// its position range; a lead byte that cannot start a sequence is "invalid
+/// start byte", a truncated tail "unexpected end of data", anything else
+/// "invalid continuation byte".
+fn utf8_error(bytes: &[u8], err: std::str::Utf8Error) -> CadError {
+    let start = err.valid_up_to();
+    let (len, reason) = match err.error_len() {
+        None => (bytes.len() - start, "unexpected end of data"),
+        Some(n) => {
+            let lead = bytes[start];
+            let reason = if n == 1 && (matches!(lead, 0x80..=0xC1) || lead >= 0xF5) {
+                "invalid start byte"
+            } else {
+                "invalid continuation byte"
+            };
+            (n, reason)
+        }
+    };
+    let what = if len == 1 {
+        format!("byte 0x{:02x} in position {start}", bytes[start])
+    } else {
+        format!("bytes in position {start}-{}", start + len - 1)
+    };
+    CadError::Validation(
+        "INVALID_DXF",
+        format!("invalid DXF document: 'utf-8' codec can't decode {what}: {reason}"),
+    )
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Inspect {
     units: crate::cad_dxf::Unit,
@@ -145,7 +177,7 @@ impl Inspect {
                 "CAD upload size unsupported",
             ));
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| CadError::Compatibility)?;
+        let text = std::str::from_utf8(bytes).map_err(|e| utf8_error(bytes, e))?;
         let limits = records::Limits::standard();
         let tags = records::pairs(text, &limits)?;
         let doc = records::read(&tags, &limits)?;
@@ -360,6 +392,57 @@ mod tests {
         assert_eq!(detail["feature_id"], "dxf_1");
     }
 
+    /// UNVERIFIED (not run). Expected messages are CPython 3.13.18 `bytes.decode`
+    /// probes; the reference wraps them as INVALID_DXF (legacy code-page files).
+    #[test]
+    fn non_utf8_payloads_get_the_reference_decode_message() {
+        let cases: [(&[u8], &str); 12] = [
+            (b"ab\xff", "byte 0xff in position 2: invalid start byte"),
+            (
+                b"ab\xe1\x80Ac",
+                "bytes in position 2-3: invalid continuation byte",
+            ),
+            (b"\xe1\x80", "bytes in position 0-1: unexpected end of data"),
+            (b"x\xc3", "byte 0xc3 in position 1: unexpected end of data"),
+            (b"\xc0\x80", "byte 0xc0 in position 0: invalid start byte"),
+            (
+                b"\xed\xa0\x80",
+                "byte 0xed in position 0: invalid continuation byte",
+            ),
+            (
+                b"\xf0\x9f\x98",
+                "bytes in position 0-2: unexpected end of data",
+            ),
+            (b"\xf5abc", "byte 0xf5 in position 0: invalid start byte"),
+            (b"\x80", "byte 0x80 in position 0: invalid start byte"),
+            (
+                b"abc\xf0\x90\x80A",
+                "bytes in position 3-5: invalid continuation byte",
+            ),
+            (
+                b"\xe0\x80\x80",
+                "byte 0xe0 in position 0: invalid continuation byte",
+            ),
+            (
+                b"\xc3(",
+                "byte 0xc3 in position 0: invalid continuation byte",
+            ),
+        ];
+        for (bytes, tail) in cases {
+            let err = std::str::from_utf8(bytes).unwrap_err();
+            match utf8_error(bytes, err) {
+                CadError::Validation(code, message) => {
+                    assert_eq!(code, "INVALID_DXF");
+                    assert_eq!(
+                        message,
+                        format!("invalid DXF document: 'utf-8' codec can't decode {tail}")
+                    );
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
     /// UNVERIFIED (not run). The reference raises CAD_ENTITY_LIMIT at the 10 001st
     /// entity, after the errors of the earlier ones; oversized files are refused.
     #[test]
@@ -368,10 +451,7 @@ mod tests {
         assert_eq!(code(inspect(&many, None)), "CAD_ENTITY_LIMIT");
         let zero = "0\nLINE\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
                     10\n0\n20\n0\n11\n0\n21\n0\n";
-        assert_eq!(
-            code(inspect(&format!("{zero}{many}"), None)),
-            "INVALID_DXF"
-        );
+        assert_eq!(code(inspect(&format!("{zero}{many}"), None)), "INVALID_DXF");
         assert!(inspect(&LINE.repeat(records::MAX_ENTITIES), None).is_ok());
     }
 

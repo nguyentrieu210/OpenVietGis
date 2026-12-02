@@ -271,6 +271,9 @@ pub(super) fn rewrite(
     };
     let drawing = match records::read(&tags, &limits) {
         Ok(v) if v.entities.len() > records::MAX_ENTITIES => return Ok(None),
+        // The reference parses the original first and refuses other versions;
+        // `read` returns an empty R12 drawing for CRLF files. Leave both to it.
+        Ok(v) if !matches!(v.version, "AC1024" | "AC1027" | "AC1032") => return Ok(None),
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, msg)) => return Err(WorkerError::coded(code, &msg)),
