@@ -12,6 +12,9 @@ COPY tools/qgis-parity tools/qgis-parity
 COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
+# Native migration inputs for docker-compose.native.yml (ovg-migrate replaces alembic).
+COPY apps/api/migrations/sql apps/api/migrations/sql
+COPY modules/house_numbering/migrations/sql modules/house_numbering/migrations/sql
 COPY apps/api/openvietgis_api/domains/platform_errors.py apps/api/openvietgis_api/domains/platform_errors.py
 COPY apps/api/openvietgis_api/domains/tenancy/domain.py apps/api/openvietgis_api/domains/tenancy/domain.py
 COPY apps/api/openvietgis_api/domains/authorization/context.py apps/api/openvietgis_api/domains/authorization/context.py
@@ -49,7 +52,7 @@ RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/reg
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \
     esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust \
     && CARGO_TARGET_DIR=/src/target cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
-    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker
+    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker     && cargo build --locked --release -p ovg-storage --bin ovg-migrate     && install -m 0755 /src/target/release/ovg-migrate /out/ovg-migrate
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-gdal python3-numpy python3-pil python3-pyshp fonts-dejavu-core python3-venv \
@@ -62,6 +65,9 @@ ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
 ENV OPENVIETGIS_VECTOR_CODEC_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
 COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
+COPY --from=build /out/ovg-migrate /usr/local/bin/ovg-migrate
+COPY --from=build /src/apps/api/migrations/sql /opt/ovg/migrations/core
+COPY --from=build /src/modules/house_numbering/migrations/sql /opt/ovg/migrations/house_numbering
 USER openvietgis
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/openvietgis-api-rust"]

@@ -2,8 +2,6 @@
 # No default production credentials or public plaintext HTTP listener.
 x-app-environment: &app-environment
   OPENVIETGIS_ENVIRONMENT: production
-  OPENVIETGIS_DATABASE_URL: ${RUNTIME_DATABASE_URL:?set RUNTIME_DATABASE_URL}
-  OPENVIETGIS_RUNTIME_DATABASE_URL: ${RUNTIME_DATABASE_URL:?set RUNTIME_DATABASE_URL}
   OPENVIETGIS_APPLICATION_SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
   OPENVIETGIS_CSRF_SECRET: ${CSRF_SECRET:?set CSRF_SECRET}
   OPENVIETGIS_BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?set BOOTSTRAP_SECRET}
@@ -34,51 +32,33 @@ services:
       timeout: 5s
       retries: 10
 
+  # SPEC 085 native runtime (UNVERIFIED): one Rust image serves the API and runs ovg-migrate.
+  # Only the owner migration URL reaches the migrate job. The pre-085 FastAPI/alembic stack is
+  # recoverable from backup/085-before-python-retirement-20261202.
   migrate:
     build:
       context: ../..
-      dockerfile: infra/prod/Dockerfile.api
+      dockerfile: infra/rust-platform/Dockerfile.api-rust
     depends_on:
       postgres:
         condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
     command:
-      - /bin/sh
-      - -ec
       - |
-        /app/apps/api/.venv/bin/alembic -c /app/apps/api/alembic.ini upgrade head
-        /app/apps/api/.venv/bin/python /app/tools/migrate_official_modules.py
+        ovg-migrate upgrade --dir /opt/ovg/migrations/core --engine native --apply
+        ovg-migrate upgrade --dir /opt/ovg/migrations/house_numbering --version-table alembic_version_house_numbering --engine native --apply
     environment:
-      <<: *app-environment
       OPENVIETGIS_MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL}
     restart: "no"
 
   api:
     build:
       context: ../..
-      dockerfile: infra/prod/Dockerfile.api
+      dockerfile: infra/rust-platform/Dockerfile.api-rust
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-    environment:
-      <<: *app-environment
-      OPENVIETGIS_E08_RUST_URL: http://api-rust:8080
-    volumes:
-      - artifacts:/var/lib/openvietgis/artifacts
-    healthcheck:
-      test: ["CMD", "/app/apps/api/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ops/health/ready')"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-
-  api-rust:
-    build:
-      context: ../..
-      dockerfile: infra/rust-platform/Dockerfile.api-rust
-    restart: unless-stopped
-    depends_on:
       migrate:
         condition: service_completed_successfully
     environment:
@@ -90,7 +70,7 @@ services:
     volumes:
       - artifacts:/var/lib/openvietgis/artifacts
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/ops/health/ready"]
+      test: ["CMD", "/usr/local/bin/openvietgis-api-rust", "--healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -102,8 +82,6 @@ services:
     restart: unless-stopped
     depends_on:
       api:
-        condition: service_healthy
-      api-rust:
         condition: service_healthy
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
