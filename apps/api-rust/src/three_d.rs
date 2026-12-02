@@ -339,6 +339,7 @@ async fn create_scene(
     let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let actor_id = edit.actor_id();
     let value = three_d::save_scene(
         &mut edit,
@@ -377,6 +378,7 @@ async fn revise_scene(
     let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let actor_id = edit.actor_id();
     let value = three_d::save_scene(
         &mut edit,
@@ -400,6 +402,7 @@ async fn open_scene(
     let mut read = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let value = three_d::open_scene(&mut read, scene_id, version)
         .await
         .map_err(ThreeDError::SceneStore)?;
@@ -417,6 +420,7 @@ async fn list_scenes(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::list_scenes(&mut r)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -431,6 +435,7 @@ async fn scene_history(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(ThreeDError::Access)?;
+    model_vault_human(&auth)?;
     let v = three_d::scene_history(&mut r, id)
         .await
         .map_err(ThreeDError::Domain)?;
@@ -638,7 +643,8 @@ async fn revise_model(
     Ok((StatusCode::CREATED, Json(revised)))
 }
 
-/// FastAPI `model_vault._scope`: the project scope is authorized first, then machine principals are refused.
+/// FastAPI `model_vault._scope` (also the guard of `saved_scenes` and `tilesets`): the project
+/// scope is authorized first, then machine principals are refused.
 fn model_vault_human(auth: &ReadActor) -> Result<(), ThreeDError> {
     match auth {
         ReadActor::Human(_) => Ok(()),

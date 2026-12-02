@@ -120,6 +120,12 @@ async fn vector_tile(
     path: TilePath,
     query: Result<Query<PinQuery>, QueryRejection>,
 ) -> Result<Response, RenderError> {
+    // Rust-only route (no FastAPI counterpart): machine principals are not granted it.
+    if !auth.is_human() {
+        return Err(RenderError::Application(AppError::forbidden(
+            "Vector tiles require human project access",
+        )));
+    }
     let Path((organization_id, project_id, layer_id, z, x, tile)) =
         path.map_err(|_| RenderError::InvalidRequest)?;
     let Query(query) = query.map_err(|_| RenderError::InvalidRequest)?;

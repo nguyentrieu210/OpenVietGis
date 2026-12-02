@@ -83,6 +83,7 @@ async fn list_tilesets(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
     let v = tilesets::list(&mut r).await.map_err(TilesetError::Domain)?;
     r.commit().await.map_err(TilesetError::Domain)?;
     Ok((headers(), Json(v)))
@@ -99,6 +100,7 @@ async fn create_tileset(
     let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
 
     let bytes = to_bytes(body, MAX_ARCHIVE_BYTES + MULTIPART_SLACK)
         .await
@@ -226,6 +228,7 @@ async fn generate_tileset(
     let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
 
     let Json(body) = body.map_err(|_| {
         TilesetError::Detail(
@@ -538,6 +541,7 @@ async fn get_tile_feature(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
     let Query(q) = query.map_err(|_| {
         TilesetError::Detail(StatusCode::UNPROCESSABLE_ENTITY, "Invalid feature query")
     })?;
@@ -561,6 +565,7 @@ async fn locate_tile_feature(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
     let Query(q) = query.map_err(|_| {
         TilesetError::Detail(StatusCode::UNPROCESSABLE_ENTITY, "Invalid locator query")
     })?;
@@ -593,6 +598,7 @@ async fn get_manifest(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
     let v = tilesets::manifest(&mut r, id)
         .await
         .map_err(TilesetError::Domain)?;
@@ -624,6 +630,7 @@ async fn get_tile(
     let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
+    tileset_human(&auth)?;
     if !is_valid_tile_uri(&uri) {
         return Err(TilesetError::NotFound("Tile not found"));
     }
@@ -651,6 +658,18 @@ async fn get_tile(
         }
     }
     Ok(response)
+}
+
+/// FastAPI `tilesets` reuses `model_vault._scope`: the project scope is authorized first, then
+/// machine principals are refused.
+fn tileset_human(auth: &ReadActor) -> Result<(), TilesetError> {
+    match auth {
+        ReadActor::Human(_) => Ok(()),
+        ReadActor::Bearer(_) => Err(TilesetError::Detail(
+            StatusCode::FORBIDDEN,
+            "Model vault requires human access",
+        )),
+    }
 }
 
 enum TilesetError {

@@ -1628,6 +1628,15 @@ struct PrepareDelegation {
     max_attempt: i32,
     acknowledge_staged_only: bool,
 }
+/// Rust-only routes (no FastAPI counterpart): machine principals are not granted them.
+fn human_only(auth: &ReadActor) -> Result<(), Fail> {
+    if auth.is_human() {
+        Ok(())
+    } else {
+        Err(TransferError::detail(403, "Human project access required").into())
+    }
+}
+
 async fn prepare_import_delegation(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -1636,6 +1645,7 @@ async fn prepare_import_delegation(
     raw: Bytes,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     if raw.len() > 4096 {
         return Err(invalid());
     }
@@ -1670,6 +1680,7 @@ async fn list_import_delegations(
     Path(params): Params,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, false).await?;
+    human_only(&auth)?;
     let result = scope.list_import_delegations(job.id).await?;
     scope.commit().await?;
     Ok(Json(result).into_response())
@@ -1681,6 +1692,7 @@ async fn revoke_import_delegation(
     Path(params): Params,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     let grant_id = param(&params, "grant_id").ok_or_else(invalid)?;
     let result = scope.revoke_import_delegation(job.id, grant_id).await?;
     scope.commit().await?;
@@ -1694,6 +1706,7 @@ async fn retry_pinned_transfer_job(
     raw: Bytes,
 ) -> Reply {
     let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     if raw.len() > 4096 {
         return Err(invalid());
     }

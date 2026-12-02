@@ -135,10 +135,12 @@ async fn create_connection(
 
 async fn list_allowlist(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Value>, TenancyError> {
-    let mut tx = tenancy::begin(&state, &auth).await?;
+    // FastAPI lets a verified service credential read the allowlist; registering needs
+    // organization.manage_settings, which no resource role grants, so that stays human-only.
+    let mut tx = tenancy::begin_as(&state, &auth, Some(organization_id)).await?;
     let result = external_sources::list_allowlisted_hosts(&mut tx, organization_id).await?;
     tx.commit().await?;
     Ok(Json(result))

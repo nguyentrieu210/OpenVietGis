@@ -157,6 +157,8 @@ pub struct TenantTx {
     actor_id: Uuid,
     display_name: String,
     organization_id: Option<Uuid>,
+    /// Verified service credential; `None` for a human session.
+    service: Option<Uuid>,
 }
 
 impl TenantTx {
@@ -172,6 +174,7 @@ impl TenantTx {
             actor_id,
             display_name: display_name.to_owned(),
             organization_id: None,
+            service: None,
         };
         this.bind(None).await?;
         // Revocation between authentication and this transaction must deny.
@@ -194,6 +197,128 @@ impl TenantTx {
             return Err(AppError::unauthorized("authentication required"));
         }
         Ok(this)
+    }
+
+    /// FastAPI `require_tenant_access` for a verified service credential: pinned to one
+    /// organization, credential/principal/organization re-verified inside the transaction.
+    pub async fn begin_service(
+        pool: &DbPool,
+        organization_id: Uuid,
+        auth: &crate::editing::ServiceAuth,
+    ) -> Result<Self, AppError> {
+        if auth.organization_id() != organization_id {
+            return Err(AppError::not_found("organization not found"));
+        }
+        let tx = pool.inner().begin().await.map_err(db_error)?;
+        let mut this = Self {
+            tx,
+            actor_id: auth.principal_id(),
+            display_name: String::new(),
+            organization_id: None,
+            service: Some(auth.credential_id()),
+        };
+        this.bind(Some(organization_id)).await?;
+        let name: Option<String> = sqlx::query_scalar(
+            "UPDATE org.service_credentials c
+             SET last_used_at = GREATEST(c.last_used_at, clock_timestamp())
+             FROM org.service_principals sp
+             WHERE c.organization_id = $1 AND c.service_principal_id = $2 AND c.id = $3
+               AND c.revoked_at IS NULL
+               AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
+               AND sp.organization_id = c.organization_id AND sp.id = c.service_principal_id
+               AND sp.status = 'active' AND sp.revoked_at IS NULL
+             RETURNING sp.name",
+        )
+        .bind(organization_id)
+        .bind(auth.principal_id())
+        .bind(auth.credential_id())
+        .fetch_optional(&mut *this.tx)
+        .await
+        .map_err(db_error)?;
+        this.display_name =
+            name.ok_or_else(|| AppError::unauthorized("invalid service credential"))?;
+        Ok(this)
+    }
+
+    #[must_use]
+    pub fn is_service(&self) -> bool {
+        self.service.is_some()
+    }
+
+    fn actor_type(&self) -> &'static str {
+        if self.service.is_some() {
+            "service_principal"
+        } else {
+            "human"
+        }
+    }
+
+    /// Port of `SqlEffectivePermissionProvider._resolve_service`: grant roles only (no
+    /// organization membership role), intersected with the credential's permission ceiling.
+    async fn service_permissions(
+        &mut self,
+        credential_id: Uuid,
+        organization_id: Uuid,
+        workspace_id: Option<Uuid>,
+        project_id: Option<Uuid>,
+    ) -> Result<BTreeSet<&'static str>, AppError> {
+        let rows: Vec<(Option<String>, Option<Vec<String>>)> = sqlx::query_as(
+            "WITH requested AS (
+                 SELECT $1::uuid AS organization_id, $2::uuid AS principal_id,
+                        $3::uuid AS credential_id, $4::uuid AS workspace_id,
+                        $5::uuid AS project_id
+             )
+             SELECT g.role, c.permission_ceiling
+             FROM requested AS r
+             JOIN org.service_principals AS sp
+               ON sp.organization_id = r.organization_id AND sp.id = r.principal_id
+              AND sp.status = 'active' AND sp.revoked_at IS NULL
+             JOIN org.service_credentials AS c
+               ON c.organization_id = sp.organization_id AND c.service_principal_id = sp.id
+              AND c.id = r.credential_id AND c.revoked_at IS NULL
+              AND (c.expires_at IS NULL OR c.expires_at > now())
+             JOIN org.organizations AS o
+               ON o.id = sp.organization_id AND o.status = 'active'
+             LEFT JOIN workspace.projects AS p
+               ON p.organization_id = r.organization_id AND p.id = r.project_id
+             LEFT JOIN workspace.workspaces AS w
+               ON r.project_id IS NULL AND w.organization_id = r.organization_id
+              AND w.id = r.workspace_id
+             LEFT JOIN org.resource_grants AS g
+               ON g.organization_id = r.organization_id
+              AND g.subject_kind = 'service_principal' AND g.service_principal_id = sp.id
+              AND g.revoked_at IS NULL
+              AND (g.scope_kind = 'organization'
+                   OR (g.scope_kind = 'workspace' AND g.workspace_id = CASE
+                           WHEN r.project_id IS NOT NULL THEN p.workspace_id
+                           ELSE r.workspace_id END)
+                   OR (g.scope_kind = 'project' AND g.project_id = r.project_id))
+             WHERE (r.project_id IS NOT NULL AND p.id IS NOT NULL
+                    AND (r.workspace_id IS NULL OR r.workspace_id = p.workspace_id))
+                OR (r.project_id IS NULL AND (r.workspace_id IS NULL OR w.id IS NOT NULL))",
+        )
+        .bind(organization_id)
+        .bind(self.actor_id)
+        .bind(credential_id)
+        .bind(workspace_id)
+        .bind(project_id)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        let mut permissions = BTreeSet::new();
+        for (role, _) in &rows {
+            if let Some(role) = role {
+                permissions.extend(resource_role_permissions(role).iter().copied());
+            }
+        }
+        if let Some((_, Some(ceiling))) = rows.first() {
+            permissions.retain(|permission| {
+                ceiling
+                    .iter()
+                    .any(|allowed| allowed.as_str() == *permission)
+            });
+        }
+        Ok(permissions)
     }
 
     pub fn tx_mut(&mut self) -> &mut Transaction<'static, Postgres> {
@@ -229,7 +354,11 @@ impl TenantTx {
     async fn bind(&mut self, organization_id: Option<Uuid>) -> Result<(), AppError> {
         sqlx::query(crate::rls::BIND_TENANT_GUCS_SQL)
             .bind(organization_id.map(|id| id.to_string()).unwrap_or_default())
-            .bind(self.actor_id.to_string())
+            .bind(if self.service.is_some() {
+                String::new()
+            } else {
+                self.actor_id.to_string()
+            })
             .bind("")
             .execute(&mut *self.tx)
             .await
@@ -263,6 +392,26 @@ impl TenantTx {
         allow_inactive_owner: bool,
     ) -> Result<(Organization, Membership), AppError> {
         let not_found = || AppError::not_found("organization not found");
+        if self.service.is_some() {
+            if self.organization_id != Some(organization_id) {
+                return Err(not_found());
+            }
+            let organization = self
+                .organization(organization_id, lock)
+                .await?
+                .ok_or_else(not_found)?;
+            if organization.status != "active" {
+                return Err(AppError::forbidden("organization is not active"));
+            }
+            let membership = Membership {
+                id: Uuid::nil(),
+                organization_id,
+                user_id: self.actor_id,
+                role: "service_principal".to_owned(),
+                status: "active".to_owned(),
+            };
+            return Ok((organization, membership));
+        }
         self.bind(None).await?;
         self.active_membership(organization_id)
             .await?
@@ -291,11 +440,17 @@ impl TenantTx {
         project_id: Uuid,
         read: bool,
     ) -> Result<bool, AppError> {
-        self.bind(None).await?;
-        self.active_membership(organization_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("organization not found"))?;
-        self.bind(Some(organization_id)).await?;
+        if self.service.is_some() {
+            if self.organization_id != Some(organization_id) {
+                return Err(AppError::not_found("organization not found"));
+            }
+        } else {
+            self.bind(None).await?;
+            self.active_membership(organization_id)
+                .await?
+                .ok_or_else(|| AppError::not_found("organization not found"))?;
+            self.bind(Some(organization_id)).await?;
+        }
         let lock = if read { "FOR SHARE" } else { "FOR UPDATE" };
         sqlx::query(&format!(
             "SELECT id FROM org.organizations WHERE id = $1 {lock}"
@@ -312,6 +467,10 @@ impl TenantTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(db_error)?;
+        // A machine principal is never GIS-scoped (FastAPI `project_access_guard`).
+        if self.service.is_some() {
+            return Ok(false);
+        }
         sqlx::query_scalar("SELECT gis_access.scoped($1, $2)")
             .bind(organization_id)
             .bind(project_id)
@@ -382,6 +541,11 @@ impl TenantTx {
     ) -> Result<BTreeSet<&'static str>, AppError> {
         if self.organization_id != Some(organization_id) {
             return Ok(BTreeSet::new());
+        }
+        if let Some(credential_id) = self.service {
+            return self
+                .service_permissions(credential_id, organization_id, workspace_id, project_id)
+                .await;
         }
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(
             "WITH requested AS (
@@ -815,7 +979,7 @@ impl TenantTx {
             "INSERT INTO workspace.workspaces (
                  id, organization_id, name, slug, status, created_by_actor_type,
                  created_by_actor_id, created_at, updated_at, archived_at, deleted_at
-             ) VALUES ($1, $2, $3, $4, 'active', 'human', $5, $6, $6, NULL, NULL)",
+             ) VALUES ($1, $2, $3, $4, 'active', $7, $5, $6, $6, NULL, NULL)",
         )
         .bind(created.id)
         .bind(organization_id)
@@ -823,6 +987,7 @@ impl TenantTx {
         .bind(slug)
         .bind(self.actor_id)
         .bind(Utc::now())
+        .bind(self.actor_type())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -905,7 +1070,13 @@ impl TenantTx {
             .fetch_all(&mut *self.tx)
             .await
             .map_err(db_error)?;
-        Ok(rows.into_iter().map(project).collect())
+        // SPEC 085 lane 07: a staged project is invisible to machine principals.
+        let service = self.service.is_some();
+        Ok(rows
+            .into_iter()
+            .map(project)
+            .filter(|project| !(service && project.status == "staged"))
+            .collect())
     }
 
     pub async fn project(
@@ -923,7 +1094,10 @@ impl TenantTx {
             .fetch_optional(&mut *self.tx)
             .await
             .map_err(db_error)?;
-        Ok(row.map(project))
+        let service = self.service.is_some();
+        Ok(row
+            .map(project)
+            .filter(|project| !(service && project.status == "staged")))
     }
 
     pub async fn create_project(
@@ -945,7 +1119,7 @@ impl TenantTx {
             "INSERT INTO workspace.projects (
                  id, organization_id, workspace_id, name, slug, status, created_by_actor_type,
                  created_by_actor_id, created_at, updated_at, archived_at, deleted_at
-             ) VALUES ($1, $2, $3, $4, $5, 'active', 'human', $6, $7, $7, NULL, NULL)",
+             ) VALUES ($1, $2, $3, $4, $5, 'active', $8, $6, $7, $7, NULL, NULL)",
         )
         .bind(created.id)
         .bind(organization_id)
@@ -954,6 +1128,7 @@ impl TenantTx {
         .bind(slug)
         .bind(self.actor_id)
         .bind(Utc::now())
+        .bind(self.actor_type())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -1037,7 +1212,7 @@ impl TenantTx {
             "INSERT INTO audit.audit_events (
                  id, organization_id, actor_type, actor_id, actor_display_snapshot,
                  action, resource_type, resource_id, outcome, metadata, created_at
-             ) VALUES ($1, $2, 'human', $3, $4, $5, $6, $7, $8, $9, $10)",
+             ) VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(Uuid::new_v4())
         .bind(organization_id)
@@ -1049,6 +1224,7 @@ impl TenantTx {
         .bind(outcome)
         .bind(metadata)
         .bind(at)
+        .bind(self.actor_type())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -1596,6 +1772,13 @@ impl TenantTx {
     /// Port of `require_member_context` for a human: active membership only (no
     /// organization status check), then bind the tenant scope.
     pub async fn member_scope(&mut self, organization_id: Uuid) -> Result<(), AppError> {
+        if self.service.is_some() {
+            return if self.organization_id == Some(organization_id) {
+                Ok(())
+            } else {
+                Err(AppError::not_found("organization not found"))
+            };
+        }
         self.bind(None).await?;
         self.active_membership(organization_id)
             .await?

@@ -399,6 +399,21 @@ async fn authorize<'a>(
     Ok(read_as(state, auth, ids.0, ids.1, policy).await?)
 }
 
+/// FastAPI `terrain_preview`: the project scope is authorized first, then machine principals
+/// are refused with 403.
+async fn human_only(
+    state: &AppState,
+    auth: &ReadActor,
+    ids: (Uuid, Uuid),
+    message: &str,
+) -> Result<()> {
+    if auth.is_human() {
+        return Ok(());
+    }
+    authorize(state, auth, ids, false).await?.commit().await?;
+    Err(detail(StatusCode::FORBIDDEN, message))
+}
+
 async fn analyze(
     State(state): State<AppState>,
     auth: ReadActor,
@@ -462,6 +477,14 @@ async fn georeference(
 ) -> Result<Json<Value>> {
     use sha2::{Digest, Sha256};
     csrf_as(&state, &auth, req.headers())?;
+    // Rust-only route (no FastAPI counterpart): machine principals are not granted it.
+    human_only(
+        &state,
+        &auth,
+        ids,
+        "Georeferencing requires human project access",
+    )
+    .await?;
     authorize(&state, &auth, ids, false).await?.commit().await?;
     let _permit = gate()?;
     let (kind, data) = body(req, 33 * MIB).await?;
@@ -963,6 +986,13 @@ async fn terrain(
     input: std::result::Result<Json<TerrainProfile>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
     csrf_as(&state, &auth, &headers)?;
+    human_only(
+        &state,
+        &auth,
+        (org, project),
+        "Terrain preview requires human project access",
+    )
+    .await?;
     let Json(input) = input.map_err(|_| ComputeError::InvalidRequest)?;
     if input.elevation_unit != "metre"
         || !input.acknowledge_dem
