@@ -25,7 +25,6 @@ from pathlib import Path
 from uuid import UUID
 
 import ezdxf
-
 from openvietgis_api.adapters.cad.dxf_codec import parse_dxf_2d
 from openvietgis_api.domains.cad.domain import CadUnit
 from openvietgis_api.domains.cad.georeference import fit_web_placement, place_features
@@ -75,6 +74,7 @@ def oracle(req, d):
         text=True,
         encoding="utf-8",
         env=env,
+        check=False,  # failures are reported from stdout/stderr below
     )
     try:
         return json.loads(p.stdout.splitlines()[-1])
@@ -92,7 +92,11 @@ def native(req, original, candidate, d):
             path.unlink()
     env = dict(os.environ, OPENVIETGIS_CAD_PYTHON=str(d / "not-python.exe"))
     p = subprocess.run(
-        [str(EXE), "--connector-transfer", str(d)], capture_output=True, env=env, timeout=60
+        [str(EXE), "--connector-transfer", str(d)],
+        capture_output=True,
+        env=env,
+        timeout=60,
+        check=False,
     )
     assert p.returncode == 0, p.stderr
     meta = json.loads(p.stdout)
@@ -105,7 +109,10 @@ def wkts(a, b):
     assert len(a) == len(b)
     for x, y in zip(a, b, strict=True):
         assert re.sub(NUMBER, "@", x) == re.sub(NUMBER, "@", y), (x, y)
-        close([float(n) for n in re.findall(NUMBER, x)], [float(n) for n in re.findall(NUMBER, y)])
+        close(
+            [float(n) for n in re.findall(NUMBER, x)],
+            [float(n) for n in re.findall(NUMBER, y)],
+        )
 
 
 def geometry_list(payload, unit):
@@ -171,9 +178,16 @@ EXTRAS = {
         [(0, 0), (1, 0), (1, 1)], is_closed=True
     ),
     "spline": lambda doc, msp, s: msp.add_spline([(0, 0), (1, 1), (2, 0), (3, 1)]),
-    "text": lambda doc, msp, s: (msp.add_text("Lô 12"), msp.add_mtext("ghi chú\\Pdòng 2")),
-    "ellipse": lambda doc, msp, s: msp.add_ellipse((0, 0), major_axis=(2, 0), ratio=0.5),
-    "dimension": lambda doc, msp, s: msp.add_linear_dim(base=(0, 2), p1=(0, 0), p2=(3, 0)).render(),
+    "text": lambda doc, msp, s: (
+        msp.add_text("Lô 12"),
+        msp.add_mtext("ghi chú\\Pdòng 2"),
+    ),
+    "ellipse": lambda doc, msp, s: msp.add_ellipse(
+        (0, 0), major_axis=(2, 0), ratio=0.5
+    ),
+    "dimension": lambda doc, msp, s: msp.add_linear_dim(
+        base=(0, 2), p1=(0, 0), p2=(3, 0)
+    ).render(),
     "face": lambda doc, msp, s: msp.add_3dface([(0, 0, 0), (1, 0, 0), (1, 1, 0)]),
     "annotated_insert": lambda doc, msp, s: (
         doc.blocks.new("TAGGED").add_point((0, 0)),
@@ -202,11 +216,17 @@ def case(unit, kind, crs, rotated, extra, deco):
         m.add_point((40 / scale, 60 / scale), dxfattribs={"layer": "Survey"})
     elif kind == "LineString":
         entity = m.add_line(
-            (10 / scale, 20 / scale), (40 / scale, 60 / scale), dxfattribs={"layer": "Survey"}
+            (10 / scale, 20 / scale),
+            (40 / scale, 60 / scale),
+            dxfattribs={"layer": "Survey"},
         )
     else:
         entity = m.add_lwpolyline(
-            [(10 / scale, 20 / scale), (40 / scale, 20 / scale), (40 / scale, 60 / scale)],
+            [
+                (10 / scale, 20 / scale),
+                (40 / scale, 20 / scale),
+                (40 / scale, 60 / scale),
+            ],
             close=True,
             dxfattribs={"layer": "Survey"},
         )
@@ -219,7 +239,11 @@ def case(unit, kind, crs, rotated, extra, deco):
         entity.dxf.start = (12 / scale, 24 / scale, 0)
     else:
         entity.set_points(
-            [(12 / scale, 24 / scale), (40 / scale, 20 / scale), (40 / scale, 60 / scale)],
+            [
+                (12 / scale, 24 / scale),
+                (40 / scale, 20 / scale),
+                (40 / scale, 60 / scale),
+            ],
             format="xy",
         )
     candidate = encode(doc)
@@ -266,7 +290,9 @@ def run(unit, kind, crs, rotated, extra, deco):
         (d / "original.dxf").write_bytes(original)
         (d / "candidate-input.dxf").write_bytes(candidate)
         plain = {k: v for k, v in req.items() if k != "georef"}
-        o = oracle(dict(plain, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        o = oracle(
+            dict(plain, action="parse_dxf", payload_path=str(d / "original.dxf")), d
+        )
         n = native(dict(plain, action="inspect_cad"), original, None, d)
         assert o["ok"], ("oracle inspect", o)
         if n.get("requires_format_adapter"):
@@ -285,9 +311,15 @@ def run(unit, kind, crs, rotated, extra, deco):
         wkts(o["wkts"], n["wkts"])
         close(o["features"], n["features"], "inspect/features")
 
-        o = oracle(dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        o = oracle(
+            dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d
+        )
         n = native(dict(req, action="inspect_placed_cad"), original, None, d)
-        assert o["ok"] and n["ok"] and not n.get("requires_format_adapter"), ("placed", o, n)
+        assert o["ok"] and n["ok"] and not n.get("requires_format_adapter"), (
+            "placed",
+            o,
+            n,
+        )
         for key in (
             "family",
             "crs_code",
@@ -303,7 +335,9 @@ def run(unit, kind, crs, rotated, extra, deco):
         fitted = fit(req)
         _, features, _, _ = parse_dxf_2d(original, units=CadUnit(unit))
         place_features(features, fitted)
-        features = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in features]
+        features = [
+            {"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in features
+        ]
         draft = {
             "document_id": DOC,
             "version": 1,
@@ -328,12 +362,17 @@ def run(unit, kind, crs, rotated, extra, deco):
             d,
         )
         nd = native(dict(draft, action="export_placed_cad"), original, None, d)
-        assert od["ok"] and nd["ok"] and not nd.get("requires_format_adapter"), ("draft", od, nd)
+        assert od["ok"] and nd["ok"] and not nd.get("requires_format_adapter"), (
+            "draft",
+            od,
+            nd,
+        )
         close(od["preview"], nd["preview"], "draft/preview")
         payload = (d / "draft.dxf").read_bytes()
         assert nd["payload_sha256"] == sha(payload)
         close(
-            geometry_list((d / "oracle-draft.dxf").read_bytes(), unit), geometry_list(payload, unit)
+            geometry_list((d / "oracle-draft.dxf").read_bytes(), unit),
+            geometry_list(payload, unit),
         )
 
         delta = {
@@ -356,13 +395,17 @@ def run(unit, kind, crs, rotated, extra, deco):
             ),
             d,
         )
-        ndelta = native(dict(delta, action="preview_native_cad"), original, candidate, d)
+        ndelta = native(
+            dict(delta, action="preview_native_cad"), original, candidate, d
+        )
         if not same_outcome(odelta, ndelta, "delta"):
             close(odelta, ndelta, "delta")
 
         _, target, _, _ = parse_dxf_2d(candidate, units=CadUnit(unit))
         place_features(target, fitted)
-        target = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in target]
+        target = [
+            {"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in target
+        ]
         native_req = dict(draft, profile="native-xy-dxf-v1", features=target)
         on = oracle(
             dict(
@@ -375,7 +418,11 @@ def run(unit, kind, crs, rotated, extra, deco):
         )
         nn = native(dict(native_req, action="export_placed_cad"), original, None, d)
         if same_outcome(on, nn, "native-xy"):
-            return "pass (delta/native-xy refused identically)" if not odelta["ok"] else "pass"
+            return (
+                "pass (delta/native-xy refused identically)"
+                if not odelta["ok"]
+                else "pass"
+            )
         close(on["preview"], nn["preview"], "native-xy/preview")
         npayload = (d / "draft.dxf").read_bytes()
         assert nn["payload_sha256"] == sha(npayload)
@@ -384,7 +431,10 @@ def run(unit, kind, crs, rotated, extra, deco):
             geometry_list(npayload, unit),
         )
         unchanged = native(
-            dict(draft, profile="native-xy-dxf-v1", action="export_placed_cad"), original, None, d
+            dict(draft, profile="native-xy-dxf-v1", action="export_placed_cad"),
+            original,
+            None,
+            d,
         )
         assert unchanged["preview"]["changed_handles"] == []
         assert (d / "draft.dxf").read_bytes() == original
@@ -404,7 +454,11 @@ def same_outcome(o, n, label):
     assert not n["ok"], (label, o, n)
     for key in ("status", "code", "message"):
         assert o.get(key) == n.get(key), (label, key, o, n)
-    assert o.get("details") in (None, {}) and n.get("details") in (None, {}), (label, o, n)
+    assert o.get("details") in (None, {}) and n.get("details") in (None, {}), (
+        label,
+        o,
+        n,
+    )
     return True
 
 
@@ -426,7 +480,8 @@ def main():
                     results[name] = f"FAIL {exc!r}"[:400]
                 print(name, results[name], flush=True)
     summary = {
-        k: sum(1 for v in results.values() if v.startswith(k)) for k in ("pass", "deferred", "FAIL")
+        k: sum(1 for v in results.values() if v.startswith(k))
+        for k in ("pass", "deferred", "FAIL")
     }
     print(json.dumps(summary))
     raise SystemExit(1 if summary["FAIL"] else 0)
