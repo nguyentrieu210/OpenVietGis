@@ -76,6 +76,42 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   `tools/native-dev-runtime.mjs keycloak-redirect`, not this command; that script keeps its own
   defaults and is outside this lane.
 
+## Ignored PostGIS suites: `spec085-postgis-tests`
+
+No job ran the `#[ignore]`d SPEC 085 PostGIS tests. `ovg-ops spec085-postgis-tests` runs them on the
+migrated `openvietgis_test` database (the same validation, `migrate_up` and guards as
+`run-with-test-database`), one `cargo test` child per suite:
+
+```
+cargo run --locked -q -p ovg-ops -- spec085-postgis-tests [--only regions,logout_all] [--scratch-url URL] [--allow-missing-fixtures] [--dry-run]
+```
+
+Each child is `cargo test --locked -p <package> --test <target> -- --ignored --test-threads=1`
+(`-p ovg-storage --test spec085_regions | spec085_project_publish | spec085_features_branches |
+spec085_attribute_rebase | spec085_migration_runner | spec085_identity_migration | spec085_logout_all`,
+and `-p openvietgis-api-rust --test house_numbering_integration`; `spec085_rls_inventory` is not in the
+tree yet). `OVG085_TEST_*` / `OVG_HN_TEST_*` variables exist only in the child environment:
+
+- `ISOLATED=1`, `RUNTIME_URL` and (house numbering) `ADMIN_URL` are derived from the validated test
+  database; values of those names in the caller's environment are dropped.
+- Fixture ids (tenants, editors, sessions, cookies, source/base revision) need seeded rows and are
+  forwarded by exact name from the caller's environment. Missing ones are listed by name and fail the run
+  unless `--allow-missing-fixtures` skips those suites (a run with nothing runnable still fails).
+  Required names: `regions` ORG PROJECT ADMIN ADMIN_SESSION MEMBER LAYER OTHER_ORG OTHER_PROJECT OTHER_ADMIN
+  OTHER_ADMIN_SESSION; `features_branches` and `attribute_rebase` ORG PROJECT SOURCE BASE SCHEMA ACTOR_A ACTOR_B
+  SESSION_A SESSION_B; `project_publish` ORG PUBLISHER PUBLISHER_SESSION OTHER OTHER_SESSION;
+  `house_numbering_integration` (prefix `OVG_HN_TEST_`) ORG PROJECT OWNER_COOKIE MEMBER_COOKIE OUTSIDER_COOKIE;
+  `identity_migration` and `logout_all` need none.
+- `migration_runner` and the round-trip half of `project_publish` downgrade an empty database, so they need
+  `--scratch-url`: loopback, port 54330, no query, database `ovg085_scratch_<lowercase/digits/_>`, plus
+  `OVG_ALLOW_DESTRUCTIVE_RESET=<scratch db>@54330` (and `OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1` when `CI` is set).
+- The child never inherits `PG*`, other `OVG085_TEST_*`/`OVG_HN_TEST_*` values or the destructive confirmations.
+
+A CI job (not wired; workflows are outside this lane) would run, on the VPS or Actions with the compose
+`postgres-test` service up, the fixtures seeded and the binaries prebuilt:
+`OVG085_TEST_ORG=... cargo run --locked -q -p ovg-ops -- spec085-postgis-tests --scratch-url ...` with the
+confirmation variables above. Heavy build and test work belongs there, not on a workstation.
+
 ## Behaviour differences (documented, not hidden)
 
 - Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
