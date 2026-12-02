@@ -424,18 +424,133 @@ mod tests {
 mod tls_tests {
     use super::*;
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use rustls::{
+        pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
+        ServerConfig, ServerConnection, StreamOwned,
+    };
     use std::{
-        io::{BufRead, BufReader},
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
         path::Path,
         process::{Command, Stdio},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
     };
     use ureq::tls::{Certificate, RootCerts, TlsConfig};
     use uuid::Uuid;
-    struct Child(std::process::Child);
-    impl Drop for Child {
+    /// Loopback HTTPS fixture over the already locked rustls/ring. One request per connection, as the client
+    /// agent keeps no idle connections. A failed handshake (untrusted CA) just ends that connection.
+    struct TlsServer {
+        port: u16,
+        stop: Arc<AtomicBool>,
+    }
+    impl Drop for TlsServer {
         fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+        }
+    }
+    impl TlsServer {
+        fn start(dir: &Path) -> Self {
+            let certs: Vec<CertificateDer<'static>> =
+                CertificateDer::pem_slice_iter(&std::fs::read(dir.join("leaf.pem")).unwrap())
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+            let key = PrivateKeyDer::from_pem_slice(&std::fs::read(dir.join("leaf.key")).unwrap())
+                .unwrap();
+            let config = Arc::new(
+                ServerConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .unwrap(),
+            );
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let stop = Arc::new(AtomicBool::new(false));
+            let (flag, dir) = (stop.clone(), dir.to_path_buf());
+            std::thread::spawn(move || {
+                for tcp in listener.incoming() {
+                    if flag.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(tcp) = tcp else { continue };
+                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Ok(conn) = ServerConnection::new(config.clone()) else {
+                        continue;
+                    };
+                    let _ = Self::handle(&mut StreamOwned::new(conn, tcp), &dir, port);
+                }
+            });
+            Self { port, stop }
+        }
+        fn handle<S: Read + Write>(s: &mut S, dir: &Path, port: u16) -> std::io::Result<()> {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if head.len() > 16 * 1024 || s.read(&mut byte)? == 0 {
+                    return Ok(());
+                }
+                head.push(byte[0]);
+            }
+            let head = String::from_utf8_lossy(&head).into_owned();
+            let mut lines = head.split("\r\n");
+            let mut request = lines.next().unwrap_or("").split(' ');
+            let (method, path) = (request.next().unwrap_or(""), request.next().unwrap_or(""));
+            let header = |name: &str| {
+                lines.clone().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case(name)
+                        .then(|| v.trim().to_owned())
+                })
+            };
+            if method == "POST" {
+                let mut body = vec![
+                    0u8;
+                    header("content-length")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0)
+                ];
+                s.read_exact(&mut body)?;
+                body.push(b'\n');
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("posted"))?
+                    .write_all(&body)?;
+                return s.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+            if !header("authorization").is_some_and(|v| v.starts_with("Bearer ovg_ma_")) {
+                return s.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+            if path.ends_with("/commits/redirect") {
+                return s.write_all(
+                    format!("HTTP/1.1 302 Found\r\nLocation: https://localhost:{port}/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                );
+            }
+            if path.ends_with("/commits/large") {
+                // Header only: the client must reject the declared size before reading any body.
+                return s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16777217\r\nConnection: close\r\n\r\n",
+                );
+            }
+            if path == "/forbidden" {
+                std::fs::File::create(dir.join("redirect-followed"))?;
+            }
+            s.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            )
         }
     }
     fn openssl(dir: &Path, args: &[&str]) {
@@ -510,46 +625,8 @@ mod tls_tests {
                 "ext",
             ],
         );
-        let py = r#"
-import http.server,ssl
-class Handler(http.server.BaseHTTPRequestHandler):
- def log_message(self,*args): pass
- def do_POST(self):
-  b=self.rfile.read(int(self.headers.get('Content-Length','0')))
-  with open('posted','ab') as f: f.write(b+b'\n')
-  self.send_response(503);self.end_headers()
- def do_GET(self):
-  if not self.headers.get('Authorization','').startswith('Bearer ovg_ma_'):
-   self.send_response(403);self.end_headers();return
-  if self.path.endswith('/commits/redirect'):
-   self.send_response(302);self.send_header('Location','https://localhost:%d/forbidden'%self.server.server_port);self.end_headers();return
-  if self.path.endswith('/commits/large'):
-   self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(16777217));self.end_headers();return
-  if self.path=='/forbidden':
-   open('redirect-followed','w').close()
-  self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}')
-srv=http.server.HTTPServer(('127.0.0.1',0),Handler)
-ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain('leaf.pem','leaf.key')
-srv.socket=ctx.wrap_socket(srv.socket,server_side=True)
-print(srv.server_port,flush=True)
-srv.serve_forever()
-"#;
-        let mut child = Child(
-            Command::new("python3")
-                .arg("-u")
-                .arg("-c")
-                .arg(py)
-                .current_dir(d.path())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-        let mut line = String::new();
-        BufReader::new(child.0.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let port: u16 = line.trim().parse().unwrap();
+        let server = TlsServer::start(d.path());
+        let port = server.port;
         let scope = Scope {
             origin: format!("https://localhost:{port}"),
             issuer: "fixture".into(),
