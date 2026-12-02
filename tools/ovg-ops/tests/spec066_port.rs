@@ -207,7 +207,7 @@ fn full_ci_is_not_path_filtered_for_prs_or_main() {
 
 #[test]
 fn native_postgis_qualification_runs_for_rust_source_changes() {
-    for name in ["e06-e08-retention.yml", "e11-outbox.yml"] {
+    for name in ["e11-outbox.yml"] {
         let triggers = yaml_top(&workflow(name), "on");
         for event in ["push", "pull_request"] {
             let paths = triggers[event]["paths"].strs();

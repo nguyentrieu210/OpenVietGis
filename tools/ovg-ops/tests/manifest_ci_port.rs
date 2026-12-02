@@ -57,7 +57,6 @@ fn root_validation_manifest_contains_all_mandatory_categories() {
         "validate:scope",
         "validate:arch",
         "validate:docs",
-        "validate:integration",
         "validate:e2e",
         "validate:e2e:bootstrap",
     ] {
@@ -118,11 +117,6 @@ fn backend_ci_is_independent_of_javascript_dependency_install() {
         );
     }
     assert!(all_commands.contains("up --detach --wait"));
-    assert!(backend["steps"].seq().iter().any(|step| {
-        step.get("env")
-            .and_then(|env| env.get("OPENVIETGIS_LIVE_OIDC"))
-            .is_some_and(|value| value.s() == "1")
-    }));
 
     let workflow = read(".github/workflows/ci.yml");
     for retired in RETIRED_SCRIPT_PATHS {

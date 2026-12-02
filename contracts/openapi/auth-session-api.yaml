@@ -283,8 +283,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NativeGrant" }
-        "401": { description: No valid session, or session revoked }
-        "403": { description: CSRF, consent or client validation failed }
+        "401": { description: "No valid session, or session revoked" }
+        "403": { description: "CSRF, consent or client validation failed" }
         "413": { description: Request body too large }
         "422": { description: Invalid request body }
         "503": { description: Native identity unavailable on this host }
@@ -382,8 +382,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NativeGrant" }
-        "401": { description: No valid session, or session revoked }
-        "403": { description: CSRF, consent or client validation failed }
+        "401": { description: "No valid session, or session revoked" }
+        "403": { description: "CSRF, consent or client validation failed" }
         "413": { description: Request body too large }
         "422": { description: Invalid request body }
         "503": { description: Native identity unavailable on this host }
