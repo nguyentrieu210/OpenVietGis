@@ -9,7 +9,6 @@
 
 # --- Python embedded in or spawned by the Rust API (lane 03 owns the replacement) ---
 embedded-worker	apps/api-rust/src/cad_worker.rs	03-cad-raster	Rust DXF/delta/placement paths reach parity for every variant still sent to the interpreter child
-embedded-worker	apps/api-rust/src/provider_worker.rs	03-cad-raster	Unported provider variants gain native engines; then delete python_reference
 embedded-worker	apps/api/openvietgis_api/domains/platform_errors.py	03-cad-raster	Removed from both worker bundles
 embedded-worker	apps/api/openvietgis_api/domains/tenancy/domain.py	03-cad-raster	Removed from the CAD worker bundle
 embedded-worker	apps/api/openvietgis_api/domains/authorization/context.py	03-cad-raster	Removed from the CAD worker bundle
@@ -20,12 +19,6 @@ embedded-worker	apps/api/openvietgis_api/domains/cad/domain.py	03-cad-raster	Rem
 embedded-worker	apps/api/openvietgis_api/domains/cad/georeference.py	03-cad-raster	Native georeference parity for GCP solves
 embedded-worker	apps/api/openvietgis_api/adapters/cad/dxf_codec.py	03-cad-raster	Native DXF codec parity (E10 differential harness)
 embedded-worker	apps/api/openvietgis_api/adapters/cad/native_delta.py	03-cad-raster	Native delta parity (spec085-rust-migration-cad-delta)
-embedded-worker	apps/api/openvietgis_api/domains/external_sources/domain.py	03-cad-raster	Removed from the provider worker bundle
-embedded-worker	apps/api/openvietgis_api/domains/external_sources/provider.py	03-cad-raster	Removed from the provider worker bundle
-embedded-worker	apps/api/openvietgis_api/domains/external_sources/tile_provider.py	03-cad-raster	Removed from the provider worker bundle
-embedded-worker	apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py	03-cad-raster	Removed from the provider worker bundle
-embedded-worker	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	03-cad-raster	Removed from the provider worker bundle
-embedded-worker	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	03-cad-raster	Native transport covers every provider variant, SSRF bounds included
 embedded-worker	crates/ovg-processing/src/photogrammetry/windows_worker.rs	03-cad-raster	Pinned Windows OSGeo runtime replaced or accepted as an external engine exception
 # --- Reference oracles retained for parity ---
 oracle	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	Native raster worker oracle suites retired after owner sign-off

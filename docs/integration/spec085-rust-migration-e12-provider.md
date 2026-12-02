@@ -9,14 +9,10 @@ Baseline: ee955bbfbb27a710352db88c835d57fbd09e72c2 (branch `085-e12-provider`). 
 - Untrusted JSON uses a small CPython-`json` equivalent parser (duplicate keys and NaN/Infinity rejected, Python int identity, lone-surrogate escapes); XML uses the existing `roxmltree` with the reference's explicit `<!`/NUL rejection and depth/element/attribute bounds. PNG/zlib reuse `renderer::{zlib, push_png_chunk}` (made `pub(crate)`) and `miniz_oxide`; COG range ETag/Content-Range validation reuses `connectors::provider_policy::{strong_etag, CogRange}`. No new dependency, schema, gateway or permission change.
 - Transport (`provider_native::transport`): HTTPS GET only; URL policy as the reference; every DNS answer must be public (IPv4 and IPv6 records checked; IPv4-mapped rejected) and the lexicographically first IPv4 is pinned with reqwest `resolve` and verified against `remote_addr`; no proxy, no redirects (any 3xx or non-empty `Location` refused), HTTP/1.1, `Accept-Encoding: identity`, exact media types, single-valued headers, bounded body with per-call absolute deadline, `Content-Length`/`Content-Range`/strong `If-Match` ETag semantics. Concurrency: 4 proof slots (held by the blocking task until it ends, even after the 30 s deadline), 8 request slots, 4 DNS slots held until the resolver returns.
 
-## Retained Python child (explicit unsupported result only)
+## No interpreter fallback (UNVERIFIED, not compiled or run)
 
-`Fail::Unsupported` is returned only for:
-- PNG with non-canonical chunk order, a palette image without PLTE, an unusual tRNS length for its colour type, or nonzero IHDR compression/filter bytes or an interlace byte above 1.
-- Bracketed (IPv6/IPvFuture) endpoint authorities, whose `urlsplit` validation differs across interpreter versions.
-- Request targets that reqwest would re-encode, so the native client never sends different bytes than the reference.
+The provider child and `Fail::Unsupported` are gone. PNG chunks between and after IDAT follow Pillow `load_end`, bracketed IPv6 authorities follow CPython 3.13, and request targets that reqwest would re-encode (`"<>`{}^` in the path or query) are sent verbatim by `provider_native::raw_target`: HTTP/1.1 over rustls (webpki roots), the same pinned IPv4 socket and absolute deadline, `check_headers` policy, chunked or Content-Length bodies bounded by the limit. The Python modules stay in the tree only because the legacy Python API and its tests import them.
 
-Validation, security, transport and worker errors are final and never fall back. The child keeps its existing sandbox: non-root check, rlimits, 4 MiB output, 30 s, shared deadline. Python source files and the embedded driver are unchanged; the interpreter dependency remains for those variants.
 
 16-bit colour, 1/2/4/16-bit gray, Adam7 interlace, tRNS keys and short palettes are now decoded natively with Pillow 13 `convert("RGBA")` semantics. The rules, all confirmed by the oracle below:
 - 16-bit colour channels keep the high byte.
@@ -93,5 +89,5 @@ Source edit only; Rust not compiled or run in this pass. Expected outputs were m
 - `gAMA`/`cHRM`/`sRGB`/`pHYs` before IDAT shorter than 4/32/1/9 bytes raise `ValueError` in Pillow (502). The native decoder used to accept them. This corrects a latent divergence, not only a deferral.
 - Gray and RGB tRNS: the first 2 or 6 bytes are used and a shorter chunk is a 502; the 1-bit gray key is white for any nonzero 16-bit value (the native code only handled `00 01`). tRNS on gray+alpha and RGBA is ignored. These variants used to defer.
 - Palette images: a missing, empty or partial PLTE leaves the missing entries black (only whole 3-byte entries count). These used to defer.
-- PLTE and tRNS before IDAT are applied in any order with the last one winning (probed); every gray/RGB tRNS is length-checked. Still deferred: chunks after or between IDAT chunks, bracketed IPv6 endpoint authorities, request targets reqwest would re-encode.
+- PLTE and tRNS before IDAT are applied in any order with the last one winning (probed); every gray/RGB tRNS is length-checked. Chunks after or between IDAT chunks, bracketed IPv6 endpoint authorities and re-encoded request targets are now native too (UNVERIFIED).
 - Evidence prepared, not executed: `png::tests::{rejects_or_defers_unverified_png, pillow_ancillary_chunk_rules}` and 48 new cases in `tests/rust-parity/e12_png_oracle.py` (`header_and_chunk_cases`, 150 cases total, 17 rejected by Pillow). Running the ignored `pillow_png_oracle` test with that JSON is the required check before any claim.

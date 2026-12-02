@@ -149,21 +149,6 @@ impl Drop for Scratch {
     }
 }
 
-pub(crate) fn worker_nonroot() -> bool {
-    // Production image runs UID 10001. Fail closed rather than launch a codec
-    // as root if an operator overrides that security boundary.
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status.lines().find_map(|line| {
-                line.strip_prefix("Uid:")
-                    .and_then(|uid| uid.split_whitespace().nth(1))
-                    .and_then(|uid| uid.parse::<u32>().ok())
-            })
-        })
-        .is_some_and(|uid| uid != 0)
-}
-
 async fn native_worker(scratch: &Scratch, args: &[&OsStr], output_limit: usize) -> Result<Value> {
     native_worker_with_timeout(scratch, args, 28, output_limit).await
 }
