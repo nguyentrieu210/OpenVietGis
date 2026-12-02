@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ovg_storage::migrations::modules::{discover, require_core_contract, version_table};
-use ovg_storage::migrations::{load_verified, run, Direction, Lock, RevisionSet, Target};
+use ovg_storage::migrations::{load_verified, run, Direction, Lock, Policy, RevisionSet, Target};
 use sqlx::{Connection, PgConnection};
 
 fn sql_dir() -> PathBuf {
@@ -123,10 +123,20 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     // Scratch version table: never the real alembic_version.
     let table = "ovg085_runner_test_version";
     let mut conn = PgConnection::connect(&url).await.expect("connect");
+    // A disposable database: the same rule the CLI applies to OPENVIETGIS_ENVIRONMENT=test.
+    let policy = Policy::new(Some("test".into()), &url, None).expect("policy");
 
-    let dry = run(&mut conn, &set, table, Direction::Up, &Target::Head, false)
-        .await
-        .expect("dry run");
+    let dry = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        false,
+        &policy,
+    )
+    .await
+    .expect("dry run");
     assert!(!dry.applied && dry.plan.steps.len() == set.ids_in_order().len());
     let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
         .bind(table)
@@ -135,17 +145,33 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
         .unwrap();
     assert!(!exists, "a dry run must not create the version table");
 
-    let up = run(&mut conn, &set, table, Direction::Up, &Target::Head, true)
-        .await
-        .expect("upgrade");
+    let up = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        true,
+        &policy,
+    )
+    .await
+    .expect("upgrade");
     assert_eq!(
         up.plan.after.iter().map(String::as_str).collect::<Vec<_>>(),
         set.heads()
     );
 
-    let again = run(&mut conn, &set, table, Direction::Up, &Target::Head, true)
-        .await
-        .expect("idempotent re-run");
+    let again = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        true,
+        &policy,
+    )
+    .await
+    .expect("idempotent re-run");
     assert!(again.plan.steps.is_empty());
 
     // The House Numbering module on top of the migrated Core, on a scratch version table.
@@ -166,6 +192,7 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
         Direction::Up,
         &Target::Head,
         true,
+        &policy,
     )
     .await
     .expect("module upgrade");
@@ -185,13 +212,76 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
         Direction::Down,
         &Target::Base,
         true,
+        &policy,
     )
     .await
     .expect("module downgrade");
     assert!(hn_down.plan.after.is_empty());
 
-    let down = run(&mut conn, &set, table, Direction::Down, &Target::Base, true)
-        .await
-        .expect("downgrade");
+    // Outside development/test a downgrade (any, base included) is refused before any
+    // script runs, and the database is left untouched.
+    let production = Policy::new(Some("production".into()), &url, None).expect("policy");
+    for target in [Target::Base, Target::Revision("0067_data_branches".into())] {
+        let refused = run(
+            &mut conn,
+            &set,
+            table,
+            Direction::Down,
+            &target,
+            true,
+            &production,
+        )
+        .await;
+        assert!(refused.is_err(), "downgrade to {target:?} must be refused");
+    }
+    let still = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        false,
+        &production,
+    )
+    .await
+    .expect("status after refusals");
+    assert!(still.plan.steps.is_empty());
+    // With the database name confirmed, the same downgrade is allowed.
+    let name = ovg_storage::migrations::database_name(&url).expect("database name");
+    let confirmed = Policy::new(Some("production".into()), &url, Some(name)).expect("policy");
+    run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Down,
+        &Target::Revision("0067_data_branches".into()),
+        true,
+        &confirmed,
+    )
+    .await
+    .expect("confirmed downgrade to a revision");
+    run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        true,
+        &policy,
+    )
+    .await
+    .expect("restore head");
+
+    let down = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Down,
+        &Target::Base,
+        true,
+        &policy,
+    )
+    .await
+    .expect("downgrade");
     assert!(down.plan.after.is_empty());
 }

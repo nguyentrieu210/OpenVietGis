@@ -6,6 +6,12 @@
 //! ovg-migrate upgrade   [--dir D] [--version-table T] [--target REV|head] [--engine native|alembic|auto] [--apply]
 //! ovg-migrate downgrade --target REV|base [--dir D] [--version-table T] [--engine native|alembic|auto] [--apply]
 //! ovg-migrate lock      [--dir D]                     re-pin SQL checksums
+//!
+//! Outside OPENVIETGIS_ENVIRONMENT=development|test (exact values), an applied
+//! downgrade, `--target base` included, is refused unless
+//! `--allow-destructive <database name>` names the database of the migration URL.
+//! Only development/test may fall back to OPENVIETGIS_DATABASE_URL / DATABASE_URL;
+//! every other environment value needs OPENVIETGIS_MIGRATION_DATABASE_URL.
 //! ovg-migrate verify    [--dir D] [--alembic-versions DIR]
 //!
 //! ovg-migrate modules status|upgrade|downgrade [--modules-dir D] [--only KEY]
@@ -26,7 +32,7 @@ use ovg_storage::migrations::modules::{
 };
 use ovg_storage::migrations::{
     alembic_args, database_url_from_env, load_verified, status, validate_table_name, Direction,
-    Lock, RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
+    Lock, Policy, RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
 };
 use sqlx::{Connection, PgConnection};
 
@@ -45,6 +51,8 @@ struct Args {
     alembic_bin: String,
     alembic_versions: Option<PathBuf>,
     python_bin: String,
+    /// `--allow-destructive <database name>`: confirms a downgrade outside development/test.
+    allow_destructive: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -72,6 +80,7 @@ fn parse_args() -> Result<Args, String> {
         alembic_bin: "alembic".to_owned(),
         alembic_versions: None,
         python_bin: "python3".to_owned(),
+        allow_destructive: None,
     };
     while let Some(flag) = raw.next() {
         if flag == "--apply" {
@@ -90,6 +99,7 @@ fn parse_args() -> Result<Args, String> {
             "--alembic-bin" => args.alembic_bin = value,
             "--alembic-versions" => args.alembic_versions = Some(PathBuf::from(value)),
             "--python-bin" => args.python_bin = value,
+            "--allow-destructive" => args.allow_destructive = Some(value),
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -110,11 +120,24 @@ fn load_dir_verified(args: &Args) -> Result<(RevisionSet, Lock), String> {
     load_verified(&args.dir).map_err(|e| e.to_string())
 }
 
-async fn connect() -> Result<PgConnection, String> {
+/// What this run may destroy, from the environment and the migration URL's database name.
+fn policy_from_env(args: &Args) -> Result<Policy, String> {
     let url = database_url_from_env(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
-    PgConnection::connect(&url)
+    Policy::new(
+        std::env::var("OPENVIETGIS_ENVIRONMENT").ok(),
+        &url,
+        args.allow_destructive.clone(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+async fn connect(args: &Args) -> Result<(PgConnection, Policy), String> {
+    let url = database_url_from_env(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
+    let policy = policy_from_env(args)?;
+    let conn = PgConnection::connect(&url)
         .await
-        .map_err(|e| format!("database connect failed: {e}"))
+        .map_err(|e| format!("database connect failed: {e}"))?;
+    Ok((conn, policy))
 }
 
 /// Run an external bridge command (no shell involved); a dry run only prints it.
@@ -136,6 +159,12 @@ fn bridge_command(apply: bool, program: &str, argv: &[String]) -> Result<(), Str
 
 /// Compatibility bridge: the historical Alembic runner for Core.
 fn bridge(args: &Args, direction: Direction, target: &str) -> Result<(), String> {
+    // The bridge cannot plan, so any applied downgrade counts as destructive.
+    if args.apply && direction == Direction::Down {
+        policy_from_env(args)?
+            .authorize_destructive()
+            .map_err(|e| e.to_string())?;
+    }
     let argv = alembic_args(&args.alembic_ini, direction, target);
     bridge_command(args.apply, &args.alembic_bin, &argv)
 }
@@ -217,20 +246,31 @@ async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
                     if direction == Direction::Down && target_text != "base" {
                         return Err("the Alembic module bridge only downgrades to base".into());
                     }
+                    if args.apply && direction == Direction::Down {
+                        policy_from_env(args)?
+                            .authorize_destructive()
+                            .map_err(|e| e.to_string())?;
+                    }
                     let argv = module_bridge_args(&args.modules_dir, &module.key, direction);
                     bridge_command(args.apply, &args.python_bin, &argv)?;
                     continue;
                 }
                 if conn.is_none() {
-                    conn = Some(connect().await?);
+                    conn = Some(connect(args).await?);
                 }
-                let Some(conn) = conn.as_mut() else {
+                let Some((conn, policy)) = conn.as_mut() else {
                     return Err("database connection unavailable".into());
                 };
-                let report =
-                    run_module(conn, module, direction, &Target::parse(target_text), apply)
-                        .await
-                        .map_err(|e| format!("module {}: {e}", module.key))?;
+                let report = run_module(
+                    conn,
+                    module,
+                    direction,
+                    &Target::parse(target_text),
+                    apply,
+                    policy,
+                )
+                .await
+                .map_err(|e| format!("module {}: {e}", module.key))?;
                 if report.applied {
                     names.push(module.key.as_str());
                 }
@@ -273,7 +313,7 @@ async fn run() -> Result<(), String> {
         }
         "status" | "plan" => {
             let (set, _) = load_dir_verified(&args)?;
-            let mut conn = connect().await?;
+            let (mut conn, _) = connect(&args).await?;
             let target = Target::parse(args.target.as_deref().unwrap_or("head"));
             let report = if args.command == "status" {
                 status(&mut conn, &set, &args.version_table).await
@@ -285,6 +325,7 @@ async fn run() -> Result<(), String> {
                     Direction::Up,
                     &target,
                     false,
+                    &Policy::default(),
                 )
                 .await
             };
@@ -306,7 +347,7 @@ async fn run() -> Result<(), String> {
             if engine == "alembic" {
                 return bridge(&args, direction, &target_text);
             }
-            let mut conn = connect().await?;
+            let (mut conn, policy) = connect(&args).await?;
             let report = ovg_storage::migrations::run(
                 &mut conn,
                 &set,
@@ -314,6 +355,7 @@ async fn run() -> Result<(), String> {
                 direction,
                 &Target::parse(&target_text),
                 args.apply,
+                &policy,
             )
             .await
             .map_err(|e| e.to_string())?;
