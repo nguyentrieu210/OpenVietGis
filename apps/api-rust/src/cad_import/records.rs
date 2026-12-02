@@ -43,6 +43,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
     let mut version = None;
     let mut units = 0;
     let mut model_owner = None;
+    let mut paper_owner = None;
     let mut entities = None;
     let mut sections = HashSet::new();
     let mut i = 0;
@@ -86,6 +87,14 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                         }
                         model_owner = first(rec, 5);
                     }
+                    if rec[0] == (0, "BLOCK_RECORD")
+                        && first(rec, 2).is_some_and(|n| n.eq_ignore_ascii_case("*Paper_Space"))
+                    {
+                        if paper_owner.is_some() {
+                            return Err(CadError::Compatibility);
+                        }
+                        paper_owner = first(rec, 5);
+                    }
                 }
             }
             "ENTITIES" => entities = Some(content),
@@ -128,12 +137,29 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             claim_handle(&mut handles, recs[k])?;
             k += 1;
         }
-        if num(rec, 67, 0.)? != 0.
-            || first(rec, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model"))
-        {
+        let plain = without_annotations(rec)?;
+        // UNVERIFIED (not compiled/run): ezdxf's ENTITIES loader chooses the
+        // layout by owner handle first and only then by the paper-space flag
+        // (`67`); paper-space entities never appear in model-space iteration,
+        // so they are claimed (handle uniqueness) and skipped. Behaviour of
+        // ezdxf 1.4.5 confirmed with a Python probe, not with this Rust code.
+        let owner = first(&plain, 330);
+        let flag = num(&plain, 67, 0.)? != 0.;
+        let paper = match owner {
+            Some(o) if Some(o) == model_owner => false,
+            Some(o) if Some(o) == paper_owner => true,
+            _ => flag,
+        };
+        if paper {
+            if !paper_tags_unambiguous(&plain) {
+                return Err(CadError::Compatibility);
+            }
+            claim_handle(&mut handles, rec)?;
+            continue;
+        }
+        if first(rec, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model")) {
             return Err(CadError::Compatibility);
         }
-        let plain = without_annotations(rec)?;
         let classes: Vec<_> = plain.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
         let expected: &[&str] = match kind {
             "POINT" => &["AcDbEntity", "AcDbPoint"],
@@ -146,6 +172,12 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID"
             | "DIMENSION" | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH"
             | "ATTDEF" => &[],
+            // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
+            // reference lists them as unsupported rows. Any other chain defers.
+            "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
+            "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
+            "LEADER" => &["AcDbEntity", "AcDbLeader"],
+            "MLINE" => &["AcDbEntity", "AcDbMline"],
             _ => return Err(CadError::Compatibility),
         };
         if classes.first() != Some(&"AcDbEntity") || (!expected.is_empty() && classes != expected) {
@@ -155,9 +187,10 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         // recovery rules. Mapped geometry checks every field (vertex fields may
         // repeat only for LWPOLYLINE); unsupported rows report only handle,
         // layer, space and owner, so only those must be unambiguous.
+        let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
         let mut seen = [false; 391];
         for &(code, _) in &plain {
-            let checked = if expected.is_empty() {
+            let checked = if identity_only {
                 matches!(code, 5 | 8 | 67 | 330 | 410)
             } else {
                 code != 100
@@ -197,6 +230,21 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         units,
         entities: out,
     })
+}
+
+/// A skipped paper-space entity must still be read exactly as ezdxf reads it:
+/// handle first, owner (`330`) in the base class (before the first `100`), the
+/// flag (`67`) in the `AcDbEntity` subclass, and none of them repeated.
+fn paper_tags_unambiguous(plain: &[(u16, &str)]) -> bool {
+    let at = |code: u16| plain.iter().position(|p| p.0 == code);
+    let count = |code: u16| plain.iter().filter(|p| p.0 == code).count();
+    let Some(marker) = at(100) else { return false };
+    plain[marker].1 == "AcDbEntity"
+        && count(5) == 1
+        && [330, 67].iter().all(|&c| count(c) <= 1)
+        && at(5).is_some_and(|h| h < marker)
+        && at(330).is_none_or(|o| o < marker)
+        && at(67).is_none_or(|f| f > marker)
 }
 
 /// A unique, well-formed hexadecimal handle (`5`), case-insensitively.
@@ -246,7 +294,8 @@ mod tests {
     fn drawing(entities: &str) -> String {
         let mut text = String::from(
             "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n0\nENDSEC\n\
-             0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n\
+             0\nBLOCK_RECORD\n5\n1B\n2\n*Paper_Space\n0\nENDSEC\n\
              0\nSECTION\n2\nENTITIES\n",
         );
         text.push_str(entities);
@@ -295,6 +344,74 @@ mod tests {
             got,
             expected.map(|(k, l)| (k.to_owned(), l.to_owned())).to_vec()
         );
+    }
+
+    /// UNVERIFIED (not run). Expected values come from ezdxf 1.4.5 probes:
+    /// owner handle wins over the `67` flag, unowned/unknown-owner entities
+    /// follow the flag, and paper-space entities are not in model space.
+    #[test]
+    fn paper_space_entities_are_skipped_like_ezdxf_modelspace() {
+        let line = |handle: &str, owner: &str, flag: &str| {
+            format!(
+                "0\nLINE\n5\n{handle}\n{owner}100\nAcDbEntity\n{flag}8\nL{handle}\n\
+                 100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n"
+            )
+        };
+        let viewport = "0\nVIEWPORT\n5\nV1\n330\n1B\n100\nAcDbEntity\n67\n1\n410\nLayout1\n8\n0\n\
+                        100\nAcDbViewport\n10\n0\n20\n0\n";
+        let all = format!(
+            "{}{}{}{}{}{}{viewport}",
+            line("A1", "", ""),
+            line("A2", "330\n1B\n", "67\n1\n410\nLayout1\n"),
+            line("A3", "330\n1F\n", "67\n1\n"),
+            line("A4", "330\n1B\n", ""),
+            line("A5", "", "67\n1\n"),
+            line("A6", "", ""),
+        );
+        let layers: Vec<_> = kinds(&all).unwrap().into_iter().map(|e| e.1).collect();
+        assert_eq!(layers, ["LA1", "LA3", "LA6"]);
+        // Ambiguous or misplaced owner/flag tags stay with the reference decoder.
+        for bad in [
+            line("B1", "330\n1B\n330\n1B\n", ""),
+            line("B1", "330\n1B\n", "67\n1\n67\n1\n"),
+            // Owner after the subclass marker is not read by ezdxf as the owner.
+            "0\nLINE\n5\nB1\n100\nAcDbEntity\n330\n1B\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n"
+                .to_owned(),
+            // A skipped entity still must not reuse a live handle.
+            format!("{}{}", line("B1", "", ""), line("B1", "330\n1B\n", "")),
+        ] {
+            assert!(matches!(kinds(&bad), Err(CadError::Compatibility)), "{bad}");
+        }
+    }
+
+    /// UNVERIFIED (not run). Annotation kinds with the class chain ezdxf writes
+    /// are unsupported rows (repeated vertex codes allowed); other chains defer.
+    #[test]
+    fn annotation_kinds_with_known_class_chains_are_unsupported_rows() {
+        let rec = |kind: &str, chain: &str| {
+            format!(
+                "0\n{kind}\n5\nF1\n330\n1F\n100\nAcDbEntity\n8\nN\n{chain}14\n0\n24\n0\n14\n1\n24\n1\n"
+            )
+        };
+        let ok = format!(
+            "{}{}{}{}",
+            rec("IMAGE", "100\nAcDbRasterImage\n"),
+            rec("WIPEOUT", "100\nAcDbWipeout\n").replace("F1", "F2"),
+            rec("LEADER", "100\nAcDbLeader\n").replace("F1", "F3"),
+            rec("MLINE", "100\nAcDbMline\n").replace("F1", "F4"),
+        );
+        let got = kinds(&ok).unwrap();
+        assert_eq!(
+            got.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(),
+            ["IMAGE", "WIPEOUT", "LEADER", "MLINE"]
+        );
+        for bad in [
+            rec("IMAGE", "100\nAcDbSomethingElse\n"),
+            rec("LEADER", ""),
+            rec("MLINE", "100\nAcDbMline\n100\nAcDbExtra\n"),
+        ] {
+            assert!(matches!(kinds(&bad), Err(CadError::Compatibility)), "{bad}");
+        }
     }
 
     #[test]
