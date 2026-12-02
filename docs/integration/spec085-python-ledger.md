@@ -34,7 +34,7 @@ By area: `apps/api` **477** (FastAPI app, its tests and the Alembic revisions), 
 | 01 api/identity | 385 | retire the FastAPI app `apps/api/openvietgis_api` and its tests once the native ingress is accepted and the owner decides the CI jobs that run them; `infra/prod` hybrid profile is the non-default rollback reference |
 | 02 migrations | 94 | `ovg-migrate --engine native` becomes the lock default; Alembic revisions stay as the compatibility bridge |
 | 03 cad/raster | 12 | 10 embedded CAD workers (E10 residual deferrals) + 2 reference raster workers (golden-pin then delete) |
-| 04 mcp | 0 | Python MCP retired in round 2 (28 files); only `tools/benchmark/rust-platform/e16_mcp.py` remains under lane 06 until a Rust relay benchmark exists |
+| 04 mcp | 0 | Python MCP fully retired in round 2 (28 files plus `e16_mcp.py`, replaced by the native `ovg-mcp-bench`); `ovg-ops bench-e16` is pointed at it by lane 06 |
 | 05 modules | 65 | house-numbering Python module + tests (e15-retention CI and the 72-route contract test still run them; owner decision) |
 | 06 tools | 23 | library modules still imported by the Python API tests, benchmark_runner, QGIS exception files |
 | 08 retirement | 63 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
