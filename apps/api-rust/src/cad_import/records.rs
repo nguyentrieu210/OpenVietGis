@@ -1,20 +1,28 @@
-//! Read R2010+ text DXF group pairs in file order. Unresolved handles, compound
-//! records and nonstandard layouts require the compatibility decoder.
+//! Read R2010+ text DXF group pairs the way ezdxf 1.4.5 loads them (tagger,
+//! `load_dxf_structure`, `DXFNamespace` handle/owner loop, entity database,
+//! `EntitySection` layout routing, `entity_linker`). UNVERIFIED in Rust: every
+//! rule below was derived from the ezdxf source and Python probes. What this
+//! port cannot reproduce (kinds with bespoke loaders, geometry beyond the five
+//! mapped kinds, `doc.write` serialisation) still defers to the compatibility
+//! decoder; see the `Compatibility` sites.
 use super::{CadError, Result};
 use std::collections::HashSet;
 
 pub(super) type Tags<'a> = [(u16, &'a str)];
 pub(super) struct Entity<'a> {
     pub kind: &'a str,
-    pub handle: &'a str,
+    pub handle: String,
     pub layer: &'a str,
     pub tags: &'a Tags<'a>,
+    /// Not an ezdxf entity class: the reference raises on `dxf.layer` for it.
+    pub unknown: bool,
 }
-pub(super) fn first<'a>(tags: &'a Tags<'a>, code: u16) -> Option<&'a str> {
-    tags.iter().find(|p| p.0 == code).map(|p| p.1)
+/// ezdxf stores one value per group code; the last occurrence wins.
+pub(super) fn attr<'a>(tags: &'a Tags<'a>, code: u16) -> Option<&'a str> {
+    tags.iter().rev().find(|p| p.0 == code).map(|p| p.1)
 }
 pub(super) fn num(tags: &Tags<'_>, code: u16, default: f64) -> Result<f64> {
-    first(tags, code).map_or(Ok(default), |v| {
+    attr(tags, code).map_or(Ok(default), |v| {
         v.trim().parse().map_err(|_| CadError::Compatibility)
     })
 }
@@ -23,15 +31,77 @@ pub(super) struct Drawing<'a> {
     pub units: i32,
     pub entities: Vec<Entity<'a>>,
 }
+
+fn invalid_dxf(message: &str) -> CadError {
+    CadError::Validation("INVALID_DXF", format!("invalid DXF document: {message}"))
+}
+
+/// Python `int(text, radix)`: ASCII whitespace stripped, optional sign, a
+/// `0x` prefix for radix 16, single underscores between digits. `Ok(None)` is
+/// the ValueError case; non-ASCII text (Unicode digits and spaces) defers.
+fn py_int(text: &str, radix: u32) -> Result<Option<i128>> {
+    if !text.is_ascii() {
+        return Err(CadError::Compatibility);
+    }
+    let space = |c: char| c.is_ascii_whitespace() || matches!(c, '\x0b' | '\x1c'..='\x1f');
+    let mut body = text.trim_matches(space);
+    let negative = body.starts_with('-');
+    if negative || body.starts_with('+') {
+        body = &body[1..];
+    }
+    let mut prefixed = false;
+    if radix == 16 {
+        if let Some(rest) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            body = rest;
+            prefixed = true;
+        }
+    }
+    if prefixed && body.starts_with('_') {
+        body = &body[1..];
+    }
+    let mut value: i128 = 0;
+    let mut after_digit = false;
+    for c in body.chars() {
+        if c == '_' {
+            if !after_digit {
+                return Ok(None);
+            }
+            after_digit = false;
+            continue;
+        }
+        let Some(digit) = c.to_digit(radix) else {
+            return Ok(None);
+        };
+        value = value
+            .checked_mul(i128::from(radix))
+            .and_then(|v| v.checked_add(i128::from(digit)))
+            .ok_or(CadError::Compatibility)?;
+        after_digit = true;
+    }
+    if !after_digit {
+        return Ok(None);
+    }
+    Ok(Some(if negative { -value } else { value }))
+}
+
+/// ezdxf `ascii_tags_loader` + the code-0 strip of `tag_compiler`: lines end
+/// at `\n` only (a `\r` stays in the value), reading stops after the first
+/// `(0, EOF)` and silently at a trailing code line without a value.
 pub(super) fn pairs(text: &str) -> Result<Vec<(u16, &str)>> {
-    let mut lines = text.lines();
+    let mut lines = text.split_inclusive('\n');
     let mut pairs = Vec::new();
-    while let Some(code) = lines.next() {
-        let value = lines.next().ok_or(CadError::Compatibility)?;
-        pairs.push((
-            code.trim().parse().map_err(|_| CadError::Compatibility)?,
-            value,
-        ));
+    while let Some(code_line) = lines.next() {
+        let Some(value_line) = lines.next() else {
+            break;
+        };
+        let code = py_int(code_line, 10)?
+            .and_then(|c| u16::try_from(c).ok())
+            .ok_or(CadError::Compatibility)?;
+        let value = value_line.strip_suffix('\n').unwrap_or(value_line);
+        pairs.push((code, if code == 0 { value.trim() } else { value }));
+        if code == 0 && value == "EOF" {
+            break;
+        }
         // Bound tag storage even for a file made entirely of single-byte fields.
         if pairs.len() > 2_000_000 {
             return Err(CadError::Compatibility);
@@ -39,91 +109,190 @@ pub(super) fn pairs(text: &str) -> Result<Vec<(u16, &str)>> {
     }
     Ok(pairs)
 }
-pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
-    let mut version = None;
-    let mut units = 0;
-    let mut model_owner = None;
-    let mut paper_owner = None;
-    let mut entities = None;
-    let mut sections = HashSet::new();
-    let mut i = 0;
-    while i < tags.len() {
-        if tags[i] == (0, "EOF") && i + 1 == tags.len() {
-            break;
+
+/// ezdxf `load_dxf_structure`: tags outside sections are ignored, a repeated
+/// section name replaces the earlier one, and the same structure errors.
+fn sections<'a>(tags: &'a Tags<'a>) -> Result<Vec<(&'a str, &'a Tags<'a>)>> {
+    let mut out: Vec<(&str, &Tags)> = Vec::new();
+    let (mut open, mut eof) = (None, false);
+    for (i, &(code, value)) in tags.iter().enumerate() {
+        if code != 0 {
+            continue;
         }
-        if tags[i] != (0, "SECTION") || tags.get(i + 1).map(|p| p.0) != Some(2) {
-            return Err(CadError::Compatibility);
-        }
-        let section = tags[i + 1].1;
-        if !sections.insert(section) {
-            return Err(CadError::Compatibility);
-        }
-        let start = i + 2;
-        let len = tags[start..]
-            .iter()
-            .position(|p| *p == (0, "ENDSEC"))
-            .ok_or(CadError::Compatibility)?;
-        let content = &tags[start..start + len];
-        match section {
-            "HEADER" => {
-                for pair in content.windows(2) {
-                    match (pair[0], pair[1]) {
-                        ((9, "$ACADVER"), (1, v)) => version = Some(v),
-                        ((9, "$INSUNITS"), (70, u)) => {
-                            units = u.trim().parse().map_err(|_| CadError::Compatibility)?
-                        }
-                        _ => {}
-                    }
+        match value {
+            "SECTION" => {
+                if open.is_some() {
+                    return Err(invalid_dxf("DXFStructureError: missing ENDSEC tag."));
                 }
+                open = Some(i);
             }
-            "TABLES" => {
-                let mut records = content.chunk_by(|_, next| next.0 != 0);
-                for rec in &mut records {
-                    if rec[0] == (0, "BLOCK_RECORD")
-                        && first(rec, 2).is_some_and(|n| n.eq_ignore_ascii_case("*Model_Space"))
-                    {
-                        if model_owner.is_some() {
-                            return Err(CadError::Compatibility);
-                        }
-                        model_owner = first(rec, 5);
-                    }
-                    if rec[0] == (0, "BLOCK_RECORD")
-                        && first(rec, 2).is_some_and(|n| n.eq_ignore_ascii_case("*Paper_Space"))
-                    {
-                        if paper_owner.is_some() {
-                            return Err(CadError::Compatibility);
-                        }
-                        paper_owner = first(rec, 5);
-                    }
+            "ENDSEC" => {
+                let Some(start) = open.take() else {
+                    return Err(invalid_dxf(
+                        "DXFStructureError: found ENDSEC tag without previous SECTION tag.",
+                    ));
+                };
+                if tags.get(start + 1).map(|p| p.0) != Some(2) {
+                    return Err(invalid_dxf(
+                        "DXFStructureError: missing required section NAME tag (2, name) at start of section.",
+                    ));
                 }
+                let name = tags[start + 1].1;
+                out.retain(|s| s.0 != name);
+                out.push((name, &tags[start + 2..i]));
             }
-            "ENTITIES" => entities = Some(content),
+            "EOF" => eof = true,
             _ => {}
         }
-        i = start + len + 1;
     }
-    if tags.get(i) != Some(&(0, "EOF")) {
-        return Err(CadError::Compatibility);
+    if open.is_some() {
+        return Err(invalid_dxf("DXFStructureError: missing ENDSEC tag."));
+    }
+    if !eof {
+        return Err(invalid_dxf("DXFStructureError: missing EOF tag."));
+    }
+    Ok(out)
+}
+
+/// The records of a section; tags after the name tag belong to the header.
+fn records<'a>(content: &'a Tags<'a>) -> Vec<&'a Tags<'a>> {
+    let start = content
+        .iter()
+        .position(|p| p.0 == 0)
+        .unwrap_or(content.len());
+    content[start..].chunk_by(|_, next| next.0 != 0).collect()
+}
+
+/// `DXFNamespace.__init__`: scan the base class (tags before the first `100`)
+/// for the handle and owner; the scan stops once both are non-empty.
+fn base_identity<'a>(
+    plain: &[(u16, &'a str)],
+    handle_code: u16,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let (mut handle, mut owner): (Option<&str>, Option<&str>) = (None, None);
+    for &(code, value) in plain.iter().take_while(|p| p.0 != 100) {
+        if code == handle_code {
+            handle = Some(value);
+            if owner.is_some_and(|o| !o.is_empty()) {
+                break;
+            }
+        } else if code == 330 {
+            owner = Some(value);
+            if handle.is_some_and(|h| !h.is_empty()) {
+                break;
+            }
+        }
+    }
+    (handle, owner)
+}
+
+/// The entity database as it is when ENTITIES is bound: every TABLES handle is
+/// taken, a missing handle is generated from `$HANDSEED` like `EntityDB.add`.
+struct Db {
+    used: HashSet<String>,
+    next: i128,
+    /// A TABLES record without handle consumed generated handles we cannot
+    /// reproduce without loading the table entry.
+    unreproducible: bool,
+}
+impl Db {
+    fn bind(&mut self, handle: Option<&str>) -> Result<String> {
+        if let Some(handle) = handle {
+            if handle == "0" || py_int(handle, 16)?.is_none() {
+                return Err(invalid_dxf(&format!("Invalid handle {handle}.")));
+            }
+            self.used.insert(handle.to_owned());
+            return Ok(handle.to_owned());
+        }
+        if self.unreproducible {
+            return Err(CadError::Compatibility);
+        }
+        loop {
+            let candidate = format!("{:X}", self.next);
+            self.next = self.next.checked_add(1).ok_or(CadError::Compatibility)?;
+            if self.used.insert(candidate.clone()) {
+                return Ok(candidate);
+            }
+        }
+    }
+}
+
+/// Group-stripped, extended-data-free view of a record (see `entity_end`).
+fn bind_record(db: &mut Db, full: &Tags<'_>) -> Result<String> {
+    let rec = &full[..entity_end(full)];
+    let plain = without_annotations(rec)?;
+    db.bind(base_identity(&plain, 5).0)
+}
+
+pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
+    let sections = sections(tags)?;
+    let section = |name: &str| sections.iter().find(|s| s.0 == name).map(|s| s.1);
+    let (mut version, mut units, mut seed) = (None, 0, None);
+    for pair in section("HEADER").unwrap_or_default().windows(2) {
+        match (pair[0], pair[1]) {
+            ((9, "$ACADVER"), (1, v)) => version = Some(v),
+            ((9, "$INSUNITS"), (70, u)) => {
+                units = u.trim().parse().map_err(|_| CadError::Compatibility)?
+            }
+            ((9, "$HANDSEED"), (5, v)) => seed = Some(v),
+            _ => {}
+        }
+    }
+    // Drawing._validate_handle_seed + HandleGenerator: invalid or < 1 means 1.
+    let next = match seed {
+        Some(seed) => py_int(seed, 16)?.filter(|&v| v >= 1).unwrap_or(1),
+        None => 1,
+    };
+    let mut db = Db {
+        used: HashSet::new(),
+        next,
+        unreproducible: false,
+    };
+    let (mut model_owner, mut paper_owner) = (None, None);
+    for rec in records(section("TABLES").unwrap_or_default()) {
+        let full = rec;
+        let rec = &full[..entity_end(full)];
+        let plain = strip_groups(rec)?;
+        let kind = rec[0].1;
+        let (handle, _) = base_identity(&plain, if kind == "DIMSTYLE" { 105 } else { 5 });
+        match handle {
+            Some(h) => {
+                db.bind(Some(h))?;
+            }
+            None if matches!(kind, "TABLE" | "ENDTAB") => {}
+            None => db.unreproducible = true,
+        }
+        if kind != "BLOCK_RECORD" {
+            continue;
+        }
+        let owner = match attr(rec, 2) {
+            Some(n) if n.eq_ignore_ascii_case("*Model_Space") => &mut model_owner,
+            Some(n) if n.eq_ignore_ascii_case("*Paper_Space") => &mut paper_owner,
+            _ => continue,
+        };
+        if owner.is_some() {
+            return Err(CadError::Compatibility);
+        }
+        *owner = handle;
     }
     let version = version.ok_or(CadError::Compatibility)?;
-    let records = entities.ok_or(CadError::Compatibility)?;
-    let mut handles = HashSet::new();
+    let recs = records(section("ENTITIES").ok_or(CadError::Compatibility)?);
     let mut structure_error: Option<String> = None;
     let mut out = Vec::new();
-    let recs: Vec<&Tags> = records.chunk_by(|_, next| next.0 != 0).collect();
     let mut k = 0;
     while k < recs.len() {
         let full = recs[k];
-        let rec = &full[..entity_end(full)];
         k += 1;
-        if rec[0].0 != 0 {
-            return Err(CadError::Compatibility);
-        }
+        let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
+        let plain = without_annotations(rec)?;
+        let (handle, owner) = base_identity(&plain, 5);
+        let handle = db.bind(handle)?;
         // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
         // records and the closing SEQEND are not separate entities (entity_linker
         // in ezdxf/entities/subentity.py). A VERTEX or SEQEND outside a compound
-        // is an ordinary identity-only row; a standalone ATTRIB is not verified.
+        // is an ordinary identity-only row; a standalone ATTRIB has a bespoke
+        // loader that is not ported.
         let child = match kind {
             "POLYLINE" => Some("VERTEX"),
             "INSERT" if num(rec, 66, 0.)? != 0. => Some("ATTRIB"),
@@ -132,16 +301,15 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         };
         if let Some(child) = child {
             while recs.get(k).is_some_and(|r| r[0] == (0, child)) {
-                claim_handle(&mut handles, recs[k])?;
+                bind_record(&mut db, recs[k])?;
                 k += 1;
             }
             match recs.get(k) {
                 Some(r) if r[0] == (0, "SEQEND") => {
-                    claim_handle(&mut handles, r)?;
+                    bind_record(&mut db, r)?;
                     k += 1;
                 }
-                // UNVERIFIED (not run; ezdxf 1.4.5 probe): a compound still open at
-                // ENDSEC is accepted without SEQEND.
+                // A compound still open at ENDSEC is accepted without SEQEND.
                 None => {}
                 // Any other record makes the linker raise DXFStructureError; the
                 // first one wins, and it is reported only if nothing else defers.
@@ -155,27 +323,22 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                 }
             }
         }
-        let plain = without_annotations(rec)?;
-        // UNVERIFIED (not compiled/run): ezdxf's ENTITIES loader chooses the
-        // layout by owner handle first and only then by the paper-space flag
-        // (`67`); paper-space entities never appear in model-space iteration,
-        // so they are claimed (handle uniqueness) and skipped. Behaviour of
-        // ezdxf 1.4.5 confirmed with a Python probe, not with this Rust code.
-        let owner = first(&plain, 330);
-        let flag = num(&plain, 67, 0.)? != 0.;
+        let unknown = !REGISTERED.contains(&kind);
+        // Loaders that read every subclass (`simple_dxfattribs_loader`) keep the
+        // last value of each group code; the others read AcDbEntity only.
+        let simple = SIMPLE.contains(&kind);
         let paper = match owner {
             Some(o) if Some(o) == model_owner => false,
             Some(o) if Some(o) == paper_owner => true,
-            _ => flag,
+            _ => paper_flag(&plain, simple, unknown)?,
         };
         if paper {
-            if !paper_tags_unambiguous(&plain) {
+            if plain.iter().find(|p| p.0 == 100).map(|p| p.1) != Some("AcDbEntity") {
                 return Err(CadError::Compatibility);
             }
-            claim_handle(&mut handles, rec)?;
             continue;
         }
-        if first(rec, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model")) {
+        if attr(&plain, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model")) {
             return Err(CadError::Compatibility);
         }
         let classes: Vec<_> = plain.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
@@ -196,40 +359,38 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
             "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
             "LEADER" => &["AcDbEntity", "AcDbLeader"],
             "MLINE" => &["AcDbEntity", "AcDbMline"],
+            // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
+            _ if unknown => &[],
             _ => return Err(CadError::Compatibility),
         };
         if classes.first() != Some(&"AcDbEntity") || (!expected.is_empty() && classes != expected) {
             return Err(CadError::Compatibility);
         }
-        // Malformed or duplicate singleton fields require the reference decoder's
-        // recovery rules. Mapped geometry checks every field (vertex fields may
-        // repeat only for LWPOLYLINE); unsupported rows report only handle,
-        // layer, space and owner, so only those must be unambiguous.
-        let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
-        let mut seen = [false; 391];
-        for &(code, _) in &plain {
-            let checked = if identity_only {
-                matches!(code, 5 | 8 | 67 | 330 | 410)
-            } else {
-                code != 100
-                    && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
-            };
-            if !checked {
-                continue;
-            }
-            if let Some(flag) = seen.get_mut(usize::from(code)) {
-                if *flag {
-                    return Err(CadError::Compatibility);
+        // Simple loaders keep the last value of every code. The other loaders
+        // recover misplaced graphic attributes in kind-specific ways, so a
+        // repeated identity or mapped field defers (vertex fields may repeat
+        // only for LWPOLYLINE).
+        if !simple && !unknown {
+            let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
+            let mut seen = [false; 391];
+            for &(code, _) in &plain {
+                let checked = if identity_only {
+                    matches!(code, 8 | 67 | 410)
+                } else {
+                    !matches!(code, 5 | 100 | 330)
+                        && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
+                };
+                if !checked {
+                    continue;
                 }
-                *flag = true;
+                if let Some(flag) = seen.get_mut(usize::from(code)) {
+                    if *flag {
+                        return Err(CadError::Compatibility);
+                    }
+                    *flag = true;
+                }
             }
         }
-        if let Some(owner) = first(&plain, 330) {
-            if model_owner != Some(owner) {
-                return Err(CadError::Compatibility);
-            }
-        }
-        let handle = claim_handle(&mut handles, rec)?;
         if out.len() >= 10_000 {
             return Err(CadError::coded(
                 "CAD_ENTITY_LIMIT",
@@ -239,8 +400,9 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         out.push(Entity {
             kind,
             handle,
-            layer: plain.iter().find(|p| p.0 == 8).map_or("0", |p| p.1),
+            layer: plain.iter().rev().find(|p| p.0 == 8).map_or("0", |p| p.1),
             tags: rec,
+            unknown,
         });
     }
     if let Some(message) = structure_error {
@@ -253,32 +415,38 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
     })
 }
 
-/// A skipped paper-space entity must still be read exactly as ezdxf reads it:
-/// handle first, owner (`330`) in the base class (before the first `100`), the
-/// flag (`67`) in the `AcDbEntity` subclass, and none of them repeated.
-fn paper_tags_unambiguous(plain: &[(u16, &str)]) -> bool {
-    let at = |code: u16| plain.iter().position(|p| p.0 == code);
-    let count = |code: u16| plain.iter().filter(|p| p.0 == code).count();
-    let Some(marker) = at(100) else { return false };
-    plain[marker].1 == "AcDbEntity"
-        && count(5) == 1
-        && [330, 67].iter().all(|&c| count(c) <= 1)
-        && at(5).is_some_and(|h| h < marker)
-        && at(330).is_none_or(|o| o < marker)
-        && at(67).is_none_or(|f| f > marker)
-}
-
-/// A unique, well-formed hexadecimal handle (`5`), case-insensitively.
-fn claim_handle<'a>(handles: &mut HashSet<String>, rec: &'a Tags<'a>) -> Result<&'a str> {
-    let handle = first(rec, 5).ok_or(CadError::Compatibility)?;
-    if handle.is_empty()
-        || handle.len() > 16
-        || !handle.bytes().all(|c| c.is_ascii_hexdigit())
-        || !handles.insert(handle.to_ascii_uppercase())
-    {
+/// `EntitySection._build` fallback when the owner does not name a layout: the
+/// `paperspace` attribute, which the loaders fill differently. A flag we cannot
+/// attribute to one subclass defers.
+fn paper_flag(plain: &[(u16, &str)], simple: bool, unknown: bool) -> Result<bool> {
+    let flags: Vec<usize> = (0..plain.len()).filter(|&i| plain[i].0 == 67).collect();
+    let value = |i: usize| -> Result<bool> {
+        Ok(plain[i]
+            .1
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| CadError::Compatibility)?
+            != 0.)
+    };
+    if simple {
+        return flags.last().map_or(Ok(false), |&i| value(i));
+    }
+    let marker = plain.iter().position(|p| p.0 == 100);
+    let end = marker
+        .and_then(|m| {
+            plain[m + 1..]
+                .iter()
+                .position(|p| p.0 == 100)
+                .map(|n| m + 1 + n)
+        })
+        .unwrap_or(plain.len());
+    let inside = |i: usize| marker.is_some_and(|m| i > m && i < end);
+    if flags.iter().any(|&i| !inside(i)) || (!unknown && flags.len() > 1) {
         return Err(CadError::Compatibility);
     }
-    Ok(handle)
+    // DXFTagStorage keeps the first `67` of AcDbEntity; other loaders the last.
+    let pick = if unknown { flags.first() } else { flags.last() };
+    pick.map_or(Ok(false), |&i| value(i))
 }
 
 /// ezdxf's ExtendedTags ends the class data at the first XDATA marker (`1001`)
@@ -291,6 +459,129 @@ fn entity_end(rec: &Tags<'_>) -> usize {
         .position(|&(code, value)| code == 1001 || (code == 101 && value == "Embedded Object"))
         .unwrap_or(rec.len())
 }
+
+/// Every `102 {NAME ... 102 }` group removed, whatever it holds (TABLES
+/// records only need their handle); an unclosed group defers.
+fn strip_groups<'a>(rec: &'a Tags<'a>) -> Result<Vec<(u16, &'a str)>> {
+    let mut plain = Vec::with_capacity(rec.len());
+    let mut group = false;
+    for &(code, value) in rec {
+        match (group, code) {
+            (false, 102) if value.starts_with('{') => group = true,
+            (true, 102) if value.ends_with('}') => group = false,
+            (true, _) => {}
+            (false, _) => plain.push((code, value)),
+        }
+    }
+    if group {
+        return Err(CadError::Compatibility);
+    }
+    Ok(plain)
+}
+
+/// Kinds loaded by `simple_dxfattribs_loader` (all subclasses, last value wins).
+const SIMPLE: &[&str] = &[
+    "POINT", "LINE", "CIRCLE", "ARC", "INSERT", "POLYLINE", "VERTEX", "SEQEND", "SOLID", "TRACE",
+    "3DFACE", "TEXT", "ELLIPSE",
+];
+
+/// Every class in ezdxf 1.4.5 `factory.ENTITY_CLASSES`; any other type is a
+/// DXFTagStorage whose DXFATTRIBS have no `layer`.
+const REGISTERED: &[&str] = &[
+    "3DFACE",
+    "3DSOLID",
+    "ACAD_PROXY_ENTITY",
+    "ACAD_TABLE",
+    "ACDBDICTIONARYWDFLT",
+    "ACDBPLACEHOLDER",
+    "APPID",
+    "ARC",
+    "ARC_DIMENSION",
+    "ATTDEF",
+    "ATTRIB",
+    "BLOCK",
+    "BLOCK_RECORD",
+    "BODY",
+    "CIRCLE",
+    "CLASS",
+    "DGNDEFINITION",
+    "DGNUNDERLAY",
+    "DICTIONARY",
+    "DICTIONARYVAR",
+    "DIMENSION",
+    "DIMSTYLE",
+    "DWFDEFINITION",
+    "DWFUNDERLAY",
+    "ELLIPSE",
+    "ENDBLK",
+    "EXTRUDEDSURFACE",
+    "FIELDLIST",
+    "GEODATA",
+    "GROUP",
+    "HATCH",
+    "HELIX",
+    "IDBUFFER",
+    "IMAGE",
+    "IMAGEDEF",
+    "IMAGEDEF_REACTOR",
+    "INSERT",
+    "LARGE_RADIAL_DIMENSION",
+    "LAYER",
+    "LAYER_FILTER",
+    "LAYOUT",
+    "LEADER",
+    "LIGHT",
+    "LINE",
+    "LOFTEDSURFACE",
+    "LTYPE",
+    "LWPOLYLINE",
+    "MATERIAL",
+    "MESH",
+    "MLEADER",
+    "MLEADERSTYLE",
+    "MLINE",
+    "MLINESTYLE",
+    "MPOLYGON",
+    "MTEXT",
+    "MULTILEADER",
+    "OLE2FRAME",
+    "PDFDEFINITION",
+    "PDFREFERENCE",
+    "PDFUNDERLAY",
+    "PLANESURFACE",
+    "PLOTSETTINGS",
+    "POINT",
+    "POLYLINE",
+    "RASTERVARIABLES",
+    "RAY",
+    "REGION",
+    "REVOLVEDSURFACE",
+    "SEQEND",
+    "SHAPE",
+    "SOLID",
+    "SORTENTSTABLE",
+    "SPATIAL_FILTER",
+    "SPLINE",
+    "STYLE",
+    "SUN",
+    "SURFACE",
+    "SWEPTSURFACE",
+    "TABLE",
+    "TEXT",
+    "TOLERANCE",
+    "TRACE",
+    "UCS",
+    "VBA_PROJECT",
+    "VERTEX",
+    "VIEW",
+    "VIEWPORT",
+    "VISUALSTYLE",
+    "VPORT",
+    "WIPEOUT",
+    "WIPEOUTVARIABLES",
+    "XLINE",
+    "XRECORD",
+];
 
 /// Entity tags without `102 {NAME ... 102 }` application groups (reactor
 /// and extension-dictionary pointers, never geometry or ownership). Unknown
@@ -397,18 +688,101 @@ mod tests {
         );
         let layers: Vec<_> = kinds(&all).unwrap().into_iter().map(|e| e.1).collect();
         assert_eq!(layers, ["LA1", "LA3", "LA6"]);
-        // Ambiguous or misplaced owner/flag tags stay with the reference decoder.
-        for bad in [
-            line("B1", "330\n1B\n330\n1B\n", ""),
-            line("B1", "330\n1B\n", "67\n1\n67\n1\n"),
-            // Owner after the subclass marker is not read by ezdxf as the owner.
-            "0\nLINE\n5\nB1\n100\nAcDbEntity\n330\n1B\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n"
-                .to_owned(),
-            // A skipped entity still must not reuse a live handle.
-            format!("{}{}", line("B1", "", ""), line("B1", "330\n1B\n", "")),
-        ] {
-            assert!(matches!(kinds(&bad), Err(CadError::Compatibility)), "{bad}");
+        // ezdxf semantics (probes): the first 330 after the handle decides, the last 67
+        // wins for simple loaders, an owner after the subclass marker is not read, and
+        // duplicate handles are tolerated.
+        let rows = |text: String| kinds(&text).unwrap().len();
+        assert_eq!(rows(line("B1", "330\n1B\n330\n1F\n", "")), 0);
+        assert_eq!(rows(line("B1", "", "67\n0\n67\n1\n")), 0);
+        assert_eq!(rows(line("B1", "", "67\n1\n67\n0\n")), 1);
+        assert_eq!(
+            rows("0\nLINE\n5\nB1\n100\nAcDbEntity\n330\n1B\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n".to_owned()),
+            1
+        );
+        assert_eq!(
+            rows(format!(
+                "{}{}",
+                line("B1", "", ""),
+                line("B1", "330\n1B\n", "")
+            )),
+            1
+        );
+        assert_eq!(
+            rows(format!("{}{}", line("B1", "", ""), line("B1", "", ""))),
+            2
+        );
+    }
+
+    /// UNVERIFIED (not run). Handles follow Python int(text, 16) and missing
+    /// handles are generated from $HANDSEED; a bad handle is INVALID_DXF.
+    #[test]
+    fn handles_follow_python_int_and_the_handle_seed() {
+        let line = |handle: &str| {
+            format!(
+                "0\nLINE\n{handle}330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n"
+            )
+        };
+        let handles = |text: String| -> Result<Vec<String>> {
+            let text = drawing(&text);
+            let tags = pairs(&text)?;
+            Ok(read(&tags)?
+                .entities
+                .into_iter()
+                .map(|e| e.handle)
+                .collect())
+        };
+        for ok in [" A1 ", "0x1F", "1_0", "-1", "00"] {
+            assert_eq!(handles(line(&format!("5\n{ok}\n"))).unwrap(), [ok]);
         }
+        for bad in ["", "0", "ZZZ", "1__0", "0x"] {
+            match handles(line(&format!("5\n{bad}\n"))) {
+                Err(CadError::Validation(code, message)) => {
+                    assert_eq!(code, "INVALID_DXF");
+                    assert_eq!(
+                        message,
+                        format!("invalid DXF document: Invalid handle {bad}.")
+                    );
+                }
+                other => panic!("{bad:?} {other:?}"),
+            }
+        }
+        // No $HANDSEED: numbering starts at 1 and skips handles already taken (1F, 1B).
+        assert_eq!(
+            handles(format!("{}{}", line("5\n1\n"), line(""))).unwrap(),
+            ["1", "2"]
+        );
+        assert_eq!(handles(line("")).unwrap(), ["1"]);
+    }
+
+    /// UNVERIFIED (not run). Structure errors carry ezdxf's messages, tags
+    /// outside sections are ignored and CR bytes stay in the values.
+    #[test]
+    fn structure_errors_and_line_endings_follow_ezdxf() {
+        let message = |text: &str| match pairs(text).and_then(|t| read(&t).map(|_| ())) {
+            Err(CadError::Validation("INVALID_DXF", m)) => m,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            message("0\nSECTION\n2\nHEADER\n0\nSECTION\n2\nENTITIES\n"),
+            "invalid DXF document: DXFStructureError: missing ENDSEC tag."
+        );
+        assert_eq!(
+            message("0\nENDSEC\n0\nEOF\n"),
+            "invalid DXF document: DXFStructureError: found ENDSEC tag without previous SECTION tag."
+        );
+        assert_eq!(
+            message("0\nSECTION\n0\nENDSEC\n0\nEOF\n"),
+            "invalid DXF document: DXFStructureError: missing required section NAME tag (2, name) at start of section."
+        );
+        assert_eq!(
+            message("0\nSECTION\n2\nHEADER\n0\nENDSEC\n"),
+            "invalid DXF document: DXFStructureError: missing EOF tag."
+        );
+        // A CRLF file keeps "\r" in every value except group 0, so $ACADVER is
+        // not found and the reference reads it as DXF R12.
+        let crlf = drawing("").replace('\n', "\r\n");
+        let tags = pairs(&crlf).unwrap();
+        assert!(matches!(read(&tags), Err(CadError::Compatibility)));
     }
 
     /// UNVERIFIED (not run). Annotation kinds with the class chain ezdxf writes
@@ -484,10 +858,10 @@ mod tests {
         let tags = pairs(&text).unwrap();
         let doc = read(&tags).unwrap();
         assert_eq!(doc.entities.len(), 2);
-        assert!(first(doc.entities[0].tags, 10).is_none());
-        assert_eq!(first(doc.entities[0].tags, 8), Some("X"));
-        assert_eq!(first(doc.entities[1].tags, 11), Some("1"));
-        assert!(first(doc.entities[1].tags, 70).is_none());
+        assert!(attr(doc.entities[0].tags, 10).is_none());
+        assert_eq!(attr(doc.entities[0].tags, 8), Some("X"));
+        assert_eq!(attr(doc.entities[1].tags, 11), Some("1"));
+        assert!(attr(doc.entities[1].tags, 70).is_none());
     }
 
     #[test]
@@ -495,17 +869,13 @@ mod tests {
         let cases = [
             // Orphan ATTRIB is not verified against the reference.
             "0\nATTRIB\n5\nE1\n100\nAcDbEntity\n8\n0\n",
-            // Duplicate handle inside a compound entity.
-            "0\nPOLYLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n0\nVERTEX\n5\nE1\n100\nAcDbEntity\n8\n0\n\
-             0\nSEQEND\n5\nE3\n100\nAcDbEntity\n8\n0\n",
             // Unknown content inside a group; nested and unclosed groups.
             "0\nLINE\n5\nE1\n102\n{X\n10\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n102\n{Y\n102\n}\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n330\n1\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n101\nEmbedded Object\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
-            // Ambiguous identity on an unsupported row; owner outside model space.
-            "0\nTEXT\n5\nE1\n100\nAcDbEntity\n8\nA\n8\nB\n",
-            "0\nLINE\n5\nE1\n330\n2A\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            // A loader with kind-specific recovery rules and a repeated layer.
+            "0\nHATCH\n5\nE1\n100\nAcDbEntity\n8\nA\n8\nB\n",
             // Kind not verified against the reference.
             "0\nIMAGE\n5\nE1\n100\nAcDbEntity\n8\n0\n",
         ];

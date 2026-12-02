@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 pub(super) enum CadError {
     Compatibility,
     Validation(&'static str, String),
+    /// An uncaught reference exception (the worker reports it as HTTP 500).
+    Internal(String),
 }
 impl CadError {
     fn coded(code: &'static str, message: &str) -> Self {
@@ -62,6 +64,7 @@ impl PlacedInspect {
             Err(CadError::Validation(code, message)) => {
                 return Err(WorkerError::coded(code, &message))
             }
+            Err(CadError::Internal(message)) => return Err(WorkerError::internal(&message)),
         };
         let mut web_positions = Vec::new();
         let mut native_positions = Vec::new();
@@ -125,6 +128,7 @@ impl Inspect {
             Ok(v) => Ok(v),
             Err(CadError::Compatibility) => Ok(json!({"requires_format_adapter":true})),
             Err(CadError::Validation(code, msg)) => Err(WorkerError::coded(code, &msg)),
+            Err(CadError::Internal(msg)) => Err(WorkerError::internal(&msg)),
         }
     }
     fn inspect(&self, bytes: &[u8], include_geometry: bool) -> Result<Value> {
@@ -165,6 +169,14 @@ impl Inspect {
         let mut buckets: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
         let mut total = 0usize;
         for (i, e) in doc.entities.iter().enumerate() {
+            // The reference reads `ent.dxf.get("layer")` first; a type without a
+            // layer attribute raises DXFAttributeError, reported as HTTP 500.
+            if e.unknown {
+                return Err(CadError::Internal(format!(
+                    "Invalid DXF attribute \"layer\" for entity {}",
+                    e.kind
+                )));
+            }
             increment(&mut counts, e.kind);
             increment(&mut layers, e.layer);
             let mut row =
