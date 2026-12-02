@@ -3328,6 +3328,9 @@ pub fn run(rest: &[String]) -> i32 {
 mod native_fixture;
 
 #[cfg(test)]
+mod spec064_collaboration;
+
+#[cfg(test)]
 mod spec070_navigation;
 
 #[cfg(test)]
