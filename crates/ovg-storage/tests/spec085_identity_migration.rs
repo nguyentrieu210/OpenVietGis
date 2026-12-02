@@ -291,6 +291,49 @@ async fn rollback_rechecks_the_source_link_after_a_concurrent_unlink() {
 
 #[tokio::test]
 #[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn migration_blocks_an_ambiguous_already_linked_account() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let ctx = serde_json::json!({"tool": "spec085 ambiguous identity test"});
+    let (operator, _) = login(&pool, &source, "operator", true).await.unwrap();
+    let original = complete_oidc_login(&pool, &claims(&source, "old-subject"), 3600, true)
+        .await
+        .unwrap_or_else(|_| panic!("source login fixture failed"));
+    let request = input(&source, &target, &[("old-subject", "new-subject")]);
+    let plan = dry_run(&pool, &request).await.unwrap();
+    let receipt = apply(&pool, &request, operator, &plan.plan_digest, &ctx)
+        .await
+        .unwrap();
+    assert_eq!(receipt.linked.len(), 1);
+
+    // The existing self-service contract allows an explicit second link.
+    complete_oidc_link(
+        &pool,
+        original.user_id,
+        original.session_id,
+        &claims(&target, "other-subject"),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("second target link fixture failed"));
+
+    let blocked = dry_run(&pool, &request).await.unwrap();
+    assert!(!blocked.ready);
+    assert_eq!(blocked.counts.already_linked, 0);
+    assert_eq!(blocked.counts.blocking_findings, 1);
+    assert_eq!(blocked.findings[0].kind, "user_has_other_target_link");
+    assert!(matches!(
+        apply(&pool, &request, operator, &blocked.plan_digest, &ctx).await,
+        Err(MigrationError::Blocked(_))
+    ));
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
 async fn inactive_user_blocks_the_migration_plan() {
     assert_eq!(env("ISOLATED"), "1", "never run against production data");
     let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
