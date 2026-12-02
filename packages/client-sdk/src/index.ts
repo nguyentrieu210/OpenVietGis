@@ -41,6 +41,7 @@ export * from "./external-plugins";
 export * from "./marketplace-developers";
 export * from "./integration-hub";
 export * from "./managed-sync";
+export * from "./collaboration-lifecycle";
 
 export * from "./plugin-v2-contract";
 export * from "./ai-platform";

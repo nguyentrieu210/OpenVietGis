@@ -215,6 +215,53 @@ impl EditScope<'_> {
         }
     }
 
+    /// Read-only proof that `request` would pass the independent-features
+    /// history, schema and geometry checks against the current source (used to
+    /// re-pin a branch). It writes nothing and grants no write authority: the
+    /// real commit repeats every check under the source write lock.
+    pub(super) async fn prove_features_rebase(
+        &mut self,
+        source: Uuid,
+        mut request: CommitRequest,
+    ) -> Result<(), EditError> {
+        validate_request(&request, Policy::Features)?;
+        let (crs, catalog, content, schema): (Option<i32>, i64, String, String) = sqlx::query_as(
+            "SELECT stored_crs, catalog_revision, content_revision, schema_revision
+             FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR SHARE",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(source)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| EditError::not_found("data source not found"))?;
+        if crs != Some(4326) {
+            return Err(EditError::validation(
+                "REBASE_PROFILE_UNSUPPORTED",
+                "the feature rebase profile requires native WGS84",
+            ));
+        }
+        let fields = self.load_fields(source).await?;
+        if fields.iter().any(|f| f.schema_revision != schema) {
+            return Err(EditError::conflict(
+                "STALE_SCHEMA_REVISION",
+                "source field schema does not match its current revision",
+            ));
+        }
+        self.prepare_rebase(
+            Policy::Features,
+            source,
+            &mut request,
+            &content,
+            catalog,
+            &schema,
+            &fields,
+        )
+        .await
+    }
+
     /// Operations on features no intervening changeset touched are applied as
     /// submitted; the normal commit still enforces create/update/delete
     /// existence, typing, relations, leases and permissions. Touched features

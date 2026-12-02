@@ -11,6 +11,7 @@ pub mod domain;
 pub mod managed;
 mod rebase;
 pub mod team;
+mod versions;
 
 use std::collections::HashSet;
 
