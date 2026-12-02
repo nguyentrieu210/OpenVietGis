@@ -100,43 +100,70 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
     let records = entities.ok_or(CadError::Compatibility)?;
     let mut handles = HashSet::new();
     let mut out = Vec::new();
-    for rec in records.chunk_by(|_, next| next.0 != 0) {
+    let recs: Vec<&Tags> = records.chunk_by(|_, next| next.0 != 0).collect();
+    let mut k = 0;
+    while k < recs.len() {
+        let rec = recs[k];
+        k += 1;
         if rec[0].0 != 0 {
             return Err(CadError::Compatibility);
         }
         let kind = rec[0].1;
-        if matches!(kind, "SEQEND" | "VERTEX" | "ATTRIB" | "POLYLINE" | "INSERT") {
-            return Err(CadError::Compatibility);
+        // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
+        // records and the closing SEQEND are not separate entities.
+        let child = match kind {
+            "POLYLINE" => Some("VERTEX"),
+            "INSERT" if num(rec, 66, 0.)? != 0. => Some("ATTRIB"),
+            "SEQEND" | "VERTEX" | "ATTRIB" => return Err(CadError::Compatibility),
+            _ => None,
+        };
+        if let Some(child) = child {
+            while recs.get(k).is_some_and(|r| r[0] == (0, child)) {
+                claim_handle(&mut handles, recs[k])?;
+                k += 1;
+            }
+            if recs.get(k).map(|r| r[0]) != Some((0, "SEQEND")) {
+                return Err(CadError::Compatibility);
+            }
+            claim_handle(&mut handles, recs[k])?;
+            k += 1;
         }
         if num(rec, 67, 0.)? != 0.
             || first(rec, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model"))
         {
             return Err(CadError::Compatibility);
         }
-        // 330 inside a reactor group is not a model-space owner.
-        if rec.iter().any(|p| p.0 == 102 || p.0 >= 1000) {
-            return Err(CadError::Compatibility);
-        }
-        let classes: Vec<_> = rec.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
+        let plain = without_annotations(rec)?;
+        let classes: Vec<_> = plain.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
         let expected: &[&str] = match kind {
             "POINT" => &["AcDbEntity", "AcDbPoint"],
             "LINE" => &["AcDbEntity", "AcDbLine"],
             "ARC" => &["AcDbEntity", "AcDbCircle", "AcDbArc"],
             "CIRCLE" => &["AcDbEntity", "AcDbCircle"],
             "LWPOLYLINE" => &["AcDbEntity", "AcDbPolyline"],
+            // Reported by the reference as unsupported rows, never as geometry
+            // (each verified by tests/rust-parity/e10_dxf_compat_oracle.py).
             "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID"
-            | "DIMENSION" => &[],
+            | "DIMENSION" | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH"
+            | "ATTDEF" => &[],
             _ => return Err(CadError::Compatibility),
         };
         if classes.first() != Some(&"AcDbEntity") || (!expected.is_empty() && classes != expected) {
             return Err(CadError::Compatibility);
         }
         // Malformed or duplicate singleton fields require the reference decoder's
-        // recovery rules. Vertex fields may repeat only for LWPOLYLINE.
+        // recovery rules. Mapped geometry checks every field (vertex fields may
+        // repeat only for LWPOLYLINE); unsupported rows report only handle,
+        // layer, space and owner, so only those must be unambiguous.
         let mut seen = [false; 391];
-        for &(code, _) in rec {
-            if code == 100 || (kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
-            {
+        for &(code, _) in &plain {
+            let checked = if expected.is_empty() {
+                matches!(code, 5 | 8 | 67 | 330 | 410)
+            } else {
+                code != 100
+                    && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
+            };
+            if !checked {
                 continue;
             }
             if let Some(flag) = seen.get_mut(usize::from(code)) {
@@ -146,19 +173,12 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
                 *flag = true;
             }
         }
-        if let Some(owner) = first(rec, 330) {
+        if let Some(owner) = first(&plain, 330) {
             if model_owner != Some(owner) {
                 return Err(CadError::Compatibility);
             }
         }
-        let handle = first(rec, 5).ok_or(CadError::Compatibility)?;
-        if handle.is_empty()
-            || handle.len() > 16
-            || !handle.bytes().all(|c| c.is_ascii_hexdigit())
-            || !handles.insert(handle.to_ascii_uppercase())
-        {
-            return Err(CadError::Compatibility);
-        }
+        let handle = claim_handle(&mut handles, rec)?;
         if out.len() >= 10_000 {
             return Err(CadError::coded(
                 "CAD_ENTITY_LIMIT",
@@ -168,7 +188,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         out.push(Entity {
             kind,
             handle,
-            layer: first(rec, 8).unwrap_or("0"),
+            layer: plain.iter().find(|p| p.0 == 8).map_or("0", |p| p.1),
             tags: rec,
         });
     }
@@ -177,4 +197,136 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>) -> Result<Drawing<'a>> {
         units,
         entities: out,
     })
+}
+
+/// A unique, well-formed hexadecimal handle (`5`), case-insensitively.
+fn claim_handle<'a>(handles: &mut HashSet<String>, rec: &'a Tags<'a>) -> Result<&'a str> {
+    let handle = first(rec, 5).ok_or(CadError::Compatibility)?;
+    if handle.is_empty()
+        || handle.len() > 16
+        || !handle.bytes().all(|c| c.is_ascii_hexdigit())
+        || !handles.insert(handle.to_ascii_uppercase())
+    {
+        return Err(CadError::Compatibility);
+    }
+    Ok(handle)
+}
+
+/// Entity tags without `102 {NAME ... 102 }` application groups (reactor
+/// and extension-dictionary pointers, never geometry or ownership) and
+/// without the trailing extended data (`1000+`, which must come last).
+/// Unknown group content, nesting or interleaved XDATA stays with the
+/// reference decoder.
+fn without_annotations<'a>(rec: &'a Tags<'a>) -> Result<Vec<(u16, &'a str)>> {
+    let mut plain = Vec::with_capacity(rec.len());
+    let mut group = false;
+    let mut xdata = false;
+    for &(code, value) in rec {
+        match (group, code) {
+            (_, 1000..) => xdata = true,
+            _ if xdata => return Err(CadError::Compatibility),
+            (false, 102) if value.starts_with('{') && value.len() > 1 => group = true,
+            (true, 102) if value == "}" => group = false,
+            (true, 330 | 360) => {}
+            (true, _) | (false, 101 | 102) => return Err(CadError::Compatibility),
+            (false, _) => plain.push((code, value)),
+        }
+    }
+    if group {
+        return Err(CadError::Compatibility);
+    }
+    Ok(plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Minimal R2010 drawing whose model space block record has handle 1F.
+    fn drawing(entities: &str) -> String {
+        let mut text = String::from(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n",
+        );
+        text.push_str(entities);
+        text.push_str("0\nENDSEC\n0\nEOF\n");
+        text
+    }
+
+    fn kinds(entities: &str) -> Result<Vec<(String, String)>> {
+        let text = drawing(entities);
+        let tags = pairs(&text)?;
+        let doc = read(&tags)?;
+        Ok(doc
+            .entities
+            .iter()
+            .map(|e| (e.kind.to_owned(), e.layer.to_owned()))
+            .collect())
+    }
+
+    const LINE: &str = "0\nLINE\n5\nA1\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
+                        10\n0\n20\n0\n11\n1\n21\n1\n";
+
+    #[test]
+    fn compound_owners_collapse_and_annotations_are_skipped() {
+        let poly = "0\nPOLYLINE\n5\nB1\n100\nAcDbEntity\n8\nP\n100\nAcDb2dPolyline\n66\n1\n\
+                    0\nVERTEX\n5\nB2\n100\nAcDbEntity\n8\nP\n10\n0\n20\n0\n\
+                    0\nVERTEX\n5\nB3\n100\nAcDbEntity\n8\nP\n10\n1\n20\n0\n\
+                    0\nSEQEND\n5\nB4\n100\nAcDbEntity\n8\nP\n";
+        let insert =
+            "0\nINSERT\n5\nC1\n100\nAcDbEntity\n8\nI\n100\nAcDbBlockReference\n66\n1\n2\nB\n\
+                      0\nATTRIB\n5\nC2\n100\nAcDbEntity\n8\nI\n\
+                      0\nSEQEND\n5\nC3\n100\nAcDbEntity\n8\nI\n";
+        // Reactor 330 is not an owner; XDATA trails the entity.
+        let annotated = "0\nLINE\n5\nD1\n102\n{ACAD_REACTORS\n330\nFF\n102\n}\n\
+                         102\n{ACAD_XDICTIONARY\n360\nFE\n102\n}\n330\n1F\n\
+                         100\nAcDbEntity\n8\nA\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n\
+                         1001\nAPP\n1010\n5\n1020\n6\n1030\n0\n";
+        let all = format!("{LINE}{poly}{insert}{annotated}");
+        let got = kinds(&all).unwrap();
+        let expected = [
+            ("LINE", "L"),
+            ("POLYLINE", "P"),
+            ("INSERT", "I"),
+            ("LINE", "A"),
+        ];
+        assert_eq!(
+            got,
+            expected.map(|(k, l)| (k.to_owned(), l.to_owned())).to_vec()
+        );
+    }
+
+    #[test]
+    fn malformed_structures_stay_with_the_reference_decoder() {
+        let cases = [
+            // Orphan sub-records.
+            "0\nVERTEX\n5\nE1\n100\nAcDbEntity\n8\n0\n",
+            "0\nSEQEND\n5\nE1\n100\nAcDbEntity\n8\n0\n",
+            // POLYLINE without SEQEND; INSERT announcing attributes without them.
+            "0\nPOLYLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n0\nVERTEX\n5\nE2\n100\nAcDbEntity\n8\n0\n",
+            "0\nINSERT\n5\nE1\n100\nAcDbEntity\n8\n0\n66\n1\n",
+            // Duplicate handle inside a compound entity.
+            "0\nPOLYLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n0\nVERTEX\n5\nE1\n100\nAcDbEntity\n8\n0\n\
+             0\nSEQEND\n5\nE3\n100\nAcDbEntity\n8\n0\n",
+            // Ordinary group codes after XDATA; unknown content inside a group;
+            // nested and unclosed groups; embedded object marker.
+            "0\nLINE\n5\nE1\n100\nAcDbEntity\n8\n0\n1001\nAPP\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            "0\nLINE\n5\nE1\n102\n{X\n10\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            "0\nLINE\n5\nE1\n102\n{X\n102\n{Y\n102\n}\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            "0\nLINE\n5\nE1\n102\n{X\n330\n1\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            "0\nLINE\n5\nE1\n101\nEmbedded Object\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            // Ambiguous identity on an unsupported row; owner outside model space.
+            "0\nTEXT\n5\nE1\n100\nAcDbEntity\n8\nA\n8\nB\n",
+            "0\nLINE\n5\nE1\n330\n2A\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            // Kind not verified against the reference.
+            "0\nIMAGE\n5\nE1\n100\nAcDbEntity\n8\n0\n",
+        ];
+        for case in cases {
+            assert!(
+                matches!(kinds(case), Err(CadError::Compatibility)),
+                "{case}"
+            );
+        }
+    }
 }

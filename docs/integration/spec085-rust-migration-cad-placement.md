@@ -32,3 +32,28 @@ Differential comparison used the unmodified embedded Python DRIVER from the pinn
 ## Remaining
 
 Port arbitrary-rotation/scale numerical receipt semantics and native vertex-cardinality changes; expand decoder compatibility; qualify additional negative/large/host cases, Linux and actual HTTP/PostGIS workflow, including authorization and reviewed draft download. The previous interpreter remains referenced, no Python file was deleted; E12 external provider and E01 OIDC/Kanidm migration and legacy gateway/migrations/tooling remain. No full CI, main merge, release or Live deployment. No change to Kanidm branch, frontend or Raster E09.
+
+## Decoder coverage: compound and annotated records (2026-12-02)
+
+The native decoder used to send any drawing containing `POLYLINE`/`INSERT` (with their `VERTEX`/`ATTRIB`/`SEQEND` records), `102 {…}` reactor or extension-dictionary groups, trailing XDATA, or repeated group codes on non-geometry entities to the retained Python adapter. The reference never maps these to geometry. It reports them as `unsupported` rows (handle, type, layer) or ignores annotation groups, so `apps/api-rust/src/cad_import/records.rs` now does the same:
+
+- **Compound owners:** collapse to one entity, as ezdxf model-space iteration does.
+- **Annotation groups:** reactor and extension-dictionary groups may contain only `330`/`360` and are never treated as owners. XDATA must be the trailing data. Both are excluded from field checks.
+- **Non-geometry kinds:** must be unambiguous only in handle, layer, space and owner.
+- **Kinds added to the verified list:** `POLYLINE`, `INSERT`, `XLINE`, `RAY`, `TRACE`, `MESH`, `ATTDEF`.
+- **Still sent to the reference:** orphan or unterminated sub-records, codes after XDATA, unknown group content, nested or unclosed groups, embedded objects (`101`), duplicate identity fields, and any other kind.
+
+Mapped geometry (POINT/LINE/LWPOLYLINE/ARC/CIRCLE) keeps every existing check. Native draft spans and the delta preview only read codes below 1000, so they are unaffected.
+
+Evidence. The harness is `tests/rust-parity/e10_dxf_compat_oracle.py`. It drives the real native child (`--connector-transfer`, with a nonexistent interpreter so it cannot fall back) and the unmodified embedded Python driver on identical ezdxf R2010 drawings. It compares placed inspection, derived draft, delta preview, native-XY draft and unchanged-bytes export, using the old script's tolerance (2e-8) and requiring an identical status, code and message for refusals. The local runtime was Python 3.13 with the apps/api lock (ezdxf ≥1.4.5).
+
+| Drawings | Before | After |
+| --- | --- | --- |
+| 18 drawing families × 3 unit/CRS/rotation profiles = 54 | 3 pass, 51 deferred to Python | 54 pass, 0 deferred |
+
+- XDATA, extension-dictionary and reactor variants pass every operation.
+- Drawings containing compound or unsupported entities pass placed inspection and derived draft. Both implementations then refuse the delta preview and the native-XY draft with the same 422 `CAD_DELTA_UNSUPPORTED` response. The Python path adds an empty `details` object to that error; status, code and message are identical.
+
+Unit tests in `cad_import::records::tests` cover the collapse and owner rules and 13 malformed structures that must stay on the reference decoder. `cargo test -p openvietgis-api-rust --lib`: 216 passed. `--test spec085_cad_delta_cli`: 5 passed.
+
+Not verified: drawings saved by AutoCAD/BricsCAD/QGIS (the fixtures are ezdxf-generated), DXF versions other than R2010, Linux, HTTP/PostGIS workflow. The compatibility adapter is still required for the remaining deferred structures and for non-orthogonal placement receipts.

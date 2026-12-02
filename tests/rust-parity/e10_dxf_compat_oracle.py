@@ -1,0 +1,436 @@
+"""E10 DXF differential: native Rust CAD child vs the retained Python driver.
+
+usage (venv with apps/api dependencies, incl. ezdxf):
+  PYTHONPATH=apps/api python e10_dxf_compat_oracle.py <repo> <openvietgis-api-rust exe>
+
+For each generated R2010 drawing, the same requests go to the unmodified
+embedded Python DRIVER (from apps/api-rust/src/cad_worker.rs) and to the
+native child (`--connector-transfer`, with a nonexistent interpreter so it
+can never fall back). Compared: placed inspection, derived draft export,
+native delta preview, native-XY draft export and unchanged-bytes export.
+A native `requires_format_adapter` result is reported as "deferred", never
+as a pass. Exit status is non-zero on any mismatch.
+"""
+
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from uuid import UUID
+
+import ezdxf
+
+from openvietgis_api.adapters.cad.dxf_codec import parse_dxf_2d
+from openvietgis_api.domains.cad.domain import CadUnit
+from openvietgis_api.domains.cad.georeference import fit_web_placement, place_features
+
+ROOT = Path(sys.argv[1])
+EXE = Path(sys.argv[2])
+SOURCE = (ROOT / "apps/api-rust/src/cad_worker.rs").read_text(encoding="utf-8")
+DRIVER = SOURCE.split('const DRIVER: &str = r####"', 1)[1].split('"####;', 1)[0]
+DOC = str(UUID(int=1))
+NUMBER = r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(doc):
+    out = io.StringIO()
+    doc.write(out)
+    return out.getvalue().encode("utf-8")
+
+
+def close(a, b, path=""):
+    if isinstance(a, bool) or isinstance(b, bool):
+        assert a == b, (path, a, b)
+    elif isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        assert math.isclose(a, b, rel_tol=0.0, abs_tol=2e-8), (path, a, b)
+    elif isinstance(a, (list, tuple)):
+        assert isinstance(b, (list, tuple)) and len(a) == len(b), (path, a, b)
+        for i, (x, y) in enumerate(zip(a, b, strict=True)):
+            close(x, y, f"{path}/{i}")
+    elif isinstance(a, dict):
+        assert isinstance(b, dict) and set(a) == set(b), (path, set(a) ^ set(b))
+        for key, value in a.items():
+            close(value, b[key], f"{path}/{key}")
+    else:
+        assert a == b, (path, a, b)
+
+
+def oracle(req, d):
+    path = d / "oracle-request.json"
+    path.write_text(json.dumps(req), encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "apps/api"))
+    p = subprocess.run(
+        [sys.executable, "-B", str(d / "driver.py"), str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    try:
+        return json.loads(p.stdout.splitlines()[-1])
+    except Exception as exc:
+        raise RuntimeError(p.stderr + p.stdout) from exc
+
+
+def native(req, original, candidate, d):
+    (d / "request.json").write_text(json.dumps(req), encoding="utf-8")
+    (d / "upload").write_bytes(original)
+    if candidate is not None:
+        (d / "candidate").write_bytes(candidate)
+    for path in (d / "result", d / "draft.dxf"):
+        if path.exists():
+            path.unlink()
+    env = dict(os.environ, OPENVIETGIS_CAD_PYTHON=str(d / "not-python.exe"))
+    p = subprocess.run(
+        [str(EXE), "--connector-transfer", str(d)], capture_output=True, env=env, timeout=60
+    )
+    assert p.returncode == 0, p.stderr
+    meta = json.loads(p.stdout)
+    if not meta["ok"]:
+        return meta
+    return json.loads((d / "result").read_bytes())
+
+
+def wkts(a, b):
+    assert len(a) == len(b)
+    for x, y in zip(a, b, strict=True):
+        assert re.sub(NUMBER, "@", x) == re.sub(NUMBER, "@", y), (x, y)
+        close([float(n) for n in re.findall(NUMBER, x)], [float(n) for n in re.findall(NUMBER, y)])
+
+
+def geometry_list(payload, unit):
+    family, features, _, _ = parse_dxf_2d(payload, units=CadUnit(unit))
+    return family, [f["geometry"] for f in features]
+
+
+def fit(req):
+    g = req["georef"]
+    controls = tuple((tuple(a), tuple(b)) for a, b in g["controls"])
+    web = (
+        None
+        if g["web_controls"] is None
+        else tuple((tuple(a), tuple(b)) for a, b in g["web_controls"])
+    )
+    return fit_web_placement(
+        document_id=UUID(req["document_id"]),
+        version=req["version"],
+        crs_code=g["crs_code"],
+        units=CadUnit(g["units"]),
+        controls=controls,
+        web_controls=web,
+        tolerance_m=g["tolerance_m"],
+        max_scale_deviation=g["max_scale_deviation"],
+    )
+
+
+# Records the Python reference reports but never maps to geometry.
+def block_with_attribs(doc, msp, s):
+    blk = doc.blocks.new("MARK")
+    blk.add_circle((0, 0), 1)
+    blk.add_attdef("TAG", (0, 0))
+    ref = msp.add_blockref("MARK", (30 / s, 30 / s), dxfattribs={"layer": "Blocks"})
+    ref.add_attrib("TAG", "A-01", (30 / s, 30 / s))
+
+
+EXTRAS = {
+    "none": lambda doc, msp, s: None,
+    "polyline2d": lambda doc, msp, s: msp.add_polyline2d(
+        [(0, 0), (5 / s, 0), (5 / s, 5 / s)], dxfattribs={"layer": "Legacy"}
+    ),
+    "polyline3d": lambda doc, msp, s: msp.add_polyline3d(
+        [(0, 0, 1), (5 / s, 0, 2), (5 / s, 5 / s, 3)], dxfattribs={"layer": "Legacy"}
+    ),
+    "insert": lambda doc, msp, s: (
+        doc.blocks.new("PLAIN").add_line((0, 0), (1, 1)),
+        msp.add_blockref("PLAIN", (30 / s, 30 / s)),
+    ),
+    "insert_attribs": block_with_attribs,
+    "xline_ray": lambda doc, msp, s: (
+        msp.add_xline((0, 0), (1, 0)),
+        msp.add_ray((0, 0), (0, 1)),
+    ),
+    "mesh_solid": lambda doc, msp, s: (
+        msp.add_solid([(0, 0), (1, 0), (0, 1)]),
+        msp.add_trace([(0, 0), (1, 0), (0, 1)]),
+        msp.add_mesh(),
+    ),
+    "attdef": lambda doc, msp, s: msp.add_attdef("FREE", (1, 1)),
+    # Previously allowed kinds whose repeated group codes are now checked only
+    # for identity fields (handle, layer, space, owner).
+    "hatch": lambda doc, msp, s: msp.add_hatch(color=1).paths.add_polyline_path(
+        [(0, 0), (1, 0), (1, 1)], is_closed=True
+    ),
+    "spline": lambda doc, msp, s: msp.add_spline([(0, 0), (1, 1), (2, 0), (3, 1)]),
+    "text": lambda doc, msp, s: (msp.add_text("Lô 12"), msp.add_mtext("ghi chú\\Pdòng 2")),
+    "ellipse": lambda doc, msp, s: msp.add_ellipse((0, 0), major_axis=(2, 0), ratio=0.5),
+    "dimension": lambda doc, msp, s: msp.add_linear_dim(base=(0, 2), p1=(0, 0), p2=(3, 0)).render(),
+    "face": lambda doc, msp, s: msp.add_3dface([(0, 0, 0), (1, 0, 0), (1, 1, 0)]),
+    "annotated_insert": lambda doc, msp, s: (
+        doc.blocks.new("TAGGED").add_point((0, 0)),
+        msp.add_blockref("TAGGED", (5, 5)).set_xdata("OVG_TEST", [(1000, "x")]),
+    ),
+}
+
+
+def decorate(kind, entity):
+    """Annotations ezdxf preserves but that never change 2D geometry."""
+    if kind == "xdata":
+        entity.set_xdata("OVG_TEST", [(1000, "survey"), (1040, 1.5), (1010, (1, 2, 0))])
+    elif kind == "xdict":
+        entity.new_extension_dict()
+    elif kind == "reactors":
+        entity.set_reactors(["1F"])
+
+
+def case(unit, kind, crs, rotated, extra, deco):
+    scale = {"meter": 1.0, "centimeter": 0.01, "millimeter": 0.001}[unit]
+    doc = ezdxf.new("R2010")
+    doc.units = {"meter": 6, "centimeter": 5, "millimeter": 4}[unit]
+    m = doc.modelspace()
+    if kind == "Point":
+        entity = m.add_point((10 / scale, 20 / scale), dxfattribs={"layer": "Survey"})
+        m.add_point((40 / scale, 60 / scale), dxfattribs={"layer": "Survey"})
+    elif kind == "LineString":
+        entity = m.add_line(
+            (10 / scale, 20 / scale), (40 / scale, 60 / scale), dxfattribs={"layer": "Survey"}
+        )
+    else:
+        entity = m.add_lwpolyline(
+            [(10 / scale, 20 / scale), (40 / scale, 20 / scale), (40 / scale, 60 / scale)],
+            close=True,
+            dxfattribs={"layer": "Survey"},
+        )
+    decorate(deco, entity)
+    EXTRAS[extra](doc, m, scale)
+    original = encode(doc)
+    if kind == "Point":
+        entity.dxf.location = (12 / scale, 24 / scale, 0)
+    elif kind == "LineString":
+        entity.dxf.start = (12 / scale, 24 / scale, 0)
+    else:
+        entity.set_points(
+            [(12 / scale, 24 / scale), (40 / scale, 20 / scale), (40 / scale, 60 / scale)],
+            format="xy",
+        )
+    candidate = encode(doc)
+    local = [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0)]
+    angle = math.radians(90 if rotated else 0)
+
+    def controls(tx, ty):
+        return [
+            [
+                (x / scale, y / scale),
+                (
+                    tx + math.cos(angle) * x - math.sin(angle) * y,
+                    ty + math.sin(angle) * x + math.cos(angle) * y,
+                ),
+            ]
+            for x, y in local
+        ]
+
+    web = controls(12000000.0, 1200000.0)
+    ref = controls(500000.0, 1190000.0) if crs == 5899 else web
+    req = {
+        "units": unit,
+        "crs_code": crs,
+        "curve_tolerance_m": None,
+        "document_id": DOC,
+        "version": 1,
+        "georef": {
+            "crs_code": crs,
+            "units": unit,
+            "controls": ref,
+            "web_controls": web if crs == 5899 else None,
+            "tolerance_m": 0.000001,
+            "max_scale_deviation": 0.01,
+        },
+    }
+    return req, original, candidate
+
+
+def run(unit, kind, crs, rotated, extra, deco):
+    req, original, candidate = case(unit, kind, crs, rotated, extra, deco)
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-oracle-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        (d / "original.dxf").write_bytes(original)
+        (d / "candidate-input.dxf").write_bytes(candidate)
+        plain = {k: v for k, v in req.items() if k != "georef"}
+        o = oracle(dict(plain, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        n = native(dict(plain, action="inspect_cad"), original, None, d)
+        assert o["ok"], ("oracle inspect", o)
+        if n.get("requires_format_adapter"):
+            return "deferred"
+        assert n["ok"], ("native inspect", n)
+        for key in (
+            "family",
+            "crs_code",
+            "sha256",
+            "inspection_fingerprint",
+            "schema_rev",
+            "loss_report",
+            "entity_summary",
+        ):
+            close(o[key], n[key], "inspect/" + key)
+        wkts(o["wkts"], n["wkts"])
+        close(o["features"], n["features"], "inspect/features")
+
+        o = oracle(dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        n = native(dict(req, action="inspect_placed_cad"), original, None, d)
+        assert o["ok"] and n["ok"] and not n.get("requires_format_adapter"), ("placed", o, n)
+        for key in (
+            "family",
+            "crs_code",
+            "sha256",
+            "schema_rev",
+            "has_placement",
+            "loss_report",
+            "entity_summary",
+        ):
+            close(o[key], n[key], "placed/" + key)
+        wkts(o["wkts"], n["wkts"])
+
+        fitted = fit(req)
+        _, features, _, _ = parse_dxf_2d(original, units=CadUnit(unit))
+        place_features(features, fitted)
+        features = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in features]
+        draft = {
+            "document_id": DOC,
+            "version": 1,
+            "document_sha256": sha(original),
+            "conversion_id": str(UUID(int=2)),
+            "source_id": str(UUID(int=3)),
+            "layer_id": str(UUID(int=4)),
+            "content_revision": "a" * 64,
+            "schema_revision": "b" * 64,
+            "layer_name": "Survey",
+            "entity_summary": o["entity_summary"],
+            "features": features,
+            "profile": "derived-local-dxf-v1",
+        }
+        od = oracle(
+            dict(
+                draft,
+                action="export_georef_draft",
+                original_path=str(d / "original.dxf"),
+                output_path=str(d / "oracle-draft.dxf"),
+            ),
+            d,
+        )
+        nd = native(dict(draft, action="export_placed_cad"), original, None, d)
+        assert od["ok"] and nd["ok"] and not nd.get("requires_format_adapter"), ("draft", od, nd)
+        close(od["preview"], nd["preview"], "draft/preview")
+        payload = (d / "draft.dxf").read_bytes()
+        assert nd["payload_sha256"] == sha(payload)
+        close(
+            geometry_list((d / "oracle-draft.dxf").read_bytes(), unit), geometry_list(payload, unit)
+        )
+
+        delta = {
+            "document_id": DOC,
+            "version": 1,
+            "entity_summary": o["entity_summary"],
+            "original_sha": sha(original),
+            "candidate_sha": sha(candidate),
+            "imported_content_revision": "a" * 64,
+            "current_content_revision": "a" * 64,
+            "imported_schema_revision": "b" * 64,
+            "current_schema_revision": "b" * 64,
+        }
+        odelta = oracle(
+            dict(
+                delta,
+                action="preview_native_import",
+                original_path=str(d / "original.dxf"),
+                candidate_path=str(d / "candidate-input.dxf"),
+            ),
+            d,
+        )
+        ndelta = native(dict(delta, action="preview_native_cad"), original, candidate, d)
+        if not same_outcome(odelta, ndelta, "delta"):
+            close(odelta, ndelta, "delta")
+
+        _, target, _, _ = parse_dxf_2d(candidate, units=CadUnit(unit))
+        place_features(target, fitted)
+        target = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in target]
+        native_req = dict(draft, profile="native-xy-dxf-v1", features=target)
+        on = oracle(
+            dict(
+                native_req,
+                action="export_georef_draft",
+                original_path=str(d / "original.dxf"),
+                output_path=str(d / "oracle-native.dxf"),
+            ),
+            d,
+        )
+        nn = native(dict(native_req, action="export_placed_cad"), original, None, d)
+        if same_outcome(on, nn, "native-xy"):
+            return "pass (delta/native-xy refused identically)" if not odelta["ok"] else "pass"
+        close(on["preview"], nn["preview"], "native-xy/preview")
+        npayload = (d / "draft.dxf").read_bytes()
+        assert nn["payload_sha256"] == sha(npayload)
+        close(
+            geometry_list((d / "oracle-native.dxf").read_bytes(), unit),
+            geometry_list(npayload, unit),
+        )
+        unchanged = native(
+            dict(draft, profile="native-xy-dxf-v1", action="export_placed_cad"), original, None, d
+        )
+        assert unchanged["preview"]["changed_handles"] == []
+        assert (d / "draft.dxf").read_bytes() == original
+        return "pass (delta refused identically)" if not odelta["ok"] else "pass"
+
+
+def same_outcome(o, n, label):
+    """True when both refused with the same status/code/message.
+
+    The retained child adds an empty `details` object that native errors omit;
+    callers see the same status, code and message.
+    """
+    assert not n.get("requires_format_adapter"), (label, "deferred", n)
+    if o["ok"]:
+        assert n["ok"], (label, o, n)
+        return False
+    assert not n["ok"], (label, o, n)
+    for key in ("status", "code", "message"):
+        assert o.get(key) == n.get(key), (label, key, o, n)
+    assert o.get("details") in (None, {}) and n.get("details") in (None, {}), (label, o, n)
+    return True
+
+
+def main():
+    results = {}
+    for extra in EXTRAS:
+        for deco in ("plain", "xdata", "xdict", "reactors"):
+            if extra != "none" and deco != "plain":
+                continue
+            for unit, kind, crs, rotated in (
+                ("meter", "LineString", 3857, False),
+                ("millimeter", "Point", 3857, True),
+                ("centimeter", "Polygon", 5899, False),
+            ):
+                name = f"{extra}-{deco}-{unit}-{kind}-{crs}"
+                try:
+                    results[name] = run(unit, kind, crs, rotated, extra, deco)
+                except Exception as exc:  # noqa: BLE001 - report every failure
+                    results[name] = f"FAIL {exc!r}"[:400]
+                print(name, results[name], flush=True)
+    summary = {
+        k: sum(1 for v in results.values() if v.startswith(k)) for k in ("pass", "deferred", "FAIL")
+    }
+    print(json.dumps(summary))
+    raise SystemExit(1 if summary["FAIL"] else 0)
+
+
+if __name__ == "__main__":
+    main()
