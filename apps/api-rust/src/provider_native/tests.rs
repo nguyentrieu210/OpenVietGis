@@ -540,7 +540,7 @@ fn differential_replay_of_python_reference_fixtures() {
         );
     }
     let native = serde_json::to_string(&results).unwrap();
-    if let Some(output) = std::env::var_os("OVG_E12_NATIVE") {
+    if let Some(output) = std::env::var_os("OVG_E12_NATIVE").filter(|path| !path.is_empty()) {
         std::fs::write(output, &native).unwrap();
     }
     super::replay_compare::verify(&native);
