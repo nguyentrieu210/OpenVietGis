@@ -1556,8 +1556,16 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted, REGISTERED);
-        let table = "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\n0\n";
-        assert!(matches!(kinds(table), Err(CadError::Compatibility)));
+        let named_table = "0\nTABLE\n5\nF1\n2\nLAYER\n100\nAcDbSymbolTable\n70\n0\n";
+        assert!(matches!(kinds(named_table), Err(CadError::Compatibility)));
+        let unnamed_table = named_table.replace("2\nLAYER\n", "");
+        let Err(CadError::Validation(code, message)) = kinds(&unnamed_table) else {
+            panic!("expected the table loader to reject an absent base-class name");
+        };
+        assert_eq!(
+            (code, message.as_str()),
+            ("INVALID_DXF", "invalid DXF document: 2")
+        );
         let unknown = "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n";
         let class = "0\nCLASS\n5\nZZ\n330\n1E\n100\nAcDbEntity\n8\nX\n67\n1\n";
         let tags_text = drawing(&format!("{unknown}{class}"));
