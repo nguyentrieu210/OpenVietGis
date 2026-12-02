@@ -1,6 +1,5 @@
-# SPEC 085 Rust-only isolated staging (UNVERIFIED, not run): one Rust API image, native
-# ovg-migrate, no FastAPI/alembic/Python service. docker-compose.hybrid.yml is the
-# non-default rollback reference. Supply a dedicated Compose project and protected env.
+# SPEC 085 Rust-only isolated staging (UNVERIFIED, not run): one Rust API image and native
+# ovg-migrate. Supply a dedicated Compose project and protected env.
 name: ovg-085-native-staging
 
 x-api-environment: &api-environment

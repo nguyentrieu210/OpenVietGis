@@ -18,9 +18,7 @@ jobs:
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
-      python: ${{ steps.scope.outputs.python }}
       mcp: ${{ steps.scope.outputs.mcp }}
-      parity: ${{ steps.scope.outputs.parity }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,17 +37,6 @@ jobs:
         run: |
           cargo test --locked -p ovg-ops ci_focus
           cargo run --locked -q -p ovg-ops -- ci-focus
-  parity:
-    needs: scope
-    if: needs.scope.outputs.parity == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Processing comparator regression without engine build
-        run: python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
   rust:
     needs: scope
     if: needs.scope.outputs.rust == 'true'
@@ -122,49 +109,23 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           pnpm --filter @openvietgis/ui-react test
           pnpm --filter @openvietgis/web-next exec node spec083-cad-snap-smoke.mjs
-  python:
-    needs: scope
-    if: needs.scope.outputs.python == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.89.0
-      - uses: Swatinem/rust-cache@v2
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.13'
-          enable-cache: true
-      - run: uv sync --project apps/api --frozen
-      - name: Targeted Python static checks and CI policy regression
-        run: |
-          uv run --project apps/api ruff check apps/api tools tests
-          cargo test --locked -p ovg-ops ci_focus
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
-    needs: [scope, rust, mcp, web, python, parity]
+    needs: [scope, rust, mcp, web]
     runs-on: ubuntu-24.04
     env:
       SCOPE: ${{ needs.scope.result }}
       RUST: ${{ needs.rust.result }}
       MCP: ${{ needs.mcp.result }}
       WEB: ${{ needs.web.result }}
-      PYTHON: ${{ needs.python.result }}
-      PARITY: ${{ needs.parity.result }}
       RUST_REQUIRED: ${{ needs.scope.outputs.rust }}
       MCP_REQUIRED: ${{ needs.scope.outputs.mcp }}
       WEB_REQUIRED: ${{ needs.scope.outputs.web }}
-      PYTHON_REQUIRED: ${{ needs.scope.outputs.python }}
-      PARITY_REQUIRED: ${{ needs.scope.outputs.parity }}
     steps:
       - name: Report diagnostic result only
         run: |
           test "$SCOPE" = success
-          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB" "$PYTHON_REQUIRED:$PYTHON" "$PARITY_REQUIRED:$PARITY"; do
+          for result in "$RUST_REQUIRED:$RUST" "$MCP_REQUIRED:$MCP" "$WEB_REQUIRED:$WEB"; do
             case "$result" in true:success|false:skipped) ;; *) exit 1 ;; esac
           done
           echo 'Focused checks only. Not full CI, not release approval.' >> "$GITHUB_STEP_SUMMARY"

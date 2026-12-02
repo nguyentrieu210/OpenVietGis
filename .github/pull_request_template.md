@@ -14,7 +14,7 @@ Closes #
 
 - Base SHA:
 - Head SHA:
-- OS / Node / Python / DB / PostGIS:
+- OS / Node / Rust / DB / PostGIS:
 - Fixture tổng hợp, CRS, quy mô:
 - Lệnh kiểm thử đã chạy và kết quả:
 - Link Issue CQ-xx / bằng chứng (đã che dữ liệu):

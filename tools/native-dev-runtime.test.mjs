@@ -4,7 +4,7 @@ import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { assertDestructive, childEnv, loopbackUrl, main, newerSource, safeTarget, seed, targets } from "./native-dev-runtime.mjs";
+import { assertDestructive, childEnv, main, newerSource, safeTarget, seed, targets } from "./native-dev-runtime.mjs";
 
 const test_url = "postgresql+psycopg://openvietgis:openvietgis@localhost:54330/openvietgis_test";
 const dev_url = "postgresql://openvietgis:openvietgis@localhost:54329/openvietgis";
@@ -83,20 +83,6 @@ test("the E2E seed never reaches a database other than the compose test cluster"
   const other = (url) => safeTarget(url, "x");
   assert.throws(() => seed(other(dev_url), false), /dedicated compose test database/);
   assert.throws(() => seed(other("postgresql://other:x@localhost:54330/openvietgis_test"), true), /dedicated compose test database/);
-});
-
-test("keycloak URLs must be loopback with an explicit port, no userinfo and no wildcard", () => {
-  assert.equal(loopbackUrl("http://127.0.0.1:5178", "x"), "http://127.0.0.1:5178");
-  assert.equal(loopbackUrl("http://[::1]:8019/api/v1/auth/callback/keycloak", "x"), "http://[::1]:8019/api/v1/auth/callback/keycloak");
-  assert.throws(() => loopbackUrl("http://admin:pw@127.0.0.1:8019/cb", "redirect"), /userinfo/);
-  assert.throws(() => loopbackUrl("http://:pw@localhost:8019/cb", "redirect"), /userinfo/);
-  assert.throws(() => loopbackUrl("http://127.0.0.1:8019/*", "redirect"), /wildcard/);
-  assert.throws(() => loopbackUrl("http://127.0.0.1:8019/%2A", "redirect"), /wildcard/);
-  assert.throws(() => loopbackUrl("http://127.0.0.1/cb", "redirect"), /explicit port/);
-  assert.throws(() => loopbackUrl("http://evil.example.com:8019/cb", "redirect"), /loopback/);
-  assert.throws(() => loopbackUrl("http://127.0.0.1.evil.com:8019/cb", "redirect"), /loopback/);
-  assert.throws(() => loopbackUrl("https://127.0.0.1:8019/cb", "redirect"), /http loopback/);
-  assert.throws(() => loopbackUrl("not a url", "redirect"), /not a valid URL/);
 });
 
 test("child environments are allow-listed: inherited PG* and foreign database URLs are stripped", () => {

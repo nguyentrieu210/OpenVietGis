@@ -1,7 +1,7 @@
 # Spec 066 immutable Rust candidate, for an isolated staging project first.
 # Never use this file to replace an existing live configuration blindly.
 # Supply an explicit Compose project and protected environment; use generated
-# digest pins from image_manifest.py --format env. No build or public DB port.
+# digest pins from `ovg-ops image-manifest --format env`. No build or public DB port.
 x-shared-environment: &shared
   OPENVIETGIS_ENVIRONMENT: production
   OPENVIETGIS_APPLICATION_SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
@@ -45,7 +45,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # Native Rust runner: Core to head, then each official module on its own version table.
+    # Native Rust runner (SPEC 085): Core to head, then each official module on its own
+    # version table.
     entrypoint:
       - /bin/sh
       - -ec
