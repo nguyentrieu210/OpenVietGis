@@ -6,6 +6,7 @@ import argparse
 import copy
 import hashlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -40,6 +41,30 @@ def _make_dxf_bytes(pts: list[tuple[float, float]], *, include_unsupported_text:
     buf = io.StringIO()
     doc.write(buf)
     return buf.getvalue().encode("utf-8")
+
+
+def _make_underlay_dxf_bytes() -> bytes:
+    doc = ezdxf.new("R2010")
+    doc.units = 6
+    model = doc.modelspace()
+    model.add_point((10, 20), dxfattribs={"layer": "SURVEY"})
+    definition = doc.add_underlay_def("reference.pdf")
+    model.add_underlay(definition, (100, 200), (2, 3, 1), 25, {"layer": "OVERLAY"})
+    model.add_point((40, 60), dxfattribs={"layer": "SURVEY"})
+    doc.layout("Layout1").add_underlay(definition, (70, 80), dxfattribs={"layer": "SHEET"})
+    stream = io.StringIO()
+    doc.write(stream)
+    return stream.getvalue().encode("utf-8")
+
+
+def _with_paper_like_class(payload: bytes) -> bytes:
+    entities = b"  0\nSECTION\n  2\nENTITIES\n"
+    start = payload.index(entities) + len(entities)
+    end = payload.index(b"  0\nENDSEC\n", start)
+    # DXFClass ignores these graphic-looking tags. The legacy loader places
+    # the record in model space and inspection rejects its missing layer.
+    record = b"  0\nCLASS\n  5\nF1\n100\nAcDbEntity\n  8\nANNO\n 67\n1\n"
+    return payload[:end] + record + payload[end:]
 
 
 def _norm_document_bound(body):
@@ -86,6 +111,48 @@ def _norm_native(body):
         if k in out and out[k] is not None:
             out[k] = f"<{k}>"
     return out
+
+
+def _check_inspection_edge_cases(oracle, rust, base_o, base_r, headers, clean_dxf):
+    def inspect(payload):
+        files = {"file": ("survey.dxf", payload, "application/dxf")}
+        data = {"units": "meter", "crs_code": "3857"}
+        return (
+            oracle.post(f"{base_o}/cad/inspect", headers=headers, files=files, data=data),
+            rust.post(f"{base_r}/cad/inspect", headers=headers, files=files, data=data),
+        )
+
+    payload = _make_underlay_dxf_bytes()
+    old, new = inspect(payload)
+    offline_helpers.compare("E10 model underlay stays unsupported", old, new, expect_status=200)
+    body = new.json()
+    expected_rows = [
+        ("POINT", "SURVEY", "mapped", "dxf_1"),
+        ("PDFUNDERLAY", "OVERLAY", "unsupported", None),
+        ("POINT", "SURVEY", "mapped", "dxf_3"),
+    ]
+    rows = [
+        (row["entity"], row["layer"], row["disposition"], row["feature_id"])
+        for row in body["entity_summary"]["entity_mapping"]
+    ]
+    require(rows == expected_rows, f"unexpected model-space mapping: {rows}")
+    require(body["entity_summary"]["published_feature_count"] == 2, "underlay changed the feature count")
+    loss = body["loss_report"]
+    require(loss["unsupported_entities"] == {"PDFUNDERLAY": 1}, f"missing underlay loss: {loss}")
+    require(loss["requires_acknowledgement"] is True, "underlay loss must require acknowledgement")
+    require(body["geometry_valid"] is True and body["published"] is False, "inspect must remain a preview")
+    digest = hashlib.sha256(payload).hexdigest()
+    profile = ["dxf-2d-bounded-v1", digest, "meter", 3857, None]
+    fingerprint = hashlib.sha256(json.dumps(profile).encode("utf-8")).hexdigest()
+    require(body["sha256"] == digest, "underlay inspect returned the wrong source digest")
+    require(body["inspection_fingerprint"] == fingerprint, "underlay inspection receipt drift")
+
+    old, new = inspect(_with_paper_like_class(clean_dxf))
+    for label, response in (("oracle", old), ("rust", new)):
+        require(response.status_code == 500, f"{label} unexpectedly accepted CLASS: {response.text}")
+        require(response.headers["content-type"] == "text/plain; charset=utf-8", f"{label} changed CLASS error type")
+        require(response.content == b"Internal Server Error", f"{label} changed public CLASS error body")
+    print("PASS E10 paper-like CLASS refused identically")
 
 
 def _check_export(oracle, rust, base, headers):
@@ -140,7 +207,6 @@ def _check_export(oracle, rust, base, headers):
 
 def check_native_inspection(binary, directory):
     """Compare the bounded Rust reader directly, including geometry it will publish."""
-    import json
     import math
     import re
     import subprocess
@@ -375,6 +441,8 @@ def main() -> int:
                     )
                     offline_helpers.compare("E10 cad/inspect 200", ins_o, ins_r, norm=_norm_inspect, expect_status=200)
                     require(ins_o.json()["inspection_fingerprint"] == ins_r.json()["inspection_fingerprint"], "cross-version preview fingerprint differs")
+
+                    _check_inspection_edge_cases(oracle, rust, base_o, base_r, csrf_a, dxf_local)
 
                     # 2. /cad/import loss-ack required 422 + valid 201 + dwg 422
                     offline_helpers.compare(
