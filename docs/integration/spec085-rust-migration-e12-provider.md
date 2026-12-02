@@ -91,3 +91,11 @@ Source edit only; Rust not compiled or run in this pass. Expected outputs were m
 - Palette images: a missing, empty or partial PLTE leaves the missing entries black (only whole 3-byte entries count). These used to defer.
 - PLTE and tRNS before IDAT are applied in any order with the last one winning (probed); every gray/RGB tRNS is length-checked. Chunks after or between IDAT chunks, bracketed IPv6 endpoint authorities and re-encoded request targets are now native too (UNVERIFIED).
 - Evidence prepared, not executed: `png::tests::{rejects_or_defers_unverified_png, pillow_ancillary_chunk_rules}` and 48 new cases in `tests/rust-parity/e12_png_oracle.py` (`header_and_chunk_cases`, 150 cases total, 17 rejected by Pillow). Running the ignored `pillow_png_oracle` test with that JSON is the required check before any claim.
+
+## Review follow-up (UNVERIFIED, not compiled or run)
+
+- Raw-target client head limits: a status or header line over 65 536 bytes (terminator included) is refused like `http.client`'s `_MAXLINE`; the whole head is capped at 1 MiB (`http.client` has no total limit; 100 maximal lines would be 6.5 MiB). More than 100 headers are refused.
+- Intentional, stricter than `http.client` (httparse): obsolete line folding and whitespace before the header colon are not accepted; both end as the usual 502. A provider that sends them cannot be read natively and there is no interpreter to ask.
+- A TLS peer that drops TCP without close_notify (`UnexpectedEof`) ends a body that is read to close, like `ssl.SSLSocket` with `suppress_ragged_eofs` under `http.client`. A declared Content-Length, chunked bodies and the head still fail on short data.
+- IPvFuture: the 3.13.18 reference probes `[V1.x]` and `[v1.x]` as valid (`startswith(('v', 'V'))` in `_check_bracketed_host`) and `[v1.]`, `[V1.]` as invalid. A review note claimed a lowercase-only prefix; that was not reproducible on 3.13.18, so the native check keeps both. An older 3.13 patch release may differ.
+- The raw-target exchange is generic over the byte stream and tested over `tokio::io::duplex` (Content-Length, chunked, read-to-close, ragged EOF, split head, 100 Continue, header count, long lines); only the TCP and TLS handshake lines of `fetch` are untested.

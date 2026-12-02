@@ -262,13 +262,15 @@ pub(super) fn rewrite(
         Ok(v) => v,
         Err(_) => return Ok(None),
     };
-    let tags = match records::pairs(text) {
+    let limits = records::Limits::standard();
+    let tags = match records::pairs(text, &limits) {
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, msg)) => return Err(WorkerError::coded(code, &msg)),
         Err(CadError::Internal(msg)) => return Err(WorkerError::internal(&msg)),
     };
-    let drawing = match records::read(&tags) {
+    let drawing = match records::read(&tags, &limits) {
+        Ok(v) if v.entities.len() > records::MAX_ENTITIES => return Ok(None),
         Ok(v) => v,
         Err(CadError::Compatibility) => return Ok(None),
         Err(CadError::Validation(code, msg)) => return Err(WorkerError::coded(code, &msg)),

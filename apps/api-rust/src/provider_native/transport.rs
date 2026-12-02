@@ -360,7 +360,15 @@ async fn fetch_response(
                 .and_then(|a| a.etag)
                 .filter(|_| media == Media::Tiff),
         };
-        return super::raw_target::fetch(request, media, limit, advanced, deadline).await;
+        return super::raw_target::fetch(
+            request,
+            media,
+            limit,
+            advanced,
+            deadline,
+            super::raw_target::tls_config(),
+        )
+        .await;
     }
     let client = reqwest::Client::builder()
         .https_only(true)

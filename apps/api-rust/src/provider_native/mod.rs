@@ -411,6 +411,8 @@ fn bracketed_netloc_valid(netloc: &str) -> bool {
         }
         None => host_port.split_once(':').map_or(host_port, |(h, _)| h),
     };
+    // CPython 3.13.18 `_check_bracketed_host`: `startswith(('v', 'V'))` then
+    // `A[vV][a-fA-F0-9]+..+Z` (probed: both `[v1.x]` and `[V1.x]` are accepted).
     match host.strip_prefix(['v', 'V']) {
         Some(future) => {
             let digits = future.bytes().take_while(u8::is_ascii_hexdigit).count();
