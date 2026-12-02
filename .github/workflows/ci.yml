@@ -111,10 +111,10 @@ jobs:
           uv run --project apps/api ruff check apps/api tools tests
           uv run --project apps/api mypy apps/api/openvietgis_api
           uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests tests/architecture --show-capture=no
-          uv run --project apps/api python tools/check_contracts.py
-          uv run --project apps/api python tools/check_scope.py
-          uv run --project apps/api python tools/check_architecture.py
-          uv run --project apps/api python tools/check_docs.py
+          cargo run --locked -q -p ovg-ops -- check-contracts
+          cargo run --locked -q -p ovg-ops -- check-scope
+          cargo run --locked -q -p ovg-ops -- check-architecture
+          cargo run --locked -q -p ovg-ops -- check-docs
 
       - name: Start dedicated test database and reference identity provider
         run: >-
@@ -136,20 +136,20 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database python -c
+          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
           "from openvietgis_api.adapters.persistence.db import get_engine;
           connection = get_engine().connect(); connection.close()"
 
       - name: Validate restricted-runtime integration, migration and performance
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
           pytest apps/api/tests/integration apps/api/tests/performance tests/modules --show-capture=no
 
       - name: Verify live synthetic Keycloak OIDC code and PKCE
         env:
           OPENVIETGIS_LIVE_OIDC: "1"
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
           pytest apps/api/tests/integration/identity/test_live_keycloak_oidc.py --show-capture=no
 
   validate:
@@ -231,7 +231,7 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database python -c
+          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
           "from openvietgis_api.adapters.persistence.db import get_engine;
           connection = get_engine().connect(); connection.close()"
 
@@ -278,10 +278,10 @@ jobs:
       - name: Scan explicit synthetic test evidence
         run: |
           docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml logs --no-color keycloak > dist/security-evidence/keycloak.log
-          uv run --project apps/api python tools/check_secret_surfaces.py dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json dist/security-evidence/keycloak.log
+          cargo run --locked -q -p ovg-ops -- check-secret-surfaces dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json dist/security-evidence/keycloak.log
 
       - name: Verify measured tenant timing evidence
-        run: uv run --project apps/api python tools/check_tenant_timing.py dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
+        run: cargo run --locked -q -p ovg-ops -- check-tenant-timing dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
 
   secrets:
     runs-on: ubuntu-latest

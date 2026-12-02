@@ -23,12 +23,12 @@ export default defineConfig({
     },
     {
       command:
-        "uv run --project apps/api python tools/configure_keycloak_e2e_redirect.py " +
+        "cargo run --locked -q -p ovg-ops -- configure-keycloak-e2e-redirect " +
         "--redirect-uri http://127.0.0.1:8019/api/v1/auth/callback/keycloak " +
         "--web-origin http://127.0.0.1:5178 && " +
         "uv run --project apps/api alembic -c apps/api/alembic.ini upgrade head && " +
         "PYTHONPATH=apps/api:. uv run --project apps/api python tools/migrate_official_modules.py && " +
-        "uv run --project apps/api python -m tools.seed_identity_e2e && " +
+        "cargo run --locked -q -p ovg-ops -- seed-identity-e2e && " +
         "PYTHONPATH=apps/api:. uv run --project apps/api uvicorn openvietgis_api.main:app " +
         "--app-dir apps/api --host 127.0.0.1 --port 8019 --no-access-log",
       url: "http://127.0.0.1:8019/api/v1/health/ready",

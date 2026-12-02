@@ -2,18 +2,63 @@
 //!
 //! Policy carried over from the Python workers: HTTPS only, no redirects, no environment
 //! proxy, 10 second timeout, bounded response bodies. Trust roots are the bundled Mozilla
-//! set (`rustls-tls`) rather than the operating-system store the Python `ssl` module used;
-//! webhook receivers are public-DNS HTTPS endpoints, so a private or enterprise CA is not
-//! supported (record in the operator notes before switching a deployment).
+//! set (`rustls-tls`) plus, like Python's `ssl.create_default_context()`, any CA bundle named
+//! by `SSL_CERT_FILE` or `SSL_CERT_DIR` (and the Debian/Ubuntu system bundle when neither is
+//! set), so a receiver behind a private or enterprise CA works once its CA is provided.
 
 use crate::fault::{value, Fault, R};
 use ovg_pyjson::{parse, J};
 use reqwest::{redirect::Policy, Client};
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::time::Duration;
 use tokio::runtime::{Builder, Runtime};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const SYSTEM_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+/// Splits a PEM bundle into certificates; blocks that do not parse are skipped.
+pub fn pem_certificates(pem: &str) -> Vec<reqwest::Certificate> {
+    const END: &str = "-----END CERTIFICATE-----";
+    pem.split_inclusive(END)
+        .filter(|block| block.contains("-----BEGIN CERTIFICATE-----"))
+        .filter_map(|block| reqwest::Certificate::from_pem(block.trim().as_bytes()).ok())
+        .collect()
+}
+
+fn read_certificates(path: &Path) -> Vec<reqwest::Certificate> {
+    std::fs::read_to_string(path)
+        .map(|text| pem_certificates(&text))
+        .unwrap_or_default()
+}
+
+/// Extra trust roots from the environment, in the order OpenSSL-based Python would look.
+pub fn extra_roots(
+    file: Option<&str>,
+    dir: Option<&str>,
+    system_bundle: &Path,
+) -> Vec<reqwest::Certificate> {
+    let mut roots = Vec::new();
+    if let Some(file) = file.filter(|value| !value.is_empty()) {
+        roots.extend(read_certificates(Path::new(file)));
+    }
+    if let Some(dir) = dir.filter(|value| !value.is_empty()) {
+        for directory in dir.split(if cfg!(windows) { ';' } else { ':' }) {
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                continue;
+            };
+            let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+            paths.sort();
+            for path in paths.into_iter().filter(|path| path.is_file()) {
+                roots.extend(read_certificates(&path));
+            }
+        }
+    }
+    if file.is_none_or(str::is_empty) && dir.is_none_or(str::is_empty) {
+        roots.extend(read_certificates(system_bundle));
+    }
+    roots
+}
 
 pub struct Http {
     runtime: Runtime,
@@ -35,6 +80,11 @@ impl Http {
             .no_proxy()
             .https_only(true)
             .timeout(TIMEOUT);
+        let file = std::env::var("SSL_CERT_FILE").ok();
+        let dir = std::env::var("SSL_CERT_DIR").ok();
+        for certificate in extra_roots(file.as_deref(), dir.as_deref(), Path::new(SYSTEM_BUNDLE)) {
+            builder = builder.add_root_certificate(certificate);
+        }
         if let Some((host, ip)) = pin {
             builder = builder.resolve(host, SocketAddr::new(ip, 443));
         }
@@ -93,5 +143,25 @@ impl Http {
                 .map_err(|_| Fault::Os("delivery failed".to_owned()))?;
             Ok::<u16, Fault>(response.status().as_u16())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pem_bundle_split_skips_garbage_and_missing_files() {
+        assert!(pem_certificates("not a certificate").is_empty());
+        assert!(pem_certificates(
+            "-----BEGIN CERTIFICATE-----
+AAAA
+-----END CERTIFICATE-----
+"
+        )
+        .is_empty());
+        assert!(
+            extra_roots(Some("/nonexistent/ca.pem"), None, Path::new("/nonexistent")).is_empty()
+        );
     }
 }

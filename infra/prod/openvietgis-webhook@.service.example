@@ -1,5 +1,9 @@
-# Install as /etc/systemd/system/openvietgis-webhook@.service only after
-# provisioning a dedicated non-login openvietgis-webhook user and private env.
+# Install as /etc/systemd/system/openvietgis-webhook@.service only after provisioning a
+# dedicated non-login openvietgis-webhook user, a root-owned mode-0600 private env file per
+# receiver (see webhook.env.example) and a locked release build copied to
+# /opt/openvietgis/bin/ovg-webhook-worker (cargo build --locked --release -p ovg-webhook).
+# Private or enterprise receiver CA: add SSL_CERT_FILE=/path/to/ca-bundle.pem (or SSL_CERT_DIR)
+# to the env file. UNVERIFIED until the Rust worker is built and accepted.
 [Unit]
 Description=OpenVietGIS outbound journal worker (%i)
 After=network-online.target
@@ -14,7 +18,7 @@ Environment=RELAY_STATE_DB=/var/lib/openvietgis-webhooks/%i/events.sqlite3
 StateDirectory=openvietgis-webhooks/%i
 StateDirectoryMode=0700
 UMask=0077
-ExecStart=/usr/bin/python3 /opt/openvietgis/packages/plugin-sdk/native_webhook_worker.py
+ExecStart=/opt/openvietgis/bin/ovg-webhook-worker
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=yes

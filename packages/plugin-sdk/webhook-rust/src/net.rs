@@ -2,9 +2,12 @@
 //!
 //! The Python worker allowed a destination only if every DNS answer was a global unicast
 //! address, then pinned one public IPv4 address with hostname-validated TLS. This module
-//! keeps that rule and is deliberately no more permissive: the IPv6 acceptance set is
-//! global unicast `2000::/3` minus the special-purpose blocks, and IPv4 denies every
-//! special-purpose block CPython's `is_private` lists (plus 192.0.0.0/24 as a whole).
+//! keeps that rule: the IPv6 acceptance set is global unicast `2000::/3` minus the special
+//! blocks CPython's `is_private` lists, *including* its IANA-global exceptions inside
+//! 2001::/23 (2001:1::1, 2001:1::2, 2001:3::/32, 2001:4:112::/48, 2001:20::/28, 2001:30::/28),
+//! which CPython accepts. The one deliberate difference is fec0::/10 (deprecated site-local),
+//! which CPython accepts and this refuses. IPv4 denies every special-purpose block CPython's
+//! `is_private` lists (plus 192.0.0.0/24 as a whole).
 
 use crate::fault::{value, Fault, R};
 use crate::url::{hostname, https_url, urlsplit};
@@ -35,8 +38,14 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
                 return false;
             }
             let s = v6.segments();
+            let in_2001_23 = s[0] == 0x2001 && s[1] < 0x0200;
+            let iana_global = s[0] == 0x2001
+                && ((s[1] == 0x0001 && s[2..7].iter().all(|x| *x == 0) && matches!(s[7], 1 | 2))
+                    || s[1] == 0x0003
+                    || (s[1] == 0x0004 && s[2] == 0x0112)
+                    || (0x0020..=0x003f).contains(&s[1]));
             (s[0] & 0xe000) == 0x2000
-                && !(s[0] == 0x2001 && s[1] < 0x0200)
+                && (!in_2001_23 || iana_global)
                 && !(s[0] == 0x2001 && s[1] == 0x0db8)
                 && s[0] != 0x2002
                 && !(s[0] == 0x3fff && s[1] < 0x1000)
@@ -134,6 +143,10 @@ mod tests {
             "fc00::1",
             "::ffff:8.8.8.8",
             "2001:db8::1",
+            "2001::1",
+            "2001:2::1",
+            "2001:10::1",
+            "fec0::1",
             "2002::1",
             "64:ff9b::808:808",
         ] {
@@ -149,6 +162,11 @@ mod tests {
             "172.32.0.1",
             "100.128.0.1",
             "2606:4700:4700::1111",
+            "2001:1::1",
+            "2001:3::1",
+            "2001:4:112::1",
+            "2001:20::1",
+            "2001:3f::1",
         ] {
             assert!(is_public_ip(good.parse().unwrap()), "{good}");
         }

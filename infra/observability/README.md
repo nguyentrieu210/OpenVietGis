@@ -32,7 +32,7 @@ Deployment duration and live verification belong to the authorized deployment
 receipt; no production deployment has been inferred from build timing.
 
 Validate rules with `promtool check rules infra/observability/spec066.rules.yml`.
-After an authorized rollout, `python3 infra/release/deployment_receipt.py --help`
+After an authorized rollout, `cargo run --locked -q -p ovg-ops -- deploy-observation`
 provides the read-only exact-digest timing receipt. No service is started by it.
 
 ## SPEC 066 dashboard

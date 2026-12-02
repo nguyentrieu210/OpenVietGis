@@ -17,6 +17,6 @@ Privacy-free, deterministic GIS & CAD test fixtures for independent Community QA
 
 ```sh
 sha256sum -c fixtures/community-qa/SHA256SUMS.txt
-uv run --project apps/api python tools/generate_community_qa_fixtures.py
-uv run --project apps/api pytest tools/tests/test_community_qa_fixtures.py
+cargo run --locked -q -p ovg-ops -- generate-community-qa-fixtures
+cargo test --locked -p ovg-ops qa_fixtures
 ```

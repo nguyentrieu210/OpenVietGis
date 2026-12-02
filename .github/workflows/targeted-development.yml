@@ -33,8 +33,8 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 -m unittest discover -s tools/tests -p test_ci_focus.py
-          python3 tools/ci_focus.py
+          cargo test --locked -p ovg-ops ci_focus
+          cargo run --locked -q -p ovg-ops -- ci-focus
   parity:
     needs: scope
     if: needs.scope.outputs.parity == 'true'
@@ -70,7 +70,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           cargo fmt --all -- --check
-          python3 tools/ci_focus.py --rust-check
+          cargo run --locked -q -p ovg-ops -- ci-focus --rust-check
   mcp:
     needs: scope
     if: needs.scope.outputs.mcp == 'true'
@@ -135,7 +135,7 @@ jobs:
       - name: Targeted Python static checks and CI policy regression
         run: |
           uv run --project apps/api ruff check apps/api tools tests
-          python3 -m unittest discover -s tools/tests -p 'test_ci_focus.py'
+          cargo test --locked -p ovg-ops ci_focus
   development-summary:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft)
     needs: [scope, rust, mcp, web, python, parity]

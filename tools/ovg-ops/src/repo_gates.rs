@@ -353,7 +353,8 @@ fn frontend_boundary_violations(
 
 // Minimal Python import scanner standing in for `ast.parse` + `ast.walk`.
 // shortcut: no full grammar, so a syntax error is only detected for an unterminated
-// string; upgrade by parsing Python with a real grammar if domains gain exotic syntax.
+// string or unbalanced/mismatched brackets; the check applies only to the Python domain
+// sources under apps/api, which are being retired. Upgrade only if such domains persist.
 
 #[derive(Debug, PartialEq)]
 enum Kind {
@@ -373,6 +374,7 @@ fn tokenize_python(source: &str) -> Result<Vec<Token>, ()> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     let (mut index, mut line, mut depth) = (0usize, 1usize, 0usize);
+    let mut open: Vec<u8> = Vec::new();
     while index < bytes.len() {
         let byte = bytes[index];
         match byte {
@@ -448,9 +450,18 @@ fn tokenize_python(source: &str) -> Result<Vec<Token>, ()> {
                     depth,
                 });
                 depth += 1;
+                open.push(byte);
                 index += 1;
             }
             b')' | b']' | b'}' => {
+                let expected = match byte {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                if open.pop() != Some(expected) {
+                    return Err(());
+                }
                 depth = depth.saturating_sub(1);
                 tokens.push(Token {
                     kind: Kind::Op(byte as char),
@@ -498,6 +509,9 @@ fn tokenize_python(source: &str) -> Result<Vec<Token>, ()> {
                 index += 1;
             }
         }
+    }
+    if !open.is_empty() {
+        return Err(());
     }
     Ok(tokens)
 }
@@ -683,6 +697,14 @@ mod tests {
     fn unterminated_string_is_a_parse_failure() {
         assert!(python_imports("x = 'abc\n").is_err());
         assert!(python_imports("x = '''abc\n").is_err());
+    }
+
+    #[test]
+    fn unbalanced_or_mismatched_brackets_are_a_parse_failure() {
+        assert!(python_imports("x = (1, 2\n").is_err());
+        assert!(python_imports("x = 1)\n").is_err());
+        assert!(python_imports("x = (1, 2]\n").is_err());
+        assert!(python_imports("x = [(1, {2: 3})]\n").is_ok());
     }
 
     #[test]

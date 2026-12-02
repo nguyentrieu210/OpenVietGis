@@ -88,7 +88,7 @@ jobs:
           candidate="$(git rev-parse HEAD)"
           mkdir -p dist/e17/spec066
           node tools/benchmark/spec066/browser-runtime.mjs apps/web-next/dist candidate "$candidate" 30 3600 > dist/e17/spec066/browser-runtime.json
-          python3 tools/benchmark/spec066/qualification_gate.py dist/e17/spec066/browser-runtime.json --candidate "$candidate" --require-soak | tee dist/e17/spec066/qualification.json
+          cargo run --locked -q -p ovg-ops -- spec066-qualification-gate dist/e17/spec066/browser-runtime.json --candidate "$candidate" --require-soak | tee dist/e17/spec066/qualification.json
       - name: Evidence
         if: always()
         uses: actions/upload-artifact@v4

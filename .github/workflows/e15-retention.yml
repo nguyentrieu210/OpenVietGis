@@ -42,7 +42,7 @@ jobs:
         run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Verify retained routes, business rules, tenant controls and coexistence
         run: >-
-          uv run --project apps/api python -m tools.run_with_test_database
+          cargo run --locked -q -p ovg-ops -- run-with-test-database
           pytest --import-mode=importlib modules/house_numbering/tests tests/modules --show-capture=no
       - name: Stop isolated database
         if: always()
