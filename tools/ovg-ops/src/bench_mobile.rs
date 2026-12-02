@@ -512,6 +512,47 @@ fn dumps_default_flat(value: &J) -> String {
     format!("{{{}}}", body.join(", "))
 }
 
+fn screening_worker_directory(directory: &Path) -> Result<PathBuf, String> {
+    #[cfg(not(windows))]
+    let path = directory.to_path_buf();
+    #[cfg(windows)]
+    let path = {
+        // GDAL needs ordinary Win32 paths, not Rust's verbatim canonical paths.
+        let name = directory
+            .to_str()
+            .ok_or("invalid screening directory encoding")?;
+        if let Some(unc) = name.strip_prefix(r"\\?\UNC\") {
+            PathBuf::from(format!(r"\\{unc}"))
+        } else if let Some(local) = name.strip_prefix(r"\\?\").filter(|path| {
+            matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+        }) {
+            PathBuf::from(local)
+        } else {
+            directory.to_path_buf()
+        }
+    };
+    if path
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        != directory
+    {
+        return Err("screening worker path does not resolve to the owned directory".to_owned());
+    }
+    Ok(path)
+}
+
+fn remove_screening_directory(temp_root: &Path, directory: &Path) -> Result<(), String> {
+    let cleanup_error = |error| format!("cleanup {}: {error}", directory.display());
+    let resolved = directory.canonicalize().map_err(&cleanup_error)?;
+    if resolved != directory || resolved.parent() != Some(temp_root) {
+        return Err(format!(
+            "cleanup refused for unowned directory {}",
+            directory.display()
+        ));
+    }
+    fs::remove_dir_all(resolved).map_err(cleanup_error)
+}
+
 fn screen_formats_inner(rest: &[String]) -> Result<(), String> {
     let worker = rest.iter().any(|item| item == "--worker");
     let remaining: Vec<String> = rest
@@ -534,21 +575,32 @@ fn screen_formats_inner(rest: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let me = std::env::current_exe().map_err(|error| error.to_string())?;
-    let mut nonce = [0u8; 6];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut nonce))
-        .map_err(|error| format!("no entropy source (/dev/urandom): {error}"))?;
-    let directory = std::env::temp_dir().join(format!(
+    let temp_root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| format!("screening temporary root: {error}"))?;
+    let mut nonce = [0u8; 16];
+    getrandom::getrandom(&mut nonce).map_err(|error| format!("OS entropy unavailable: {error}"))?;
+    let directory = temp_root.join(format!(
         "ovg-screen-formats-{}-{}",
         std::process::id(),
         nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
     ));
-    fs::create_dir_all(&directory).map_err(|error| format!("{}: {error}", directory.display()))?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&directory)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut results: Vec<J> = Vec::new();
     let outcome = (|| -> Result<(), String> {
+        let worker_directory = screening_worker_directory(&directory)?;
         for n in [10_000usize, 100_000] {
             for (driver, extension) in FORMATS {
-                let target = directory.join(format!("{n}.{extension}"));
+                let target = worker_directory.join(format!("{n}.{extension}"));
                 let (rows_text, target_text) =
                     (n.to_string(), target.to_string_lossy().into_owned());
                 let output = Command::new(&me)
@@ -578,8 +630,11 @@ fn screen_formats_inner(rest: &[String]) -> Result<(), String> {
         }
         Ok(())
     })();
-    let _ = fs::remove_dir_all(&directory);
-    outcome?;
+    match (outcome, remove_screening_directory(&temp_root, &directory)) {
+        (Err(error), Err(cleanup)) => return Err(format!("{error}\n{cleanup}")),
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+        (Ok(()), Ok(())) => {}
+    }
     println!(
         "{}",
         pyjson::dumps(&J::obj(vec![
