@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-14, ubuntu-22.04]
+        os: [windows-latest, macos-15, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -101,8 +101,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libgdal-dev libproj-dev
-      - run: cargo test --manifest-path crates/ovg-native-providers/Cargo.toml --features ogr,analytics-bundled,remote-copc
-      - run: cargo metadata --manifest-path crates/ovg-native-providers/Cargo.toml --features ogr,analytics-bundled,remote-copc --format-version 1 > native-providers-metadata.json
+      - run: cargo test --manifest-path crates/ovg-native-providers/Cargo.toml --features ogr,analytics-contract,remote-copc
+      - run: cargo test --locked --manifest-path crates/ovg-native-providers/advanced/Cargo.toml --features columnar-analytics,mlt-candidate,sandbox-candidate
+      - run: cargo metadata --manifest-path crates/ovg-native-providers/Cargo.toml --features ogr,analytics-contract,remote-copc --format-version 1 > native-providers-metadata.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -130,4 +131,4 @@ jobs:
         env:
           VITE_OVG_DESKTOP: '1'
       - run: cargo run --locked --manifest-path infra/desktop/tooling/Cargo.toml -- generate-icons "${{ github.workspace }}"
-      - run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-ogr,remote-copc,native-cad
+      - run: cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features native-ogr,remote-copc,native-cad,native-vello,native-cubecl

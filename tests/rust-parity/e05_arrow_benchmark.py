@@ -14,17 +14,24 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import statistics
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 from e05_arrow import MEDIA, decode
 from e05_render import HANOI, _pins
 from run import (
-    SEED, baseline, configure_python, database, project_path, require,
-    rust_client, session_headers, verify_database_role,
+    SEED,
+    baseline,
+    configure_python,
+    database,
+    project_path,
+    require,
+    rust_client,
+    session_headers,
+    verify_database_role,
 )
 
 

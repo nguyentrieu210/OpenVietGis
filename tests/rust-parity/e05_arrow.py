@@ -18,11 +18,18 @@ import tempfile
 from pathlib import Path
 
 import pyarrow as pa
-
-from e05_render import HANOI, STALE, WORLD, TILE, _pins
+from e05_render import HANOI, STALE, TILE, WORLD, _pins
 from run import (
-    API, SEED, baseline, configure_python, database, project_path,
-    require, rust_client, scoped_member, session_headers, setup_gis_scope,
+    SEED,
+    baseline,
+    configure_python,
+    database,
+    project_path,
+    require,
+    rust_client,
+    scoped_member,
+    session_headers,
+    setup_gis_scope,
     verify_database_role,
 )
 

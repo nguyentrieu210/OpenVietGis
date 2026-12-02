@@ -1,6 +1,6 @@
-import {defineConfig,normalizePath} from "vite";
+import {defineConfig,loadEnv,normalizePath,type Plugin} from "vite";
 import tailwindcss from "@tailwindcss/vite";
-import {cpSync,mkdirSync,existsSync,readFileSync,realpathSync,writeFileSync} from "node:fs";
+import {cpSync,mkdirSync,existsSync,readFileSync,readdirSync,realpathSync,writeFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {join} from "node:path";
 import {cspCompatibleCesium,CESIUM_RUNTIME_VERSION} from "./scripts/cesium-csp-runtime.mjs";
@@ -25,13 +25,59 @@ const hdfLicense=fileURLToPath(new URL("./node_modules/h5wasm/LICENSE.txt",impor
 mkdirSync(fileURLToPath(new URL("./public/licenses/",import.meta.url)),{recursive:true});
 cpSync(hdfLicense,fileURLToPath(new URL("./public/licenses/h5wasm.txt",import.meta.url)));
 }
+const nativeWebGpuHeaders={
+ "Cross-Origin-Opener-Policy":"same-origin",
+ "Cross-Origin-Embedder-Policy":"require-corp",
+};
+// Preserve the fixed module/WASM sibling paths without writing assets into public/.
+function nativeWebGpuAssets(): Plugin {
+ const pkg=fileURLToPath(new URL("./node_modules/@maplibre/native-ffi-webgpu-wasm32/",import.meta.url));
+ const mime={
+  "maplibre_native_ffi.mjs":"text/javascript",
+  "maplibre_native_ffi.wasm":"application/wasm",
+ };
+ const runtime=Object.keys(mime) as (keyof typeof mime)[];
+ for(const name of runtime){
+  if(!existsSync(join(pkg,name)))throw Error("Missing locked MapLibre Native WebGPU asset: "+name);
+ }
+ const prefix="native-maplibre/";
+ return {
+  name:"maplibre-native-webgpu-assets",
+  configureServer(server){
+   server.middlewares.use((request,response,next)=>{
+    if(request.method!=="GET"&&request.method!=="HEAD")return next();
+    const url=request.url?.split("?",1)[0];
+    const name=runtime.find(file=>url===server.config.base+prefix+file);
+    if(!name)return next();
+    for(const [header,value] of Object.entries(nativeWebGpuHeaders))response.setHeader(header,value);
+    response.setHeader("Content-Type",mime[name]);
+    response.end(request.method==="HEAD"?undefined:readFileSync(join(pkg,name)));
+   });
+  },
+  generateBundle(){
+   const files=[...runtime,"LICENSE"];
+   for(const dir of ["licenses","sbom"]){
+    for(const entry of readdirSync(join(pkg,dir),{withFileTypes:true})){
+     if(entry.isFile())files.push(dir+"/"+entry.name);
+    }
+   }
+   for(const name of files){
+    this.emitFile({type:"asset",fileName:prefix+name,source:readFileSync(join(pkg,name))});
+   }
+  },
+ };
+}
 const retired=fileURLToPath(new URL("../web/",import.meta.url));
 const port=process.env.OPENVIETGIS_API_PROXY_PORT??"8000";
  if(!/^\d{1,5}$/.test(port)||Number(port)<1||Number(port)>65535)throw Error("Invalid loopback API port");
  const proxy={"/api":{target:"http://127.0.0.1:"+Number(port),changeOrigin:false}};
 const canonical=(relative:string)=>normalizePath(realpathSync(fileURLToPath(new URL(relative,import.meta.url))));
-export default defineConfig({resolve:{alias:{react:canonical("./node_modules/react/"),"react-dom":canonical("./node_modules/react-dom/"),"react-router-dom":canonical("./node_modules/react-router-dom/"),"@openvietgis/client-sdk":canonical("../../packages/client-sdk/src/index.ts")}},worker:{format:"es"},build:{manifest:true,rollupOptions:{output:{chunkFileNames:chunk=>chunk.name==='studio-contract'?'assets/shared-studio-contract-[hash].js':'assets/[name]-[hash].js'}}},server:{proxy},preview:{proxy},
- plugins:[tailwindcss(),{name:"canonical-frontend-boundary",load(id){
+export default defineConfig(({mode})=>{
+ const envDir=fileURLToPath(new URL("./",import.meta.url));
+ const nativeWebGpu=loadEnv(mode,envDir,"VITE_OVG_NATIVE_WEBGPU").VITE_OVG_NATIVE_WEBGPU==="1";
+ return {resolve:{alias:{react:canonical("./node_modules/react/"),"react-dom":canonical("./node_modules/react-dom/"),"react-router-dom":canonical("./node_modules/react-router-dom/"),"@openvietgis/client-sdk":canonical("../../packages/client-sdk/src/index.ts")}},worker:{format:"es"},build:{manifest:true,rollupOptions:{output:{chunkFileNames:chunk=>chunk.name==='studio-contract'?'assets/shared-studio-contract-[hash].js':'assets/[name]-[hash].js'}}},server:{proxy,...(nativeWebGpu?{headers:nativeWebGpuHeaders}:{})},preview:{proxy,...(nativeWebGpu?{headers:nativeWebGpuHeaders}:{})},
+ plugins:[tailwindcss(),...(nativeWebGpu?[nativeWebGpuAssets()]:[]),{name:"canonical-frontend-boundary",load(id){
   if(id.split("?")[0].startsWith(retired))throw new Error("Retired frontend dependency: "+id);
  }}]
- });
+ };
+});

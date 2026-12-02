@@ -1,5 +1,6 @@
 //! Local built-in declarative adapter. Existing extension manifest vocabulary,
-//! no marketplace installation, arbitrary code or protected/managed data access.
+//! no arbitrary code or protected/managed data access. The bundled summary
+//! executes in Wasmtime when the native sandbox feature is linked.
 use serde_json::{json,Value};
 use ovg_project_store::Store;
 type R<T>=Result<T,&'static str>;
@@ -21,7 +22,17 @@ pub fn run(store:&Store,expected:u64,key:&str,version:&str,command:&str,consent:
  let catalog=store.catalog().map_err(|_|"STORE_QUERY_FAILED")?;
  if catalog.revision!=expected.to_string(){return Err("REVISION_CONFLICT")}
  let data=match command{
-  SUMMARY=>json!({"layers":catalog.layers.len(),"relations":catalog.relations.len(),"typed_layers":catalog.layers.iter().filter(|l|l.fields.is_some()).count()}),
+  SUMMARY=>{
+   #[cfg(feature="native-sandbox")]
+   let typed_layers={
+    if catalog.layers.len()>4096{return Err("PLUGIN_OUTPUT_LIMIT")}
+    let flags:Vec<u8>=catalog.layers.iter().map(|l|u8::from(l.fields.is_some())).collect();
+    ovg_native_accelerator_candidates::sandbox::workspace_typed_count(&flags)?
+   };
+   #[cfg(not(feature="native-sandbox"))]
+   let typed_layers:usize={return Err("PLUGIN_SANDBOX_NOT_LINKED")};
+   json!({"layers":catalog.layers.len(),"relations":catalog.relations.len(),"typed_layers":typed_layers})
+  },
   SCHEMA=>json!({"layers":catalog.layers.iter().map(|l|json!({"id":l.id,"name":l.name,"typed":l.fields.is_some(),"fields":l.fields.as_ref().map_or(0,|v|v.len())})).collect::<Vec<_>>()}),
   _=>return Err("PLUGIN_UNAVAILABLE")
  };

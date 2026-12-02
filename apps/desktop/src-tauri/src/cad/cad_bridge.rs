@@ -611,18 +611,40 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
  }
 }
 
+// The same project/revision/asset authority is used by both render paths.
+fn read_cad_preview(store:&ovg_project_store::Store,asset:Uuid,expected:&str)->R<(String,crate::cad_preview::DrawingPreview)>{
+ if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=unified::number(expected)?{return Err("REVISION_CONFLICT")}
+ let a=store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")?;
+ if a.kind!="cad-native-dxf"||a.bytes>4*1024*1024{return Err("DXF_PROFILE_REQUIRED")}
+ let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("preview.dxf");
+ store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
+ Ok((a.sha256,crate::cad_preview::open_with_units(&p)?))
+}
 #[tauri::command]
 pub async fn native_cad_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<Value>{
  work(window,u.inner().clone(),move|s|s.with(handle,|store|{
-  if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=unified::number(&expected)?{return Err("REVISION_CONFLICT")}
-  let a=store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")?;
-  if a.kind!="cad-native-dxf"||a.bytes>4*1024*1024{return Err("DXF_PROFILE_REQUIRED")}
-  let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("preview.dxf");
-  store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
-  let drawing=crate::cad_preview::open_with_units(&p)?;
-  let v=serde_json::json!({"sha256":a.sha256,"strokes":drawing.strokes,"unit_code":drawing.unit_code,"coordinate_system":"native-unassigned"});
+  let (sha256,drawing)=read_cad_preview(store,asset,&expected)?;
+  let v=serde_json::json!({"sha256":sha256,"strokes":drawing.strokes,"unit_code":drawing.unit_code,"coordinate_system":"native-unassigned"});
   if serde_json::to_vec(&v).map_err(|_|"INVALID_DXF")?.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}Ok(v)
  })).await
+}
+#[tauri::command]
+pub async fn native_cad_gpu_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<tauri::ipc::Response>{
+ #[cfg(feature="native-vello")]{
+  // Drop the store lock before rendering. Recheck revision before delivery.
+  let b=work(window,u.inner().clone(),move|s|{
+   let (_,drawing)=s.with(handle,|store|read_cad_preview(store,asset,&expected))?;
+   let paths:Vec<_>=drawing.strokes.into_iter().flat_map(|v|v.paths).collect();
+   let p=ovg_native_accelerator_candidates::gpu::preview_fitted_paths(&paths,960,608)?;
+   s.with(handle,|store|{
+    if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=unified::number(&expected)?{return Err("REVISION_CONFLICT")}
+    Ok(())
+   })?;
+   Ok(p.rgba)
+  }).await?;
+  Ok(tauri::ipc::Response::new(b))
+ }
+ #[cfg(not(feature="native-vello"))]{let _=(u,handle,asset,expected);trusted(&window)?;Err("GPU_PREVIEW_NOT_LINKED".into())}
 }
 
 #[tauri::command]

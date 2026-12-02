@@ -29,6 +29,7 @@
     "validate:canonical-smoke": "node apps/web-next/run-canonical-smoke.mjs",
     "validate:scope": "uv run --project apps/api python tools/check_scope.py",
     "dev:identity": "docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml up -d postgres keycloak",
+    "dev:identity:rauthy": "docker compose -f infra/dev/compose.yaml -f infra/dev/compose.rauthy.yaml up -d postgres rauthy",
     "build:web": "node tools/build-platform.mjs web",
     "validate:spec065:shell": "node apps/web-next/qgis-parity-shell-smoke.mjs",
     "build:desktop": "node tools/build-platform.mjs desktop",

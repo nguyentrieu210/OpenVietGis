@@ -18,6 +18,8 @@
     "h5wasm": "0.10.3",
     "laz-perf": "0.0.7",
     "maplibre-gl": "6.18.0",
+    "@maplibre/native-ffi": "0.202611.0",
+    "@maplibre/native-ffi-webgpu-wasm32": "0.202611.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "7.18.5",

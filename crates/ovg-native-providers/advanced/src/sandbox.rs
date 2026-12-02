@@ -44,6 +44,72 @@ pub fn evaluate_numeric_candidate(wasm: &[u8], input: i32) -> Result<i32> {
     run.call(&mut store, input).map_err(|_| "SANDBOX_TRAP")
 }
 
+/// The trusted, bundled workspace-inspection guest receives only a byte per
+/// layer (0/1 typed schema). The host checks consent and project revision
+/// before constructing the input. No arbitrary module, filesystem, network,
+/// identity token, or project store is exposed to WebAssembly.
+pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
+    const MAX_LAYERS: usize = 4096;
+    if flags.len() > MAX_LAYERS || flags.iter().any(|&v| v > 1) {
+        return Err("SANDBOX_CATALOG_LIMIT");
+    }
+    // The guest memory is exactly one page; host supplies bounded input.
+    const GUEST: &str = r#"(module
+      (memory (export "input") 1 1)
+      (func (export "run") (param $n i32) (result i32)
+        (local $i i32) (local $sum i32)
+        (block $done
+          (loop $next
+            local.get $i
+            local.get $n
+            i32.ge_u
+            br_if $done
+            local.get $sum
+            local.get $i
+            i32.load8_u
+            i32.add
+            local.set $sum
+            local.get $i
+            i32.const 1
+            i32.add
+            local.set $i
+            br $next))
+        local.get $sum))"#;
+    let mut config = Config::new();
+    config.consume_fuel(true);
+    let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
+    let module = Module::new(&engine, GUEST.as_bytes()).map_err(|_| "SANDBOX_MODULE")?;
+    if module.imports().next().is_some() {
+        return Err("SANDBOX_IMPORT_DENIED");
+    }
+    let mut store = Store::new(
+        &engine,
+        StoreLimitsBuilder::new()
+            .memory_size(65_536)
+            .instances(1)
+            .memories(1)
+            .tables(0)
+            .trap_on_grow_failure(true)
+            .build(),
+    );
+    store.limiter(|limits: &mut StoreLimits| limits);
+    store.set_fuel(FUEL).map_err(|_| "SANDBOX_FUEL")?;
+    let instance = Instance::new(&mut store, &module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
+    instance
+        .get_memory(&mut store, "input")
+        .ok_or("SANDBOX_ABI")?
+        .write(&mut store, 0, flags)
+        .map_err(|_| "SANDBOX_INPUT")?;
+    let run = instance
+        .get_typed_func::<i32, i32>(&mut store, "run")
+        .map_err(|_| "SANDBOX_ABI")?;
+    let result = run.call(&mut store, flags.len() as i32).map_err(|_| "SANDBOX_TRAP")?;
+    usize::try_from(result)
+        .ok()
+        .filter(|&value| value <= flags.len())
+        .ok_or("SANDBOX_OUTPUT")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

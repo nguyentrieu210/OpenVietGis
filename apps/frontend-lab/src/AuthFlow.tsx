@@ -22,9 +22,9 @@ export function AuthDialog({mode,lang,onClose}:Props){
  const [localActive,setLocalActive]=useState(false);
  const google=providers.find(p=>p.id==="google");
  const kanidm=providers.find(p=>p.id==="kanidm");
- // DEV owns its login interface. Never launch the identity server's UI.
+ // DEV uses its local Kanidm form. Configured external providers open on request.
  // Other self-hosted deployments retain their explicitly configured legacy providers.
- const mayLaunch=(id:string)=>id!=="kanidm"&&(!unifiedDev||id==="google");
+ const mayLaunch=(id:string)=>id!=="kanidm"&&(!unifiedDev||id==="google"||id==="rauthy");
  const title=mode==="login"?t("Đăng nhập","Sign in"):mode==="register"?t("Đăng ký","Create account"):t("Quên mật khẩu","Reset password");
  useEffect(()=>{
   let active=true;setStatus("loading");setProvider("");setProviders([]);

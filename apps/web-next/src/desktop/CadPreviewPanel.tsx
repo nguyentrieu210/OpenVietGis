@@ -1,9 +1,14 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent,type WheelEvent} from "react";
 import {dxfUnitsLabel} from "../cad/native-dxf";
-import {nativeCad,type CadStroke,type CadEdit} from "./transport";
+import {nativeCad,nativeProviders,type CadStroke,type CadEdit} from "./transport";
 export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handle:string;asset:string;revision:string;onChanged:()=>Promise<void>}){
  const [data,setData]=useState<CadStroke[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[selected,setSelected]=useState(""),[hidden,setHidden]=useState<Set<string>>(new Set());
  const [unitCode,setUnitCode]=useState<number|null>(null);
+ const [gpuLinked,setGpuLinked]=useState(false),[gpuFrame,setGpuFrame]=useState<Uint8ClampedArray|null>(null);
+ const gpuCanvas=useRef<HTMLCanvasElement>(null);
+ useEffect(()=>{let active=true;void nativeProviders.status().then(v=>{if(active)setGpuLinked(v.gpu_preview_linked===true)}).catch(()=>{});return()=>{active=false}},[]);
+ useEffect(()=>{setGpuFrame(null)},[handle,asset,revision]);
+ useEffect(()=>{if(!gpuFrame)return;const ctx=gpuCanvas.current?.getContext("2d");if(ctx)ctx.putImageData(new ImageData(new Uint8ClampedArray(gpuFrame),960,608),0,0)},[gpuFrame]);
  const generation=useRef(0),lock=useRef(false);
  const svg=useRef<SVGSVGElement>(null),space=useRef(false);
  const [view,setView]=useState({x:0,y:0,zoom:1});
@@ -47,6 +52,7 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
   setView(v=>{const zoom=Math.max(0.05,Math.min(100,v.zoom*Math.exp(-e.deltaY*0.0015))),ratio=zoom/v.zoom;return {zoom,x:p.x-300-(p.x-300-v.x)*ratio,y:p.y-190-(p.y-190-v.y)*ratio}})
  };
  const load=async()=>{if(busy||lock.current)return;const g=++generation.current;setBusy(true);setError("");try{const r=await nativeCad.preview(handle,asset,revision);if(g===generation.current){setData(r.strokes);setUnitCode(r.unit_code??null);setSha(r.sha256)}}catch(e){if(g===generation.current){setData([]);setError(String(e))}}finally{if(g===generation.current)setBusy(false)}};
+ const loadGpu=async()=>{if(busy||lock.current||!gpuLinked)return;const g=++generation.current;setBusy(true);setError("");setGpuFrame(null);try{const bytes=await nativeCad.gpuPreview(handle,asset,revision);if(g===generation.current)setGpuFrame(bytes)}catch(e){if(g===generation.current)setError(String(e))}finally{if(g===generation.current)setBusy(false)}};
  const entity=data.find(s=>s.handle===selected);
  const modes:CadEdit["type"][]=["translate",...(entity?.kind==="LWPOLYLINE"||entity?.kind==="HATCH"?["vertex" as const]:[]),...(entity?.kind==="ARC"||entity?.kind==="CIRCLE"?["radius" as const]:[]),...(entity?.kind==="ARC"?["arc_angles" as const]:[]),...(entity?.kind==="INSERT"?["block_transform" as const]:[])];
  const move=async()=>{if(lock.current||busy||!entity||!sha||!modes.includes(mode)||values.some(v=>!v.trim()))return;const n=values.map(Number);if(n.some(v=>!Number.isFinite(v)))return;
@@ -64,6 +70,8 @@ export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handl
  };
  return <details><summary>Chỉnh sửa CAD XY mở rộng</summary><p>Tọa độ CAD gốc{data.length>0&&" · "+dxfUnitsLabel(unitCode)}, chưa gán CRS. Arc/Circle được lấy mẫu để hiển thị; hatch đặc và block có giới hạn. Chỉnh sửa tọa độ gốc, bán kính, góc hoặc block transform theo kiểu entity; tạo phiên bản mới, không ghi từ đường lấy mẫu.</p>
  <button disabled={busy} onClick={()=>void load()}>Đọc DXF</button>
+ {gpuLinked&&<button disabled={busy} onClick={()=>void loadGpu()}>Xem đường nét bằng wgpu / Vello</button>}
+ {gpuFrame&&<div><p>Khung xem GPU (không dùng để chỉnh sửa hình học)</p><canvas ref={gpuCanvas} width={960} height={608} style={{width:"100%"}} aria-label="CAD GPU outline preview"/><button onClick={()=>setGpuFrame(null)}>Đóng khung xem GPU</button></div>}
  {data.length>0&&<><div>{layers.map(l=><label key={l} style={{marginRight:8}}><input type="checkbox" checked={!hidden.has(l)} onChange={()=>setHidden(old=>{const n=new Set(old);if(n.has(l))n.delete(l);else n.add(l);return n})}/>{l}</label>)}</div>
  <p>Kéo entity để dịch chuyển nháp. Giữ Space hoặc nút giữa để pan; cuộn để zoom. Bấm lưu mới ghi bản CAD.</p>
  <button disabled={busy} onClick={()=>setView({x:0,y:0,zoom:1})}>Fit bản vẽ</button>

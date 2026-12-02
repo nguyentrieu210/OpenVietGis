@@ -29,11 +29,10 @@ pub struct Policy {
     pub max_input_bytes: u64,
     pub cloud: fused_ply::Policy,
 }
-fn valid(p: &Policy) -> bool {
-    p.image_id
-        .strip_prefix("sha256:")
-        .is_some_and(super::digest)
-        && p.gpu_uuid.strip_prefix("GPU-").is_some_and(|s| {
+/// Validate the operator-pinned image digest and physical GPU selector.
+pub fn valid_device_selection(image_id: &str, gpu_uuid: &str) -> bool {
+    image_id.strip_prefix("sha256:").is_some_and(super::digest)
+        && gpu_uuid.strip_prefix("GPU-").is_some_and(|s| {
             s.len() == 36
                 && s.bytes().enumerate().all(|(i, b)| {
                     if [8, 13, 18, 23].contains(&i) {
@@ -43,6 +42,10 @@ fn valid(p: &Policy) -> bool {
                     }
                 })
         })
+}
+
+fn valid(p: &Policy) -> bool {
+    valid_device_selection(&p.image_id, &p.gpu_uuid)
         && p.host_bytes >= 1024 * 1024 * 1024
         && p.threads > 0
         && p.threads <= 32
@@ -178,6 +181,110 @@ pub fn run(
         fused_ply::verify(fs::File::open(path)?, p.cloud, &mut cancelled).map_err(Error::Cloud)
     }
 }
+/// CUDA feature extraction/matching and sparse mapping, reusing the existing
+/// digest-pinned, rootless, network-disabled COLMAP container runner. The
+/// host must reserve the physical GPU exclusively and a quota-backed work dir.
+pub fn run_sparse(
+    root: &Path,
+    c: &colmap::Config,
+    approved_manifest: &str,
+    p: &Policy,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    if !valid(p)
+        || !root.is_absolute()
+        || !super::digest(approved_manifest)
+        || c.device != Device::Cuda
+        || c.gpu_index != Some(0)
+        || c.threads > p.threads
+    {
+        return Err(Error::Invalid);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = &mut cancelled;
+        Err(Error::Unsupported)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::{fs, time::Instant};
+        if !Path::new("/usr/bin/podman").is_file() {
+            return Err(Error::Unsupported);
+        }
+        let root = root.canonicalize()?;
+        let path = root.to_str().ok_or(Error::Invalid)?;
+        if root == Path::new("/")
+            || path.contains([',', ':', '\n', '\r'])
+            || root.join("database.db").exists()
+        {
+            return Err(Error::Invalid);
+        }
+        for name in ["images", "sparse"] {
+            if !fs::symlink_metadata(root.join(name))?.file_type().is_dir() {
+                return Err(Error::Invalid);
+            }
+        }
+        if fs::read_dir(root.join("sparse"))?.next().is_some() {
+            return Err(Error::Invalid);
+        }
+        let verify = |cancelled: &mut dyn FnMut() -> bool| {
+            super::ingest::verify_staged(&root, c.image_count, p.max_input_bytes, cancelled)
+                .map_err(|_| Error::Invalid)
+                .and_then(|digest| {
+                    if digest == approved_manifest {
+                        Ok(())
+                    } else {
+                        Err(Error::Invalid)
+                    }
+                })
+        };
+        verify(&mut cancelled)?;
+        let plan = colmap::sparse_plan(
+            &colmap::Layout::from_host_root("/work".into()).map_err(|_| Error::Invalid)?,
+            c,
+        )
+        .map_err(|_| Error::Invalid)?;
+        let started = Instant::now();
+        for s in &plan {
+            step(&root, s, p, started, false, &mut cancelled)?;
+        }
+        verify(&mut cancelled)?;
+        let db = fs::symlink_metadata(root.join("database.db"))?;
+        if !db.file_type().is_file() || db.len() == 0 || db.len() > p.cloud.max_bytes {
+            return Err(Error::Limit);
+        }
+        let mut found = false;
+        for e in fs::read_dir(root.join("sparse"))? {
+            let e = e?;
+            if !e.file_type()?.is_dir() {
+                return Err(Error::Invalid);
+            }
+            let name = e.file_name();
+            if name.to_str().and_then(|v| v.parse::<u32>().ok()).is_none() {
+                return Err(Error::Invalid);
+            }
+            let mut complete = true;
+            for f in ["cameras.bin", "images.bin", "points3D.bin"] {
+                match fs::symlink_metadata(e.path().join(f)) {
+                    Ok(m)
+                        if m.file_type().is_file()
+                            && m.len() > 0
+                            && m.len() <= p.cloud.max_bytes => {}
+                    _ => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            found |= complete;
+        }
+        if !found {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+}
+
 /// Dense-only candidate for an already-undistorted private snapshot.
 /// Host stages the exact prepared binary model, images and their provenance.
 /// No second undistortion: GCP pixel observations remain in the same frame.
@@ -389,8 +496,13 @@ fn step(
     ))
     .arg("--mount")
     .arg(format!(
-        "type=bind,src={},destination=/work/sparse,ro",
-        root.join("sparse").display()
+        "type=bind,src={},destination=/work/sparse{}",
+        root.join("sparse").display(),
+        if s.stage == colmap::Stage::Map {
+            ""
+        } else {
+            ",ro"
+        }
     ));
     if prepared {
         for n in ["images", "sparse"] {
@@ -486,5 +598,12 @@ mod tests {
         let mut q = p();
         q.gpu_uuid = "all".into();
         assert!(!valid(&q));
+        let q = p();
+        assert!(!valid_device_selection("", &q.gpu_uuid));
+        assert!(!valid_device_selection(&q.image_id, ""));
+        assert!(!valid_device_selection(
+            &q.image_id,
+            &format!("{} ", q.gpu_uuid)
+        ));
     }
 }

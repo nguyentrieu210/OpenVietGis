@@ -289,13 +289,53 @@ pub fn desktop_photo_sparse_status(window:WebviewWindow,host:State<'_,Host>,hand
 }
 /// Operator-provisioned, hash-pinned Linux worker only. The webview cannot
 /// set executable paths, arguments, resource limits or bypass qualification.
+#[cfg(target_os = "linux")]
+fn sparse_pack() -> Option<ovg_processing::photogrammetry::local_worker::ApprovedPack> {
+    use ovg_processing::photogrammetry::local_worker::ApprovedPack;
+    let binary = std::env::var_os("OVG_PHOTO_COLMAP").map(PathBuf::from)?;
+    let sha256 = std::env::var("OVG_PHOTO_COLMAP_SHA256").ok()?;
+    (binary.is_absolute()
+        && sha256.len() == 64
+        && sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then_some(ApprovedPack { binary, sha256 })
+}
+
+#[cfg(target_os = "linux")]
+fn sparse_cuda_selected() -> bool {
+    std::env::var("OVG_PHOTO_SPARSE_DEVICE").ok().as_deref() == Some("cuda")
+}
+
+#[cfg(target_os = "linux")]
+fn cuda_provider_configuration() -> Option<(String, String)> {
+    use ovg_processing::photogrammetry::cuda_candidate::valid_device_selection;
+    if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref() != Some("1")
+        || !std::path::Path::new("/usr/bin/podman").is_file()
+    {
+        return None;
+    }
+    let image_id = std::env::var("OVG_PHOTO_CUDA_IMAGE").ok()?;
+    let gpu_uuid = std::env::var("OVG_PHOTO_CUDA_GPU").ok()?;
+    valid_device_selection(&image_id, &gpu_uuid).then_some((image_id, gpu_uuid))
+}
+
+/// Reports configured providers only. Data and hardware are still verified when a job starts.
+pub(crate) fn reconstruction_providers_configured() -> (bool, bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let dense = cuda_provider_configuration().is_some();
+        let sparse = sparse_pack().is_some() && (!sparse_cuda_selected() || dense);
+        (sparse, dense)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        (false, false)
+    }
+}
+
 #[cfg(target_os="linux")]
 fn sparse_runtime(project:&std::path::Path)->Result<(ovg_processing::photogrammetry::local_worker::ApprovedPack,ovg_processing::photogrammetry::hardware::Snapshot),&'static str>{
- use ovg_processing::photogrammetry::local_worker;
- let binary=std::env::var_os("OVG_PHOTO_COLMAP").map(PathBuf::from).ok_or("PHOTO_PROVIDER_NOT_CONFIGURED")?;
- let sha256=std::env::var("OVG_PHOTO_COLMAP_SHA256").map_err(|_|"PHOTO_PROVIDER_NOT_CONFIGURED")?;
- if !binary.is_absolute()||sha256.len()!=64||!sha256.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){return Err("PHOTO_PROVIDER_NOT_CONFIGURED");}
- Ok((local_worker::ApprovedPack{binary,sha256},photo_telemetry(project)?))
+ let pack=sparse_pack().ok_or("PHOTO_PROVIDER_NOT_CONFIGURED")?;
+ Ok((pack,photo_telemetry(project)?))
 }
 #[cfg(target_os="linux")]
 fn photo_telemetry(project:&std::path::Path)->Result<ovg_processing::photogrammetry::hardware::Snapshot,&'static str>{
@@ -325,12 +365,18 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
  if fs::read_dir(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}
  let dest=runs.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
- let q=flight::prepare_staged(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
+ // The same approved CDI image and exclusive GPU used by dense jobs can
+ // execute sparse feature extraction/matching. No implicit device from IPC.
+ let cuda=if sparse_cuda_selected(){
+  let(image_id,gpu_uuid)=cuda_provider_configuration().ok_or("PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")?;
+  Some(flight::SparseCuda{image_id,gpu_uuid})
+ }else{None};
+ let q=flight::prepare_staged_with_cuda(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
  std::time::Duration::from_secs(12*3600),&job.cancel,|stage,n,total|{
  if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
  let phase=match stage{Stage::Import=>1,Stage::Sparse=>2,Stage::Undistort=>3,Stage::AwaitAlignment=>4,_=>0};
  job.phase.store(phase,Ordering::Release);job.total_files.store(total,Ordering::Release);job.completed.store(n,Ordering::Release);
- }).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
+ },cuda.as_ref()).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
  let receipt=SparseReceipt{job_id:id,input_sha256:q.input_sha256,model_sha256:q.model_sha256,registered:q.registered,total:q.total};
  use std::io::Write;
@@ -520,9 +566,7 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  use ovg_processing::photogrammetry::{flight::{self,Stage},cuda_candidate,cloud_dsm,fused_ply,ortho};
  // Explicit operator qualification of pinned image, physical device, quota
  // and exclusive GPU allocation is mandatory. Never select a GPU from IPC.
- if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref()!=Some("1"){return Err("PHOTO_DENSE_PROVIDER_NOT_QUALIFIED");}
- let image_id=std::env::var("OVG_PHOTO_CUDA_IMAGE").map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
- let gpu_uuid=std::env::var("OVG_PHOTO_CUDA_GPU").map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
+ let(image_id,gpu_uuid)=cuda_provider_configuration().ok_or("PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
  let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Dense)?;let job=&guard.0;
  let aroot=alignment_path(&project,alignment_id)?;
  let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
