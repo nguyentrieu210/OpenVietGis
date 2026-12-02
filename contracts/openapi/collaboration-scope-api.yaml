@@ -384,6 +384,41 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/batch:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: acquireFeatureSetLease
+      x-required-permission: project.edit
+      description: All-or-nothing 45 s lease for 1..100 features of one source, same token rule as the single-feature lease. If any feature is leased by another actor or token, none is acquired and the 409 FEATURE_LOCKED details list feature_ids. Human project members only; scoped members are refused.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureSetLeaseRequest'}}}}
+      responses:
+        '200': {description: One lease per distinct requested feature, content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, maxItems: 100, items: {type: object, required: [source_id, feature_id, actor_id, actor_name, expires_at], properties: {source_id: {type: string, format: uuid}, feature_id: {type: string}, actor_id: {type: string, format: uuid}, actor_name: {type: string}, expires_at: {type: string, format: date-time}}}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'FEATURE_LOCKED; details.feature_ids lists the conflicting features', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/collaboration/edit-locks/batch/release:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: releaseFeatureSetLease
+      x-required-permission: project.edit
+      description: Releases the caller's leases (same token) on up to 100 features; features not held by the caller are left untouched.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureSetLeaseRequest'}}}}
+      responses:
+        '200': {description: Released, content: {application/json: {schema: {type: object, required: [released, count], properties: {released: {const: true}, count: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/project-publications:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -522,6 +557,14 @@ components:
       description: Retryable contention or timeout (LIFECYCLE_BUSY when a lock could not be taken within 5 seconds, LIFECYCLE_TIMEOUT when the statement limit was reached). The transaction was rolled back; retry the same request with the same operation_id.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
+    FeatureSetLeaseRequest:
+      type: object
+      additionalProperties: false
+      required: [source_id, feature_ids, token]
+      properties:
+        source_id: {type: string, format: uuid}
+        feature_ids: {type: array, minItems: 1, maxItems: 100, items: {type: string, minLength: 1, maxLength: 128}}
+        token: {type: string, format: uuid}
     Error:
       type: object
       description: 'Standard envelope for coded errors: code (stable, for example PROJECT_SLUG_EXISTS, RATE_LIMITED, LIFECYCLE_BUSY, LIFECYCLE_TIMEOUT), message and optional details. Authorization and lookup failures return a plain detail string.'

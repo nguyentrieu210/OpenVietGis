@@ -214,6 +214,29 @@ export function getEditingCapabilities(client: ApiClient, organization: string, 
   return client.request(projectApiPath(organization, project) + "/editing/capabilities");
 }
 
+export interface FeatureLease {
+  source_id: string;
+  feature_id: string;
+  actor_id: string;
+  actor_name: string;
+  expires_at: string;
+}
+
+/** All-or-nothing 45 s lease for up to 100 features; a conflict (409 FEATURE_LOCKED) acquires none. */
+export function acquireFeatureSetLease(
+  client: ApiClient, organization: string, project: string, token: string,
+  body: {source_id: string; feature_ids: string[]; token: string},
+): Promise<{items: FeatureLease[]}> {
+  return post(client, projectApiPath(organization, project) + "/collaboration/edit-locks/batch", token, body);
+}
+
+export function releaseFeatureSetLease(
+  client: ApiClient, organization: string, project: string, token: string,
+  body: {source_id: string; feature_ids: string[]; token: string},
+): Promise<{released: true; count: number}> {
+  return post(client, projectApiPath(organization, project) + "/collaboration/edit-locks/batch/release", token, body);
+}
+
 // ---- §07 Region management (assignment is never authorization) ----
 
 export interface RegionAssignment {
