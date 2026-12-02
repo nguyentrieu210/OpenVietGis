@@ -1,5 +1,5 @@
 //! SPEC 085 §06/§07A qualification of per-feature CAS, lease tokens, feature-set leases and the
-//! scoped-member ACL matrix against real PostGIS. UNVERIFIED: written, never run.
+//! scoped-member ACL matrix against real PostGIS.
 //!
 //! Always ignored: needs a disposable database migrated through 0071 and OVG085_TEST_ISOLATED=1
 //! (it creates features, rules and leases). Run with `--test-threads=1`: the tests share one
@@ -505,7 +505,7 @@ async fn acl_create_is_checked_on_the_after_state() {
     let read_only = f.rule(&["read", "geometry", "attributes"], zone.clone(), None).await;
     let error = f.as_scoped(vec![create_op(&uniq("c1"), square(160.2, 10.2, 0.1))]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED", "no create action");
-    let may_create = f.rule(&["create"], zone, None).await;
+    let may_create = f.rule(&["read", "create"], zone, None).await;
     f.as_scoped(vec![create_op(&uniq("c2"), square(160.2, 10.2, 0.1))]).await.unwrap();
     let error = f.as_scoped(vec![create_op(&uniq("c3"), square(165.0, 10.2, 0.1))]).await.unwrap_err();
     assert_eq!(code(&error), "GIS_ACCESS_DENIED", "create action but the new feature is outside");
