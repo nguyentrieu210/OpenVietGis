@@ -17,7 +17,7 @@ managed-sync-candidate = ["dep:ovg-managed-mobile", "dep:ed25519-dalek"]
 [dependencies]
 ovg-project-store = { path = "../ovg-project-store" }
 ovg-managed-mobile = { path = "../ovg-managed-mobile", optional = true }
-ed25519-dalek = { version = "=2.1.1", optional = true }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["alloc", "zeroize"], optional = true }
 flutter_rust_bridge = "=2.11.1"
 ovg-mobile-engine = { path = "../ovg-mobile-engine" }
 ovg-local-storage = { path = "../ovg-local-storage" }

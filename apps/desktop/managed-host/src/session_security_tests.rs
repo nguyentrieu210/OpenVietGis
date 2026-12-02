@@ -148,7 +148,21 @@ fn envelope_bytes(envelope: &Value) -> Zeroizing<Vec<u8>> {
 #[test]
 fn valid_signed_fixture_preserves_exact_snapshot_scope_and_anchor() {
     let fixture = Fixture::new();
-    let verified = fixture.verify(&fixture.envelope()).unwrap();
+    let envelope = fixture.envelope();
+    // Fixed v1 wire bytes for the synthetic test key, lease and challenge.
+    assert_eq!(
+        STANDARD.encode(fixture.signer.verifying_key().to_bytes()),
+        "+kg0FH9uaQw2k+/2EzYEZAPNiuKhTzGzxAc1hWkjlWU=",
+    );
+    assert_eq!(
+        envelope["signature"],
+        "v8/MGZvdCozbNUOH+/qn2Fh9T0Y6YTes9JOyESeY/CzNdXYHeWbUCqxDL0GL9fkcthrYwBpJyI2Uf/4XNyF2Cw==",
+    );
+    assert_eq!(
+        envelope["challenge_signature"],
+        "HmZxgs/2ZrZNh8DXsDXpQ2TI8mxzWxVBgawfV4eS6QiBawzO6Joc74zMScnqyVphMyue1Wb6FqvSdiJ5VtB+Aw==",
+    );
+    let verified = fixture.verify(&envelope).unwrap();
     assert_eq!(verified.scope(), &fixture.scope);
     assert_eq!(verified.snapshot().unwrap(), fixture.snapshot.as_slice());
     assert_eq!(verified.anchor.boot_id, fixture.anchor.boot_id);

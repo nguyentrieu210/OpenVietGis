@@ -13,11 +13,11 @@ license = "AGPL-3.0-or-later"
 ovg-managed-mobile = { path = "../../../crates/ovg-managed-mobile" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-ed25519-dalek = "=2.1.1"
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["alloc", "zeroize"] }
 sha2 = "0.10"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4", "serde"] }
-url = "=2.5.4"
+url = "=2.5.9"
 zeroize = "=1.8.1"
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 
