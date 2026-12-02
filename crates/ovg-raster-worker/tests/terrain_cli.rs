@@ -87,36 +87,3 @@ fn rejects_unrenderable_mesh_and_unsupported_reference() {
         assert_eq!(run(&path, false)["error"], error);
     }
 }
-
-#[test]
-#[ignore = "requires the Linux GDAL Python reference; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
-fn projected_grid_matches_reference_when_available() {
-    let reference =
-        std::env::var_os("OVG_TERRAIN_REFERENCE").expect("path to the E09 reference worker");
-    let dir = tempfile::tempdir().unwrap();
-    for (crs, affine) in [
-        (3857, [11800000., 7., 0., 1200040., 0., -11.]),
-        (4326, [106.74, 0.0003, 0., 11.23, 0., -0.0002]),
-        (32648, [660000., 13., 0., 1200040., 0., -17.]),
-        (32748, [660000., 13., 0., 8200040., 0., -17.]),
-    ] {
-        let path = dir.path().join(format!("{crs}.tif"));
-        let mut values: Vec<_> = (0..16).map(|v| v as f64 - 3.).collect();
-        values[0] = -9999.;
-        write_dem(&path, values, crs, affine);
-        let oracle = Command::new("/usr/bin/python3")
-            .arg("-B")
-            .arg(&reference)
-            .arg(&path)
-            .env("OPENBLAS_NUM_THREADS", "1")
-            .output()
-            .unwrap();
-        assert!(
-            oracle.status.success(),
-            "{}",
-            String::from_utf8_lossy(&oracle.stderr)
-        );
-        let expected: Value = serde_json::from_slice(&oracle.stdout).unwrap();
-        assert_eq!(run(&path, true), expected, "EPSG:{crs}");
-    }
-}
