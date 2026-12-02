@@ -370,6 +370,20 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/capabilities:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getEditingCapabilities
+      x-required-permission: project.read
+      description: Negotiation of the editing profiles and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Profiles and limits, content: {application/json: {schema: {type: object, required: [rebase_profiles, limits], properties: {rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}, limits: {type: object, required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features], properties: {max_operations_per_commit: {type: integer}, max_rebase_operations: {type: integer}, max_feature_versions_per_request: {type: integer}, max_offline_package_features: {type: integer}}}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/project-publications:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'

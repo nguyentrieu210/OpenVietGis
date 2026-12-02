@@ -35,6 +35,8 @@ const REVIEWED: &[&str] = &[
     "editing.rs:commit_changeset",
     "editing.rs:branch_write_scope",
     "editing.rs:compute_snap",
+    // Rust-only SPEC 085 capability negotiation: static limits, no tenant data
+    "editing.rs:editing_capabilities",
     // SAFE_GET /access/mine, /access/export/{id}, /access/reviews; SAFE_POST /access/reviews/{id}
     "gis_access.rs:mine",
     "gis_access.rs:export_layer",

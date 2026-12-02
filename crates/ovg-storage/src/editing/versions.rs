@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::{db_error, domain::validate_feature_id, EditError, EditScope, Permission};
 
-const MAX_FEATURES: usize = 500;
+pub const MAX_FEATURES: usize = 500;
 
 impl EditScope<'_> {
     pub async fn feature_versions(
@@ -32,7 +32,7 @@ impl EditScope<'_> {
         if feature_ids.is_empty() || feature_ids.len() > MAX_FEATURES {
             return Err(EditError::validation(
                 "INVALID_FEATURE_SET",
-                "request 1..500 feature IDs",
+                format!("request 1..{MAX_FEATURES} feature IDs"),
             ));
         }
         let mut ids = Vec::with_capacity(feature_ids.len());

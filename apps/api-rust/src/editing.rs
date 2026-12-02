@@ -60,6 +60,10 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route(&format!("{PROJECT}/editing/snap"), post(compute_snap))
         .route(
+            &format!("{PROJECT}/editing/capabilities"),
+            get(editing_capabilities),
+        )
+        .route(
             &format!("{PROJECT}/editing/branches"),
             get(list_branches).post(create_branch),
         )
@@ -245,6 +249,52 @@ async fn list_relations(
     let result = scope.list_relations().await?;
     scope.commit().await?;
     Ok(Json(result))
+}
+
+/// Limits and profiles a client negotiates before it edits. Every number comes from the constant
+/// that enforces it; static values only, so a scoped member may read them.
+async fn editing_capabilities(
+    State(state): State<AppState>,
+    Path((organization, project)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let (mut parts, _) = request.into_parts();
+    let actor = authenticate_actor(&state, &mut parts, &organization).await?;
+    let Some(mut scope) = open(
+        &state,
+        &actor,
+        &organization,
+        &project,
+        Guard::ReadScopedAllowed,
+    )
+    .await?
+    else {
+        return Err(EditError::InvalidRequest.into());
+    };
+    scope.authorize(Permission::Read).await?;
+    scope.commit().await?;
+    Ok(Json(capabilities()))
+}
+
+fn capabilities() -> Value {
+    use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+    use ovg_storage::editing::{
+        COMMIT_MAX_OPERATIONS, FEATURE_VERSIONS_MAX_FEATURES, REBASE_MAX_OPERATIONS,
+    };
+    let rebase_profiles: &[&str] = if cfg!(feature = "spec085-rebase-candidate") {
+        &[ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1]
+    } else {
+        &[]
+    };
+    json!({
+        "rebase_profiles": rebase_profiles,
+        "limits": {
+            "max_operations_per_commit": COMMIT_MAX_OPERATIONS,
+            "max_rebase_operations": REBASE_MAX_OPERATIONS,
+            "max_feature_versions_per_request": FEATURE_VERSIONS_MAX_FEATURES,
+            "max_offline_package_features": ovg_storage::field_packages::MAX_OFFLINE_PACKAGE_FEATURES,
+        },
+    })
 }
 
 async fn create_relation(
@@ -1025,6 +1075,32 @@ impl IntoResponse for Failure {
 #[cfg(test)]
 mod tests {
     use crate::{build_router, AppConfig, AppState};
+
+    #[test]
+    fn capabilities_report_enforced_limits_and_candidate_profiles() {
+        let value = super::capabilities();
+        let profiles = value["rebase_profiles"].as_array().expect("array");
+        let expected = if cfg!(feature = "spec085-rebase-candidate") {
+            2
+        } else {
+            0
+        };
+        assert_eq!(profiles.len(), expected);
+        let limits = &value["limits"];
+        assert_eq!(
+            limits["max_operations_per_commit"],
+            ovg_storage::editing::COMMIT_MAX_OPERATIONS
+        );
+        assert_eq!(
+            limits["max_feature_versions_per_request"],
+            ovg_storage::editing::FEATURE_VERSIONS_MAX_FEATURES
+        );
+        assert_eq!(
+            limits["max_offline_package_features"],
+            ovg_storage::field_packages::MAX_OFFLINE_PACKAGE_FEATURES
+        );
+    }
+
     use axum::body::Body;
     use http::{Request, StatusCode};
     use serde_json::Value;

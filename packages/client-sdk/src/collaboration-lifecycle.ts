@@ -199,6 +199,21 @@ export function getFeatureVersions(
     token, {feature_ids: featureIds});
 }
 
+export interface EditingCapabilities {
+  rebase_profiles: RebasePolicy[];
+  limits: {
+    max_operations_per_commit: number;
+    max_rebase_operations: number;
+    max_feature_versions_per_request: number;
+    max_offline_package_features: number;
+  };
+}
+
+/** Profiles and limits to negotiate before editing; readable by scoped members (static values). */
+export function getEditingCapabilities(client: ApiClient, organization: string, project: string): Promise<EditingCapabilities> {
+  return client.request(projectApiPath(organization, project) + "/editing/capabilities");
+}
+
 // ---- §07 Region management (assignment is never authorization) ----
 
 export interface RegionAssignment {

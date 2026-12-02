@@ -30,6 +30,11 @@ use domain::{
     validate_feature_id, validate_operation_id, FieldDef,
 };
 pub use domain::{snap, EditError, EditOperation, OpType};
+pub use rebase::MAX_OPERATIONS as REBASE_MAX_OPERATIONS;
+pub use versions::MAX_FEATURES as FEATURE_VERSIONS_MAX_FEATURES;
+
+/// Most operations one changeset commit may carry (the commit path enforces this).
+pub const COMMIT_MAX_OPERATIONS: usize = 2000;
 
 use crate::collaboration::{self, Activity, ActivityPosition};
 use crate::{DbPool, TenantTransaction};
@@ -1261,10 +1266,10 @@ impl<'a> EditScope<'a> {
         } else {
             summary
         };
-        if request.operations.len() > 2000 {
+        if request.operations.len() > COMMIT_MAX_OPERATIONS {
             return Err(EditError::validation(
                 "CHANGESET_TOO_LARGE",
-                "changeset exceeds maximum 2000 operations",
+                format!("changeset exceeds maximum {COMMIT_MAX_OPERATIONS} operations"),
             ));
         }
         let digest = request_digest(
