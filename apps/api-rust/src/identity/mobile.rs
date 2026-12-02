@@ -605,7 +605,8 @@ async fn offline_package(
     }
     let package = serde_json::to_vec(&pages).map_err(|_| unavailable())?;
     let now = chrono::Utc::now().timestamp_millis();
-    // Read-only short lease; no edit authority and no cross-session reuse.
+    // Short lease, no cross-session reuse. Edit authority (and the create claim that follows it) is granted only
+    // when the caller asked for it and the device is edit-enrolled, checked above; delete and export are never granted.
     let claims = json!({"version":1,"scope":{"origin":issuer,"issuer":issuer,"subject":actor.user_id,"organization":org,"project":project,"device":actor.device_id,"session":actor.session_id},"key_id":key_id,"package_digest":hex::encode(Sha256::digest(&package)),"permission_epoch":epoch,"issued_ms":now,"expires_ms":now+300_000,"can_edit":input.request_edit,"can_create":input.request_edit,"can_delete":false,"can_export":false});
     let payload = serde_json::to_vec(&claims).map_err(|_| unavailable())?;
     let signature = signer.sign(&payload).to_bytes();
