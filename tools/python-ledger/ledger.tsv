@@ -1,8 +1,8 @@
 # SPEC 085 §02/§10 retained-Python ledger. Validate with ovg-python-ledger --check.
 # Columns (TAB): class, pattern, owner lane, role, next required implementation.
 # Pattern: exact path | "dir/" prefix | "prefix*". First matching rule wins, so keep specific rules first.
-# Class (why the path still exists; there is NO "oracle" class: reference implementations are pinned to the archived
-#   ref backup/085-before-python-retirement-20261202 and are not kept as live source):
+# Class (why the path still exists; reference snapshots are pinned to commit
+#   3d10cf34087548e6461a20d6cef02722c733d0be):
 #   host-mandated          the external host SDK/binding is Python (QGIS PyQGIS, MicroStation V8i COM)
 #   external-engine        a third-party engine reached through Python bindings with no Rust equivalent in the tree
 #   unresolved-dependency  waiting on a named Rust replacement, caller rewire or workflow/owner decision (see next)
@@ -29,9 +29,9 @@ unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/geotiff_
 unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
 unresolved-dependency	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
 external-engine	crates/ovg-processing/src/photogrammetry/windows_worker.rs	03-cad-raster	embedded-worker	Pinned Windows OSGeo4W Python312 (GDAL/rasterio) runtime has no Rust equivalent in the lock; keep as a qualified external engine or add a GDAL-backed native path
-# --- Reference GDAL/NumPy raster workers and their gated tests (lane 03) ---
-unresolved-dependency	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
-unresolved-dependency	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
+# --- FastAPI GDAL/NumPy raster workers and the gated E09 tests (lane 03) ---
+unresolved-dependency	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	production-runtime	FastAPI raster analysis invokes this worker, and persistent raster jobs stage it beside the persistent worker. Retire the FastAPI raster caller after Rust HTTP parity and keep the pinned independent GDAL reference for E09.
+unresolved-dependency	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	production-runtime	FastAPI raster layer store and load invoke this worker. Retire the FastAPI raster caller after Rust HTTP, storage and rollback parity and keep the pinned independent GDAL reference for E09.
 external-engine	crates/ovg-raster-worker/tests/	03-cad-raster	parity-harness	Ignored tests spawn a pinned Debian GDAL/NumPy interpreter; replace with goldens captured once from the archived ref
 # --- QGIS: the plugin API is Python (host-mandated) ---
 host-mandated	integrations/qgis_plugin/	06-tools	host-adapter	None for the Python files: the QGIS plugin API (PyQGIS) is Python. Logic stays in native services; packaged by tools/qgis-packager-rust. Keep the plugin a thin client of the Rust API
