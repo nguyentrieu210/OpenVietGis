@@ -23,7 +23,8 @@ pub struct RasterStretch {
 }
 
 /// Display-only f32 normalization; nodata remains null. The caller retains
-/// original values and georeferencing. Device setup and read errors fail closed.
+/// original values and georeferencing. A missing, lost or failing GPU yields
+/// the CPU result with `used_gpu: false`; only invalid input is an error.
 pub fn stretch_preview(values: &[Option<f32>]) -> Result<RasterStretch> {
     if values.is_empty()
         || values.len() > 262_144
@@ -44,16 +45,30 @@ pub fn stretch_preview(values: &[Option<f32>]) -> Result<RasterStretch> {
         });
     }
     if hi - lo < f32::MIN_POSITIVE {
-        let low = f64::from(lo);
-        let span = f64::from(hi) - low;
-        return Ok(RasterStretch {
-            samples: values
-                .iter()
-                .map(|v| v.map(|x| ((f64::from(x) - low) / span) as f32))
-                .collect(),
-            used_gpu: false,
-        });
+        return Ok(stretch_cpu(values, lo, hi));
     }
+    // Device setup can panic, and a lost device stays poisoned in CubeCL.
+    Ok(std::panic::catch_unwind(|| stretch_gpu(values, lo, hi))
+        .unwrap_or(Err("CUBECL_RUNTIME"))
+        .unwrap_or_else(|code| {
+            eprintln!("{code}: raster display stretch is using the CPU");
+            stretch_cpu(values, lo, hi)
+        }))
+}
+
+fn stretch_cpu(values: &[Option<f32>], lo: f32, hi: f32) -> RasterStretch {
+    let low = f64::from(lo);
+    let span = f64::from(hi) - low;
+    RasterStretch {
+        samples: values
+            .iter()
+            .map(|v| v.map(|x| ((f64::from(x) - low) / span) as f32))
+            .collect(),
+        used_gpu: false,
+    }
+}
+
+fn stretch_gpu(values: &[Option<f32>], lo: f32, hi: f32) -> Result<RasterStretch> {
     // A shader can lower division to a reciprocal and multiplication. Scale
     // extreme ranges by an exact power of two so that reciprocal stays normal
     // on devices that flush subnormal values to zero.
@@ -66,50 +81,47 @@ pub fn stretch_preview(values: &[Option<f32>]) -> Result<RasterStretch> {
     let span = hi * scale - low;
     let input: Vec<f32> = values.iter().map(|v| v.unwrap_or(lo) * scale).collect();
     let len = input.len();
-    let result = std::panic::catch_unwind(|| {
-        // Use the same Windows backend as the CAD preview. Restrict selection
-        // to physical GPU adapters so a software WGPU device is not reported
-        // as hardware acceleration.
-        #[cfg(target_os = "windows")]
-        let select = cubecl::Device::dx12;
-        #[cfg(not(target_os = "windows"))]
-        let select = cubecl::Device::wgpu;
-        let device = select(WgpuDeviceKind::DiscreteGpu(0))
-            .or_else(|_| select(WgpuDeviceKind::IntegratedGpu(0)))
-            .map_err(|_| "CUBECL_GPU_UNAVAILABLE")?;
-        let client = device.client();
-        let in_handle = client.create_from_slice(f32::as_bytes(&input));
-        let out_handle = client.empty(len * core::mem::size_of::<f32>());
-        // Both handles were allocated for exactly len f32 cells. The checked
-        // launch additionally guards each invocation against the output length.
-        normalize::launch(
-            &client,
-            CubeCount::new_1d(len.div_ceil(128) as u32),
-            CubeDim::new_1d(128),
-            unsafe { BufferArg::from_raw_parts(in_handle.clone(), len) },
-            unsafe { BufferArg::from_raw_parts(out_handle.clone(), len) },
-            low,
-            span,
-        );
-        let bytes = client.read_one(out_handle).map_err(|_| "CUBECL_READBACK")?;
-        let output = f32::from_bytes(&bytes);
-        if output.len() != len
-            || output
-                .iter()
-                .any(|v| !v.is_finite() || *v < 0.0 || *v > 1.0)
-        {
-            return Err("CUBECL_OUTPUT");
-        }
-        Ok(RasterStretch {
-            samples: values
-                .iter()
-                .zip(output)
-                .map(|(v, x)| v.map(|_| *x))
-                .collect(),
-            used_gpu: true,
-        })
-    });
-    result.map_err(|_| "CUBECL_RUNTIME")?
+    // Use the same Windows backend as the CAD preview. Restrict selection to
+    // physical GPU adapters so a software WGPU device is not reported as
+    // hardware acceleration.
+    #[cfg(target_os = "windows")]
+    let select = cubecl::Device::dx12;
+    #[cfg(not(target_os = "windows"))]
+    let select = cubecl::Device::wgpu;
+    let device = select(WgpuDeviceKind::DiscreteGpu(0))
+        .or_else(|_| select(WgpuDeviceKind::IntegratedGpu(0)))
+        .map_err(|_| "CUBECL_GPU_UNAVAILABLE")?;
+    let client = device.client();
+    let in_handle = client.create_from_slice(f32::as_bytes(&input));
+    let out_handle = client.empty(len * core::mem::size_of::<f32>());
+    // Both handles were allocated for exactly len f32 cells. The checked
+    // launch additionally guards each invocation against the output length.
+    normalize::launch(
+        &client,
+        CubeCount::new_1d(len.div_ceil(128) as u32),
+        CubeDim::new_1d(128),
+        unsafe { BufferArg::from_raw_parts(in_handle.clone(), len) },
+        unsafe { BufferArg::from_raw_parts(out_handle.clone(), len) },
+        low,
+        span,
+    );
+    let bytes = client.read_one(out_handle).map_err(|_| "CUBECL_READBACK")?;
+    let output = f32::from_bytes(&bytes);
+    if output.len() != len
+        || output
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.0 || *v > 1.0)
+    {
+        return Err("CUBECL_OUTPUT");
+    }
+    Ok(RasterStretch {
+        samples: values
+            .iter()
+            .zip(output)
+            .map(|(v, x)| v.map(|_| *x))
+            .collect(),
+        used_gpu: true,
+    })
 }
 
 #[cfg(test)]

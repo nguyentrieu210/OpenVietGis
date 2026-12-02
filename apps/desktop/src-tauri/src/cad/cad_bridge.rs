@@ -628,14 +628,40 @@ pub async fn native_cad_preview(window:WebviewWindow,u:State<'_,Unified>,handle:
   if serde_json::to_vec(&v).map_err(|_|"INVALID_DXF")?.len()>4*1024*1024{return Err("RESOURCE_LIMIT")}Ok(v)
  })).await
 }
+/// Viewport state of CadPreviewPanel's software canvas.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature="native-vello"),allow(dead_code))]
+pub struct CadGpuView{x:f64,y:f64,zoom:f64,selected:String,hidden:Vec<String>,delta:[f64;2]}
+// Must project exactly like that canvas (600x380 logical at 1.6x), otherwise
+// picking no longer matches the frame. Fits in f64 before reaching the GPU.
+#[cfg(feature="native-vello")]
+fn gpu_shapes(strokes:&[crate::cad_preview::Stroke],v:&CadGpuView)->R<Vec<ovg_native_accelerator_candidates::gpu::Shape>>{
+ if ![v.x,v.y,v.zoom,v.delta[0],v.delta[1]].iter().all(|n|n.is_finite())||v.zoom<=0.{return Err("GPU_PREVIEW_LIMIT")}
+ let mut lo=[f64::INFINITY;2];let mut hi=[f64::NEG_INFINITY;2];
+ for p in strokes.iter().flat_map(|s|s.paths.iter().flatten()){for i in 0..2{lo[i]=lo[i].min(p[i]);hi[i]=hi[i].max(p[i]);}}
+ if !lo[0].is_finite(){return Err("GPU_PREVIEW_EMPTY")}
+ let center=[(lo[0]+hi[0])/2.,(lo[1]+hi[1])/2.];
+ let scale=(560./(hi[0]-lo[0]).max(1e-9)).min(340./(hi[1]-lo[1]).max(1e-9))*v.zoom;
+ let hidden:std::collections::HashSet<&str>=v.hidden.iter().map(String::as_str).collect();
+ Ok(strokes.iter().filter(|s|!hidden.contains(s.layer.as_str())).map(|s|{
+  let selected=s.handle==v.selected;
+  let d=if selected{v.delta}else{[0.;2]};
+  let paths:Vec<Vec<[f64;2]>>=s.paths.iter().map(|ring|ring.iter().map(|p|[
+   1.6*(300.+v.x+(p[0]+d[0]-center[0])*scale),
+   1.6*(190.+v.y-(p[1]+d[1]-center[1])*scale),
+  ]).collect()).collect();
+  ovg_native_accelerator_candidates::gpu::Shape{paths,rgb:if selected{[0xc6,0x5d,0x0c]}else{[0x21,0x6a,0x76]},fill:s.fill}
+ }).collect())
+}
 #[tauri::command]
-pub async fn native_cad_gpu_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<tauri::ipc::Response>{
+pub async fn native_cad_gpu_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,view:CadGpuView)->Reply<tauri::ipc::Response>{
  #[cfg(feature="native-vello")]{
   // Drop the store lock before rendering. Recheck revision before delivery.
   let b=work(window,u.inner().clone(),move|s|{
    let (_,drawing)=s.with(handle,|store|read_cad_preview(store,asset,&expected))?;
-   let paths:Vec<_>=drawing.strokes.into_iter().flat_map(|v|v.paths).collect();
-   let p=ovg_native_accelerator_candidates::gpu::preview_fitted_paths(&paths,960,608)?;
+   let shapes=gpu_shapes(&drawing.strokes,&view)?;
+   let p=ovg_native_accelerator_candidates::gpu::preview_shapes(&shapes,960,608)?;
    s.with(handle,|store|{
     if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=unified::number(&expected)?{return Err("REVISION_CONFLICT")}
     Ok(())
@@ -644,7 +670,7 @@ pub async fn native_cad_gpu_preview(window:WebviewWindow,u:State<'_,Unified>,han
   }).await?;
   Ok(tauri::ipc::Response::new(b))
  }
- #[cfg(not(feature="native-vello"))]{let _=(u,handle,asset,expected);trusted(&window)?;Err("GPU_PREVIEW_NOT_LINKED".into())}
+ #[cfg(not(feature="native-vello"))]{let _=(u,handle,asset,expected,view);trusted(&window)?;Err("GPU_PREVIEW_NOT_LINKED".into())}
 }
 
 #[tauri::command]
