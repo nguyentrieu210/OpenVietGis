@@ -8,9 +8,11 @@ Source integration, not hardware or production qualification.
   records when linked. MVT is retained as an explicit interchange and
   older-host codec, not an intermediate MLT format.
 - Desktop built-in workspace inspection: `native-sandbox` is a default feature.
-  The existing consent, catalog and revision checks precede execution of a bundled
-  import-free Wasmtime guest; the guest receives only typed-layer flags, with fuel
-  and memory limits. External marketplace plugins do not yet execute in Wasmtime.
+  The existing consent, catalog and revision checks precede both commands in a
+  bundled, import-free Wasmtime guest. Workspace summary passes typed-layer flags
+  and schema inspection passes optional field counts. Layer IDs and names stay
+  on the host. Each invocation has its own memory and fuel limits. External
+  marketplace plugins do not yet execute in Wasmtime.
 - `native-vello`: existing DXF preview authority provides a bounded, read-only
   outline frame via wgpu/Vello. No persisted CAD geometry is rounded or rewritten.
   The interactive editing renderer is unchanged.
