@@ -8,7 +8,7 @@
 //!   owners/admins with project.manage and grant management in that organization).
 //!   One test per path family; each stages its own uniquely named project.
 use ovg_storage::editing::{EditScope, Guard, Permission};
-use ovg_storage::migrations::{run, Direction, RevisionSet, Target};
+use ovg_storage::migrations::{database_name, run, Direction, Policy, RevisionSet, Target};
 use ovg_storage::tenancy::{GrantInput, PublishInput, TenantTx};
 use ovg_storage::{DbPool, DbPoolConfig};
 use sqlx::{Connection, PgConnection};
@@ -42,7 +42,11 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     let table = "ovg085_publish_test_version";
     let mut conn = PgConnection::connect(&url).await.expect("connect");
     let head = Target::Revision("0069_project_publish_lineage".into());
-    run(&mut conn, &set, table, Direction::Up, &head, true).await.expect("upgrade to 0069");
+    // The scratch URL need not be the dev compose database, so the downgrade is confirmed
+    // with the database name (the `--allow-destructive` equivalent), as in spec085_migration_runner.
+    let confirm = database_name(&url).expect("database name");
+    let policy = Policy::new(Some("test".into()), &url, Some(confirm)).expect("policy");
+    run(&mut conn, &set, table, Direction::Up, &head, true, &policy).await.expect("upgrade to 0069");
 
     // Seed: one organization; a settled and two staged projects sharing a slug. The partial
     // unique index must allow exactly this; the full constraint must not exist yet.
@@ -82,7 +86,9 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     assert!(duplicate_settled.is_err(), "two settled projects must still not share a slug");
 
     let base = Target::Revision("0068_branch_review_lifecycle".into());
-    run(&mut conn, &set, table, Direction::Down, &base, true).await.expect("downgrade to 0068");
+    run(&mut conn, &set, table, Direction::Down, &base, true, &policy)
+        .await
+        .expect("downgrade to 0068");
 
     // Staged rows are retired with a unique slug, never deleted; the settled one is untouched.
     let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
@@ -121,7 +127,7 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     assert!(full_constraint, "the full slug constraint must be restored");
 
     // And it applies again on the retired data.
-    run(&mut conn, &set, table, Direction::Up, &head, true).await.expect("re-upgrade");
+    run(&mut conn, &set, table, Direction::Up, &head, true, &policy).await.expect("re-upgrade");
 }
 
 // ---- staged visibility ----------------------------------------------------------------
