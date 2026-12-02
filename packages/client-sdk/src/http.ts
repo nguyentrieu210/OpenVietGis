@@ -29,6 +29,22 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 
+  /**
+   * The server refused for a transient reason (429 rate limit, 503 lock or statement
+   * timeout) and changed nothing: the same request, with the same operation ID, may be
+   * repeated by the caller. The client itself never retries.
+   */
+  get retryable(): boolean {
+    return this.status === 429 || this.status === 503;
+  }
+
+  /** Seconds from a numeric Retry-After header, if present and sane. */
+  get retryAfterSeconds(): number | undefined {
+    const header = this.response.headers.get("retry-after");
+    const value = header === null || header.trim() === "" ? Number.NaN : Number(header);
+    return Number.isInteger(value) && value >= 0 && value <= 3600 ? value : undefined;
+  }
+
   /** Parse a clone once; retain the original response for compatibility. */
   readPayload(): Promise<ApiErrorPayload> {
     return this.parsedPayload ??= this.parsePayload();

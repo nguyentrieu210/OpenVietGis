@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 import {ApiClient, ApiError} from "../src/http";
 import {
   abortProjectPublication, cloneProject, commitProjectPublication, featureIdsDigest, getProjectLineage,
-  getProjectPublication, listProjectPublications, stageProjectPublication,
+  getProjectPublication, isRetryableLifecycleError, listProjectPublications, stageProjectPublication,
 } from "../src/project-lifecycle";
 
 const org = "https://example.test/api/v1/organizations/org";
@@ -54,6 +54,39 @@ describe("project publish, clone and lineage callers (SPEC 085 section 04A)", ()
     const failure = await commitProjectPublication(client, "org", "p1", "csrf", []).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiError);
     expect(await (failure as ApiError).readPayload()).toMatchObject({code: "PUBLICATION_INVENTORY_MISMATCH"});
+  });
+
+  it("429 and 503 are retryable and expose Retry-After; the client never retries on its own", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json(
+      {code: "RATE_LIMITED", message: "slow down"}, {status: 429, headers: {"retry-after": "60"}}));
+    const client = new ApiClient({baseUrl: "https://example.test/api/v1", fetchImpl: fetchMock});
+    const rate = await cloneProject(client, "org", "pr", "csrf", {operation_id: "op", name: "C", slug: "c"})
+      .catch((error: unknown) => error);
+    expect(rate).toBeInstanceOf(ApiError);
+    expect((rate as ApiError).retryable).toBe(true);
+    expect((rate as ApiError).retryAfterSeconds).toBe(60);
+    expect(await isRetryableLifecycleError(rate)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    for (const code of ["LIFECYCLE_BUSY", "LIFECYCLE_TIMEOUT"]) {
+      const busy = recorder(503, {code, message: "retry"});
+      const failure = await commitProjectPublication(busy.client, "org", "p1", "csrf", [])
+        .catch((error: unknown) => error);
+      expect((failure as ApiError).retryable).toBe(true);
+      expect(await isRetryableLifecycleError(failure)).toBe(true);
+      expect(busy.fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("conflicts and plain errors are not retryable", async () => {
+    const slug = recorder(409, {code: "PROJECT_SLUG_EXISTS", message: "taken"});
+    const failure = await stageProjectPublication(slug.client, "org", "csrf", {
+      operation_id: "op", name: "n", slug: "s", origin_ref: "r", manifest: {layers: []},
+    }).catch((error: unknown) => error);
+    expect((failure as ApiError).retryable).toBe(false);
+    expect((failure as ApiError).retryAfterSeconds).toBeUndefined();
+    expect(await isRetryableLifecycleError(failure)).toBe(false);
+    expect(await isRetryableLifecycleError(new Error("network"))).toBe(false);
   });
 
   it("featureIdsDigest is order independent and matches the server's definition", async () => {
