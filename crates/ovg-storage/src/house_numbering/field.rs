@@ -253,7 +253,13 @@ pub async fn review_survey(
     Ok(result)
 }
 
-pub async fn progress(read: &mut ProjectRead<'_>) -> Result<Value, AppError> {
+/// Latest survey per building as `(building_id, condition, state)`. `summarize` is the
+/// module-owned `summarize_progress` (storage cannot depend on a vertical module); it
+/// receives `removed` mapped to `other` and the nonnegative target (absent when zero).
+pub async fn progress<F>(read: &mut ProjectRead<'_>, summarize: F) -> Result<Value, AppError>
+where
+    F: Fn(&[(String, String, String)], Option<i64>) -> Result<Value, String>,
+{
     let target: i64 = sqlx::query_scalar(
         "SELECT COALESCE(sum(target_count),0)::bigint
          FROM house_numbering.assignments
@@ -266,7 +272,7 @@ pub async fn progress(read: &mut ProjectRead<'_>) -> Result<Value, AppError> {
     .await
     .map_err(db_error)?;
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (building_id) condition,state
+        "SELECT DISTINCT ON (building_id) building_id,condition,state
          FROM house_numbering.surveys
          WHERE organization_id=$1 AND project_id=$2 AND building_id IS NOT NULL
          ORDER BY building_id,updated_at DESC,id DESC",
@@ -276,39 +282,25 @@ pub async fn progress(read: &mut ProjectRead<'_>) -> Result<Value, AppError> {
     .fetch_all(&mut **read.transaction())
     .await
     .map_err(db_error)?;
-    let (mut positions, mut houses, mut vacant, mut other, mut removed, mut pending) =
-        (0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64);
+    let (mut surveys, mut removed, mut pending) = (Vec::with_capacity(rows.len()), 0_i64, 0_i64);
     for row in &rows {
+        let building: Uuid = row.try_get("building_id").map_err(db_error)?;
         let condition: String = row.try_get("condition").map_err(db_error)?;
         let state: String = row.try_get("state").map_err(db_error)?;
-        if state == "submitted" {
-            pending += 1;
-        }
-        if state != "accepted" {
-            continue;
-        }
-        positions += 1;
-        match condition.as_str() {
-            "house" => houses += 1,
-            "vacant" => vacant += 1,
-            "removed" => {
-                other += 1;
-                removed += 1;
-            }
-            _ => other += 1,
-        }
+        pending += i64::from(state == "submitted");
+        removed += i64::from(state == "accepted" && condition == "removed");
+        let condition = if condition == "removed" {
+            "other".to_owned()
+        } else {
+            condition
+        };
+        surveys.push((building.to_string(), condition, state));
     }
-    #[allow(clippy::cast_precision_loss)]
-    let completion = (target != 0).then(|| positions as f64 / target as f64 * 100.0);
-    Ok(json!({
-        "positions": positions,
-        "houses": houses,
-        "vacant": vacant,
-        "other": other,
-        "completion": completion,
-        "removed": removed,
-        "submitted_pending": pending,
-    }))
+    let mut summary = summarize(&surveys, (target != 0).then_some(target))
+        .map_err(|message| AppError::validation("VALIDATION_ERROR", message))?;
+    summary["removed"] = json!(removed);
+    summary["submitted_pending"] = json!(pending);
+    Ok(summary)
 }
 
 /// Scoped progress detail, matching the oracle's current-number and latest-survey

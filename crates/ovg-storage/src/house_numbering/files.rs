@@ -50,6 +50,8 @@ pub struct ImportEvidence<'a> {
     pub rows: &'a [Value],
     pub row_numbers: Option<&'a [u32]>,
     pub artifact_id: Uuid,
+    /// Module-owned `validate_import_counts` (storage cannot depend on a vertical module).
+    pub validate_counts: fn(i64, i64, i64) -> Result<i64, String>,
 }
 
 fn value_text(v: &Value) -> Option<String> {
@@ -151,7 +153,10 @@ pub async fn stage_evidence(
     mapping["encoding"] = input.encoding.clone();
     let read_count =
         i64::try_from(input.rows.len()).map_err(|_| AppError::internal("import count overflow"))?;
-    let rejected_count = read_count - accepted;
+    let rejected_count =
+        i64::try_from(rejected.len()).map_err(|_| AppError::internal("import count overflow"))?;
+    (input.validate_counts)(read_count, accepted, rejected_count)
+        .map_err(|message| AppError::validation("VALIDATION_ERROR", message))?;
     let row = sqlx::query("WITH inserted AS (
         INSERT INTO house_numbering.import_batches
         (id,organization_id,project_id,source_fingerprint,source_name,source_crs,mapping,read_count,accepted_count,rejected_count,original_artifact_id,status,created_by_actor_id,created_at,committed_at)
@@ -287,19 +292,13 @@ pub async fn packet_data(
     Ok((p, rows.iter().map(wire).collect::<Result<Vec<_>, _>>()?))
 }
 
-const PUBLIC_FIELDS: [&str; 11] = [
-    "building_id",
-    "house_number",
-    "old_number",
-    "proposed_number",
-    "approved_number",
-    "route_name",
-    "area_name",
-    "parcel_number",
-    "sheet_number",
-    "state",
-    "crs",
-];
+/// Module-owned public-export allowlist and record filter (`is_public_export_field`,
+/// `public_export_record`); storage cannot depend on a vertical module.
+#[derive(Clone, Copy)]
+pub struct PublicExportPolicy {
+    pub allows: fn(&str) -> bool,
+    pub record: fn(&Map<String, Value>) -> Map<String, Value>,
+}
 
 pub async fn export_rows(
     read: &mut ProjectRead<'_>,
@@ -307,11 +306,12 @@ pub async fn export_rows(
     fields: &[String],
     private: bool,
     purpose: &str,
+    public: PublicExportPolicy,
 ) -> Result<(Vec<Value>, String), AppError> {
     if !private {
         let mut unknown: Vec<_> = fields
             .iter()
-            .filter(|f| !PUBLIC_FIELDS.contains(&f.as_str()))
+            .filter(|f| !(public.allows)(f))
             .cloned()
             .collect();
         unknown.sort();
@@ -409,13 +409,11 @@ pub async fn export_rows(
             .unwrap_or_default();
         }
         for item in base {
-            let mut record = Map::new();
-            for key in fields {
-                let value = item[key].clone();
-                if value.is_null() || value.is_string() || value.is_i64() {
-                    record.insert(key.clone(), value);
-                }
-            }
+            let source: Map<String, Value> = fields
+                .iter()
+                .map(|key| (key.clone(), item[key].clone()))
+                .collect();
+            let mut record = (public.record)(&source);
             for key in ["_geometry", "_native_x", "_native_y", "_native_crs"] {
                 record.insert(key.to_owned(), item[key].clone());
             }

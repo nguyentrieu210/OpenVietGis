@@ -437,85 +437,6 @@ pub fn classify_unlinked_reconciliation(
     Ok("certificate_unmatched")
 }
 
-/// Port of `preview_shift`: proposed numbers only, all-or-nothing. Returns
-/// `(address id, new number)` in input order; the inputs are never modified.
-pub fn preview_shift(
-    addresses: &[Address],
-    start_measure: f64,
-    side: &str,
-    rule: &Rule,
-    prefix: &str,
-    steps: i64,
-) -> Result<Vec<(String, String)>, DomainError> {
-    let parity = rule.parity(side)?;
-    finite(start_measure, "start_measure")?;
-    if start_measure < 0.0 || steps == 0 {
-        return Err(DomainError::new("invalid shift operation"));
-    }
-    let prefix = route_prefix(prefix)?;
-    let ids: HashSet<&str> = addresses.iter().map(|row| row.id.as_str()).collect();
-    if ids.len() != addresses.len() {
-        return Err(DomainError::new("duplicate address ID"));
-    }
-    let style = rule.suffix_style.as_str();
-    let mut changed: Vec<(String, String)> = Vec::new();
-    for row in addresses {
-        if row.side != side || row.measure < start_measure || row.state != "proposed" {
-            continue;
-        }
-        let Some((base, rank)) = parse_number(&row.number, &prefix, style) else {
-            return Err(DomainError::new("cannot shift inconsistent raw number"));
-        };
-        if base % 2 != parity {
-            return Err(DomainError::new("cannot shift inconsistent raw number"));
-        }
-        let new_base = steps
-            .checked_mul(2)
-            .and_then(|delta| base.checked_add(delta))
-            .ok_or_else(|| DomainError::new("invalid shift operation"))?;
-        if new_base <= 0 {
-            return Err(DomainError::new("shift crosses first house number"));
-        }
-        changed.push((
-            row.id.clone(),
-            format_number(new_base, rank, &prefix, style),
-        ));
-    }
-    let effective_number = |row: &Address| -> String {
-        changed
-            .iter()
-            .find(|(id, _)| *id == row.id)
-            .map_or_else(|| row.number.clone(), |(_, number)| number.clone())
-    };
-    let effective: Vec<String> = addresses.iter().map(effective_number).collect();
-    if effective.iter().collect::<HashSet<_>>().len() != effective.len() {
-        return Err(DomainError::new(
-            "shift would duplicate or overwrite occupied number",
-        ));
-    }
-    let order_error = || DomainError::new("shift would violate route anchor order");
-    let mut anchors: Vec<&Address> = addresses
-        .iter()
-        .filter(|row| row.side == side && row.state != "reserved")
-        .collect();
-    anchors.sort_by(|a, b| {
-        a.measure
-            .partial_cmp(&b.measure)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let mut previous: Option<((i64, i64), f64)> = None;
-    for row in anchors {
-        let value = parse_number(&effective_number(row), &prefix, style)
-            .filter(|value| value.0 % 2 == parity)
-            .ok_or_else(order_error)?;
-        if previous.is_some_and(|(last, measure)| value <= last || row.measure == measure) {
-            return Err(order_error());
-        }
-        previous = Some((value, row.measure));
-    }
-    Ok(changed)
-}
-
 /// Port of `proposal_transition`: legal state change only. The adapter still
 /// enforces actor, revision and uniqueness constraints.
 pub fn proposal_transition(
@@ -647,6 +568,11 @@ const SAFE_EXPORT_FIELDS: &[&str] = &[
     "state",
     "crs",
 ];
+
+/// Whether `field` may appear in a public (non-private) export.
+pub fn is_public_export_field(field: &str) -> bool {
+    SAFE_EXPORT_FIELDS.contains(&field)
+}
 
 /// Port of `public_export_record`: allowlisted flat scalar fields only (null,
 /// string or integer; nested, boolean and float values are dropped).
@@ -1004,38 +930,6 @@ mod tests {
         assert_eq!(matched(&candidates, Some("old1"), Some("100")), None);
     }
 
-    fn addr(id: &str, number: &str, measure: f64, state: &str) -> Address {
-        Address::new(id, number, measure, "right", state).unwrap()
-    }
-
-    #[test]
-    fn shift_protects_locked_and_is_pure() {
-        // `left_odd` rule: the right side carries even numbers.
-        let r = Rule::new("v1", true, "letters", 150.0, None).unwrap();
-        let rows = vec![
-            addr("x", "100", 10.0, "proposed"),
-            addr("y", "102", 20.0, "proposed"),
-            addr("z", "106", 50.0, "approved"),
-        ];
-        assert_eq!(
-            preview_shift(&rows, 15.0, "right", &r, "", 1).unwrap(),
-            vec![("y".to_owned(), "104".to_owned())]
-        );
-        assert_eq!(rows[1].number, "102");
-        let blocked = vec![
-            rows[0].clone(),
-            rows[1].clone(),
-            addr("z", "104", 50.0, "approved"),
-        ];
-        assert!(preview_shift(&blocked, 15.0, "right", &r, "", 1).is_err());
-        assert!(preview_shift(&rows, 15.0, "right", &r, "", 0).is_err());
-        assert!(preview_shift(&rows, -1.0, "right", &r, "", 1).is_err());
-        // The first proposed number may not shift to zero or below.
-        let low = vec![addr("a", "2", 10.0, "proposed")];
-        assert!(preview_shift(&low, 0.0, "right", &r, "", -1).is_err());
-        assert!(preview_shift(&low, 0.0, "right", &r, "", i64::MAX).is_err());
-    }
-
     #[test]
     fn proposal_transitions_require_reviewer_authority_and_reason() {
         let official = Rule::new("official", true, "letters", 150.0, Some("ref")).unwrap();
@@ -1143,6 +1037,8 @@ mod tests {
             keys,
             ["house_number", "parcel_number", "route_name", "state"]
         );
+        assert!(is_public_export_field("house_number") && is_public_export_field("crs"));
+        assert!(!is_public_export_field("cccd") && !is_public_export_field("_geometry"));
         let nested = serde_json::json!({"house_number": {"cccd": "secret"}});
         assert!(public_export_record(nested.as_object().unwrap()).is_empty());
         let official = Rule::new("v", true, "letters", 150.0, Some("ref")).unwrap();

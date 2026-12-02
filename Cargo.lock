@@ -1283,6 +1283,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovg-module-land-asset"
+version = "0.2.0"
+dependencies = [
+ "ovg-core",
+ "ovg-module-sdk",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "ovg-module-sdk"
 version = "0.2.0"
 dependencies = [
