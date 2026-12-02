@@ -2,6 +2,7 @@
 use ovg_storage::{identity, mobile_identity as mobile, DbPool, DbPoolConfig};
 use uuid::Uuid;
 #[tokio::test]
+#[ignore = "requires the isolated fixture database (spec073-wave4-identity runs it)"]
 async fn grant_rotation_reuse_and_revocation() {
     let url =
         std::env::var("OVG_MOBILE_IDENTITY_TEST_DATABASE_URL").expect("isolated test DB required");
