@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use sqlx::PgConnection;
 
 use super::{
-    load_verified, run, validate_table_name, Direction, MigrationError, Report, Result, Target,
+    load_verified, run, validate_table_name, Direction, MigrationError, Policy, Report, Result,
+    Target,
 };
 
 pub const SQL_SUBDIR: &str = "migrations/sql";
@@ -36,19 +37,43 @@ pub fn version_table(key: &str) -> String {
     format!("{VERSION_TABLE_PREFIX}{key}")
 }
 
+/// Resolve symlinks and `..`, and require the result to stay inside `root` (already
+/// canonical). A module may not reach outside the modules directory, nor its own
+/// directory for its manifest and SQL history.
+fn confined(root: &Path, path: &Path) -> Result<PathBuf> {
+    let real = path
+        .canonicalize()
+        .map_err(|e| MigrationError::new(format!("{}: {e}", path.display())))?;
+    if real.starts_with(root) {
+        Ok(real)
+    } else {
+        Err(MigrationError::new(format!(
+            "{} resolves outside {}; refusing",
+            path.display(),
+            root.display()
+        )))
+    }
+}
+
 /// Modules under `modules_dir`, sorted by directory name. A directory without a
 /// manifest or without a SQL history is not a migrating module and is skipped; a
-/// manifest whose `extension_key` is not the directory name is refused.
+/// manifest whose `extension_key` is not the directory name is refused, and so is any
+/// module (or its manifest / SQL directory) that resolves outside `modules_dir`.
 pub fn discover(modules_dir: &Path) -> Result<Vec<ModuleMigrations>> {
     let io = |e: std::io::Error| MigrationError::new(format!("{}: {e}", modules_dir.display()));
+    let root = modules_dir.canonicalize().map_err(io)?;
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(modules_dir).map_err(io)? {
+    for entry in std::fs::read_dir(&root).map_err(io)? {
         let path = entry.map_err(io)?.path();
-        let manifest = path.join("manifest.json");
-        let dir = path.join(SQL_SUBDIR);
-        if !path.is_dir() || !manifest.is_file() || !dir.is_dir() {
+        if !path.is_dir()
+            || !path.join("manifest.json").is_file()
+            || !path.join(SQL_SUBDIR).is_dir()
+        {
             continue;
         }
+        let module_dir = confined(&root, &path)?;
+        let manifest = confined(&module_dir, &path.join("manifest.json"))?;
+        let dir = confined(&module_dir, &path.join(SQL_SUBDIR))?;
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -99,12 +124,22 @@ pub async fn run_module(
     direction: Direction,
     target: &Target,
     apply: bool,
+    policy: &Policy,
 ) -> Result<Report> {
     let (set, _) = load_verified(&module.dir)?;
     if direction == Direction::Up {
         require_core_contract(conn).await?;
     }
-    run(conn, &set, &module.version_table, direction, target, apply).await
+    run(
+        conn,
+        &set,
+        &module.version_table,
+        direction,
+        target,
+        apply,
+        policy,
+    )
+    .await
 }
 
 /// Argument vector for the historical per-module Python entry point (the Alembic
@@ -196,6 +231,62 @@ mod tests {
         let scratch = Scratch::new();
         scratch.module("alpha", Some("not json"), true);
         assert!(discover(&scratch.0).is_err());
+    }
+
+    #[test]
+    fn confinement_refuses_paths_that_leave_the_root() {
+        let scratch = Scratch::new();
+        let root = scratch.0.join("modules");
+        let outside = scratch.0.join("outside");
+        std::fs::create_dir_all(root.join("inside")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let root = root.canonicalize().unwrap();
+        assert!(confined(&root, &root.join("inside")).is_ok());
+        // A `..` hop out of the root resolves outside it.
+        assert!(confined(&root, &root.join("inside/../../outside")).is_err());
+        assert!(confined(&root, &root.join("missing")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_module_symlinked_outside_the_modules_dir_is_refused() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new();
+        let modules = scratch.0.join("modules");
+        std::fs::create_dir_all(&modules).unwrap();
+        // The whole module directory is a link to somewhere else.
+        let elsewhere = scratch.0.join("elsewhere/evil");
+        std::fs::create_dir_all(elsewhere.join(SQL_SUBDIR)).unwrap();
+        std::fs::write(
+            elsewhere.join("manifest.json"),
+            r#"{"extension_key":"evil"}"#,
+        )
+        .unwrap();
+        symlink(&elsewhere, modules.join("evil")).unwrap();
+        assert!(discover(&modules).is_err());
+        // Only the SQL history is a link out of an otherwise ordinary module.
+        let scratch = Scratch::new();
+        let modules = scratch.0.join("modules");
+        let sneaky = modules.join("sneaky");
+        std::fs::create_dir_all(sneaky.join("migrations")).unwrap();
+        std::fs::write(
+            sneaky.join("manifest.json"),
+            r#"{"extension_key":"sneaky"}"#,
+        )
+        .unwrap();
+        let outside = scratch.0.join("outside-sql");
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, sneaky.join(SQL_SUBDIR)).unwrap();
+        assert!(discover(&modules).is_err());
+        // A link that stays inside the module is fine.
+        let scratch = Scratch::new();
+        let modules = scratch.0.join("modules");
+        let fine = modules.join("fine");
+        std::fs::create_dir_all(fine.join("real-sql")).unwrap();
+        std::fs::create_dir_all(fine.join("migrations")).unwrap();
+        std::fs::write(fine.join("manifest.json"), r#"{"extension_key":"fine"}"#).unwrap();
+        symlink(fine.join("real-sql"), fine.join(SQL_SUBDIR)).unwrap();
+        assert_eq!(discover(&modules).unwrap().len(), 1);
     }
 
     #[test]

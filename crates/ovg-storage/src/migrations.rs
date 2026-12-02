@@ -150,25 +150,185 @@ fn check_script(id: &str, sql: &str) -> Result<()> {
             "revision {id}: unfinished converter draft (TODO marker)"
         )));
     }
-    for line in sql.lines() {
-        let word = line
-            .trim()
-            .trim_end_matches(';')
-            .trim()
-            .to_ascii_uppercase();
-        let bad = line.trim_start().starts_with('\\')
-            || matches!(
-                word.as_str(),
-                "COMMIT" | "ROLLBACK" | "ABORT" | "START TRANSACTION" | "BEGIN TRANSACTION"
-            )
-            || line.trim().eq_ignore_ascii_case("BEGIN;");
+    let statements = leading_words(sql).map_err(|why| {
+        MigrationError::new(format!("revision {id}: cannot scan the script: {why}"))
+    })?;
+    for words in &statements {
+        let at = |i: usize| words.get(i).map(String::as_str);
+        let bad = match at(0) {
+            Some(
+                "COMMIT" | "ROLLBACK" | "END" | "ABORT" | "BEGIN" | "START" | "SAVEPOINT"
+                | "RELEASE",
+            ) => true,
+            Some("PREPARE") => at(1) == Some("TRANSACTION"),
+            Some("SET") => {
+                at(1) == Some("TRANSACTION")
+                    || (at(1) == Some("SESSION") && at(2) == Some("CHARACTERISTICS"))
+            }
+            _ => false,
+        };
         if bad {
             return Err(MigrationError::new(format!(
-                "revision {id}: transaction control or psql meta command is not allowed"
+                "revision {id}: transaction control is not allowed in a migration (the runner owns the transaction)"
             )));
         }
     }
     Ok(())
+}
+
+/// The first (up to three) upper-cased words of every TOP-LEVEL statement of `sql`.
+/// Statements end at a semicolon that is not inside a single-quoted string (plain or
+/// `E''`), a double-quoted identifier, a dollar-quoted body, a `--` comment or a nested
+/// `/* */` comment. A backslash outside quotes and comments is a psql meta command
+/// (never valid server SQL) and is refused, as is anything left unterminated.
+/// Quoted things count as one placeholder word so they can never look like a keyword.
+/// Limit: `CREATE FUNCTION ... BEGIN ATOMIC ...; END` splits inside the body and is
+/// refused (fail closed); write such bodies as dollar-quoted PL/pgSQL.
+fn leading_words(sql: &str) -> std::result::Result<Vec<Vec<String>>, String> {
+    fn ident(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+    }
+    fn finish(word: &mut String, words: &mut Vec<String>) {
+        if !word.is_empty() {
+            if words.len() < 3 {
+                words.push(std::mem::take(word));
+            } else {
+                word.clear();
+            }
+        }
+    }
+    fn placeholder(word: &mut String, words: &mut Vec<String>) {
+        finish(word, words);
+        if words.len() < 3 {
+            words.push("?".to_owned());
+        }
+    }
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut statements = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut i = 0;
+    while i < n {
+        let c = b[i];
+        match c {
+            b' ' | b'\t' | b'\r' | b'\n' | 0x0c => {
+                finish(&mut word, &mut words);
+                i += 1;
+            }
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                finish(&mut word, &mut words);
+                while i < n && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                finish(&mut word, &mut words);
+                let mut depth = 1_usize;
+                i += 2;
+                while depth > 0 {
+                    if i + 1 >= n {
+                        return Err("unterminated /* comment".into());
+                    }
+                    if b[i] == b'/' && b[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if b[i] == b'*' && b[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'\'' => {
+                // E'...' honours backslash escapes; a plain string does not.
+                let escape = i > 0
+                    && matches!(b[i - 1], b'e' | b'E')
+                    && (i < 2 || !ident(b[i - 2]) && b[i - 2] != b'$');
+                word.clear();
+                if words.len() < 3 {
+                    words.push("?".to_owned());
+                }
+                i += 1;
+                loop {
+                    if i >= n {
+                        return Err("unterminated string literal".into());
+                    }
+                    if escape && b[i] == b'\\' {
+                        i += 2;
+                    } else if b[i] == b'\'' {
+                        if b.get(i + 1) == Some(&b'\'') {
+                            i += 2;
+                        } else {
+                            i += 1;
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'"' => {
+                placeholder(&mut word, &mut words);
+                i += 1;
+                loop {
+                    if i >= n {
+                        return Err("unterminated quoted identifier".into());
+                    }
+                    if b[i] == b'"' {
+                        if b.get(i + 1) == Some(&b'"') {
+                            i += 2;
+                        } else {
+                            i += 1;
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'$' if i == 0 || !ident(b[i - 1]) => {
+                // Dollar quote: $$ or $tag$ (a tag cannot start with a digit).
+                let mut j = i + 1;
+                while j < n && ident(b[j]) && !(j == i + 1 && b[j].is_ascii_digit()) {
+                    j += 1;
+                }
+                if j < n && b[j] == b'$' {
+                    let tag = &sql[i..=j];
+                    placeholder(&mut word, &mut words);
+                    match sql[j + 1..].find(tag) {
+                        Some(offset) => i = j + 1 + offset + tag.len(),
+                        None => return Err("unterminated dollar-quoted body".into()),
+                    }
+                } else {
+                    placeholder(&mut word, &mut words);
+                    i += 1;
+                }
+            }
+            b';' => {
+                finish(&mut word, &mut words);
+                if !words.is_empty() {
+                    statements.push(std::mem::take(&mut words));
+                }
+                i += 1;
+            }
+            b'\\' => return Err("backslash outside a quoted string (psql meta command)".into()),
+            _ if ident(c) || c == b'$' => {
+                word.push(char::from(c.to_ascii_uppercase()));
+                i += 1;
+            }
+            _ => {
+                placeholder(&mut word, &mut words);
+                i += 1;
+            }
+        }
+    }
+    finish(&mut word, &mut words);
+    if !words.is_empty() {
+        statements.push(words);
+    }
+    Ok(statements)
 }
 
 impl Revision {
@@ -715,22 +875,29 @@ pub fn load_verified(dir: &Path) -> Result<(RevisionSet, Lock)> {
     Ok((set, lock))
 }
 
-/// Owner/migration connection URL, with the Python settings' rules: production
-/// needs the explicit migration URL; the restricted runtime role never migrates.
+/// Only the exact values `development` and `test` are a local scratch context. Anything
+/// else (unset, `production`, a typo such as `prod` or `Production`) is treated as real.
+pub fn is_dev_or_test(environment: Option<&str>) -> bool {
+    matches!(environment, Some("development" | "test"))
+}
+
+/// Owner/migration connection URL, failing closed: only `development`/`test` may fall back
+/// to OPENVIETGIS_DATABASE_URL / DATABASE_URL; every other environment value needs the
+/// explicit migration URL. The restricted runtime role never migrates.
 pub fn database_url_from_env(get: impl Fn(&str) -> Option<String>) -> Result<String> {
     let non_empty = |name: &str| get(name).filter(|v| !v.is_empty());
-    let production = get("OPENVIETGIS_ENVIRONMENT").as_deref() == Some("production");
-    let raw = match non_empty("OPENVIETGIS_MIGRATION_DATABASE_URL") {
-        Some(url) => url,
-        None if production => {
-            return Err(MigrationError::new(
-                "production migrations require OPENVIETGIS_MIGRATION_DATABASE_URL",
-            ))
-        }
-        None => non_empty("OPENVIETGIS_DATABASE_URL")
-            .or_else(|| non_empty("DATABASE_URL"))
-            .ok_or_else(|| MigrationError::new("no migration database URL is configured"))?,
-    };
+    let local = is_dev_or_test(get("OPENVIETGIS_ENVIRONMENT").as_deref());
+    let raw =
+        match non_empty("OPENVIETGIS_MIGRATION_DATABASE_URL") {
+            Some(url) => url,
+            None if !local => return Err(MigrationError::new(
+                "OPENVIETGIS_MIGRATION_DATABASE_URL is required unless OPENVIETGIS_ENVIRONMENT \
+                 is exactly development or test",
+            )),
+            None => non_empty("OPENVIETGIS_DATABASE_URL")
+                .or_else(|| non_empty("DATABASE_URL"))
+                .ok_or_else(|| MigrationError::new("no migration database URL is configured"))?,
+        };
     // SQLAlchemy URLs carry a driver suffix that libpq style parsers reject.
     let url = raw.replacen("postgresql+psycopg://", "postgresql://", 1);
     let options = PgConnectOptions::from_str(&url)
@@ -741,6 +908,60 @@ pub fn database_url_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Str
         ));
     }
     Ok(url)
+}
+
+/// Database name of a migration URL (for the destructive-downgrade confirmation).
+pub fn database_name(url: &str) -> Result<String> {
+    let options = PgConnectOptions::from_str(url)
+        .map_err(|_| MigrationError::new("migration database URL is invalid"))?;
+    options
+        .get_database()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| MigrationError::new("migration database URL names no database"))
+}
+
+/// What a run may destroy. A downgrade outside `development`/`test` needs the caller to
+/// name the database it means to roll back (`--allow-destructive <database name>`).
+#[derive(Clone, Debug, Default)]
+pub struct Policy {
+    /// OPENVIETGIS_ENVIRONMENT as given; only the exact dev/test values relax the rule.
+    pub environment: Option<String>,
+    /// Database name taken from the migration URL (never the URL itself).
+    pub database: Option<String>,
+    pub allow_destructive: Option<String>,
+}
+
+impl Policy {
+    pub fn new(
+        environment: Option<String>,
+        url: &str,
+        allow_destructive: Option<String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            environment,
+            database: Some(database_name(url)?),
+            allow_destructive,
+        })
+    }
+
+    /// Refuse unless dev/test or the confirmation equals the URL's database name. The
+    /// message never carries the URL.
+    pub fn authorize_destructive(&self) -> Result<()> {
+        if is_dev_or_test(self.environment.as_deref()) {
+            return Ok(());
+        }
+        match (&self.database, &self.allow_destructive) {
+            (Some(database), Some(allowed)) if !database.is_empty() && database == allowed => {
+                Ok(())
+            }
+            _ => Err(MigrationError::new(
+                "refused: a downgrade outside OPENVIETGIS_ENVIRONMENT=development|test needs \
+                 --allow-destructive <database name>, and the value must equal the database \
+                 name of the migration URL",
+            )),
+        }
+    }
 }
 
 pub fn validate_table_name(name: &str) -> Result<()> {
@@ -805,6 +1026,7 @@ pub async fn run(
     direction: Direction,
     target: &Target,
     apply: bool,
+    policy: &Policy,
 ) -> Result<Report> {
     validate_table_name(table)?;
     let mut tx = conn.begin().await?;
@@ -839,6 +1061,13 @@ pub async fn run(
             plan,
         });
     }
+    // Anything that goes down, and any run to base, is destructive: checked after the
+    // plan and before the first script, inside the locked transaction.
+    if direction == Direction::Down && (*target == Target::Base || !plan.steps.is_empty()) {
+        policy.authorize_destructive()?;
+    }
+    // Fix the transaction identity; every script must leave it unchanged.
+    let xid = current_xid(&mut tx).await?;
     for step in &plan.steps {
         let revision = set
             .get(&step.revision)
@@ -853,6 +1082,12 @@ pub async fn run(
                 step.revision, direction
             ))
         })?;
+        if current_xid(&mut tx).await? != xid {
+            return Err(MigrationError::new(format!(
+                "revision {} changed the transaction (commit, rollback or restart); aborting",
+                step.revision
+            )));
+        }
         write_version_rows(&mut tx, table, step).await?;
     }
     // The scripts must not have touched the version table behind the runner's back.
@@ -867,6 +1102,14 @@ pub async fn run(
         applied: true,
         plan,
     })
+}
+
+/// Transaction id of the runner's transaction (assigns one if needed). A script that
+/// ended or restarted the transaction behind the runner's back yields another id.
+async fn current_xid(conn: &mut PgConnection) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT txid_current()")
+        .fetch_one(&mut *conn)
+        .await?)
 }
 
 async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -> Result<()> {
@@ -909,7 +1152,16 @@ async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -
 
 /// Read-only view for `status`: where the database is and what is pending.
 pub async fn status(conn: &mut PgConnection, set: &RevisionSet, table: &str) -> Result<Report> {
-    run(conn, set, table, Direction::Up, &Target::Head, false).await
+    run(
+        conn,
+        set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        false,
+        &Policy::default(),
+    )
+    .await
 }
 
 /// Argument vector for the Alembic compatibility bridge (no shell involved).
@@ -1188,18 +1440,175 @@ mod tests {
         let url =
             database_url_from_env(env(&[("OPENVIETGIS_MIGRATION_DATABASE_URL", owner)])).unwrap();
         assert_eq!(url, "postgresql://owner:pw@db:5432/ovg");
-        // Production never falls back to the runtime URL.
-        assert!(database_url_from_env(env(&[
-            ("OPENVIETGIS_ENVIRONMENT", "production"),
-            ("OPENVIETGIS_DATABASE_URL", owner),
-        ]))
-        .is_err());
-        assert!(database_url_from_env(env(&[("OPENVIETGIS_DATABASE_URL", owner)])).is_ok());
+        // Fallback URLs are for the exact values development/test only; anything else,
+        // including unset and near-misses of "production", needs the migration URL.
+        for environment in [
+            "production",
+            "prod",
+            "Production",
+            "PRODUCTION",
+            "staging",
+            " test",
+            "",
+        ] {
+            assert!(
+                database_url_from_env(env_with(environment, "OPENVIETGIS_DATABASE_URL", owner))
+                    .is_err(),
+                "{environment:?} must not fall back"
+            );
+            assert!(
+                database_url_from_env(env_with(environment, "DATABASE_URL", owner)).is_err(),
+                "{environment:?} must not fall back"
+            );
+            assert!(database_url_from_env(env_with(
+                environment,
+                "OPENVIETGIS_MIGRATION_DATABASE_URL",
+                owner
+            ))
+            .is_ok());
+        }
+        for environment in ["development", "test"] {
+            assert!(database_url_from_env(env_with(
+                environment,
+                "OPENVIETGIS_DATABASE_URL",
+                owner
+            ))
+            .is_ok());
+            assert!(database_url_from_env(env_with(environment, "DATABASE_URL", owner)).is_ok());
+        }
+        // Unset environment is not a local context.
+        assert!(database_url_from_env(env(&[("OPENVIETGIS_DATABASE_URL", owner)])).is_err());
         assert!(database_url_from_env(env(&[])).is_err());
         let runtime = "postgresql://openvietgis_runtime:pw@db/ovg";
         assert!(
             database_url_from_env(env(&[("OPENVIETGIS_MIGRATION_DATABASE_URL", runtime)])).is_err()
         );
+    }
+
+    fn env_with(environment: &str, name: &str, value: &str) -> impl Fn(&str) -> Option<String> {
+        let pairs = vec![
+            ("OPENVIETGIS_ENVIRONMENT".to_owned(), environment.to_owned()),
+            (name.to_owned(), value.to_owned()),
+        ];
+        move |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn destructive_downgrades_outside_dev_test_need_the_database_name() {
+        let url = "postgresql://owner:secret@db:5432/ovg_live";
+        let policy = |environment: Option<&str>, allow: Option<&str>| {
+            Policy::new(
+                environment.map(str::to_owned),
+                url,
+                allow.map(str::to_owned),
+            )
+            .unwrap()
+        };
+        // Dev and test (exact values) need no confirmation.
+        assert!(policy(Some("development"), None)
+            .authorize_destructive()
+            .is_ok());
+        assert!(policy(Some("test"), None).authorize_destructive().is_ok());
+        // Everything else is refused without it, including unset and near-misses.
+        for environment in [
+            Some("production"),
+            Some("prod"),
+            Some("Test"),
+            Some(""),
+            None,
+        ] {
+            assert!(policy(environment, None).authorize_destructive().is_err());
+            assert!(policy(environment, Some("other_db"))
+                .authorize_destructive()
+                .is_err());
+            assert!(policy(environment, Some(""))
+                .authorize_destructive()
+                .is_err());
+            assert!(policy(environment, Some("ovg_live"))
+                .authorize_destructive()
+                .is_ok());
+        }
+        // The refusal never carries the URL, its password or the database name.
+        let message = policy(Some("production"), None)
+            .authorize_destructive()
+            .unwrap_err()
+            .to_string();
+        assert!(!message.contains("secret") && !message.contains("postgresql://"));
+        assert!(!message.contains("ovg_live"));
+        // The default policy (used by dry runs and status) refuses a destructive run.
+        assert!(Policy::default().authorize_destructive().is_err());
+    }
+
+    #[test]
+    fn database_name_comes_from_the_url_and_must_exist() {
+        assert_eq!(database_name("postgresql://u:p@h:5432/ovg").unwrap(), "ovg");
+        assert!(database_name("postgresql://u:p@h:5432").is_err());
+        assert!(database_name("not a url").is_err());
+    }
+
+    #[test]
+    fn transaction_control_cannot_hide_behind_other_tokens_or_comments() {
+        let id = "x";
+        for sql in [
+            "SELECT 1; COMMIT;",
+            "SELECT 1;COMMIT",
+            "SELECT 1 /* a */ ; /* b */ commit ;",
+            "SELECT 1;\n-- note\nEND;",
+            "end",
+            "SELECT 1; ROLLBACK;",
+            "SELECT 1; ABORT;",
+            "SELECT 1; COMMIT AND CHAIN;",
+            "SELECT 1; BEGIN;",
+            "SELECT 1; START TRANSACTION;",
+            "SELECT 1; BEGIN ISOLATION LEVEL SERIALIZABLE;",
+            "SAVEPOINT a;",
+            "SELECT 1; RELEASE SAVEPOINT a;",
+            "SELECT 1; ROLLBACK TO SAVEPOINT a;",
+            "PREPARE TRANSACTION 'a';",
+            "SET TRANSACTION READ WRITE;",
+            "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;",
+            // A plain string ends at its second quote: the backslash is literal.
+            r"SELECT 'a\'; COMMIT;",
+            // A closed dollar body and comment do not hide what follows them.
+            "DO $$ BEGIN NULL; END $$; COMMIT;",
+            "/* open */ COMMIT;",
+            "SELECT $a$ $$ $a$; COMMIT;",
+            // psql meta commands, anywhere outside quotes and comments.
+            r"SELECT 1;\i other.sql",
+            r"SELECT 1 \gset",
+            // Unterminated constructs fail closed.
+            "SELECT 'open",
+            "SELECT $$ open",
+            "SELECT 1; /* open",
+            "SELECT \"open",
+        ] {
+            assert!(check_script(id, sql).is_err(), "must be refused: {sql:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_comment_and_dollar_text_is_not_transaction_control() {
+        let id = "x";
+        for sql in [
+            "SELECT '; COMMIT;';",
+            "SELECT 'it''s; COMMIT;';",
+            r"SELECT E'it\'s; COMMIT;';",
+            r"SELECT E'\\'; SELECT 2;",
+            "SELECT $$; COMMIT; $$;",
+            "SELECT $tag$ $$; ROLLBACK; $tag$;",
+            "SELECT \"commit\";",
+            "-- ; COMMIT\nSELECT 1;",
+            "/* ; COMMIT /* nested ; END */ ; ABORT */ SELECT 1;",
+            "DO $$\nBEGIN\n  IF true THEN NULL; END IF;\nEND\n$$;",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $body$ BEGIN COMMIT; END $body$;",
+            "SET CONSTRAINTS ALL IMMEDIATE;",
+            "SET LOCAL search_path = pg_catalog;",
+            "ALTER TABLE t ADD CONSTRAINT c CHECK (x ~ '^[a-f0-9]{64}$');",
+            "SELECT 'ARRAY[a]' ~ 'ARRAY\\[a\\]';",
+            "SELECT 1 AS \"end\";",
+        ] {
+            assert!(check_script(id, sql).is_ok(), "must be accepted: {sql:?}");
+        }
     }
 
     #[test]
