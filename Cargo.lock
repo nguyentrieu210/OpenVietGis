@@ -1295,6 +1295,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ovg-ops"
+version = "0.2.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "ovg-processing"
 version = "0.2.0"
 dependencies = [
