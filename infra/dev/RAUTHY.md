@@ -21,11 +21,16 @@ Disable OPENVIETGIS_KANIDM_HEADLESS_ENABLED when switching the configured
 identity provider. The same OIDC login/callback, state, nonce, PKCE and
 issuer+subject authorization path is used for Rauthy.
 
-This is source-level provider selection, not a live account migration. Preserve
-stable internal user IDs through an explicitly verified issuer/subject mapping;
-never link accounts solely by matching email. Registration and recovery take
-place at Rauthy's hosted page. Existing provider credentials, MFA and session
-revocation must be reconciled before removing an existing provider.
+For a rehearsal with copied OpenVietGIS users, set `require_existing_link: true`
+on the `rauthy` provider before accepting sign-ins. Dry-run the reviewed
+issuer/subject mapping with the [identity migration tool](../../docs/integration/spec085-identity-migration.md)
+and verify an unmapped subject is denied. Confirm that a mapped account retains
+its OpenVietGIS user ID and project access. Use a separate disposable database
+when testing first-time registration.
+
+Registration and recovery take place at Rauthy's hosted page. Verify those flows
+along with MFA, provider and application session revocation, and migration
+rollback before switching an existing deployment.
 
 Upstream: https://sebadob.github.io/rauthy/ and
 https://github.com/sebadob/rauthy/releases/tag/v0.37.2

@@ -2,6 +2,7 @@
 //! point: until signed manifest/grant/consent integration is qualified, the
 //! product's existing declarative plugin runner remains authoritative.
 use crate::Result;
+use std::sync::OnceLock;
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 const MAX_WASM: usize = 64 * 1024;
@@ -75,15 +76,24 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
             local.set $i
             br $next))
         local.get $sum))"#;
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
-    let module = Module::new(&engine, GUEST.as_bytes()).map_err(|_| "SANDBOX_MODULE")?;
-    if module.imports().next().is_some() {
-        return Err("SANDBOX_IMPORT_DENIED");
-    }
+    // Only this immutable guest is shared. Each invocation starts with its own
+    // store, memory and fuel allowance.
+    static MODULE: OnceLock<Result<Module>> = OnceLock::new();
+    let module = MODULE
+        .get_or_init(|| {
+            let mut config = Config::new();
+            config.consume_fuel(true);
+            let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
+            let module = Module::new(&engine, GUEST.as_bytes()).map_err(|_| "SANDBOX_MODULE")?;
+            if module.imports().next().is_some() {
+                return Err("SANDBOX_IMPORT_DENIED");
+            }
+            Ok(module)
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
     let mut store = Store::new(
-        &engine,
+        module.engine(),
         StoreLimitsBuilder::new()
             .memory_size(65_536)
             .instances(1)
@@ -94,7 +104,7 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
     );
     store.limiter(|limits: &mut StoreLimits| limits);
     store.set_fuel(FUEL).map_err(|_| "SANDBOX_FUEL")?;
-    let instance = Instance::new(&mut store, &module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
+    let instance = Instance::new(&mut store, module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
     instance
         .get_memory(&mut store, "input")
         .ok_or("SANDBOX_ABI")?
@@ -103,7 +113,9 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
     let run = instance
         .get_typed_func::<i32, i32>(&mut store, "run")
         .map_err(|_| "SANDBOX_ABI")?;
-    let result = run.call(&mut store, flags.len() as i32).map_err(|_| "SANDBOX_TRAP")?;
+    let result = run
+        .call(&mut store, flags.len() as i32)
+        .map_err(|_| "SANDBOX_TRAP")?;
     usize::try_from(result)
         .ok()
         .filter(|&value| value <= flags.len())
@@ -115,6 +127,18 @@ mod tests {
     use super::*;
     fn wasm(wat: &str) -> Vec<u8> {
         wat::parse_str(wat).unwrap()
+    }
+
+    #[test]
+    fn bundled_guest_reuses_code_with_an_independent_bounded_store() {
+        assert_eq!(workspace_typed_count(&[1; 4096]), Ok(4096));
+        assert_eq!(workspace_typed_count(&[0, 1, 0]), Ok(1));
+        assert_eq!(workspace_typed_count(&[]), Ok(0));
+        assert_eq!(
+            workspace_typed_count(&[1; 4097]),
+            Err("SANDBOX_CATALOG_LIMIT")
+        );
+        assert_eq!(workspace_typed_count(&[2]), Err("SANDBOX_CATALOG_LIMIT"));
     }
 
     #[test]

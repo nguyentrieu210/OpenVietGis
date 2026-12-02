@@ -3,7 +3,7 @@
 # client/callback configuration. No LOCAL_TEST or shared demo credentials.
 services:
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.37.2@sha256:d733b7580f53c1601c286b5504853b2774e70245f5f9427d9bcda32496b753ee
     restart: unless-stopped
     user: "10001:10001"
     security_opt:
