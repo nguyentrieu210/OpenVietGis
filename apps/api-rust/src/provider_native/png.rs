@@ -1,7 +1,7 @@
 //! `_verified_png`: strict chunk policy, decode with Pillow 13 `convert("RGBA")`
 //! semantics (every legal depth/colour type, Adam7, tRNS, short palettes;
 //! pixel-exact against a Pillow oracle) and metadata-free RGBA re-encode.
-//! Non-canonical chunk order still returns `Unsupported` (retained reference
+//! Chunks between/after IDAT still return `Unsupported` (retained reference
 //! child). Method bytes, partial/missing palettes, short ancillary chunks and
 //! gray/RGB tRNS lengths follow Pillow 13 as probed (UNVERIFIED in Rust).
 use super::{unavailable, Fail, MAP_MAX, MAP_SIZE};
@@ -236,8 +236,16 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
                 idat.extend_from_slice(chunk.data);
             }
             (1, b"IEND") => phase = 2,
-            (0, b"PLTE") if palette.is_none() && trns.is_none() => palette = Some(chunk.data),
-            (0, b"tRNS") if trns.is_none() => trns = Some(chunk.data),
+            // Before IDAT Pillow applies PLTE and tRNS independently of their
+            // order and the last one wins (probed); every gray/RGB tRNS is
+            // length-checked, even when a later one replaces it.
+            (0, b"PLTE") => palette = Some(chunk.data),
+            (0, b"tRNS") => {
+                if matches!(color, 0 | 2) && chunk.data.len() < if color == 0 { 2 } else { 6 } {
+                    return Err(unavailable());
+                }
+                trns = Some(chunk.data);
+            }
             // Pillow parses these before IDAT and raises ValueError (502) when
             // shorter than 1/4/32/9 bytes; longer data is ignored.
             (0, b"sRGB") if !chunk.data.is_empty() => {}

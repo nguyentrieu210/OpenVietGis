@@ -201,6 +201,21 @@ def header_and_chunk_cases():
     yield "pal8_no_plte_trns", encode(8, 3, idx, 0, [(b"tRNS", b"\1\2\3")])
     for n in (0, 4, 5, 6, 7):
         yield f"pal8_plte_len{n}", encode(8, 3, idx, 0, [(b"PLTE", pal[:n])])
+    small = image(rng, 3, 2)
+    a, b = bytes(range(1, 13)), bytes(range(101, 113))
+    yield "pal2_plte_twice", encode(2, 3, small, 0, [(b"PLTE", a), (b"PLTE", b)])
+    yield "pal2_trns_then_plte", encode(
+        2, 3, small, 0, [(b"tRNS", bytes([7, 8])), (b"PLTE", a)]
+    )
+    yield "pal2_trns_twice", encode(
+        2, 3, small, 0, [(b"PLTE", a), (b"tRNS", bytes([0, 255, 255])), (b"tRNS", bytes([7, 8]))]
+    )
+    yield "gray8_trns_short_then_ok", encode(
+        8, 0, gray, 0, [(b"tRNS", bytes([0])), (b"tRNS", bytes([0, 9]))]
+    )
+    yield "gray8_trns_twice", encode(
+        8, 0, gray, 0, [(b"tRNS", bytes([0, 5])), (b"tRNS", bytes([0, 9]))]
+    )
     yield "pal2_plte_768", encode(2, 3, image(rng, 3, 2), 0, [(b"PLTE", bytes(range(256)) * 3)])
 
 
