@@ -127,7 +127,7 @@ const SentinelWorkbench=lazyPanel<React.ComponentProps<typeof import("./Sentinel
 const SurveyWorkbench=lazyPanel<React.ComponentProps<typeof import("./SurveyWorkbench").SurveyWorkbench>>(()=>import("./SurveyWorkbench").then(m=>({default:m.SurveyWorkbench})));
 const RasterWorkbench=lazyPanel<React.ComponentProps<typeof import("./raster/RasterWorkbench").RasterWorkbench>>(()=>import("./raster/RasterWorkbench").then(m=>({default:m.RasterWorkbench})));
 import {msg} from "./api-error-message";
-const slug=(name:string)=>name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)+"-"+crypto.randomUUID().slice(0,6);
+const slug=(name:string)=>[name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").toLowerCase().replace(/[^a-z0-9]+/g,"-").slice(0,40).replace(/^-+|-+$/g,""),crypto.randomUUID().slice(0,6)].filter(Boolean).join("-");
 const colors=["#7253cc","#2879d2","#24a48c","#e6a13b","#cc6a96","#72a6a2"];
 const empty:FeatureCollection={type:"FeatureCollection",features:[]};
 
