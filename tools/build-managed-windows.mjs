@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Paired Windows Studio/managed-host candidate build, not a release installer.
- * Requires Rust 1.89 MSVC, an existing resolved Tauri Cargo.lock, a prepared
+ * Requires Rust 1.100.1 MSVC, an existing resolved Tauri Cargo.lock, a prepared
  * node_modules tree and an explicit local deployment profile with PUBLIC key.
  * The default release build remains unchanged and does not register a scheme.
  */
@@ -105,7 +105,7 @@ const commit=run("git",["rev-parse","HEAD"],{capture:true}).trim();
 const tree=run("git",["rev-parse","HEAD^{tree}"],{capture:true}).trim();
 const out=safeOutput(output);
 const cargo="cargo";
-env.RUSTUP_TOOLCHAIN="1.89.0";env.CARGO_BUILD_JOBS=env.CARGO_BUILD_JOBS||"1";
+env.RUSTUP_TOOLCHAIN="1.100.1";env.CARGO_BUILD_JOBS=env.CARGO_BUILD_JOBS||"1";
 env.CARGO_PROFILE_DEV_DEBUG="0";env.CARGO_PROFILE_TEST_DEBUG="0";
 const pin=profileEnvironment(profile);
 const target=path.resolve(JSON.parse(run(cargo,["metadata","--manifest-path",hostManifest,"--no-deps","--format-version","1","--locked"],{capture:true})).target_directory);

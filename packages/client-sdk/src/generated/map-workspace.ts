@@ -59,6 +59,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Default JSON viewport remains unchanged. A qualified Rust candidate may opt in with the exact Accept header application/vnd.apache.arrow.stream; unsupported Rust candidates return 406. The Arrow IPC stream has one batch, feature_id (non-null Utf8), geometry (non-null Binary, GeoArrow WKB extension with OGC:CRS84 longitude/latitude). Schema metadata ovg.viewport.version=1, ovg.viewport.context (JSON FeatureReadContext), ovg.viewport.complete (true/false), and ovg.viewport.limitation (JSON null or limitation string) preserves revision, CRS and completion. The same authorized stable prefix, feature and position limits and 2 MiB encoded-response limit apply; binary encoding can fit a different prefix than JSON. Consumers must verify content type, schema, metadata and complete stream before use. Candidate is not a production capability claim. */
         get: operations["getMapViewport"];
         put?: never;
         post?: never;
@@ -693,6 +694,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MapViewport"];
+                    "application/vnd.apache.arrow.stream": string;
                 };
             };
             /** @description Missing or invalid authentication. */
@@ -717,6 +719,16 @@ export interface operations {
             };
             /** @description Resource hidden, absent, inaccessible, wrong scope or foreign actor operation. */
             404: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["R002Error"];
+                };
+            };
+            /** @description Explicit Arrow IPC request not supported by this runtime candidate. */
+            406: {
                 headers: {
                     "Cache-Control"?: "no-store";
                     [name: string]: unknown;

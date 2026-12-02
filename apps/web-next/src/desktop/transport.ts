@@ -205,7 +205,7 @@ export type UnifiedCatalog={revision:string;layers:{id:string;name:string;fields
 export type UnifiedEdit={layer:string;feature:string;expected:string;geometry:GeoJSON.Geometry|null;attributes:Attributes};
 export type UnifiedLink={relation:string;source:string;target:string;add:boolean};
 export type UnifiedBatch={operation:string;expected_project:string;edits:UnifiedEdit[];links:UnifiedLink[]};
-export type NativeProviderStatus={ogr_linked:boolean;analytics_linked:boolean;qualification:string;spatial:string;parquet:string};
+export type NativeProviderStatus={ogr_linked:boolean;analytics_linked:boolean;analytics_provider?:"datafusion"|"duckdb"|"unavailable";mlt_candidate_linked?:boolean;qualification:string;spatial:string;parquet:string};
 export const nativeProviders={
  importOGRStream:(handle:string,index:number,name:string,expected:string,requestId:string)=>host().core.invoke<{layer:string;revision:string;count:number;digest:string}|null>("native_import_ogr_stream",{handle,index,name,expected,requestId}),
  cancel:(requestId:string)=>host().core.invoke<void>("desktop_cancel_resource",{requestId}),
@@ -233,13 +233,13 @@ export const unified={
  exportGeoJSON:(handle:string,layer:string,expected:string)=>host().core.invoke<number|null>("unified_export_geojson",{handle,layer,expected}),
  backup:(handle:string,expected:string)=>host().core.invoke<boolean>("unified_backup",{handle,expected}),
  restore:()=>host().core.invoke<Project|null>("unified_restore"),
- tile:async(handle:string,layer:string,expected:string,z:number,x:number,y:number,signal?:AbortSignal):Promise<ArrayBuffer>=>{
+ tile:async(handle:string,layer:string,expected:string,z:number,x:number,y:number,signal?:AbortSignal,format:"mvt"|"mlt"="mvt"):Promise<ArrayBuffer>=>{
    if(signal?.aborted)throw new DOMException("Aborted","AbortError");
    const requestId=crypto.randomUUID();
    const cancel=()=>{void host().core.invoke<void>("desktop_cancel_resource",{requestId}).catch(()=>{})};
    signal?.addEventListener("abort",cancel,{once:true});
    try{
-    const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_tile",{handle,layer,expected,z,x,y,requestId});
+    const raw=await host().core.invoke<ArrayBuffer|number[]>("unified_tile",{handle,layer,expected,z,x,y,requestId,...(format==="mlt"?{format}:{})});
     if(signal?.aborted)throw new DOMException("Aborted","AbortError");
     const b=raw instanceof ArrayBuffer?raw:Uint8Array.from(raw).buffer;
     if(b.byteLength>4*1024*1024)throw Error("RESOURCE_LIMIT");return b;

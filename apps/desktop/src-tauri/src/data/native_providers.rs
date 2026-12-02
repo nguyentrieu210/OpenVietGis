@@ -4,7 +4,7 @@ use unified::{Unified,work};
 #[tauri::command]
 pub fn native_provider_status(window:WebviewWindow)->Reply<Value>{
  trusted(&window)?;
- Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(feature="native-analytics"),"qualification":"candidate","spatial":"requires signed locally installed extension","parquet":"requires GDAL Parquet driver"}))
+ Ok(serde_json::json!({"ogr_linked":cfg!(feature="native-ogr"),"analytics_linked":cfg!(any(feature="native-analytics",feature="native-columnar-candidate")),"analytics_provider":if cfg!(feature="native-columnar-candidate"){"datafusion"}else if cfg!(feature="native-analytics"){"duckdb"}else{"unavailable"},"mlt_candidate_linked":cfg!(feature="native-mlt-candidate"),"qualification":"candidate","spatial":if cfg!(feature="native-columnar-candidate"){"GeoDataFusion point summary"}else{"requires signed locally installed extension"},"parquet":"requires GDAL Parquet driver"}))
 }
 #[tauri::command]
 pub async fn native_import_ogr(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,index:usize,expected:String)->Reply<Option<Value>>{
@@ -29,7 +29,7 @@ pub async fn native_proj(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,so
 }
 #[tauri::command]
 pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,spatial:bool)->Reply<Value>{
- #[cfg(feature="native-analytics")]{
+ #[cfg(any(feature="native-analytics",feature="native-columnar-candidate"))]{
   work(window,u.inner().clone(),move|s|s.with(handle,|store|{
    let rev=unified::number(&expected)?;
    let mut pts=Vec::new();let mut after=0;
@@ -44,11 +44,14 @@ pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handl
     }
     match p.next{Some(n) if n>after=>after=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
    }
+   #[cfg(feature="native-columnar-candidate")]
+   let report=ovg_native_accelerator_candidates::columnar::summarize_columnar(&pts,spatial)?;
+   #[cfg(all(feature="native-analytics",not(feature="native-columnar-candidate")))]
    let report=ovg_native_providers::analytics::summarize(&pts,spatial)?;
    serde_json::to_value(report).map_err(|_|"INVALID_REPORT")
   })).await
  }
- #[cfg(not(feature="native-analytics"))]{let _=(u,handle,layer,expected,spatial);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
+ #[cfg(not(any(feature="native-analytics",feature="native-columnar-candidate")))]{let _=(u,handle,layer,expected,spatial);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
 }
 
 #[tauri::command]

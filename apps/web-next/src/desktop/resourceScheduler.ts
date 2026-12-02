@@ -61,10 +61,10 @@ export class RenderScheduler{
  }
 }
 const UUID="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const path=new RegExp("^ovgwork://v1/("+UUID+")/revisions/(0|[1-9][0-9]{0,19})/(vector|raster|tiff)/("+UUID+")/([0-9]{1,2})/([0-9]{1,7})/([0-9]{1,7})\\.(mvt|png)$");
+const path=new RegExp("^ovgwork://v1/("+UUID+")/revisions/(0|[1-9][0-9]{0,19})/(vector|raster|tiff)/("+UUID+")/([0-9]{1,2})/([0-9]{1,7})/([0-9]{1,7})\\.(mvt|mlt|png)$");
 export function parseTile(url:string){
- const m=path.exec(url);if(!m||m[3]==="vector"&&m[8]!=="mvt"||m[3]!=="vector"&&m[8]!=="png")throw Error("INVALID_TILE_URI");
- const [,handle,revision,kind,id,zs,xs,ys]=m;const z=Number(zs),x=Number(xs),y=Number(ys);
+ const m=path.exec(url);if(!m||m[3]==="vector"&&m[8]!=="mvt"&&m[8]!=="mlt"||m[3]!=="vector"&&m[8]!=="png")throw Error("INVALID_TILE_URI");
+ const [,handle,revision,kind,id,zs,xs,ys,format]=m;const z=Number(zs),x=Number(xs),y=Number(ys);
  if(z>22||x>=2**z||y>=2**z||String(z)!==zs||String(x)!==xs||String(y)!==ys||BigInt(revision!)>18446744073709551615n)throw Error("INVALID_TILE_URI");
- return {handle:handle!,revision:revision!,kind:kind!,id:id!,z,x,y};
+ return {handle:handle!,revision:revision!,kind:kind!,id:id!,z,x,y,format:format as "mvt"|"mlt"|"png"};
 }

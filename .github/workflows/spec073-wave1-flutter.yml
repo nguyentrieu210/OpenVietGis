@@ -39,15 +39,15 @@ jobs:
           git -C "$RUNNER_TEMP/flutter" checkout --detach refs/tags/3.50.0
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          rustup toolchain install 1.89.0 --profile minimal --component rustfmt
-          rustup target add --toolchain 1.89.0 aarch64-linux-android
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          rustup target add --toolchain 1.100.1 aarch64-linux-android
       - name: Generate host integration and actual typed bindings
         run: |
           set -euxo pipefail
           flutter config --no-analytics
           flutter config --jdk-dir "$JAVA_HOME"
           cd "$RUNNER_TEMP"
-          rustup override set 1.89.0
+          rustup override set 1.100.1
           cargo install --locked --version 1.0.104 cargo-expand
           cargo install --locked --version 2.11.1 flutter_rust_bridge_codegen
           flutter_rust_bridge_codegen create openvietgis_mobile --org org.openvietgis

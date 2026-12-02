@@ -98,18 +98,74 @@ export function listMapHistory(
   return mapRequest(client, mapRoot(organizationId, projectId) + "/history" + (query ? "?" + query : ""));
 }
 
-/** Bounded display-space snapshot. Incomplete results retain their explicit limitation. */
-export function getMapViewport(
-  client: ApiClient, organizationId: string, projectId: string, layerId: string,
-  options: MapViewportOptions
-): Promise<MapViewport> {
+function viewportPath(
+  organizationId: string, projectId: string, layerId: string, options: MapViewportOptions
+): string {
   const params = pinParams(options);
   params.set("west", String(options.west));
   params.set("south", String(options.south));
   params.set("east", String(options.east));
   params.set("north", String(options.north));
   if (options.limit !== undefined) params.set("limit", String(options.limit));
-  return mapRequest(client, layerRoot(organizationId, projectId, layerId) + "/viewport?" + params.toString());
+  return layerRoot(organizationId, projectId, layerId) + "/viewport?" + params.toString();
+}
+
+/** Bounded display-space snapshot. Incomplete results retain their explicit limitation. */
+export function getMapViewport(
+  client: ApiClient, organizationId: string, projectId: string, layerId: string,
+  options: MapViewportOptions
+): Promise<MapViewport> {
+  return mapRequest(client, viewportPath(organizationId, projectId, layerId, options));
+}
+
+/** Explicit candidate transport; the caller must validate Arrow schema, CRS,
+ * revision and completion metadata with its decoder before using the geometry.
+ * Never silently interpret the legacy JSON response as Arrow. */
+export async function getMapViewportArrow(
+  client: ApiClient, organizationId: string, projectId: string, layerId: string,
+  options: MapViewportOptions, signal?: AbortSignal
+): Promise<Uint8Array> {
+  const mediaType = "application/vnd.apache.arrow.stream";
+  const maxBytes = 2 * 1024 * 1024;
+  const response = await client.requestRaw(
+    viewportPath(organizationId, projectId, layerId, options),
+    { headers: { Accept: mediaType }, cache: "no-store", signal: signal ?? null }
+  );
+  if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== mediaType) {
+    await response.body?.cancel();
+    throw new TypeError("Expected an Arrow IPC viewport response");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new TypeError("Missing Arrow IPC response body");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new RangeError("Arrow IPC viewport exceeds byte limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  // The candidate writer always includes the explicit modern IPC EOS marker.
+  // This transport-level check does not replace full Arrow/schema validation.
+  const eos = [255, 255, 255, 255, 0, 0, 0, 0];
+  if (total <= eos.length || eos.some((byte, index) => bytes[total - eos.length + index] !== byte)) {
+    throw new TypeError("Incomplete Arrow IPC viewport stream");
+  }
+  return bytes;
 }
 
 /** Full approved display extent; never derives a full extent from a partial viewport prefix. */

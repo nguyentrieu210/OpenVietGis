@@ -26,15 +26,15 @@ jobs:
         if: matrix.crate == 'ovg-mobile-engine'
         run: cargo test --locked -p ovg-spatial
       - name: Install native crate toolchain
-        run: rustup toolchain install 1.89.0 --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
       - name: Targeted native tests and graph guard
         run: |
           set -euxo pipefail
           manifest="crates/${{ matrix.crate }}/Cargo.toml"
-          cargo +1.89.0 test --manifest-path "$manifest"
+          cargo +1.100.1 test --manifest-path "$manifest"
           mkdir -p "$RUNNER_TEMP/w1"
           for target in aarch64-linux-android aarch64-apple-ios; do
-            cargo +1.89.0 tree --locked --manifest-path "$manifest" --target "$target" --edges normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/w1/$target.txt"
+            cargo +1.100.1 tree --locked --manifest-path "$manifest" --target "$target" --edges normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/w1/$target.txt"
             if grep -E '^(axum|sqlx|postgres|tokio-postgres|ovg-storage|openvietgis-api|ovg-module-house-numbering)([- ]|$)' "$RUNNER_TEMP/w1/$target.txt"; then exit 1; fi
           done
           cp "crates/${{ matrix.crate }}/Cargo.lock" "$RUNNER_TEMP/w1/"
