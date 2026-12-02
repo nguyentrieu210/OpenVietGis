@@ -84,6 +84,9 @@ pub(super) fn num(tags: &Tags<'_>, code: u16, default: f64) -> Result<f64> {
         v.trim().parse().map_err(|_| CadError::Compatibility)
     })
 }
+pub(super) fn integer(tags: &Tags<'_>, code: u16, default: i32) -> Result<i32> {
+    attr(tags, code).map_or(Ok(default), integer_tag)
+}
 pub(super) struct Drawing<'a> {
     pub version: &'a str,
     pub units: i32,
@@ -325,7 +328,7 @@ fn link_error(recs: &[&Tags<'_>]) -> Result<Option<String>> {
             }
             None => match kind {
                 "POLYLINE" => expected = Some("VERTEX"),
-                "INSERT" if num(&rec[..entity_end(rec)], 66, 0.)? != 0. => {
+                "INSERT" if integer(&rec[..entity_end(rec)], 66, 0)? != 0 => {
                     expected = Some("ATTRIB")
                 }
                 _ => {}
@@ -359,9 +362,7 @@ fn strict_number(value: &str, float: bool) -> bool {
 
 /// ezdxf `tag_compiler` raises DXFStructureError for a value it cannot convert
 /// to the type of its group code, for a point without its y coordinate and for
-/// odd binary data, anywhere in the file (probed with ezdxf 1.4.5). Only values
-/// that are plainly valid pass; anything else defers, so a native answer is
-/// never given for a stream the reference would reject.
+/// odd binary data. Its diagnostic line number counts non-comment tags.
 fn compile_check(tags: &Tags<'_>) -> Result<()> {
     let mut i = 0;
     while i < tags.len() {
@@ -373,7 +374,13 @@ fn compile_check(tags: &Tags<'_>) -> Result<()> {
                     return Err(CadError::Compatibility);
                 };
                 i += 1;
-                let mut ok = y_code == code + 10 && strict_number(y, true);
+                if y_code != code + 10 {
+                    return Err(invalid_dxf(&format!(
+                        "Missing required y coordinate near line: {}.",
+                        i * 2
+                    )));
+                }
+                let mut ok = strict_number(y, true);
                 if let Some(&(z_code, z)) = tags.get(i) {
                     if z_code == code + 20 {
                         ok &= strict_number(z, true);
@@ -393,8 +400,19 @@ fn compile_check(tags: &Tags<'_>) -> Result<()> {
             | 400..=409
             | 420..=429
             | 440..=459
-            | 1060..=1071 => strict_number(value, false),
-            19..=59 | 113..=149 | 214..=239 | 460..=469 | 1014..=1059 => strict_number(value, true),
+            | 1060..=1071 => strict_number(value, false) || integer_tag(value).is_ok(),
+            19..=59 | 113..=149 | 214..=239 | 460..=469 | 1014..=1059 => {
+                let valid = strict_number(value, true);
+                // Keep the verbatim value in short diagnostics without
+                // copying an upload-sized tag into the native response.
+                if !valid && value.len() <= 128 && clearly_invalid_float(value) {
+                    return Err(invalid_dxf(&format!(
+                        "Invalid tag (code={code}, value=\"{value}\") near line: {}.",
+                        i * 2
+                    )));
+                }
+                valid
+            }
             _ => true,
         };
         if !ok {
@@ -404,10 +422,47 @@ fn compile_check(tags: &Tags<'_>) -> Result<()> {
     Ok(())
 }
 
+/// ezdxf converts decimal spellings of integer tags through float and
+/// truncates toward zero. Out-of-range values still require the adapter.
+fn integer_tag(value: &str) -> Result<i32> {
+    let value = value.trim();
+    if let Ok(integer) = value.parse() {
+        return Ok(integer);
+    }
+    if !strict_number(value, true) {
+        return Err(CadError::Compatibility);
+    }
+    let number = value
+        .parse::<f64>()
+        .map_err(|_| CadError::Compatibility)?
+        .trunc();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&number) {
+        return Err(CadError::Compatibility);
+    }
+    Ok(number as i32)
+}
+
+/// Python also accepts Unicode digits, separators and special float values.
+/// This checks a spelling that already failed the native decimal grammar.
+fn clearly_invalid_float(value: &str) -> bool {
+    let body = value.trim();
+    let body = body.strip_prefix(['+', '-']).unwrap_or(body);
+    value.is_ascii()
+        && !body.contains('_')
+        && !["nan", "inf", "infinity"]
+            .iter()
+            .any(|special| body.eq_ignore_ascii_case(special))
+}
+
 pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
-    // The compiler runs while the structure loader consumes the stream, so a
-    // conversion error anywhere beats a structure error; defer before either.
-    compile_check(tags)?;
+    if let Err(error) = compile_check(tags) {
+        // An earlier structure error can take precedence over the bad tag.
+        // Use the reference adapter when these stages both see a fault.
+        if matches!(error, CadError::Validation(_, _)) && sections(tags).is_err() {
+            return Err(CadError::Compatibility);
+        }
+        return Err(error);
+    }
     let sections = sections(tags)?;
     // A CRLF file (what AutoCAD writes) keeps the CR in every value, so no
     // section name matches and ezdxf loads an empty R12 document; the caller
@@ -427,7 +482,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         match (pair[0], pair[1]) {
             ((9, "$ACADVER"), (1, v)) => version = Some(v),
             ((9, "$INSUNITS"), (70, u)) => {
-                units = u.trim().parse().map_err(|_| CadError::Compatibility)?
+                units = integer_tag(u)?;
             }
             ((9, "$HANDSEED"), (5, v)) => seed = Some(v),
             _ => {}
@@ -502,7 +557,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         // loader that is not ported.
         let child = match kind {
             "POLYLINE" => Some("VERTEX"),
-            "INSERT" if num(rec, 66, 0.)? != 0. => Some("ATTRIB"),
+            "INSERT" if integer(rec, 66, 0)? != 0 => Some("ATTRIB"),
             "ATTRIB" => return Err(CadError::Compatibility),
             _ => None,
         };
@@ -725,14 +780,7 @@ fn in_entity_class(plain: &[(u16, &str)], i: usize) -> bool {
 /// attribute to one subclass defers.
 fn paper_flag(plain: &[(u16, &str)], simple: bool, unknown: bool) -> Result<bool> {
     let flags: Vec<usize> = (0..plain.len()).filter(|&i| plain[i].0 == 67).collect();
-    let value = |i: usize| -> Result<bool> {
-        Ok(plain[i]
-            .1
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| CadError::Compatibility)?
-            != 0.)
-    };
+    let value = |i: usize| Ok(integer_tag(plain[i].1)? != 0);
     if simple {
         return flags.last().map_or(Ok(false), |&i| value(i));
     }
@@ -1096,10 +1144,8 @@ mod tests {
         ));
     }
 
-    /// UNVERIFIED (not run). ezdxf's tag compiler rejects bad numbers and
-    /// points without y anywhere in the file; only plainly valid streams pass.
     #[test]
-    fn tags_the_compiler_could_reject_defer() {
+    fn tag_compiler_checks_decimals_and_required_point_components() {
         let limits = Limits::standard();
         let run = |extra: &str| {
             let text = drawing(extra);
@@ -1108,15 +1154,25 @@ mod tests {
         };
         let ok = "0\nLINE\n5\nA1\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
                   10\n 1.5e-3\n20\n-.5\n30\n0.\n11\n1\n21\n1\n40\n1\n70\n 3 \n310\nAB01\n";
-        assert!(run(ok).is_ok());
+        assert_eq!(run(ok).unwrap(), 1);
+        assert_eq!(run(&ok.replace("70\n 3 \n", "70\n3.5\n")).unwrap(), 1);
+        for (bad, diagnostic) in [
+            ("40\nabc\n", "Invalid tag (code=40, value=\"abc\")"),
+            ("10\n1\n40\n2\n", "Missing required y coordinate"),
+            ("10\n1\n", "Missing required y coordinate"),
+        ] {
+            let record = format!("{ok}{bad}");
+            match run(&record) {
+                Err(CadError::Validation("INVALID_DXF", message)) => {
+                    assert!(message.starts_with(&format!("invalid DXF document: {diagnostic}")));
+                }
+                result => panic!("{result:?}"),
+            }
+        }
         for bad in [
-            "40\nabc\n",
-            "70\n1.5\n",
             "70\n\n",
             "40\n1_0\n",
             "40\nnan\n",
-            "10\n1\n40\n2\n",
-            "10\n1\n",
             "310\nABC\n",
             "10\n1\n20\nx\n",
         ] {
@@ -1464,7 +1520,7 @@ mod tests {
             // Orphan ATTRIB is not verified against the reference.
             "0\nATTRIB\n5\nE1\n100\nAcDbEntity\n8\n0\n",
             // Unknown content inside a group; nested and unclosed groups.
-            "0\nLINE\n5\nE1\n102\n{X\n10\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
+            "0\nLINE\n5\nE1\n102\n{X\n10\n0\n20\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n102\n{Y\n102\n}\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n330\n1\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n101\nEmbedded Object\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",

@@ -111,9 +111,8 @@ fn plan_entity(
                     if points.len() < 4 {
                         return Err(delta::invalid("Degenerate native polygon"));
                     }
-                    let explicit = records::num(ent.tags, 70, 0.)
+                    let explicit = records::integer(ent.tags, 70, 0)
                         .map_err(|_| delta::invalid("Invalid native polyline flags"))?
-                        as i32
                         & 1
                         != 0;
                     let repeated = xs.first().and_then(|v| v.trim().parse::<f64>().ok())

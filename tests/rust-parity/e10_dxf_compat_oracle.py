@@ -759,8 +759,30 @@ RAW = {
     ),
     # ezdxf's tag compiler rejects a bad number anywhere; the native reader defers.
     "bad-number-in-line": dict(entities=line("A0", sub="40\nabc\n")),
+    "bad-number-in-line-after-comment": dict(
+        entities=line("A0", sub="999\ncomment\n40\nabc\n")
+    ),
     "float-in-int-code": dict(entities=line("A0", sub="70\n1.5\n")),
+    "float-in-int-code-header-units": dict(
+        entities=line("A0"),
+        mutate=lambda text: text.replace("$INSUNITS\n 70\n6\n", "$INSUNITS\n 70\n6.99\n"),
+    ),
+    "float-in-int-code-model-space": dict(
+        entities=line("A0", ent="8\nL\n67\n0.9\n", owner=False)
+    ),
+    "float-in-int-code-paper-space": dict(
+        entities=line("A0", ent="8\nP\n67\n1.9\n", owner=False) + line("A1")
+    ),
+    "float-in-int-code-insert-flag": dict(
+        entities=(
+            f"0\nINSERT\n5\nE5\n330\n{OWNER}\n100\nAcDbEntity\n8\nI\n100\nAcDbBlockReference\n"
+            "66\n0.9\n2\nB\n10\n0\n20\n0\n" + line("A1")
+        )
+    ),
     "point-without-y": dict(entities=line("A0", sub="10\n1\n40\n2\n")),
+    "point-without-y-after-comment": dict(
+        entities=line("A0", sub="10\n1\n999\ncomment\n40\n2\n")
+    ),
     # UNVERIFIED (not run). Bytes that are not UTF-8 (ANSI_1258 and other code
     # pages): the reference answers INVALID_DXF with CPython's decode message.
     "non-utf8-invalid-start": dict(

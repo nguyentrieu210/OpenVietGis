@@ -1,4 +1,4 @@
-use super::records::{attr, num, Entity};
+use super::records::{attr, integer, num, Entity};
 use super::{CadError, Result};
 use std::f64::consts::{FRAC_PI_2, TAU};
 pub(super) type XY = [f64; 2];
@@ -140,7 +140,7 @@ fn poly(e: &Entity<'_>, scale: f64, tol: Option<f64>) -> Result<Shape> {
         return Err(invalid("degenerate LWPOLYLINE"));
     }
     let last = vertices.len() - 1;
-    let explicit = num(e.tags, 70, 0.)? as i32 & 1 != 0;
+    let explicit = integer(e.tags, 70, 0)? & 1 != 0;
     if !explicit && vertices[last].1 != 0. {
         return Err(invalid("open polyline has dangling final bulge"));
     }
