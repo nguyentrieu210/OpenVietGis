@@ -19,15 +19,18 @@ cargo +stable test --locked --manifest-path crates/ovg-native-providers/advanced
   MVT conversion benchmark is not evidence for this new direct path or
   complete browser-render compatibility.
 - wgpu 30.0.2 + Vello 0.12.0: bounded, non-authoritative screen-space preview.
-  Hardware preview is separately ignored by the portable test suite; the
-  attempted local hardware test did not finish successfully. Do not enable it.
+  The Windows preview selects DX12. The repository's offscreen hardware test
+  passed on Intel UHD Graphics 630 with driver `31.0.101.2145` and Rust
+  `1.100.1`. The separate Vulkan probe faulted during device creation on
+  that adapter. Hardware preview remains opt-in, and packaged UI and frame
+  pacing qualification are pending.
 - Wasmtime 51.0.0: import-free numeric ABI test only, memory and fuel limits.
   No marketplace, signed plugin, tenant, host, or UI access. Fuel bounds
   execution, not compilation time.
 
-The four candidates pass eight portable tests together; GPU hardware remains
-unqualified. The parent native provider retains its existing dependency set,
-with only the shared analytics contract factored out.
+The previous combined run passed eight portable tests. The parent native
+provider retains its dependency set with the shared analytics contract
+factored out.
 
 Desktop, Mobile Engine and Project Store now use geo 0.33.1 and the
 resolved graph uses i_overlay 4.5.2. Native toolchain is Rust 1.100.1.

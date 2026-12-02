@@ -43,7 +43,16 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
         return Err("GPU_PREVIEW_LIMIT");
     }
     pollster::block_on(async {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        #[cfg(target_os = "windows")]
+        let descriptor = {
+            // The Windows hardware probe succeeded on DX12 and crashed while
+            // creating the Vulkan device on Intel UHD 630.
+            let mut descriptor = descriptor;
+            descriptor.backends = wgpu::Backends::DX12;
+            descriptor
+        };
+        let instance = wgpu::Instance::new(descriptor);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
@@ -208,6 +217,8 @@ mod tests {
     #[ignore = "requires qualified native hardware adapter"]
     fn hardware_path_preview() {
         let p = preview_paths(&[vec![[8., 8.], [56., 56.]]], 64, 64).unwrap();
+        #[cfg(target_os = "windows")]
+        assert_eq!(p.backend, "Dx12");
         assert_eq!(p.rgba.len(), 64 * 64 * 4);
         assert!(p
             .rgba
