@@ -201,12 +201,20 @@ final class DataBranch {
       );
 }
 
-/// Profiles and limits to negotiate before editing (static values, readable by scoped members). The four flags are
-/// optional because older servers do not send them: null = not advertised, never "false".
+/// The server's feature-set lease limits (the `feature_set_lease` capability is an object, not a flag).
+final class FeatureSetLeaseLimits {
+  final int maxFeaturesPerRequest, maxActiveLeasesPerActor;
+  const FeatureSetLeaseLimits(this.maxFeaturesPerRequest, this.maxActiveLeasesPerActor);
+}
+
+/// Profiles and limits to negotiate before editing (static values, readable by scoped members). The new capabilities
+/// are optional because older servers do not send them: null = not advertised, never "false".
+/// [featureSetLease] is the limits object; the other three are booleans.
 final class EditingCapabilities {
   final List<String> rebaseProfiles;
   final Map<String, int> limits;
-  final bool? featureRevisionPreconditions, featureSetLease, leaseToken, branchCrsAcknowledgement;
+  final FeatureSetLeaseLimits? featureSetLease;
+  final bool? featureRevisionPreconditions, leaseToken, branchCrsAcknowledgement;
   const EditingCapabilities({
     required this.rebaseProfiles,
     required this.limits,
@@ -216,6 +224,11 @@ final class EditingCapabilities {
     this.branchCrsAcknowledgement,
   });
   static bool? _flag(Json j, String key) => j[key] is bool ? j[key] as bool : null;
+  static FeatureSetLeaseLimits? _leaseLimits(Object? v) {
+    if (v is! Map) return null;
+    final features = v['max_features_per_request'], leases = v['max_active_leases_per_actor'];
+    return features is num && leases is num ? FeatureSetLeaseLimits(features.toInt(), leases.toInt()) : null;
+  }
   factory EditingCapabilities.fromJson(Json j) {
     final profiles = j['rebase_profiles'];
     final limits = j['limits'];
@@ -229,7 +242,7 @@ final class EditingCapabilities {
           if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
       },
       featureRevisionPreconditions: _flag(j, 'feature_revision_preconditions'),
-      featureSetLease: _flag(j, 'feature_set_lease'),
+      featureSetLease: _leaseLimits(j['feature_set_lease']),
       leaseToken: _flag(j, 'lease_token'),
       branchCrsAcknowledgement: _flag(j, 'branch_crs_acknowledgement'),
     );
