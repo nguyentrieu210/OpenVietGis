@@ -12,7 +12,26 @@ use super::{
     db_error, domain::typed_attributes, CommitRequest, EditError, EditScope, FieldDef, OpType,
 };
 
-pub(super) use ovg_core::collaboration::ATTRIBUTE_REBASE_V1 as REBASE_POLICY;
+use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+
+/// Negotiated rebase profile. The policy name is bound into the receipt digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Policy {
+    /// Attribute-only updates with complete field snapshots, merged per field.
+    Attributes,
+    /// Whole operations on features untouched since the base; touched
+    /// features fall back to the attribute merge or conflict.
+    Features,
+}
+
+impl Policy {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Attributes => ATTRIBUTE_REBASE_V1,
+            Self::Features => FEATURE_REBASE_V1,
+        }
+    }
+}
 const MAX_OPERATIONS: usize = 32;
 const MAX_HISTORY: usize = 128;
 const MAX_SNAPSHOTS: usize = 256;
@@ -25,7 +44,10 @@ fn revision_token(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(super) fn validate_request(request: &CommitRequest) -> Result<(), EditError> {
+pub(super) fn validate_request(request: &CommitRequest, policy: Policy) -> Result<(), EditError> {
+    if policy == Policy::Features {
+        return validate_feature_request(request);
+    }
     if !revision_token(&request.base_content_revision)
         || !request
             .base_schema_revision
@@ -46,6 +68,39 @@ pub(super) fn validate_request(request: &CommitRequest) -> Result<(), EditError>
         return Err(EditError::validation(
             "REBASE_PROFILE_UNSUPPORTED",
             "independent-attributes-v1 requires 1..32 attribute-only updates, complete bounded field snapshots and explicit content/schema revisions",
+        ));
+    }
+    let mut seen = HashSet::new();
+    for op in &request.operations {
+        let id = super::domain::validate_feature_id(&op.feature_id)?;
+        if !seen.insert(id) {
+            return Err(EditError::validation(
+                "DUPLICATE_FEATURE_OP",
+                "duplicate feature in rebase request",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Same revision pins, bounds and identity rules; any operation type.
+fn validate_feature_request(request: &CommitRequest) -> Result<(), EditError> {
+    if !revision_token(&request.base_content_revision)
+        || !request
+            .base_schema_revision
+            .as_deref()
+            .is_some_and(revision_token)
+        || request.acknowledge_native_crs.is_some()
+        || !(1..=MAX_OPERATIONS).contains(&request.operations.len())
+        || request.operations.iter().any(|op| {
+            op.properties.as_ref().is_some_and(|p| {
+                serde_json::to_vec(p).map_or(true, |bytes| bytes.len() > MAX_ATTRIBUTE_BYTES)
+            })
+        })
+    {
+        return Err(EditError::validation(
+            "REBASE_PROFILE_UNSUPPORTED",
+            "independent-features-v1 requires 1..32 operations, bounded field maps and explicit content/schema revisions",
         ));
     }
     let mut seen = HashSet::new();
@@ -136,6 +191,188 @@ fn prove_history(
 }
 
 impl EditScope<'_> {
+    /// Dispatch on the negotiated profile, after the source write lock.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_rebase(
+        &mut self,
+        policy: Policy,
+        source: Uuid,
+        request: &mut CommitRequest,
+        current: &str,
+        catalog: i64,
+        schema: &str,
+        fields: &[FieldDef],
+    ) -> Result<(), EditError> {
+        match policy {
+            Policy::Attributes => {
+                self.prepare_attribute_rebase(source, request, current, catalog, schema, fields)
+                    .await
+            }
+            Policy::Features => {
+                self.prepare_feature_rebase(source, request, current, catalog, schema, fields)
+                    .await
+            }
+        }
+    }
+
+    /// Operations on features no intervening changeset touched are applied as
+    /// submitted; the normal commit still enforces create/update/delete
+    /// existence, typing, relations, leases and permissions. Touched features
+    /// must be attribute-only updates with complete snapshots, merged by the
+    /// attribute profile; anything else conflicts. A geometry change is only
+    /// rebased when no intervening geometry change intersects it (shared
+    /// boundaries/topology cannot be proven otherwise).
+    async fn prepare_feature_rebase(
+        &mut self,
+        source: Uuid,
+        request: &mut CommitRequest,
+        current: &str,
+        catalog: i64,
+        schema: &str,
+        fields: &[FieldDef],
+    ) -> Result<(), EditError> {
+        if request.base_content_revision == current {
+            return Ok(());
+        }
+        let organization = self.tx.organization_id();
+        let project = self.project_id;
+        let history: Vec<HistoryRow> = sqlx::query_as(
+            "SELECT c.id, c.base_content_revision, c.resulting_content_revision,
+                    c.base_catalog_revision, c.resulting_catalog_revision,
+                    a.metadata->>'base_schema_revision'
+             FROM editing.changesets c
+             LEFT JOIN audit.audit_events a
+               ON a.organization_id=c.organization_id AND a.id=c.audit_event_id
+             WHERE c.organization_id=$1 AND c.project_id=$2 AND c.source_id=$3
+             ORDER BY c.resulting_catalog_revision DESC LIMIT 129",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(source)
+        .fetch_all(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        let chain = prove_history(
+            &history,
+            current,
+            &request.base_content_revision,
+            catalog,
+            schema,
+        )?;
+        let ids: Vec<String> = request
+            .operations
+            .iter()
+            .map(|op| super::domain::validate_feature_id(&op.feature_id))
+            .collect::<Result<_, _>>()?;
+        let touched: HashSet<String> = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT o.feature_id FROM editing.changeset_operations o
+             WHERE o.organization_id=$1 AND o.project_id=$2 AND o.changeset_id=ANY($3)
+               AND o.feature_id=ANY(CAST($4 AS varchar[]))",
+        )
+        .bind(organization)
+        .bind(project)
+        .bind(&chain)
+        .bind(&ids)
+        .fetch_all(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+        // Proposed and current geometry of each geometry-changing operation on
+        // an untouched feature, checked against intervening geometry changes.
+        let mut probes: Vec<String> = Vec::new();
+        let mut current_of: Vec<String> = Vec::new();
+        for (op, id) in request.operations.iter().zip(&ids) {
+            if touched.contains(id) {
+                if op.op_type != OpType::Update || op.geometry.is_some() {
+                    return Err(feature_conflict(
+                        current,
+                        id,
+                        "the feature changed since the base; geometry or lifecycle edits need review",
+                        Vec::new(),
+                    ));
+                }
+                continue;
+            }
+            if let Some(geometry) = &op.geometry {
+                probes
+                    .push(serde_json::to_string(geometry).map_err(|_| EditError::InvalidRequest)?);
+            }
+            if op.op_type == OpType::Delete || op.geometry.is_some() {
+                current_of.push(id.clone());
+            }
+        }
+        if !probes.is_empty() || !current_of.is_empty() {
+            let overlapping: bool = sqlx::query_scalar(
+                "WITH mine AS (
+                   SELECT ST_SetSRID(ST_GeomFromGeoJSON(j), 4326) AS g FROM unnest($4::text[]) j
+                   UNION ALL
+                   SELECT ST_SetSRID(f.geometry, 4326) FROM spatial.reference_features f
+                   WHERE f.organization_id=$1 AND f.project_id=$2 AND f.source_id=$5
+                     AND f.feature_id=ANY(CAST($6 AS varchar[])) AND f.geometry IS NOT NULL
+                 ), theirs AS (
+                   SELECT ST_GeomFromWKB(w, 4326) AS g
+                   FROM editing.changeset_operations o,
+                        LATERAL unnest(ARRAY[o.before_geometry_wkb, o.after_geometry_wkb]) w
+                   WHERE o.organization_id=$1 AND o.project_id=$2 AND o.changeset_id=ANY($3)
+                     AND o.before_geometry_wkb IS DISTINCT FROM o.after_geometry_wkb
+                     AND w IS NOT NULL
+                 )
+                 SELECT EXISTS (SELECT 1 FROM mine m, theirs t WHERE ST_Intersects(m.g, t.g))",
+            )
+            .bind(organization)
+            .bind(project)
+            .bind(&chain)
+            .bind(&probes)
+            .bind(source)
+            .bind(&current_of)
+            .fetch_one(&mut **self.tx.tx_mut())
+            .await
+            .map_err(|_| EditError::validation("INVALID_GEOMETRY", "invalid rebase geometry"))?;
+            if overlapping {
+                return Err(EditError::conflict(
+                    "REBASE_TOPOLOGY_UNPROVEN",
+                    "an intervening geometry change touches this edit; review it against the current data",
+                )
+                .with_details(json!({
+                    "current_content_revision": current,
+                    "draft_preserved": true
+                })));
+            }
+        }
+        // Touched attribute-only updates: the per-field merge, in place.
+        let touched_at: Vec<usize> = ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| touched.contains(*id))
+            .map(|(i, _)| i)
+            .collect();
+        if touched_at.is_empty() {
+            return Ok(());
+        }
+        let mut operations = std::mem::take(&mut request.operations);
+        let mut subset = CommitRequest {
+            operation_id: request.operation_id.clone(),
+            base_content_revision: request.base_content_revision.clone(),
+            base_schema_revision: request.base_schema_revision.clone(),
+            acknowledge_native_crs: None,
+            summary: String::new(),
+            operations: Vec::with_capacity(touched_at.len()),
+        };
+        for &i in touched_at.iter().rev() {
+            subset.operations.push(operations.remove(i));
+        }
+        subset.operations.reverse();
+        let merged = self
+            .prepare_attribute_rebase(source, &mut subset, current, catalog, schema, fields)
+            .await;
+        for (&i, op) in touched_at.iter().zip(subset.operations) {
+            operations.insert(i, op);
+        }
+        request.operations = operations;
+        merged
+    }
+
     /// Called only after the normal source FOR UPDATE lock, replay lookup,
     /// readiness, CRS, and schema validation. Never writes directly.
     pub(super) async fn prepare_attribute_rebase(
@@ -356,6 +593,36 @@ mod tests {
     }
 
     #[test]
+    fn feature_profile_accepts_whole_operations_with_the_same_pins() {
+        let decode = |v: Value| serde_json::from_value::<CommitRequest>(v).unwrap();
+        let body = json!({
+            "operation_id":"test-op",
+            "base_content_revision":"a".repeat(64),
+            "base_schema_revision":"b".repeat(64),
+            "operations":[
+                {"op_type":"create","feature_id":"n1","geometry":{"type":"Point","coordinates":[105,21]},"properties":{}},
+                {"op_type":"update","feature_id":"f1","geometry":{"type":"Point","coordinates":[105.1,21]}},
+                {"op_type":"delete","feature_id":"f2"}
+            ]
+        });
+        assert!(validate_request(&decode(body.clone()), Policy::Features).is_ok());
+        // The attribute profile keeps rejecting geometry and lifecycle edits.
+        assert!(validate_request(&decode(body.clone()), Policy::Attributes).is_err());
+        let mut unpinned = body.clone();
+        unpinned
+            .as_object_mut()
+            .unwrap()
+            .remove("base_schema_revision");
+        assert!(validate_request(&decode(unpinned), Policy::Features).is_err());
+        let mut duplicate = body;
+        let copy = duplicate["operations"][2].clone();
+        duplicate["operations"].as_array_mut().unwrap().push(copy);
+        assert!(validate_request(&decode(duplicate), Policy::Features).is_err());
+        assert_eq!(Policy::Features.name(), "independent-features-v1");
+        assert_eq!(Policy::Attributes.name(), "independent-attributes-v1");
+    }
+
+    #[test]
     fn request_rejects_geometry_delete_partial_schema_and_invalid_identity() {
         let body = json!({
             "operation_id":"test-op",
@@ -364,7 +631,7 @@ mod tests {
             "operations":[{"op_type":"update","feature_id":"f1","properties":{"value":null}}]
         });
         let decode = |v: Value| serde_json::from_value::<CommitRequest>(v).unwrap();
-        assert!(validate_request(&decode(body.clone())).is_ok());
+        assert!(validate_request(&decode(body.clone()), Policy::Attributes).is_ok());
         for (key, value) in [
             ("op_type", json!("delete")),
             ("geometry", json!({"type":"Point","coordinates":[0,0]})),
@@ -373,17 +640,17 @@ mod tests {
         ] {
             let mut bad = body.clone();
             bad["operations"][0][key] = value;
-            assert!(validate_request(&decode(bad)).is_err());
+            assert!(validate_request(&decode(bad), Policy::Attributes).is_err());
         }
         let mut missing = body.clone();
         missing
             .as_object_mut()
             .unwrap()
             .remove("base_schema_revision");
-        assert!(validate_request(&decode(missing)).is_err());
+        assert!(validate_request(&decode(missing), Policy::Attributes).is_err());
         let mut duplicate = body;
         let copy = duplicate["operations"][0].clone();
         duplicate["operations"].as_array_mut().unwrap().push(copy);
-        assert!(validate_request(&decode(duplicate)).is_err());
+        assert!(validate_request(&decode(duplicate), Policy::Attributes).is_err());
     }
 }

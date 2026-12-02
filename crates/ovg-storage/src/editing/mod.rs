@@ -810,7 +810,7 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, false)
+        self.commit_inner(source_id, request, None, false, None)
             .await
     }
 
@@ -820,7 +820,7 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, true, false)
+        self.commit_inner(source_id, request, None, true, None)
             .await
     }
 
@@ -831,8 +831,31 @@ impl<'a> EditScope<'a> {
         source_id: Uuid,
         request: CommitRequest,
     ) -> Result<Value, EditError> {
-        self.commit_inner(source_id, request, None, false, true)
-            .await
+        self.commit_inner(
+            source_id,
+            request,
+            None,
+            false,
+            Some(rebase::Policy::Attributes),
+        )
+        .await
+    }
+
+    /// Versioned opt-in profile: independent features rebase as submitted,
+    /// touched features use the attribute merge or conflict.
+    pub async fn commit_changeset_rebase_features_v1(
+        &mut self,
+        source_id: Uuid,
+        request: CommitRequest,
+    ) -> Result<Value, EditError> {
+        self.commit_inner(
+            source_id,
+            request,
+            None,
+            false,
+            Some(rebase::Policy::Features),
+        )
+        .await
     }
 
     /// Commit the inverse of the latest changeset as a new `reverted` changeset.
@@ -884,7 +907,7 @@ impl<'a> EditScope<'a> {
                 .unwrap_or_else(|| format!("Revert changeset {changeset_id}")),
             operations,
         };
-        self.commit_inner(source_id, request, Some(changeset_id), false, false)
+        self.commit_inner(source_id, request, Some(changeset_id), false, None)
             .await
     }
 
@@ -1109,10 +1132,11 @@ impl<'a> EditScope<'a> {
         mut request: CommitRequest,
         reverted_from: Option<Uuid>,
         prevent_overlap: bool,
-        rebase_attributes: bool,
+        rebase: Option<rebase::Policy>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
-        if rebase_attributes {
+        let rebase_attributes = rebase.is_some();
+        if let Some(policy) = rebase {
             // This initial profile is deliberately limited to unrestricted
             // human Web changesets. Native lease/session and scoped profiles
             // require separate end-to-end qualification.
@@ -1129,7 +1153,7 @@ impl<'a> EditScope<'a> {
                     "attribute rebase is unavailable for this authorization profile",
                 ));
             }
-            rebase::validate_request(&request)?;
+            rebase::validate_request(&request, policy)?;
             // Recheck web identity after acquiring the canonical project
             // write guards. Native or service credentials cannot use this profile.
             let session = self.web_human_session.ok_or(EditError::InvalidRequest)?;
@@ -1240,7 +1264,7 @@ impl<'a> EditScope<'a> {
 
         let digest = if rebase_attributes {
             domain::sha256_py_json(
-                &json!({"request": digest, "rebase_policy": rebase::REBASE_POLICY}),
+                &json!({"request": digest, "rebase_policy": rebase.map(rebase::Policy::name)}),
             )
         } else if prevent_overlap {
             domain::sha256_py_json(&json!({"request": digest, "prevent_overlap": true}))
@@ -1426,7 +1450,8 @@ impl<'a> EditScope<'a> {
                     "the initial attribute rebase profile requires native WGS84",
                 ));
             }
-            self.prepare_attribute_rebase(
+            self.prepare_rebase(
+                rebase.unwrap_or(rebase::Policy::Attributes),
                 source_id,
                 &mut request,
                 &content_revision,
@@ -1782,7 +1807,7 @@ impl<'a> EditScope<'a> {
             "resulting_content_revision": new_content,
         });
         if rebase_attributes {
-            audit_metadata["rebase_policy"] = json!(rebase::REBASE_POLICY);
+            audit_metadata["rebase_policy"] = json!(rebase.map(rebase::Policy::name));
             audit_metadata["submitted_content_revision"] = json!(request.base_content_revision);
         }
         sqlx::query(
