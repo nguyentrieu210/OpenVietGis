@@ -1,3 +1,5 @@
+# ROLLBACK/REFERENCE ONLY (FastAPI + Alembic): built solely for the non-default
+# infra/rust-platform/docker-compose.hybrid.yml. Production and release use Dockerfile.api-rust.
 FROM rust:1.85.1-slim-bookworm AS toolchain
 FROM python:3.13-slim AS python-base
 
