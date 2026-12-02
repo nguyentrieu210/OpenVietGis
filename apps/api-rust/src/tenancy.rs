@@ -337,11 +337,12 @@ const MEMBERSHIP_STATUSES: [&str; 3] = ["active", "suspended", "revoked"];
 const LIFECYCLE_STATUSES: [&str; 3] = ["active", "archived", "deleted"];
 
 async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Value>> {
+    let canonical = crate::identity::provider::canonical(&state.config).map(|(id, _)| id);
+    let mut providers: Vec<_> = state.config.oidc_providers.iter().collect();
+    providers.sort_by_key(|(id, _)| Some(id.as_str()) != canonical);
     Json(
-        state
-            .config
-            .oidc_providers
-            .iter()
+        providers
+            .into_iter()
             .map(|(id, provider)| {
                 let mut summary = json!({ "id": id, "display_name": provider.display_name });
                 if id == "kanidm" && crate::identity::kanidm::available(&state) {

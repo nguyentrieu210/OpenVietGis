@@ -26,12 +26,16 @@ use uuid::Uuid;
 use crate::oidc_worker::{self, OidcWorkerError};
 use crate::{ApiError, AppState};
 
+pub mod account;
 #[cfg(feature = "desktop-auth-candidate")]
 mod desktop;
 pub(crate) mod kanidm;
 pub mod migration;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
+pub(crate) mod provider;
+
+use provider::{IdentityManagement, ProviderKind};
 
 pub(crate) struct HumanSession {
     verified: VerifiedSession,
@@ -310,34 +314,6 @@ async fn bootstrap_initialize(
 }
 
 #[derive(Serialize)]
-struct IdentityManagement {
-    profile_url: String,
-    credentials_url: String,
-    logout_url: String,
-}
-
-fn kanidm_management(provider: &crate::config::OidcProvider) -> Option<IdentityManagement> {
-    let url = url::Url::parse(&provider.issuer).ok()?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || provider.client_id.is_empty()
-        || url.path() != format!("/oauth2/openid/{}", provider.client_id)
-    {
-        return None;
-    }
-    let origin = url.origin().ascii_serialization();
-    Some(IdentityManagement {
-        profile_url: format!("{origin}/ui/profile"),
-        credentials_url: format!("{origin}/ui/update_credentials"),
-        logout_url: format!("{origin}/ui/logout"),
-    })
-}
-
-#[derive(Serialize)]
 struct CurrentUserResponse {
     #[serde(flatten)]
     user: UserProfile,
@@ -360,11 +336,15 @@ async fn get_me(
     let identity_management = state
         .config
         .oidc_providers
-        .get("kanidm")
-        .filter(|provider| {
-            !state.config.kanidm_headless_enabled && provider.issuer == session.verified.issuer()
-        })
-        .and_then(kanidm_management);
+        .iter()
+        .filter(|(_, provider)| provider.issuer == session.verified.issuer())
+        .find_map(|(id, provider)| {
+            let kind = ProviderKind::of(id);
+            if kind == ProviderKind::Kanidm && state.config.kanidm_headless_enabled {
+                return None;
+            }
+            kind.management(provider)
+        });
     (
         [(header::CACHE_CONTROL, "no-store, private")],
         Json(CurrentUserResponse {
@@ -743,7 +723,8 @@ async fn begin_login(
     uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, IdentityError> {
-    if provider == "kanidm" && state.config.kanidm_headless_enabled {
+    let kind = ProviderKind::of(&provider);
+    if kind == ProviderKind::Kanidm && state.config.kanidm_headless_enabled {
         return Err(IdentityError::Http(
             StatusCode::GONE,
             "Use first-party sign-in",
@@ -808,7 +789,7 @@ async fn begin_login(
     }
 
     if action.as_deref() == Some("password") {
-        if provider != "keycloak" || mode != "login" {
+        if kind.password_action().is_none() || mode != "login" {
             return Err(IdentityError::Http(
                 StatusCode::BAD_REQUEST,
                 "invalid account action",
@@ -870,8 +851,8 @@ async fn begin_login(
         if prompt.as_deref() == Some("login") && mode == "login" {
             qp.append_pair("prompt", "login");
         }
-        if action.as_deref() == Some("password") && provider == "keycloak" {
-            qp.append_pair("kc_action", "UPDATE_PASSWORD");
+        if let Some((name, value)) = kind.password_action().filter(|_| action.is_some()) {
+            qp.append_pair(name, value);
         }
     }
 
@@ -1018,6 +999,7 @@ async fn complete_login(
         Err(OidcWorkerError::Internal(msg)) => return Err(AppError::internal(msg).into()),
     };
 
+    let full_name = worker_claims.full_name;
     let claims = ExternalIdentityClaims {
         issuer: worker_claims.issuer,
         subject: worker_claims.subject,
@@ -1114,6 +1096,16 @@ async fn complete_login(
         .await
     {
         Ok(login) => {
+            // Profile and email changes made at the canonical provider reach
+            // the account; a secondary linked provider never overwrites them.
+            if provider::canonical(&state.config).is_some_and(|(_, p)| p.issuer == claims.issuer) {
+                let email = claims.email.as_deref().filter(|_| claims.email_verified);
+                if let Err(error) =
+                    identity::sync_profile(db, login.user_id, full_name.as_deref(), email).await
+                {
+                    tracing::warn!(?error, "identity profile sync failed");
+                }
+            }
             let dest = format!("{web_base}{}", safe_return_to(Some(&tx.return_to)));
             let session_cookie = format_session_cookie(
                 &state.config.session_cookie_name,

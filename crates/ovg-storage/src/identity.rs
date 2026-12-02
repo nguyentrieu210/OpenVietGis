@@ -273,7 +273,7 @@ fn issue_session_token(session_id: Uuid) -> Result<(String, [u8; 32]), AppError>
     Ok((token, digest))
 }
 
-async fn lock_external_identity(
+pub(crate) async fn lock_external_identity(
     tx: &mut Transaction<'_, Postgres>,
     issuer: &str,
     subject: &str,
@@ -370,7 +370,7 @@ pub async fn verified_provider_subject_for_email(
     Ok(if subjects.len() == 1 { subjects.into_iter().next() } else { None })
 }
 
-async fn lock_verified_email(
+pub(crate) async fn lock_verified_email(
     tx: &mut Transaction<'_, Postgres>,
     claims: &ExternalIdentityClaims,
 ) -> Result<Option<String>, AppError> {
@@ -506,6 +506,64 @@ pub async fn complete_oidc_login(
         session_id,
         session_token,
     })
+}
+
+/// Copy a changed name or verified email from the canonical provider to the
+/// account. Display data only: authorization stays on issuer+subject and IDs.
+pub async fn sync_profile(
+    pool: &DbPool,
+    user_id: Uuid,
+    display_name: Option<&str>,
+    verified_email: Option<&str>,
+) -> Result<(), AppError> {
+    let name: Option<String> = display_name
+        .map(|n| n.trim().chars().take(200).collect::<String>())
+        .filter(|n| !n.is_empty());
+    let email = verified_email.filter(|e| !e.trim().is_empty() && e.chars().count() <= 320);
+    if name.is_none() && email.is_none() {
+        return Ok(());
+    }
+    let mut tx = pool.inner().begin().await.map_err(db_error)?;
+    sqlx::query(crate::rls::BIND_TENANT_GUCS_SQL)
+        .bind("")
+        .bind(user_id.to_string())
+        .bind("")
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    let changed: Option<String> = sqlx::query_scalar(
+        "UPDATE identity.users
+         SET display_name = COALESCE($2::text, display_name),
+             email_snapshot = COALESCE($3::text, email_snapshot),
+             updated_at = now()
+         WHERE id = $1 AND status = 'active'
+           AND (display_name IS DISTINCT FROM COALESCE($2::text, display_name)
+                OR email_snapshot IS DISTINCT FROM COALESCE($3::text, email_snapshot))
+         RETURNING display_name::text",
+    )
+    .bind(user_id)
+    .bind(name)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    if let Some(current_name) = changed {
+        sqlx::query(
+            "INSERT INTO audit.audit_events (
+                 id, organization_id, actor_type, actor_id, actor_display_snapshot,
+                 action, resource_type, resource_id, outcome, metadata, created_at
+             ) VALUES ($1, NULL, 'human', $2, $3, 'identity.profile_synced',
+                       'user', $2, 'success', '{}'::jsonb, now())",
+        )
+        .bind(Uuid::new_v4())
+        .bind(user_id)
+        .bind(current_name)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(())
 }
 
 pub async fn complete_oidc_link(
