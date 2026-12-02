@@ -643,6 +643,12 @@ impl Handler for WorkspaceHandler {
         if matches!(&command, ipc::Command::Lock {}) {
             owner.generation.invalidate()?
         }
+        // Unlink revokes the durable OS generation only after the refusal check passes; the dispatch below
+        // re-checks, then locks. A refusal leaves the generation and the encrypted store untouched.
+        if matches!(&command, ipc::Command::Unlink {}) {
+            owner.data.unlink_ready()?;
+            owner.generation.invalidate()?
+        }
         owner.data.dispatch(command)
     }
     fn before_response(&mut self) -> R<()> {

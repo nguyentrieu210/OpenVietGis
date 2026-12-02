@@ -2,7 +2,7 @@
 //! arbitrary clock, or unsigned snapshot is accepted from Dart or plugins.
 //! The platform enrollment/lease issuer must be qualified before activation.
 use std::{path::{Path,PathBuf},sync::Mutex,time::{Instant,SystemTime,UNIX_EPOCH}};
-use ovg_managed_mobile::{Scope,Error,lease::{Clock,Lease},store::Store,sync::{Commit,Receipt}};
+use ovg_managed_mobile::{Scope,Error,connection::{ConnectionController,ConnectionStatus,SyncMode,TickResult},lease::{Clock,Lease},store::Store,sync::{Commit,Receipt,SyncPlan,SyncWork}};
 use zeroize::Zeroizing;
 use sha2::{Digest,Sha256};
 use ed25519_dalek::{Signature,VerifyingKey};
@@ -29,6 +29,22 @@ pub(crate) struct ManagedHost {
  store:Mutex<Option<Store>>,
  scope:Scope,
  clock:HostClock,
+ link:Mutex<Link>,
+}
+/// Session-local scheduling state shared with Desktop. It grants no authority, resets no lease and does no I/O.
+/// shortcut: a tick left open by a crashed caller stays open until set_offline/configure_sync, when to add a deadline.
+struct Link{controller:ConnectionController,tick_open:bool}
+/// One scheduling decision. Rust performs no network I/O on mobile: the caller runs the existing authority/send path
+/// for `plan.next`, then reports the result through `tick_finish`.
+pub(crate) struct Tick{pub status:ConnectionStatus,pub plan:Option<SyncPlan>,pub allow_upload:bool}
+pub(crate) fn plan_json(plan:&SyncPlan)->serde_json::Value{
+ serde_json::json!({"progress":plan.progress,"next":plan.next.as_ref().map(|w|match w{
+  SyncWork::Reconcile(id)=>serde_json::json!({"kind":"reconcile","operation_id":id}),
+  SyncWork::Send(id)=>serde_json::json!({"kind":"send","operation_id":id}),
+ })})
+}
+pub(crate) fn parse_tick_result(s:&str)->Result<TickResult,Error>{
+ Ok(match s{"progress"=>TickResult::Progress,"idle"=>TickResult::Idle,"retry"=>TickResult::Retry,"review"=>TickResult::Review,"local_error"=>TickResult::LocalError,_=>return Err(Error::Invalid)})
 }
 fn path_for(root:&Path,scope:&Scope)->Result<PathBuf,Error>{
  if !root.is_absolute()||!std::fs::symlink_metadata(root)?.is_dir(){return Err(Error::Invalid);}
@@ -48,7 +64,8 @@ impl ManagedHost {
  pub(crate) fn open(root:&Path,scope:Scope,lease:Lease,key:Zeroizing<[u8;32]>,clock:HostClock)->Result<Self,Error>{
   let path=path_for(root,&scope)?;
   let store=Store::open(&path,key,scope.clone(),lease,&clock.now()?)?;
-  Ok(Self{store:Mutex::new(Some(store)),scope,clock})
+  let seed=(scope.session.as_u128() as u64)^((scope.session.as_u128()>>64) as u64);
+  Ok(Self{store:Mutex::new(Some(store)),scope,clock,link:Mutex::new(Link{controller:ConnectionController::new(seed),tick_open:false})})
  }
  pub(crate) fn matches_scope(&self,scope:&Scope)->bool{&self.scope==scope}
  fn access<T>(&self,action:impl FnOnce(&mut Store,&Clock)->Result<T,Error>)->Result<T,Error>{
@@ -78,6 +95,55 @@ impl ManagedHost {
   self.access(|s,c|s.enqueue(c,&intent))
  }
  pub(crate) fn edit_allowed(&self)->Result<bool,Error>{self.access(|s,c|s.edit_allowed(c))}
+ fn link(&self)->Result<std::sync::MutexGuard<'_,Link>,Error>{self.link.lock().map_err(|_|Error::Locked)}
+ /// Local-only inspection over the installed snapshot's own sources, never a renderer-supplied selection.
+ pub(crate) fn sync_plan(&self,allow_upload:bool)->Result<SyncPlan,Error>{
+  self.access(|s,c|{let sources=s.cached_sources(c)?;s.sync_plan(c,&sources,allow_upload)})
+ }
+ pub(crate) fn connection_status(&self)->Result<ConnectionStatus,Error>{
+  self.access(|s,c|{let left=s.lease_remaining_ms(c)?;Ok(self.link()?.controller.status(c.monotonic_ms,left))})
+ }
+ pub(crate) fn set_offline(&self,offline:bool)->Result<ConnectionStatus,Error>{
+  self.access(|s,c|{
+   let left=s.lease_remaining_ms(c)?;let mut l=self.link()?;
+   l.controller.set_offline(offline,c.monotonic_ms);l.tick_open=false;
+   Ok(l.controller.status(c.monotonic_ms,left))
+  })
+ }
+ pub(crate) fn configure_sync(&self,enabled:bool,allow_upload:bool)->Result<ConnectionStatus,Error>{
+  if !enabled&&allow_upload{return Err(Error::Invalid);}
+  self.access(|s,c|{
+   let left=s.lease_remaining_ms(c)?;let mut l=self.link()?;
+   // Manual offline is reported as Conflict: Locked/Scope/Reset would detach the authority.
+   if enabled&&l.controller.manual_offline(){return Err(Error::Conflict);}
+   if allow_upload&&!s.edit_allowed(c)?{return Err(Error::Invalid);}
+   let mode=match(enabled,allow_upload){(false,_)=>SyncMode::Manual,(true,false)=>SyncMode::ReadOnly,(true,true)=>SyncMode::Upload};
+   l.controller.configure(mode,c.monotonic_ms);l.tick_open=false;
+   Ok(l.controller.status(c.monotonic_ms,left))
+  })
+ }
+ /// Opens at most one tick. Only a due, plan-able tick is opened; `plan.next` is the single bounded step to run.
+ pub(crate) fn tick_begin(&self)->Result<Tick,Error>{
+  self.access(|s,c|{
+   let left=s.lease_remaining_ms(c)?;let mut l=self.link()?;
+   let due=if l.tick_open{None}else{l.controller.due(c.monotonic_ms)};
+   let Some(allow_upload)=due else{return Ok(Tick{status:l.controller.status(c.monotonic_ms,left),plan:None,allow_upload:false})};
+   let sources=s.cached_sources(c)?;
+   let plan=s.sync_plan(c,&sources,allow_upload)?;
+   l.tick_open=true;
+   Ok(Tick{status:l.controller.status(c.monotonic_ms,left),plan:Some(plan),allow_upload})
+  })
+ }
+ /// Closes the open tick with the caller's observed result. Without an open tick this is refused, so a caller
+ /// cannot rewrite the retry schedule on its own.
+ pub(crate) fn tick_finish(&self,result:TickResult)->Result<ConnectionStatus,Error>{
+  self.access(|s,c|{
+   let left=s.lease_remaining_ms(c)?;let mut l=self.link()?;
+   if !l.tick_open{return Err(Error::Conflict);}
+   l.tick_open=false;l.controller.finish_tick(c.monotonic_ms,result);
+   Ok(l.controller.status(c.monotonic_ms,left))
+  })
+ }
  pub(crate) fn inspect_intent(&self,id:&str)->Result<serde_json::Value,Error>{self.access(|s,c|s.inspect_intent(c,id))}
  pub(crate) fn signed_receipt(&self,payload:&[u8],signature:&[u8])->Result<(),Error>{
   if payload.len()>65536{return Err(Error::Limit);}
@@ -104,6 +170,10 @@ impl ManagedHost {
   let receipt:Receipt=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
   self.access(|s,c|s.receipt(c,&receipt))
  }
+ /// True while queued, uncertain, conflict, awaiting-delta, historical or draft work remains.
+ pub(crate) fn unlink_blocked(&self)->Result<bool,Error>{
+  self.access(|s,c|{let sources=s.cached_sources(c)?;Ok(s.sync_plan(c,&sources,false)?.progress.unlink_blocked())})
+ }
  pub(crate) fn lock(&self)->Result<(),Error>{
   if let Some(store)=self.store.lock().map_err(|_|Error::Locked)?.take(){store.lock()?;}
   Ok(())
@@ -123,6 +193,21 @@ pub(crate) fn with_active<T>(action:impl FnOnce(&ManagedHost)->Result<T,Error>)-
  let result=action(active.as_ref().ok_or(Error::Locked)?);
  if matches!(&result,Err(Error::Locked|Error::Scope|Error::Reset)){active.take();}
  result
+}
+/// Explicit user Unlink. The check and the detach happen under one ACTIVE lock, so nothing can be staged in between.
+/// Refusal is the typed `UNLINK_BLOCKED`. Nothing is deleted, no network I/O happens and no Standalone store is opened.
+pub(crate) fn unlink(scope:&Scope)->Result<(),String>{
+ let mut active=ACTIVE.lock().map_err(|_|Error::Locked.to_string())?;
+ let host=active.as_ref().ok_or_else(||Error::Locked.to_string())?;
+ if !host.matches_scope(scope){return Err(Error::Scope.to_string());}
+ match host.unlink_blocked(){
+  Ok(true)=>return Err("UNLINK_BLOCKED".into()),
+  Ok(false)=>{},
+  Err(e)=>{if matches!(e,Error::Locked|Error::Scope|Error::Reset){active.take();}return Err(e.to_string());}
+ }
+ PENDING.lock().map_err(|_|Error::Locked.to_string())?.take();
+ if let Some(host)=active.take(){host.lock().map_err(|e|e.to_string())?;}
+ Ok(())
 }
 pub(crate) fn detach()->Result<(),Error>{
  PENDING.lock().map_err(|_|Error::Locked)?.take();
@@ -157,8 +242,92 @@ mod tests {
   assert!(second.monotonic_ms>=first.monotonic_ms);
   assert_ne!(first.boot_id,b.now().unwrap().boot_id);
  }
+ /// The single ACTIVE authority is process-global: tests that attach or detach it must not interleave.
+ static ACTIVE_TESTS:Mutex<()>=Mutex::new(());
+ fn linked_host(edit:bool)->(ManagedHost,PathBuf){
+  use ed25519_dalek::{SigningKey,Signer};
+  use ovg_managed_mobile::{lease::Claims,sync::{Bootstrap,Feature}};
+  let root=std::env::temp_dir().join(format!("ovg-native-link-{}",Uuid::new_v4()));
+  std::fs::create_dir(&root).unwrap();
+  let scope=scope();
+  let package=serde_json::to_vec(&[Bootstrap{layer_id:Uuid::new_v4(),source_id:Uuid::new_v4(),content_revision:"a".repeat(64),schema_revision:"b".repeat(64),cursor:10,permission_epoch:1,cacheable:true,features:vec![Feature{feature_id:"f1".into(),geometry:serde_json::json!({"type":"Point","coordinates":[106.0,10.0]}),properties:serde_json::json!({"name":"x"}),content_revision:"a".repeat(64)}],has_more:false,next_offset:None}]).unwrap();
+  let digest:String=Sha256::digest(&package).iter().map(|b|format!("{b:02x}")).collect();
+  let clock=HostClock::new();let anchor=clock.now().unwrap();
+  let claims=Claims{version:1,scope:scope.clone(),key_id:"fixture".into(),package_digest:digest,permission_epoch:1,issued_ms:1000,expires_ms:600_000,can_edit:edit,can_create:false,can_delete:false,can_export:false};
+  let payload=serde_json::to_vec(&claims).unwrap();let key=SigningKey::from_bytes(&[7;32]);
+  let lease=Lease::verify(&payload,&key.sign(&payload).to_bytes(),&key.verifying_key(),"fixture",&scope,2000,anchor).unwrap();
+  let host=ManagedHost::open(&root,scope,lease,Zeroizing::new([9;32]),clock).unwrap();
+  host.install(&package).unwrap();
+  (host,root)
+ }
+ #[test]
+ fn connection_controls_enforce_consent_offline_and_lease_edit_rules_without_detaching(){
+  let (host,root)=linked_host(false);
+  let s=host.connection_status().unwrap();
+  assert!(s.mode==SyncMode::Manual&&!s.manual_offline&&s.next_tick_in_ms.is_none()&&s.lease_remaining_ms>0);
+  // Upload needs sync enabled and an edit lease; both refusals are plain Invalid, never a detach.
+  assert!(matches!(host.configure_sync(false,true),Err(Error::Invalid)));
+  assert!(matches!(host.configure_sync(true,true),Err(Error::Invalid)));
+  assert!(host.configure_sync(true,false).unwrap().mode==SyncMode::ReadOnly);
+  let s=host.set_offline(true).unwrap();
+  assert!(s.manual_offline&&s.mode==SyncMode::Manual);
+  assert!(matches!(host.configure_sync(true,false),Err(Error::Conflict)));
+  assert!(!host.set_offline(false).unwrap().manual_offline);
+  assert_eq!(host.cursor().unwrap(),10,"refusals leave the authority attached");
+  host.lock().unwrap();std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]
+ fn sync_tick_opens_one_bounded_step_and_only_an_open_tick_can_be_reported(){
+  let (host,root)=linked_host(true);
+  let p=host.sync_plan(false).unwrap();
+  assert!(p.progress.cursor==10&&p.progress.queued==0&&p.next.is_none());
+  assert!(plan_json(&p)["next"].is_null());
+  // Manual mode: nothing is due and a report without an open tick is refused.
+  let t=host.tick_begin().unwrap();
+  assert!(t.plan.is_none()&&!t.allow_upload);
+  assert!(matches!(host.tick_finish(TickResult::Idle),Err(Error::Conflict)));
+  host.configure_sync(true,false).unwrap();
+  let t=host.tick_begin().unwrap();
+  assert!(t.plan.is_some()&&!t.allow_upload);
+  // A second begin while one is open schedules nothing.
+  assert!(host.tick_begin().unwrap().plan.is_none());
+  let s=host.tick_finish(TickResult::Idle).unwrap();
+  assert!(s.failures==0&&s.next_tick_in_ms.is_some_and(|n|n>0));
+  assert!(matches!(host.tick_finish(TickResult::Idle),Err(Error::Conflict)));
+  assert!(host.tick_begin().unwrap().plan.is_none(),"idle interval has not elapsed");
+  assert!(matches!(parse_tick_result("later"),Err(Error::Invalid)));
+  // Upload consent is only offered with an edit lease.
+  host.configure_sync(true,true).unwrap();
+  assert!(host.tick_begin().unwrap().allow_upload);
+  host.lock().unwrap();std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]
+ fn unlink_refuses_unresolved_work_then_detaches_without_deleting_data(){
+  let _serial=ACTIVE_TESTS.lock().unwrap_or_else(|e|e.into_inner());
+  detach().unwrap();
+  let (host,root)=linked_host(true);
+  let scope=host.scope.clone();
+  let mut other=scope.clone();other.project=Uuid::new_v4();
+  attach(host).unwrap();
+  // Wrong scope never reaches the store.
+  assert_eq!(unlink(&other),Err("SCOPE_MISMATCH".to_owned()));
+  assert!(with_active(|h|h.cursor()).is_ok());
+  // A staged edit blocks Unlink and leaves the authority attached.
+  let source=with_active(|h|h.access(|s,c|s.cached_sources(c))).unwrap()[0];
+  let commit=ovg_managed_mobile::sync::Commit{session_id:scope.session,source_id:source,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("mobile-{}-1",scope.session),allow_deletes:false,operations:vec![serde_json::json!({"op_type":"update","feature_id":"f1","properties":{"name":"y"}})]};
+  with_active(|h|h.enqueue(&serde_json::to_vec(&commit).unwrap())).unwrap();
+  assert_eq!(unlink(&scope),Err("UNLINK_BLOCKED".to_owned()));
+  assert!(with_active(|h|h.cursor()).is_ok());
+  // Once the edit is discarded, Unlink detaches; the encrypted store stays on disk.
+  with_active(|h|h.discard(&commit.operation_id)).unwrap();
+  assert_eq!(unlink(&scope),Ok(()));
+  assert!(matches!(with_active(|h|h.cursor()),Err(Error::Locked)));
+  assert!(std::fs::read_dir(root.join("managed-v1")).unwrap().next().is_some());
+  std::fs::remove_dir_all(root).unwrap();
+ }
  #[test]
  fn inactive_authority_cannot_read_or_write(){
+  let _serial=ACTIVE_TESTS.lock().unwrap_or_else(|e|e.into_inner());
   detach().unwrap();
   assert!(matches!(with_active(|host|host.cursor()),Err(Error::Locked)));
   assert!(matches!(with_active(|host|host.status(None,25)),Err(Error::Locked)));

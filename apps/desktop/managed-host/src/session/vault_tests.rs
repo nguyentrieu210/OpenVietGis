@@ -137,6 +137,9 @@ impl Fixture {
             issued_ms: SERVER_MS,
             expires_ms: SERVER_MS + 240_000,
             can_edit: true,
+            can_create: false,
+            can_delete: false,
+            can_export: false,
         };
         let payload = serde_json::to_vec(&claims).unwrap();
         let proof = format!(

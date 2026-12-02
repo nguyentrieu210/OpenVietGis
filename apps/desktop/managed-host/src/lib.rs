@@ -35,6 +35,8 @@ pub enum Error {
     Reset,
     More,
     Storage,
+    /// Explicit Unlink refused: queued, uncertain, conflict, awaiting-delta, historical or draft work remains.
+    UnlinkBlocked,
 }
 impl From<StoreError> for Error {
     fn from(e: StoreError) -> Self {
@@ -540,6 +542,21 @@ impl<T: HumanTransport, C: HostClock> Coordinator<T, C> {
         let c = self.checked_clock()?;
         let r = self.store.sync_plan(&c, sources, allow_upload);
         self.store_result(r)
+    }
+
+    /// Explicit user Unlink. Refuses while any local work is unresolved; otherwise revokes this managed view and
+    /// its OS authority via lock(). Deletes nothing, performs no network I/O and never touches a Standalone store.
+    pub(crate) fn unlink(&mut self, sources: &[Uuid]) -> R<()> {
+        self.unlink_ready(sources)?;
+        self.lock();
+        Ok(())
+    }
+    /// The refusal check alone, so a durable host can revoke its OS generation only after it passes.
+    pub(crate) fn unlink_ready(&mut self, sources: &[Uuid]) -> R<()> {
+        if self.sync_plan(sources, false)?.progress.unlink_blocked() {
+            return Err(Error::UnlinkBlocked);
+        }
+        Ok(())
     }
 
     pub fn outbox_status(&mut self, after: Option<&str>, limit: usize) -> R<Vec<Value>> {

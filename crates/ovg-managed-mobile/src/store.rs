@@ -86,6 +86,18 @@ impl Store{
   if Uuid::parse_str(&source).is_err()||!rev(&content)||!rev(&schema){return Err(Error::Invalid);}
   Ok(serde_json::json!({"source_id":source,"content_revision":content,"schema_revision":schema}))
  }
+ /// Sources of the installed snapshot, so a host never takes a selection from its renderer. Sorted, at most 128.
+ pub fn cached_sources(&mut self,clock:&Clock)->Result<Vec<Uuid>,Error>{
+  self.guard(clock,false)?;
+  let db=self.db.as_ref().ok_or(Error::Locked)?;
+  let mut stmt=db.prepare("SELECT DISTINCT source FROM layers WHERE EXISTS(SELECT 1 FROM meta WHERE id=1 AND ready=1) ORDER BY source LIMIT 129")?;
+  let rows=stmt.query_map([],|r|r.get::<_,String>(0))?;
+  let mut out=Vec::new();
+  for row in rows{out.push(Uuid::parse_str(&row?).map_err(|_|Error::Invalid)?);}
+  if out.is_empty(){return Err(Error::Reset);}
+  if out.len()>128{return Err(Error::Limit);}
+  Ok(out)
+ }
  pub fn feature_page(&mut self,clock:&Clock,layer:Uuid,after:Option<&str>,limit:usize)->Result<Vec<super::sync::Feature>,Error>{
   self.guard(clock,false)?;
   if layer.is_nil()||!(1..=50).contains(&limit)||after.is_some_and(|s|!feature_id(s)){return Err(Error::Invalid);}

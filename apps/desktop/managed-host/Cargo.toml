@@ -25,3 +25,5 @@ ovg-desktop-managed-bridge = { path = "../managed-bridge" }
 
 [dev-dependencies]
 tempfile = "3"
+# Test TLS fixture server only. Same version and crypto provider already locked through ureq; no new package.
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
