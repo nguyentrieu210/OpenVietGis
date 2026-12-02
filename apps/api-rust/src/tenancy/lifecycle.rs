@@ -12,6 +12,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use ovg_core::AppError;
+#[cfg(test)]
+use ovg_storage::tenancy::CloneRelation;
 use ovg_storage::tenancy::{CloneInput, LayerBinding, PublishInput};
 use serde::Deserialize;
 use serde_json::Value;
@@ -275,6 +277,11 @@ mod tests {
         );
         assert_eq!(ok.ok().map(|body| body.layers.len()), Some(1));
         assert!(parse::<CloneInput>(br#"{"operation_id":"nope","name":"a","slug":"a"}"#).is_err());
+        let id = "00000000-0000-0000-0000-000000000001";
+        let fork = format!(r#"{{"operation_id":"{id}","name":"a","slug":"a","relation":"fork"}}"#);
+        assert_eq!(parse::<CloneInput>(fork.as_bytes()).ok().map(|i| i.relation), Some(CloneRelation::Fork));
+        let bad = format!(r#"{{"operation_id":"{id}","name":"a","slug":"a","relation":"publish"}}"#);
+        assert!(parse::<CloneInput>(bad.as_bytes()).is_err());
     }
 
     #[test]

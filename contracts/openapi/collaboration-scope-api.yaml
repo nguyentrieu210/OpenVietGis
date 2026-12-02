@@ -844,12 +844,13 @@ components:
         workspace_id: {type: [string, 'null'], format: uuid}
         name: {type: string, minLength: 1, maxLength: 200}
         slug: {type: string, maxLength: 120}
+        relation: {enum: [clone, fork], default: clone, description: 'fork records the copy as a linked fork of its origin in lineage; the copy, the scoped-member refusal and the limits are identical. Reusing an operation_id with a different relation is 409 OPERATION_ID_REUSED.'}
     ProjectLineage:
       type: object
       required: [project_id, relation, origin_kind, origin_ref, origin_project_id, origin_visible, origin_revision, operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at]
       properties:
         project_id: {type: string, format: uuid}
-        relation: {enum: [publish, clone]}
+        relation: {enum: [publish, clone, fork]}
         origin_kind: {enum: [local, project]}
         origin_ref: {type: [string, 'null']}
         origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller cannot read the origin project}

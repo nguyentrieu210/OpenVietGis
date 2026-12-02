@@ -66,7 +66,7 @@ export interface Publication {
 
 export interface ProjectLineage {
   project_id: string;
-  relation: "publish" | "clone";
+  relation: "publish" | "clone" | "fork";
   origin_kind: "local" | "project";
   origin_ref: string | null;
   /** Null when the caller cannot read the origin project themselves. */
@@ -83,6 +83,8 @@ export interface ProjectLineage {
 
 export interface CloneRequest {
   operation_id: string;
+  /** "fork" records a linked fork of the origin; default "clone". */
+  relation?: "clone" | "fork";
   workspace_id?: string;
   name: string;
   slug: string;

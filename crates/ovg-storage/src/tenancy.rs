@@ -18,7 +18,7 @@ pub mod chat;
 mod invitations;
 pub use invitations::{InvitationInput, InvitationProof, InvitationResult};
 pub mod lifecycle;
-pub use lifecycle::{CloneInput, LayerBinding, PublishInput, STAGED};
+pub use lifecycle::{CloneInput, CloneRelation, LayerBinding, PublishInput, STAGED};
 
 pub const ORGANIZATION_READ: &str = "organization.read";
 pub const ORGANIZATION_MANAGE_MEMBERS: &str = "organization.manage_members";

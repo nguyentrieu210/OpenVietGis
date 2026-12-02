@@ -342,11 +342,13 @@ final class CollaborationLifecycleClient {
     required String name,
     required String slug,
     String? workspaceId,
+    bool fork = false,
   }) async {
     _id(operationId);
     if (workspaceId != null) _id(workspaceId);
     return CloneResult.fromJson(await _object('POST', _uri([..._project, 'clone']), write: true, body: {
       'operation_id': operationId,
+      if (fork) 'relation': 'fork',
       if (workspaceId != null) 'workspace_id': workspaceId,
       'name': name,
       'slug': slug,

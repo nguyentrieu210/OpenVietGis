@@ -72,7 +72,8 @@ void main() {
     expect((await c.listPublications(status: 'committed')).single.status, 'committed');
     expect(t.sent.last.url.queryParameters, {'status': 'committed'});
     t.body = {'project': {'id': other}, 'lineage': lineage(), 'replayed': true};
-    final clone = await c.cloneProject(operationId: uid, name: 'Copy', slug: 'copy');
+    final clone = await c.cloneProject(operationId: uid, name: 'Copy', slug: 'copy', fork: true);
+    expect(jsonDecode(t.sent.last.body)['relation'], 'fork');
     expect(clone.replayed, true);
     expect(clone.lineage.originVisible, false);
     expect(t.sent.last.url.path, '/api/v1/organizations/$uid/projects/$uid/clone');
