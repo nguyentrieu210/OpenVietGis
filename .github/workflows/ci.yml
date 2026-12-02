@@ -54,14 +54,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-          enable-cache: true
-      - name: Install locked test dependencies
-        run: uv sync --project apps/api --frozen
       - name: Check workflow concurrency and trigger coverage
-        run: uv run --project apps/api pytest -q tools/tests/test_spec066_build_pipeline.py
+        run: cargo test --locked -p ovg-ops --test spec066_port
 
   backend:
     needs: native-api
