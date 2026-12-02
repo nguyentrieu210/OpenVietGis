@@ -5,23 +5,31 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const CLASSES: &[&str] = &[
+/// Why a path may still exist. There is deliberately no "oracle" class: a reference implementation is pinned to
+/// the archived ref (backup/085-before-python-retirement-20261202), not kept as live source. A path that is only
+/// waiting for its Rust replacement is `unresolved-dependency` and names that replacement in `next`.
+pub const CLASSES: &[&str] = &["host-mandated", "external-engine", "unresolved-dependency"];
+
+/// What the path does today, independent of why it is retained.
+pub const ROLES: &[&str] = &[
     "production-runtime",
     "embedded-worker",
     "migration",
-    "oracle",
+    "parity-harness",
     "test",
+    "fixture",
     "ci-tool",
     "release-tool",
     "ops-tool",
     "dev-tool",
-    "host-mandated",
+    "host-adapter",
     "partner-sdk",
     "ci-workflow",
+    "packaging",
 ];
 
-/// Class a Rust-embedded `.py` file must carry so shipped interpreter text is never filed as a test or tool.
-const EMBEDDED_CLASS: &str = "embedded-worker";
+/// Role a Rust-embedded `.py` file must carry so shipped interpreter text is never filed as a test or tool.
+const EMBEDDED_ROLE: &str = "embedded-worker";
 
 const SCRIPT_NEEDLES: &[&str] = &[
     "python3",
@@ -53,7 +61,9 @@ pub struct Rule {
     pub class: String,
     pub pattern: String,
     pub lane: String,
-    pub exit: String,
+    pub role: String,
+    /// The implementation or decision still required before the path can be removed.
+    pub next: String,
 }
 
 impl Rule {
@@ -75,17 +85,21 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
             continue;
         }
         let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() != 4 || cols.iter().any(|c| c.trim().is_empty()) {
-            return Err(format!("ledger line {}: expected 4 non-empty tab-separated columns", index + 1));
+        if cols.len() != 5 || cols.iter().any(|c| c.trim().is_empty()) {
+            return Err(format!("ledger line {}: expected 5 non-empty tab-separated columns", index + 1));
         }
         if !CLASSES.contains(&cols[0]) {
             return Err(format!("ledger line {}: unknown class {:?}", index + 1, cols[0]));
+        }
+        if !ROLES.contains(&cols[3]) {
+            return Err(format!("ledger line {}: unknown role {:?}", index + 1, cols[3]));
         }
         rules.push(Rule {
             class: cols[0].to_owned(),
             pattern: cols[1].to_owned(),
             lane: cols[2].to_owned(),
-            exit: cols[3].to_owned(),
+            role: cols[3].to_owned(),
+            next: cols[4].to_owned(),
         });
     }
     Ok(rules)
@@ -97,7 +111,9 @@ pub fn classify<'a>(rules: &'a [Rule], path: &str) -> Option<(usize, &'a Rule)> 
 }
 
 fn skipped(path: &str) -> bool {
-    path.starts_with("target/")
+    // The scanner's own tests and needle lists spell interpreter names; they are data, not call sites.
+    path.starts_with("tools/python-ledger/")
+        || path.starts_with("target/")
         || path.contains("/target/")
         || path.contains("node_modules/")
         || path.contains("/generated/")
@@ -171,8 +187,10 @@ pub fn embedded_python(rust_path: &str, content: &str) -> Vec<String> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub py_by_class: BTreeMap<String, usize>,
+    pub py_by_role: BTreeMap<String, usize>,
     pub unclassified_py: Vec<String>,
     pub sites_by_class: BTreeMap<String, usize>,
+    pub sites_by_role: BTreeMap<String, usize>,
     pub unclassified_sites: Vec<String>,
     /// (Rust source, embedded Python file)
     pub embedded: Vec<(String, String)>,
@@ -203,6 +221,7 @@ pub fn build_report(
                 Some((index, rule)) => {
                     used[index] = true;
                     *report.py_by_class.entry(rule.class.clone()).or_default() += 1;
+                    *report.py_by_role.entry(rule.role.clone()).or_default() += 1;
                 }
                 None => report.unclassified_py.push(path.clone()),
             }
@@ -228,16 +247,17 @@ pub fn build_report(
             Some((index, rule)) => {
                 used[index] = true;
                 *report.sites_by_class.entry(rule.class.clone()).or_default() += 1;
+                *report.sites_by_role.entry(rule.role.clone()).or_default() += 1;
             }
             None => report.unclassified_sites.push(path.clone()),
         }
     }
     for target in &embedded_files {
         match classify(rules, target) {
-            Some((index, rule)) if rule.class == EMBEDDED_CLASS => used[index] = true,
+            Some((index, rule)) if rule.role == EMBEDDED_ROLE => used[index] = true,
             Some((_, rule)) => report
                 .embedded_misclassified
-                .push(format!("{target} is embedded but classified {}", rule.class)),
+                .push(format!("{target} is embedded but has role {}", rule.role)),
             None => report.embedded_misclassified.push(format!("{target} is embedded but unclassified")),
         }
     }
@@ -254,12 +274,21 @@ pub fn render(report: &Report) -> String {
     let mut out = String::new();
     let total: usize = report.py_by_class.values().sum::<usize>() + report.unclassified_py.len();
     out.push_str(&format!("tracked .py files: {total}\n"));
+    out.push_str("by class:\n");
     for (class, count) in &report.py_by_class {
         out.push_str(&format!("  {class}: {count}\n"));
     }
-    out.push_str("interpreter invocation or embedding sites (files):\n");
+    out.push_str("by role:\n");
+    for (role, count) in &report.py_by_role {
+        out.push_str(&format!("  {role}: {count}\n"));
+    }
+    out.push_str("interpreter invocation or embedding sites (files), by class:\n");
     for (class, count) in &report.sites_by_class {
         out.push_str(&format!("  {class}: {count}\n"));
+    }
+    out.push_str("interpreter invocation or embedding sites (files), by role:\n");
+    for (role, count) in &report.sites_by_role {
+        out.push_str(&format!("  {role}: {count}\n"));
     }
     out.push_str("embedded Python (Rust source -> file):\n");
     for (source, target) in &report.embedded {
@@ -287,19 +316,20 @@ mod tests {
     use super::*;
 
     const LEDGER: &str = "# comment\n\
-        embedded-worker\tapps/api/embedded.py\t03\tgone\n\
-        test\tapps/api/tests/\t01\tgone\n\
-        test\tapps/mcp/test_*\t04\tgone\n\
-        production-runtime\tapps/api/\t01\tgone\n\
-        ci-workflow\t.github/workflows/\t06\tgone\n\
-        dev-tool\tunused.py\t06\tgone\n";
+        unresolved-dependency\tapps/api/embedded.py\t03\tembedded-worker\tnative codec\n\
+        unresolved-dependency\tapps/api/tests/\t01\ttest\tport suite\n\
+        unresolved-dependency\tapps/mcp/test_*\t04\ttest\tport suite\n\
+        unresolved-dependency\tapps/api/\t01\tproduction-runtime\tserve from Rust\n\
+        unresolved-dependency\t.github/workflows/\t06\tci-workflow\tcall Rust tools\n\
+        host-mandated\tunused.py\t06\thost-adapter\tnone\n";
 
     #[test]
     fn ledger_parsing_rejects_bad_rows() {
         assert_eq!(parse_rules(LEDGER).unwrap().len(), 6);
-        assert!(parse_rules("test\tonly\ttwo\n").is_err());
-        assert!(parse_rules("bogus\tp\tl\te\n").is_err());
-        assert!(parse_rules("test\t\tl\te\n").is_err());
+        assert!(parse_rules("host-mandated\tonly\ttwo\n").is_err());
+        assert!(parse_rules("oracle\tp\tl\ttest\te\n").is_err(), "oracle is not a class");
+        assert!(parse_rules("host-mandated\tp\tl\tbogus\te\n").is_err());
+        assert!(parse_rules("host-mandated\t\tl\ttest\te\n").is_err());
     }
 
     #[test]
@@ -316,10 +346,12 @@ mod tests {
     fn first_match_wins_for_exact_directory_and_prefix_patterns() {
         let rules = parse_rules(LEDGER).unwrap();
         let class = |p: &str| classify(&rules, p).map(|(_, r)| r.class.clone());
-        assert_eq!(class("apps/api/embedded.py").as_deref(), Some("embedded-worker"));
-        assert_eq!(class("apps/api/tests/a.py").as_deref(), Some("test"));
-        assert_eq!(class("apps/api/other.py").as_deref(), Some("production-runtime"));
-        assert_eq!(class("apps/mcp/test_x.py").as_deref(), Some("test"));
+        let role = |p: &str| classify(&rules, p).map(|(_, r)| r.role.clone());
+        assert_eq!(class("apps/api/embedded.py").as_deref(), Some("unresolved-dependency"));
+        assert_eq!(role("apps/api/embedded.py").as_deref(), Some("embedded-worker"));
+        assert_eq!(role("apps/api/tests/a.py").as_deref(), Some("test"));
+        assert_eq!(role("apps/api/other.py").as_deref(), Some("production-runtime"));
+        assert_eq!(role("apps/mcp/test_x.py").as_deref(), Some("test"));
         assert_eq!(class("apps/mcp/server.py"), None);
         assert_eq!(class("apps/apix/a.py"), None);
     }
@@ -366,13 +398,16 @@ mod tests {
         let report = build_report(&rules, &paths, &read);
         assert_eq!(report.unclassified_py, ["apps/mcp/server.py"]);
         assert_eq!(report.unclassified_sites, ["apps/worker.rs", "scripts/run.sh"]);
-        assert_eq!(report.sites_by_class["ci-workflow"], 1);
+        assert_eq!(report.sites_by_role["ci-workflow"], 1);
         assert_eq!(report.embedded, [("apps/worker.rs".to_owned(), "apps/api/pkg/leaked.py".to_owned())]);
         assert_eq!(
             report.embedded_misclassified,
-            ["apps/api/pkg/leaked.py is embedded but classified production-runtime"]
+            ["apps/api/pkg/leaked.py is embedded but has role production-runtime"]
         );
-        assert_eq!(report.stale_rules, ["test apps/mcp/test_*", "dev-tool unused.py"]);
+        assert_eq!(
+            report.stale_rules,
+            ["unresolved-dependency apps/mcp/test_*", "host-mandated unused.py"]
+        );
         assert!(!report.ok());
         assert!(render(&report).contains("ledger: INCOMPLETE"));
     }
@@ -382,7 +417,7 @@ mod tests {
         let rules = parse_rules(LEDGER).unwrap();
         let paths = vec!["apps/api/embedded.py".to_owned(), "apps/w.rs".to_owned()];
         let read = |_: &str| Some("include_str!(\"api/embedded.py\")".to_owned());
-        let mut with_site = parse_rules("embedded-worker\tapps/w.rs\t03\tgone\n").unwrap();
+        let mut with_site = parse_rules("unresolved-dependency\tapps/w.rs\t03\tembedded-worker\tnative\n").unwrap();
         with_site.extend(rules);
         let report = build_report(&with_site, &paths, &read);
         assert!(report.ok(), "{}", render(&report));

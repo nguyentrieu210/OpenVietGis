@@ -1,60 +1,104 @@
-# SPEC 085 §02/§10 — Interpreter ledger and caller coverage, candidate v1
+# SPEC 085 §02/§10 — Retained-Python ledger, round 2 (lane 08)
 
-Scope: inventory of Python that is still *executed or embedded*, by runtime role, and the SDK/contract consumers added for the §06B/§07 routes. Governing requirements: [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) §02 (convert owned Python by caller, count interpreter paths, do not retire before parity), §09A and §10 (no unclassified Python runtime). Starting source: checkpoint 552cbde4 plus the parallel lane branches. **UNVERIFIED: nothing here was compiled, run or exercised; no Python was deleted, no gateway or deployment changed.**
+Scope: every tracked `.py` file and every site that invokes or embeds an interpreter, classified by **why it still exists**. Governing requirements: [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) §02 (convert owned Python by caller, count interpreter paths, do not retire before parity), §09A and §10 (no unclassified Python runtime), and the owner addendum of 2026-12-02 (remove owned Python through reversible commits; no arbitrary "oracle" exception; do not claim zero while exceptions remain). Baseline: `3d10cf34`, recovery ref `backup/085-before-python-retirement-20261202` (full pre-retirement source). **UNVERIFIED: nothing here was compiled, run or exercised; the ledger numbers come from a `git ls-files` + Node emulation of the same rules because the Rust scanner could not be built on this machine.**
 
 ## Tool
 
-`tools/python-ledger` (std-only Rust, standalone like `infra/mobile/build-tools`) reads `tools/python-ledger/ledger.tsv` and `git ls-files`:
+`tools/python-ledger` (std-only Rust, standalone) reads `tools/python-ledger/ledger.tsv` and `git ls-files`:
 
 ```sh
 cargo test --locked --manifest-path tools/python-ledger/Cargo.toml
 cargo run  --locked --manifest-path tools/python-ledger/Cargo.toml -- --root . --check
 ```
 
-- Every tracked `.py` file must match a ledger rule (first match wins; exact path, `dir/` prefix or `prefix*`).
-- Every non-Python file that invokes an interpreter (Rust `Command` paths and `*_PYTHON` handles, Dockerfiles, compose, shell, PowerShell, Node, workflow YAML, `package.json`) must match a rule.
-- Every `.py` that a Rust source embeds with `include_str!`/`include_bytes!` must be classed `embedded-worker`.
-- Unused rules are listed as stale: a hygiene signal after a lane retires a path, not an error.
-- `--check` exits 1 when anything is unclassified; without it the tool only reports. It is not wired into CI (workflow policy is owner-controlled).
+- Five tab-separated columns: **class, pattern, owner lane, role, next required implementation**. First matching rule wins (exact path, `dir/` prefix or `prefix*`).
+- **Class** (why the path remains): `host-mandated`, `external-engine`, `unresolved-dependency`. There is no `oracle` class. A reference implementation is pinned to the archived ref, not kept as live source; a harness that still needs a live Python process is `unresolved-dependency` and names the Rust replacement it waits for.
+- **Role** (what it does): `production-runtime`, `embedded-worker`, `migration`, `parity-harness`, `test`, `fixture`, `ci-tool`, `release-tool`, `ops-tool`, `dev-tool`, `host-adapter`, `partner-sdk`, `ci-workflow`, `packaging`. A `.py` that a Rust source embeds with `include_str!`/`include_bytes!` must have role `embedded-worker`.
+- Every tracked `.py` and every non-Python interpreter site (Rust `Command` paths and `*_PYTHON` handles, Dockerfiles, compose, shell, PowerShell, Node, workflow YAML, `package.json`) must match a rule. The scanner's own directory is skipped (its tests spell interpreter names). Unused rules are listed as stale.
+- `--check` exits 1 when anything is unclassified. It is not wired into CI (workflow policy is owner-controlled). A rule is a classification, never deletion authority.
 
-Each rule names the owning lane and the exit condition. A rule is a classification, never deletion authority.
+## Result of this lane
 
-## Classification at 552cbde4 (751 tracked `.py`, emulated with `git ls-files`)
+Tracked `.py`: **752 at `3d10cf34` → 749**. 0 unclassified `.py`, 0 unclassified invocation sites, 0 stale rules (emulated).
 
-| Class | Files | Meaning |
+| Class | `.py` files | Meaning |
 |---|---:|---|
-| production-runtime | 212 | FastAPI `openvietgis_api`, Python MCP, house-numbering/land-asset modules; shipped by `infra/prod` and the hybrid gateway |
-| embedded-worker | 16 | Python text compiled into `openvietgis-api-rust` and run by `cad_worker.rs` / `provider_worker.rs` |
-| migration | 92 | Alembic revisions (to 0067), module migrations, `migrate_official_modules.py` |
-| oracle | 57 | Raster oracle workers, QGIS parity fixtures, `tests/rust-parity` |
-| test | 309 | pytest suites and scenario scripts |
-| host-mandated | 11 | QGIS plugin (Python API is the host contract), MicroStation V8i bridge |
-| partner-sdk | 2 | `packages/plugin-sdk` stdlib webhook relay and worker |
-| ci-tool / release-tool / ops-tool / dev-tool | 34 / 6 / 3 / 9 | Lane 06 conversion targets |
+| host-mandated | 13 | QGIS plugin (8), QGIS reference runner (1), plugin regression test (1), MicroStation V8i COM host (3) |
+| external-engine | 3 | `tests/spec075/verify_*` (independent GDAL/rasterio/PROJ numerics) |
+| unresolved-dependency | 733 | named Rust replacement or caller rewire still pending (by lane below) |
 
-Interpreter handles outside `.py` files that keep Python on a production or E2E path (candidate for retirement only after the exit condition):
+| Role | Files | Role | Files |
+|---|---:|---|---:|
+| production-runtime | 211 | parity-harness | 78 |
+| test | 296 | migration | 93 |
+| embedded-worker | 17 | ci-tool / release-tool / ops-tool | 20 / 6 / 3 |
+| host-adapter | 13 | dev-tool / fixture / partner-sdk | 7 / 3 / 2 |
 
-- `infra/prod/Dockerfile.api` + `docker-compose.prod.yml`: uvicorn API, `alembic upgrade head`, `migrate_official_modules.py`, Python health check.
-- `infra/release/docker-compose.rust.yml`: the **Rust release compose still runs the Python venv for migrations** (`alembic`, `migrate_official_modules.py`). Lane 02's Rust runner is the exit.
-- `infra/rust-platform/docker-compose.hybrid.yml`: `api-python` service and migrate step.
-- `infra/rust-platform/Dockerfile.api-rust`: installs `python3-gdal/numpy/pil/pyshp`, an `ezdxf` venv and sets `OPENVIETGIS_CAD_PYTHON` / `OPENVIETGIS_VECTOR_CODEC_PYTHON`; it also COPYs 17 further `.py` files (`wkt_crs`, `geojson`, `geopackage`, `shapefile_zip`, `postgis_sql`, `offline_snapshot`, `sync_diff`, `native_delta`, …) of which only the ten CAD and seven provider files are `include_str!`-ed — the remaining COPY lines look stale and need a lane 03/06 decision.
-- `apps/api-rust/src/cad_worker.rs`, `provider_worker.rs`: interpreter child for variants not yet native; `crates/ovg-processing/.../windows_worker.rs`: pinned Python312/OSGeo runtime (external-engine exception candidate).
-- `package.json`, `playwright.config.ts`, `playwright.house-numbering.config.ts`: dev and E2E start the Python API and seed with Python tools.
-- Rust test fixtures: `apps/desktop/managed-host/src/transport.rs` (Python TLS server), `crates/ovg-raster-worker/tests/*` (oracle), `apps/api-rust/tests/spec085_cad_delta_cli.rs` (negative: interpreter must be absent).
+| Owner lane | Files | What it must do (`next` column in the ledger) |
+|---|---:|---|
+| 01 api/identity | 379 | retire `apps/api/openvietgis_api` (166) and its 213 tests as routes and callers move; `infra/prod` and the hybrid profile |
+| 02 migrations | 93 | `ovg-migrate --engine native` becomes the lock default; Alembic revisions stay as the compatibility bridge |
+| 03 cad/raster | 18 | 16 embedded workers + 2 reference raster workers (golden-pin then delete) |
+| 04 mcp | 22 | Rust MCP parity and gateway switch; port `gis_engineering_policy.py` |
+| 05 modules | 68 | house-numbering/land-asset workflows and tests |
+| 06 tools | 98 | CLI/release/ops tools (ovg-ops), benchmarks, partner relay, QGIS plugin packaging |
+| 08 retirement (this lane) | 71 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
 
-## Candidates and blockers (nothing removed)
+## Deleted by this lane (3 files, commit `bf6ba582`, reversible)
 
-- `integrations/qgis_plugin`: mandatory host Python, packaged by `tools/qgis-packager-rust`; keep as the explicit exception.
-- `integrations/microstation-v8i-bridge`: host COM binding; port only if a native host is qualified.
-- `packages/plugin-sdk` relay/worker: partner-operated sample. A Rust replacement needs an HTTPS client and SQLite, which the std-only constraint of this pass could not add (no dependency downloads); decide whether it is platform code or an outside sample.
-- `apps/desktop/managed-host` transport test: replace the Python TLS server with a Rust rustls server; blocked here on editing a lockfile without a network resolve.
-- Everything else is owned by lanes 01–06 and retires only on the exit condition recorded per rule.
+| File | Evidence |
+|---|---|
+| `tools/seed_identity_e2e.py` | Same `UPDATE platform.installation_state` and the same refusals (test environment only, loopback dedicated database, distinct runtime role) are in `tools/native-dev-runtime.mjs seed`; guard tests in `tools/native-dev-runtime.test.mjs`. No workflow, package script or doc entry point called it other than the Playwright configs, which were rewired. |
+| `tools/tests/test_seed_identity_e2e.py` | Covered by the Node guard tests above. |
+| `tools/configure_keycloak_e2e_redirect.py` | Same admin-cli token, client lookup, `redirectUris`/`webOrigins` merge and PUT, localhost-only, 60 retries, now `native-dev-runtime.mjs keycloak-redirect`. |
 
-## Region and data-branch consumers
+Not deleted although they look dead: `tools/reset_dev.py` (imported by `tools/test_database.py` and tested by `apps/api/tests/unit/test_reset_safety.py`; `dev:reset` itself no longer calls it) and `tools/run_with_test_database.py` (still wraps `validate:integration` for the Python integration suites). Both go with their last Python consumer.
 
-SPEC 085 §07 and §06B routes existed in Rust (`/access/regions…`, `/editing/branches…`) with no contract and no consumer. Added:
+## Callers wired to native operations
 
 - `contracts/openapi/collaboration-scope-api.yaml` — described from the Rust handlers; not yet in `tools/check_contracts.py` or the SDK generator.
 - Round 2 (lane 07): the single client is `packages/client-sdk/src/collaboration-lifecycle.ts` (branches, feature versions, regions) plus `project-lifecycle.ts` (§04A publish/clone/lineage); the duplicate `regions.ts`, `data-branches.ts` and `tests/regions-branches.test.ts` were removed and their cases merged into `tests/collaboration-lifecycle.test.ts`.
 
 Assignment never grants access (`grants_access: false`); merge is the normal changeset commit and a replayed merge returns the recorded receipt. No Web/Desktop/Flutter UI or Dart SDK consumer exists yet; a UI consumer is SPEC 084 frontend scope. If the route payloads change, this contract and the two SDK files must change with them.
+
+| Caller | Before | Now |
+|---|---|---|
+| `package.json` `dev:api` | uvicorn FastAPI | `tools/native-dev-runtime.mjs api` (Rust `openvietgis-api-rust`) |
+| `package.json` `db:migrate`, `dev:reset` | Alembic + `migrate_official_modules.py`, `reset_dev.py` | `native-dev-runtime.mjs migrate` / `reset` → `ovg-migrate --engine native` for core then each module with SQL revisions (`alembic_version_<module>`); reset downgrades modules before core |
+| `package.json` `validate:e2e`, `validate:e2e:bootstrap` | `run_with_test_database` wrapper | Playwright directly; the launcher migrates and seeds |
+| `package.json` `validate:arch/docs/scope` | Python tools | `cargo run -p ovg-ops -- check-architecture/check-docs/check-scope` (UNVERIFIED equivalence, see `spec085-rust-migration-tools.md`) |
+| `package.json` `bootstrap` | `uv sync` | no Python; `bootstrap:python-reference` keeps `uv sync` for the Python that remains |
+| `playwright.config.ts`, `playwright.house-numbering.config.ts` | seed + migrate + uvicorn, Keycloak redirect script | `native-dev-runtime.mjs api --environment test … --migrate --seed-e2e` (+ `keycloak-redirect`); startup timeout raised to 900 s for a cold `cargo run` |
+| `infra/rust-platform/Dockerfile.api-rust` | 27 Python COPY lines + `OPENVIETGIS_VECTOR_CODEC_PYTHON` | 16 COPY lines, exactly the `include_str!` files; dead ENV removed |
+
+Web, Desktop, Mobile and `client-sdk` sources contain no Python invocation (searched `apps/web-next`, `apps/desktop`, `apps/mobile-flutter`, `packages/client-sdk`; the only hit is a test title). They reach native operations through the Rust API contracts.
+
+## Retained Python and interpreter sites
+
+**host-mandated (13 files).** `integrations/qgis_plugin/` (8): the QGIS plugin API is PyQGIS; logic stays in native services, packaged by `tools/qgis-packager-rust`. `fixtures/qgis-parity/qgis_oracle.py`: runs inside QGIS 3.44's system Python on the real host to capture reference measurements; goldens from it are the pinned evidence. `tests/spec075/test_qgis_regression.py`: tests the plugin modules. `integrations/microstation-v8i-bridge/{bridge.py,windows_com.py,…}` (3): pywin32 COM against a licensed running V8i; port only if a native COM host is qualified. **Exception stated precisely:** these are the only Python paths that must exist even after the native conversion is complete.
+
+**external-engine (3 files, 7 sites).** `tests/spec075/verify_{kriging,warp}_tiff.py`, `verify_wave1_numerics.py` use GDAL/rasterio/PROJ bindings to check Rust outputs independently; the Rust lock has no GDAL/PROJ binding. `crates/ovg-processing/.../windows_worker.rs` and `crates/ovg-raster-worker/tests/*` (the ignored reference tests) reach a pinned OSGeo4W/Debian GDAL-NumPy interpreter; `.specify/scripts/powershell/common.ps1` is Spec Kit's third-party helper, outside the product runtime. Next: pin goldens captured once from the archived ref, or add a qualified GDAL-backed Rust check.
+
+**unresolved-dependency — decisions that block deletion here.**
+
+- `tests/rust-parity/` (50) and `tests/spec065/` (7) drive the Rust binary on a database migrated by Alembic and, for parity, a live FastAPI reference. They are called by `rust-platform.yml`, `e11-outbox.yml`, `rust-e04/e05-benchmark.yml`, `hybrid-staging-gateway.yml` and `e17-web-parity.yml`, whose policy is owner-controlled, and `tests/fixtures/legacy-qgis/evidence/manifest.json` pins `tests/spec065` paths. Next: a Rust harness (disposable PostGIS, `ovg-migrate`, goldens captured from the archived ref) and the matching workflow command substitutions. `e10_tilesets.py` and `spec070_navigation.py` have no caller but are Rust-only acceptance with no Rust equivalent yet, so they stay.
+- `fixtures/qgis-parity/{generate,compare_processing,test_compare_processing}.py` (3): port into `tools/qgis-parity`, then switch `rust-platform.yml`, `spec073-wave7-qgis.yml`, `targeted-development.yml`; `tests/spec065` imports `generate.py` byte-for-byte for its checksums.
+- `integrations/microstation-v8i-bridge/bridge_contract.py` + test: the portable snapshot validate/diff/digest contract. A Rust port must reproduce Python's `json.dumps(sort_keys)` float text for the digest; not attempted without a way to run both.
+- `tests/architecture/` (2): Python `find_violations` cases (11); `ovg-ops` has one equivalent test. Port the rest with the same fixtures, then change the `ci.yml` pytest arguments.
+- `package.json`: `validate:py`, `validate:integration`, `validate:contracts` and `bootstrap:python-reference` still call `uv` for the Python that remains.
+- Python dependency manifests are all still consumed: `apps/api/pyproject.toml` + `uv.lock`, `apps/mcp/pyproject.toml` + `uv.lock`, root `pytest.ini`, `apps/api/alembic.ini`. No dependency was pruned because no consumer was removed.
+- Compose/Dockerfiles still invoking Python (other lanes' areas): `infra/prod/*`, `infra/release/docker-compose.rust.yml` (venv Alembic + `migrate_official_modules.py`; replace by `ovg-migrate`), `infra/rust-platform/docker-compose.hybrid.yml` (explicit non-default reference), and the Python layers of `Dockerfile.api-rust` (`python3-gdal/numpy/pil/pyshp`, `ezdxf` venv, `OPENVIETGIS_CAD_PYTHON`) that lane 03 drops with the embedded workers.
+
+## Contract hygiene
+
+`contracts/runtime/engines/e01..e18.json` are the frozen pre-migration inventories; their `.py` paths name the source as pinned at the archived ref and are data, not executable Python. `apps/api-rust/tests/spec066_route_inventory.rs` reads only method/path pairs from them, so they must not be rewritten when Python files are deleted. `contracts/openapi/*.yaml` and the generated client SDK reference HTTP operations, not Python modules; `tools/check_contracts.py` (lane 06) is the only Python on the contract path. Region/data-branch contract and SDK consumers from round 1 (`collaboration-scope-api.yaml`, `regions.ts`, `data-branches.ts`) are unchanged.
+
+## Acceptance commands (not executed)
+
+```sh
+node --test tools/native-dev-runtime.test.mjs
+cargo test --locked --manifest-path tools/python-ledger/Cargo.toml
+cargo run  --locked --manifest-path tools/python-ledger/Cargo.toml -- --root . --check
+pnpm validate:arch && pnpm validate:docs && pnpm validate:scope
+pnpm validate:e2e && pnpm validate:e2e:bootstrap   # needs docker compose postgres-test + keycloak, and the Rust binaries
+```
