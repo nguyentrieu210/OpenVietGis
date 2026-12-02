@@ -18,7 +18,7 @@
 // OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port> naming exactly that target. Children run with an allow-listed
 // environment (no inherited PG* variables) and receive only the validated owner URL.
 // Binaries: target/debug/ovg-migrate and target/debug/openvietgis-api-rust are used when present (CI downloads
-// the latter); override with OVG_MIGRATE_BINARY / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
+// the latter); override with OVG_MIGRATE_BIN / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -213,7 +213,7 @@ function migrate(owner, direction, environment) {
   const ordered = direction === "down" ? [...plan].reverse() : plan;
   for (const { dir, table } of ordered) {
     const target = direction === "down" ? ["downgrade", "--target", "base"] : ["upgrade", "--target", "head"];
-    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BINARY, ["crates"]);
+    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BIN, ["crates"]);
     run(cmd, argv, env);
   }
 }
