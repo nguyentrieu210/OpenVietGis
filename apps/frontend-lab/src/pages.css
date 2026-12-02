@@ -34,11 +34,6 @@
 .lab-auth-content>.landing-brand{align-self:center}
 .lab-auth-note{text-align:center;color:var(--color-text-2);font-size:13px;margin:0}
 .lab-auth-note>.arco-icon{color:rgb(var(--primary-6))}
-.lab-auth-provider-status{text-align:center;color:var(--color-text-2);font-size:12px;margin-top:-8px}
-.lab-native-auth-form{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0}
-.lab-native-auth-form>label{font-size:13px;color:var(--color-text-1);font-weight:500}
-.lab-native-auth-form>.arco-space{justify-content:center}
-.lab-auth-frame{border:0;width:100%;display:block;min-height:270px;background:var(--color-bg-2)}
 .lab-auth-links{display:flex;flex-wrap:wrap;justify-content:center;border-top:1px solid var(--color-border);padding-top:10px}
 .lab-auth-standalone{min-height:100dvh;max-width:620px;margin:auto;padding:48px 24px;display:flex;flex-direction:column;align-items:flex-start;gap:20px}
 .lab-auth-standalone h1{margin:0;font-size:28px}
@@ -86,15 +81,8 @@ html[data-ovg-motion=reduce] .lab-card-grid>.arco-card{transition:none}
 .lab-auth-heading{text-align:center;margin:4px 0 10px}
 .lab-auth-heading h2{margin:0 0 6px;font-size:24px;font-weight:600;line-height:1.35;color:var(--color-text-1)}
 .lab-auth-heading p{margin:0;color:var(--color-text-2);font-size:13px;line-height:1.6}
-.lab-auth-modern .lab-native-auth-form{gap:9px}
-.lab-auth-modern .lab-native-auth-form>label:not(:first-child){margin-top:5px}
-.lab-auth-modern .lab-native-auth-form>.arco-input-inner-wrapper,.lab-auth-modern .lab-native-auth-form>.arco-input{min-height:40px;border-radius:var(--border-radius-medium)}
-.lab-auth-options{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;margin:2px 0 3px}
-.lab-auth-options .arco-checkbox{font-size:13px}
-.lab-auth-modern .lab-native-auth-form>button[type=submit],.lab-google-button{min-height:42px;border-radius:var(--border-radius-medium)}
+.lab-google-button{min-height:42px;border-radius:var(--border-radius-medium)}
 .lab-google-button>span{display:inline-flex;align-items:center;justify-content:center;gap:10px}
-.lab-auth-modern .lab-auth-divider{margin:0;color:var(--color-text-3)}
-.lab-auth-modern .lab-legacy-login{align-self:flex-start;padding:0;color:var(--color-text-3);font-size:11px;height:auto;white-space:normal;text-align:left}
 .lab-auth-modern .lab-auth-links{align-items:center;gap:0;padding-top:10px;font-size:13px;color:var(--color-text-2)}
 .lab-auth-security{text-align:center;color:var(--color-text-3);font-size:11px;line-height:1.5}
 @media(max-width:480px){.lab-auth-modern .arco-modal-body{padding:12px 20px 20px}.lab-auth-heading h2{font-size:22px}}

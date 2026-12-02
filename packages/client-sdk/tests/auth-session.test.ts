@@ -25,7 +25,7 @@ describe("identity and organization client", () => {
         const path = new URL(String(input)).pathname;
         paths.push(path);
         if (path.endsWith("/auth/providers")) {
-          return json([{ id: "keycloak", display_name: "Keycloak" }]);
+          return json([{ id: "rauthy", display_name: "Rauthy" }]);
         }
         if (path.endsWith("/me/organizations")) {
           return json([{ id: "o1", name: "Org", slug: "org", role: "owner" }]);
@@ -39,7 +39,7 @@ describe("identity and organization client", () => {
       }) as typeof fetch
     });
 
-    expect((await listIdentityProviders(client))[0]?.id).toBe("keycloak");
+    expect((await listIdentityProviders(client))[0]?.id).toBe("rauthy");
     expect((await getCurrentUser(client)).id).toBe("u1");
     expect((await listMyOrganizations(client))[0]?.role).toBe("owner");
     expect(paths).toHaveLength(3);

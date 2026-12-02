@@ -10,7 +10,7 @@ try {
  await page.route("**/api/v1/**",async route=>{
    const u=new URL(route.request().url()),p=u.pathname;let body;
    if(p.endsWith("/me"))body={id:"fixture",display_name:"Test UI",email_snapshot:null,status:"active"};
-   else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+   else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
    else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Bình Hưng",status:"active"}];
    else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Khảo sát số nhà xã Bình Hưng",status:"active"}];
    else if(p.endsWith("/layers"))body={items:[{id:layer,source_id:source,name:"Khảo sát số nhà · Phần 01",lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{feature_count:200,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326}}}],next_after_id:null};

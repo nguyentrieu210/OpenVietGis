@@ -14,7 +14,7 @@ try{
   else if(p.endsWith("/me/avatar")&&method==="GET")body={data_url:avatar};
   else if(p.endsWith("/me/avatar")&&method==="PUT"){avatar=route.request().postDataJSON().data_url;body={data_url:avatar}}
   else if(p.endsWith("/me/avatar")&&method==="DELETE"){avatar=null;return route.fulfill({status:204})}
-  else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+  else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
   else if(p.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
   else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Bình Hưng",role:"owner",status:"active"}];
   else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Khảo sát số nhà xã Bình Hưng",status:"active"}];

@@ -86,7 +86,7 @@ function RoutedApp({preferences,onPreferences}:{preferences:Preferences;onPrefer
  },[workspaceSurface]);
  const lang=preferences.locale;
  useEffect(()=>{if(window.top===window.self&&entry==="router"&&!cancelled)void refresh();},[entry,cancelled,refresh]);
- useEffect(()=>{if(cancelled&&!finishAuthPopup("cancelled")&&window.parent!==window)window.parent.postMessage({type:"ovg:auth-cancelled"},window.location.origin);},[cancelled]);
+ useEffect(()=>{if(cancelled)finishAuthPopup("cancelled");},[cancelled]);
  useEffect(()=>{if(entry==="native"&&/\/(mobile|desktop)\/callback$/.test(location.pathname)&&(location.search||location.hash))navigate(location.pathname,{replace:true});},[entry,location.pathname,location.search,location.hash,navigate]);
  useEffect(()=>{
    const names:Record<string,string>={"/features":"Tính năng","/download":"Tải xuống","/download/archive":"Lịch sử phát hành","/docs":"Tài liệu","/plugins":"Plugin Marketplace","/community":"Cộng đồng","/changelog":"Changelog","/login":"Đăng nhập","/register":"Đăng ký","/forgot-password":"Quên mật khẩu","/app":"Không gian làm việc","/preview":"Frontend Lab Preview"};
@@ -98,7 +98,7 @@ function RoutedApp({preferences,onPreferences}:{preferences:Preferences;onPrefer
    const a=(event.target as Element).closest<HTMLAnchorElement>("a[href]");
    if(!a||a.hasAttribute("download")||(a.target&&a.target!=="_self"))return;
    const url=new URL(a.href,window.location.href);
-   if(url.origin!==window.location.origin||url.pathname.startsWith("/api/")||url.pathname.startsWith("/brand/")||url.pathname.startsWith("/src/")||url.pathname.startsWith("/assets/")||url.pathname.startsWith("/realms/")||url.pathname.startsWith("/resources/")||url.pathname==="/popout.html"||url.pathname.startsWith("/ovg084/"))return;
+   if(url.origin!==window.location.origin||url.pathname.startsWith("/api/")||url.pathname.startsWith("/brand/")||url.pathname.startsWith("/src/")||url.pathname.startsWith("/assets/")||url.pathname==="/popout.html"||url.pathname.startsWith("/ovg084/"))return;
    const path=url.pathname+url.search+url.hash;
    if(url.pathname===location.pathname&&url.search===location.search&&url.hash)return;
    event.preventDefault();

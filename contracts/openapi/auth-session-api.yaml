@@ -1,15 +1,14 @@
 openapi: 3.1.0
 info:
   title: OpenVietGIS Identity Session API
-  version: 0.3.0
+  version: 0.4.0
   description: >-
     Canonical contract of the Rust API identity surface: human OIDC login, first-party
     session, current user, organization discovery, identity linking, and the native
-    (Mobile/Desktop) authorization handoff. The identity provider is selected by
-    server configuration: any OIDC provider uses the redirect login routes (Rauthy is
-    the replacement target; Keycloak and Kanidm remain for rollback). Native hosts open
-    the system browser, the user signs in and consents there, and the host redeems a
-    one-time PKCE code for OpenVietGIS credentials. Native hosts never receive
+    (Mobile/Desktop) authorization handoff. Rauthy is the identity provider: browser
+    sign-in is a redirect to it (authorization code with PKCE, run by the API). Native
+    hosts open the system browser, the user signs in and consents there, and the host
+    redeems a one-time PKCE code for OpenVietGIS credentials. Native hosts never receive
     identity-provider tokens. Routes marked
     x-openvietgis-candidate-feature are served only by binaries built with that
     feature and are otherwise absent. Bootstrap routes are in service-admin-api.yaml,
@@ -52,20 +51,14 @@ paths:
           required: false
           schema: { type: string, enum: [login] }
         - in: query
-          name: action
-          required: false
-          description: Keycloak-only password change for the current session during migration.
-          schema: { type: string, enum: [password] }
-        - in: query
           name: remember_me
           required: false
           schema: { type: boolean }
       responses:
         "302": { description: Redirect to configured OIDC provider }
-        "400": { description: Unknown provider or invalid account action }
-        "401": { description: Link mode or account action requires an existing human session }
+        "400": { description: Unknown provider }
+        "401": { description: Link mode requires an existing human session }
         "403": { description: Link mode requires explicit same-origin user-activated browser navigation }
-        "410": { description: Kanidm first-party sign-in is enabled; use the /auth/kanidm routes }
         "422": { description: Invalid query parameter }
         "502": { description: Identity provider unavailable }
         "503": { description: OIDC session or database unavailable }
@@ -89,80 +82,10 @@ paths:
           name: error
           required: false
           schema: { type: string }
-        - in: query
-          name: kc_action_status
-          required: false
-          schema: { type: string }
       responses:
         "302": { description: Login/link completed or cancelled; first-party session established or retained }
         "400": { description: "Invalid OIDC state, nonce, claims, or identity-link conflict" }
         "503": { description: OIDC session or database unavailable }
-  /auth/kanidm/start:
-    post:
-      operationId: startKanidmAuthentication
-      description: Kanidm-only first-party sign-in; other providers use beginOidcLogin. Begin a same-origin, server-managed native authentication transaction. Returns only supported mechanisms; no provider session tokens.
-      parameters:
-        - $ref: "#/components/parameters/HeadlessAuthHeader"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/KanidmAuthStart"
-      responses:
-        "200":
-          description: Authentication methods available
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
-        "401": { description: Authentication failed }
-        "403": { description: Invalid origin or request intent }
-        "409": { description: Another transaction is in progress }
-        "413": { description: Request body too large }
-        "422": { description: Invalid request body }
-        "429": { description: Authentication rate or concurrency limit }
-        "502": { description: Identity service unavailable }
-        "503": { description: Internal authentication not configured or qualified }
-  /auth/kanidm/step:
-    post:
-      operationId: advanceKanidmAuthentication
-      description: Advance only the current server-bound challenge. Completion issues the canonical OpenVietGIS session cookie after OIDC verification.
-      parameters:
-        - $ref: "#/components/parameters/HeadlessAuthHeader"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/KanidmAuthStep"
-      responses:
-        "200":
-          description: Next challenge, consent or verified login completion
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
-        "401": { description: Authentication denied }
-        "403": { description: Invalid origin or request intent }
-        "409": { description: Transaction expired or busy }
-        "413": { description: Request body too large }
-        "422": { description: Invalid request body or step for the current phase }
-        "429": { description: Authentication rate or concurrency limit }
-        "502": { description: Identity service unavailable }
-        "503": { description: Internal authentication unavailable }
-  /auth/kanidm/cancel:
-    post:
-      operationId: cancelKanidmAuthentication
-      parameters:
-        - $ref: "#/components/parameters/HeadlessAuthHeader"
-      responses:
-        "200":
-          description: Pending transaction discarded
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/KanidmAuthReply" }
-        "403": { description: Invalid origin or request intent }
-        "409": { description: Transaction busy }
-        "503": { description: Internal authentication unavailable }
   /auth/csrf:
     get:
       operationId: getCsrfToken
@@ -545,12 +468,6 @@ components:
       scheme: bearer
       description: Short-lived ovg_ma_ access token of the route's own client. Requests carrying Cookie or Origin are rejected.
   parameters:
-    HeadlessAuthHeader:
-      in: header
-      name: X-OpenVietGIS-Auth
-      required: true
-      schema: { type: string, const: headless-v1 }
-
     CsrfHeader:
       in: header
       name: X-OpenVietGIS-CSRF
@@ -564,103 +481,12 @@ components:
       properties:
         id: { type: string }
         display_name: { type: string }
-        headless:
-          type: boolean
-          description: Native interaction is available for this provider on the current HTTPS host.
-        email_login:
-          type: boolean
-          description: Email login for existing uniquely verified provider links is available.
-        remember_session:
-          type: boolean
-          description: Browser session persistence can be selected explicitly.
         existing_accounts_only:
           type: boolean
           description: >-
             Sign-in is limited to identities already linked to an OpenVietGIS account
             (for example during a reviewed identity-provider migration); new accounts
             are not created through this provider. Present only when true.
-    KanidmAuthMethod:
-      type: string
-      enum: [password, passwordmfa, passwordbackupcode, passwordsecuritykey, passkey]
-    KanidmAuthKind:
-      type: string
-      enum: [password, totp, backupcode, passkey, securitykey]
-    KanidmAuthStart:
-      type: object
-      additionalProperties: false
-      required: [username]
-      properties:
-        username: { type: string, minLength: 1, maxLength: 256 }
-        email_login: { type: boolean, description: Request a generic password challenge; resolve a uniquely verified email only on credential submission. }
-        remember_me: { type: boolean, description: Persist the application session cookie up to its existing server expiry if true; omit Max-Age if false. }
-    KanidmAuthStep:
-      oneOf:
-        - type: object
-          additionalProperties: false
-          required: [step, method]
-          properties:
-            step: { type: string, const: select }
-            method: { $ref: "#/components/schemas/KanidmAuthMethod" }
-        - type: object
-          additionalProperties: false
-          required: [step, kind, value]
-          properties:
-            step: { type: string, const: credential }
-            kind: { $ref: "#/components/schemas/KanidmAuthKind" }
-            value:
-              oneOf:
-                - type: string
-                  maxLength: 4096
-                - type: object
-                  additionalProperties: true
-              description: Only the answer to the provider's current challenge; never persisted or logged.
-        - type: object
-          additionalProperties: false
-          required: [step, allow]
-          properties:
-            step: { type: string, const: consent }
-            allow: { type: boolean }
-    KanidmAuthChallenge:
-      type: object
-      additionalProperties: false
-      required: [kind]
-      properties:
-        kind: { $ref: "#/components/schemas/KanidmAuthKind" }
-        public_key:
-          type: object
-          additionalProperties: true
-          description: Public WebAuthn request options, only when the configured RP origin matches.
-    KanidmAuthReply:
-      oneOf:
-        - type: object
-          additionalProperties: false
-          required: [phase, methods]
-          properties:
-            phase: { type: string, const: choose }
-            methods:
-              type: array
-              items: { $ref: "#/components/schemas/KanidmAuthMethod" }
-        - type: object
-          additionalProperties: false
-          required: [phase, challenges]
-          properties:
-            phase: { type: string, const: challenge }
-            challenges:
-              type: array
-              items: { $ref: "#/components/schemas/KanidmAuthChallenge" }
-        - type: object
-          additionalProperties: false
-          required: [phase, scopes]
-          properties:
-            phase: { type: string, const: consent }
-            scopes:
-              type: array
-              items: { type: string, enum: [openid, email, profile] }
-        - type: object
-          additionalProperties: false
-          required: [phase]
-          properties:
-            phase: { type: string, enum: [complete, cancelled] }
     CurrentUser:
       type: object
       additionalProperties: false
@@ -673,7 +499,7 @@ components:
         identity_provider: { type: string }
         identity_management:
           type: object
-          description: Hosted account pages; currently returned only for Kanidm redirect sessions.
+          description: Provider-hosted account pages (Rauthy).
           additionalProperties: false
           required: [profile_url, credentials_url, logout_url]
           properties:

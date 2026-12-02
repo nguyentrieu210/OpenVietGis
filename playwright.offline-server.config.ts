@@ -3,7 +3,7 @@ import {readFixture} from "./tests/offline-server/fixture";
 
 const fixture=readFixture();
 // External, dedicated Axum + PostGIS + built Web services are provisioned by the
-// operator. Deliberately no fallback to fixtures, the legacy Python API or live.
+// operator. Deliberately no fallback to fixtures or live.
 export default defineConfig({
   testDir:"./tests/offline-server",
   testMatch:"**/*.spec.ts",
