@@ -424,7 +424,13 @@ fn screen_worker(n: usize, driver: &str, path: &str) -> Result<J, String> {
     let staging = format!("{path}.src.geojson");
     fs::write(&staging, staged).map_err(|error| format!("{staging}: {error}"))?;
 
-    let (_, write) = timed(&["-f", driver, "-a_srs", "EPSG:4326", path, &staging])?;
+    let mut write_args = vec!["-f", driver, "-a_srs", "EPSG:4326"];
+    if driver.eq_ignore_ascii_case("GPKG") {
+        // Keep the fixture's id attribute distinct from the GeoPackage row identifier.
+        write_args.extend(["-lco", "FID=fid"]);
+    }
+    write_args.extend([path, staging.as_str()]);
+    let (_, write) = timed(&write_args)?;
     let _ = fs::remove_file(&staging);
     let size = fs::metadata(path)
         .map_err(|error| format!("{path}: {error}"))?
