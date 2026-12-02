@@ -58,17 +58,20 @@ impl Config{
     }
 }
 const LIVE_TOOLS:[&str;3]=["gis_live_view","gis_live_selection","gis_live_navigate"];
+/// Access-token shape of the trusted provider. Rauthy is the SPEC 085 target; the others stay for rollback.
+#[derive(Clone)]
+enum Idp{Keycloak,Kanidm(String),Rauthy}
 #[derive(Clone)]
 struct OAuthIssuer {
     issuer:String,
     audience:String,
     jwks_url:String,
-    kanidm_client:Option<String>,
+    idp:Idp,
     cache:Arc<tokio::sync::Mutex<Option<(Instant,JwkSet)>>>,
 }
 impl OAuthIssuer {
-    fn new(issuer:String,audience:String,jwks_url:String,kanidm_client:Option<String>)->Self{
-        Self{issuer,audience,jwks_url,kanidm_client,cache:Arc::new(tokio::sync::Mutex::new(None))}
+    fn new(issuer:String,audience:String,jwks_url:String,idp:Idp)->Self{
+        Self{issuer,audience,jwks_url,idp,cache:Arc::new(tokio::sync::Mutex::new(None))}
     }
 }
 // In-flight tools/call requests keyed by (OAuth subject, JSON-RPC id) so `notifications/cancelled`
@@ -80,6 +83,13 @@ const NOT_CONNECTED:&str="Open and connect your GIS workspace first";
 #[derive(Clone)]
 struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>,inflight:Inflight}
 impl App {
+    fn configure_rauthy(&mut self,issuer:&str)->Result<(), &'static str>{
+        // The exact string, trailing slash included, is the identity namespace shared with the Core API.
+        if fixed_https(issuer).is_err()||!issuer.ends_with("/auth/v1/"){return Err("invalid Rauthy issuer")}
+        self.browser_issuer=issuer.into();
+        self.issuers=vec![OAuthIssuer::new(issuer.into(),cfg().resource.clone(),format!("{issuer}oidc/certs"),Idp::Rauthy)];
+        Ok(())
+    }
     fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
         let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
         if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.path()!="/"||url.query().is_some()||url.fragment().is_some(){return Err("invalid Kanidm origin")}
@@ -88,7 +98,7 @@ impl App {
         if !cfg().clients.iter().all(|c|kanidm_client_id(c)){return Err("invalid Kanidm MCP OAuth client")}
         let root=url.as_str().trim_end_matches('/');
         self.browser_issuer=format!("{root}/oauth2/openid/{browser_client}");
-        self.issuers=cfg().clients.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),id.clone(),format!("{issuer}/public_key.jwk"),Some(id.clone()))}).collect();
+        self.issuers=cfg().clients.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),id.clone(),format!("{issuer}/public_key.jwk"),Idp::Kanidm(id.clone()))}).collect();
         Ok(())
     }
 }
@@ -164,9 +174,11 @@ async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     let route=serde_json::from_slice::<Strict>(&raw).map_err(|_|err())?.0;
     let profile=app.issuers.iter().find(|p|route["iss"].as_str()==Some(p.issuer.as_str())).ok_or_else(err)?;
     let head=decode_header(token).map_err(|_|err())?;
-    let algorithm=if profile.kanidm_client.is_some(){Algorithm::ES256}else{Algorithm::RS256};
-    if head.alg!=algorithm||head.jku.is_some()||head.jwk.is_some()||head.x5u.is_some(){return Err(err())}
-    if profile.kanidm_client.is_some()&&head.typ.as_deref()!=Some("at+jwt"){return Err(err())}
+    let allowed:&[Algorithm]=match profile.idp{Idp::Keycloak=>&[Algorithm::RS256],Idp::Kanidm(_)=>&[Algorithm::ES256],Idp::Rauthy=>&[Algorithm::EdDSA,Algorithm::RS256]};
+    let algorithm=head.alg;
+    if !allowed.contains(&algorithm)||head.jku.is_some()||head.jwk.is_some()||head.x5u.is_some(){return Err(err())}
+    // RFC 9068 header type keeps an ID token from the same client out of the resource server.
+    if !matches!(profile.idp,Idp::Keycloak)&&head.typ.as_deref()!=Some("at+jwt"){return Err(err())}
     let kid=head.kid.filter(|k|!k.is_empty()&&k.len()<=256).ok_or_else(err)?;
     let mut cache=profile.cache.lock().await;
     if cache.as_ref().is_none_or(|(t,k)|t.elapsed()>Duration::from_secs(300)||k.find(&kid).is_none()){
@@ -183,15 +195,17 @@ async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     match (&jwk.algorithm,algorithm,jwk.common.key_algorithm){
         (AlgorithmParameters::EllipticCurve(k),Algorithm::ES256,Some(KeyAlgorithm::ES256)) if k.curve==EllipticCurve::P256=>{},
         (AlgorithmParameters::RSA(_),Algorithm::RS256,None|Some(KeyAlgorithm::RS256))=>{},
+        (AlgorithmParameters::OctetKeyPair(k),Algorithm::EdDSA,Some(KeyAlgorithm::EdDSA)) if k.curve==EllipticCurve::Ed25519=>{},
         _=>return Err(err()),
     }
     let key=DecodingKey::from_jwk(jwk).map_err(|_|err())?;drop(cache);
     let mut v=Validation::new(algorithm);
     v.set_audience(&[&profile.audience]);v.set_issuer(&[&profile.issuer]);v.set_required_spec_claims(&["exp","iat","iss","aud","sub"]);v.leeway=0;v.validate_nbf=true;
     let claims=decode::<Claims>(token,&key,&v).map_err(|_|err())?.claims;
-    let client_ok=match profile.kanidm_client.as_deref(){
-        Some(client)=>claims.client_id.as_deref()==Some(client)&&Uuid::parse_str(&claims.sub).is_ok(),
-        None=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|cfg().clients.iter().any(|c|c==azp)),
+    let client_ok=match &profile.idp{
+        Idp::Kanidm(client)=>claims.client_id.as_deref()==Some(client.as_str())&&Uuid::parse_str(&claims.sub).is_ok(),
+        // `Bearer` excludes DPoP-bound tokens, whose proof this server does not check.
+        Idp::Keycloak|Idp::Rauthy=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|cfg().clients.iter().any(|c|c==azp)),
     };
     if claims.iss!=profile.issuer||!client_ok||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
     Ok(claims)
@@ -635,7 +649,7 @@ async fn mcp_get(State(app):State<App>,h:HeaderMap)->Response{
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 fn app(core:String,jwks_url:String)->Result<App,reqwest::Error>{
-    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:cfg().issuer.clone(),issuers:vec![OAuthIssuer::new(cfg().issuer.clone(),cfg().resource.clone(),jwks_url,None)],inflight:Arc::default()})
+    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:cfg().issuer.clone(),issuers:vec![OAuthIssuer::new(cfg().issuer.clone(),cfg().resource.clone(),jwks_url,Idp::Keycloak)],inflight:Arc::default()})
 }
 fn routes(app:App)->Router{
     Router::new()
@@ -656,12 +670,16 @@ fn routes(app:App)->Router{
 async fn main()->Result<(),Box<dyn std::error::Error>>{
     CONFIG.set(Config::from_env()?).map_err(|_|"deployment profile already initialised")?;
     let mut app=app(CORE.into(),cfg().jwks_url.clone())?;
-    if let Some(origin)=std::env::var_os("OVG_MCP_KANIDM_ORIGIN"){
+    let set=|k:&str|std::env::var_os(k).is_some_and(|v|!v.is_empty());
+    if set("OVG_MCP_RAUTHY_ISSUER"){
+        if set("OVG_MCP_KANIDM_ORIGIN")||set("OVG_MCP_KANIDM_BROWSER_CLIENT"){return Err("select either the Rauthy or the Kanidm profile".into())}
+        app.configure_rauthy(&std::env::var("OVG_MCP_RAUTHY_ISSUER")?)?;
+    }else if let Some(origin)=std::env::var_os("OVG_MCP_KANIDM_ORIGIN"){
         let origin=origin.into_string().map_err(|_|"invalid Kanidm origin encoding")?;
         let browser=std::env::var("OVG_MCP_KANIDM_BROWSER_CLIENT").map_err(|_|"Kanidm browser client required")?;
         app.configure_kanidm(&origin,&browser)?;
-    }else if std::env::var_os("OVG_MCP_KANIDM_BROWSER_CLIENT").is_some_and(|v|!v.is_empty()){
-        // A half-configured Kanidm profile must not silently keep trusting the rollback issuer.
+    }else if set("OVG_MCP_KANIDM_BROWSER_CLIENT"){
+        // A half-configured Kanidm profile must not silently fall back to the Keycloak issuer.
         return Err("OVG_MCP_KANIDM_ORIGIN required with OVG_MCP_KANIDM_BROWSER_CLIENT".into())
     }
     // Loopback only, behind the reviewed reverse proxy; /mcp and /ai-copilot/** must reach this one process.

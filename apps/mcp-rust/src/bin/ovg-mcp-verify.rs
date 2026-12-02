@@ -1,10 +1,10 @@
 //! Operator release probes, native replacement for `apps/mcp/verify_live_contract.py` and
 //! `apps/mcp/deploy/verify-keycloak-token.py` (archived ref backup/085-before-python-retirement-20261202).
 //! Never prints tokens, cookies or response bodies.
-//!   ovg-mcp-verify live-contract [--base https://openvietgis.cloud] [--kanidm-origin URL] [--expect-mcp]
+//!   ovg-mcp-verify live-contract [--base https://openvietgis.cloud] [--rauthy-issuer URL | --kanidm-origin URL] [--expect-mcp]
 //!       credential-free: OIDC discovery + PKCE S256, GIS readiness, fail-closed identity routes,
-//!       anonymous MCP denial and protected-resource metadata. Without --kanidm-origin it checks the
-//!       Keycloak rollback profile.
+//!       anonymous MCP denial and protected-resource metadata. --rauthy-issuer takes the exact issuer
+//!       (trailing slash included); without a provider option it checks the Keycloak rollback profile.
 //!   ovg-mcp-verify token      (ephemeral access token on stdin; alias keycloak-token)
 //!       presents the token to the local native MCP resource (openvietgis.cloud resolved to
 //!       127.0.0.1:443); acceptance proves signature, issuer, audience, client, scope and
@@ -65,7 +65,12 @@ fn https_origin(value: &str) -> Res<String> {
 }
 
 /// `(issuer, authorization_endpoint, token_endpoint, jwks_uri)` of every authorization server the service must trust.
-fn authorization_servers(base: &str, kanidm: Option<&str>) -> Res<Vec<[String; 4]>> {
+fn authorization_servers(base: &str, rauthy: Option<&str>, kanidm: Option<&str>) -> Res<Vec<[String; 4]>> {
+    check!(rauthy.is_none() || kanidm.is_none(), "choose one provider option");
+    if let Some(issuer) = rauthy {
+        check!(issuer.starts_with("https://") && issuer.ends_with("/auth/v1/"), "Rauthy issuer must be the exact HTTPS .../auth/v1/ string");
+        return Ok(vec![[issuer.to_string(), format!("{issuer}oidc/authorize"), format!("{issuer}oidc/token"), format!("{issuer}oidc/certs")]]);
+    }
     let Some(origin) = kanidm else {
         // Keycloak rollback profile.
         let issuer = format!("{base}/realms/openvietgis");
@@ -88,14 +93,15 @@ fn authorization_servers(base: &str, kanidm: Option<&str>) -> Res<Vec<[String; 4
     Ok(servers)
 }
 
-async fn live_contract(base: &str, expect_mcp: bool, kanidm: Option<&str>) -> Res<()> {
+async fn live_contract(base: &str, expect_mcp: bool, rauthy: Option<&str>, kanidm: Option<&str>) -> Res<()> {
     let base = base.trim_end_matches('/');
     https_origin(base)?;
     let http = client(None)?;
-    let servers = authorization_servers(base, kanidm)?;
+    let servers = authorization_servers(base, rauthy, kanidm)?;
     let resource = format!("{base}/mcp");
     for [issuer, authorization, token, jwks] in &servers {
-        let (status, d) = request(&http, &format!("{issuer}/.well-known/openid-configuration"), None).await?;
+        // Only the discovery URL is normalised; the issuer comparison stays exact.
+        let (status, d) = request(&http, &format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/')), None).await?;
         check!(status == 200 && d["issuer"] == issuer.as_str(), "OIDC discovery issuer mismatch");
         for (key, expected) in [("authorization_endpoint", authorization), ("token_endpoint", token), ("jwks_uri", jwks)] {
             check!(d[key] == expected.as_str(), "{key} mismatch");
@@ -183,19 +189,21 @@ async fn main() -> Res<()> {
             let mut base = "https://openvietgis.cloud".to_string();
             let mut expect = false;
             let mut kanidm = None;
+            let mut rauthy = None;
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "--base" => base = it.next().ok_or("--base needs a value")?.clone(),
+                    "--rauthy-issuer" => rauthy = Some(it.next().ok_or("--rauthy-issuer needs a value")?.clone()),
                     "--kanidm-origin" => kanidm = Some(it.next().ok_or("--kanidm-origin needs a value")?.clone()),
                     "--expect-mcp" => expect = true,
                     _ => return Err(format!("unknown option {a}").into()),
                 }
             }
-            live_contract(&base, expect, kanidm.as_deref()).await
+            live_contract(&base, expect, rauthy.as_deref(), kanidm.as_deref()).await
         }
         // `keycloak-token` stays for the rollback smoke script.
         Some("token" | "keycloak-token") if args.len() == 1 => provider_token().await,
-        _ => Err("usage: ovg-mcp-verify live-contract [--base URL] [--kanidm-origin URL] [--expect-mcp] | token".into()),
+        _ => Err("usage: ovg-mcp-verify live-contract [--base URL] [--rauthy-issuer URL | --kanidm-origin URL] [--expect-mcp] | token".into()),
     }
 }
