@@ -14,6 +14,7 @@ pub mod payment_offer;
 pub mod release_v2;
 pub mod settlement;
 pub mod trust;
+pub mod wasm_guest;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
