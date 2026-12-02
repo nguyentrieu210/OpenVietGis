@@ -49,6 +49,15 @@ fn invalid(code: &'static str, message: &str) -> AppError {
     AppError::validation(code, message.to_owned())
 }
 
+/// A manifest stored before `stored_crs` existed: refused clearly at commit rather than as an
+/// internal error. Such a publication only has to be aborted and staged again.
+fn manifest_lacks_crs(manifest: &Value) -> bool {
+    manifest
+        .get("layers")
+        .and_then(Value::as_array)
+        .is_some_and(|layers| layers.iter().any(|layer| layer.get("stored_crs").is_none()))
+}
+
 fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -669,6 +678,12 @@ impl TenantTx {
         self.bind_project(project_id).await?;
 
         let manifest: Value = row.try_get("manifest").map_err(db_error)?;
+        if manifest_lacks_crs(&manifest) {
+            return Err(invalid(
+                "PUBLICATION_CRS_MISSING",
+                "this publication was staged before layer CRS was declared; abort it and stage it again",
+            ));
+        }
         let layers: Vec<ManifestLayer> = serde_json::from_value(
             manifest.get("layers").cloned().unwrap_or(Value::Null),
         )
@@ -1492,6 +1507,15 @@ mod tests {
     const _: () = assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
     const _: () = assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
     const _: () = assert!(MAX_CLONES_PER_MINUTE >= 1);
+
+    #[test]
+    fn a_manifest_staged_before_crs_existed_is_detected() {
+        let old = json!({"layers": [{"local_layer_id": "a", "name": "A", "feature_count": 0,
+                                     "ids_sha256": "x"}]});
+        let new = json!({"layers": [{"local_layer_id": "a", "stored_crs": 4326}]});
+        assert!(manifest_lacks_crs(&old) && !manifest_lacks_crs(&new));
+        assert!(!manifest_lacks_crs(&json!({"layers": []})));
+    }
 
     #[test]
     fn fingerprint_ignores_only_the_operation_id() {

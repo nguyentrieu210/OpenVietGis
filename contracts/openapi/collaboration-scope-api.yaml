@@ -850,7 +850,7 @@ components:
         local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
         name: {type: string, minLength: 1, maxLength: 200}
         feature_count: {type: integer, minimum: 0, maximum: 10000000}
-        stored_crs: {type: integer, minimum: 1, description: CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs}
+        stored_crs: {type: integer, minimum: 1, description: 'CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs, and 422 PUBLICATION_CRS_MISSING for a publication staged before this field existed (abort it and stage again)'}
         ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
     PublishRequest:
       type: object
