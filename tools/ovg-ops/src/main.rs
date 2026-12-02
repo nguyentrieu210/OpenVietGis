@@ -42,6 +42,7 @@ mod smoke_chat;
 mod spec066;
 mod testdb;
 mod timing;
+mod v8i;
 
 use std::process::ExitCode;
 
@@ -78,6 +79,7 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
     ("generate-community-qa-fixtures", "tools/generate_community_qa_fixtures.py", qa_fixtures::run),
     ("backup-restore", "tools/backup_restore.py", backup_restore::run),
     ("recovery-authority", "tools/recovery_authority.py", recovery::run),
+    ("v8i-bridge", "microstation-v8i-bridge/bridge.py validate|diff", v8i::run),
     ("local-candidate-gate", "tools/local_candidate_gate.py", local_gate::run),
     ("release-consolidation", "tools/release_consolidation.py", consolidation::run),
     ("product-inventory", "tools/product_inventory.py", product_inventory::run),
