@@ -185,7 +185,7 @@ pub fn parse_yaml(text: &str) -> Result<J, String> {
     }
     let mut pos = 0;
     let indent = lines[0].indent;
-    let value = parse_node(&mut lines, &mut pos, indent)?;
+    let value = parse_node(&mut lines, &mut pos, indent, &mut Vec::new())?;
     if pos < lines.len() {
         return Err(format!("unexpected content: {}", lines[pos].text));
     }
@@ -196,30 +196,58 @@ fn is_seq_item(text: &str) -> bool {
     text == "-" || text.starts_with("- ")
 }
 
-fn parse_node(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J, String> {
-    let text = lines[*pos].text.clone();
-    if is_seq_item(&text) {
-        return parse_seq(lines, pos, indent);
+/// JSON-pointer style location (`#/a/b/0`) used in reader errors.
+fn pointer(path: &[String]) -> String {
+    let mut out = "#".to_owned();
+    for segment in path {
+        out.push('/');
+        out.push_str(segment);
     }
-    if split_key(&text).is_some() {
-        return parse_map(lines, pos, indent);
-    }
-    let value = gather_scalar(lines, pos, indent);
-    parse_inline(&value)
+    out
 }
 
-fn parse_seq(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J, String> {
+/// PyYAML and most readers silently keep the last duplicate; for a contract that hides a
+/// copy-paste mistake, so every duplicate mapping key is an error that names its location.
+fn duplicate_key(path: &[String], key: &str) -> String {
+    format!("duplicate key `{key}` in mapping at {}", pointer(path))
+}
+
+fn parse_node(
+    lines: &mut Vec<Line>,
+    pos: &mut usize,
+    indent: usize,
+    path: &mut Vec<String>,
+) -> Result<J, String> {
+    let text = lines[*pos].text.clone();
+    if is_seq_item(&text) {
+        return parse_seq(lines, pos, indent, path);
+    }
+    if split_key(&text).is_some() {
+        return parse_map(lines, pos, indent, path);
+    }
+    let value = gather_scalar(lines, pos, indent);
+    parse_inline(&value, path)
+}
+
+fn parse_seq(
+    lines: &mut Vec<Line>,
+    pos: &mut usize,
+    indent: usize,
+    path: &mut Vec<String>,
+) -> Result<J, String> {
     let mut items = Vec::new();
     while *pos < lines.len() && lines[*pos].indent == indent && is_seq_item(&lines[*pos].text) {
+        path.push(items.len().to_string());
         let rest = lines[*pos].text[1..].trim_start().to_owned();
         if rest.is_empty() {
             *pos += 1;
             if *pos < lines.len() && lines[*pos].indent > indent {
                 let child = lines[*pos].indent;
-                items.push(parse_node(lines, pos, child)?);
+                items.push(parse_node(lines, pos, child, path)?);
             } else {
                 items.push(J::Null);
             }
+            path.pop();
             continue;
         }
         let offset = lines[*pos].text.len() - rest.len();
@@ -227,16 +255,22 @@ fn parse_seq(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J,
         lines[*pos].text = rest.clone();
         if split_key(&rest).is_none() && !is_seq_item(&rest) {
             let joined = gather_scalar(lines, pos, indent);
-            items.push(parse_inline(&joined)?);
+            items.push(parse_inline(&joined, path)?);
         } else {
             let child = lines[*pos].indent;
-            items.push(parse_node(lines, pos, child)?);
+            items.push(parse_node(lines, pos, child, path)?);
         }
+        path.pop();
     }
     Ok(J::Arr(items))
 }
 
-fn parse_map(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J, String> {
+fn parse_map(
+    lines: &mut Vec<Line>,
+    pos: &mut usize,
+    indent: usize,
+    path: &mut Vec<String>,
+) -> Result<J, String> {
     let mut entries: Vec<(String, J)> = Vec::new();
     while *pos < lines.len() && lines[*pos].indent == indent && !is_seq_item(&lines[*pos].text) {
         let text = lines[*pos].text.clone();
@@ -244,8 +278,9 @@ fn parse_map(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J,
             return Err(format!("expected a mapping entry, found: {text}"));
         };
         if entries.iter().any(|(existing, _)| *existing == key) {
-            return Err(format!("duplicate key: {key}"));
+            return Err(duplicate_key(path, &key));
         }
+        path.push(key.clone());
         let rest = rest.trim().to_owned();
         let value = if rest.is_empty() {
             *pos += 1;
@@ -254,7 +289,7 @@ fn parse_map(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J,
                     || (lines[*pos].indent == indent && is_seq_item(&lines[*pos].text)))
             {
                 let child = lines[*pos].indent;
-                parse_node(lines, pos, child)?
+                parse_node(lines, pos, child, path)?
             } else {
                 J::Null
             }
@@ -264,8 +299,9 @@ fn parse_map(lines: &mut Vec<Line>, pos: &mut usize, indent: usize) -> Result<J,
         } else {
             lines[*pos].text = rest;
             let joined = gather_scalar(lines, pos, indent);
-            parse_inline(&joined)?
+            parse_inline(&joined, path)?
         };
+        path.pop();
         entries.push((key, value));
     }
     Ok(J::Obj(entries))
@@ -444,11 +480,12 @@ fn plain_scalar(text: &str) -> J {
 }
 
 /// A scalar or a (possibly nested) flow collection on one logical line.
-fn parse_inline(text: &str) -> Result<J, String> {
+fn parse_inline(text: &str, path: &[String]) -> Result<J, String> {
     let text = text.trim();
     let mut flow = Flow {
         chars: text.chars().collect(),
         pos: 0,
+        path: path.to_vec(),
     };
     let value = flow.value(false)?;
     flow.skip_ws();
@@ -461,6 +498,8 @@ fn parse_inline(text: &str) -> Result<J, String> {
 struct Flow {
     chars: Vec<char>,
     pos: usize,
+    /// Location of the value being read, for duplicate-key errors inside flow mappings.
+    path: Vec<String>,
 }
 
 impl Flow {
@@ -571,7 +610,7 @@ impl Flow {
                 J::Null
             };
             if entries.iter().any(|(existing, _)| *existing == key) {
-                return Err(format!("duplicate key: {key}"));
+                return Err(duplicate_key(&self.path, &key));
             }
             entries.push((key, value));
             self.skip_ws();
@@ -1140,16 +1179,43 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_mapping_keys_are_errors_that_name_their_location() {
+        // PyYAML keeps the last value silently; here it is a contract error with a path.
+        let block = "components:\n  schemas:\n    CreatedDataBranch:\n      properties:\n        review_required: {type: boolean}\n        status: {type: string}\n        review_required: {type: boolean}\n";
+        let error = parse_yaml(block).unwrap_err();
+        assert_eq!(
+            error,
+            "duplicate key `review_required` in mapping at #/components/schemas/CreatedDataBranch/properties"
+        );
+        let top = parse_yaml("a: 1\nb: 2\na: 3\n").unwrap_err();
+        assert_eq!(top, "duplicate key `a` in mapping at #");
+        // inside a sequence item and inside a flow mapping
+        let item = parse_yaml("list:\n  - name: x\n    name: y\n").unwrap_err();
+        assert_eq!(item, "duplicate key `name` in mapping at #/list/0");
+        let flow = parse_yaml("m:\n  k: {a: 1, a: 2}\n").unwrap_err();
+        assert_eq!(flow, "duplicate key `a` in mapping at #/m/k");
+        // the same key in different mappings is fine
+        assert!(parse_yaml("x:\n  a: 1\ny:\n  a: 2\n").is_ok());
+        // and validate_contracts reports the failing file
+        let dir = std::env::temp_dir().join(format!("ovg-dup-key-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("contracts/openapi")).unwrap();
+        std::fs::write(dir.join("contracts/openapi/foundation-api.yaml"), block).unwrap();
+        let errors = validate_contracts(&dir);
+        assert!(errors
+            .iter()
+            .any(|e| e.starts_with("contracts/openapi/foundation-api.yaml: duplicate key")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn collaboration_and_foundation_contracts_parse_with_the_subset_reader() {
         let root = repo();
-        for (name, paths) in [("collaboration-scope", 25), ("foundation", 4)] {
+        // Lower bounds: routes are added over time, so only a shrinking contract fails here.
+        for (name, at_least) in [("collaboration-scope", 25), ("foundation", 4)] {
             let spec = load_document(&root.join(format!("contracts/openapi/{name}-api.yaml")))
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert_eq!(
-                spec.get("paths").and_then(J::as_object).map(Vec::len),
-                Some(paths),
-                "{name}"
-            );
+            let paths = spec.get("paths").and_then(J::as_object).map_or(0, Vec::len);
+            assert!(paths >= at_least, "{name}: {paths} paths, expected at least {at_least}");
             assert_eq!(validate_spec(&spec, &root.join("contracts/openapi")), Vec::<String>::new());
         }
     }

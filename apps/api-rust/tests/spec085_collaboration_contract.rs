@@ -9,8 +9,10 @@
 //! parameter names are ignored (`{id}` equals `{region_id}`); `check-contracts` already
 //! proves that every template variable is declared as a path parameter.
 //!
-//! Routes that other lanes are adding right now are listed in `EXPECTED_NEW`: they may be on
-//! one side only until the lane merges and the contract is updated, and pass either way.
+//! A route another lane is adding while the contract is being updated can be listed in
+//! `EXPECTED_NEW`: it may then be on one side only until both land, and passes either way. The list
+//! is empty now (regions/mine, region history, editing/capabilities and the feature-set lease
+//! batch routes `/collaboration/edit-locks/batch[/release]` exist on both sides); the mechanism stays.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -27,17 +29,15 @@ const SCOPE_PREFIXES: &[&str] = &[
     "/projects/{}/clone",
     "/projects/{}/lineage",
     "/feature-versions",
+    "/editing/capabilities",
+    "/edit-locks/batch",
 ];
 
 /// `(method or "*", needle in the normalised path, owner)`: routes that are being added by
-/// another lane; they may exist in only one of code and contract until both land.
-const EXPECTED_NEW: &[(&str, &str, &str)] = &[
-    ("GET", "/access/regions/mine", "lane 07 (regions/mine)"),
-    ("GET", "/regions/{}/history", "lane 07 (region history)"),
-    ("GET", "/editing/capabilities", "lane 01 (editing capabilities)"),
-    ("*", "/feature-set", "lane 07/01 (feature-set lease)"),
-    ("*", "/lease", "lane 07/01 (feature-set lease)"),
-];
+/// another lane; they may exist in only one of code and contract until both land. Empty on
+/// purpose: add an entry only while a lane's route and its contract entry are still in flight,
+/// and delete it once both sides carry the route.
+const EXPECTED_NEW: &[(&str, &str, &str)] = &[];
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -256,13 +256,19 @@ fn all_code_routes() -> BTreeSet<Route> {
     found
 }
 
-fn expected_new(route: &Route) -> Option<&'static str> {
-    EXPECTED_NEW
-        .iter()
+fn expected_new_in(
+    list: &[(&'static str, &'static str, &'static str)],
+    route: &Route,
+) -> Option<&'static str> {
+    list.iter()
         .find(|(method, needle, _)| {
             (*method == "*" || *method == route.0) && route.1.contains(needle)
         })
         .map(|(_, _, owner)| *owner)
+}
+
+fn expected_new(route: &Route) -> Option<&'static str> {
+    expected_new_in(EXPECTED_NEW, route)
 }
 
 fn contract() -> BTreeSet<Route> {
@@ -378,9 +384,32 @@ fn parsers_read_the_router_and_contract_styles() {
 
 #[test]
 fn expected_new_matches_by_method_and_fragment() {
+    // Synthetic list: the real EXPECTED_NEW is empty and must not be needed to test the mechanism.
+    let list: &[(&str, &str, &str)] = &[
+        ("GET", "/widgets/{}/history", "lane X (history)"),
+        ("*", "/widget-set", "lane Y (set)"),
+    ];
     let get = |path: &str| ("GET".to_owned(), path.to_owned());
-    assert!(expected_new(&get("/organizations/{}/projects/{}/access/regions/{}/history")).is_some());
-    assert!(expected_new(&("POST".to_owned(), "/x/feature-set/{}/lease".to_owned())).is_some());
-    assert!(expected_new(&("DELETE".to_owned(), "/x/editing/capabilities".to_owned())).is_none());
-    assert!(expected_new(&get("/organizations/{}/projects/{}/editing/branches")).is_none());
+    assert_eq!(expected_new_in(list, &get("/o/{}/widgets/{}/history")), Some("lane X (history)"));
+    assert_eq!(
+        expected_new_in(list, &("POST".to_owned(), "/x/widget-set/{}".to_owned())),
+        Some("lane Y (set)")
+    );
+    assert!(expected_new_in(list, &("DELETE".to_owned(), "/o/{}/widgets/{}/history".to_owned())).is_none());
+    assert!(expected_new_in(list, &get("/o/{}/widgets")).is_none());
+    assert!(expected_new_in(&[], &get("/anything")).is_none());
+}
+
+#[test]
+fn feature_set_lease_batch_routes_exist_on_both_sides() {
+    let contract = contract();
+    let code = all_code_routes();
+    for suffix in ["/collaboration/edit-locks/batch", "/collaboration/edit-locks/batch/release"] {
+        let route = (
+            "POST".to_owned(),
+            format!("/organizations/{{}}/projects/{{}}{suffix}"),
+        );
+        assert!(contract.contains(&route), "contract is missing {route:?}");
+        assert!(code.contains(&route), "no .route( registration (team.rs) for {route:?}");
+    }
 }
