@@ -33,11 +33,16 @@ jobs:
       OPENVIETGIS_RUNTIME_DATABASE_URL: postgresql+psycopg://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --project apps/api --frozen
+      - run: cargo build --locked -p ovg-storage --bin ovg-migrate
       - name: Start isolated PostGIS
         run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Verify retained routes, business rules, tenant controls and coexistence

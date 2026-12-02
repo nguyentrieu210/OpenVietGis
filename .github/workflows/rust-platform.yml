@@ -197,7 +197,9 @@ jobs:
           echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
 
       - name: Build Rust API candidate
-        run: cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
+        run: |
+          cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
+          cargo build --locked -p ovg-storage --bin ovg-migrate
 
       - name: Test approved processing overlay CRS expressions
         run: |

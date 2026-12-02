@@ -41,6 +41,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
       - name: Pin candidate identity
         id: identity
         env:
@@ -87,6 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$IMAGE" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?$ ]]
           printf '{"ref": "%s@%s", "source_sha": "%s"}\n' "$IMAGE" "$DIGEST" "$SOURCE_SHA" > receipt.json
       - name: Record aggregate build qualification
         env:
@@ -117,6 +123,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.1
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v4
         with:
           pattern: receipt-*

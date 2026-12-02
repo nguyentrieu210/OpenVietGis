@@ -64,6 +64,7 @@ jobs:
           toolchain: 1.85.1
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p openvietgis-api-rust
+      - run: cargo build --locked -p ovg-storage --bin ovg-migrate
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Verify retained E06 and Rust-owned E08 under the restricted role
         run: >-
