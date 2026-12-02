@@ -45,6 +45,15 @@ GitHub Actions uploads parity logs and Cargo Audit JSON even on failure. See
 `specs/064-rust-platform/evidence/ci-parity-agent18.md` for the observed baseline
 and remaining cross-engine gates.
 
+## E18 operations differential
+
+`e18_ops.py` checks exact stored entitlement responses using UTC database
+sessions for both engines. SQLx starts its PostgreSQL connections in UTC. The
+E18 fixture sets `PGTZ=UTC` in its own process and verifies the FastAPI
+connection before calling either API. Outside the fixture, FastAPI serializes
+`updated_at` with its database session offset, such as `+07:00` with
+`Asia/Bangkok`. The Rust endpoint serializes the same stored instant in UTC.
+
 ## Spec 066 mounted route qualification
 
 `cargo test --locked -p openvietgis-api-rust --test spec066_route_inventory`

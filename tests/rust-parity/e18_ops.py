@@ -326,6 +326,9 @@ def main() -> int:
             artifacts = work / "artifacts"
             artifacts.mkdir()
             parity.configure_python(owner_url, runtime_url, artifacts)
+            # SQLx starts PostgreSQL sessions in UTC. Match that session setting
+            # for the FastAPI oracle before comparing exact timestamp strings.
+            os.environ["PGTZ"] = "UTC"
             baseline.run_alembic_upgrade(owner_url, runtime_url)
             key = baseline.DEFAULT_CSRF_SECRET
             fixture = baseline.seed_benchmark_database(
@@ -340,14 +343,22 @@ def main() -> int:
             from openvietgis_api.adapters.persistence.db import get_engine
             from openvietgis_api.main import app
 
+            engine = get_engine()
             try:
+                with engine.connect() as connection:
+                    timezone = connection.exec_driver_sql("SHOW TimeZone").scalar_one()
+                require(
+                    timezone == "UTC",
+                    f"E18 FastAPI PostgreSQL session expected UTC, got {timezone!r}",
+                )
+                print("E18 FastAPI PostgreSQL session timezone UTC", flush=True)
                 with (
                     TestClient(app, raise_server_exceptions=False) as oracle,
                     parity.rust_client(binary, runtime_url, work) as rust,
                 ):
                     run_cases(oracle, rust, owner_url, fixture, member)
             finally:
-                get_engine().dispose()
+                engine.dispose()
             check_privileged_role(binary, owner_url, work)
             check_role_recovery(binary, admin_url, runtime_url, work)
 
