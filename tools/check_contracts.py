@@ -18,6 +18,9 @@ OPENAPI_FILES = (
     SPATIAL_CONTRACT_DIR / "spatial-catalog-api.yaml",
     MAP_CONTRACT_DIR / "map-workspace-api.yaml",
     TRANSFER_CONTRACT_DIR / "import-export-api.yaml",
+    # Validated but not SDK-generated (hand-written clients); mirrors ovg-ops VALIDATED_ONLY.
+    CONTRACT_DIR / "foundation-api.yaml",
+    CONTRACT_DIR / "collaboration-scope-api.yaml",
 )
 GENERATED_FILES = (
     ROOT / "packages" / "client-sdk" / "src" / "generated" / "auth-session.ts",

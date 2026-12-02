@@ -6,7 +6,7 @@ info:
     SPEC 085 section 07 (regions), 06B (data branches and review), 06A (feature versions) and
     04A (project publish, clone and lineage), as implemented by apps/api-rust (gis_access.rs,
     editing.rs, tenancy/lifecycle.rs). UNVERIFIED: written from the Rust handlers without a live
-    contract run; not yet listed in tools/check_contracts.py (openapi-spec-validator, full OpenAPI 3.1; no ovg-ops reader exists) or the SDK generator, so
+    contract run; validated by `ovg-ops check-contracts` and tools/check_contracts.py, but not emitted by the SDK generator, so
     packages/client-sdk/src/collaboration-lifecycle.ts and project-lifecycle.ts are hand-written
     against it (they are the single client for these routes).
     Region assignment never grants access; access exists only through an explicit grant rule.
@@ -127,7 +127,7 @@ paths:
       security: [{sessionCookie: []}]
       parameters: [{name: source_id, in: query, required: false, schema: {type: string, format: uuid}}]
       responses:
-        '200': {description: Up to 200 branches, newest first, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchList'}}}}
+        '200': {description: 'Up to 200 branches, newest first', content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchList'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
     post:
