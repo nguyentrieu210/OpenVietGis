@@ -15,7 +15,7 @@
     "dev:reset": "cargo run --locked -q -p ovg-ops -- reset-dev",
     "validate:runtime": "node tools/check_node_runtime.mjs",
     "validate:ts": "pnpm -r lint && pnpm -r typecheck && pnpm -r test && pnpm --filter @openvietgis/web-next build",
-    "validate:py": "uv run --project apps/api ruff check apps/api tools tests modules && uv run --project apps/api mypy apps/api/openvietgis_api && uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests tests/architecture tests/modules/test_house_numbering_domain.py",
+    "validate:py": "uv run --project apps/api ruff check apps/api tools tests modules && uv run --project apps/api mypy apps/api/openvietgis_api && uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests tests/modules/test_house_numbering_domain.py",
     "validate:arch": "cargo run --locked -q -p ovg-ops -- check-architecture",
     "validate:docs": "cargo run --locked -q -p ovg-ops -- check-docs",
     "validate:spec065": "node tools/check_spec065_manifest.mjs",

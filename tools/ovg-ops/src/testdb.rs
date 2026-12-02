@@ -457,6 +457,14 @@ mod tests {
     }
 
     #[test]
+    fn runner_applies_core_then_official_module_migrations() {
+        // Port of test_runner_applies_core_then_official_module_migrations: the order and
+        // the explicit --apply are what the Python test pinned.
+        assert_eq!(MIGRATE_UP_CORE, ["upgrade", "--target", "head", "--apply"]);
+        assert_eq!(MIGRATE_UP_MODULES, ["modules", "upgrade", "--apply"]);
+    }
+
+    #[test]
     fn unsafe_test_targets_are_refused_before_any_side_effect() {
         for target in [
             "postgresql+psycopg://u:p@live.example.com/openvietgis_test",
