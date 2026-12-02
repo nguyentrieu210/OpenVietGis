@@ -45,6 +45,26 @@ GitHub Actions uploads parity logs and Cargo Audit JSON even on failure. See
 `specs/064-rust-platform/evidence/ci-parity-agent18.md` for the observed baseline
 and remaining cross-engine gates.
 
+## E11 realtime differential on Windows
+
+With the locked API virtualenv, a built Rust candidate and the disposable
+loopback PostGIS template described above, run:
+
+~~~powershell
+$python = 'apps/api/.venv/Scripts/python.exe'
+$candidate = 'target/debug/openvietgis-api-rust.exe'
+foreach ($suite in 'managed', 'realtime', 'presence') {
+    & $python "tests/rust-parity/e11/check_$suite.py" --candidate $candidate
+    if ($LASTEXITCODE -ne 0) { throw "E11 $suite failed with exit code $LASTEXITCODE" }
+}
+~~~
+
+On Windows, Uvicorn's single-process default uses `ProactorEventLoop`.
+Psycopg's asynchronous PostgreSQL `LISTEN` connections require
+`SelectorEventLoop` on this host. The shared E11 launcher defaults
+`UVICORN_LOOP=asyncio:SelectorEventLoop` for the FastAPI subprocess on Windows.
+An explicit `UVICORN_LOOP` setting takes precedence.
+
 ## E18 operations differential
 
 `e18_ops.py` checks exact stored entitlement responses using UTC database
