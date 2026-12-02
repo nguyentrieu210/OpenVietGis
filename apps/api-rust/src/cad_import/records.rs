@@ -615,9 +615,14 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             // unknown types, so they defer.
             _ => return Err(CadError::Compatibility),
         };
-        // A chain cut short (for example by XDATA before the subclass) leaves the
-        // entity at its defaults in ezdxf; that is not reproduced, so it defers.
-        if classes.first() != Some(&"AcDbEntity") || (!expected.is_empty() && classes != expected) {
+        // The LINE loader reads visible attributes across subclasses. If
+        // extended data cuts off its subclass, missing endpoints default to
+        // the origin and the hidden tags must stay out of the geometry.
+        let line_before_extended_data =
+            kind == "LINE" && classes == ["AcDbEntity"] && rec.len() < full.len();
+        if classes.first() != Some(&"AcDbEntity")
+            || (!expected.is_empty() && classes != expected && !line_before_extended_data)
+        {
             return Err(CadError::Compatibility);
         }
         // Simple loaders keep the last value of every code. The other loaders
@@ -1239,11 +1244,7 @@ mod tests {
         }
     }
 
-    /// UNVERIFIED (not run). ezdxf 1.4.5 probes: tags after the first XDATA or
-    /// embedded object marker are not class data (a repeated AcDbLine subclass
-    /// after XDATA does not override the real one); an entity whose own subclass
-    /// is lost behind XDATA would be loaded with defaults by ezdxf (zero-length
-    /// LINE, INVALID_DXF in the reference), which is not reproduced and defers.
+    /// Tags after XDATA or an embedded object are not visible to the entity loader.
     #[test]
     fn tags_after_xdata_or_embedded_object_are_not_entity_data() {
         let after_xdata = "0\nLINE\n5\nE1\n330\n1F\n100\nAcDbEntity\n8\nX\n\
@@ -1251,17 +1252,18 @@ mod tests {
                            1001\nAPP\n1000\nv\n100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
         let after_embedded = "0\nLINE\n5\nE2\n330\n1F\n100\nAcDbEntity\n8\nY\n100\nAcDbLine\n\
                               10\n0\n20\n0\n11\n1\n21\n1\n101\nEmbedded Object\n70\n1\n";
-        let text = drawing(&format!("{after_xdata}{after_embedded}"));
+        let lost = "0\nLINE\n5\nE3\n330\n1F\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n\
+                    100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
+        let text = drawing(&format!("{after_xdata}{after_embedded}{lost}"));
         let tags = pairs(&text, &Limits::standard()).unwrap();
         let doc = read(&tags, &Limits::standard()).unwrap();
-        assert_eq!(doc.entities.len(), 2);
+        assert_eq!(doc.entities.len(), 3);
         assert_eq!(attr(doc.entities[0].tags, 10), Some("0"));
         assert_eq!(attr(doc.entities[0].tags, 8), Some("X"));
         assert_eq!(attr(doc.entities[1].tags, 11), Some("1"));
         assert!(attr(doc.entities[1].tags, 70).is_none());
-        let lost = "0\nLINE\n5\nE3\n330\n1F\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n\
-                    100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n";
-        assert!(matches!(kinds(lost), Err(CadError::Compatibility)));
+        assert!(attr(doc.entities[2].tags, 10).is_none());
+        assert!(attr(doc.entities[2].tags, 11).is_none());
     }
 
     fn code(result: Result<()>) -> &'static str {

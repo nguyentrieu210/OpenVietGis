@@ -657,9 +657,19 @@ CUT = (
 RAW = {
     # Defect 2: exclusion is keyed by handle (dxf_codec.py excluded_handles).
     "dup-handle-curve-exclusion": dict(entities=CIRCLE + RING + line("B1"), tol=0.01),
-    # Defect 1: a LINE whose AcDbLine subclass sits behind XDATA is a zero-length
-    # LINE in ezdxf (INVALID_DXF); the native reader defers.
+    # Coordinates hidden by XDATA or an embedded object leave LINE at its defaults.
     "line-cut-by-xdata": dict(entities=CUT),
+    "line-cut-by-embedded-object": dict(
+        entities=CUT.replace("1001\nAPP\n1000\nv\n", "101\nEmbedded Object\n")
+    ),
+    "line-start-default": dict(entities=line("A0").replace("10\n0\n20\n0\n", "")),
+    "line-end-default": dict(
+        entities=line("A0").replace("10\n0\n20\n0\n11\n1\n21\n1\n", "10\n2\n20\n3\n")
+    ),
+    "line-paper-space-cut-by-xdata": dict(
+        entities=CUT.replace(f"330\n{OWNER}\n", "").replace("8\nX\n", "8\nX\n67\n1\n")
+        + line("A0")
+    ),
     # S1: the linker message names the offending record.
     "linker-wrong-child-line": dict(entities=line("A0") + POLYLINE_OPEN + line("A1")),
     "linker-wrong-child-insert": dict(
