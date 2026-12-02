@@ -447,3 +447,73 @@ async fn commit_serializes_against_a_concurrent_organization_change() {
     change.rollback().await.unwrap();
     f.abort(publication).await;
 }
+
+/// A linked fork is recorded as relation 'fork'; replaying its operation ID answers from the
+/// original, and reusing the ID with the other relation is refused rather than answered.
+/// Extra variable: OVG085_TEST_SOURCE_PROJECT (an active project the publisher can read and
+/// share, with no GIS restriction on the publisher). Uses one clone slot of the per-minute budget.
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_SOURCE_PROJECT"]
+async fn fork_replay_and_relation_reuse() {
+    let f = fixture().await;
+    let source = id("SOURCE_PROJECT");
+    let operation = Uuid::new_v4();
+    let slug = format!("fork-{}", Uuid::new_v4().simple());
+    let input = |relation: &str| -> ovg_storage::tenancy::CloneInput {
+        serde_json::from_value(serde_json::json!({
+            "operation_id": operation, "name": "Fork", "slug": slug, "relation": relation,
+        }))
+        .unwrap()
+    };
+    let mut tx = f.tx(f.publisher).await;
+    let (first, created) = tx.clone_project(f.org, source, &input("fork")).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(created);
+    assert_eq!(first["lineage"]["relation"], "fork");
+    assert_eq!(first["lineage"]["origin_project_id"], serde_json::json!(source));
+
+    // Same operation, same relation: the original answer, nothing new created.
+    let mut tx = f.tx(f.publisher).await;
+    let (again, created) = tx.clone_project(f.org, source, &input("fork")).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(!created);
+    assert_eq!(again["project"]["id"], first["project"]["id"]);
+
+    // Same operation, other relation: refused, and nothing is created.
+    let mut tx = f.tx(f.publisher).await;
+    let error = tx.clone_project(f.org, source, &input("clone")).await.unwrap_err();
+    assert!(
+        matches!(error, ovg_core::AppError::Conflict { code: "OPERATION_ID_REUSED", .. }),
+        "got {error:?}"
+    );
+}
+
+/// A publication staged before stored_crs existed has no CRS in its stored manifest; commit
+/// answers 422 PUBLICATION_CRS_MISSING (abort and stage again) instead of an internal error.
+/// Needs OVG085_TEST_OWNER_URL (see above).
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_OWNER_URL"]
+async fn publication_staged_before_crs_existed_is_refused_clearly() {
+    let f = fixture().await;
+    let (_, publication, _) = f.stage().await;
+    let mut owner = PgConnection::connect(&env("OWNER_URL")).await.unwrap();
+    sqlx::query(
+        "UPDATE workspace.project_publications
+            SET manifest = jsonb_set(manifest, '{layers}',
+                (SELECT jsonb_agg(layer - 'stored_crs') FROM jsonb_array_elements(manifest->'layers') AS layer))
+          WHERE organization_id = $1 AND id = $2",
+    )
+    .bind(f.org)
+    .bind(publication)
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    let mut tx = f.tx(f.publisher).await;
+    let error = tx.commit_publication(f.org, publication, vec![]).await.unwrap_err();
+    assert!(
+        matches!(error, ovg_core::AppError::Validation { code: "PUBLICATION_CRS_MISSING", .. }),
+        "got {error:?}"
+    );
+    drop(tx);
+    f.abort(publication).await;
+}
