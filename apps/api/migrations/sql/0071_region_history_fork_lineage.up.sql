@@ -3,16 +3,20 @@
 -- Draft converted from versions/0071_region_history_fork_lineage.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.
 CREATE TABLE gis_access.region_revisions (
         organization_id uuid NOT NULL, project_id uuid NOT NULL, region_id uuid NOT NULL,
+        change_id uuid NOT NULL,
         boundary_revision integer NOT NULL,
         name varchar(160) NOT NULL,
         boundary geometry(MultiPolygon,4326) NOT NULL,
         valid_from timestamptz, valid_until timestamptz,
-        replaced_by uuid NOT NULL, replaced_at timestamptz NOT NULL DEFAULT now(),
-        PRIMARY KEY(organization_id,project_id,region_id,boundary_revision),
+        status varchar(16) NOT NULL,
+        replaced_by uuid NOT NULL, replaced_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY(organization_id,project_id,change_id),
         FOREIGN KEY(organization_id,project_id,region_id)
           REFERENCES gis_access.regions(organization_id,project_id,id) ON DELETE CASCADE,
         CHECK(boundary_revision >= 1)
       );
+      CREATE INDEX ix_gis_region_revisions_region
+        ON gis_access.region_revisions(organization_id,project_id,region_id,replaced_at DESC);
 
 ALTER TABLE gis_access.region_revisions ENABLE ROW LEVEL SECURITY;
 

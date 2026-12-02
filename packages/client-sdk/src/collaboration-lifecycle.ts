@@ -317,6 +317,7 @@ export interface RegionHistoryItem {
   boundary_revision: number;
   current: boolean;
   name: string;
+  status: "active" | "archived";
   boundary: Record<string, unknown>;
   valid_from: string | null;
   valid_until: string | null;
@@ -324,7 +325,7 @@ export interface RegionHistoryItem {
   replaced_at: string | null;
 }
 
-/** Current boundary revision first, then every replaced one, newest first. */
+/** Current state first, then the snapshot taken before each update, newest first. */
 export function listRegionHistory(
   client: ApiClient, organization: string, project: string, region: string,
 ): Promise<{items: RegionHistoryItem[]}> {

@@ -87,7 +87,7 @@ paths:
     get:
       operationId: listRegionHistory
       x-required-permission: authorization.manage_grants+project.manage
-      description: The current boundary revision followed by every replaced revision, newest first (at most 200 replaced revisions).
+      description: The current state followed by the snapshot taken before each update (rename, window, status or boundary), newest first, at most 200 snapshots. Several snapshots can share a boundary_revision.
       security: [{sessionCookie: []}]
       responses:
         '200': {description: Boundary history, content: {application/json: {schema: {$ref: '#/components/schemas/RegionHistory'}}}}
@@ -654,15 +654,16 @@ components:
       properties: {items: {type: array, items: {$ref: '#/components/schemas/MyRegion'}}}
     RegionHistoryItem:
       type: object
-      required: [boundary_revision, current, name, boundary, valid_from, valid_until, replaced_by, replaced_at]
+      required: [boundary_revision, current, name, status, boundary, valid_from, valid_until, replaced_by, replaced_at]
       properties:
         boundary_revision: {type: integer, minimum: 1}
         current: {type: boolean}
         name: {type: string}
+        status: {enum: [active, archived]}
         boundary: {$ref: '#/components/schemas/Boundary'}
         valid_from: {type: [string, 'null'], format: date-time}
         valid_until: {type: [string, 'null'], format: date-time}
-        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this boundary; null for the current revision}
+        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this state; null for the current state}
         replaced_at: {type: [string, 'null'], format: date-time}
     RegionHistory:
       type: object

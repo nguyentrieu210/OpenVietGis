@@ -250,8 +250,8 @@ pub async fn update(
     actor: &Actor<'_>,
     input: &RegionUpdate,
 ) -> Result<i32, EditError> {
-    let current: Option<(i32, String)> = sqlx::query_as(
-        "SELECT boundary_revision, status FROM gis_access.regions
+    let current: Option<(i32, String, String)> = sqlx::query_as(
+        "SELECT boundary_revision, status, name FROM gis_access.regions
          WHERE organization_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE",
     )
     .bind(org)
@@ -260,7 +260,7 @@ pub async fn update(
     .fetch_optional(&mut **t.tx_mut())
     .await
     .map_err(db_err)?;
-    let Some((revision, status)) = current else {
+    let Some((revision, status, old_name)) = current else {
         return Err(EditError::detail(404, "region not found"));
     };
     type Window = (
@@ -332,23 +332,34 @@ pub async fn update(
         check_boundary(t, text).await?;
     }
     let new_revision = revision + i32::from(boundary.is_some());
-    if boundary.is_some() {
-        // Keep the boundary being replaced (same transaction, row already locked above).
-        sqlx::query(
-            "INSERT INTO gis_access.region_revisions(organization_id, project_id, region_id,
-                 boundary_revision, name, boundary, valid_from, valid_until, replaced_by)
-             SELECT organization_id, project_id, id, boundary_revision, name, boundary,
-                    valid_from, valid_until, $4
-             FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(region)
-        .bind(actor.id)
-        .execute(&mut **t.tx_mut())
-        .await
-        .map_err(db_err)?;
-    }
+    // Snapshot the row as it is before EVERY update (same transaction, row locked above).
+    let change_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO gis_access.region_revisions(organization_id, project_id, region_id, change_id,
+             boundary_revision, name, boundary, valid_from, valid_until, status, replaced_by)
+         SELECT organization_id, project_id, id, $4, boundary_revision, name, boundary,
+                valid_from, valid_until, status, $5
+         FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .bind(change_id)
+    .bind(actor.id)
+    .execute(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let new_name = input
+        .name
+        .as_deref()
+        .map_or(old_name.clone(), |n| n.trim().to_owned());
+    let new_status = if archive {
+        "archived"
+    } else if restore {
+        "active"
+    } else {
+        status.as_str()
+    };
     sqlx::query(
         "UPDATE gis_access.regions SET
            name = COALESCE($4, name),
@@ -408,6 +419,12 @@ pub async fn update(
             "window_changed": input.valid_from.is_some() || input.valid_until.is_some()
                 || input.clear_valid_from || input.clear_valid_until,
             "rules_moved": moved,
+            // Old and new values; the replaced boundary itself is the history snapshot.
+            "history_change_id": change_id,
+            "name": {"from": old_name, "to": new_name},
+            "status": {"from": status, "to": new_status},
+            "valid_from": {"from": valid_from, "to": window.0},
+            "valid_until": {"from": valid_until, "to": window.1},
         }),
     )
     .await
@@ -463,7 +480,8 @@ pub async fn mine(
     Ok(json!({ "items": items }))
 }
 
-/// Boundary history: the current revision first, then every replaced one, newest first.
+/// Region history: the current state first, then the snapshot taken before each update,
+/// newest first (several snapshots can share a boundary revision).
 pub async fn history(
     t: &mut TenantTx,
     org: Uuid,
@@ -471,7 +489,7 @@ pub async fn history(
     region: Uuid,
 ) -> Result<Value, EditError> {
     let current = sqlx::query(
-        "SELECT name, boundary_revision, valid_from, valid_until, updated_at,
+        "SELECT name, boundary_revision, valid_from, valid_until, status, updated_at,
                 CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
          FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
     )
@@ -483,11 +501,11 @@ pub async fn history(
     .map_err(db_err)?
     .ok_or_else(|| EditError::detail(404, "region not found"))?;
     let rows = sqlx::query(
-        "SELECT name, boundary_revision, valid_from, valid_until, replaced_by, replaced_at,
+        "SELECT name, boundary_revision, valid_from, valid_until, status, replaced_by, replaced_at,
                 CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
          FROM gis_access.region_revisions
          WHERE organization_id=$1 AND project_id=$2 AND region_id=$3
-         ORDER BY boundary_revision DESC LIMIT 200",
+         ORDER BY replaced_at DESC, change_id DESC LIMIT 200",
     )
     .bind(org)
     .bind(project)
@@ -498,6 +516,7 @@ pub async fn history(
     let mut items = vec![json!({
         "boundary_revision": current.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
         "current": true,
+        "status": current.try_get::<String, _>("status").map_err(db_err)?,
         "name": current.try_get::<String, _>("name").map_err(db_err)?,
         "boundary": current.try_get::<Value, _>("boundary").map_err(db_err)?,
         "valid_from": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
@@ -509,6 +528,7 @@ pub async fn history(
         items.push(json!({
             "boundary_revision": r.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
             "current": false,
+            "status": r.try_get::<String, _>("status").map_err(db_err)?,
             "name": r.try_get::<String, _>("name").map_err(db_err)?,
             "boundary": r.try_get::<Value, _>("boundary").map_err(db_err)?,
             "valid_from": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
