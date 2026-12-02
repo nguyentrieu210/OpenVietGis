@@ -1,71 +1,75 @@
-# SPEC 085 tools, release and SDK glue: Python to Rust (lane 06-tools)
+# SPEC 085 tools, release and SDK glue: Python to Rust (lane 06-tools, round 2)
 
 Status: all code below is UNVERIFIED. Nothing was compiled or run (no cargo, no network,
-no database, no containers). Python scripts, workflows and the systemd unit are unchanged;
-the Rust binaries are added beside them as candidates. Nothing here approves a release.
+no database, no containers). Callers now invoke the Rust binaries; the Python originals of
+every ported script were removed in separate reversible commits and remain in Git history
+and at `backup/085-before-python-retirement-20261202`. Nothing here approves a release.
 
-## Native binaries
+Invocation everywhere: `cargo run --locked -q -p ovg-ops -- <command> [args]` (or the built
+`ovg-ops` binary). `ovg-ops` with no arguments prints the command table.
 
-| Python | Rust | Crate |
-|---|---|---|
-| `infra/release/qualification.py` | `ovg-ops release-qualify` | `tools/ovg-ops` |
-| inline heredoc in `release-images.yml` | `ovg-ops release-assemble` | `tools/ovg-ops` |
-| `infra/release/image_manifest.py` | `ovg-ops image-manifest` | `tools/ovg-ops` |
-| `infra/release/deployment_receipt.py` | `ovg-ops deploy-observation` | `tools/ovg-ops` |
-| `tools/check_docs.py`, `check_scope.py`, `check_architecture.py` | `ovg-ops check-docs / check-scope / check-architecture` | `tools/ovg-ops` |
-| `tools/check_secret_surfaces.py` | `ovg-ops check-secret-surfaces` | `tools/ovg-ops` |
-| `tools/check_tenant_timing.py` | `ovg-ops check-tenant-timing` | `tools/ovg-ops` |
-| `tools/check_release_gate.py` | `ovg-ops check-release-gate` | `tools/ovg-ops` |
-| `tools/ci_focus.py` | `ovg-ops ci-focus` | `tools/ovg-ops` |
-| `infra/navigation/smoke.py` | `ovg-ops navigation-smoke` | `tools/ovg-ops` |
-| `packages/plugin-sdk/native_webhook_worker.py` | `ovg-webhook-worker` | `packages/plugin-sdk/webhook-rust` |
-| `packages/plugin-sdk/webhook_relay.py` | `ovg-webhook-relay` | `packages/plugin-sdk/webhook-rust` |
+## Native binaries (`tools/ovg-ops`, one subcommand per script)
 
+| Subcommand | Replaces |
+|---|---|
+| `release-qualify`, `release-assemble`, `image-manifest`, `deploy-observation` | `infra/release/{qualification,image_manifest,deployment_receipt}.py` and the `release-images.yml` heredocs |
+| `navigation-smoke` | `infra/navigation/smoke.py` |
+| `check-docs`, `check-scope`, `check-architecture`, `check-release-gate`, `check-secret-surfaces`, `check-tenant-timing`, `ci-focus` | `tools/check_*.py`, `tools/ci_focus.py` |
+| `check-contracts` | `tools/check_contracts.py` (hand YAML subset + OpenAPI structural validator) |
+| `check-self-host-fixture` | `tools/check_self_host_fixture.py` (reqwest; trusts only `--ca-cert`) |
+| `run-with-test-database`, `reset-dev`, `seed-identity-e2e`, `configure-keycloak-e2e-redirect`, `smoke-org-chat-sse` | `tools/{run_with_test_database,test_database,reset_dev,seed_identity_e2e,configure_keycloak_e2e_redirect,smoke_org_chat_sse}.py` (schema steps call `ovg-migrate`, env `OVG_MIGRATE_BIN`) |
+| `retention-dry-run`, `generate-community-qa-fixtures` | `tools/retention_dry_run.py`, `tools/generate_community_qa_fixtures.py` |
+| `backup-restore`, `recovery-authority`, `local-candidate-gate`, `release-consolidation` | `tools/{backup_restore,recovery_authority,local_candidate_gate,release_consolidation}.py` |
+| `product-inventory`, `engine-inventory`, `control-kit-audit`, `agent-kit`, `agent-kit-v8i`, `r015-extension-oracle`, `r015-synthetic-drill` | the same-named `tools/*.py` |
+| `bench-runner`, `bench-e13`, `bench-e13-parity`, `bench-e16-mcp`, `bench-mobile-collect-android`, `bench-mobile-screen-formats` | `tools/benchmark/{rust-platform,mobile}/*.py` |
+| `spec066-*` (8), `cad-relay-serve-test`, `cad-relay-stage-test` | `tools/benchmark/spec066/*.py`, `infra/cad-relay/*-test.py` |
+
+`packages/plugin-sdk/webhook-rust` (crate `ovg-webhook`): `ovg-webhook-worker` and
+`ovg-webhook-relay` replace `native_webhook_worker.py` and `webhook_relay.py`;
+`infra/prod/openvietgis-webhook@.service.example` now runs the Rust worker.
 `tools/ovg-pyjson` is the shared order-preserving JSON type that reproduces CPython
-`json.dumps` (indent 2, `ensure_ascii`, compact sorted separators, float repr) so artifact
-bytes, hashes and signed webhook bodies match the Python output.
+`json.dumps` so artifact bytes, hashes and signed webhook bodies match the Python output.
 
-## Parity requirements (to verify before any caller switch)
+## Behaviour differences (documented, not hidden)
 
-1. Run each Rust command and its Python original on the same inputs; stdout, exit code and
-   every written artifact must be byte-identical (`cmp`). Usage errors exit 2.
-2. Webhook: the same journal page and secret must give an identical signed body and
-   `X-OVG-Signature`; the SQLite state files must be interchangeable (tables `native_state`,
-   `native_queue`, `relay_state`, `relay_queue`).
-3. `cargo test -p ovg-pyjson -p ovg-ops -p ovg-webhook` on Draft CI, and `cargo fmt`/`clippy`.
-4. Only after 1-3: switch callers (workflow steps, `ExecStart` in
-   `infra/prod/openvietgis-webhook-rust@.service.example`) in a reviewed change.
+- Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
+  (or `/etc/ssl/certs/ca-certificates.crt` when neither is set), mirroring Python's default
+  context for private CAs. IPv6 acceptance equals CPython `is_global` including the IANA
+  exceptions in 2001::/23; fec0::/10 is refused (CPython accepts it). Delivery still pins one
+  public IPv4.
+- `check-architecture`: no full Python grammar. Syntax errors detected: unterminated strings
+  and unbalanced/mismatched brackets. It only applies to `apps/api/.../domains/*.py`.
+- `check-contracts`: structural OpenAPI validation (required fields, `$ref` resolution, path
+  templating, response/parameter/schema shape); not the full OpenAPI meta-schema.
+- `check-secret-surfaces`: limited `html_unescape`.
+- `bench-runner --spawn-isolated` starts the native API and `ovg-migrate` instead of
+  uvicorn/Alembic; `bench-e16-mcp` needs worker commands (no native MCP measuring worker yet);
+  `bench-mobile-screen-formats` drives `ogr2ogr`/`ogrinfo` (timings not comparable with pyogrio).
+- `smoke-org-chat-sse` targets a running native API from env (`OVG_SMOKE_*`); there is no
+  native test-world seeding command yet.
+- `generate-community-qa-fixtures` regenerates GeoJSON/DXF/manifest/checksums byte-for-byte; the
+  committed `.gpkg`/Shapefile ZIP stay pinned (the Python writers embedded the current time).
 
-## Known behaviour differences
+## Python retained, with reason (lane 06 scope)
 
-- Webhook TLS uses the bundled Mozilla roots (reqwest `rustls-tls`), not the OS trust store.
-  A receiver behind a private CA will fail; Python accepted it if the OS trusted the CA.
-- `check-architecture` uses a small import tokenizer instead of `ast`; only unterminated
-  strings are detected as syntax errors (marked `shortcut:` in code).
-- `check-secret-surfaces` uses a limited `html_unescape`.
-- IPv6 destinations are accepted only inside `2000::/3` minus special blocks (stricter than
-  CPython); delivery still pins one public IPv4.
-
-## Callers left unchanged
-
-`.github/workflows/*.yml` (Python steps), `infra/prod/openvietgis-webhook@.service.example`,
-and every Python test under `tools/tests` and `packages/plugin-sdk`.
-
-## Not converted, with reason
-
-- `tools/check_contracts.py`: needs an OpenAPI validator crate that is not in the lockfile.
-- `infra/.../check_self_host_fixture.py`: needs a TLS client with a custom CA.
-- `run_with_test_database`, `test_database`, `reset_dev`, `seed_identity_e2e`,
-  `migrate_official_modules`: Alembic/SQLAlchemy/database, owned by the backend lane.
-- `smoke_qgis_native`, `spike_r029_*`: QGIS Python binding is the mandated exception.
-- Not yet classified or ported: `backup_restore`, `recovery_authority`, `product_inventory`,
-  `engine_inventory`, `control_kit_audit`, `local_candidate_gate`, `release_consolidation`,
-  `r015_*`, `generate_community_qa_fixtures`, `configure_keycloak_e2e_redirect`,
-  `agent_kit*`, `retention_dry_run`, cad-relay and benchmark scripts.
+| Path | Role | Reason | Delete when |
+|---|---|---|---|
+| `tools/test_database.py`, `tools/reset_dev.py`, `tools/tests/test_test_database.py` | Python API test support | imported by `apps/api/tests/**` (conftest, db_admin, 12 integration tests, `unit/test_reset_safety.py`) | the Python API test tree is removed (lanes 01/08); Rust versions: `ovg-ops reset-dev`, `run-with-test-database` |
+| `tools/check_contracts.py`, `tools/tests/test_contracts.py` | library for one test | `apps/api/tests/contract/test_identity_tenancy_contracts.py` calls `validate_contracts` | that test is removed; Rust: `ovg-ops check-contracts` |
+| `tools/check_secret_surfaces.py`, `tools/tests/test_secret_surfaces.py` | library for one test | `apps/api/tests/integration/identity/test_p2_secret_surfaces.py` imports `scan_text` | that test is removed; Rust: `ovg-ops check-secret-surfaces` |
+| `tools/backup_restore.py`, `tools/recovery_authority.py` (+ their tests) | house-numbering recovery drill library | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` | that drill is ported to `ovg-ops backup-restore` (lane 05) |
+| `tools/benchmark/rust-platform/benchmark_runner.py` | library oracle | imported by 30 `tests/rust-parity/*.py` (seed, Alembic, load) and parsed by `infra/rust-platform/tests/test_safety.py` | the parity tests are pinned to the archived ref or removed (lane 08) |
+| `tools/benchmark/rust-platform/e16_mcp.py` | Python MCP bridge benchmark | no native measuring worker in `apps/mcp-rust` for `bench-e16-mcp` to drive | native MCP worker exists (lane 04) |
+| `tools/smoke_qgis_native.py`, `tools/spike_r029_*.py`, `tools/tests/test_managed_*`, `test_qgis_*` | QGIS host binding | mandatory exception: the QGIS plugin API is Python | never, unless QGIS offers a non-Python binding |
+| `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
+| `tools/benchmark/spec066/mcp-contract-parity.py` | MCP parity probe | lane 04 owns it | lane 04 |
+| `tools/__init__.py` | package marker | the retained modules above import `tools.*` | the last of them is removed |
 
 ## Shared-file edits for the coordinator
 
-- Root `Cargo.toml` members: `tools/ovg-ops`, `tools/ovg-pyjson`,
+- Root `Cargo.toml` members unchanged: `tools/ovg-ops`, `tools/ovg-pyjson`,
   `packages/plugin-sdk/webhook-rust`.
-- `Cargo.lock`: hand-added entries for `ovg-ops`, `ovg-pyjson`, `ovg-webhook` using only
-  crates already locked. Regenerate with `cargo metadata --locked` on CI and reconcile.
+- `Cargo.lock`: the `ovg-ops` entry gains `base64, chrono, hmac, libc, ovg-sync, reqwest,
+  serde_json, sha1, sha2, sqlx, tokio, uuid` (all already locked, one version each);
+  `ovg-webhook` unchanged. Regenerate with `cargo metadata --locked` on CI and reconcile.
+- Workflows edited (command substitution only, no trigger/policy change): see the lane report.
