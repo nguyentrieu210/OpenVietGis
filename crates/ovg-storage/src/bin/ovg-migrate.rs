@@ -7,11 +7,15 @@
 //! ovg-migrate downgrade --target REV|base [--dir D] [--version-table T] [--engine native|alembic|auto] [--apply]
 //! ovg-migrate lock      [--dir D]                     re-pin SQL checksums
 //!
-//! Outside OPENVIETGIS_ENVIRONMENT=development|test (exact values), an applied
-//! downgrade, `--target base` included, is refused unless
+//! An applied downgrade, `--target base` included, is refused unless
 //! `--allow-destructive <database name>` names the database of the migration URL.
-//! Only development/test may fall back to OPENVIETGIS_DATABASE_URL / DATABASE_URL;
-//! every other environment value needs OPENVIETGIS_MIGRATION_DATABASE_URL.
+//! The only exception is the local dev compose database (host localhost, 127.0.0.1 or
+//! [::1], and the published port of that database: openvietgis and openvietgis_dev on
+//! 54329, openvietgis_test on 54330) with OPENVIETGIS_ENVIRONMENT exactly development|test.
+//! The environment string alone never relaxes the guard.
+//! Only development/test may fall back to OPENVIETGIS_DATABASE_URL / DATABASE_URL, and
+//! only when that URL is the local dev compose database; every other case needs
+//! OPENVIETGIS_MIGRATION_DATABASE_URL.
 //! ovg-migrate verify    [--dir D] [--alembic-versions DIR]
 //!
 //! ovg-migrate modules status|upgrade|downgrade [--modules-dir D] [--only KEY]
@@ -51,7 +55,7 @@ struct Args {
     alembic_bin: String,
     alembic_versions: Option<PathBuf>,
     python_bin: String,
-    /// `--allow-destructive <database name>`: confirms a downgrade outside development/test.
+    /// `--allow-destructive <database name>`: confirms a downgrade of anything but the local dev compose database.
     allow_destructive: Option<String>,
 }
 

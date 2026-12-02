@@ -8,7 +8,10 @@
 use std::path::PathBuf;
 
 use ovg_storage::migrations::modules::{discover, require_core_contract, version_table};
-use ovg_storage::migrations::{load_verified, run, Direction, Lock, Policy, RevisionSet, Target};
+use ovg_storage::migrations::{
+    is_local_dev_target, load_verified, run, Direction, Lock, Policy, RevisionSet, Target,
+    DEV_DATABASE_PORTS,
+};
 use sqlx::{Connection, PgConnection};
 
 fn sql_dir() -> PathBuf {
@@ -114,6 +117,30 @@ fn modules_have_a_verified_history_on_their_own_version_table() {
     }
 }
 
+/// The runner's allow-list must stay the same table as the Node and ops tooling and the dev
+/// compose file (the guard's only definition of "the local dev database").
+#[test]
+fn dev_database_table_matches_compose_and_the_other_tooling() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).expect(rel);
+    let mjs = read("tools/native-dev-runtime.mjs");
+    let ops = read("tools/ovg-ops/src/testdb.rs");
+    let compose = read("infra/dev/compose.yaml");
+    for (name, port) in DEV_DATABASE_PORTS {
+        assert!(mjs.contains(&format!("[\"{name}\", \"{port}\"]")), "{name} in native-dev-runtime.mjs");
+        assert!(ops.contains(&format!("(\"{name}\", {port})")), "{name} in testdb.rs");
+        assert!(compose.contains(&format!("{port}:5432")), "port {port} in compose.yaml");
+        assert!(
+            is_local_dev_target(&format!("postgresql://o:pw@localhost:{port}/{name}")),
+            "{name}:{port} is local dev"
+        );
+    }
+    // The compose databases the table names are the ones the compose file creates.
+    assert!(compose.contains("POSTGRES_DB: openvietgis\n") || compose.contains("POSTGRES_DB: openvietgis\r\n"));
+    assert!(compose.contains("POSTGRES_DB: openvietgis_test"));
+    assert_eq!(DEV_DATABASE_PORTS.len(), 3);
+}
+
 #[tokio::test]
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and OVG085_TEST_MIGRATION_URL (disposable database)"]
 async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
@@ -123,8 +150,10 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     // Scratch version table: never the real alembic_version.
     let table = "ovg085_runner_test_version";
     let mut conn = PgConnection::connect(&url).await.expect("connect");
-    // A disposable database: the same rule the CLI applies to OPENVIETGIS_ENVIRONMENT=test.
-    let policy = Policy::new(Some("test".into()), &url, None).expect("policy");
+    // A disposable database. The scratch URL need not be the dev compose database, so it
+    // confirms itself with `--allow-destructive <name>`; the environment string never would.
+    let name = ovg_storage::migrations::database_name(&url).expect("database name");
+    let policy = Policy::new(Some("test".into()), &url, Some(name)).expect("policy");
 
     let dry = run(
         &mut conn,
@@ -218,8 +247,9 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     .expect("module downgrade");
     assert!(hn_down.plan.after.is_empty());
 
-    // Outside development/test a downgrade (any, base included) is refused before any
-    // script runs, and the database is left untouched.
+    // Without the confirmation a downgrade (any, base included) is refused before any script
+    // runs, and the database is left untouched. Declaring OPENVIETGIS_ENVIRONMENT=test does
+    // not help unless the URL is the dev compose database (localhost on its published port).
     let production = Policy::new(Some("production".into()), &url, None).expect("policy");
     for target in [Target::Base, Target::Revision("0067_data_branches".into())] {
         let refused = run(
