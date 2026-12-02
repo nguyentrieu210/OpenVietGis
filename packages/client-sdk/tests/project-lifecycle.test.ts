@@ -18,7 +18,7 @@ describe("project publish, clone and lineage callers (SPEC 085 section 04A)", ()
     const {fetchMock, client} = recorder();
     const request = {
       operation_id: "op", name: "Hanoi", slug: "hanoi", origin_ref: "local-1",
-      manifest: {layers: [{local_layer_id: "roads", name: "Roads", feature_count: 0, ids_sha256: "0".repeat(64)}]},
+      manifest: {layers: [{local_layer_id: "roads", name: "Roads", feature_count: 0, stored_crs: 4326, ids_sha256: "0".repeat(64)}]},
     };
     await stageProjectPublication(client, "org", "csrf", request);
     await listProjectPublications(client, "org", "staged");
@@ -87,6 +87,13 @@ describe("project publish, clone and lineage callers (SPEC 085 section 04A)", ()
     expect((failure as ApiError).retryAfterSeconds).toBeUndefined();
     expect(await isRetryableLifecycleError(failure)).toBe(false);
     expect(await isRetryableLifecycleError(new Error("network"))).toBe(false);
+  });
+
+  it("a CRS mismatch is a plain 409 the caller must fix, not a retry", async () => {
+    const {client} = recorder(409, {code: "PUBLICATION_CRS_MISMATCH", message: "differs"});
+    const failure = await commitProjectPublication(client, "org", "p1", "csrf", []).catch((error: unknown) => error);
+    expect(await (failure as ApiError).readPayload()).toMatchObject({code: "PUBLICATION_CRS_MISMATCH"});
+    expect(await isRetryableLifecycleError(failure)).toBe(false);
   });
 
   it("featureIdsDigest is order independent and matches the server's definition", async () => {

@@ -47,6 +47,10 @@ export interface Branch {
   reviewer_user_id: string | null;
   reviewed_draft_revision: number | null;
   reviewed_content_revision: string | null;
+  /** Source CRS recorded at creation; merge and re-pin are refused (409 BRANCH_CRS_CHANGED) if it differs. */
+  stored_crs: number | null;
+  /** Provenance only: authority is re-checked at merge. */
+  permission_epoch: number | null;
   merged_changeset_id: string | null;
 }
 
@@ -281,11 +285,47 @@ export function updateRegion(
   body: {
     expected_boundary_revision: number; name?: string; boundary?: Record<string, unknown>;
     status?: "archived" | "active"; valid_from?: string; valid_until?: string;
+    /** An absent end keeps the current value; set these to remove it. */
+    clear_valid_from?: boolean; clear_valid_until?: boolean;
   },
 ): Promise<{id: string; boundary_revision: number}> {
   return client.request(regionsPath(organization, project) + "/" + encodeURIComponent(region), {
     method: "PATCH", headers: csrf(token), body: JSON.stringify(body),
   });
+}
+
+export interface MyRegion {
+  /** Region id. */
+  id: string;
+  assignment_id: string;
+  code: string;
+  name: string;
+  valid_from: string | null;
+  valid_until: string | null;
+  expired: boolean;
+}
+
+/** The caller's own assignments only: no boundary, grants or other assignees. */
+export function listMyRegions(client: ApiClient, organization: string, project: string): Promise<{items: MyRegion[]}> {
+  return client.request(regionsPath(organization, project) + "/mine");
+}
+
+export interface RegionHistoryItem {
+  boundary_revision: number;
+  current: boolean;
+  name: string;
+  boundary: Record<string, unknown>;
+  valid_from: string | null;
+  valid_until: string | null;
+  replaced_by: string | null;
+  replaced_at: string | null;
+}
+
+/** Current boundary revision first, then every replaced one, newest first. */
+export function listRegionHistory(
+  client: ApiClient, organization: string, project: string, region: string,
+): Promise<{items: RegionHistoryItem[]}> {
+  return client.request(regionsPath(organization, project) + "/" + encodeURIComponent(region) + "/history");
 }
 
 export function assignRegion(

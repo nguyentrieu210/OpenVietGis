@@ -16,6 +16,8 @@ export interface PublishManifestLayer {
   local_layer_id: string;
   name: string;
   feature_count: number;
+  /** CRS the layer's coordinates are stored in; commit returns 409 PUBLICATION_CRS_MISMATCH if the staged source differs. */
+  stored_crs: number;
   /** featureIdsDigest of every feature ID of the layer; feature IDs are preserved. */
   ids_sha256: string;
 }
@@ -64,7 +66,7 @@ export interface Publication {
 
 export interface ProjectLineage {
   project_id: string;
-  relation: "publish" | "clone";
+  relation: "publish" | "clone" | "fork";
   origin_kind: "local" | "project";
   origin_ref: string | null;
   /** Null when the caller cannot read the origin project themselves. */
@@ -81,6 +83,8 @@ export interface ProjectLineage {
 
 export interface CloneRequest {
   operation_id: string;
+  /** "fork" records a linked fork of the origin; default "clone". */
+  relation?: "clone" | "fork";
   workspace_id?: string;
   name: string;
   slug: string;

@@ -47,7 +47,7 @@ void main() {
     final t = FixtureTransport(scope())..body = publication('staged');
     final c = make(t);
     final layer = const PublishManifestLayer(
-        localLayerId: 'roads', name: 'Roads', featureCount: 0, idsSha256: '0');
+        localLayerId: 'roads', name: 'Roads', featureCount: 0, storedCrs: 4326, idsSha256: '0');
     final p = await c.stagePublication(
         operationId: uid, name: 'Hanoi', slug: 'hanoi', originRef: 'local-1', layers: [layer]);
     expect(p.status, 'staged');
@@ -56,6 +56,7 @@ void main() {
     expect(t.sent.last.headers['x-openvietgis-csrf'], 'tok');
     expect(t.sent.last.followRedirects, false);
     expect(jsonDecode(t.sent.last.body)['manifest']['layers'][0]['local_layer_id'], 'roads');
+    expect(jsonDecode(t.sent.last.body)['manifest']['layers'][0]['stored_crs'], 4326);
     await c.getPublication(other);
     expect(t.sent.last.method, 'GET');
     expect(t.sent.last.headers.containsKey('x-openvietgis-csrf'), false);
@@ -71,7 +72,8 @@ void main() {
     expect((await c.listPublications(status: 'committed')).single.status, 'committed');
     expect(t.sent.last.url.queryParameters, {'status': 'committed'});
     t.body = {'project': {'id': other}, 'lineage': lineage(), 'replayed': true};
-    final clone = await c.cloneProject(operationId: uid, name: 'Copy', slug: 'copy');
+    final clone = await c.cloneProject(operationId: uid, name: 'Copy', slug: 'copy', fork: true);
+    expect(jsonDecode(t.sent.last.body)['relation'], 'fork');
     expect(clone.replayed, true);
     expect(clone.lineage.originVisible, false);
     expect(t.sent.last.url.path, '/api/v1/organizations/$uid/projects/$uid/clone');

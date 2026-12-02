@@ -46,6 +46,20 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/mine:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listMyRegions
+      x-required-permission: project.read
+      description: The caller's own active assignments, direct or through a group. No boundary, grant or other assignee is returned; assignment never grants access. expired is true once the assignment or region window has ended.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: The caller's assignments, content: {application/json: {schema: {$ref: '#/components/schemas/MyRegionList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -65,6 +79,21 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/history:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    get:
+      operationId: listRegionHistory
+      x-required-permission: authorization.manage_grants+project.manage
+      description: The current boundary revision followed by every replaced revision, newest first (at most 200 replaced revisions).
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Boundary history, content: {application/json: {schema: {$ref: '#/components/schemas/RegionHistory'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -480,7 +509,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PROJECT_SLUG_EXISTS (taken by another project since staging), PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PROJECT_SLUG_EXISTS (taken by another project since staging), PUBLICATION_CRS_MISMATCH, PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '422': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/project-publications/{publication_id}/abort:
     parameters:
@@ -608,6 +637,37 @@ components:
       type: object
       required: [items]
       properties: {items: {type: array, items: {$ref: '#/components/schemas/Region'}}}
+    MyRegion:
+      type: object
+      required: [id, assignment_id, code, name, valid_from, valid_until, expired]
+      properties:
+        id: {type: string, format: uuid, description: Region id}
+        assignment_id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        expired: {type: boolean}
+    MyRegionList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/MyRegion'}}}
+    RegionHistoryItem:
+      type: object
+      required: [boundary_revision, current, name, boundary, valid_from, valid_until, replaced_by, replaced_at]
+      properties:
+        boundary_revision: {type: integer, minimum: 1}
+        current: {type: boolean}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this boundary; null for the current revision}
+        replaced_at: {type: [string, 'null'], format: date-time}
+    RegionHistory:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/RegionHistoryItem'}}}
     RegionRevision:
       type: object
       required: [id, boundary_revision]
@@ -633,6 +693,8 @@ components:
         status: {enum: [archived, active], description: Archive needs every grant revoked first; active restores an archived region}
         valid_from: {type: string, format: date-time}
         valid_until: {type: string, format: date-time}
+        clear_valid_from: {type: boolean, default: false, description: Remove the start of the window; 422 if valid_from is also given}
+        clear_valid_until: {type: boolean, default: false, description: Remove the end of the window; 422 if valid_until is also given}
     AssignRegion:
       type: object
       additionalProperties: false
@@ -695,6 +757,8 @@ components:
         reviewer_user_id: {type: [string, 'null'], format: uuid}
         reviewed_draft_revision: {type: [integer, 'null']}
         reviewed_content_revision: {type: [string, 'null']}
+        stored_crs: {type: [integer, 'null'], description: Source CRS recorded at creation; a merge or re-pin is refused (409 BRANCH_CRS_CHANGED) if the source CRS differs}
+        permission_epoch: {type: [integer, 'null'], description: Provenance only; authority is re-checked at merge}
     CreatedDataBranch:
       type: object
       required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision]
@@ -704,7 +768,8 @@ components:
         name: {type: string}
         base_content_revision: {type: string}
         base_schema_revision: {type: string}
-        status: {const: open}
+        review_required: {type: boolean}
+        stored_crs: {type: integer}
         draft_revision: {const: 1}
         review_required: {type: boolean}
     CreateDataBranch:
@@ -774,11 +839,12 @@ components:
     PublishManifestLayer:
       type: object
       additionalProperties: false
-      required: [local_layer_id, name, feature_count, ids_sha256]
+      required: [local_layer_id, name, feature_count, stored_crs, ids_sha256]
       properties:
         local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
         name: {type: string, minLength: 1, maxLength: 200}
         feature_count: {type: integer, minimum: 0, maximum: 10000000}
+        stored_crs: {type: integer, minimum: 1, description: CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs}
         ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
     PublishRequest:
       type: object
@@ -835,12 +901,13 @@ components:
         workspace_id: {type: [string, 'null'], format: uuid}
         name: {type: string, minLength: 1, maxLength: 200}
         slug: {type: string, maxLength: 120}
+        relation: {enum: [clone, fork], default: clone, description: 'fork records the copy as a linked fork of its origin in lineage; the copy, the scoped-member refusal and the limits are identical. Reusing an operation_id with a different relation is 409 OPERATION_ID_REUSED.'}
     ProjectLineage:
       type: object
       required: [project_id, relation, origin_kind, origin_ref, origin_project_id, origin_visible, origin_revision, operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at]
       properties:
         project_id: {type: string, format: uuid}
-        relation: {enum: [publish, clone]}
+        relation: {enum: [publish, clone, fork]}
         origin_kind: {enum: [local, project]}
         origin_ref: {type: [string, 'null']}
         origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller cannot read the origin project}

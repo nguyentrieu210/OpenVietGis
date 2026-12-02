@@ -64,6 +64,28 @@ struct Branch {
     review_status: String,
     reviewed_draft_revision: Option<i32>,
     reviewed_content_revision: Option<String>,
+    /// Source CRS and permission epoch recorded at creation (migration 0070).
+    stored_crs: Option<i32>,
+    permission_epoch: Option<i64>,
+}
+
+/// The native-CRS acknowledgement a merge or re-pin sends to the normal commit, derived from
+/// the CRS the branch was created under. Fails closed when the source's CRS differs or either
+/// side is unknown, so a draft authored in one CRS can never be applied in another.
+fn crs_acknowledgement(
+    branch_crs: Option<i32>,
+    source_crs: Option<i32>,
+) -> Result<Option<i32>, EditError> {
+    match (branch_crs, source_crs) {
+        (Some(branch), Some(source)) if branch == source => Ok(u32::try_from(branch)
+            .ok()
+            .filter(|crs| ovg_core::crs::is_extended_native_vn2000(*crs))
+            .map(|_| branch)),
+        _ => Err(EditError::conflict(
+            "BRANCH_CRS_CHANGED",
+            "the source CRS differs from the CRS the branch was created under; create a new branch",
+        )),
+    }
 }
 
 /// Who may merge and whether the recorded approval still covers this draft.
@@ -100,7 +122,7 @@ impl EditScope<'_> {
             "SELECT source_id, base_content_revision, base_schema_revision, status, operations,
                     draft_revision, created_by, owner_id, merged_changeset_id, review_required,
                     reviewer_user_id, review_status, reviewed_draft_revision,
-                    reviewed_content_revision
+                    reviewed_content_revision, stored_crs, permission_epoch
              FROM editing.data_branches
              WHERE organization_id=$1 AND project_id=$2 AND id=$3{}",
             if lock { " FOR UPDATE" } else { "" }
@@ -130,6 +152,8 @@ impl EditScope<'_> {
             reviewed_content_revision: row
                 .try_get("reviewed_content_revision")
                 .map_err(db_error)?,
+            stored_crs: row.try_get("stored_crs").map_err(db_error)?,
+            permission_epoch: row.try_get("permission_epoch").map_err(db_error)?,
         };
         if !self.may_see(&b) {
             return Err(not_found());
@@ -144,6 +168,21 @@ impl EditScope<'_> {
     ) -> Result<(String, Option<String>, String), EditError> {
         sqlx::query_as(
             "SELECT content_revision, schema_revision, lifecycle FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(source)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| EditError::detail(404, "data source not found"))
+    }
+
+    /// Current stored CRS of a source (None while it is not ready).
+    async fn source_crs(&mut self, source: Uuid) -> Result<Option<i32>, EditError> {
+        sqlx::query_scalar(
+            "SELECT stored_crs FROM spatial.data_sources
              WHERE organization_id=$1 AND project_id=$2 AND id=$3",
         )
         .bind(self.tx.organization_id())
@@ -194,6 +233,11 @@ impl EditScope<'_> {
         if lifecycle != "active" {
             return Err(EditError::detail(422, "source is not editable"));
         }
+        let crs = self
+            .source_crs(source)
+            .await?
+            .ok_or_else(|| EditError::detail(422, "source has no stored CRS yet"))?;
+        let (_, epoch, _) = self.event_counter().await?;
         let base = base_content_revision.unwrap_or(&content);
         if base.len() != 64 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(EditError::detail(422, "invalid base revision"));
@@ -203,8 +247,9 @@ impl EditScope<'_> {
         sqlx::query(
             "INSERT INTO editing.data_branches(organization_id, project_id, id, source_id, name,
                  base_content_revision, base_schema_revision, created_by, owner_id,
-                 created_by_display, review_required, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11, $11)",
+                 created_by_display, review_required, stored_crs, permission_epoch,
+                 created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11, $12, $13, $13)",
         )
         .bind(self.tx.organization_id())
         .bind(self.project_id)
@@ -216,6 +261,8 @@ impl EditScope<'_> {
         .bind(self.actor_id)
         .bind(self.display_name.chars().take(200).collect::<String>())
         .bind(require_review)
+        .bind(crs)
+        .bind(epoch)
         .bind(now)
         .execute(&mut **self.tx.tx_mut())
         .await
@@ -225,14 +272,15 @@ impl EditScope<'_> {
             "data_branch",
             id,
             json!({"source_id": source, "base_content_revision": base,
-                   "review_required": require_review}),
+                   "review_required": require_review, "stored_crs": crs,
+                   "permission_epoch": epoch}),
             now,
         )
         .await?;
         Ok(json!({"id": id, "source_id": source, "name": name,
                   "base_content_revision": base, "base_schema_revision": schema,
                   "status": "open", "draft_revision": 1,
-                  "review_required": require_review}))
+                  "review_required": require_review, "stored_crs": crs}))
     }
 
     pub async fn list_branches(
@@ -301,7 +349,8 @@ impl EditScope<'_> {
                   "review_required": b.review_required, "review_status": b.review_status,
                   "reviewer_user_id": b.reviewer,
                   "reviewed_draft_revision": b.reviewed_draft_revision,
-                  "reviewed_content_revision": b.reviewed_content_revision}))
+                  "reviewed_content_revision": b.reviewed_content_revision,
+                  "stored_crs": b.stored_crs, "permission_epoch": b.permission_epoch}))
     }
 
     /// Replace the draft (owner only), under the reviewed draft revision.
@@ -346,6 +395,7 @@ impl EditScope<'_> {
     /// conflict report (intervening edits on the same features, history
     /// continuity). A report grants nothing; merge re-checks atomically.
     pub async fn compare_branch(&mut self, branch: Uuid) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
         let b = self.load_branch(branch, false).await?;
         let ops = b.operations.as_array().cloned().unwrap_or_default();
         if ops.is_empty() {
@@ -405,6 +455,8 @@ impl EditScope<'_> {
         if ops.is_empty() {
             return Err(EditError::detail(422, "branch has no operations"));
         }
+        let source_crs = self.source_crs(b.source_id).await?;
+        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs)?;
         let report = self
             .conflict_rebase(b.source_id, &b.base_content_revision, &ops)
             .await?;
@@ -424,7 +476,7 @@ impl EditScope<'_> {
                 operation_id: format!("branch-repin-{branch}"),
                 base_content_revision: b.base_content_revision.clone(),
                 base_schema_revision: schema.clone(),
-                acknowledge_native_crs: None,
+                acknowledge_native_crs: acknowledge,
                 summary: String::new(),
                 operations: decode_operations(&b.operations)?,
             },
@@ -850,11 +902,16 @@ impl EditScope<'_> {
                 }
             }
         }
+        // Fail closed on a CRS change before anything is submitted; an extended native
+        // VN-2000 source gets its own recorded EPSG as the acknowledgement (the rebase
+        // profiles still refuse it, so they stay WGS84-only).
+        let source_crs = self.source_crs(b.source_id).await?;
+        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs)?;
         let request = CommitRequest {
             operation_id: format!("branch-merge-{branch}-{}", b.draft_revision),
             base_content_revision: b.base_content_revision,
             base_schema_revision: b.base_schema_revision,
-            acknowledge_native_crs: None,
+            acknowledge_native_crs: acknowledge,
             summary: summary.chars().take(500).collect(),
             operations,
         };
@@ -923,6 +980,24 @@ mod tests {
             review_status: "approved".to_owned(),
             reviewed_draft_revision: Some(3),
             reviewed_content_revision: Some("a".repeat(64)),
+            stored_crs: Some(4326),
+            permission_epoch: Some(1),
+        }
+    }
+
+    #[test]
+    fn branch_crs_must_match_the_source_and_native_crs_is_acknowledged() {
+        // WGS84 (and any non-extended CRS): same CRS, no acknowledgement sent.
+        assert_eq!(crs_acknowledgement(Some(4326), Some(4326)).unwrap(), None);
+        // A changed or unknown CRS on either side fails closed with a stable code.
+        for (branch, source) in [(Some(4326), Some(3857)), (None, Some(4326)), (Some(4326), None), (None, None)] {
+            assert!(
+                matches!(
+                    crs_acknowledgement(branch, source),
+                    Err(EditError::Platform { code: "BRANCH_CRS_CHANGED", .. })
+                ),
+                "{branch:?} {source:?}"
+            );
         }
     }
 

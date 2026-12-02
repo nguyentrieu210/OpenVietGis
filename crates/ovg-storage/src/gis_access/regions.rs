@@ -52,6 +52,26 @@ pub struct RegionUpdate {
     pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// Remove an end of the window (an absent value keeps it, so clearing needs a flag).
+    #[serde(default)]
+    pub clear_valid_from: bool,
+    #[serde(default)]
+    pub clear_valid_until: bool,
+}
+
+type Instant = chrono::DateTime<chrono::Utc>;
+
+/// One end of a validity window after an update: keep, replace or clear, never both.
+fn window_end(
+    current: Option<Instant>,
+    set: Option<Instant>,
+    clear: bool,
+) -> Result<Option<Instant>, EditError> {
+    match (set, clear) {
+        (Some(_), true) => Err(invalid("a window end cannot be both set and cleared")),
+        (_, true) => Ok(None),
+        (set, false) => Ok(set.or(current)),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -258,8 +278,8 @@ pub async fn update(
     .await
     .map_err(db_err)?;
     let window = (
-        input.valid_from.or(valid_from),
-        input.valid_until.or(valid_until),
+        window_end(valid_from, input.valid_from, input.clear_valid_from)?,
+        window_end(valid_until, input.valid_until, input.clear_valid_until)?,
     );
     if matches!(window, (Some(a), Some(b)) if b <= a) {
         return Err(invalid("region validity window is empty"));
@@ -312,6 +332,23 @@ pub async fn update(
         check_boundary(t, text).await?;
     }
     let new_revision = revision + i32::from(boundary.is_some());
+    if boundary.is_some() {
+        // Keep the boundary being replaced (same transaction, row already locked above).
+        sqlx::query(
+            "INSERT INTO gis_access.region_revisions(organization_id, project_id, region_id,
+                 boundary_revision, name, boundary, valid_from, valid_until, replaced_by)
+             SELECT organization_id, project_id, id, boundary_revision, name, boundary,
+                    valid_from, valid_until, $4
+             FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(region)
+        .bind(actor.id)
+        .execute(&mut **t.tx_mut())
+        .await
+        .map_err(db_err)?;
+    }
     sqlx::query(
         "UPDATE gis_access.regions SET
            name = COALESCE($4, name),
@@ -368,13 +405,119 @@ pub async fn update(
         json!({
             "from_revision": revision, "boundary_revision": new_revision,
             "renamed": input.name.is_some(), "archived": archive, "restored": restore,
-            "window_changed": input.valid_from.is_some() || input.valid_until.is_some(),
+            "window_changed": input.valid_from.is_some() || input.valid_until.is_some()
+                || input.clear_valid_from || input.clear_valid_until,
             "rules_moved": moved,
         }),
     )
     .await
     .map_err(db_err)?;
     Ok(new_revision)
+}
+
+/// The caller's own active assignments (direct or through a group they belong to): no
+/// boundary, no grants, no other assignees. Assignment is not authorization, so this only
+/// tells an assignee what work is theirs and whether its window has run out.
+pub async fn mine(
+    t: &mut TenantTx,
+    org: Uuid,
+    project: Uuid,
+    user: Uuid,
+) -> Result<Value, EditError> {
+    let rows = sqlx::query(
+        "SELECT a.id AS assignment_id, r.id AS region_id, r.code, r.name,
+                a.valid_from, a.valid_until,
+                COALESCE(a.valid_until <= now() OR r.valid_until <= now(), false) AS expired
+         FROM gis_access.region_assignments a
+         JOIN gis_access.regions r
+           ON r.organization_id=a.organization_id AND r.project_id=a.project_id
+          AND r.id=a.region_id
+         WHERE a.organization_id=$1 AND a.project_id=$2 AND a.revoked_at IS NULL
+           AND r.status='active'
+           AND (a.user_id=$3 OR a.group_id IN (
+                SELECT group_id FROM gis_access.group_members
+                WHERE organization_id=$1 AND project_id=$2 AND user_id=$3))
+         ORDER BY r.code, a.created_at LIMIT 500",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(user)
+    .fetch_all(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            Ok::<_, sqlx::Error>(json!({
+                "id": r.try_get::<Uuid, _>("region_id")?,
+                "assignment_id": r.try_get::<Uuid, _>("assignment_id")?,
+                "code": r.try_get::<String, _>("code")?,
+                "name": r.try_get::<String, _>("name")?,
+                "valid_from": r.try_get::<Option<Instant>, _>("valid_from")?,
+                "valid_until": r.try_get::<Option<Instant>, _>("valid_until")?,
+                "expired": r.try_get::<bool, _>("expired")?,
+            }))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(db_err)?;
+    Ok(json!({ "items": items }))
+}
+
+/// Boundary history: the current revision first, then every replaced one, newest first.
+pub async fn history(
+    t: &mut TenantTx,
+    org: Uuid,
+    project: Uuid,
+    region: Uuid,
+) -> Result<Value, EditError> {
+    let current = sqlx::query(
+        "SELECT name, boundary_revision, valid_from, valid_until, updated_at,
+                CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
+         FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .fetch_optional(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| EditError::detail(404, "region not found"))?;
+    let rows = sqlx::query(
+        "SELECT name, boundary_revision, valid_from, valid_until, replaced_by, replaced_at,
+                CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
+         FROM gis_access.region_revisions
+         WHERE organization_id=$1 AND project_id=$2 AND region_id=$3
+         ORDER BY boundary_revision DESC LIMIT 200",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .fetch_all(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let mut items = vec![json!({
+        "boundary_revision": current.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
+        "current": true,
+        "name": current.try_get::<String, _>("name").map_err(db_err)?,
+        "boundary": current.try_get::<Value, _>("boundary").map_err(db_err)?,
+        "valid_from": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
+        "valid_until": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+        "replaced_by": Value::Null,
+        "replaced_at": Value::Null,
+    })];
+    for r in &rows {
+        items.push(json!({
+            "boundary_revision": r.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
+            "current": false,
+            "name": r.try_get::<String, _>("name").map_err(db_err)?,
+            "boundary": r.try_get::<Value, _>("boundary").map_err(db_err)?,
+            "valid_from": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
+            "valid_until": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+            "replaced_by": r.try_get::<Uuid, _>("replaced_by").map_err(db_err)?,
+            "replaced_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("replaced_at").map_err(db_err)?,
+        }));
+    }
+    Ok(json!({ "items": items }))
 }
 
 async fn active_region(
@@ -603,5 +746,44 @@ mod tests {
         assert!(!valid_text("   ", 160));
         assert!(!valid_text("a\u{0}", 160));
         assert!(!valid_text(&"x".repeat(65), 64));
+    }
+
+    #[test]
+    fn boundary_json_keeps_holes_and_parts_exactly_and_bounds_size() {
+        let holed = json!({"type":"Polygon","coordinates":[
+            [[0,0],[10,0],[10,10],[0,10],[0,0]], [[2,2],[2,4],[4,4],[4,2],[2,2]]]});
+        let text = boundary_json(&holed).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), holed, "serialised unchanged");
+        let multi = json!({"type":"MultiPolygon","coordinates":[
+            [[[0,0],[1,0],[1,1],[0,0]]], [[[5,5],[6,5],[6,6],[5,5]]]]});
+        assert!(boundary_json(&multi).is_ok());
+        // Case matters, coordinates must be an array, and any CRS member is refused.
+        for bad in [
+            json!({"type":"polygon","coordinates":[]}),
+            json!({"type":"Polygon","coordinates":"x"}),
+            json!({"type":"MultiPolygon","coordinates":[],"crs":null}),
+            json!(null),
+        ] {
+            assert!(boundary_json(&bad).is_err(), "{bad}");
+        }
+        // More than 2 MiB of coordinates is refused before any database work.
+        let ring: Vec<Value> = (0..300_000).map(|_| json!([105.1234567, 20.1234567])).collect();
+        let huge = json!({"type":"Polygon","coordinates":[ring]});
+        assert!(boundary_json(&huge).is_err());
+    }
+
+    #[test]
+    fn window_end_keeps_replaces_and_clears() {
+        let a = chrono::DateTime::from_timestamp(1_700_000_000, 0);
+        let b = chrono::DateTime::from_timestamp(1_800_000_000, 0);
+        assert_eq!(window_end(a, None, false).unwrap(), a, "absent keeps");
+        assert_eq!(window_end(a, b, false).unwrap(), b, "value replaces");
+        assert_eq!(window_end(a, None, true).unwrap(), None, "flag clears");
+        assert_eq!(window_end(None, None, true).unwrap(), None);
+        assert!(window_end(a, b, true).is_err(), "set and clear together is ambiguous");
+        let update: RegionUpdate =
+            serde_json::from_str(r#"{"expected_boundary_revision":1,"clear_valid_until":true}"#)
+                .unwrap();
+        assert!(update.clear_valid_until && !update.clear_valid_from);
     }
 }

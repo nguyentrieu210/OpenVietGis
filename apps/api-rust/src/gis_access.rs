@@ -44,9 +44,14 @@ pub(crate) fn router() -> Router<AppState> {
             &format!("{BASE}/regions"),
             get(list_regions).post(create_region),
         )
+        .route(&format!("{BASE}/regions/mine"), get(my_regions))
         .route(
             &format!("{BASE}/regions/{{region_id}}"),
             patch(update_region),
+        )
+        .route(
+            &format!("{BASE}/regions/{{region_id}}/history"),
+            get(region_history),
         )
         .route(
             &format!("{BASE}/regions/{{region_id}}/assignments"),
@@ -124,6 +129,45 @@ async fn update_region(
         .map_err(GisAccessError::Edit)?;
     tx.commit().await.map_err(GisAccessError::Domain)?;
     Ok(Json(json!({ "id": region, "boundary_revision": revision })))
+}
+
+/// An assignee's own work list. Needs only project read: it exposes no boundary, grant or
+/// other person, and assignment never confers access to data.
+async fn my_regions(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    Path((org, project)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, GisAccessError> {
+    let mut tx = crate::tenancy::begin(&state, &auth)
+        .await
+        .map_err(GisAccessError::Tenancy)?;
+    tx.member(org, false, false)
+        .await
+        .map_err(GisAccessError::Domain)?;
+    tx.require(org, None, Some(project), PROJECT_READ)
+        .await
+        .map_err(GisAccessError::Domain)?;
+    tx.bind_admin_project(org, project, false)
+        .await
+        .map_err(GisAccessError::Domain)?;
+    let body = regions::mine(&mut tx, org, project, auth.actor_id())
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(Json(body))
+}
+
+async fn region_history(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    Path((org, project, region)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, GisAccessError> {
+    let mut tx = open_admin_scope(&state, &auth, org, project, false).await?;
+    let body = regions::history(&mut tx, org, project, region)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(Json(body))
 }
 
 async fn assign_region(

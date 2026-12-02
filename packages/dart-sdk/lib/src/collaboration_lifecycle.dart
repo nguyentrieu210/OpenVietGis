@@ -40,16 +40,20 @@ final class LifecycleError implements Exception {
 final class PublishManifestLayer {
   final String localLayerId, name, idsSha256;
   final int featureCount;
+  /// CRS the layer is stored in; commit answers 409 PUBLICATION_CRS_MISMATCH when it differs.
+  final int storedCrs;
   const PublishManifestLayer({
     required this.localLayerId,
     required this.name,
     required this.featureCount,
+    required this.storedCrs,
     required this.idsSha256,
   });
   Json toJson() => {
         'local_layer_id': localLayerId,
         'name': name,
         'feature_count': featureCount,
+        'stored_crs': storedCrs,
         'ids_sha256': idsSha256,
       };
 }
@@ -338,11 +342,13 @@ final class CollaborationLifecycleClient {
     required String name,
     required String slug,
     String? workspaceId,
+    bool fork = false,
   }) async {
     _id(operationId);
     if (workspaceId != null) _id(workspaceId);
     return CloneResult.fromJson(await _object('POST', _uri([..._project, 'clone']), write: true, body: {
       'operation_id': operationId,
+      if (fork) 'relation': 'fork',
       if (workspaceId != null) 'workspace_id': workspaceId,
       'name': name,
       'slug': slug,
@@ -467,6 +473,19 @@ final class CollaborationLifecycleClient {
 
   Future<List<Json>> listRegions() async {
     final v = await _object('GET', _uri(_regions));
+    return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
+  /// The caller's own assignments only (no boundary, grants or other assignees).
+  Future<List<Json>> myRegions() async {
+    final v = await _object('GET', _uri([..._regions, 'mine']));
+    return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
+  /// Current boundary revision first, then every replaced one, newest first.
+  Future<List<Json>> regionHistory(String id) async {
+    _id(id);
+    final v = await _object('GET', _uri([..._regions, id, 'history']));
     return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
   }
 

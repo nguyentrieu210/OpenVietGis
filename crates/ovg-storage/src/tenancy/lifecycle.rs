@@ -66,6 +66,8 @@ pub struct ManifestLayer {
     pub local_layer_id: String,
     pub name: String,
     pub feature_count: i64,
+    /// CRS the layer's coordinates are stored in; commit refuses a staged source that differs.
+    pub stored_crs: i32,
     /// SHA-256 (lower hex) of the byte-sorted feature IDs joined by `\n`.
     pub ids_sha256: String,
 }
@@ -126,6 +128,7 @@ impl PublishInput {
                 || name.is_empty()
                 || name.chars().count() > 200
                 || !(0..=MAX_PUBLISH_FEATURES).contains(&layer.feature_count)
+                || layer.stored_crs <= 0
                 || !is_sha256(&layer.ids_sha256)
             {
                 return Err(invalid("INVALID_MANIFEST", "invalid manifest layer"));
@@ -159,10 +162,31 @@ pub struct LayerBinding {
 #[serde(deny_unknown_fields)]
 pub struct CloneInput {
     pub operation_id: Uuid,
+    /// `clone` is an independent copy; `fork` is the same copy recorded as a linked fork of
+    /// its origin. Neither changes access: a scoped (GIS-restricted) member is refused for both.
+    #[serde(default)]
+    pub relation: CloneRelation,
     #[serde(default)]
     pub workspace_id: Option<Uuid>,
     pub name: String,
     pub slug: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloneRelation {
+    #[default]
+    Clone,
+    Fork,
+}
+
+impl CloneRelation {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Clone => "clone",
+            Self::Fork => "fork",
+        }
+    }
 }
 
 fn publication_wire(row: &PgRow) -> Result<Value, AppError> {
@@ -799,6 +823,15 @@ impl TenantTx {
                     "a staged source is not valid and ready",
                 ));
             }
+            if stored_crs != Some(declared.stored_crs) {
+                return Err(AppError::conflict(
+                    "PUBLICATION_CRS_MISMATCH",
+                    format!(
+                        "staged layer {} is stored in a different CRS than the manifest declares",
+                        declared.local_layer_id
+                    ),
+                ));
+            }
             // Count first: a source that holds more than declared is refused before the
             // expensive digest aggregation runs over it.
             let count: i64 = sqlx::query_scalar(
@@ -1007,13 +1040,13 @@ impl TenantTx {
             .await?;
         self.authorize_new_project(organization_id, input.workspace_id)
             .await?;
-        let replay: Option<(Uuid, Uuid, String)> = sqlx::query_as(
-            "SELECT l.project_id, l.origin_project_id, p.slug
+        let replay: Option<(Uuid, Uuid, String, String)> = sqlx::query_as(
+            "SELECT l.project_id, l.origin_project_id, p.slug, l.relation
              FROM workspace.project_lineage AS l
              JOIN workspace.projects AS p
                ON p.organization_id = l.organization_id AND p.id = l.project_id
              WHERE l.organization_id = $1 AND l.actor_id = $2 AND l.operation_id = $3
-               AND l.relation = 'clone'",
+               AND l.relation IN ('clone', 'fork')",
         )
         .bind(organization_id)
         .bind(self.actor_id)
@@ -1021,8 +1054,9 @@ impl TenantTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(db_error)?;
-        if let Some((project_id, origin, slug)) = replay {
-            if origin != source_project || slug != input.slug {
+        if let Some((project_id, origin, slug, relation)) = replay {
+            if origin != source_project || slug != input.slug || relation != input.relation.as_str()
+            {
                 return Err(AppError::conflict(
                     "OPERATION_ID_REUSED",
                     "operation id was already used for a different clone",
@@ -1037,7 +1071,7 @@ impl TenantTx {
             .await?;
         let recent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM workspace.project_lineage
-             WHERE organization_id = $1 AND relation = 'clone'
+             WHERE organization_id = $1 AND relation IN ('clone', 'fork')
                AND created_at > clock_timestamp() - interval '1 minute'",
         )
         .bind(organization_id)
@@ -1232,7 +1266,7 @@ impl TenantTx {
             "INSERT INTO workspace.project_lineage (
                  organization_id, project_id, relation, origin_kind, origin_project_id,
                  operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at
-             ) VALUES ($1, $2, 'clone', 'project', $3, $4, $5, 'preserve', $6, $7, $8)",
+             ) VALUES ($1, $2, $9, 'project', $3, $4, $5, 'preserve', $6, $7, $8)",
         )
         .bind(organization_id)
         .bind(project_id)
@@ -1248,6 +1282,7 @@ impl TenantTx {
             "not_copied": NOT_COPIED,
         }))
         .bind(Utc::now())
+        .bind(input.relation.as_str())
         .execute(&mut *self.tx)
         .await
         .map_err(db_error)?;
@@ -1258,6 +1293,7 @@ impl TenantTx {
             Some(project_id),
             "success",
             json!({
+                "relation": input.relation.as_str(),
                 "origin_project_id": source_project,
                 "operation_id": input.operation_id,
                 "features": features,
@@ -1364,6 +1400,7 @@ mod tests {
                     local_layer_id: "roads".to_owned(),
                     name: "Roads".to_owned(),
                     feature_count: 2,
+                    stored_crs: 4326,
                     ids_sha256: "0".repeat(64),
                 }],
                 assets: Vec::new(),
@@ -1392,6 +1429,29 @@ mod tests {
         let mut origin = input();
         origin.origin_ref = "a\nb".to_owned();
         assert!(origin.validate().is_err());
+    }
+
+    #[test]
+    fn clone_relation_defaults_to_clone_and_only_knows_clone_or_fork() {
+        let base = r#"{"operation_id":"00000000-0000-0000-0000-000000000001","name":"a","slug":"a""#;
+        let plain: CloneInput = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(plain.relation, CloneRelation::Clone);
+        let fork: CloneInput = serde_json::from_str(&format!(r#"{base},"relation":"fork"}}"#)).unwrap();
+        assert_eq!((fork.relation, fork.relation.as_str()), (CloneRelation::Fork, "fork"));
+        assert!(serde_json::from_str::<CloneInput>(&format!(r#"{base},"relation":"publish"}}"#)).is_err());
+    }
+
+    #[test]
+    fn manifest_declares_a_positive_crs_per_layer() {
+        let mut crs = input();
+        crs.manifest.layers[0].stored_crs = 0;
+        assert!(crs.validate().is_err());
+        // The CRS is part of the retry fingerprint: changing it is a different request.
+        let mut other = input();
+        other.manifest.layers[0].stored_crs = 3857;
+        assert_ne!(input().fingerprint().unwrap(), other.fingerprint().unwrap());
+        let wire = r#"{"local_layer_id":"a","name":"A","feature_count":0,"ids_sha256":"x"}"#;
+        assert!(serde_json::from_str::<ManifestLayer>(wire).is_err(), "stored_crs is required");
     }
 
     #[test]
