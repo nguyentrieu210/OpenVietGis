@@ -186,6 +186,7 @@ EXTRAS = {
         msp.add_mesh(),
     ),
     "attdef": lambda doc, msp, s: msp.add_attdef("FREE", (1, 1)),
+    "helix": lambda doc, msp, s: msp.new_entity("HELIX", {"layer": "Helices"}),
     # UNVERIFIED (not run): VERTEX/SEQEND outside a POLYLINE are ordinary
     # identity-only rows in ezdxf's model space.
     "orphan_vertex_seqend": lambda doc, msp, s: (
