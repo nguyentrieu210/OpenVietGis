@@ -25,6 +25,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
   static const _candidate=bool.fromEnvironment('OVG_MOBILE_IDENTITY_CANDIDATE');
   bool _available=false,_working=false,_remember=false;
   ({Scope scope,String device})? _saved;
+  List<IdentityProvider> _providers=const[];
   String? _message;
   Timer? _expiry,_offlineExpiry;
   String? _uncertainOperation;
@@ -82,10 +83,12 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
     });
   }
   Future<void> _check()=>_run(()async{
-    _clearCatalog();await _signin.cancel();_expiry?.cancel();_available=false;
+    _clearCatalog();await _signin.cancel();_expiry?.cancel();_available=false;_providers=const[];
     await widget.session.check(_origin.text);
     final h=widget.session.health;
     if(_candidate&&h!=null&&h.databaseReady){_available=await _signin.available(h.origin);}
+    // The list only informs the user; a failed read must not block the browser handoff.
+    if(h!=null&&_available){try{_providers=await _signin.providers(h.origin);}catch(_){}}
   });
   Future<void> _begin()=>_run(()async{
     final h=widget.session.health;
@@ -338,6 +341,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
           if(!_candidate)Text(t('Bản build chưa bật chế độ xác thực thử nghiệm.','This build does not enable candidate authentication.')),
           if(_candidate&&!_available)Text(t('Cần liên kết HTTPS đã xác minh và máy chủ sẵn sàng.','A verified HTTPS association and ready server are required.')),
           if(_candidate&&_available)...[
+            for(final p in _providers)Text('${t('Đăng nhập trên trình duyệt: ','Browser sign-in: ')}${p.displayName}${p.existingAccountsOnly?t(' (chỉ tài khoản đã liên kết)',' (linked accounts only)'):''}'),
             const SizedBox(height:12),
             TextField(controller:_organization,enabled:!locked,autocorrect:false,decoration:const InputDecoration(labelText:'Organization UUID',border:OutlineInputBorder())),
             const SizedBox(height:8),
@@ -395,7 +399,7 @@ class _CloudPageState extends State<CloudPage> with WidgetsBindingObserver{
             for(final row in _plugins)ListTile(dense:true,leading:const Icon(Icons.extension_outlined),title:Text(row['name'].toString()),subtitle:Text('v${row['version']} · ${row['status']} · rev ${row['revision']}'),onTap:_working||row['manifest_id'] is! String||!Scope.isUuid(row['manifest_id'] as String)?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>CloudPluginPage(identity:_signin,manifest:row['manifest_id'] as String)))),
           ],
           if(_message!=null)Text(_message!),
-          if(h!=null&&!locked)TextButton(onPressed:(){s.disconnect();setState(()=>_available=false);},child:Text(t('Ngắt kết nối','Disconnect'))),
+          if(h!=null&&!locked)TextButton(onPressed:(){s.disconnect();setState((){_available=false;_providers=const[];});},child:Text(t('Ngắt kết nối','Disconnect'))),
         ]));
     });
 }

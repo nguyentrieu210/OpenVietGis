@@ -43,6 +43,11 @@ final class MobileSignIn {
   return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20)}';
  }
  Future<bool> available(Uri origin)=>links.available(origin);
+ /// Informational only; sign-in itself happens in the system browser.
+ Future<List<IdentityProvider>> providers(Uri origin)async{
+  final client=NativeIdentityClient(origin,clientFactory());
+  try{return await client.providers();}finally{client.close();}
+ }
  Future<void> begin(Uri origin,{required String organization,required String project,bool remember=false})async{
   if(_busy||_pending||_credentials!=null)throw StateError('SIGN_IN_ACTIVE');
   if(!Scope.isUuid(organization)||!Scope.isUuid(project))throw ArgumentError('INVALID_PROJECT_SCOPE');
