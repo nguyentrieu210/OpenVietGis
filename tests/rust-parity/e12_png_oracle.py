@@ -253,6 +253,35 @@ def header_and_chunk_cases():
     yield "after_idat_plte", rechunk(base_pal, after_idat=[(b"PLTE", b)])
     yield "between_idat_plte", rechunk(base_pal, split_with=(b"PLTE", b))
     yield "after_idat_trns_pal", rechunk(base_pal, after_idat=[(b"tRNS", bytes([7, 8]))])
+    # UNVERIFIED (not run): review follow-up cases, Pillow decides each outcome.
+    base_gray = encode(8, 0, gray, 0, [])
+    base_rgb16 = encode(16, 2, image(rng, 2, 16), 0, [])
+    base_nopal = encode(2, 3, small, 0, [])
+    for name, base, extra in (
+        ("trns_gray", base_gray, (b"tRNS", bytes([0, 9]))),
+        ("trns_gray_short", base_gray, (b"tRNS", bytes([9]))),
+        ("trns_gray_long", base_gray, (b"tRNS", bytes(4))),
+        ("trns_rgb_short", base_rgb, (b"tRNS", bytes(4))),
+        ("trns_rgb16", base_rgb16, (b"tRNS", bytes([0, 1, 0, 2, 0, 3]))),
+        ("trns_pal_empty", base_pal, (b"tRNS", b"")),
+        ("plte_without_prior_palette", base_nopal, (b"PLTE", a)),
+        ("plte_short", base_nopal, (b"PLTE", a[:5])),
+        ("gama_short", base_gray, (b"gAMA", bytes(2))),
+    ):
+        yield f"after_idat2_{name}", rechunk(base, after_idat=[extra])
+    yield "after_idat_gama_then_short_gama", rechunk(
+        base_rgb, after_idat=[(b"gAMA", bytes(4)), (b"gAMA", bytes(2))]
+    )
+    yield "after_idat_trns_twice_gray", rechunk(
+        base_gray, after_idat=[(b"tRNS", bytes([0, 9])), (b"tRNS", bytes([0, 5]))]
+    )
+    # One IDAT run split twice (three runs separated by ancillary chunks).
+    yield "idat_run_split_twice", rechunk(
+        rechunk(base_rgb, split_with=(b"tEXt", b"k\0v")), split_with=(b"zzZz", b"x")
+    )
+    yield "idat_run_split_by_trns_then_after", rechunk(
+        base_gray, after_idat=[(b"gAMA", bytes(2))], split_with=(b"tRNS", bytes([0, 9]))
+    )
 
 
 def main():

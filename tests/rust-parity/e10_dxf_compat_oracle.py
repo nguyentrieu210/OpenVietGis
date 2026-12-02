@@ -573,6 +573,171 @@ def same_outcome(o, n, label):
     return True
 
 
+# UNVERIFIED (not run): hand-written ENTITIES text compared against the reference
+# decoder (inspection only). Each case documents the ezdxf 1.4.5 rule it pins;
+# a native deferral is reported as "deferred", never as a pass.
+OWNER = ezdxf.new("R2010").modelspace().layout_key
+
+
+def raw_text(entities, mutate=None):
+    doc = ezdxf.new("R2010")
+    doc.units = 6
+    text = encode(doc).decode("utf-8")
+    head = "  0\nSECTION\n  2\nENTITIES\n"
+    start = text.index(head) + len(head)
+    end = text.index("  0\nENDSEC", start)
+    text = text[:start] + entities + text[end:]
+    return (mutate(text) if mutate else text).encode("utf-8")
+
+
+def line(handle="", ent="8\nL\n", sub="", base="", owner=True):
+    h = f"5\n{handle}\n" if handle else ""
+    o = f"330\n{OWNER}\n" if owner else ""
+    return (
+        f"0\nLINE\n{h}{base}{o}100\nAcDbEntity\n{ent}100\nAcDbLine\n{sub}"
+        "10\n0\n20\n0\n11\n1\n21\n1\n"
+    )
+
+
+def point(handle, ent="8\nP\n", sub="", base="", owner=True):
+    o = f"330\n{OWNER}\n" if owner else ""
+    return (
+        f"0\nPOINT\n5\n{handle}\n{base}{o}100\nAcDbEntity\n{ent}100\nAcDbPoint\n{sub}"
+        "10\n0\n20\n0\n"
+    )
+
+
+def seed(value):
+    return lambda t: re.sub(r"(\$HANDSEED\n  5\n)[0-9A-F]+", lambda m: m.group(1) + value, t)
+
+
+def without_blocks(text):
+    return re.sub(r"  0\nSECTION\n  2\nBLOCKS\n.*?  0\nENDSEC\n", "", text, flags=re.S)
+
+
+def in_blocks(extra):
+    return lambda t: t.replace("  0\nENDBLK", extra + "  0\nENDBLK", 1)
+
+
+CIRCLE = (
+    f"0\nCIRCLE\n5\nB1\n330\n{OWNER}\n100\nAcDbEntity\n8\nC\n100\nAcDbCircle\n"
+    "10\n0\n20\n0\n40\n5\n"
+)
+RING = (
+    f"0\nLWPOLYLINE\n5\nB2\n330\n{OWNER}\n100\nAcDbEntity\n8\nP\n100\nAcDbPolyline\n"
+    "90\n4\n70\n1\n10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+)
+POLYLINE_OPEN = (
+    f"0\nPOLYLINE\n5\nE3\n330\n{OWNER}\n100\nAcDbEntity\n8\nP\n66\n1\n"
+    f"0\nVERTEX\n5\nE4\n330\n{OWNER}\n100\nAcDbEntity\n8\nP\n10\n1\n20\n2\n"
+)
+CUT = (
+    f"0\nLINE\n5\nE1\n330\n{OWNER}\n100\nAcDbEntity\n8\nX\n1001\nAPP\n1000\nv\n"
+    "100\nAcDbLine\n10\n5\n20\n6\n11\n7\n21\n8\n"
+)
+RAW = {
+    # Defect 2: exclusion is keyed by handle (dxf_codec.py excluded_handles).
+    "dup-handle-curve-exclusion": dict(entities=CIRCLE + RING + line("B1"), tol=0.01),
+    # Defect 1: a LINE whose AcDbLine subclass sits behind XDATA is a zero-length
+    # LINE in ezdxf (INVALID_DXF); the native reader defers.
+    "line-cut-by-xdata": dict(entities=CUT),
+    # S1: the linker message names the offending record.
+    "linker-wrong-child-line": dict(entities=line("A0") + POLYLINE_OPEN + line("A1")),
+    "linker-wrong-child-insert": dict(
+        entities=line("A0")
+        + f"0\nINSERT\n5\nE5\n330\n{OWNER}\n100\nAcDbEntity\n8\nI\n100\nAcDbBlockReference\n"
+        "66\n1\n2\nB\n10\n0\n20\n0\n" + line("A1")
+    ),
+    "linker-broken-compound-in-blocks": dict(
+        entities=line("A0"),
+        mutate=in_blocks(
+            "  0\nPOLYLINE\n  5\nFF1\n100\nAcDbEntity\n  8\n0\n 66\n     1\n"
+        ),
+    ),
+    # S2: BLOCKS handles are bound after ENTITIES and never consume the seed;
+    # with and without a BLOCKS section.
+    "handleless-with-blocks-seed-1": dict(
+        entities=line() + line(), mutate=seed("1")
+    ),
+    "handleless-with-blocks-seed-on-block-handle": dict(
+        entities=line() + line(), mutate=seed("18")
+    ),
+    "handleless-without-blocks": dict(
+        entities=line() + line(), mutate=lambda t: seed("1")(without_blocks(t))
+    ),
+    "invalid-handle-in-blocks": dict(
+        entities=line("A0"),
+        mutate=in_blocks("  0\nLINE\n  5\nZZ\n100\nAcDbEntity\n  8\n0\n"),
+    ),
+    # S3: simple loaders take the last 8/67 over every subclass.
+    "last-layer-across-subclasses-line": dict(entities=line("A0") + line("A1", "8\nA\n", "8\nB\n")),
+    "last-layer-base-class-point": dict(
+        entities=line("A0") + point("A1", "", "", "8\nZ\n"), tol=None
+    ),
+    "paperspace-flag-across-subclasses": dict(
+        entities=line("A0")
+        + line("A1", "8\nA\n67\n0\n", "67\n1\n", owner=False)
+        + line("A2", "8\nA\n67\n1\n", "67\n0\n", owner=False)
+        + line("A3", "8\nA\n", "", "67\n1\n", owner=False)
+    ),
+    "repeated-layer-lwpolyline": dict(
+        entities=line("A0")
+        + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n8\nA\n100\nAcDbPolyline\n"
+        "8\nB\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
+    ),
+    # S4: registered but unverified (TABLE, CLASS) and unknown names.
+    "unknown-entity-name": dict(entities=line("A0") + "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
+    "table-in-entities": dict(entities=line("A0") + "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
+    "class-in-entities": dict(entities=line("A0") + "0\nCLASS\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
+    # S6: comments are dropped; only a raw EOF stops reading.
+    "comments": dict(
+        entities=line("A0"),
+        mutate=lambda t: t.replace("  0\nLINE", "999\nhello\n  0\nLINE", 1).replace(
+            "$ACADVER\n  1\n", "$ACADVER\n999\nc\n  1\n", 1
+        ),
+    ),
+    "eof-with-carriage-return-then-section": dict(
+        entities=line("A0"),
+        mutate=lambda t: t[: t.rindex("0\nEOF")] + "0\nEOF\r\n  0\nSECTION\n",
+    ),
+    # Order of errors: an earlier entity error beats the 10 001st-entity limit.
+    "entity-limit-after-earlier-error": dict(
+        entities=line("A0", sub="").replace("11\n1\n21\n1\n", "11\n0\n21\n0\n")
+        + line() * 10001
+    ),
+    "entity-limit": dict(entities=line() * 10001),
+}
+
+
+def run_raw(name, spec):
+    original = raw_text(spec["entities"], spec.get("mutate"))
+    plain = {"units": "meter", "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-raw-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        (d / "original.dxf").write_bytes(original)
+        o = oracle(
+            dict(plain, action="parse_dxf", payload_path=str(d / "original.dxf")), d
+        )
+        if "detail_status" in o:  # uncaught reference exception
+            o = {
+                "ok": False,
+                "status": o["detail_status"],
+                "code": None,
+                "message": o["message"],
+            }
+        n = native(dict(plain, action="inspect_cad"), original, None, d)
+        if n.get("requires_format_adapter"):
+            return "deferred"
+        if same_outcome(o, n, name):
+            return "pass (refused identically)"
+        for key in ("family", "crs_code", "sha256", "inspection_fingerprint",
+                    "schema_rev", "loss_report", "entity_summary"):
+            close(o[key], n[key], "raw/" + key)
+        wkts(o["wkts"], n["wkts"])
+        return "pass"
+
+
 # Placement profiles: exact orthogonal grids plus general rotation, scale and
 # fractional/noisy controls (the numerical receipt profiles).
 PROFILES = (
@@ -620,6 +785,15 @@ def main():
                 except Exception as exc:  # noqa: BLE001 - report every failure
                     results[name] = f"FAIL {exc!r}"[:400]
                 print(name, results[name], flush=True)
+    for raw_name, spec in RAW.items():
+        name = f"raw-{raw_name}"
+        if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+            continue
+        try:
+            results[name] = run_raw(name, spec)
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            results[name] = f"FAIL {exc!r}"[:400]
+        print(name, results[name], flush=True)
     summary = {
         k: sum(1 for v in results.values() if v.startswith(k))
         for k in ("pass", "deferred", "FAIL")
