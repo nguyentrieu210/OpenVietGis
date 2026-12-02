@@ -118,6 +118,83 @@ void main() {
     expect(jsonDecode(t.sent[5].body)['rebase_policy'], 'independent-features-v1');
   });
 
+  test('capabilities read optional flags as null when a server does not advertise them', () async {
+    final t = FixtureTransport(scope());
+    final c = make(t);
+    final base = '/api/v1/organizations/$uid/projects/$uid';
+    t.body = {
+      'rebase_profiles': ['independent-attributes-v1'],
+      'limits': {'max_operations_per_commit': 100, 'max_rebase_operations': 50},
+    };
+    var caps = await c.capabilities();
+    expect(t.sent.single.url.path, '$base/editing/capabilities');
+    expect(t.sent.single.method, 'GET');
+    expect(caps.rebaseProfiles, ['independent-attributes-v1']);
+    expect(caps.limits['max_operations_per_commit'], 100);
+    expect([caps.featureRevisionPreconditions, caps.featureSetLease, caps.leaseToken, caps.branchCrsAcknowledgement],
+        [null, null, null, null]);
+    t.body = {
+      'rebase_profiles': [],
+      'limits': {},
+      'feature_revision_preconditions': true,
+      'feature_set_lease': true,
+      'lease_token': false,
+      'branch_crs_acknowledgement': true,
+    };
+    caps = await c.capabilities();
+    expect([caps.featureRevisionPreconditions, caps.featureSetLease, caps.leaseToken, caps.branchCrsAcknowledgement],
+        [true, true, false, true]);
+    t.body = {'rebase_profiles': 'x', 'limits': {}};
+    await expectLater(c.capabilities(), throwsFormatException);
+  });
+
+  test('set lease acquire and release use the batch routes, CSRF and an all-or-nothing body', () async {
+    final t = FixtureTransport(scope());
+    final c = make(t);
+    final base = '/api/v1/organizations/$uid/projects/$uid';
+    t.body = {'items': [
+      {'source_id': other, 'feature_id': 'f1', 'actor_id': uid, 'actor_name': 'A', 'expires_at': '2026-12-03T00:00:45Z'},
+    ]};
+    final leases = await c.acquireFeatureSetLease(other, ['f1', 'f2'], uid);
+    expect(leases.single.featureId, 'f1');
+    t.body = {'released': true, 'count': 2};
+    expect(await c.releaseFeatureSetLease(other, ['f1', 'f2'], uid), 2);
+    expect(t.sent.map((r) => r.url.path).toList(),
+        ['$base/collaboration/edit-locks/batch', '$base/collaboration/edit-locks/batch/release']);
+    expect(t.sent.map((r) => r.method).toList(), ['POST', 'POST']);
+    for (final r in t.sent) {
+      expect(r.headers['x-openvietgis-csrf'], 'tok');
+      expect(jsonDecode(r.body), {'source_id': other, 'feature_ids': ['f1', 'f2'], 'token': uid});
+    }
+    // A conflict keeps its code; nothing is acquired and nothing is retried.
+    t.status = 409;
+    t.body = {'code': 'FEATURE_LOCKED', 'message': 'held'};
+    await expectLater(c.acquireFeatureSetLease(other, ['f1'], uid),
+        throwsA(isA<LifecycleError>().having((e) => e.code, 'code', 'FEATURE_LOCKED')));
+    expect(t.sent.length, 3);
+    // Local guards send nothing.
+    for (final bad in [<String>[], List.generate(101, (i) => 'f$i'), ['f1', 'f1'], ['']]) {
+      await expectLater(c.acquireFeatureSetLease(other, bad, uid), throwsArgumentError);
+    }
+    await expectLater(c.acquireFeatureSetLease('nope', ['f1'], uid), throwsArgumentError);
+    await expectLater(c.releaseFeatureSetLease(other, ['f1'], 'nope'), throwsArgumentError);
+    expect(t.sent.length, 3);
+    final noCsrf = make(FixtureTransport(scope()), csrf: null);
+    await expectLater(noCsrf.acquireFeatureSetLease(other, ['f1'], uid), throwsStateError);
+  });
+
+  test('branch stored_crs is read from create, get and list responses and is null when absent', () async {
+    final t = FixtureTransport(scope());
+    final c = make(t);
+    t.body = {'id': other, 'source_id': uid, 'name': 'b', 'status': 'open', 'draft_revision': 1, 'stored_crs': 9210};
+    expect(DataBranch.fromJson(await c.createBranch(sourceId: uid, name: 'b')).storedCrs, 9210);
+    expect((await c.getBranch(other)).storedCrs, 9210);
+    t.body = {'items': [
+      {'id': other, 'source_id': uid, 'name': 'b', 'status': 'open', 'draft_revision': 1},
+    ]};
+    expect((await c.listBranches()).single.storedCrs, isNull);
+  });
+
   test('204 actions and DELETE carry CSRF and return nothing', () async {
     final t = FixtureTransport(scope())..status = 204;
     final c = make(t);
