@@ -14,6 +14,13 @@ x-shared-environment: &shared
   OPENVIETGIS_ARTIFACT_STORE_DIR: /var/lib/openvietgis/artifacts
   OPENVIETGIS_INVITATION_WEB_PATH: /app
 
+# The web image's nginx.conf and the API both trust exactly this subnet.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.86.0/24
+
 services:
   postgres:
     image: ${OVG_POSTGRES_IMAGE:?generate exact digest pins}
@@ -66,6 +73,8 @@ services:
     environment:
       <<: *shared
       OPENVIETGIS_BIND_ADDR: 0.0.0.0:8000
+      # Only the web proxy on the pinned compose subnet may set forwarded-proxy headers.
+      OPENVIETGIS_TRUSTED_PROXIES: "127.0.0.1,172.29.86.0/24"
       OPENVIETGIS_DATABASE_URL: ${RUST_RUNTIME_DATABASE_URL:?set restricted SQLx URL}
       OPENVIETGIS_DB_MAX_CONNECTIONS: "8"
       OVG_NAVIGATION_PROVIDER: ${OVG_NAVIGATION_PROVIDER:-self-hosted}
