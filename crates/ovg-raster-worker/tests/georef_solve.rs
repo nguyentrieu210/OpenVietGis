@@ -240,7 +240,7 @@ fn rejects_stale_checksum_degenerate_controls_invalid_domains_and_unsafe_warp() 
     assert_eq!(fs::read(&out).unwrap(), b"do not overwrite");
 }
 #[test]
-#[ignore = "requires independent Debian GDAL/NumPy Python oracle"]
+#[ignore = "requires independent Debian GDAL/NumPy Python oracle; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
 fn solve_matches_reference_transform_residuals_thumbnail_and_output_pixels() {
     let oracle = std::env::var_os("OVG_GEOREF_REFERENCE").expect("reference path");
     let d = tempfile::tempdir().unwrap();

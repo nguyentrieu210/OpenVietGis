@@ -89,7 +89,7 @@ fn rejects_unrenderable_mesh_and_unsupported_reference() {
 }
 
 #[test]
-#[ignore = "requires the Linux GDAL Python reference"]
+#[ignore = "requires the Linux GDAL Python reference; extract the reference from the archived ref backup/085-before-python-retirement-20261202"]
 fn projected_grid_matches_reference_when_available() {
     let reference =
         std::env::var_os("OVG_TERRAIN_REFERENCE").expect("path to the E09 reference worker");
