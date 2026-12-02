@@ -183,9 +183,8 @@ async fn get_export_scopes(
 ) -> Result<Response, Failure> {
     let (mut parts, _) = request.into_parts();
     let actor = authenticate_actor(&state, &mut parts, &org).await?;
-    let Some(mut scope) =
-        edit_auth::open(&state, &actor, &org, &proj, Guard::ReadScopedAllowed).await?
-    else {
+    // FastAPI `SAFE_GET` omits export-scopes: scoped (GIS ACL) accounts are denied.
+    let Some(mut scope) = edit_auth::open(&state, &actor, &org, &proj, Guard::Read).await? else {
         return Err(EditError::InvalidRequest.into());
     };
     scope.authorize(Permission::Read).await?;
