@@ -1,5 +1,5 @@
 //! Candidate pure policy for the E16 MCP relay. No credentials, networking,
-//! authorization grants or GIS writes. The Python wire adapter stays canonical.
+//! authorization grants or GIS writes. The wire server in `apps/mcp-rust` stays canonical.
 #![forbid(unsafe_code)]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
