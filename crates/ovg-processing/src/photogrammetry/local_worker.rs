@@ -93,6 +93,7 @@ pub fn sparse(
     limits: Limits,
     approved_input_manifest_sha256: &str,
     mut cancelled: impl FnMut() -> bool,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     if config.device != Device::Cpu || config.gpu_index.is_some() {
         return Err(Error::Unsupported);
@@ -102,7 +103,7 @@ pub fn sparse(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (pack, &mut cancelled);
+        let _ = (pack, &mut cancelled, &mut progress);
         return Err(Error::Unsupported);
     }
     #[cfg(target_os = "linux")]
@@ -157,7 +158,15 @@ pub fn sparse(
         }
         let layout = colmap::Layout::from_host_root("/work".into()).map_err(Error::Plan)?;
         let plan = colmap::sparse_plan(&layout, config).map_err(Error::Plan)?;
-        execute(&root, &binary, plan, limits, Instant::now(), &mut cancelled)?;
+        execute(
+            &root,
+            &binary,
+            plan,
+            limits,
+            Instant::now(),
+            &mut cancelled,
+            &mut progress,
+        )?;
         // Exit status alone is not acceptance: require at least one sparse model.
         let mut found = false;
         for entry in fs::read_dir(root.join("sparse"))? {
@@ -190,13 +199,16 @@ fn execute(
     limits: Limits,
     started: Instant,
     cancelled: &mut impl FnMut() -> bool,
+    progress: &mut impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     use std::process::{Command, Stdio};
     if !Path::new("/usr/bin/bwrap").is_file() || !Path::new("/usr/bin/prlimit").is_file() {
         return Err(Error::Unsupported);
     }
 
-    for step in plan {
+    let total = plan.len() as u64;
+    for (done, step) in (0u64..).zip(plan) {
+        progress(done, total);
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -291,6 +303,7 @@ fn execute(
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+    progress(total, total);
 
     Ok(())
 }
@@ -310,6 +323,7 @@ pub fn prepare_ortho(
     approved_input_manifest_sha256: &str,
     model_index: u32,
     mut cancelled: impl FnMut() -> bool,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<Prepared, Error> {
     if config.device != Device::Cpu || config.gpu_index.is_some() {
         return Err(Error::Unsupported);
@@ -324,6 +338,7 @@ pub fn prepare_ortho(
             approved_input_manifest_sha256,
             model_index,
             &mut cancelled,
+            &mut progress,
         );
         return Err(Error::Unsupported);
     }
@@ -383,7 +398,15 @@ pub fn prepare_ortho(
         let plan = colmap::ortho_prepare_plan(&layout, config, model_index).map_err(Error::Plan)?;
         fs::create_dir(root.join("dense"))?;
         fs::create_dir(root.join("model-text"))?;
-        execute(&root, &binary, plan, limits, Instant::now(), &mut cancelled)?;
+        execute(
+            &root,
+            &binary,
+            plan,
+            limits,
+            Instant::now(),
+            &mut cancelled,
+            &mut progress,
+        )?;
         let image_dir = root.join("dense/images");
         let m = fs::symlink_metadata(&image_dir)?;
         if !m.is_dir()
