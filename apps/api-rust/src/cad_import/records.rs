@@ -458,6 +458,13 @@ fn is_underlay(kind: &str) -> bool {
     matches!(kind, "PDFUNDERLAY" | "DWFUNDERLAY" | "DGNUNDERLAY")
 }
 
+fn table_has_name(plain: &[(u16, &str)]) -> bool {
+    plain
+        .iter()
+        .take_while(|&&(code, _)| code != 100)
+        .any(|&(code, _)| code == 2)
+}
+
 pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
     if let Err(error) = compile_check(tags) {
         // An earlier structure error can take precedence over the bad tag.
@@ -520,6 +527,9 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         }
         let rec = &rec[..entity_end(rec)];
         let plain = strip_groups(rec)?;
+        if kind == "TABLE" && !table_has_name(&plain) {
+            return Err(CadError::Compatibility);
+        }
         let (handle, _) = base_identity(&plain, if kind == "DIMSTYLE" { 105 } else { 5 });
         match handle {
             Some(h) => {
@@ -555,6 +565,14 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
         let plain = without_annotations(rec)?;
+        if kind == "TABLE" {
+            // TableHead reads the name from its base class before binding
+            // the handle or checking layout membership.
+            if matches!(version, "AC1024" | "AC1027" | "AC1032") && !table_has_name(&plain) {
+                return Err(invalid_dxf("2"));
+            }
+            return Err(CadError::Compatibility);
+        }
         if kind == "CLASS" {
             // DXFClass skips base attributes, so raw handles and paper flags
             // have no effect. Keep the model-space row in order: the missing
@@ -734,8 +752,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             _ if underlay || viewport => &[],
             // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
             _ if unknown => &[],
-            // Registered classes without a verified loader still defer
-            // (including TABLE, whose loader differs from DXFTagStorage).
+            // Registered classes without a verified loader still defer.
             _ => return Err(CadError::Compatibility),
         };
         // The LINE loader reads visible attributes across subclasses. If
@@ -812,7 +829,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         limits.guard(rec)?;
         // These records can affect document setup and layout membership
         // in BLOCKS or OBJECTS; keep that interpretation with the adapter.
-        if matches!(rec[0].1, "CLASS" | "VIEWPORT") || is_underlay(rec[0].1) {
+        if matches!(rec[0].1, "CLASS" | "TABLE" | "VIEWPORT") || is_underlay(rec[0].1) {
             return Err(CadError::Compatibility);
         }
         let rec = &rec[..entity_end(rec)];

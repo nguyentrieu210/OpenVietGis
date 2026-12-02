@@ -843,9 +843,8 @@ RAW = {
         + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbPolyline\n"
         "8\nB\n8\nC\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
     ),
-    # S4: registered but unverified TABLE and unregistered entity names.
+    # S4: unregistered entity names.
     "unknown-entity-name": dict(entities=line("A0") + "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
-    "table-in-entities": dict(entities=line("A0") + "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
     # S6: comments are dropped; only a raw EOF stops reading.
     "comments": dict(
         entities=line("A0"),
@@ -1106,7 +1105,44 @@ VIEWPORT_CASES.update({
         ("dangling", "DEADBEEF", None), ("not-a-layer", "A0", VIEWPORT_LAYER_ERROR)
     )
 })
-QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES | VIEWPORT_CASES
+UNNAMED_TABLE = "0\nTABLE\n5\nF1\n"
+TABLE_SUBCLASS = "100\nAcDbSymbolTable\n70\n0\n"
+TABLE_CASES = {
+    "table-in-entities": dict(
+        entities=line("A0") + UNNAMED_TABLE + "100\nAcDbEntity\n8\nX\n",
+    ),
+    "table-name-in-subclass": dict(
+        entities=line("A0") + UNNAMED_TABLE + TABLE_SUBCLASS + "2\nLAYER\n",
+    ),
+    "table-before-later-invalid-handle": dict(
+        entities=UNNAMED_TABLE + TABLE_SUBCLASS + line("ZZ"),
+    ),
+    "table-after-earlier-invalid-handle": dict(
+        entities=line("ZZ") + UNNAMED_TABLE + TABLE_SUBCLASS,
+    ),
+    "table-before-mapping-geometry": dict(
+        entities=line("A0").replace("11\n1\n21\n1", "11\n0\n21\n0") + UNNAMED_TABLE + TABLE_SUBCLASS,
+    ),
+    "table-missing-name-in-tables": dict(
+        entities=line("A0"),
+        mutate=append_to_section("TABLES", UNNAMED_TABLE + TABLE_SUBCLASS),
+        must_defer=True,
+        archived_error="invalid DXF document: 2",
+    ),
+    "table-named-paper": dict(
+        entities=line("A0") + UNNAMED_TABLE + f"330\n{PAPER_OWNER}\n2\nLAYER\n" + TABLE_SUBCLASS,
+        must_defer=True,
+        archived_links=[("A0", "dxf_1")],
+    ),
+}
+TABLE_CASES.update({
+    f"table-unnamed-paper-{version}": dict(
+        entities=line("A0") + UNNAMED_TABLE + f"330\n{PAPER_OWNER}\n" + TABLE_SUBCLASS,
+        version=version,
+    )
+    for version in ("R2010", "R2013", "R2018")
+})
+QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES | VIEWPORT_CASES | TABLE_CASES
 
 
 def run_raw(name, spec, *, require_native=False):
