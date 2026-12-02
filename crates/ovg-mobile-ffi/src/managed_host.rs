@@ -170,6 +170,10 @@ impl ManagedHost {
   let receipt:Receipt=serde_json::from_slice(bytes).map_err(|_|Error::Invalid)?;
   self.access(|s,c|s.receipt(c,&receipt))
  }
+ /// True while queued, uncertain, conflict, awaiting-delta, historical or draft work remains.
+ pub(crate) fn unlink_blocked(&self)->Result<bool,Error>{
+  self.access(|s,c|{let sources=s.cached_sources(c)?;Ok(s.sync_plan(c,&sources,false)?.progress.unlink_blocked())})
+ }
  pub(crate) fn lock(&self)->Result<(),Error>{
   if let Some(store)=self.store.lock().map_err(|_|Error::Locked)?.take(){store.lock()?;}
   Ok(())
@@ -189,6 +193,21 @@ pub(crate) fn with_active<T>(action:impl FnOnce(&ManagedHost)->Result<T,Error>)-
  let result=action(active.as_ref().ok_or(Error::Locked)?);
  if matches!(&result,Err(Error::Locked|Error::Scope|Error::Reset)){active.take();}
  result
+}
+/// Explicit user Unlink. The check and the detach happen under one ACTIVE lock, so nothing can be staged in between.
+/// Refusal is the typed `UNLINK_BLOCKED`. Nothing is deleted, no network I/O happens and no Standalone store is opened.
+pub(crate) fn unlink(scope:&Scope)->Result<(),String>{
+ let mut active=ACTIVE.lock().map_err(|_|Error::Locked.to_string())?;
+ let host=active.as_ref().ok_or_else(||Error::Locked.to_string())?;
+ if !host.matches_scope(scope){return Err(Error::Scope.to_string());}
+ match host.unlink_blocked(){
+  Ok(true)=>return Err("UNLINK_BLOCKED".into()),
+  Ok(false)=>{},
+  Err(e)=>{if matches!(e,Error::Locked|Error::Scope|Error::Reset){active.take();}return Err(e.to_string());}
+ }
+ PENDING.lock().map_err(|_|Error::Locked.to_string())?.take();
+ if let Some(host)=active.take(){host.lock().map_err(|e|e.to_string())?;}
+ Ok(())
 }
 pub(crate) fn detach()->Result<(),Error>{
  PENDING.lock().map_err(|_|Error::Locked)?.take();
@@ -223,6 +242,8 @@ mod tests {
   assert!(second.monotonic_ms>=first.monotonic_ms);
   assert_ne!(first.boot_id,b.now().unwrap().boot_id);
  }
+ /// The single ACTIVE authority is process-global: tests that attach or detach it must not interleave.
+ static ACTIVE_TESTS:Mutex<()>=Mutex::new(());
  fn linked_host(edit:bool)->(ManagedHost,PathBuf){
   use ed25519_dalek::{SigningKey,Signer};
   use ovg_managed_mobile::{lease::Claims,sync::{Bootstrap,Feature}};
@@ -281,7 +302,32 @@ mod tests {
   host.lock().unwrap();std::fs::remove_dir_all(root).unwrap();
  }
  #[test]
+ fn unlink_refuses_unresolved_work_then_detaches_without_deleting_data(){
+  let _serial=ACTIVE_TESTS.lock().unwrap_or_else(|e|e.into_inner());
+  detach().unwrap();
+  let (host,root)=linked_host(true);
+  let scope=host.scope.clone();
+  let mut other=scope.clone();other.project=Uuid::new_v4();
+  attach(host).unwrap();
+  // Wrong scope never reaches the store.
+  assert_eq!(unlink(&other),Err("SCOPE_MISMATCH".to_owned()));
+  assert!(with_active(|h|h.cursor()).is_ok());
+  // A staged edit blocks Unlink and leaves the authority attached.
+  let source=with_active(|h|h.access(|s,c|s.cached_sources(c))).unwrap()[0];
+  let commit=ovg_managed_mobile::sync::Commit{session_id:scope.session,source_id:source,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:format!("mobile-{}-1",scope.session),allow_deletes:false,operations:vec![serde_json::json!({"op_type":"update","feature_id":"f1","properties":{"name":"y"}})]};
+  with_active(|h|h.enqueue(&serde_json::to_vec(&commit).unwrap())).unwrap();
+  assert_eq!(unlink(&scope),Err("UNLINK_BLOCKED".to_owned()));
+  assert!(with_active(|h|h.cursor()).is_ok());
+  // Once the edit is discarded, Unlink detaches; the encrypted store stays on disk.
+  with_active(|h|h.discard(&commit.operation_id)).unwrap();
+  assert_eq!(unlink(&scope),Ok(()));
+  assert!(matches!(with_active(|h|h.cursor()),Err(Error::Locked)));
+  assert!(std::fs::read_dir(root.join("managed-v1")).unwrap().next().is_some());
+  std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]
  fn inactive_authority_cannot_read_or_write(){
+  let _serial=ACTIVE_TESTS.lock().unwrap_or_else(|e|e.into_inner());
   detach().unwrap();
   assert!(matches!(with_active(|host|host.cursor()),Err(Error::Locked)));
   assert!(matches!(with_active(|host|host.status(None,25)),Err(Error::Locked)));

@@ -805,6 +805,19 @@ pub fn managed_accept_signed_receipt(scope_json:String,payload:Vec<u8>,signature
 
 // Connection controller and sync plan, shared with Desktop. Local-only: none of these performs network I/O,
 // accepts a credential, key, clock or source selection, or changes the lease.
+/// Explicit user Unlink of the managed workspace. `UNLINK_BLOCKED` while any queued, uncertain, conflict,
+/// awaiting-delta, historical or draft work remains. Never deletes data and never touches a Standalone workspace.
+pub fn managed_unlink(scope_json:String)->Result<(),String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if scope_json.len()>4096{return Err("INVALID_SCOPE".into());}
+  let scope:ovg_managed_mobile::Scope=serde_json::from_str(&scope_json).map_err(|_|"INVALID_SCOPE".to_owned())?;
+  scope.validate().map_err(|e|e.to_string())?;
+  return crate::managed_host::unlink(&scope);
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
 /// Read-only plan over the installed snapshot's own sources.
 pub fn managed_sync_plan(scope_json:String)->Result<String,String>{
  #[cfg(feature="managed-sync-candidate")]
