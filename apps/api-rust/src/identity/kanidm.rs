@@ -75,6 +75,7 @@ struct Entry {
 struct Flow {
     expires: Instant,
     steps: u8,
+    remember_me: Option<bool>,
     upstream: Option<String>,
     phase: Option<Phase>,
 }
@@ -417,6 +418,10 @@ fn challenges(
 #[serde(deny_unknown_fields)]
 struct Start {
     username: String,
+    #[serde(default)]
+    remember_me: Option<bool>,
+    #[serde(default)]
+    email_login: bool,
 }
 #[derive(Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
@@ -515,11 +520,19 @@ async fn start(
         discard_flow(&state, &p, &id).await?;
     }
     state.kanidm_flows.reserve_start().await?;
+    let provider_name = if body.email_login {
+        if !username.contains('@') { return Err(denied()); }
+        let db = state.db_pool.as_ref().ok_or_else(unavailable)?;
+        let subject = identity::verified_provider_subject_for_email(db, &p.issuer, username)
+            .await?.ok_or_else(denied)?;
+        // Kanidm resolves account UUIDs; an email is not an authentication proof.
+        uuid::Uuid::parse_str(&subject).map_err(|_| denied())?.to_string()
+    } else { username.to_owned() };
     let reply = auth(
         &state.kanidm_flows.client,
         &p,
         None,
-        json!({"init2":{"username":username,"issue":"token","privileged":false}}),
+        json!({"init2":{"username":provider_name,"issue":"token","privileged":false}}),
     )
     .await?;
     let WireState::Choose(choices) = reply.state else {
@@ -540,6 +553,7 @@ async fn start(
             Flow {
                 expires: deadline,
                 steps: 0,
+                remember_me: body.remember_me,
                 upstream: Some(upstream),
                 phase: Some(Phase::Choose(choices)),
             },
@@ -568,6 +582,7 @@ async fn start(
 async fn oidc_transaction(
     client: &reqwest::Client,
     p: &Provider,
+    remember_me: Option<bool>,
 ) -> Result<OidcTransaction, IdentityError> {
     let reply =
         bounded_reply(client.get(format!("{}/.well-known/openid-configuration", p.issuer))).await?;
@@ -589,6 +604,7 @@ async fn oidc_transaction(
         action: None,
         user_id: None,
         session_id: None,
+        remember_me,
         nonce: identity::random_urlsafe_token(32)?,
         code_verifier: identity::random_urlsafe_token(48)?,
         redirect_uri: p.redirect_uri.clone(),
@@ -675,9 +691,10 @@ async fn authorize(
     p: &Provider,
     token: &str,
     deadline: Instant,
+    remember_me: Option<bool>,
 ) -> Result<Next, IdentityError> {
     let client = &state.kanidm_flows.client;
-    let tx = oidc_transaction(client, p).await?;
+    let tx = oidc_transaction(client, p, remember_me).await?;
     let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(tx.code_verifier.as_bytes()));
     let reply = bounded_reply(client.post(format!("{}/oauth2/authorise", p.origin)).bearer_auth(token)
         .json(&json!({"response_type":"code","client_id":p.client_id,"redirect_uri":tx.redirect_uri,
@@ -800,7 +817,7 @@ async fn advance(
             let result = if Instant::now() >= flow.expires {
                 Err(stale())
             } else {
-                authorize(state, p, &token, flow.expires).await
+                authorize(state, p, &token, flow.expires, flow.remember_me).await
             };
             if !matches!(&result, Ok(Next::Continue(Phase::Consent { .. }, _))) {
                 logout_provider(client, &p.origin, &token).await;
@@ -922,6 +939,7 @@ mod tests {
             action: None,
             user_id: None,
             session_id: None,
+            remember_me: None,
             nonce: "fixture".into(),
             code_verifier: "fixture".into(),
             redirect_uri: "https://ovg.example.invalid/api/v1/auth/callback/kanidm".into(),

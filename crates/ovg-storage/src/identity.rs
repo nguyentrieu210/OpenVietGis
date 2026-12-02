@@ -349,6 +349,42 @@ async fn insert_identity_link_audit(
     Ok(())
 }
 
+/// Resolve an already verified email only as a provider login hint, never as proof
+/// of identity. The caller must still authenticate the returned provider subject.
+pub async fn verified_provider_subject_for_email(
+    pool: &DbPool,
+    issuer: &str,
+    email: &str,
+) -> Result<Option<String>, AppError> {
+    let subjects = sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT l.subject FROM identity.identity_links l
+         JOIN identity.users u ON u.id = l.user_id
+         WHERE l.issuer = $1 AND l.email_verified AND u.status = 'active'
+           AND lower(btrim(l.email_snapshot)) = lower(btrim($2)) LIMIT 2",
+    )
+    .bind(issuer)
+    .bind(email)
+    .fetch_all(pool.inner())
+    .await
+    .map_err(db_error)?;
+    Ok(if subjects.len() == 1 { subjects.into_iter().next() } else { None })
+}
+
+async fn lock_verified_email(
+    tx: &mut Transaction<'_, Postgres>,
+    claims: &ExternalIdentityClaims,
+) -> Result<Option<String>, AppError> {
+    let Some(email) = claims.email.as_deref().filter(|e| claims.email_verified && !e.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let canonical: String = sqlx::query_scalar("SELECT lower(btrim($1::text))")
+        .bind(email).fetch_one(&mut **tx).await.map_err(db_error)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("openvietgis.identity.email:{canonical}"))
+        .execute(&mut **tx).await.map_err(db_error)?;
+    Ok(Some(canonical))
+}
+
 pub async fn complete_oidc_login(
     pool: &DbPool,
     claims: &ExternalIdentityClaims,
@@ -360,6 +396,20 @@ pub async fn complete_oidc_login(
 
     let now = Utc::now();
     let existing = find_external_identity_row(&mut tx, &claims.issuer, &claims.subject).await?;
+    let email = lock_verified_email(&mut tx, claims).await?;
+    // A new provider subject must not silently create a second user or inherit
+    // rights from a matching email. Require the existing explicit link flow.
+    if existing.is_none() && create_unlinked_users {
+        if let Some(email) = email {
+            let already_exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM identity.identity_links
+                 WHERE email_verified AND lower(btrim(email_snapshot)) = $1)",
+            ).bind(email).fetch_one(&mut *tx).await.map_err(db_error)?;
+            if already_exists {
+                return Err(OidcIdentityError::Conflict("verified email already belongs to an account; sign in to that account and link this provider"));
+            }
+        }
+    }
     let (user_id, identity_link_id) = match existing {
         // Fail closed: no duplicate internal user for an unmigrated subject.
         None if !create_unlinked_users => {
@@ -509,6 +559,7 @@ pub async fn complete_oidc_link(
 
     let now = Utc::now();
     lock_external_identity(&mut tx, &claims.issuer, &claims.subject).await?;
+    let _email_lock = lock_verified_email(&mut tx, claims).await?;
     if let Some((existing_user_id, _, existing_link_id)) =
         find_external_identity_row(&mut tx, &claims.issuer, &claims.subject).await?
     {

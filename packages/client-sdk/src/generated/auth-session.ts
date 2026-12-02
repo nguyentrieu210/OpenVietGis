@@ -208,6 +208,10 @@ export interface components {
             display_name: string;
             /** @description Native interaction is available for this provider on the current HTTPS host. */
             headless?: boolean;
+            /** @description Email login for existing uniquely verified provider links is available. */
+            email_login?: boolean;
+            /** @description Browser session persistence can be selected explicitly. */
+            remember_session?: boolean;
             /** @description Sign-in is limited to identities already linked to an OpenVietGIS account (for example during a reviewed identity-provider migration); new accounts are not created through this provider. Present only when true. */
             existing_accounts_only?: boolean;
         };
@@ -217,6 +221,10 @@ export interface components {
         KanidmAuthKind: "password" | "totp" | "backupcode" | "passkey" | "securitykey";
         KanidmAuthStart: {
             username: string;
+            /** @description Resolve an existing verified email to a unique provider subject; provider authentication is still required. */
+            email_login?: boolean;
+            /** @description Persist the application session cookie up to its existing server expiry if true; omit Max-Age if false. */
+            remember_me?: boolean;
         };
         KanidmAuthStep: {
             /** @constant */

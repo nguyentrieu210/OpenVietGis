@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
-import {Alert,Button,Divider,Input,Radio,Space} from "@openvietgis/ui-react/arco";
+import {Alert,Button,Checkbox,Input,Radio,Space} from "@openvietgis/ui-react/arco";
 import {ApiError,startKanidmAuthentication,advanceKanidmAuthentication,cancelKanidmAuthentication,type KanidmAuthReply,type KanidmAuthMethod,type KanidmAuthKind,type KanidmAuthChallenge} from "@openvietgis/client-sdk";
 import {apiClient} from "./api";
 
@@ -8,6 +8,11 @@ type Props={
  disabled:boolean;
  onActiveChange:(active:boolean)=>void;
  onComplete:()=>Promise<boolean>;
+ emailLogin:boolean;
+ rememberSupported:boolean;
+ remember:boolean;
+ onRememberChange:(value:boolean)=>void;
+ onForgotPassword:()=>void;
 };
 type Screen=Extract<KanidmAuthReply,{phase:"choose"|"challenge"|"consent"}>|{phase:"username"};
 const methodNames:Record<KanidmAuthMethod,[string,string]>={
@@ -32,11 +37,13 @@ async function webAuthnAnswer(challenge:KanidmAuthChallenge,signal:AbortSignal):
  if(!(answer instanceof PublicKeyCredential)||typeof answer.toJSON!=="function")throw Error("WEBAUTHN_CANCELLED");
  return {...answer.toJSON()};
 }
-export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete}:Props){
+export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete,emailLogin,rememberSupported,remember,onRememberChange,onForgotPassword}:Props){
  const t=(vi:string,en:string)=>lang==="vi"?vi:en;
  const label=(names:[string,string])=>names[lang==="vi"?0:1];
  const [screen,setScreen]=useState<Screen>({phase:"username"});
  const [username,setUsername]=useState(""),[secret,setSecret]=useState("");
+ const [legacy,setLegacy]=useState(false);
+ const emailMode=emailLogin&&!legacy;
  const [method,setMethod]=useState<KanidmAuthMethod>("password");
  const [kind,setKind]=useState<KanidmAuthKind>("password");
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -110,9 +117,23 @@ export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete}:Props)
   e.preventDefault();
   if(busy||disabled)return;
   if(screen.phase==="username"){
-   if(!username.trim())return;
-   markActive(true);
-   void run(signal=>startKanidmAuthentication(apiClient,{username:username.trim()},signal));
+   if(!username.trim()||!secret)return;
+   // Keep the password only in this submission closure, never in persistent
+   // storage. The server remains the owner of every authentication challenge.
+   const answer=secret;
+   setSecret("");markActive(true);
+   void run(async signal=>{
+    const start=await startKanidmAuthentication(apiClient,{
+     username:username.trim(),...(emailMode?{email_login:true}:{}),
+     ...(rememberSupported?{remember_me:remember}:{}),
+    },signal);
+    if(start.phase!=="choose")return start;
+    const preferred=start.methods.find(m=>m==="password")??start.methods.find(m=>m==="passwordmfa"||m==="passwordbackupcode");
+    if(!preferred)return start;
+    const selected=await advanceKanidmAuthentication(apiClient,{step:"select",method:preferred},signal);
+    if(selected.phase!=="challenge"||!selected.challenges.some(c=>c.kind==="password"))return selected;
+    return advanceKanidmAuthentication(apiClient,{step:"credential",kind:"password",value:answer},signal);
+   });
   }else if(screen.phase==="choose"){
    void run(signal=>advanceKanidmAuthentication(apiClient,{step:"select",method},signal));
   }else if(screen.phase==="challenge"&&challenge){
@@ -134,11 +155,17 @@ export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete}:Props)
   finally{running.current=false;if(mounted.current){reset();setBusy(false);}}
  };
  return <>
-  <Divider>{t("Hoặc dùng tài khoản OpenVietGIS","Or use your OpenVietGIS account")}</Divider>
   <form className="lab-native-auth-form" onSubmit={submit} autoComplete="on">
    {screen.phase==="username"&&<>
-    <label htmlFor="ovg-auth-username">{t("Tên đăng nhập","Username")}</label>
-    <Input id="ovg-auth-username" name="username" autoComplete="username" value={username} onChange={setUsername} maxLength={256} disabled={busy||disabled} placeholder={t("Tên tài khoản đã được cấp","Your provisioned username")} required/>
+    <label htmlFor="ovg-auth-username">{emailMode?"Email":t("Tài khoản đã cấp","Existing account")}</label>
+    <Input id="ovg-auth-username" name="username" type={emailMode?"email":"text"} autoComplete="username" size="large" value={username} onChange={setUsername} maxLength={256} disabled={busy||disabled} placeholder={emailMode?t("Nhập địa chỉ email","Enter your email"):t("Tên tài khoản hiện có","Existing account name")} required/>
+    <label htmlFor="ovg-auth-password">{t("Mật khẩu","Password")}</label>
+    <Input.Password id="ovg-auth-password" name="password" autoComplete="current-password" size="large" value={secret} onChange={setSecret} disabled={busy||disabled} placeholder={t("Nhập mật khẩu","Enter your password")} maxLength={4096} required/>
+    <div className="lab-auth-options">
+     {rememberSupported?<Checkbox checked={remember} onChange={onRememberChange} disabled={busy||disabled}>{t("Ghi nhớ đăng nhập","Remember me")}</Checkbox>:<span/>}
+     <Button type="text" size="small" disabled={busy||disabled} onClick={onForgotPassword}>{t("Quên mật khẩu?","Forgot password?")}</Button>
+    </div>
+    {emailLogin&&<Button className="lab-legacy-login" type="text" size="mini" disabled={busy||disabled} onClick={()=>{setLegacy(v=>!v);setUsername("");setSecret("");setNotice("");}}>{legacy?t("Dùng địa chỉ email","Use email instead"):t("Tài khoản cũ chưa liên kết email?","Existing account without linked email?")}</Button>}
    </>}
    {screen.phase==="choose"&&<>
     <p className="lab-auth-note">{t("Chọn phương thức xác thực cho tài khoản của bạn.","Choose an authentication method for your account.")}</p>
@@ -161,8 +188,8 @@ export function KanidmLoginForm({lang,disabled,onActiveChange,onComplete}:Props)
     <p>{screen.scopes.map(s=>s==="openid"?t("Định danh tài khoản","Account identity"):s==="email"?"Email":t("Hồ sơ","Profile")).join(" · ")}</p>
    </>}/>}
    {notice&&<Alert type="warning" content={notice}/>}
-   <Button type="primary" htmlType="submit" long size="large" loading={busy} disabled={disabled||busy||(screen.phase==="username"&&!username.trim())||(screen.phase==="challenge"&&(!challenge||(!webauthn&&!secret)))}>
-    {screen.phase==="consent"?t("Cho phép và đăng nhập","Authorize and sign in"):screen.phase==="challenge"&&webauthn?label(kindNames[kind]):screen.phase==="challenge"?t("Xác thực","Verify"):t("Tiếp tục","Continue")}
+   <Button type="primary" htmlType="submit" long size="large" loading={busy} disabled={disabled||busy||(screen.phase==="username"&&(!username.trim()||!secret))||(screen.phase==="challenge"&&(!challenge||(!webauthn&&!secret)))}>
+    {screen.phase==="username"?t("Đăng nhập","Sign in"):screen.phase==="consent"?t("Cho phép và đăng nhập","Authorize and sign in"):screen.phase==="challenge"&&webauthn?label(kindNames[kind]):screen.phase==="challenge"?t("Xác thực","Verify"):t("Tiếp tục","Continue")}
    </Button>
    {screen.phase!=="username"&&<Space><Button type="text" disabled={busy||disabled} onClick={()=>void cancel()}>{t("Bắt đầu lại","Start over")}</Button></Space>}
   </form>
