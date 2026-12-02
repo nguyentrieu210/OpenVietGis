@@ -455,11 +455,18 @@ mod tests {
         let path = std::env::var("OVG_PNG_ORACLE").expect("OVG_PNG_ORACLE");
         let cases: Vec<Value> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(!cases.is_empty(), "PNG oracle requires reference fixtures");
         let (mut same, mut wrong) = (0, Vec::new());
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let png = STANDARD.decode(case["png"].as_str().unwrap()).unwrap();
-            match (decoded(&png), case["rgba"].as_str()) {
+            let expected_rgba = case["rgba"].as_str();
+            assert_ne!(
+                expected_rgba.is_some(),
+                case["error"].as_str().is_some(),
+                "{name} must provide one reference outcome"
+            );
+            match (decoded(&png), expected_rgba) {
                 (Ok(rgba), Some(expected)) => {
                     let expected = STANDARD.decode(expected).unwrap();
                     match rgba.iter().zip(&expected).position(|(a, b)| a != b) {

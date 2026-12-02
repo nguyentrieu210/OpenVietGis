@@ -474,18 +474,15 @@ fn viewport_requires_approved_cog() {
 fn differential_replay_of_python_reference_fixtures() {
     use base64::Engine as _;
     use std::cell::RefCell;
-    let (Ok(cases), Ok(output)) = (
-        std::env::var("OVG_E12_CASES"),
-        std::env::var("OVG_E12_NATIVE"),
-    ) else {
-        return;
-    };
+    let cases = std::env::var("OVG_E12_CASES").expect("OVG_E12_CASES");
+    let output = std::env::var("OVG_E12_NATIVE").expect("OVG_E12_NATIVE");
     let b64 = |v: &Value| {
         base64::engine::general_purpose::STANDARD
             .decode(v.as_str().unwrap())
             .unwrap()
     };
     let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(cases).unwrap()).unwrap();
+    assert!(!cases.is_empty(), "E12 replay requires reference fixtures");
     let mut results = Map::new();
     for case in &cases {
         let responses: BTreeMap<String, Vec<u8>> = case["responses"]
@@ -538,7 +535,11 @@ fn differential_replay_of_python_reference_fixtures() {
         };
         let mut entry = entry;
         entry["calls"] = Value::Array(calls.into_inner());
-        results.insert(case["name"].as_str().unwrap().to_owned(), entry);
+        let name = case["name"].as_str().unwrap();
+        assert!(
+            results.insert(name.to_owned(), entry).is_none(),
+            "duplicate E12 replay fixture {name}"
+        );
     }
     std::fs::write(output, serde_json::to_string(&results).unwrap()).unwrap();
 }

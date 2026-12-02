@@ -78,12 +78,15 @@ def oracle(req, d):
         text=True,
         encoding="utf-8",
         env=env,
+        timeout=60,
         check=False,  # failures are reported from stdout/stderr below
     )
     try:
         return json.loads(p.stdout.splitlines()[-1])
     except Exception as exc:
-        raise RuntimeError(p.stderr + p.stdout) from exc
+        raise RuntimeError(
+            f"reference driver exited {p.returncode} without a JSON result: {p.stderr}{p.stdout}"
+        ) from exc
 
 
 def native(req, original, candidate, d):
