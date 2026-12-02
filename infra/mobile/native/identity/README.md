@@ -2,6 +2,8 @@
 
 This Android bridge requires Android 12/API 31 or later and a verified HTTPS App Link. It is deliberately not installed by the standard debug build. The reviewed host must be the same origin as the API identity issuer and web consent page.
 
+Run the installer commands from the repository root, which pins Rust 1.89.0. The standalone mobile build tool requires Rust 1.88 or newer. The platform package build and its Android and iOS workflows use Rust 1.100.1.
+
 After the generated Flutter host's media-provider installer, run:
 ```sh
 cargo run --quiet --locked --manifest-path infra/mobile/build-tools/Cargo.toml -- android-identity-links /absolute/generated-host REVIEWED_DNS_HOST
