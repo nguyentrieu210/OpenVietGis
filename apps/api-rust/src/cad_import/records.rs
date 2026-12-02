@@ -580,7 +580,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
             // reference lists them as unsupported rows. Any other chain defers
             // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-            // REVOLVEDSURFACE, SWEPTSURFACE, HELIX, underlays, MULTILEADER and
+            // REVOLVEDSURFACE, SWEPTSURFACE, underlays, MULTILEADER and
             // ACAD_TABLE are not probed and keep deferring.
             "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
             "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
@@ -600,6 +600,8 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
                 &["AcDbEntity", "AcDbDimension", "AcDbRadialDimensionLarge"]
             }
             "MPOLYGON" => &["AcDbEntity", "AcDbMPolygon"],
+            // ezdxf 1.4.5 reports HELIX as unsupported in R2010, R2013 and R2018.
+            "HELIX" => &["AcDbEntity", "AcDbSpline", "AcDbHelix"],
             // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
             // reference lists them as unsupported rows. Any other chain defers.
             "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
@@ -1101,12 +1103,11 @@ mod tests {
         }
     }
 
-    /// UNVERIFIED (not run). Model, tolerance and annotation kinds written by
-    /// ezdxf 1.4.5 are unsupported rows with the AcDbEntity layer and exactly the
-    /// class chain ezdxf writes; MULTILEADER, ACAD_TABLE and HELIX keep deferring.
+    /// Model, tolerance and annotation kinds are unsupported rows with the
+    /// AcDbEntity layer and the exact class chain ezdxf 1.4.5 writes.
     #[test]
     fn more_graphic_kinds_are_unsupported_rows() {
-        let chains: [(&str, &[&str]); 14] = [
+        let chains: [(&str, &[&str]); 15] = [
             ("3DSOLID", &["AcDbModelerGeometry", "AcDb3dSolid"]),
             ("REGION", &["AcDbModelerGeometry"]),
             ("BODY", &["AcDbModelerGeometry"]),
@@ -1127,6 +1128,7 @@ mod tests {
                 &["AcDbDimension", "AcDbRadialDimensionLarge"],
             ),
             ("MPOLYGON", &["AcDbMPolygon"]),
+            ("HELIX", &["AcDbSpline", "AcDbHelix"]),
         ];
         for (kind, rest) in chains {
             let tail: String = rest.iter().map(|c| format!("100\n{c}\n70\n1\n")).collect();
