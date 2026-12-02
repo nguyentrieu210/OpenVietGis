@@ -145,15 +145,17 @@ async fn insert_case(
 }
 
 /// Port of `HouseNumberingReconciliation.rebuild_cases`; `classify` is the module rule.
-pub async fn rebuild_reconciliation<F>(
+pub async fn rebuild_reconciliation<F, G>(
     edit: &mut ProjectRead<'_>,
     actor: AuditActor<'_>,
     removed: &[Uuid],
     estimated: &[Uuid],
     classify: F,
+    classify_unlinked: G,
 ) -> Result<Value, AppError>
 where
     F: Fn(Option<&str>, Option<&str>, Option<&str>, bool, bool) -> Result<&'static str, String>,
+    G: Fn(Option<&str>) -> Result<&'static str, String>,
 {
     let buildings: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM house_numbering.buildings
@@ -185,7 +187,7 @@ where
             raw_number: row.try_get("raw_number").map_err(db_error)?,
         };
         match evidence.building_id {
-            None if evidence.origin == "certificate" => unmatched.push(evidence.id),
+            None if evidence.origin == "certificate" => unmatched.push(evidence),
             None => {}
             Some(building) => by_building.entry(building).or_default().push(evidence),
         }
@@ -228,18 +230,10 @@ where
             .await?,
         );
     }
-    for evidence_id in unmatched {
-        results.push(
-            insert_case(
-                edit,
-                actor,
-                None,
-                &[evidence_id],
-                "certificate_unmatched",
-                false,
-            )
-            .await?,
-        );
+    for evidence in unmatched {
+        let case_class =
+            classify_unlinked(text(Some(&evidence)).as_deref()).map_err(AppError::internal)?;
+        results.push(insert_case(edit, actor, None, &[evidence.id], case_class, false).await?);
     }
     Ok(json!({ "items": results }))
 }

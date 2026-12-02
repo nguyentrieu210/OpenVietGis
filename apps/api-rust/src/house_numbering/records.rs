@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use ovg_module_house_numbering::domain::{
-    classify_reconciliation, match_certificate, EvidenceCandidate,
+    classify_reconciliation, classify_unlinked_reconciliation, match_certificate, EvidenceCandidate,
 };
 use ovg_storage::editing::authenticate_service;
 use ovg_storage::editing::domain::py_strip;
@@ -259,6 +259,7 @@ async fn rebuild_reconciliation(
             classify_reconciliation(certificate, cad, survey, surveyed, exists)
                 .map_err(|error| error.0)
         },
+        |certificate| classify_unlinked_reconciliation(certificate).map_err(|error| error.0),
     )
     .await?;
     edit.commit().await?;
