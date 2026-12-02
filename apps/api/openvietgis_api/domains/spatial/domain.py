@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
+from typing import TypeAlias
 from uuid import UUID
 
 from openvietgis_api.domains.spatial.crs import CRS_PROFILES, WEB_MERCATOR_MAX_COORDINATE_METRE
@@ -453,9 +454,10 @@ class SourceField:
         validate_revision_token(self.schema_revision)
 
 
-type AttributeValue = str | int | bool | None
-type ChangeValue = str | int | float | bool | None
-type CoordinateTree = tuple[float | CoordinateTree, ...]
+# The embedded E10 DXF adapter also loads these aliases on Python 3.11.
+AttributeValue: TypeAlias = str | int | bool | None  # noqa: UP040
+ChangeValue: TypeAlias = str | int | float | bool | None  # noqa: UP040
+CoordinateTree: TypeAlias = tuple["float | CoordinateTree", ...]  # noqa: UP040
 
 
 def _canonical_decimal(value: object) -> str:
