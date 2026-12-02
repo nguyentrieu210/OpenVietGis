@@ -11,7 +11,7 @@ try{
  page.on("pageerror",e=>errors.push(e.message));
  const doc={version:1,paper:"A4",landscape:true,dpi:150,items:[{id:item,kind:"map",x:10,y:10,w:60,h:40,text:"",font_size:4,color:"#15383b",border:true,grid:true,camera:{lng:106.6,lat:10.7,zoom:12,bearing:0,reference_width:900},map_id:null}]};
  const graph={version:1,nodes:[{id:step,algorithm:"buffer",name:"Test buffer",a:{type:"layer",id:rid},b:null,c:null,parameters:{distance_meters:10,quad_segs:8},x:0,y:0}]};
- await page.route("**/.well-known/oauth-protected-resource/mcp",r=>r.fulfill({json:{resource:origin+"/mcp",authorization_servers:[origin+"/realms/openvietgis"]}}));
+ await page.route("**/.well-known/oauth-protected-resource/mcp",r=>r.fulfill({json:{resource:origin+"/mcp",authorization_servers:[origin+"/auth/v1/"]}}));
  await page.route("**/ai-copilot/sessions**",r=>{const p=new URL(r.request().url()).pathname;
    if(p.endsWith("/sessions")){assert.equal(r.request().postDataJSON().workspace_version,2);return r.fulfill({status:201,json:{session_id:"fixture",browser_token:"secret",expires_in:900}})}
    if(p.endsWith("/poll")){const c=cmd;cmd=null;return r.fulfill({json:{command:c}})}
@@ -24,7 +24,7 @@ try{
  await page.route("**/api/v1/**",r=>{
    const req=r.request(),p=new URL(req.url()).pathname,m=req.method();let body;
    if(p.endsWith("/me"))body={id:id(11),display_name:"Fixture",status:"active"};
-   else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+   else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
    else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",role:"owner",status:"active"}];
    else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Project fixture",status:"active"}];
    else if(p.endsWith("/projects/"+pid))body={id:pid,organization_id:org,name:"Project fixture",status:"active"};
