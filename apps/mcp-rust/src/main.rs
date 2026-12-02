@@ -83,13 +83,16 @@ impl App {
     fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
         let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
         if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.path()!="/"||url.query().is_some()||url.fragment().is_some(){return Err("invalid Kanidm origin")}
-        if browser_client.is_empty()||browser_client.len()>128||!browser_client.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||cfg().clients.iter().any(|c|c==browser_client){return Err("invalid distinct browser OAuth client")}
+        if !kanidm_client_id(browser_client)||cfg().clients.iter().any(|c|c==browser_client){return Err("invalid distinct browser OAuth client")}
+        // Client ids become issuer and JWKS URL path segments.
+        if !cfg().clients.iter().all(|c|kanidm_client_id(c)){return Err("invalid Kanidm MCP OAuth client")}
         let root=url.as_str().trim_end_matches('/');
         self.browser_issuer=format!("{root}/oauth2/openid/{browser_client}");
         self.issuers=cfg().clients.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),id.clone(),format!("{issuer}/public_key.jwk"),Some(id.clone()))}).collect();
         Ok(())
     }
 }
+fn kanidm_client_id(v:&str)->bool{!v.is_empty()&&v.len()<=128&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')}
 impl App{
     fn now(&self)->u64{self.clock.elapsed().as_millis().try_into().unwrap_or(u64::MAX)}
     fn store(&self)->Result<MutexGuard<'_,Store>,Failure>{self.store.lock().map_err(|_|Failure::new(503,"Workspace store unavailable"))}
@@ -657,6 +660,9 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let origin=origin.into_string().map_err(|_|"invalid Kanidm origin encoding")?;
         let browser=std::env::var("OVG_MCP_KANIDM_BROWSER_CLIENT").map_err(|_|"Kanidm browser client required")?;
         app.configure_kanidm(&origin,&browser)?;
+    }else if std::env::var_os("OVG_MCP_KANIDM_BROWSER_CLIENT").is_some_and(|v|!v.is_empty()){
+        // A half-configured Kanidm profile must not silently keep trusting the rollback issuer.
+        return Err("OVG_MCP_KANIDM_ORIGIN required with OVG_MCP_KANIDM_BROWSER_CLIENT".into())
     }
     // Loopback only, behind the reviewed reverse proxy; /mcp and /ai-copilot/** must reach this one process.
     let listen:std::net::SocketAddr=std::env::var("OVG_MCP_LISTEN").unwrap_or_else(|_|"127.0.0.1:9188".into()).parse()?;
