@@ -1070,7 +1070,21 @@ UNDERLAY_CASES.update({
     for version in ("R2010", "R2013", "R2018")
     for space, record in (("model", UNDERLAY), ("paper", PAPER_UNDERLAY))
 })
-QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES
+MODEL_BLOCK_CASES = {
+    "model-block-only": dict(
+        entities="",
+        mutate=in_blocks(line("F2")),
+        must_defer=True,
+        archived_links=[("F2", "dxf_1")],
+    ),
+    "model-block-before-entities": dict(
+        entities=line("A0"),
+        mutate=in_blocks(line("F2")),
+        must_defer=True,
+        archived_links=[("F2", "dxf_1"), ("A0", "dxf_2")],
+    ),
+}
+QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES
 
 
 def run_raw(name, spec, *, require_native=False):
@@ -1094,6 +1108,13 @@ def run_raw(name, spec, *, require_native=False):
             }
         n = native(dict(plain, action="inspect_cad"), original, None, d)
         if spec.get("must_defer"):
+            if "archived_links" in spec:
+                assert o["ok"], (name, o)
+                links = [
+                    (row["handle"], row["feature_id"])
+                    for row in o["entity_summary"]["entity_mapping"]
+                ]
+                assert links == spec["archived_links"], (name, "archived mapping", links)
             assert n == {"requires_format_adapter": True}, (name, "expected adapter", o, n)
             return "deferred (required format adapter)"
         if n.get("requires_format_adapter") and not require_native:

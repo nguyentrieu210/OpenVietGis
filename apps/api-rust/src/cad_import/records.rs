@@ -812,23 +812,23 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     if let Some(message) = structure_error {
         return Err(CadError::Validation("INVALID_DXF", message));
     }
-    if needs_standard_layout {
-        // The archive can prepend the contents of a model-space block before
-        // ENTITIES. An unfamiliar OBJECTS root can fail before any mapping.
-        let populated_model_block = blocks.windows(2).any(|pair| {
-            let block = pair[0];
-            block[0] == (0, "BLOCK")
-                && pair[1][0] != (0, "ENDBLK")
-                && attr(&block[..entity_end(block)], 2)
-                    .is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("*Model_Space"))
-        });
-        if populated_model_block
-            || objects
+    // The archive can prepend model-space BLOCKS entities before ENTITIES.
+    // Leaving those rows out would also change the IDs of the following rows.
+    let populated_model_block = blocks.windows(2).any(|pair| {
+        let block = pair[0];
+        block[0] == (0, "BLOCK")
+            && pair[1][0] != (0, "ENDBLK")
+            && attr(&block[..entity_end(block)], 2)
+                .is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("*Model_Space"))
+    });
+    // An unfamiliar OBJECTS root can also precede CLASS/underlay mapping.
+    if populated_model_block
+        || (needs_standard_layout
+            && objects
                 .first()
-                .is_some_and(|rec| rec[0] != (0, "DICTIONARY"))
-        {
-            return Err(CadError::Compatibility);
-        }
+                .is_some_and(|rec| rec[0] != (0, "DICTIONARY")))
+    {
+        return Err(CadError::Compatibility);
     }
     Ok(Drawing {
         version,
