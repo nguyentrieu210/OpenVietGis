@@ -344,7 +344,7 @@ mod tests {
                     .prepare("SELECT * FROM field_layer WHERE ovg_feature_id='moc_a'")
                     .unwrap();
                 assert_eq!(
-                    select.column_names()[3..],
+                    select.column_names().skip(3).collect::<Vec<_>>(),
                     [
                         "Cột \"0\"",
                         "Cột \"1\"",

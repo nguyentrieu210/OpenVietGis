@@ -38,7 +38,7 @@ fn open(data: &[u8]) -> Result<Archive<'_>, AppError> {
     let mut remaining = MAX_EXPANDED;
     for i in 0..count {
         let file = zip.by_index_raw(i).map_err(|_| invalid())?;
-        let name = file.name().replace('\\', "/");
+        let name = file.name().map_err(|_| invalid())?.replace('\\', "/");
         if name.starts_with('/')
             || name.contains([':', '\0'])
             || name.split('/').any(|p| p == "..")
