@@ -63,6 +63,7 @@ class IdentityService:
         *,
         session_ttl_seconds: int,
         now: datetime | None = None,
+        create_unlinked_users: bool = True,
     ) -> LoginResult:
         now = now or datetime.now(UTC)
         self._repository.lock_external_identity(issuer=claims.issuer, subject=claims.subject)
@@ -70,6 +71,9 @@ class IdentityService:
             issuer=claims.issuer,
             subject=claims.subject,
         )
+        if existing is None and not create_unlinked_users:
+            # Fail closed: no duplicate internal user for an unmigrated subject.
+            raise IdentityConflictError("external identity is not linked to an existing account")
         if existing is None:
             user = User(
                 id=uuid4(),

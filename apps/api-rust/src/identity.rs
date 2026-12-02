@@ -1067,13 +1067,16 @@ async fn complete_login(
         };
     }
 
-    match identity::complete_oidc_login(
-        db,
-        &claims,
-        state.config.session_ttl_seconds,
-        !provider_cfg.require_existing_link,
-    )
-    .await
+    // Gate by verified issuer, so another provider key for the same issuer
+    // cannot bypass a migration's link-only setting.
+    let link_only = provider_cfg.require_existing_link
+        || state
+            .config
+            .oidc_providers
+            .values()
+            .any(|p| p.require_existing_link && p.issuer == claims.issuer);
+    match identity::complete_oidc_login(db, &claims, state.config.session_ttl_seconds, !link_only)
+        .await
     {
         Ok(login) => {
             let dest = format!("{web_base}{}", safe_return_to(Some(&tx.return_to)));

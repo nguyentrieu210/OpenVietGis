@@ -16,6 +16,9 @@ class OidcProviderSettings(BaseModel):
     client_id: str = Field(min_length=1)
     client_secret: SecretStr | None = None
     display_name: str = Field(min_length=1)
+    # SPEC 085 issuer migration: refuse unlinked identities instead of creating
+    # a new user. Same semantics as the Rust API's provider setting.
+    require_existing_link: bool = False
 
 
 class Settings(BaseSettings):

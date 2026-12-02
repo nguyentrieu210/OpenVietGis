@@ -42,6 +42,9 @@ pub struct LinkRow {
     pub issuer: String,
     pub subject: String,
     pub user_status: String,
+    /// Review evidence only; never used to decide or authorize a link.
+    pub display_name_snapshot: Option<String>,
+    pub email_snapshot: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,6 +52,9 @@ pub struct PlannedLink {
     pub user_id: Uuid,
     pub source_subject: String,
     pub target_subject: String,
+    /// Source link snapshots so a reviewer can spot a shifted mapping row.
+    pub source_display_name: Option<String>,
+    pub source_email: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,10 +100,8 @@ pub struct MigrationPlan {
 pub enum MigrationError {
     Invalid(&'static str),
     Blocked(Box<MigrationPlan>),
-    DigestMismatch {
-        expected: String,
-        actual: String,
-    },
+    /// The reviewed plan no longer matches the database; rerun the dry run.
+    DigestMismatch,
     /// A concurrent sign-in or link claimed a planned target subject.
     Concurrent,
     Storage(AppError),
@@ -217,6 +221,8 @@ pub fn plan(
             user_id: user,
             source_subject: m.source_subject.clone(),
             target_subject: m.target_subject.clone(),
+            source_display_name: link.display_name_snapshot.clone(),
+            source_email: link.email_snapshot.clone(),
         };
         if let Some(existing) = target.get(m.target_subject.as_str()) {
             if existing.user_id == user {
@@ -256,9 +262,11 @@ pub fn plan(
             }
         }
         if link.user_status != "active" {
-            // Linked but still unusable: login keeps rejecting disabled users.
+            // Blocking: the existing unlink function cannot roll back a link of
+            // an inactive user, so migrate disabled accounts separately.
             inactive.insert(user);
-            findings.push(finding("user_not_active", false, Some(m), Some(user)));
+            findings.push(finding("user_not_active", true, Some(m), Some(user)));
+            continue;
         }
         to_link.push(planned);
     }
@@ -328,11 +336,13 @@ async fn load_links(
     // When applying, FOR SHARE stops a concurrent unlink from changing the
     // reviewed rows. A read-only dry run cannot take row locks.
     let sql = if lock {
-        "SELECT l.id, l.user_id, l.issuer, l.subject, u.status
+        "SELECT l.id, l.user_id, l.issuer, l.subject, u.status,
+                l.display_name_snapshot, l.email_snapshot
          FROM identity.identity_links l JOIN identity.users u ON u.id = l.user_id
          WHERE l.issuer = $1 FOR SHARE OF l"
     } else {
-        "SELECT l.id, l.user_id, l.issuer, l.subject, u.status
+        "SELECT l.id, l.user_id, l.issuer, l.subject, u.status,
+                l.display_name_snapshot, l.email_snapshot
          FROM identity.identity_links l JOIN identity.users u ON u.id = l.user_id
          WHERE l.issuer = $1"
     };
@@ -345,6 +355,8 @@ async fn load_links(
                 issuer: r.try_get("issuer")?,
                 subject: r.try_get("subject")?,
                 user_status: r.try_get("status")?,
+                display_name_snapshot: r.try_get("display_name_snapshot")?,
+                email_snapshot: r.try_get("email_snapshot")?,
             })
         })
         .collect()
@@ -445,11 +457,14 @@ pub struct MigrationReceipt {
 
 /// Apply only the exact plan the operator reviewed. One transaction: either
 /// every planned link and its audit event commit, or nothing does.
+/// `context` records how the CLI was run (input digest, OS user, host) in
+/// every audit row, because the operator user ID alone is self-declared.
 pub async fn apply(
     pool: &DbPool,
     input: &MigrationInput,
     operator: Uuid,
     expected_digest: &str,
+    context: &serde_json::Value,
 ) -> Result<MigrationReceipt, MigrationError> {
     let (mut tx, display) = begin_as_operator(pool, operator).await?;
     let plan = plan_in(&mut tx, input, true).await?;
@@ -457,10 +472,7 @@ pub async fn apply(
         return Err(MigrationError::Blocked(Box::new(plan)));
     }
     if plan.plan_digest != expected_digest {
-        return Err(MigrationError::DigestMismatch {
-            expected: expected_digest.to_owned(),
-            actual: plan.plan_digest,
-        });
+        return Err(MigrationError::DigestMismatch);
     }
     let batch_id = Uuid::new_v4();
     let now = Utc::now();
@@ -492,6 +504,7 @@ pub async fn apply(
                 "batch_id": batch_id, "plan_digest": plan.plan_digest, "user_id": p.user_id,
                 "source_issuer": plan.source_issuer, "source_subject": p.source_subject,
                 "target_issuer": plan.target_issuer, "target_subject": p.target_subject,
+                "execution": context,
             }),
         )
         .await?;
@@ -502,6 +515,21 @@ pub async fn apply(
         });
     }
     if !linked.is_empty() {
+        // A self-service link committed after planning could leave a user with
+        // two target-issuer accounts; abort rather than create that ambiguity.
+        let users: Vec<Uuid> = linked.iter().map(|l| l.user_id).collect();
+        let doubled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM identity.identity_links
+             WHERE issuer = $1 AND user_id = ANY($2)
+             GROUP BY user_id HAVING count(*) > 1)",
+        )
+        .bind(&plan.target_issuer)
+        .bind(&users)
+        .fetch_one(&mut *tx)
+        .await?;
+        if doubled {
+            return Err(MigrationError::Concurrent);
+        }
         audit(
             &mut tx,
             operator,
@@ -511,6 +539,7 @@ pub async fn apply(
             json!({
                 "plan_digest": plan.plan_digest, "source_issuer": plan.source_issuer,
                 "target_issuer": plan.target_issuer, "counts": plan.counts,
+                "execution": context,
             }),
         )
         .await?;
@@ -530,10 +559,20 @@ pub async fn apply(
 pub struct RollbackReport {
     pub batch_id: Uuid,
     pub unlinked: usize,
-    /// Link no longer present or user not active: nothing removed.
+    /// Link with the receipt's exact identity no longer present.
     pub not_found: Vec<Uuid>,
-    /// Would remove the user's only identity (source link already gone).
-    pub last_identity: Vec<Uuid>,
+    /// User no longer holds a source-issuer link: removing the target link
+    /// would not restore the pre-migration state. Nothing removed.
+    pub source_link_missing: Vec<Uuid>,
+    /// User is not active; the unlink function refuses. Link remains.
+    pub user_inactive: Vec<Uuid>,
+}
+
+impl RollbackReport {
+    /// Every receipt link that still exists was removed.
+    pub fn complete(&self) -> bool {
+        self.source_link_missing.is_empty() && self.user_inactive.is_empty()
+    }
 }
 
 /// Remove exactly the links a receipt created, through the existing narrow
@@ -542,8 +581,13 @@ pub async fn rollback(
     pool: &DbPool,
     receipt: &MigrationReceipt,
     operator: Uuid,
+    context: &serde_json::Value,
 ) -> Result<RollbackReport, MigrationError> {
-    if !valid_issuer(&receipt.target_issuer) || receipt.linked.len() > MAX_MAPPINGS {
+    if !valid_issuer(&receipt.target_issuer)
+        || !valid_issuer(&receipt.source_issuer)
+        || receipt.source_issuer == receipt.target_issuer
+        || receipt.linked.len() > MAX_MAPPINGS
+    {
         return Err(MigrationError::Invalid("invalid migration receipt"));
     }
     let (mut tx, display) = begin_as_operator(pool, operator).await?;
@@ -552,19 +596,28 @@ pub async fn rollback(
         ..Default::default()
     };
     for link in &receipt.linked {
-        // Only a link that still has the receipt's exact identity is eligible.
-        let matches: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM identity.identity_links
-             WHERE id = $1 AND user_id = $2 AND issuer = $3 AND subject = $4)",
+        // Only a link that still has the receipt's exact identity is eligible,
+        // and only while the user keeps a source-issuer link to fall back on.
+        let (matches, has_source): (bool, bool) = sqlx::query_as(
+            "SELECT
+                 EXISTS (SELECT 1 FROM identity.identity_links
+                         WHERE id = $1 AND user_id = $2 AND issuer = $3 AND subject = $4),
+                 EXISTS (SELECT 1 FROM identity.identity_links
+                         WHERE user_id = $2 AND issuer = $5)",
         )
         .bind(link.identity_link_id)
         .bind(link.user_id)
         .bind(&receipt.target_issuer)
         .bind(&link.target_subject)
+        .bind(&receipt.source_issuer)
         .fetch_one(&mut *tx)
         .await?;
         if !matches {
             report.not_found.push(link.identity_link_id);
+            continue;
+        }
+        if !has_source {
+            report.source_link_missing.push(link.identity_link_id);
             continue;
         }
         act_as(&mut tx, link.user_id).await?;
@@ -584,12 +637,13 @@ pub async fn rollback(
                     "identity.migration_unlink",
                     ("identity_link", link.identity_link_id),
                     json!({"batch_id": receipt.batch_id, "user_id": link.user_id,
-                           "target_issuer": receipt.target_issuer}),
+                           "target_issuer": receipt.target_issuer, "execution": context}),
                 )
                 .await?;
             }
-            "last_identity" => report.last_identity.push(link.identity_link_id),
-            _ => report.not_found.push(link.identity_link_id),
+            // The source link exists (checked above), so this cannot be the
+            // last identity; the remaining refusal is an inactive user.
+            _ => report.user_inactive.push(link.identity_link_id),
         }
     }
     tx.commit().await?;
@@ -610,6 +664,8 @@ mod tests {
             issuer: issuer.into(),
             subject: subject.into(),
             user_status: status.into(),
+            display_name_snapshot: Some(format!("Name {subject}")),
+            email_snapshot: None,
         }
     }
 
@@ -639,16 +695,29 @@ mod tests {
             row(SRC, "kc-b", b, "disabled"),
             row(SRC, "kc-c", c, "active"),
         ];
-        let plan = plan(&input(&[("kc-a", "kd-a"), ("kc-b", "kd-b")]), &source, &[]).unwrap();
+        let plan = plan(&input(&[("kc-a", "kd-a")]), &source, &[]).unwrap();
         assert!(plan.ready);
-        assert_eq!(plan.counts.to_link, 2);
+        assert_eq!(plan.counts.to_link, 1);
+        assert_eq!(plan.counts.unmapped_source_links, 2);
+        assert!(plan.unmapped.iter().any(|u| u.user_id == c));
+        let planned = &plan.to_link[0];
+        assert_eq!(
+            (planned.user_id, planned.target_subject.as_str()),
+            (a, "kd-a")
+        );
+        // Review evidence from the source link, never a linking criterion.
+        assert_eq!(planned.source_display_name.as_deref(), Some("Name kc-a"));
+        assert!(plan.findings.is_empty());
+    }
+
+    #[test]
+    fn inactive_user_blocks_because_rollback_could_not_remove_it() {
+        let b = Uuid::new_v4();
+        let source = vec![row(SRC, "kc-b", b, "disabled")];
+        let plan = plan(&input(&[("kc-b", "kd-b")]), &source, &[]).unwrap();
+        assert!(!plan.ready);
+        assert!(plan.to_link.is_empty());
         assert_eq!(plan.counts.inactive_users, 1);
-        assert_eq!(plan.counts.unmapped_source_links, 1);
-        assert_eq!(plan.unmapped[0].user_id, c);
-        assert!(plan
-            .to_link
-            .iter()
-            .any(|p| p.user_id == a && p.target_subject == "kd-a"));
         assert_eq!(kinds(&plan), vec!["user_not_active"]);
     }
 

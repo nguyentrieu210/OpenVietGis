@@ -3,7 +3,8 @@
 //! `--identity-migration plan <mapping.json>` read-only dry run with counts.
 //! `--identity-migration apply <mapping.json> <operator-user-id> <plan-digest>`
 //! `--identity-migration rollback <receipt.json> <operator-user-id>`
-//! Uses `DATABASE_URL` (the runtime role); prints JSON on stdout.
+//! Uses the API's database variable (`OPENVIETGIS_DATABASE_URL`, then
+//! `DATABASE_URL`) with the runtime role; prints JSON on stdout.
 
 use std::ffi::OsString;
 use std::io::Read;
@@ -11,11 +12,16 @@ use std::io::Read;
 use ovg_storage::identity_migration::{self as migration, MigrationError};
 use ovg_storage::{DbPool, DbPoolConfig};
 use serde::de::DeserializeOwned;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 
-fn read_json<T: DeserializeOwned>(path: &OsString) -> Result<T, Box<dyn std::error::Error>> {
+type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Parsed file plus the SHA-256 of its exact bytes (recorded in audit).
+fn read_json<T: DeserializeOwned>(path: &OsString) -> CliResult<(T, String)> {
     let mut text = String::new();
     std::fs::File::open(path)?
         .take(MAX_FILE + 1)
@@ -23,17 +29,30 @@ fn read_json<T: DeserializeOwned>(path: &OsString) -> Result<T, Box<dyn std::err
     if text.len() as u64 > MAX_FILE {
         return Err("input file exceeds 8 MiB".into());
     }
-    Ok(serde_json::from_str(&text)?)
+    let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+    Ok((serde_json::from_str(&text)?, digest))
 }
 
-fn arg_str(value: Option<OsString>, what: &str) -> Result<String, Box<dyn std::error::Error>> {
+/// Who ran the tool: the operator user ID alone is self-declared.
+fn execution(action: &str, input_sha256: &str) -> serde_json::Value {
+    let var = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok());
+    json!({
+        "tool": "openvietgis-api-rust --identity-migration",
+        "action": action,
+        "input_sha256": input_sha256,
+        "os_user": var(["USER", "USERNAME"]),
+        "host": var(["HOSTNAME", "COMPUTERNAME"]),
+    })
+}
+
+fn arg_str(value: Option<OsString>, what: &str) -> CliResult<String> {
     value
         .ok_or_else(|| format!("missing {what}"))?
         .into_string()
         .map_err(|_| format!("invalid {what}").into())
 }
 
-fn print(value: &impl serde::Serialize) -> Result<(), Box<dyn std::error::Error>> {
+fn print(value: &impl serde::Serialize) -> CliResult<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
@@ -45,20 +64,19 @@ fn explain(error: MigrationError) -> Box<dyn std::error::Error> {
             let _ = print(&*plan);
             "plan has blocking findings; nothing was written".into()
         }
-        MigrationError::DigestMismatch { expected, actual } => format!(
-            "database state changed since review (expected digest {expected}, now {actual}); rerun plan"
-        )
-        .into(),
+        // Never echo the new digest: it must come from a fresh, reviewed plan.
+        MigrationError::DigestMismatch => {
+            "database state changed since review; nothing was written; rerun plan and review it"
+                .into()
+        }
         MigrationError::Concurrent => {
-            "a planned target subject was linked concurrently; nothing was written".into()
+            "a planned target identity changed concurrently; nothing was written".into()
         }
         MigrationError::Storage(error) => format!("storage error: {error:?}").into(),
     }
 }
 
-pub fn identity_migration_cli(
-    mut args: impl Iterator<Item = OsString>,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub fn identity_migration_cli(mut args: impl Iterator<Item = OsString>) -> CliResult<()> {
     let action = arg_str(args.next(), "action (plan|apply|rollback)")?;
     let file = args.next().ok_or("missing input file")?;
     let operator = match action.as_str() {
@@ -74,7 +92,9 @@ pub fn identity_migration_cli(
     if args.next().is_some() {
         return Err("unexpected argument".into());
     }
-    let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required")?;
+    let url = std::env::var("OPENVIETGIS_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .map_err(|_| "OPENVIETGIS_DATABASE_URL or DATABASE_URL is required")?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -83,24 +103,32 @@ pub fn identity_migration_cli(
             .map_err(|e| format!("database pool: {e:?}"))?;
         match (action.as_str(), operator, digest) {
             ("plan", _, _) => {
-                let input: migration::MigrationInput = read_json(&file)?;
+                let (input, _) = read_json::<migration::MigrationInput>(&file)?;
                 print(&migration::dry_run(&pool, &input).await.map_err(explain)?)
             }
             ("apply", Some(operator), Some(digest)) => {
-                let input: migration::MigrationInput = read_json(&file)?;
-                print(
-                    &migration::apply(&pool, &input, operator, &digest)
-                        .await
-                        .map_err(explain)?,
-                )
+                let (input, sha) = read_json::<migration::MigrationInput>(&file)?;
+                let context = execution("apply", &sha);
+                let receipt = migration::apply(&pool, &input, operator, &digest, &context)
+                    .await
+                    .map_err(explain)?;
+                print(&receipt)
             }
             ("rollback", Some(operator), _) => {
-                let receipt: migration::MigrationReceipt = read_json(&file)?;
-                print(
-                    &migration::rollback(&pool, &receipt, operator)
-                        .await
-                        .map_err(explain)?,
-                )
+                let (receipt, sha) = read_json::<migration::MigrationReceipt>(&file)?;
+                let context = execution("rollback", &sha);
+                let report = migration::rollback(&pool, &receipt, operator, &context)
+                    .await
+                    .map_err(explain)?;
+                print(&report)?;
+                if report.complete() {
+                    Ok(())
+                } else {
+                    Err(
+                        "rollback left links in place; see source_link_missing/user_inactive"
+                            .into(),
+                    )
+                }
             }
             _ => Err("invalid arguments".into()),
         }

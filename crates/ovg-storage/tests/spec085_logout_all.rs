@@ -41,7 +41,7 @@ async fn logout_all_revokes_every_session_of_the_caller_only() {
     let mut tx = TenantTx::begin(&pool, user, laptop, "SPEC085")
         .await
         .unwrap();
-    let (browser, _native) = tx.revoke_all_sessions().await.unwrap();
+    let browser = tx.revoke_all_sessions().await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(browser, 2);
 

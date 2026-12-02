@@ -70,6 +70,7 @@ async fn issuer_migration_preserves_internal_user_and_rolls_back() {
     let run = Uuid::new_v4().simple().to_string();
     let source = format!("https://keycloak.spec085.test/realms/{run}");
     let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let ctx = serde_json::json!({"tool": "spec085 integration test"});
 
     // Existing accounts signed in through the old issuer (real login path).
     let (operator, _) = login(&pool, &source, "kc-operator", true).await.unwrap();
@@ -92,7 +93,7 @@ async fn issuer_migration_preserves_internal_user_and_rolls_back() {
     assert_eq!(plan.counts.blocking_findings, 1);
     assert_eq!(plan.findings[0].kind, "target_subject_linked_to_other_user");
     assert!(matches!(
-        apply(&pool, &blocked, operator, &plan.plan_digest).await,
+        apply(&pool, &blocked, operator, &plan.plan_digest, &ctx).await,
         Err(MigrationError::Blocked(_))
     ));
     assert_eq!(
@@ -108,11 +109,11 @@ async fn issuer_migration_preserves_internal_user_and_rolls_back() {
     assert_eq!(plan.counts.source_links, 5);
     assert_eq!(plan.counts.unmapped_source_links, 3);
     assert!(matches!(
-        apply(&pool, &request, operator, &"0".repeat(64)).await,
-        Err(MigrationError::DigestMismatch { .. })
+        apply(&pool, &request, operator, &"0".repeat(64), &ctx).await,
+        Err(MigrationError::DigestMismatch)
     ));
     let users_before = user_count(&pool).await;
-    let receipt = apply(&pool, &request, operator, &plan.plan_digest)
+    let receipt = apply(&pool, &request, operator, &plan.plan_digest, &ctx)
         .await
         .unwrap();
     assert_eq!(receipt.linked.len(), 2);
@@ -141,32 +142,88 @@ async fn issuer_migration_preserves_internal_user_and_rolls_back() {
     let again = dry_run(&pool, &request).await.unwrap();
     assert_eq!((again.counts.to_link, again.counts.already_linked), (0, 2));
 
-    // Rollback removes exactly the receipt's links and their sessions.
-    let report = rollback(&pool, &receipt, operator).await.unwrap();
-    assert_eq!(report.unlinked, 2);
+    // User B drops the old issuer link after migrating (existing self-service
+    // unlink). Rolling back B's target link would leave no way back: refused.
+    let source_b: Uuid = sqlx::query_scalar(
+        "SELECT id FROM identity.identity_links WHERE user_id = $1 AND issuer = $2",
+    )
+    .bind(user_b)
+    .bind(&source)
+    .fetch_one(pool.inner())
+    .await
+    .unwrap();
+    let mut tx = pool.inner().begin().await.unwrap();
+    sqlx::query("SELECT set_config('openvietgis.actor_user_id', $1, true)")
+        .bind(user_b.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let unlinked: String = sqlx::query_scalar("SELECT identity.unlink_identity($1, $2)")
+        .bind(user_b)
+        .bind(source_b)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(unlinked, "unlinked");
+
+    // Rollback removes exactly the receipt's eligible links and their sessions.
+    let report = rollback(&pool, &receipt, operator, &ctx).await.unwrap();
+    assert_eq!(report.unlinked, 1);
+    assert_eq!(report.source_link_missing.len(), 1);
+    assert!(!report.complete());
     assert!(authenticate_session(&pool, &session_a).await.is_err());
     assert!(login(&pool, &target, "kd-a", false).await.is_err());
     assert_eq!(
         login(&pool, &source, "kc-a", false).await.unwrap().0,
         user_a
     );
-    let repeat = rollback(&pool, &receipt, operator).await.unwrap();
-    assert_eq!((repeat.unlinked, repeat.not_found.len()), (0, 2));
-
-    // Audit trail exists for each link, unlink and the batch.
-    let audited: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit.audit_events
-         WHERE organization_id IS NULL AND actor_id = $1
-           AND action IN ('identity.migration_link','identity.migration_unlink','identity.migration_batch')",
-    )
-    .bind(operator)
-    .fetch_one(pool.inner())
-    .await
-    .unwrap_or(-1);
-    // The runtime role cannot read platform-level audit rows (tenant RLS);
-    // the owner-level check is done by the qualification script.
-    assert!(
-        audited == 0 || audited == 5,
-        "unexpected audit count {audited}"
+    assert_eq!(
+        login(&pool, &target, "kd-b", false).await.unwrap().0,
+        user_b,
+        "B keeps the only identity it has"
     );
+    let repeat = rollback(&pool, &receipt, operator, &ctx).await.unwrap();
+    assert_eq!(
+        (
+            repeat.unlinked,
+            repeat.not_found.len(),
+            repeat.source_link_missing.len()
+        ),
+        (0, 1, 1)
+    );
+
+    // An edited receipt cannot target the source issuer.
+    let mut forged = receipt;
+    forged.target_issuer = forged.source_issuer.clone();
+    assert!(matches!(
+        rollback(&pool, &forged, operator, &ctx).await,
+        Err(MigrationError::Invalid(_))
+    ));
+    // Audit rows are platform-level; the runtime role cannot read them (RLS).
+    // They are verified with the owner role in the qualification record.
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn inactive_user_blocks_the_migration_plan() {
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let (user, _) = login(&pool, &source, "kc-disabled", true).await.unwrap();
+    sqlx::query("UPDATE identity.users SET status = 'disabled' WHERE id = $1")
+        .bind(user)
+        .execute(pool.inner())
+        .await
+        .unwrap();
+    let plan = dry_run(&pool, &input(&source, &target, &[("kc-disabled", "kd-x")]))
+        .await
+        .unwrap();
+    assert!(!plan.ready);
+    assert_eq!(plan.findings[0].kind, "user_not_active");
+    assert!(plan.to_link.is_empty());
 }

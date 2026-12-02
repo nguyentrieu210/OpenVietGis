@@ -144,11 +144,14 @@ paths:
     post:
       operationId: logoutAllSessions
       description: >-
-        Sign out on every device. Revokes all application sessions of the current user,
-        including Desktop/Mobile native sessions derived from them, and clears this
-        browser's cookie. Audited. Does not end the external identity-provider session
-        and does not delete local Standalone data or encrypted Managed stores; native
-        hosts lock protected data on their next authority check.
+        Sign out on every device. Revokes every browser session of the current user;
+        Desktop/Mobile native sessions issued from those browser sessions stop being
+        accepted because they require an unrevoked parent session. Clears this
+        browser's cookie and is audited. It does not end the external
+        identity-provider (SSO) session, so a device with a live provider cookie can
+        sign in again; it does not revoke QGIS/connector pairing credentials or
+        service principals, and does not delete local Standalone data or encrypted
+        Managed stores (native hosts lock protected data on their next authority check).
       security:
         - sessionCookie: []
       parameters:
