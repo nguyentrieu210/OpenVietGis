@@ -1,7 +1,12 @@
 //! Native `tools/configure_keycloak_e2e_redirect.py` (`configure-keycloak-e2e-redirect`):
 //! ensure the local Keycloak `openvietgis-web` client accepts the isolated E2E callback and
-//! origin. Localhost `http://` only; the admin account comes from
-//! OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER / _PASSWORD with the same development defaults.
+//! origin. Loopback `http://` only. Two guards keep an ssh tunnel to a loopback port from
+//! silently editing a real Keycloak client: `OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=<realm>@<host:port>`
+//! must name the target exactly, and the admin password comes from
+//! OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD (never echoed); only the compose dev Keycloak
+//! (127.0.0.1:18080 or localhost:18080, infra/dev/compose.identity.yaml) falls back to its
+//! documented bootstrap password. The user defaults to OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER or
+//! openvietgis-admin.
 //!
 //! shortcut: a non-string entry inside the client's redirectUris/webOrigins is dropped
 //! when the lists are re-sorted (Keycloak only stores strings there).
@@ -13,7 +18,10 @@ use crate::http_mini;
 use ovg_pyjson::{dumps_with, parse, COMPACT_SORTED, J};
 use std::time::Duration;
 
-const ALLOWED_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+const REALM: &str = "openvietgis";
+/// Port that infra/dev/compose.identity.yaml publishes Keycloak on (127.0.0.1 only).
+const COMPOSE_KEYCLOAK_PORT: u16 = 18080;
+const COMPOSE_ADMIN_PASSWORD: &str = "openvietgis-development-only";
 
 /// `_local_url`: http scheme, exact loopback host with an explicit port, no userinfo and no
 /// wildcard (same strictness as the WHATWG `URL` checks in `tools/native-dev-runtime.mjs`),
@@ -35,21 +43,82 @@ pub fn local_url(value: &str, label: &str) -> Result<String, String> {
     if !scheme.eq_ignore_ascii_case("http") || authority.contains('@') {
         return Err(fail());
     }
-    let (host, port) = match authority.strip_prefix('[') {
+    // IPv6 must be bracketed; an unbracketed host never contains ':' (so ::1:5173 fails).
+    let (host_ok, port) = match authority.strip_prefix('[') {
         Some(inner) => {
             let (host, after) = inner.split_once(']').ok_or_else(fail)?;
-            (host, after.strip_prefix(':'))
+            (host == "::1", after.strip_prefix(':'))
         }
-        None => match authority.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (authority, None),
+        None => match authority.split_once(':') {
+            Some((host, port)) => (is_loopback_name(host), Some(port)),
+            None => (false, None),
         },
     };
-    let port_ok = port.is_some_and(|port| port.parse::<u16>().is_ok_and(|port| port != 0));
-    if !port_ok || !ALLOWED_HOSTS.contains(&host.to_ascii_lowercase().as_str()) {
+    // Digits only: no sign, no whitespace, nonzero u16.
+    let port_ok = port.is_some_and(|port| {
+        !port.is_empty()
+            && port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port != 0)
+    });
+    if !host_ok || !port_ok {
         return Err(fail());
     }
     Ok(value.trim_end_matches('/').to_owned())
+}
+
+fn is_loopback_name(host: &str) -> bool {
+    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost")
+}
+
+/// host:port of a URL accepted by local_url, lower-cased ([::1]:5173 keeps its brackets).
+fn authority_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// The dev Keycloak published by the compose file: loopback name plus its fixed port.
+fn is_compose_keycloak(base: &str) -> bool {
+    let authority = authority_of(base);
+    authority
+        .strip_suffix(&format!(":{COMPOSE_KEYCLOAK_PORT}"))
+        .is_some_and(is_loopback_name)
+}
+
+/// Editing a client needs OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=<realm>@<host:port> naming exactly
+/// the target, so loopback alone (an ssh tunnel to a real server) never suffices.
+pub fn assert_edit_confirmed(
+    base: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let expected = format!("{REALM}@{}", authority_of(base));
+    if get("OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT").as_deref() != Some(expected.as_str()) {
+        return Err(format!(
+            "Refusing to edit Keycloak client redirects: set OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT={expected} to confirm this target"
+        ));
+    }
+    Ok(())
+}
+
+/// Admin account for base; the password is required from the environment except for the
+/// compose dev Keycloak. The returned error never contains a password.
+pub fn admin_credentials(
+    base: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(String, String), String> {
+    let non_empty = |key: &str| get(key).filter(|value| !value.is_empty());
+    let username = non_empty("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER")
+        .unwrap_or_else(|| "openvietgis-admin".to_owned());
+    let password = match non_empty("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD") {
+        Some(password) => password,
+        None if is_compose_keycloak(base) => COMPOSE_ADMIN_PASSWORD.to_owned(),
+        None => {
+            return Err(
+                "OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD is required for this Keycloak target"
+                    .to_owned(),
+            )
+        }
+    };
+    Ok((username, password))
 }
 
 /// `urllib.parse.quote_plus` for form values.
@@ -174,10 +243,9 @@ fn configure(base_url: &str, redirect_uri: &str, web_origin: &str) -> Result<(),
     let base = local_url(base_url, "base_url")?;
     let redirect = local_url(redirect_uri, "redirect_uri")?;
     let origin = local_url(web_origin, "web_origin")?;
-    let username = std::env::var("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER")
-        .unwrap_or_else(|_| "openvietgis-admin".to_owned());
-    let password = std::env::var("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD")
-        .unwrap_or_else(|_| "openvietgis-development-only".to_owned());
+    let get = |key: &str| std::env::var(key).ok();
+    assert_edit_confirmed(&base, &get)?;
+    let (username, password) = admin_credentials(&base, &get)?;
     let mut last_error = String::new();
     for _ in 0..60 {
         match configure_once(&base, &redirect, &origin, &username, &password) {
@@ -245,6 +313,90 @@ mod tests {
             let error = local_url(bad, "redirect_uri").unwrap_err();
             assert!(error.starts_with("redirect_uri must be an http loopback URL"), "{bad}");
         }
+    }
+
+    #[test]
+    fn malformed_ipv6_and_port_spellings_are_refused() {
+        for bad in [
+            "http://::1:5173",
+            "http://::1",
+            "http://[::1]5173",
+            "http://[::1]:+5173",
+            "http://localhost:+5173",
+            "http://localhost:-1",
+            "http://localhost:5173x",
+            "http://localhost:0x1F90",
+            "http://127.0.0.1:65536",
+            "http://127.0.0.1:00",
+            "http://[::1:5173",
+            "http://[127.0.0.1]:5173",
+            "http://[localhost]:5173",
+        ] {
+            assert!(local_url(bad, "x").is_err(), "{bad}");
+        }
+        assert_eq!(local_url("http://[::1]:5173", "x").unwrap(), "http://[::1]:5173");
+    }
+
+    #[test]
+    fn redirect_edit_needs_the_exact_realm_and_target_confirmation() {
+        let base = "http://127.0.0.1:18080";
+        let with = |value: &'static str| {
+            move |key: &str| (key == "OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT").then(|| value.to_owned())
+        };
+        let none = |_: &str| -> Option<String> { None };
+        assert!(assert_edit_confirmed(base, &none)
+            .unwrap_err()
+            .contains("OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=openvietgis@127.0.0.1:18080"));
+        for wrong in [
+            "",
+            "openvietgis",
+            "openvietgis@localhost:18080",
+            "master@127.0.0.1:18080",
+            "openvietgis@127.0.0.1:18081",
+        ] {
+            assert!(assert_edit_confirmed(base, &with(wrong)).is_err(), "{wrong}");
+        }
+        assert_edit_confirmed(base, &with("openvietgis@127.0.0.1:18080")).unwrap();
+        // an ssh tunnel on another loopback port needs its own, exact confirmation
+        assert!(
+            assert_edit_confirmed("http://127.0.0.1:18443", &with("openvietgis@127.0.0.1:18080"))
+                .is_err()
+        );
+        assert_edit_confirmed("http://[::1]:18443", &with("openvietgis@[::1]:18443")).unwrap();
+    }
+
+    #[test]
+    fn admin_password_is_required_except_for_the_compose_dev_keycloak() {
+        let with_password = |key: &str| {
+            (key == "OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD").then(|| "s3cret-value".to_owned())
+        };
+        let none = |_: &str| -> Option<String> { None };
+        assert_eq!(
+            admin_credentials("http://127.0.0.1:18080", &none).unwrap(),
+            (
+                "openvietgis-admin".to_owned(),
+                "openvietgis-development-only".to_owned()
+            )
+        );
+        assert_eq!(
+            admin_credentials("http://localhost:18080", &none).unwrap().1,
+            "openvietgis-development-only"
+        );
+        for base in [
+            "http://127.0.0.1:18443",
+            "http://localhost:8080",
+            "http://[::1]:18080",
+        ] {
+            let error = admin_credentials(base, &none).unwrap_err();
+            assert!(
+                error.contains("OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD is required"),
+                "{base}"
+            );
+        }
+        let (_, password) = admin_credentials("http://127.0.0.1:18443", &with_password).unwrap();
+        assert_eq!(password, "s3cret-value");
+        let error = admin_credentials("http://127.0.0.1:18443", &none).unwrap_err();
+        assert!(!error.contains("s3cret-value") && !error.contains("development-only"));
     }
 
     #[test]

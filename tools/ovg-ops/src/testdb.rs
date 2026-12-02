@@ -272,6 +272,15 @@ pub fn assert_destructive_allowed(
             compose_port.map_or("none".to_owned(), |port| port.to_string())
         ));
     };
+    // A confirmation variable exported in a CI job (or inherited from a shared runner
+    // environment) must not be enough on its own: CI also needs an explicit opt-in.
+    let in_ci = get("CI").is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"));
+    if in_ci && get("OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI").as_deref() != Some("1") {
+        return Err(
+            "Refusing reset in CI (CI=true): also set OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1 if this job really owns the database"
+                .to_owned(),
+        );
+    }
     let expected = format!("{database}@{port}");
     if get("OVG_ALLOW_DESTRUCTIVE_RESET").as_deref() != Some(expected.as_str()) {
         return Err(format!(
@@ -699,6 +708,27 @@ mod tests {
         assert!(error.starts_with("Refusing reset"), "{error}");
         let portless = parse_url("postgresql+psycopg://o:p@localhost/openvietgis").unwrap();
         assert!(assert_destructive_allowed(&portless, &destructive_get(Some("openvietgis@5432"))).is_err());
+    }
+
+    #[test]
+    fn destructive_actions_in_ci_need_an_explicit_opt_in() {
+        let url = parse_url("postgresql+psycopg://o:p@127.0.0.1:54330/openvietgis_test").unwrap();
+        let get = |ci: Option<&'static str>, opt_in: Option<&'static str>| {
+            move |key: &str| match key {
+                "OVG_ALLOW_DESTRUCTIVE_RESET" => Some("openvietgis_test@54330".to_owned()),
+                "CI" => ci.map(str::to_owned),
+                "OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI" => opt_in.map(str::to_owned),
+                _ => None,
+            }
+        };
+        for ci in ["true", "TRUE", "1"] {
+            let error = assert_destructive_allowed(&url, &get(Some(ci), None)).unwrap_err();
+            assert!(error.starts_with("Refusing reset in CI"), "{ci}: {error}");
+            assert!(assert_destructive_allowed(&url, &get(Some(ci), Some("0"))).is_err());
+            assert_destructive_allowed(&url, &get(Some(ci), Some("1"))).unwrap();
+        }
+        assert_destructive_allowed(&url, &get(None, None)).unwrap();
+        assert_destructive_allowed(&url, &get(Some("false"), None)).unwrap();
     }
 
     #[test]
