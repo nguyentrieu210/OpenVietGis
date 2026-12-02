@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 uv sync --locked --project apps/api
 cp .env.example .env  # development-only; tuyệt đối không chép credentials thật
 docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml up -d postgres postgres-test keycloak
-uv run --project apps/api alembic -c apps/api/alembic.ini upgrade head
+pnpm db:migrate  # native ovg-migrate; export the OPENVIETGIS_*DATABASE_URL variables from docs/QUICKSTART.md first
 ```
 
 Sau đó chạy `pnpm dev:api` và `pnpm dev:web` ở hai terminal. Xem README cho các cấu hình/OIDC/port bắt buộc. Nếu test fail tại bootstrap, ghi `BLOCKED` cùng lỗi/log, **không** sửa các guard để ép chạy.

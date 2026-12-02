@@ -19,15 +19,15 @@ cargo run  --locked --manifest-path tools/python-ledger/Cargo.toml -- --root . -
 
 ## Result of this lane
 
-Tracked `.py`: **752 at the pre-retirement ref `3d10cf34` → 658** after round 2 integration (95 deleted; counts recomputed from the merged tree by emulating the ledger rules). 0 unclassified `.py`, 0 stale rules.
+Tracked `.py`: **752 at the pre-retirement ref `3d10cf34` → 655** after round 2 integration and the R029 spike retirement (97 deleted; counts recomputed from the merged tree by emulating the ledger rules). 0 unclassified `.py`, 0 stale rules.
 
 | Class | `.py` files | Meaning |
 |---|---:|---|
-| host-mandated | 13 | QGIS plugin (8), QGIS reference runner (1), plugin regression test (1), MicroStation V8i COM host (3) |
+| host-mandated | 20 | QGIS plugin (8), QGIS reference runner (1), plugin regression test (1), native-QGIS smoke and 6 plugin tests under `tools/` (7), MicroStation V8i COM host (3) |
 | external-engine | 3 | `tests/spec075/verify_*` (independent GDAL/rasterio/PROJ numerics) |
-| unresolved-dependency | 642 | named Rust replacement, caller rewire or owner decision still pending (by lane below) |
+| unresolved-dependency | 632 | named Rust replacement, caller rewire or owner decision still pending (by lane below) |
 
-By area: `apps/api` **477** (FastAPI app, its tests and the Alembic revisions), `modules/house_numbering` 75, `tests/rust-parity` 50, `tools/tests` 10, QGIS plugin 8, `tests/spec065` 7, V8i bridge 5, `fixtures/qgis-parity` 4, `tests/spec075` 4, other 18. By role: test 262, production-runtime 201 (the FastAPI app, retained as the non-default hybrid rollback profile), migration 94, parity-harness 64, host-adapter 13, embedded-worker 10 (the CAD worker bundle), other 14.
+By area: `apps/api` **477** (FastAPI app, its tests and the Alembic revisions), `modules/house_numbering` 75, `tests/rust-parity` 50, `tools/tests` 10, QGIS plugin 8, `tests/spec065` 7, V8i bridge 5, `fixtures/qgis-parity` 4, `tests/spec075` 4, other 18. By role: test 262, production-runtime 201 (the FastAPI app, retained as the non-default hybrid rollback profile), migration 94, parity-harness 63, host-adapter 14, embedded-worker 10 (the CAD worker bundle), other 14.
 
 | Owner lane | Files | What it must do (`next` column in the ledger) |
 |---|---:|---|
@@ -36,18 +36,19 @@ By area: `apps/api` **477** (FastAPI app, its tests and the Alembic revisions), 
 | 03 cad/raster | 12 | 10 embedded CAD workers (E10 residual deferrals) + 2 reference raster workers (golden-pin then delete) |
 | 04 mcp | 0 | Python MCP fully retired in round 2 (28 files plus `e16_mcp.py`, replaced by the native `ovg-mcp-bench`); `ovg-ops bench-e16` is pointed at it by lane 06 |
 | 05 modules | 65 | house-numbering Python module + tests (e15-retention CI and the 72-route contract test still run them; owner decision) |
-| 06 tools | 23 | library modules still imported by the Python API tests, benchmark_runner, QGIS exception files |
-| 08 retirement | 63 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
+| 06 tools | 28 | library modules still imported by the Python API tests, benchmark_runner, QGIS exception files |
+| 08 retirement | 71 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
 
-## Deleted by this lane (3 files, commit `bf6ba582`, reversible)
+## Deleted by this lane (5 files, commits `bf6ba582` and `40a84357`, reversible)
 
 | File | Evidence |
 |---|---|
 | `tools/seed_identity_e2e.py` | Same `UPDATE platform.installation_state` and the same refusals (test environment only, loopback dedicated database, distinct runtime role) are in `tools/native-dev-runtime.mjs seed`; guard tests in `tools/native-dev-runtime.test.mjs`. No workflow, package script or doc entry point called it other than the Playwright configs, which were rewired. |
 | `tools/tests/test_seed_identity_e2e.py` | Covered by the Node guard tests above. |
 | `tools/configure_keycloak_e2e_redirect.py` | Same admin-cli token, client lookup, `redirectUris`/`webOrigins` merge and PUT, localhost-only, 60 retries, now `native-dev-runtime.mjs keycloak-redirect`. |
+| `tools/spike_r029_postgres_cursor.py`, `tools/spike_r029_qgis_commit.py` | No caller, import or doc entry point in `.github`, `tools`, `infra`, `docs`, `package.json`, `tests`, `apps`, `packages`, `integrations` or `modules` (only the frozen `e18.json` inventory and the ledger named them). One-off R029 feasibility probes; the cursor ordering and the commit veto they probed are implemented in the 0041 SQL/Rust and the plugin. |
 
-Not deleted although they look dead: `tools/reset_dev.py` (imported by `tools/test_database.py` and tested by `apps/api/tests/unit/test_reset_safety.py`; `dev:reset` itself no longer calls it) and `tools/run_with_test_database.py` (still wraps `validate:integration` for the Python integration suites). Both go with their last Python consumer.
+Not deleted although it looks dead: `tools/reset_dev.py` (imported by `tools/test_database.py` and tested by `apps/api/tests/unit/test_reset_safety.py`; `dev:reset` itself no longer calls it) which goes with its last Python consumer (`tools/run_with_test_database.py` is already replaced by `ovg-ops run-with-test-database`).
 
 ## Callers wired to native operations
 
@@ -70,7 +71,7 @@ Web, Desktop, Mobile and `client-sdk` sources contain no Python invocation (sear
 
 ## Retained Python and interpreter sites
 
-**host-mandated (13 files).** `integrations/qgis_plugin/` (8): the QGIS plugin API is PyQGIS; logic stays in native services, packaged by `tools/qgis-packager-rust`. `fixtures/qgis-parity/qgis_oracle.py`: runs inside QGIS 3.44's system Python on the real host to capture reference measurements; goldens from it are the pinned evidence. `tests/spec075/test_qgis_regression.py`: tests the plugin modules. `integrations/microstation-v8i-bridge/{bridge.py,windows_com.py,…}` (3): pywin32 COM against a licensed running V8i; port only if a native COM host is qualified. **Exception stated precisely:** these are the only Python paths that must exist even after the native conversion is complete.
+**host-mandated (20 files).** `integrations/qgis_plugin/` (8): the QGIS plugin API is PyQGIS; logic stays in native services, packaged by `tools/qgis-packager-rust`. `fixtures/qgis-parity/qgis_oracle.py`: runs inside QGIS 3.44's system Python on the real host to capture reference measurements; goldens from it are the pinned evidence. `tests/spec075/test_qgis_regression.py`, `tools/smoke_qgis_native.py`, `tools/tests/test_managed_*` and `test_qgis_*`: drive or test the plugin modules. `integrations/microstation-v8i-bridge/{bridge.py,windows_com.py,…}` (3): pywin32 COM against a licensed running V8i; port only if a native COM host is qualified. **Exception stated precisely:** these are the only Python paths that must exist even after the native conversion is complete.
 
 **external-engine (3 files, 7 sites).** `tests/spec075/verify_{kriging,warp}_tiff.py`, `verify_wave1_numerics.py` use GDAL/rasterio/PROJ bindings to check Rust outputs independently; the Rust lock has no GDAL/PROJ binding. `crates/ovg-processing/.../windows_worker.rs` and `crates/ovg-raster-worker/tests/*` (the ignored reference tests) reach a pinned OSGeo4W/Debian GDAL-NumPy interpreter; `.specify/scripts/powershell/common.ps1` is Spec Kit's third-party helper, outside the product runtime. Next: pin goldens captured once from the archived ref, or add a qualified GDAL-backed Rust check.
 
