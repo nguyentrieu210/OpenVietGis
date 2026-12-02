@@ -481,12 +481,18 @@ pub fn request_digest(
 ) -> Result<String, EditError> {
     let mut ops = Vec::with_capacity(operations.len());
     for op in operations {
-        ops.push(json!({
+        let mut entry = json!({
             "op_type": op.op_type.as_str(),
             "feature_id": validate_feature_id(&op.feature_id)?,
             "geometry": op.geometry,
             "properties": op.properties,
-        }));
+        });
+        // Only when present, like base_schema: receipts of requests without a precondition keep
+        // their digests, while a replay under a different precondition is not answered from them.
+        if let Some(expected) = op.expected_feature_revision {
+            entry["expected_feature_revision"] = json!(expected);
+        }
+        ops.push(entry);
     }
     let mut payload = json!({
         "base": base_content_revision,
@@ -773,6 +779,31 @@ pub fn snap(target: Xy, vertices: &[Xy], segments: &[Segment], tolerance: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precondition_changes_the_digest_but_its_absence_does_not() {
+        let op = |expected| EditOperation {
+            op_type: OpType::Update,
+            feature_id: "f1".to_owned(),
+            geometry: None,
+            properties: None,
+            expected_feature_revision: expected,
+        };
+        let digest = |expected| request_digest("base", None, "s", &[op(expected)], None).unwrap();
+        let legacy = sha256_py_json(&json!({
+            "base": "base",
+            "summary": "s",
+            "reverted_from": null,
+            "operations": [{"op_type": "update", "feature_id": "f1",
+                            "geometry": null, "properties": null}],
+        }));
+        assert_eq!(digest(None), legacy);
+        let token = Some(Some(Uuid::from_u128(7)));
+        assert_ne!(digest(token), legacy);
+        assert_ne!(digest(Some(None)), legacy);
+        assert_ne!(digest(token), digest(Some(None)));
+        assert_ne!(digest(token), digest(Some(Some(Uuid::from_u128(8)))));
+    }
 
     #[test]
     fn expected_feature_revision_distinguishes_absent_null_and_token() {
