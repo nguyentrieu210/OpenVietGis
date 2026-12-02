@@ -1,10 +1,10 @@
-//! `ovg-migrate`: SPEC 085 native migration runner CLI (UNVERIFIED: not compiled
-//! or run yet). Nothing is written to a database unless `--apply` is given.
+//! `ovg-migrate`: the SQL migration runner CLI. Nothing is written to a database
+//! unless `--apply` is given.
 //!
 //! ovg-migrate status    [--dir D] [--version-table T]
 //! ovg-migrate plan      [--dir D] [--version-table T] [--target REV]
-//! ovg-migrate upgrade   [--dir D] [--version-table T] [--target REV|head] [--engine native|alembic|auto] [--apply]
-//! ovg-migrate downgrade --target REV|base [--dir D] [--version-table T] [--engine native|alembic|auto] [--apply]
+//! ovg-migrate upgrade   [--dir D] [--version-table T] [--target REV|head] [--apply]
+//! ovg-migrate downgrade --target REV|base [--dir D] [--version-table T] [--apply]
 //! ovg-migrate lock      [--dir D]                     re-pin SQL checksums
 //!
 //! An applied downgrade, `--target base` included, is refused unless
@@ -16,27 +16,22 @@
 //! Only development/test may fall back to OPENVIETGIS_DATABASE_URL / DATABASE_URL, and
 //! only when that URL is the local dev compose database; every other case needs
 //! OPENVIETGIS_MIGRATION_DATABASE_URL.
-//! ovg-migrate verify    [--dir D] [--alembic-versions DIR]
+//! ovg-migrate verify    [--dir D]
 //!
 //! ovg-migrate modules status|upgrade|downgrade [--modules-dir D] [--only KEY]
-//!                       [--target REV|head|base] [--engine native|alembic|auto] [--apply]
+//!                       [--target REV|head|base] [--apply]
 //! ovg-migrate modules lock|verify [--modules-dir D] [--only KEY]
 //!
 //! The owner URL comes from `OPENVIETGIS_MIGRATION_DATABASE_URL` (never printed).
-//! `--engine auto` (the default) follows `default_engine` in `revisions.lock.json`,
-//! which is `native`. `--engine alembic` is the rollback/reference bridge to the
-//! historical Python runner. `modules` runs every official module's own history
-//! after Core (replaces `tools/migrate_official_modules.py`).
+//! `modules` runs every official module's own history after Core.
 
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
-use ovg_storage::migrations::modules::{
-    bridge_args as module_bridge_args, discover, run_module, ModuleMigrations,
-};
+use ovg_storage::migrations::modules::{discover, run_module, ModuleMigrations};
 use ovg_storage::migrations::{
-    alembic_args, database_url_from_env, load_verified, status, validate_table_name, Direction,
-    Lock, Policy, RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
+    database_url_from_env, load_verified, status, validate_table_name, Direction, Lock, Policy,
+    RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
 };
 use sqlx::{Connection, PgConnection};
 
@@ -50,11 +45,6 @@ struct Args {
     version_table: String,
     target: Option<String>,
     apply: bool,
-    engine: String,
-    alembic_ini: String,
-    alembic_bin: String,
-    alembic_versions: Option<PathBuf>,
-    python_bin: String,
     /// `--allow-destructive <database name>`: confirms a downgrade of anything but the local dev compose database.
     allow_destructive: Option<String>,
 }
@@ -79,11 +69,6 @@ fn parse_args() -> Result<Args, String> {
         version_table: DEFAULT_VERSION_TABLE.to_owned(),
         target: None,
         apply: false,
-        engine: "auto".to_owned(),
-        alembic_ini: "apps/api/alembic.ini".to_owned(),
-        alembic_bin: "alembic".to_owned(),
-        alembic_versions: None,
-        python_bin: "python3".to_owned(),
         allow_destructive: None,
     };
     while let Some(flag) = raw.next() {
@@ -98,17 +83,9 @@ fn parse_args() -> Result<Args, String> {
             "--only" => args.only = Some(value),
             "--version-table" => args.version_table = value,
             "--target" => args.target = Some(value),
-            "--engine" => args.engine = value,
-            "--alembic-ini" => args.alembic_ini = value,
-            "--alembic-bin" => args.alembic_bin = value,
-            "--alembic-versions" => args.alembic_versions = Some(PathBuf::from(value)),
-            "--python-bin" => args.python_bin = value,
             "--allow-destructive" => args.allow_destructive = Some(value),
             _ => return Err(format!("unknown option {flag}")),
         }
-    }
-    if !matches!(args.engine.as_str(), "native" | "alembic" | "auto") {
-        return Err("--engine must be native, alembic or auto".into());
     }
     validate_table_name(&args.version_table).map_err(|e| e.to_string())?;
     Ok(args)
@@ -144,58 +121,6 @@ async fn connect(args: &Args) -> Result<(PgConnection, Policy), String> {
     Ok((conn, policy))
 }
 
-/// Authorize an applied bridge downgrade and return the database it was authorized for, in
-/// SQLAlchemy spelling. The bridge cannot plan, so any applied downgrade counts as destructive.
-fn authorize_bridge(args: &Args, direction: Direction) -> Result<Option<String>, String> {
-    if !args.apply || direction != Direction::Down {
-        return Ok(None);
-    }
-    policy_from_env(args)?
-        .authorize_destructive()
-        .map_err(|e| e.to_string())?;
-    let url = database_url_from_env(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
-    let pinned = match url.split_once("://") {
-        Some(("postgres" | "postgresql", rest)) => format!("postgresql+psycopg://{rest}"),
-        _ => url.clone(),
-    };
-    Ok(Some(pinned))
-}
-
-/// Run an external bridge command (no shell involved); a dry run only prints it.
-/// `database_url` pins the child (environment only, never printed): the Python settings also
-/// read `.env`, so without it a downgrade could reach another database than the authorized one.
-fn bridge_command(
-    apply: bool,
-    program: &str,
-    argv: &[String],
-    database_url: Option<&str>,
-) -> Result<(), String> {
-    if !apply {
-        println!("dry run, would execute: {program} {}", argv.join(" "));
-        return Ok(());
-    }
-    let mut command = Command::new(program);
-    command.args(argv);
-    if let Some(url) = database_url {
-        command.env("OPENVIETGIS_MIGRATION_DATABASE_URL", url);
-    }
-    let status = command
-        .status()
-        .map_err(|e| format!("cannot start {program}: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{program} exited with {status}"))
-    }
-}
-
-/// Compatibility bridge: the historical Alembic runner for Core.
-fn bridge(args: &Args, direction: Direction, target: &str) -> Result<(), String> {
-    let url = authorize_bridge(args, direction)?;
-    let argv = alembic_args(&args.alembic_ini, direction, target);
-    bridge_command(args.apply, &args.alembic_bin, &argv, url.as_deref())
-}
-
 fn parse_direction(command: &str) -> Direction {
     if command == "upgrade" {
         Direction::Up
@@ -226,8 +151,7 @@ async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
             for module in &modules {
                 let set = RevisionSet::load_dir(&module.dir).map_err(|e| e.to_string())?;
                 let path = module.dir.join(LOCK_FILE);
-                let previous = Lock::read(&path).ok();
-                let lock = Lock::from_set(&set, previous.as_ref());
+                let lock = Lock::from_set(&set);
                 let mut text = serde_json::to_string_pretty(&lock).map_err(|e| e.to_string())?;
                 text.push('\n');
                 std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -238,9 +162,6 @@ async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
         "verify" => {
             for module in &modules {
                 let (_, lock) = load_verified(&module.dir).map_err(|e| e.to_string())?;
-                if let Some(versions) = &args.alembic_versions {
-                    lock.verify_python(versions).map_err(|e| e.to_string())?;
-                }
                 println!("{}: ok, {} revisions", module.key, lock.revisions.len());
             }
             Ok(())
@@ -258,47 +179,17 @@ async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
             };
             let target_text = args.target.as_deref().unwrap_or(default_target);
             let apply = args.apply && action != "status";
-            let mut conn = None;
+            let (mut conn, policy) = connect(args).await?;
             let mut reports = Vec::new();
             let mut names: Vec<&str> = Vec::new();
             for module in &modules {
-                // Each module follows its own lock's engine unless one was forced.
-                let (_, lock) = load_verified(&module.dir).map_err(|e| e.to_string())?;
-                let engine = if args.engine == "auto" {
-                    lock.default_engine.as_str()
-                } else {
-                    args.engine.as_str()
-                };
-                if engine == "alembic" && action != "status" {
-                    // migrate.py takes no revision: never run further than was asked.
-                    let supported = match direction {
-                        Direction::Up => matches!(target_text, "head" | "heads"),
-                        Direction::Down => target_text == "base",
-                    };
-                    if !supported {
-                        return Err(
-                            "the Alembic module bridge only upgrades to head or downgrades to base"
-                                .into(),
-                        );
-                    }
-                    let url = authorize_bridge(args, direction)?;
-                    let argv = module_bridge_args(&args.modules_dir, &module.key, direction);
-                    bridge_command(args.apply, &args.python_bin, &argv, url.as_deref())?;
-                    continue;
-                }
-                if conn.is_none() {
-                    conn = Some(connect(args).await?);
-                }
-                let Some((conn, policy)) = conn.as_mut() else {
-                    return Err("database connection unavailable".into());
-                };
                 let report = run_module(
-                    conn,
+                    &mut conn,
                     module,
                     direction,
                     &Target::parse(target_text),
                     apply,
-                    policy,
+                    &policy,
                 )
                 .await
                 .map_err(|e| format!("module {}: {e}", module.key))?;
@@ -323,8 +214,7 @@ async fn run() -> Result<(), String> {
         "lock" => {
             let set = RevisionSet::load_dir(&args.dir).map_err(|e| e.to_string())?;
             let path = args.dir.join(LOCK_FILE);
-            let previous = Lock::read(&path).ok();
-            let lock = Lock::from_set(&set, previous.as_ref());
+            let lock = Lock::from_set(&set);
             let mut text = serde_json::to_string_pretty(&lock).map_err(|e| e.to_string())?;
             text.push('\n');
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -333,9 +223,6 @@ async fn run() -> Result<(), String> {
         }
         "verify" => {
             let (_, lock) = load_dir_verified(&args)?;
-            if let Some(versions) = &args.alembic_versions {
-                lock.verify_python(versions).map_err(|e| e.to_string())?;
-            }
             println!(
                 "ok: {} revisions match their pinned checksums",
                 lock.revisions.len()
@@ -369,15 +256,7 @@ async fn run() -> Result<(), String> {
                 (None, Direction::Up) => "head".to_owned(),
                 (None, Direction::Down) => return Err("downgrade requires --target".into()),
             };
-            let (set, lock) = load_dir_verified(&args)?;
-            let engine = if args.engine == "auto" {
-                lock.default_engine.as_str()
-            } else {
-                args.engine.as_str()
-            };
-            if engine == "alembic" {
-                return bridge(&args, direction, &target_text);
-            }
+            let (set, _) = load_dir_verified(&args)?;
             let (mut conn, policy) = connect(&args).await?;
             let report = ovg_storage::migrations::run(
                 &mut conn,
