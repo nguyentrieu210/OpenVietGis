@@ -23,6 +23,16 @@ const MAX_PUBLISH_FEATURES: i64 = 10_000_000;
 pub const CLONE_MAX_FEATURES: i64 = 250_000;
 const CLONE_MAX_SOURCES: i64 = 500;
 const CLONE_MAX_LAYERS: i64 = 2_000;
+/// Admission limits, enforced inside the transaction after the lock is held.
+/// shortcut: counts come from existing rows (publications, lineage) so no table is added;
+/// move to a token bucket if limits must differ per plan.
+const MAX_ORG_OPEN_PUBLICATIONS: i64 = 20;
+const MAX_CLONES_PER_MINUTE: i64 = 3;
+/// Transaction-local timeouts. A waiter that cannot get a lock fails fast and retryably
+/// instead of queueing behind a long publish or clone.
+const LOCK_TIMEOUT_MS: u32 = 5_000;
+const SHORT_STATEMENT_TIMEOUT_MS: u32 = 30_000;
+const LONG_STATEMENT_TIMEOUT_MS: u32 = 120_000;
 static CLONE_KINDS: [&str; 3] = ["manual", "reference_fixture", "derived_processing"];
 static NOT_COPIED: [&str; 6] = [
     "history",
@@ -120,6 +130,9 @@ impl PublishInput {
             {
                 return Err(invalid("INVALID_MANIFEST", "invalid manifest layer"));
             }
+        }
+        if layers.iter().map(|layer| layer.feature_count).sum::<i64>() > MAX_PUBLISH_FEATURES {
+            return Err(invalid("INVALID_MANIFEST", "manifest exceeds the publish feature limit"));
         }
         Ok(())
     }
@@ -221,7 +234,41 @@ pub async fn require_staged_publisher(
     }
 }
 
+/// The partial unique slug index is the backstop for two requests racing for one slug.
+fn slug_conflict(error: sqlx::Error) -> AppError {
+    if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
+        AppError::conflict("PROJECT_SLUG_EXISTS", "a project with this slug already exists")
+    } else {
+        db_error(error)
+    }
+}
+
 impl TenantTx {
+    /// Transaction-local lock and statement timeouts; call before the first lock.
+    async fn limit_waits(&mut self, statement_ms: u32) -> Result<(), AppError> {
+        sqlx::query(
+            "SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)",
+        )
+        .bind(format!("{LOCK_TIMEOUT_MS}ms"))
+        .bind(format!("{statement_ms}ms"))
+        .execute(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Advisory lock on a stable key (org plus project, publication or operation), held to
+    /// the end of the transaction. Unlike a row lock on the organization it blocks only
+    /// requests for the same key, and `lock_timeout` turns contention into a retryable error.
+    async fn advisory(&mut self, key: &str) -> Result<(), AppError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(key)
+            .execute(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     async fn bind_project(&mut self, project_id: Uuid) -> Result<(), AppError> {
         sqlx::query("SELECT set_config('openvietgis.project_id', $1, true)")
             .bind(project_id.to_string())
@@ -293,7 +340,7 @@ impl TenantTx {
         .bind(now)
         .execute(&mut *self.tx)
         .await
-        .map_err(db_error)?;
+        .map_err(slug_conflict)?;
         Ok(id)
     }
 
@@ -341,7 +388,16 @@ impl TenantTx {
     ) -> Result<(Value, bool), AppError> {
         input.validate()?;
         let fingerprint = input.fingerprint()?;
-        self.member(organization_id, true, false).await?;
+        self.limit_waits(SHORT_STATEMENT_TIMEOUT_MS).await?;
+        self.member(organization_id, false, false).await?;
+        self.advisory(&format!(
+            "publish-op:{organization_id}:{}:{}",
+            self.actor_id, input.operation_id
+        ))
+        .await?;
+        // Authority first: a replay must not outlive a revoked membership or permission.
+        self.authorize_new_project(organization_id, input.workspace_id)
+            .await?;
         let replay = sqlx::query(&format!(
             "SELECT {PUBLICATION_COLUMNS} FROM workspace.project_publications
              WHERE organization_id = $1 AND requested_by = $2 AND operation_id = $3 FOR UPDATE"
@@ -362,19 +418,21 @@ impl TenantTx {
             }
             return Ok((publication_wire(&row)?, false));
         }
-        self.authorize_new_project(organization_id, input.workspace_id)
-            .await?;
+        // The only exclusive organization lock, and only for this brief transaction: it
+        // serializes the admission counts and the slug check below, which must be exact.
+        self.member(organization_id, true, false).await?;
         self.abort_expired(organization_id).await?;
-        let open: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM workspace.project_publications
-             WHERE organization_id = $1 AND requested_by = $2 AND status = 'staged'",
+        let (mine, org_open): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE requested_by = $2), count(*)
+             FROM workspace.project_publications
+             WHERE organization_id = $1 AND status = 'staged' AND expires_at > clock_timestamp()",
         )
         .bind(organization_id)
         .bind(self.actor_id)
         .fetch_one(&mut *self.tx)
         .await
         .map_err(db_error)?;
-        if open >= MAX_OPEN_PUBLICATIONS {
+        if mine >= MAX_OPEN_PUBLICATIONS || org_open >= MAX_ORG_OPEN_PUBLICATIONS {
             return Err(AppError::conflict(
                 "TOO_MANY_OPEN_PUBLICATIONS",
                 "commit or abort an open publication first",
@@ -489,11 +547,28 @@ impl TenantTx {
         publication_id: Uuid,
         mut bindings: Vec<LayerBinding>,
     ) -> Result<(Value, bool), AppError> {
-        self.member(organization_id, true, false).await?;
+        self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
+        self.member(organization_id, false, false).await?;
         bindings.sort_by(|a, b| a.local_layer_id.cmp(&b.local_layer_id));
+        // Serializes this publication only; every bound below is checked after this lock.
+        self.advisory(&format!("publication:{organization_id}:{publication_id}"))
+            .await?;
         let row = self.lock_publication(organization_id, publication_id).await?;
         let status: String = row.try_get("status").map_err(db_error)?;
         let project_id: Uuid = row.try_get("project_id").map_err(db_error)?;
+        // Authority is checked on every path, a replay included, before anything recorded
+        // is returned: a revoked or demoted publisher gets the normal refusal.
+        let recorded_workspace: Option<Uuid> = sqlx::query_scalar(
+            "SELECT workspace_id FROM workspace.projects WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(organization_id)
+        .bind(project_id)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| AppError::not_found("publication not found"))?;
+        self.require(organization_id, recorded_workspace, Some(project_id), PROJECT_MANAGE)
+            .await?;
         match status.as_str() {
             "committed" => {
                 let stored = binding_pairs(
@@ -559,10 +634,18 @@ impl TenantTx {
             .get("origin_revision")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        // Bound re-checked here, under the locks, even though staging validated it: the
+        // stored manifest is the authority for how much is scanned below.
+        let total: i64 = layers.iter().map(|layer| layer.feature_count).sum();
+        if total > MAX_PUBLISH_FEATURES || layers.len() > MAX_LAYERS {
+            return Err(invalid(
+                "INVALID_MANIFEST",
+                "the stored manifest exceeds the publish limits",
+            ));
+        }
         let layer_map = self
             .verify_inventory(organization_id, project_id, &layers, &bindings)
             .await?;
-        let total: i64 = layers.iter().map(|layer| layer.feature_count).sum();
 
         // Staged rows do not hold a slug (partial unique index), so a competing project
         // may have taken it since staging; refuse before activation. The index is the
@@ -596,7 +679,7 @@ impl TenantTx {
         .bind(now)
         .execute(&mut *self.tx)
         .await
-        .map_err(db_error)?
+        .map_err(slug_conflict)?
         .rows_affected();
         if activated != 1 {
             return Err(AppError::internal("staged project activation lost a race"));
@@ -716,12 +799,10 @@ impl TenantTx {
                     "a staged source is not valid and ready",
                 ));
             }
-            let (count, digest): (i64, String) = sqlx::query_as(
-                "SELECT count(*)::bigint,
-                        encode(sha256(convert_to(COALESCE(
-                            string_agg(feature_id, chr(10) ORDER BY feature_id COLLATE \"C\"), ''),
-                            'UTF8')), 'hex')
-                 FROM spatial.reference_features
+            // Count first: a source that holds more than declared is refused before the
+            // expensive digest aggregation runs over it.
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*)::bigint FROM spatial.reference_features
                  WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
             )
             .bind(organization_id)
@@ -730,6 +811,23 @@ impl TenantTx {
             .fetch_one(&mut *self.tx)
             .await
             .map_err(db_error)?;
+            let digest: String = if count == declared.feature_count {
+                sqlx::query_scalar(
+                    "SELECT encode(sha256(convert_to(COALESCE(
+                         string_agg(feature_id, chr(10) ORDER BY feature_id COLLATE \"C\"), ''),
+                         'UTF8')), 'hex')
+                     FROM spatial.reference_features
+                     WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
+                )
+                .bind(organization_id)
+                .bind(project_id)
+                .bind(source_id)
+                .fetch_one(&mut *self.tx)
+                .await
+                .map_err(db_error)?
+            } else {
+                String::new()
+            };
             if count != declared.feature_count || digest != declared.ids_sha256 {
                 return Err(AppError::conflict(
                     "PUBLICATION_INVENTORY_MISMATCH",
@@ -760,9 +858,25 @@ impl TenantTx {
         organization_id: Uuid,
         publication_id: Uuid,
     ) -> Result<(Value, bool), AppError> {
-        self.member(organization_id, true, false).await?;
+        self.limit_waits(SHORT_STATEMENT_TIMEOUT_MS).await?;
+        self.member(organization_id, false, false).await?;
+        self.advisory(&format!("publication:{organization_id}:{publication_id}"))
+            .await?;
         let row = self.lock_publication(organization_id, publication_id).await?;
         let status: String = row.try_get("status").map_err(db_error)?;
+        // Same authority as staging, also for the recorded (aborted) answer.
+        let project_id: Uuid = row.try_get("project_id").map_err(db_error)?;
+        let recorded_workspace: Option<Uuid> = sqlx::query_scalar(
+            "SELECT workspace_id FROM workspace.projects WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(organization_id)
+        .bind(project_id)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| AppError::not_found("publication not found"))?;
+        self.require(organization_id, recorded_workspace, Some(project_id), PROJECT_MANAGE)
+            .await?;
         match status.as_str() {
             "aborted" => return Ok((publication_wire(&row)?, false)),
             "committed" => {
@@ -773,7 +887,6 @@ impl TenantTx {
             }
             _ => {}
         }
-        let project_id: Uuid = row.try_get("project_id").map_err(db_error)?;
         self.abort_staged(organization_id, publication_id, project_id, "requested")
             .await?;
         let row = self.publication_row(organization_id, publication_id).await?;
@@ -856,7 +969,44 @@ impl TenantTx {
         source_project: Uuid,
         input: &CloneInput,
     ) -> Result<(Value, bool), AppError> {
-        self.member(organization_id, true, false).await?;
+        // No organization row lock: a clone near the cap runs for a long time and must not
+        // stall every other write in the organization. Contention is per operation and
+        // per organization clone slot, both with a bounded wait.
+        self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
+        self.member(organization_id, false, false).await?;
+        self.advisory(&format!(
+            "clone-op:{organization_id}:{}:{}",
+            self.actor_id, input.operation_id
+        ))
+        .await?;
+        // Authority first, on every path: a replay must not outlive revoked access.
+        sqlx::query("SELECT id FROM workspace.projects WHERE organization_id = $1 AND id = $2 FOR SHARE")
+            .bind(organization_id)
+            .bind(source_project)
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        let scoped: bool = sqlx::query_scalar("SELECT gis_access.scoped($1, $2)")
+            .bind(organization_id)
+            .bind(source_project)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db_error)?;
+        if scoped {
+            return Err(AppError::forbidden(
+                "Thao tác chưa được cấp quyền trong phạm vi GIS",
+            ));
+        }
+        self.project(organization_id, source_project)
+            .await?
+            .filter(|project| matches!(project.status.as_str(), "active" | "archived"))
+            .ok_or_else(|| AppError::not_found("project not found"))?;
+        self.require(organization_id, None, Some(source_project), PROJECT_READ)
+            .await?;
+        self.require(organization_id, None, Some(source_project), PROJECT_SHARE)
+            .await?;
+        self.authorize_new_project(organization_id, input.workspace_id)
+            .await?;
         let replay: Option<(Uuid, Uuid, String)> = sqlx::query_as(
             "SELECT l.project_id, l.origin_project_id, p.slug
              FROM workspace.project_lineage AS l
@@ -880,21 +1030,23 @@ impl TenantTx {
             }
             return Ok((self.clone_wire(organization_id, project_id, false).await?, false));
         }
-        if self.project_guard(organization_id, source_project, true).await? {
-            return Err(AppError::forbidden(
-                "Thao tác chưa được cấp quyền trong phạm vi GIS",
-            ));
+        // Admission, after the replay answer and still before any copying: one clone at a
+        // time per organization (a second waits at most `lock_timeout`, then retries), and
+        // a per-minute budget counted from existing lineage rows under that same lock.
+        self.advisory(&format!("clone-admission:{organization_id}"))
+            .await?;
+        let recent: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM workspace.project_lineage
+             WHERE organization_id = $1 AND relation = 'clone'
+               AND created_at > clock_timestamp() - interval '1 minute'",
+        )
+        .bind(organization_id)
+        .fetch_one(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
+        if recent >= MAX_CLONES_PER_MINUTE {
+            return Err(AppError::rate_limited(Some(60)));
         }
-        self.project(organization_id, source_project)
-            .await?
-            .filter(|project| matches!(project.status.as_str(), "active" | "archived"))
-            .ok_or_else(|| AppError::not_found("project not found"))?;
-        self.require(organization_id, None, Some(source_project), PROJECT_READ)
-            .await?;
-        self.require(organization_id, None, Some(source_project), PROJECT_SHARE)
-            .await?;
-        self.authorize_new_project(organization_id, input.workspace_id)
-            .await?;
         if self.slug_taken(organization_id, &input.slug).await? {
             return Err(AppError::conflict(
                 "PROJECT_SLUG_EXISTS",
@@ -1240,6 +1392,26 @@ mod tests {
         let mut origin = input();
         origin.origin_ref = "a\nb".to_owned();
         assert!(origin.validate().is_err());
+    }
+
+    #[test]
+    fn total_feature_count_is_bounded_not_only_each_layer() {
+        let mut big = input();
+        big.manifest.layers[0].feature_count = MAX_PUBLISH_FEATURES;
+        assert!(big.validate().is_ok());
+        let mut second = big.manifest.layers[0].clone();
+        second.local_layer_id = "more".to_owned();
+        second.feature_count = 1;
+        big.manifest.layers.push(second);
+        assert!(big.validate().is_err());
+    }
+
+    #[test]
+    fn waits_are_bounded_and_ordered() {
+        assert!(LOCK_TIMEOUT_MS < SHORT_STATEMENT_TIMEOUT_MS);
+        assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
+        assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
+        assert!(MAX_CLONES_PER_MINUTE >= 1);
     }
 
     #[test]

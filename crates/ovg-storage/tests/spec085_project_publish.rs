@@ -276,3 +276,140 @@ async fn staged_publication_does_not_hold_the_slug() {
         .unwrap();
     tx.commit().await.unwrap();
 }
+
+// ---- replay authority, admission and bounded waits --------------------------------------
+// Extra variable: OVG085_TEST_OWNER_URL (owner/superuser URL of the SAME disposable database,
+// used only to change the publisher's membership between calls).
+
+fn publish_input(slug: &str, operation: Uuid) -> PublishInput {
+    serde_json::from_value(serde_json::json!({
+        "operation_id": operation, "name": "Replay", "slug": slug, "origin_ref": "local-r",
+        "manifest": {"layers": [{"local_layer_id": "l1", "name": "L1",
+            "feature_count": 0, "ids_sha256": "0".repeat(64)}]},
+    }))
+    .unwrap()
+}
+
+async fn set_membership(owner: &mut PgConnection, org: Uuid, user: Uuid, status: &str, role: &str) {
+    sqlx::query(
+        "UPDATE org.organization_memberships SET status = $3, role = $4
+         WHERE organization_id = $1 AND user_id = $2",
+    )
+    .bind(org)
+    .bind(user)
+    .bind(status)
+    .bind(role)
+    .execute(owner)
+    .await
+    .unwrap();
+}
+
+/// Stage, commit and abort replays must be refused once the publisher lost access, exactly
+/// like a first call, instead of returning the recorded receipt.
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1, a disposable migrated database and OVG085_TEST_OWNER_URL"]
+async fn replays_recheck_membership_and_role() {
+    let f = fixture().await;
+    let mut owner = PgConnection::connect(&env("OWNER_URL")).await.unwrap();
+    let (org, user) = (f.org, f.publisher.0);
+    let (role, status): (String, String) = sqlx::query_as(
+        "SELECT role, status FROM org.organization_memberships
+         WHERE organization_id = $1 AND user_id = $2",
+    )
+    .bind(org)
+    .bind(user)
+    .fetch_one(&mut owner)
+    .await
+    .unwrap();
+    let slug = format!("replay-{}", Uuid::new_v4().simple());
+    let input = publish_input(&slug, Uuid::new_v4());
+    let mut tx = f.tx(f.publisher).await;
+    let (publication, created) = tx.stage_publication(org, &input).await.unwrap();
+    assert!(created);
+    tx.commit().await.unwrap();
+    let publication: Uuid = publication["id"].as_str().unwrap().parse().unwrap();
+
+    // 1. Membership revoked: every replay is refused; nothing recorded is returned.
+    // 2. Demoted to a role without project.manage: refused as well.
+    for (to_status, to_role) in [("revoked", role.as_str()), ("active", "member")] {
+        set_membership(&mut owner, org, user, to_status, to_role).await;
+        let mut tx = f.tx(f.publisher).await;
+        assert!(tx.stage_publication(org, &input).await.is_err(), "stage replay");
+        drop(tx);
+        let mut tx = f.tx(f.publisher).await;
+        assert!(
+            tx.commit_publication(org, publication, vec![]).await.is_err(),
+            "commit replay"
+        );
+        drop(tx);
+        let mut tx = f.tx(f.publisher).await;
+        assert!(tx.abort_publication(org, publication).await.is_err(), "abort replay");
+        drop(tx);
+    }
+    set_membership(&mut owner, org, user, &status, &role).await;
+
+    // Restored: the replay is served again and is a replay, not a second publication.
+    let mut tx = f.tx(f.publisher).await;
+    let (_, created) = tx.stage_publication(org, &input).await.unwrap();
+    assert!(!created);
+    tx.commit().await.unwrap();
+    f.abort(publication).await;
+    // An aborted publication's replay needs the same authority.
+    set_membership(&mut owner, org, user, "revoked", &role).await;
+    let mut tx = f.tx(f.publisher).await;
+    assert!(tx.abort_publication(org, publication).await.is_err());
+    drop(tx);
+    set_membership(&mut owner, org, user, &status, &role).await;
+}
+
+/// Admission is enforced inside the transaction: the (MAX_OPEN_PUBLICATIONS + 1)th open
+/// publication of one actor is refused with its stable code.
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and a disposable migrated database"]
+async fn open_publication_limit_is_enforced_under_the_lock() {
+    let f = fixture().await;
+    let mut open = Vec::new();
+    let mut refused = None;
+    for _ in 0..8 {
+        let input = publish_input(&format!("cap-{}", Uuid::new_v4().simple()), Uuid::new_v4());
+        let mut tx = f.tx(f.publisher).await;
+        match tx.stage_publication(f.org, &input).await {
+            Ok((publication, _)) => {
+                tx.commit().await.unwrap();
+                open.push(publication["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+            }
+            Err(error) => {
+                refused = Some(error);
+                break;
+            }
+        }
+    }
+    assert!(
+        matches!(refused, Some(ovg_core::AppError::Conflict { code: "TOO_MANY_OPEN_PUBLICATIONS", .. })),
+        "the cap must be reached with its stable code"
+    );
+    for publication in open {
+        f.abort(publication).await;
+    }
+}
+
+/// Contention is bounded and retryable: a second request for the same operation, while
+/// the first transaction is still open, fails after `lock_timeout` with a 503-class code,
+/// never a 500, and never blocks the rest of the organization.
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and a disposable migrated database (waits about 5 s)"]
+async fn contention_fails_fast_with_a_retryable_code() {
+    let f = fixture().await;
+    let input = publish_input(&format!("busy-{}", Uuid::new_v4().simple()), Uuid::new_v4());
+    let mut first = f.tx(f.publisher).await;
+    let (publication, _) = first.stage_publication(f.org, &input).await.unwrap();
+    let mut second = f.tx(f.publisher).await;
+    let error = second.stage_publication(f.org, &input).await.unwrap_err();
+    assert!(
+        matches!(error, ovg_core::AppError::ServiceUnavailable { code: "LIFECYCLE_BUSY", .. }),
+        "got {error:?}"
+    );
+    drop(second);
+    first.commit().await.unwrap();
+    f.abort(publication["id"].as_str().unwrap().parse().unwrap()).await;
+}
