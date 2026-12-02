@@ -38,16 +38,19 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    command:
+    # Native Rust runner (SPEC 085), no Python/Alembic: Core to head, then each official
+    # module on its own version table. `--engine alembic` is the rollback bridge only.
+    entrypoint:
       - /bin/sh
       - -ec
+    command:
       - |
-        /app/apps/api/.venv/bin/alembic -c /app/apps/api/alembic.ini upgrade head
-        /app/apps/api/.venv/bin/python /app/tools/migrate_official_modules.py
+        /usr/local/bin/ovg-migrate upgrade --apply --dir /app/apps/api/migrations/sql
+        /usr/local/bin/ovg-migrate modules upgrade --apply --modules-dir /app/modules
+    # Only the owner URL: the runner never needs session secrets or the runtime role URL,
+    # and in production it refuses to fall back to any other database URL.
     environment:
-      <<: *shared
-      OPENVIETGIS_DATABASE_URL: ${RUNTIME_DATABASE_URL:?set restricted SQLAlchemy URL}
-      OPENVIETGIS_RUNTIME_DATABASE_URL: ${RUNTIME_DATABASE_URL:?set restricted SQLAlchemy URL}
+      OPENVIETGIS_ENVIRONMENT: production
       OPENVIETGIS_MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set migration owner URL}
     restart: "no"
 

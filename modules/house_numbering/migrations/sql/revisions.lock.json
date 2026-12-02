@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "default_engine": "alembic",
+  "default_engine": "native",
   "revisions": {
     "hn_0001_house_numbering": {
       "python": "0001_house_numbering.py",

@@ -1,4 +1,9 @@
-"""Apply independent migrations for trusted official modules after Core migrations."""
+"""Apply independent migrations for trusted official modules after Core migrations.
+
+Alembic rollback/reference bridge only (SPEC 085). The default runtime is the native
+`ovg-migrate modules upgrade --apply` (crates/ovg-storage); this script remains for the
+legacy Python test harness and hybrid profiles until they are retired.
+"""
 
 from __future__ import annotations
 

@@ -8,22 +8,35 @@
 //! ovg-migrate lock      [--dir D]                     re-pin SQL checksums
 //! ovg-migrate verify    [--dir D] [--alembic-versions DIR]
 //!
+//! ovg-migrate modules status|upgrade|downgrade [--modules-dir D] [--only KEY]
+//!                       [--target REV|head|base] [--engine native|alembic|auto] [--apply]
+//! ovg-migrate modules lock|verify [--modules-dir D] [--only KEY]
+//!
 //! The owner URL comes from `OPENVIETGIS_MIGRATION_DATABASE_URL` (never printed).
-//! `--engine alembic` is the compatibility bridge to the historical Python
-//! runner; `--engine auto` follows `default_engine` in `revisions.lock.json`.
+//! `--engine auto` (the default) follows `default_engine` in `revisions.lock.json`,
+//! which is `native`. `--engine alembic` is the rollback/reference bridge to the
+//! historical Python runner. `modules` runs every official module's own history
+//! after Core (replaces `tools/migrate_official_modules.py`).
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
+use ovg_storage::migrations::modules::{
+    bridge_args as module_bridge_args, discover, run_module, ModuleMigrations,
+};
 use ovg_storage::migrations::{
-    alembic_args, database_url_from_env, status, validate_table_name, Direction, Lock,
-    RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
+    alembic_args, database_url_from_env, load_verified, status, validate_table_name, Direction,
+    Lock, RevisionSet, Target, DEFAULT_VERSION_TABLE, LOCK_FILE,
 };
 use sqlx::{Connection, PgConnection};
 
 struct Args {
     command: String,
+    /// `modules` only: status | upgrade | downgrade | lock | verify.
+    action: Option<String>,
     dir: PathBuf,
+    modules_dir: PathBuf,
+    only: Option<String>,
     version_table: String,
     target: Option<String>,
     apply: bool,
@@ -31,21 +44,34 @@ struct Args {
     alembic_ini: String,
     alembic_bin: String,
     alembic_versions: Option<PathBuf>,
+    python_bin: String,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut raw = std::env::args().skip(1);
+    let mut raw = std::env::args().skip(1).peekable();
     let command = raw.next().ok_or("missing command")?;
+    let action = if command == "modules" {
+        if !raw.peek().is_some_and(|next| !next.starts_with("--")) {
+            return Err("modules needs status, upgrade, downgrade, lock or verify".into());
+        }
+        raw.next()
+    } else {
+        None
+    };
     let mut args = Args {
         command,
+        action,
         dir: PathBuf::from("apps/api/migrations/sql"),
+        modules_dir: PathBuf::from("modules"),
+        only: None,
         version_table: DEFAULT_VERSION_TABLE.to_owned(),
         target: None,
         apply: false,
-        engine: "native".to_owned(),
+        engine: "auto".to_owned(),
         alembic_ini: "apps/api/alembic.ini".to_owned(),
         alembic_bin: "alembic".to_owned(),
         alembic_versions: None,
+        python_bin: "python3".to_owned(),
     };
     while let Some(flag) = raw.next() {
         if flag == "--apply" {
@@ -55,12 +81,15 @@ fn parse_args() -> Result<Args, String> {
         let value = raw.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--dir" => args.dir = PathBuf::from(value),
+            "--modules-dir" => args.modules_dir = PathBuf::from(value),
+            "--only" => args.only = Some(value),
             "--version-table" => args.version_table = value,
             "--target" => args.target = Some(value),
             "--engine" => args.engine = value,
             "--alembic-ini" => args.alembic_ini = value,
             "--alembic-bin" => args.alembic_bin = value,
             "--alembic-versions" => args.alembic_versions = Some(PathBuf::from(value)),
+            "--python-bin" => args.python_bin = value,
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -77,12 +106,8 @@ fn print<T: serde::Serialize>(value: &T) -> Result<(), String> {
     Ok(())
 }
 
-/// Load the SQL history and require it to match its pinned checksums.
-fn load_verified(args: &Args) -> Result<(RevisionSet, Lock), String> {
-    let set = RevisionSet::load_dir(&args.dir).map_err(|e| e.to_string())?;
-    let lock = Lock::read(&args.dir.join(LOCK_FILE)).map_err(|e| e.to_string())?;
-    lock.verify(&set).map_err(|e| e.to_string())?;
-    Ok((set, lock))
+fn load_dir_verified(args: &Args) -> Result<(RevisionSet, Lock), String> {
+    load_verified(&args.dir).map_err(|e| e.to_string())
 }
 
 async fn connect() -> Result<PgConnection, String> {
@@ -92,21 +117,132 @@ async fn connect() -> Result<PgConnection, String> {
         .map_err(|e| format!("database connect failed: {e}"))
 }
 
-/// Compatibility bridge: the historical Alembic runner, no shell involved.
-fn bridge(args: &Args, direction: Direction, target: &str) -> Result<(), String> {
-    let argv = alembic_args(&args.alembic_ini, direction, target);
-    if !args.apply {
-        println!("dry run, would execute: {} {}", args.alembic_bin, argv.join(" "));
+/// Run an external bridge command (no shell involved); a dry run only prints it.
+fn bridge_command(apply: bool, program: &str, argv: &[String]) -> Result<(), String> {
+    if !apply {
+        println!("dry run, would execute: {program} {}", argv.join(" "));
         return Ok(());
     }
-    let status = Command::new(&args.alembic_bin)
-        .args(&argv)
+    let status = Command::new(program)
+        .args(argv)
         .status()
-        .map_err(|e| format!("cannot start {}: {e}", args.alembic_bin))?;
+        .map_err(|e| format!("cannot start {program}: {e}"))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("alembic exited with {status}"))
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
+/// Compatibility bridge: the historical Alembic runner for Core.
+fn bridge(args: &Args, direction: Direction, target: &str) -> Result<(), String> {
+    let argv = alembic_args(&args.alembic_ini, direction, target);
+    bridge_command(args.apply, &args.alembic_bin, &argv)
+}
+
+fn parse_direction(command: &str) -> Direction {
+    if command == "upgrade" {
+        Direction::Up
+    } else {
+        Direction::Down
+    }
+}
+
+fn selected_modules(args: &Args) -> Result<Vec<ModuleMigrations>, String> {
+    let mut modules = discover(&args.modules_dir).map_err(|e| e.to_string())?;
+    if let Some(only) = &args.only {
+        modules.retain(|m| &m.key == only);
+        if modules.is_empty() {
+            return Err(format!("no migrating module named {only}"));
+        }
+    }
+    Ok(modules)
+}
+
+async fn run_modules(args: &Args, action: &str) -> Result<(), String> {
+    let modules = selected_modules(args)?;
+    if modules.is_empty() {
+        println!("No official module migrations to apply.");
+        return Ok(());
+    }
+    match action {
+        "lock" => {
+            for module in &modules {
+                let set = RevisionSet::load_dir(&module.dir).map_err(|e| e.to_string())?;
+                let path = module.dir.join(LOCK_FILE);
+                let previous = Lock::read(&path).ok();
+                let lock = Lock::from_set(&set, previous.as_ref());
+                let mut text = serde_json::to_string_pretty(&lock).map_err(|e| e.to_string())?;
+                text.push('\n');
+                std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+                println!("{}: pinned {} revisions", module.key, lock.revisions.len());
+            }
+            Ok(())
+        }
+        "verify" => {
+            for module in &modules {
+                let (_, lock) = load_verified(&module.dir).map_err(|e| e.to_string())?;
+                if let Some(versions) = &args.alembic_versions {
+                    lock.verify_python(versions).map_err(|e| e.to_string())?;
+                }
+                println!("{}: ok, {} revisions", module.key, lock.revisions.len());
+            }
+            Ok(())
+        }
+        "status" | "upgrade" | "downgrade" => {
+            let direction = if action == "downgrade" {
+                Direction::Down
+            } else {
+                Direction::Up
+            };
+            let default_target = if direction == Direction::Up {
+                "head"
+            } else {
+                "base"
+            };
+            let target_text = args.target.as_deref().unwrap_or(default_target);
+            let apply = args.apply && action != "status";
+            let mut conn = None;
+            let mut reports = Vec::new();
+            let mut names: Vec<&str> = Vec::new();
+            for module in &modules {
+                // Each module follows its own lock's engine unless one was forced.
+                let (_, lock) = load_verified(&module.dir).map_err(|e| e.to_string())?;
+                let engine = if args.engine == "auto" {
+                    lock.default_engine.as_str()
+                } else {
+                    args.engine.as_str()
+                };
+                if engine == "alembic" && action != "status" {
+                    if direction == Direction::Down && target_text != "base" {
+                        return Err("the Alembic module bridge only downgrades to base".into());
+                    }
+                    let argv = module_bridge_args(&args.modules_dir, &module.key, direction);
+                    bridge_command(args.apply, &args.python_bin, &argv)?;
+                    continue;
+                }
+                if conn.is_none() {
+                    conn = Some(connect().await?);
+                }
+                let Some(conn) = conn.as_mut() else {
+                    return Err("database connection unavailable".into());
+                };
+                let report =
+                    run_module(conn, module, direction, &Target::parse(target_text), apply)
+                        .await
+                        .map_err(|e| format!("module {}: {e}", module.key))?;
+                if report.applied {
+                    names.push(module.key.as_str());
+                }
+                reports.push(serde_json::json!({ "module": module.key, "report": report }));
+            }
+            print(&reports)?;
+            if !names.is_empty() {
+                println!("Official module migrations applied: {}", names.join(", "));
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown modules action {other}")),
     }
 }
 
@@ -125,15 +261,18 @@ async fn run() -> Result<(), String> {
             Ok(())
         }
         "verify" => {
-            let (_, lock) = load_verified(&args)?;
+            let (_, lock) = load_dir_verified(&args)?;
             if let Some(versions) = &args.alembic_versions {
                 lock.verify_python(versions).map_err(|e| e.to_string())?;
             }
-            println!("ok: {} revisions match their pinned checksums", lock.revisions.len());
+            println!(
+                "ok: {} revisions match their pinned checksums",
+                lock.revisions.len()
+            );
             Ok(())
         }
         "status" | "plan" => {
-            let (set, _) = load_verified(&args)?;
+            let (set, _) = load_dir_verified(&args)?;
             let mut conn = connect().await?;
             let target = Target::parse(args.target.as_deref().unwrap_or("head"));
             let report = if args.command == "status" {
@@ -152,17 +291,13 @@ async fn run() -> Result<(), String> {
             print(&report.map_err(|e| e.to_string())?)
         }
         "upgrade" | "downgrade" => {
-            let direction = if args.command == "upgrade" {
-                Direction::Up
-            } else {
-                Direction::Down
-            };
+            let direction = parse_direction(&args.command);
             let target_text = match (&args.target, direction) {
                 (Some(t), _) => t.clone(),
                 (None, Direction::Up) => "head".to_owned(),
                 (None, Direction::Down) => return Err("downgrade requires --target".into()),
             };
-            let (set, lock) = load_verified(&args)?;
+            let (set, lock) = load_dir_verified(&args)?;
             let engine = if args.engine == "auto" {
                 lock.default_engine.as_str()
             } else {
@@ -184,6 +319,10 @@ async fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
             print(&report)
         }
+        "modules" => {
+            let action = args.action.clone().unwrap_or_default();
+            run_modules(&args, &action).await
+        }
         other => Err(format!("unknown command {other}")),
     }
 }
@@ -196,5 +335,16 @@ async fn main() -> ExitCode {
             eprintln!("ovg-migrate: {message}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_and_downgrade_map_to_directions() {
+        assert_eq!(parse_direction("upgrade"), Direction::Up);
+        assert_eq!(parse_direction("downgrade"), Direction::Down);
     }
 }

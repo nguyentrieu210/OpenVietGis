@@ -430,11 +430,11 @@ console.log(report.join("\n"));
 if (args.includes("--lock")) {
   const sha = (text) => crypto.createHash("sha256").update(text.replace(/\r\n/g, "\n"), "utf8").digest("hex");
   const lockPath = path.join(outDir, "revisions.lock.json");
-  let engine = "alembic";
+  let engine = "native";
   try {
     engine = JSON.parse(fs.readFileSync(lockPath, "utf8")).default_engine ?? engine;
   } catch {
-    // first run: keep the conservative default
+    // first run: new lock: native is the Rust-candidate default
   }
   const revisions = {};
   const problems = [];
