@@ -4,6 +4,20 @@ import 'package:http/http.dart' as http;
 import 'scope.dart';
 import 'mobile_transport.dart';
 
+/// `IdentityProviderSummary` of auth-session-api.yaml, for any configured OIDC
+/// provider. Display only: it never selects an endpoint or grants authority.
+final class IdentityProvider {
+ final String id,displayName;
+ final bool existingAccountsOnly;
+ const IdentityProvider._(this.id,this.displayName,this.existingAccountsOnly);
+ static IdentityProvider _parse(Object? row){
+  if(row is! Map)throw StateError('IDENTITY_RESPONSE');
+  final id=row['id'],name=row['display_name'],linked=row['existing_accounts_only']??false;
+  if(id is! String||id.isEmpty||name is! String||linked is! bool)throw StateError('IDENTITY_RESPONSE');
+  return IdentityProvider._(id,name,linked);
+ }
+}
+
 /// Candidate native identity exchange. Only a reviewed browser callback may
 /// supply a grant; this client never opens a browser or reads cookies.
 final class NativeIdentityClient {
@@ -14,9 +28,20 @@ final class NativeIdentityClient {
   if(origin.scheme!='https'||origin.host.isEmpty||origin.userInfo.isNotEmpty||origin.hasQuery||origin.hasFragment||origin.port!=443||origin.path.isNotEmpty&&origin.path!='/')throw ArgumentError('INVALID_ORIGIN');
  }
  void close(){_closed=true;_client.close();}
+ /// Public provider list. Sends no credential.
+ Future<List<IdentityProvider>> providers()async{
+  final value=await _send('GET','auth/providers');
+  if(value is! List)throw StateError('IDENTITY_RESPONSE');
+  return value.map(IdentityProvider._parse).toList(growable:false);
+ }
  Future<Map<String,dynamic>> _request(String operation,{Map<String,dynamic>? payload,String? access})async{
+  final value=await _send(payload!=null||operation=='revoke'?'POST':'GET','mobile/auth/$operation',payload:payload,access:access);
+  if(value is! Map<String,dynamic>)throw StateError('IDENTITY_RESPONSE');
+  return value;
+ }
+ Future<Object?> _send(String method,String path,{Map<String,dynamic>? payload,String? access})async{
   if(_closed)throw StateError('IDENTITY_CLOSED');
-  final req=http.Request(payload!=null||operation=='revoke'?'POST':'GET',origin.replace(path:'/api/v1/mobile/auth/$operation'))
+  final req=http.Request(method,origin.replace(path:'/api/v1/$path'))
    ..followRedirects=false..maxRedirects=0..headers['accept']='application/json';
   if(payload!=null){req.headers['content-type']='application/json';req.body=jsonEncode(payload);}
   if(access!=null)req.headers['authorization']='Bearer $access';
@@ -31,9 +56,7 @@ final class NativeIdentityClient {
    bytes.addAll(part);
   }
   if(_closed)throw StateError('IDENTITY_CLOSED');
-  final value=jsonDecode(utf8.decode(bytes));
-  if(value is! Map<String,dynamic>)throw StateError('IDENTITY_RESPONSE');
-  return value;
+  return jsonDecode(utf8.decode(bytes));
  }
  MobileCredentials _credentials(Map<String,dynamic> data,{required String device,required String organization,required String project,Scope? expected}){
   final sub=data['sub'],session=data['session_id'],access=data['access_token'],refresh=data['refresh_token'],expires=data['expires_in'];
