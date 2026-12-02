@@ -106,6 +106,16 @@ pub struct EditOperation {
     pub geometry: Option<Map<String, Value>>,
     #[serde(default)]
     pub properties: Option<Map<String, Value>>,
+    /// Opt-in per-feature CAS: absent = no check; `null` = the feature has no journaled
+    /// change yet; a UUID = the last changeset that touched it (`feature_versions` token).
+    #[serde(default, deserialize_with = "present_or_null")]
+    pub expected_feature_revision: Option<Option<Uuid>>,
+}
+
+fn present_or_null<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<Uuid>>, D::Error> {
+    Option::<Uuid>::deserialize(d).map(Some)
 }
 
 /// Persisted field identity used for typed attribute validation.
@@ -763,6 +773,31 @@ pub fn snap(target: Xy, vertices: &[Xy], segments: &[Segment], tolerance: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expected_feature_revision_distinguishes_absent_null_and_token() {
+        let parse = |extra: &str| {
+            serde_json::from_str::<EditOperation>(&format!(
+                r#"{{"op_type":"update","feature_id":"f1"{extra}}}"#
+            ))
+        };
+        let token = "6f1c2a3e-0b5d-4f7a-9c1e-2d3b4a5c6d7e";
+        assert_eq!(parse("").unwrap().expected_feature_revision, None);
+        assert_eq!(
+            parse(r#","expected_feature_revision":null"#)
+                .unwrap()
+                .expected_feature_revision,
+            Some(None)
+        );
+        assert_eq!(
+            parse(&format!(r#","expected_feature_revision":"{token}""#))
+                .unwrap()
+                .expected_feature_revision,
+            Some(Some(Uuid::parse_str(token).unwrap()))
+        );
+        assert!(parse(r#","expected_feature_revision":"not-a-token""#).is_err());
+        assert!(parse(r#","expected_feature_revision":7"#).is_err());
+    }
 
     #[test]
     fn python_float_repr() {

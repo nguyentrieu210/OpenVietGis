@@ -813,6 +813,7 @@ async fn push_integration_layer_sync(
             feature_id,
             geometry,
             properties,
+            expected_feature_revision: None,
         });
     }
 

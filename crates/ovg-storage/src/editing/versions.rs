@@ -17,6 +17,30 @@ use super::{db_error, domain::validate_feature_id, EditError, EditScope, Permiss
 pub const MAX_FEATURES: usize = 500;
 
 impl EditScope<'_> {
+    /// The `feature_revision` token of one feature: its latest journaled changeset, by the
+    /// same ordering `feature_versions` reports. `None` = never touched since the baseline.
+    pub(super) async fn journal_feature_token(
+        &mut self,
+        source: Uuid,
+        feature_id: &str,
+    ) -> Result<Option<Uuid>, EditError> {
+        sqlx::query_scalar(
+            "SELECT c.id FROM editing.changeset_operations o
+             JOIN editing.changesets c ON c.organization_id=o.organization_id
+                  AND c.project_id=o.project_id AND c.id=o.changeset_id
+             WHERE o.organization_id=$1 AND o.project_id=$2 AND c.source_id=$3
+               AND o.feature_id=$4
+             ORDER BY c.resulting_catalog_revision DESC LIMIT 1",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(source)
+        .bind(feature_id)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)
+    }
+
     pub async fn feature_versions(
         &mut self,
         source: Uuid,
