@@ -607,6 +607,8 @@ components:
         status: {enum: [archived, active], description: Archive needs every grant revoked first; active restores an archived region}
         valid_from: {type: string, format: date-time}
         valid_until: {type: string, format: date-time}
+        clear_valid_from: {type: boolean, default: false, description: Remove the start of the window; 422 if valid_from is also given}
+        clear_valid_until: {type: boolean, default: false, description: Remove the end of the window; 422 if valid_until is also given}
     AssignRegion:
       type: object
       additionalProperties: false

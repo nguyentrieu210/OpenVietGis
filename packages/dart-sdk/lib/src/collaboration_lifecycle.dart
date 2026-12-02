@@ -474,6 +474,13 @@ final class CollaborationLifecycleClient {
     return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
   }
 
+  /// Current boundary revision first, then every replaced one, newest first.
+  Future<List<Json>> regionHistory(String id) async {
+    _id(id);
+    final v = await _object('GET', _uri([..._regions, id, 'history']));
+    return (v['items'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+  }
+
   Future<Json> createRegion(Json body) => _object('POST', _uri(_regions), write: true, body: body);
 
   Future<Json> updateRegion(String id, Json body) {

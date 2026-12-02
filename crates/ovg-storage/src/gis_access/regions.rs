@@ -52,6 +52,26 @@ pub struct RegionUpdate {
     pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    /// Remove an end of the window (an absent value keeps it, so clearing needs a flag).
+    #[serde(default)]
+    pub clear_valid_from: bool,
+    #[serde(default)]
+    pub clear_valid_until: bool,
+}
+
+type Instant = chrono::DateTime<chrono::Utc>;
+
+/// One end of a validity window after an update: keep, replace or clear, never both.
+fn window_end(
+    current: Option<Instant>,
+    set: Option<Instant>,
+    clear: bool,
+) -> Result<Option<Instant>, EditError> {
+    match (set, clear) {
+        (Some(_), true) => Err(invalid("a window end cannot be both set and cleared")),
+        (_, true) => Ok(None),
+        (set, false) => Ok(set.or(current)),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -258,8 +278,8 @@ pub async fn update(
     .await
     .map_err(db_err)?;
     let window = (
-        input.valid_from.or(valid_from),
-        input.valid_until.or(valid_until),
+        window_end(valid_from, input.valid_from, input.clear_valid_from)?,
+        window_end(valid_until, input.valid_until, input.clear_valid_until)?,
     );
     if matches!(window, (Some(a), Some(b)) if b <= a) {
         return Err(invalid("region validity window is empty"));
@@ -385,7 +405,8 @@ pub async fn update(
         json!({
             "from_revision": revision, "boundary_revision": new_revision,
             "renamed": input.name.is_some(), "archived": archive, "restored": restore,
-            "window_changed": input.valid_from.is_some() || input.valid_until.is_some(),
+            "window_changed": input.valid_from.is_some() || input.valid_until.is_some()
+                || input.clear_valid_from || input.clear_valid_until,
             "rules_moved": moved,
         }),
     )
@@ -677,5 +698,20 @@ mod tests {
         assert!(!valid_text("   ", 160));
         assert!(!valid_text("a\u{0}", 160));
         assert!(!valid_text(&"x".repeat(65), 64));
+    }
+
+    #[test]
+    fn window_end_keeps_replaces_and_clears() {
+        let a = chrono::DateTime::from_timestamp(1_700_000_000, 0);
+        let b = chrono::DateTime::from_timestamp(1_800_000_000, 0);
+        assert_eq!(window_end(a, None, false).unwrap(), a, "absent keeps");
+        assert_eq!(window_end(a, b, false).unwrap(), b, "value replaces");
+        assert_eq!(window_end(a, None, true).unwrap(), None, "flag clears");
+        assert_eq!(window_end(None, None, true).unwrap(), None);
+        assert!(window_end(a, b, true).is_err(), "set and clear together is ambiguous");
+        let update: RegionUpdate =
+            serde_json::from_str(r#"{"expected_boundary_revision":1,"clear_valid_until":true}"#)
+                .unwrap();
+        assert!(update.clear_valid_until && !update.clear_valid_from);
     }
 }

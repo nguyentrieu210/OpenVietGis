@@ -395,6 +395,7 @@ impl EditScope<'_> {
     /// conflict report (intervening edits on the same features, history
     /// continuity). A report grants nothing; merge re-checks atomically.
     pub async fn compare_branch(&mut self, branch: Uuid) -> Result<Value, EditError> {
+        self.authorize(Permission::Read).await?;
         let b = self.load_branch(branch, false).await?;
         let ops = b.operations.as_array().cloned().unwrap_or_default();
         if ops.is_empty() {

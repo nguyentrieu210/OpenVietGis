@@ -247,11 +247,31 @@ export function updateRegion(
   body: {
     expected_boundary_revision: number; name?: string; boundary?: Record<string, unknown>;
     status?: "archived" | "active"; valid_from?: string; valid_until?: string;
+    /** An absent end keeps the current value; set these to remove it. */
+    clear_valid_from?: boolean; clear_valid_until?: boolean;
   },
 ): Promise<{id: string; boundary_revision: number}> {
   return client.request(regionsPath(organization, project) + "/" + encodeURIComponent(region), {
     method: "PATCH", headers: csrf(token), body: JSON.stringify(body),
   });
+}
+
+export interface RegionHistoryItem {
+  boundary_revision: number;
+  current: boolean;
+  name: string;
+  boundary: Record<string, unknown>;
+  valid_from: string | null;
+  valid_until: string | null;
+  replaced_by: string | null;
+  replaced_at: string | null;
+}
+
+/** Current boundary revision first, then every replaced one, newest first. */
+export function listRegionHistory(
+  client: ApiClient, organization: string, project: string, region: string,
+): Promise<{items: RegionHistoryItem[]}> {
+  return client.request(regionsPath(organization, project) + "/" + encodeURIComponent(region) + "/history");
 }
 
 export function assignRegion(
