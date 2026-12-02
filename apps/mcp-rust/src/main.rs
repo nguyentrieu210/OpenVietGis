@@ -20,10 +20,11 @@ use openvietgis_mcp_rust::{PROTOCOLS,strict::Strict};
 /// OVG_MCP_OAUTH_CLIENTS, OVG_OIDC_JWKS_URL, OVG_MCP_FULL_TOOLS) with the same fixed-HTTPS validation.
 struct Config{origin:String,host:String,issuer:String,resource:String,clients:Vec<String>,jwks_url:String,full_tools:bool}
 impl Default for Config{
-    fn default()->Self{Self{origin:ORIGIN.into(),host:"openvietgis.cloud".into(),issuer:ISSUER.into(),resource:RESOURCE.into(),clients:CLIENTS.iter().map(|c|(*c).into()).collect(),jwks_url:JWKS.into(),full_tools:true}}
+    fn default()->Self{Self{origin:ORIGIN.into(),host:"openvietgis.cloud".into(),issuer:ISSUER.into(),resource:RESOURCE.into(),clients:CLIENTS.iter().map(|c|(*c).into()).collect(),jwks_url:JWKS.into(),full_tools:false}}
 }
 static CONFIG:std::sync::OnceLock<Config>=std::sync::OnceLock::new();
-fn cfg()->&'static Config{CONFIG.get_or_init(Config::default)}
+// Fail closed: the unit-test profile alone opts into the full tool set (production reads OVG_MCP_FULL_TOOLS in main).
+fn cfg()->&'static Config{CONFIG.get_or_init(||Config{full_tools:cfg!(test),..Config::default()})}
 /// `(origin, host[:port], path)` of a fixed HTTPS URL: no credentials, query or fragment.
 fn fixed_https(value:&str)->Result<(String,String,String),String>{
     let url=reqwest::Url::parse(value).map_err(|_|"OIDC issuer and MCP resource must be fixed HTTPS URLs".to_string())?;
@@ -51,8 +52,8 @@ impl Config{
             if u!=public&&!(c.issuer==ISSUER&&u==JWKS){return Err("Unexpected internal Keycloak JWKS endpoint".into())}
             c.jwks_url=u;
         }
-        // Restricted profile (live view/selection/navigate only) is explicit opt-out; the default keeps every native tool.
-        c.full_tools=var("OVG_MCP_FULL_TOOLS").as_deref()!=Some("0");
+        // Same as the retired Python server: the full tool set only when the variable is exactly "1"; otherwise live view/selection/navigate only.
+        c.full_tools=std::env::var("OVG_MCP_FULL_TOOLS").as_deref()==Ok("1");
         Ok(c)
     }
 }
@@ -861,7 +862,8 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         for bad in ["http://x.example/mcp","https://u@x.example/mcp","https://x.example/mcp?q=1","https://x.example/mcp#f","not a url"]{assert!(fixed_https(bad).is_err(),"{bad}");}
         let(origin,host,path)=fixed_https("https://mcp.example:8443/mcp").unwrap();
         assert_eq!((origin.as_str(),host.as_str(),path.as_str()),("https://mcp.example:8443","mcp.example:8443","/mcp"));
-        assert!(cfg().full_tools&&cfg().clients.len()==2,"tests run with the canonical default profile");
+        assert!(Config::default().clients.len()==2&&!Config::default().full_tools,"production default is the restricted profile");
+        assert!(cfg().full_tools,"unit tests opt into the full tool set explicitly");
         assert_eq!(LIVE_TOOLS.len(),3);
     }
     // Ported from the retired Python test_same_origin_identity_and_restricted_scope (session-cookie boundary).

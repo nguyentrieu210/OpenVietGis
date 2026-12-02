@@ -9,6 +9,7 @@ Wants=network-online.target
 Type=simple
 User=openvietgis-mcp
 Group=openvietgis-mcp
+# Tool profile: restricted (live view/selection/navigate only) unless the env file sets OVG_MCP_FULL_TOOLS=1 exactly.
 # Variables (no secrets in this file): see native.env.example. Put real values in a root-owned 0600 EnvironmentFile.
 EnvironmentFile=/etc/openvietgis/mcp.env
 ExecStart=/opt/openvietgis/bin/openvietgis-mcp-rust

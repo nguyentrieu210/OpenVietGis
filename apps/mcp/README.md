@@ -71,4 +71,4 @@ The Python adapter was retired from this tree; the reference source remains in G
 (partner plugin host and loopback relay, port 9186), and the operator tools `ovg-mcp-probe` (one tool call
 through `ovg-mcp-live`), `ovg-mcp-verify` (`live-contract`, `keycloak-token`) and `ovg-mcp-parity`
 (frozen-contract drift report). This directory keeps only the non-Python assets: `plugin/`, `web/`,
-`deploy/` and the browser smoke scripts. Variable names: `apps/mcp-rust/deploy/native.env.example`.
+`deploy/` and the browser smoke scripts. Variable names: `apps/mcp-rust/deploy/native.env.example`. The HTTP service exposes only the three live tools unless `OVG_MCP_FULL_TOOLS=1` (exactly).

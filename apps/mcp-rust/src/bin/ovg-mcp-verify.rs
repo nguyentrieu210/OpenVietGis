@@ -8,7 +8,7 @@
 //!       presents the token to the local native MCP resource (openvietgis.cloud resolved to
 //!       127.0.0.1:443); acceptance proves signature, issuer, resource audience, azp, scope and
 //!       lifetime in the SAME verifier that serves production, then checks the tools/list surface.
-//!       OVG_EXPECT_FULL_TOOLS=1 expects every native tool, otherwise only the three live tools.
+//!       OVG_EXPECT_FULL_TOOLS=1 expects every native tool (service run with OVG_MCP_FULL_TOOLS=1), otherwise only the three live tools.
 //! UNVERIFIED: not compiled or run.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use openvietgis_mcp_rust::tools::Registry;

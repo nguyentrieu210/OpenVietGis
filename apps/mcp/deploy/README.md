@@ -10,8 +10,8 @@
 4. Run a single non-root process of the native `openvietgis-mcp-rust` binary on loopback port 9188
    (unit example: `apps/mcp-rust/deploy/openvietgis-mcp.service.example`). Set the variables of
    `remote.env.example` (OVG_OIDC_ISSUER, OVG_MCP_RESOURCE, OVG_MCP_OAUTH_CLIENTS, OVG_OIDC_JWKS_URL) through
-   the service environment, no provider secrets are required by the resource server. OVG_MCP_FULL_TOOLS=0 selects the
-   restricted live-only tool profile; OVG_MCP_LISTEN must stay loopback. Verify loopback Core API 8019 is the trusted service.
+   the service environment, no provider secrets are required by the resource server. The default is the restricted
+   live-only tool profile, OVG_MCP_FULL_TOOLS=1 (exactly) enables every native tool, as the retired Python server did; OVG_MCP_LISTEN must stay loopback. Verify loopback Core API 8019 is the trusted service.
 5. Add reviewed Nginx locations (`apps/mcp-rust/deploy/nginx.mcp.locations.example.conf`) in canonical openvietgis.cloud HTTPS configuration; define
    appropriate per-source request zones and monitor quotas. Test configuration and rollback before
    reload. Do not add /mcp to the legacy host. TLS and DNS already exist; not enabled by this branch.
