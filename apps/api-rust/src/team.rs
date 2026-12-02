@@ -54,6 +54,11 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route(&format!("{BASE}/edit-locks"), get(leases).post(acquire))
         .route(&format!("{BASE}/edit-locks/release"), post(release))
+        .route(&format!("{BASE}/edit-locks/batch"), post(acquire_set))
+        .route(
+            &format!("{BASE}/edit-locks/batch/release"),
+            post(release_set),
+        )
         .route(&format!("{BASE}/reviews"), get(reviews).post(create_review))
         .route(
             &format!("{BASE}/reviews/{{review_id}}/comments"),
@@ -419,6 +424,52 @@ async fn release(
     let (mut scope, body) = lease_scope(&state, &ids, request).await?;
     let result = scope
         .release_edit_lease(body.source_id, &body.feature_id, body.token)
+        .await?;
+    finish(scope, result, StatusCode::OK).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaseSetBody {
+    source_id: Uuid,
+    feature_ids: Vec<String>,
+    token: Uuid,
+}
+
+async fn lease_set_scope<'a>(
+    state: &'a AppState,
+    ids: &(String, String),
+    request: Request,
+) -> Result<(EditScope<'a>, LeaseSetBody), Failure> {
+    let (actor, scope, body) = write_scope(state, ids, request).await?;
+    let body: LeaseSetBody = decode(body)?;
+    for feature in &body.feature_ids {
+        feature_length(feature)?;
+    }
+    Ok((human(&actor, scope)?, body))
+}
+
+/// SPEC 085 feature-set lease: all-or-nothing for up to 100 features (Rust-only; no FastAPI twin).
+async fn acquire_set(
+    State(state): State<AppState>,
+    Path(ids): Ids,
+    request: Request,
+) -> Result<Response, Failure> {
+    let (mut scope, body) = lease_set_scope(&state, &ids, request).await?;
+    let result = scope
+        .acquire_edit_lease_set(body.source_id, &body.feature_ids, body.token)
+        .await?;
+    finish(scope, result, StatusCode::OK).await
+}
+
+async fn release_set(
+    State(state): State<AppState>,
+    Path(ids): Ids,
+    request: Request,
+) -> Result<Response, Failure> {
+    let (mut scope, body) = lease_set_scope(&state, &ids, request).await?;
+    let result = scope
+        .release_edit_lease_set(body.source_id, &body.feature_ids, body.token)
         .await?;
     finish(scope, result, StatusCode::OK).await
 }

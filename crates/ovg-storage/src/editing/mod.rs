@@ -30,6 +30,11 @@ use domain::{
     validate_feature_id, validate_operation_id, FieldDef,
 };
 pub use domain::{snap, EditError, EditOperation, OpType};
+pub use rebase::MAX_OPERATIONS as REBASE_MAX_OPERATIONS;
+pub use versions::MAX_FEATURES as FEATURE_VERSIONS_MAX_FEATURES;
+
+/// Most operations one changeset commit may carry (the commit path enforces this).
+pub const COMMIT_MAX_OPERATIONS: usize = 2000;
 
 use crate::collaboration::{self, Activity, ActivityPosition};
 use crate::{DbPool, TenantTransaction};
@@ -901,6 +906,7 @@ impl<'a> EditScope<'a> {
                 feature_id,
                 geometry,
                 properties,
+                expected_feature_revision: None,
             });
         }
         let source_id = target["source_id"]
@@ -1261,10 +1267,10 @@ impl<'a> EditScope<'a> {
         } else {
             summary
         };
-        if request.operations.len() > 2000 {
+        if request.operations.len() > COMMIT_MAX_OPERATIONS {
             return Err(EditError::validation(
                 "CHANGESET_TOO_LARGE",
-                "changeset exceeds maximum 2000 operations",
+                format!("changeset exceeds maximum {COMMIT_MAX_OPERATIONS} operations"),
             ));
         }
         let digest = request_digest(
@@ -1487,6 +1493,29 @@ impl<'a> EditScope<'a> {
                     "DUPLICATE_FEATURE_OP",
                     format!("duplicate feature_id '{fid}' in same changeset"),
                 ));
+            }
+            if let Some(expected) = op.expected_feature_revision {
+                // Same exposure rule as feature_versions: a revision token can reveal
+                // changes to features outside a scoped member's grants.
+                if self.scoped {
+                    return Err(EditError::forbidden(
+                        "GIS_SCOPE_DENIED",
+                        "feature revision preconditions require unrestricted project edit permission",
+                    ));
+                }
+                // The source row is locked FOR UPDATE above, so no commit can interleave.
+                let actual = self.journal_feature_token(source_id, &fid).await?;
+                if actual != expected {
+                    return Err(EditError::conflict(
+                        "FEATURE_REVISION_CONFLICT",
+                        format!("feature '{fid}' changed since the expected revision"),
+                    )
+                    .with_details(json!({
+                        "feature_id": fid,
+                        "expected_feature_revision": expected,
+                        "current_feature_revision": actual,
+                    })));
+                }
             }
             let current = sqlx::query(
                 "SELECT attributes, ST_AsEWKB(geometry) AS geom_wkb

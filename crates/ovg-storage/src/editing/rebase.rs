@@ -32,7 +32,7 @@ impl Policy {
         }
     }
 }
-const MAX_OPERATIONS: usize = 32;
+pub const MAX_OPERATIONS: usize = 32;
 const MAX_HISTORY: usize = 128;
 const MAX_SNAPSHOTS: usize = 256;
 const MAX_ATTRIBUTE_BYTES: usize = 32768;

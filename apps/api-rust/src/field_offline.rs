@@ -608,6 +608,7 @@ async fn sync_outbox(
             feature_id: feature_id.clone(),
             geometry,
             properties,
+            expected_feature_revision: None,
         });
     }
 
