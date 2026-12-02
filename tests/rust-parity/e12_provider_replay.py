@@ -484,8 +484,8 @@ def record_case(driver, web, transport, provider, case):
     if not stdout.getvalue():
         raise FixtureError(f"no archived driver output for {case.family}/{case.name}")
     evidence = {**driver_result(stdout.getvalue()), "calls": calls}
-    if case.must_succeed:
-        assert evidence["status"] == 200, f"{case.family}/{case.name}: {evidence}"
+    if case.must_succeed and evidence["status"] != 200:
+        raise FixtureError(f"{case.family}/{case.name}: {evidence}")
     replay = {
         "name": f"{case.family}/{case.name}",
         "family": case.family,
@@ -566,6 +566,8 @@ def generate(repo, out):
             record_case(driver, web, transport, provider, case)
             for case in fixtures(web, raster, cog, pack)
         ]
+        if not pairs:
+            raise FixtureError("the E12 oracle generated no replay cases")
         entries = {case["name"]: result for case, result in pairs}
         if len(entries) != len(pairs):
             raise ValueError("duplicate E12 case name")
@@ -623,6 +625,8 @@ def diff(left, right, path="entry"):
 def compare(out, native):
     reference = json.loads((out / "reference.json").read_bytes())
     candidates = json.loads(native.read_bytes())
+    if not reference or not candidates:
+        raise FixtureError("the E12 comparison requires reference and native results")
     if reference.keys() != candidates.keys():
         raise ValueError(
             f"case sets differ: {sorted(reference.keys() ^ candidates.keys())}"
