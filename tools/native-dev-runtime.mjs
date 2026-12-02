@@ -14,6 +14,8 @@
 // OPENVIETGIS_MIGRATION_DATABASE_URL (else OPENVIETGIS_DATABASE_URL); the runtime URL is
 // OPENVIETGIS_RUNTIME_DATABASE_URL (else OPENVIETGIS_DATABASE_URL). Only loopback development/test databases
 // are touched; anything else is refused before a connection is made.
+// Binaries: target/debug/ovg-migrate and target/debug/openvietgis-api-rust are used when present (CI downloads
+// the latter); override with OVG_MIGRATE_BINARY / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -103,7 +105,14 @@ export function targets(args, { owner: needOwner = true, runtime: needRuntime = 
   return { owner, runtime };
 }
 
-const cargoRun = (pkg, bin, extra) => ["cargo", ["run", "--locked", "-q", "-p", pkg, "--bin", bin, "--", ...extra]];
+/** A binary already built by CI or the developer (target/debug) is used as is; otherwise cargo builds and runs it. */
+function nativeCommand(pkg, bin, extra, override) {
+  const exe = process.platform === "win32" ? `${bin}.exe` : bin;
+  const prebuilt = override ? resolve(root, override) : join(root, "target", "debug", exe);
+  if (existsSync(prebuilt)) return [prebuilt, extra];
+  if (override) fail(`${override} does not exist`);
+  return ["cargo", ["run", "--locked", "-q", "-p", pkg, "--bin", bin, "--", ...extra]];
+}
 
 function run(command, argv, env, input) {
   const result = spawnSync(command, argv, { cwd: root, env, stdio: input ? ["pipe", "inherit", "inherit"] : "inherit", input });
@@ -131,7 +140,7 @@ function migrate(owner, direction) {
   const ordered = direction === "down" ? [...plan].reverse() : plan;
   for (const { dir, table } of ordered) {
     const target = direction === "down" ? ["downgrade", "--target", "base"] : ["upgrade", "--target", "head"];
-    const [cmd, argv] = cargoRun("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"]);
+    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BINARY);
     run(cmd, argv, env);
   }
 }
@@ -178,8 +187,7 @@ function serve(args, runtime) {
     OPENVIETGIS_DATABASE_URL: runtime.href,
     OPENVIETGIS_ARTIFACT_STORE_DIR: process.env.OPENVIETGIS_ARTIFACT_STORE_DIR ?? artifacts,
   };
-  const binary = process.env.OPENVIETGIS_RUST_TEST_BINARY;
-  const [cmd, argv] = binary ? [resolve(root, binary), []] : ["cargo", ["run", "--locked", "-q", "-p", "openvietgis-api-rust", "--bin", "openvietgis-api-rust"]];
+  const [cmd, argv] = nativeCommand("openvietgis-api-rust", "openvietgis-api-rust", [], process.env.OPENVIETGIS_RUST_TEST_BINARY);
   const child = spawn(cmd, argv, { cwd: root, env, stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
