@@ -1,0 +1,1014 @@
+//! SPEC 085 native SQL migration runner: the Rust replacement candidate for the
+//! Alembic runner in `apps/api/migrations` (UNVERIFIED: not compiled or run yet).
+//!
+//! Compatibility contract with Alembic (so an existing database continues from
+//! its current revision and `alembic` can still take over):
+//! - the version table keeps Alembic's layout (`version_num VARCHAR(32)` primary
+//!   key `<table>_pkc`) and the same head-set semantics, including merge and
+//!   branch revisions (several rows while branches are open);
+//! - one transaction for the whole run (Alembic's default
+//!   `transaction_per_migration = false`); any failing statement rolls back
+//!   every revision and the version rows together;
+//! - revision IDs, `down_revision` ancestry and the upgrade/downgrade pairs are
+//!   preserved one-to-one from the Python history. Each revision is the files
+//!   `<stem>.up.sql` and `<stem>.down.sql`, with a `-- revision:` header
+//!   (`-- down_revision:` on the up file, comma separated for merges).
+//!
+//! Safety: SQL files are pinned by SHA-256 in `revisions.lock.json`, unknown
+//! database revisions are refused, and writes need an explicit `apply`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection, Row};
+
+pub const DEFAULT_VERSION_TABLE: &str = "alembic_version";
+pub const LOCK_FILE: &str = "revisions.lock.json";
+/// Alembic's `version_num` column width.
+pub const MAX_REVISION_ID_LEN: usize = 32;
+const MAX_SQL_BYTES: u64 = 4 * 1024 * 1024;
+const RUNTIME_ROLE: &str = "openvietgis_runtime";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationError(String);
+
+impl MigrationError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl fmt::Display for MigrationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MigrationError {}
+
+impl From<sqlx::Error> for MigrationError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::new(format!("database error: {error}"))
+    }
+}
+
+pub type Result<T> = std::result::Result<T, MigrationError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Up,
+    Down,
+}
+
+/// Where a run should end (Alembic's `head`, `heads`, `base` or a revision ID).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Head,
+    Heads,
+    Base,
+    Revision(String),
+}
+
+impl Target {
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "head" => Self::Head,
+            "heads" => Self::Heads,
+            "base" => Self::Base,
+            other => Self::Revision(other.to_owned()),
+        }
+    }
+}
+
+/// One revision: Alembic `upgrade()` as `up_sql`, `downgrade()` as `down_sql`.
+#[derive(Clone, Debug)]
+pub struct Revision {
+    /// File stem; breaks ties between independent branches deterministically.
+    pub stem: String,
+    pub id: String,
+    pub down: Vec<String>,
+    pub up_sql: String,
+    pub down_sql: String,
+    pub up_sha256: String,
+    pub down_sha256: String,
+}
+
+/// CRLF-normalised so checksums do not depend on Git's line-ending conversion.
+pub fn normalize(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+pub fn sha256_hex(text: &str) -> String {
+    format!("{:x}", Sha256::digest(normalize(text).as_bytes()))
+}
+
+fn header_value(sql: &str, key: &str) -> Option<String> {
+    let prefix = format!("-- {key}:");
+    for line in sql.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.starts_with("--") {
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix(&prefix) {
+            return Some(rest.trim().to_owned());
+        }
+    }
+    None
+}
+
+fn validate_id(id: &str) -> Result<()> {
+    let ok = !id.is_empty()
+        && id.len() <= MAX_REVISION_ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(MigrationError::new(format!(
+            "revision id {id:?} must be 1-{MAX_REVISION_ID_LEN} chars of [a-z0-9_]"
+        )))
+    }
+}
+
+/// A migration must not end the surrounding transaction or use psql meta commands.
+fn check_script(id: &str, sql: &str) -> Result<()> {
+    // An unfinished draft from tools/alembic_to_sql.mjs must never run.
+    if sql.contains("TODO(flagged)") || sql.contains("{{TODO:") {
+        return Err(MigrationError::new(format!(
+            "revision {id}: unfinished converter draft (TODO marker)"
+        )));
+    }
+    for line in sql.lines() {
+        let word = line.trim().trim_end_matches(';').trim().to_ascii_uppercase();
+        let bad = line.trim_start().starts_with('\\')
+            || matches!(
+                word.as_str(),
+                "COMMIT" | "ROLLBACK" | "ABORT" | "START TRANSACTION" | "BEGIN TRANSACTION"
+            )
+            || line.trim().eq_ignore_ascii_case("BEGIN;");
+        if bad {
+            return Err(MigrationError::new(format!(
+                "revision {id}: transaction control or psql meta command is not allowed"
+            )));
+        }
+    }
+    Ok(())
+}
+
+impl Revision {
+    pub fn parse(stem: &str, up: &str, down: &str) -> Result<Self> {
+        let up_sql = normalize(up);
+        let down_sql = normalize(down);
+        let id = header_value(&up_sql, "revision")
+            .ok_or_else(|| MigrationError::new(format!("{stem}.up.sql lacks `-- revision:`")))?;
+        validate_id(&id)?;
+        if header_value(&down_sql, "revision").as_deref() != Some(id.as_str()) {
+            return Err(MigrationError::new(format!(
+                "{stem}.down.sql `-- revision:` must equal {id}"
+            )));
+        }
+        let parents = header_value(&up_sql, "down_revision").ok_or_else(|| {
+            MigrationError::new(format!("{stem}.up.sql lacks `-- down_revision:`"))
+        })?;
+        let down_ids: Vec<String> = if parents == "none" {
+            Vec::new()
+        } else {
+            parents.split(',').map(|p| p.trim().to_owned()).collect()
+        };
+        check_script(&id, &up_sql)?;
+        check_script(&id, &down_sql)?;
+        Ok(Self {
+            stem: stem.to_owned(),
+            up_sha256: sha256_hex(&up_sql),
+            down_sha256: sha256_hex(&down_sql),
+            id,
+            down: down_ids,
+            up_sql,
+            down_sql,
+        })
+    }
+}
+
+/// Planned change of the version table: which rows go, which rows appear.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Step {
+    pub revision: String,
+    pub direction: Direction,
+    pub sha256: String,
+    pub remove: Vec<String>,
+    pub add: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Plan {
+    pub before: BTreeSet<String>,
+    pub steps: Vec<Step>,
+    pub after: BTreeSet<String>,
+}
+
+/// The revision DAG (Alembic's script directory).
+#[derive(Debug)]
+pub struct RevisionSet {
+    by_id: BTreeMap<String, Revision>,
+    children: BTreeMap<String, Vec<String>>,
+    /// Topological order, parents first; ties broken by file stem.
+    order: Vec<String>,
+}
+
+impl RevisionSet {
+    pub fn new(revisions: Vec<Revision>) -> Result<Self> {
+        if revisions.is_empty() {
+            return Err(MigrationError::new("no revisions found"));
+        }
+        let mut by_id = BTreeMap::new();
+        for revision in revisions {
+            validate_id(&revision.id)?;
+            let id = revision.id.clone();
+            if by_id.insert(id.clone(), revision).is_some() {
+                return Err(MigrationError::new(format!("duplicate revision {id}")));
+            }
+        }
+        let mut children: BTreeMap<String, Vec<String>> =
+            by_id.keys().map(|id| (id.clone(), Vec::new())).collect();
+        for revision in by_id.values() {
+            let mut seen = BTreeSet::new();
+            for parent in &revision.down {
+                if parent == &revision.id || !by_id.contains_key(parent) || !seen.insert(parent) {
+                    return Err(MigrationError::new(format!(
+                        "revision {} has an unknown, repeated or self parent {parent}",
+                        revision.id
+                    )));
+                }
+                if let Some(kids) = children.get_mut(parent) {
+                    kids.push(revision.id.clone());
+                }
+            }
+        }
+        let mut indegree: BTreeMap<String, usize> = by_id
+            .values()
+            .map(|r| (r.id.clone(), r.down.len()))
+            .collect();
+        let mut ready: BTreeSet<(String, String)> = by_id
+            .values()
+            .filter(|r| r.down.is_empty())
+            .map(|r| (r.stem.clone(), r.id.clone()))
+            .collect();
+        let mut order = Vec::with_capacity(by_id.len());
+        while let Some((_, id)) = ready.pop_first() {
+            for kid in children.get(&id).into_iter().flatten() {
+                if let (Some(degree), Some(child)) = (indegree.get_mut(kid), by_id.get(kid)) {
+                    *degree -= 1;
+                    if *degree == 0 {
+                        ready.insert((child.stem.clone(), child.id.clone()));
+                    }
+                }
+            }
+            order.push(id);
+        }
+        if order.len() != by_id.len() {
+            return Err(MigrationError::new("revision graph contains a cycle"));
+        }
+        Ok(Self {
+            by_id,
+            children,
+            order,
+        })
+    }
+
+    /// Read every `*.up.sql` / `*.down.sql` pair in `dir`.
+    pub fn load_dir(dir: &Path) -> Result<Self> {
+        let io = |e: std::io::Error| MigrationError::new(format!("{}: {e}", dir.display()));
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(io)? {
+            let name = entry.map_err(io)?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".up.sql") || name.ends_with(".down.sql") {
+                names.push(name);
+            }
+        }
+        names.sort();
+        let read = |name: &str| -> Result<String> {
+            let path = dir.join(name);
+            let size = std::fs::metadata(&path)
+                .map_err(|e| MigrationError::new(format!("{name}: {e}")))?
+                .len();
+            if size > MAX_SQL_BYTES {
+                return Err(MigrationError::new(format!("{name} exceeds 4 MiB")));
+            }
+            std::fs::read_to_string(&path).map_err(|e| MigrationError::new(format!("{name}: {e}")))
+        };
+        let mut revisions = Vec::new();
+        for name in &names {
+            if let Some(stem) = name.strip_suffix(".down.sql") {
+                if !names.contains(&format!("{stem}.up.sql")) {
+                    return Err(MigrationError::new(format!("{name} has no .up.sql")));
+                }
+            }
+            if let Some(stem) = name.strip_suffix(".up.sql") {
+                let down = format!("{stem}.down.sql");
+                if !names.contains(&down) {
+                    return Err(MigrationError::new(format!("{name} has no .down.sql")));
+                }
+                revisions.push(Revision::parse(stem, &read(name)?, &read(&down)?)?);
+            }
+        }
+        Self::new(revisions)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Revision> {
+        self.by_id.get(id)
+    }
+
+    pub fn ids_in_order(&self) -> &[String] {
+        &self.order
+    }
+
+    pub fn heads(&self) -> Vec<&str> {
+        self.order
+            .iter()
+            .filter(|id| self.children.get(*id).is_none_or(Vec::is_empty))
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn ancestors_inclusive<'a>(&self, start: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<&str> = start.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            if let Some(revision) = self.by_id.get(id) {
+                if seen.insert(id.to_owned()) {
+                    stack.extend(revision.down.iter().map(String::as_str));
+                }
+            }
+        }
+        seen
+    }
+
+    fn heads_of(&self, applied: &BTreeSet<String>) -> BTreeSet<String> {
+        applied
+            .iter()
+            .filter(|id| {
+                !self
+                    .children
+                    .get(*id)
+                    .is_some_and(|kids| kids.iter().any(|k| applied.contains(k)))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Everything the database has applied, refusing heads this history does not know.
+    fn applied_from(&self, current: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+        for id in current {
+            if !self.by_id.contains_key(id) {
+                return Err(MigrationError::new(format!(
+                    "database is at revision {id}, which is not in this migration history; \
+                     refusing to continue"
+                )));
+            }
+        }
+        let applied = self.ancestors_inclusive(current.iter().map(String::as_str));
+        if self.heads_of(&applied) != *current {
+            return Err(MigrationError::new(
+                "version table lists a revision that is an ancestor of another listed revision",
+            ));
+        }
+        Ok(applied)
+    }
+
+    fn require(&self, id: &str) -> Result<()> {
+        if self.by_id.contains_key(id) {
+            Ok(())
+        } else {
+            Err(MigrationError::new(format!("unknown revision {id}")))
+        }
+    }
+
+    fn build_plan(
+        &self,
+        direction: Direction,
+        mut state: BTreeSet<String>,
+        todo: Vec<&String>,
+    ) -> Plan {
+        let before = self.heads_of(&state);
+        let mut steps = Vec::with_capacity(todo.len());
+        for id in todo {
+            let heads_before = self.heads_of(&state);
+            let Some(revision) = self.by_id.get(id) else {
+                continue;
+            };
+            let sha256 = match direction {
+                Direction::Up => {
+                    state.insert(id.clone());
+                    revision.up_sha256.clone()
+                }
+                Direction::Down => {
+                    state.remove(id);
+                    revision.down_sha256.clone()
+                }
+            };
+            let heads_after = self.heads_of(&state);
+            steps.push(Step {
+                revision: id.clone(),
+                direction,
+                sha256,
+                remove: heads_before.difference(&heads_after).cloned().collect(),
+                add: heads_after.difference(&heads_before).cloned().collect(),
+            });
+        }
+        Plan {
+            before,
+            steps,
+            after: self.heads_of(&state),
+        }
+    }
+
+    pub fn plan_upgrade(&self, current: &BTreeSet<String>, target: &Target) -> Result<Plan> {
+        let applied = self.applied_from(current)?;
+        let wanted = match target {
+            Target::Head => {
+                let heads = self.heads();
+                if heads.len() != 1 {
+                    return Err(MigrationError::new(
+                        "multiple head revisions; name a target revision or merge them",
+                    ));
+                }
+                self.ancestors_inclusive(heads)
+            }
+            Target::Heads => self.ancestors_inclusive(self.heads()),
+            Target::Base => return Err(MigrationError::new("cannot upgrade to base")),
+            Target::Revision(id) => {
+                self.require(id)?;
+                self.ancestors_inclusive([id.as_str()])
+            }
+        };
+        let todo = self
+            .order
+            .iter()
+            .filter(|id| wanted.contains(*id) && !applied.contains(*id))
+            .collect();
+        Ok(self.build_plan(Direction::Up, applied, todo))
+    }
+
+    pub fn plan_downgrade(&self, current: &BTreeSet<String>, target: &Target) -> Result<Plan> {
+        let applied = self.applied_from(current)?;
+        let keep = match target {
+            Target::Base => BTreeSet::new(),
+            Target::Revision(id) => {
+                self.require(id)?;
+                if !applied.contains(id) {
+                    return Err(MigrationError::new(format!(
+                        "{id} is not an applied revision; nothing to downgrade to"
+                    )));
+                }
+                self.ancestors_inclusive([id.as_str()])
+            }
+            Target::Head | Target::Heads => {
+                return Err(MigrationError::new("downgrade needs a revision or base"))
+            }
+        };
+        let todo = self
+            .order
+            .iter()
+            .rev()
+            .filter(|id| applied.contains(*id) && !keep.contains(*id))
+            .collect();
+        Ok(self.build_plan(Direction::Down, applied, todo))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LockEntry {
+    /// Alembic source file this pair was converted from, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python_sha256: Option<String>,
+    pub up_sha256: String,
+    pub down_sha256: String,
+}
+
+/// Checksums of the converted history. `default_engine` is the routing decision
+/// for `--engine auto`; it stays `alembic` until acceptance flips it by review.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Lock {
+    pub schema: u32,
+    pub default_engine: String,
+    pub revisions: BTreeMap<String, LockEntry>,
+}
+
+impl Lock {
+    pub fn read(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| MigrationError::new(format!("{}: {e}", path.display())))?;
+        let lock: Self = serde_json::from_str(&text)
+            .map_err(|e| MigrationError::new(format!("{}: {e}", path.display())))?;
+        if lock.schema != 1 || !matches!(lock.default_engine.as_str(), "alembic" | "native") {
+            return Err(MigrationError::new("unsupported lock schema or engine"));
+        }
+        Ok(lock)
+    }
+
+    /// Re-pin `set`, keeping the Python provenance and engine of `previous`.
+    pub fn from_set(set: &RevisionSet, previous: Option<&Lock>) -> Self {
+        let revisions = set
+            .by_id
+            .values()
+            .map(|r| {
+                let old = previous.and_then(|p| p.revisions.get(&r.id));
+                (
+                    r.id.clone(),
+                    LockEntry {
+                        python: old.and_then(|e| e.python.clone()),
+                        python_sha256: old.and_then(|e| e.python_sha256.clone()),
+                        up_sha256: r.up_sha256.clone(),
+                        down_sha256: r.down_sha256.clone(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            schema: 1,
+            default_engine: previous.map_or_else(|| "alembic".into(), |p| p.default_engine.clone()),
+            revisions,
+        }
+    }
+
+    /// Fail when a SQL file was edited, added or removed without re-pinning.
+    pub fn verify(&self, set: &RevisionSet) -> Result<()> {
+        for (id, entry) in &self.revisions {
+            let Some(revision) = set.get(id) else {
+                return Err(MigrationError::new(format!("lock names missing revision {id}")));
+            };
+            if revision.up_sha256 != entry.up_sha256 || revision.down_sha256 != entry.down_sha256 {
+                return Err(MigrationError::new(format!(
+                    "revision {id} differs from its pinned checksum"
+                )));
+            }
+        }
+        for id in set.ids_in_order() {
+            if !self.revisions.contains_key(id) {
+                return Err(MigrationError::new(format!("revision {id} is not pinned")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Drift guard against the historical Python: every converted pair must still
+    /// match the Alembic file it came from, and no Python revision may be unconverted.
+    pub fn verify_python(&self, versions_dir: &Path) -> Result<()> {
+        let mut known = BTreeSet::new();
+        for (id, entry) in &self.revisions {
+            let (Some(file), Some(expected)) = (&entry.python, &entry.python_sha256) else {
+                continue;
+            };
+            let text = std::fs::read_to_string(versions_dir.join(file))
+                .map_err(|e| MigrationError::new(format!("{file}: {e}")))?;
+            if sha256_hex(&text) != *expected {
+                return Err(MigrationError::new(format!(
+                    "{file} changed since {id} was converted; update the SQL pair and re-pin"
+                )));
+            }
+            known.insert(file.clone());
+        }
+        let entries = std::fs::read_dir(versions_dir)
+            .map_err(|e| MigrationError::new(format!("{}: {e}", versions_dir.display())))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".py") && name != "__init__.py" && !known.contains(&name) {
+                return Err(MigrationError::new(format!(
+                    "Alembic revision {name} has no converted SQL pair"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Owner/migration connection URL, with the Python settings' rules: production
+/// needs the explicit migration URL; the restricted runtime role never migrates.
+pub fn database_url_from_env(get: impl Fn(&str) -> Option<String>) -> Result<String> {
+    let non_empty = |name: &str| get(name).filter(|v| !v.is_empty());
+    let production = get("OPENVIETGIS_ENVIRONMENT").as_deref() == Some("production");
+    let raw = match non_empty("OPENVIETGIS_MIGRATION_DATABASE_URL") {
+        Some(url) => url,
+        None if production => {
+            return Err(MigrationError::new(
+                "production migrations require OPENVIETGIS_MIGRATION_DATABASE_URL",
+            ))
+        }
+        None => non_empty("OPENVIETGIS_DATABASE_URL")
+            .or_else(|| non_empty("DATABASE_URL"))
+            .ok_or_else(|| MigrationError::new("no migration database URL is configured"))?,
+    };
+    // SQLAlchemy URLs carry a driver suffix that libpq style parsers reject.
+    let url = raw.replacen("postgresql+psycopg://", "postgresql://", 1);
+    let options = PgConnectOptions::from_str(&url)
+        .map_err(|_| MigrationError::new("migration database URL is invalid"))?;
+    if options.get_username() == RUNTIME_ROLE {
+        return Err(MigrationError::new(
+            "migrations must use the owner role, not the restricted runtime role",
+        ));
+    }
+    Ok(url)
+}
+
+pub fn validate_table_name(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= 63
+        && !name.as_bytes()[0].is_ascii_digit()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(MigrationError::new("version table must match [a-z_][a-z0-9_]{0,62}"))
+    }
+}
+
+/// Serialises runners that share one version table.
+fn advisory_key(table: &str) -> i64 {
+    let digest = Sha256::digest(format!("ovg-migrate:{table}").as_bytes());
+    let mut bytes = [0_u8; 8];
+    bytes.copy_from_slice(&digest[..8]);
+    i64::from_be_bytes(bytes)
+}
+
+async fn read_version_rows(
+    conn: &mut PgConnection,
+    table: &str,
+) -> Result<Option<BTreeSet<String>>> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+        .bind(format!("\"{table}\""))
+        .fetch_one(&mut *conn)
+        .await?;
+    if !exists {
+        return Ok(None);
+    }
+    let rows = sqlx::query(&format!("SELECT version_num FROM \"{table}\""))
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut heads = BTreeSet::new();
+    for row in rows {
+        heads.insert(row.try_get::<String, _>("version_num")?);
+    }
+    Ok(Some(heads))
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub direction: Direction,
+    /// False for a dry run: nothing was written.
+    pub applied: bool,
+    pub plan: Plan,
+}
+
+/// Plan (always) and, with `apply`, execute a run in ONE transaction. Without
+/// `apply` the transaction is read-only and rolled back.
+pub async fn run(
+    conn: &mut PgConnection,
+    set: &RevisionSet,
+    table: &str,
+    direction: Direction,
+    target: &Target,
+    apply: bool,
+) -> Result<Report> {
+    validate_table_name(table)?;
+    let mut tx = conn.begin().await?;
+    if apply {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(advisory_key(table))
+            .execute(&mut *tx)
+            .await?;
+        if direction == Direction::Up {
+            sqlx::query(&format!(
+                "CREATE TABLE IF NOT EXISTS \"{table}\" (version_num VARCHAR({MAX_REVISION_ID_LEN}) \
+                 NOT NULL, CONSTRAINT \"{table}_pkc\" PRIMARY KEY (version_num))"
+            ))
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else {
+        sqlx::query("SET TRANSACTION READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+    }
+    let current = read_version_rows(&mut tx, table).await?.unwrap_or_default();
+    let plan = match direction {
+        Direction::Up => set.plan_upgrade(&current, target)?,
+        Direction::Down => set.plan_downgrade(&current, target)?,
+    };
+    if !apply {
+        tx.rollback().await?;
+        return Ok(Report {
+            direction,
+            applied: false,
+            plan,
+        });
+    }
+    for step in &plan.steps {
+        let revision = set
+            .get(&step.revision)
+            .ok_or_else(|| MigrationError::new("planned revision vanished"))?;
+        let sql = match direction {
+            Direction::Up => &revision.up_sql,
+            Direction::Down => &revision.down_sql,
+        };
+        sqlx::raw_sql(sql).execute(&mut *tx).await.map_err(|e| {
+            MigrationError::new(format!(
+                "revision {} {:?} failed, whole run rolled back: {e}",
+                step.revision, direction
+            ))
+        })?;
+        write_version_rows(&mut tx, table, step).await?;
+    }
+    // The scripts must not have touched the version table behind the runner's back.
+    if read_version_rows(&mut tx, table).await?.unwrap_or_default() != plan.after {
+        return Err(MigrationError::new(
+            "version table does not match the plan after execution; rolled back",
+        ));
+    }
+    tx.commit().await?;
+    Ok(Report {
+        direction,
+        applied: true,
+        plan,
+    })
+}
+
+async fn write_version_rows(conn: &mut PgConnection, table: &str, step: &Step) -> Result<()> {
+    if let ([old], [new]) = (step.remove.as_slice(), step.add.as_slice()) {
+        let done = sqlx::query(&format!(
+            "UPDATE \"{table}\" SET version_num = $1 WHERE version_num = $2"
+        ))
+        .bind(new)
+        .bind(old)
+        .execute(&mut *conn)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Err(MigrationError::new("version table row changed concurrently"));
+        }
+        return Ok(());
+    }
+    for old in &step.remove {
+        let done = sqlx::query(&format!("DELETE FROM \"{table}\" WHERE version_num = $1"))
+            .bind(old)
+            .execute(&mut *conn)
+            .await?;
+        if done.rows_affected() != 1 {
+            return Err(MigrationError::new("version table row changed concurrently"));
+        }
+    }
+    for new in &step.add {
+        sqlx::query(&format!("INSERT INTO \"{table}\" (version_num) VALUES ($1)"))
+            .bind(new)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Read-only view for `status`: where the database is and what is pending.
+pub async fn status(conn: &mut PgConnection, set: &RevisionSet, table: &str) -> Result<Report> {
+    run(conn, set, table, Direction::Up, &Target::Head, false).await
+}
+
+/// Argument vector for the Alembic compatibility bridge (no shell involved).
+pub fn alembic_args(ini: &str, direction: Direction, target: &str) -> Vec<String> {
+    let verb = match direction {
+        Direction::Up => "upgrade",
+        Direction::Down => "downgrade",
+    };
+    vec!["-c".into(), ini.into(), verb.into(), target.into()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rev(stem: &str, id: &str, parents: &str) -> Revision {
+        let up = format!("-- revision: {id}\n-- down_revision: {parents}\nSELECT 1;\n");
+        let down = format!("-- revision: {id}\nSELECT 2;\n");
+        Revision::parse(stem, &up, &down).unwrap()
+    }
+
+    fn set(items: &[(&str, &str)]) -> RevisionSet {
+        RevisionSet::new(items.iter().map(|(id, p)| rev(id, id, p)).collect()).unwrap()
+    }
+
+    fn heads(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn diamond() -> RevisionSet {
+        // a -> b -> d(merge) ; a -> c -> d ; d -> e
+        set(&[
+            ("a", "none"),
+            ("b", "a"),
+            ("c", "a"),
+            ("d", "b, c"),
+            ("e", "d"),
+        ])
+    }
+
+    fn ids(plan: &Plan) -> Vec<&str> {
+        plan.steps.iter().map(|s| s.revision.as_str()).collect()
+    }
+
+    #[test]
+    fn parses_headers_and_merge_parents() {
+        let r = rev("d", "d", "b, c");
+        assert_eq!(r.down, vec!["b", "c"]);
+        assert!(rev("a", "a", "none").down.is_empty());
+    }
+
+    #[test]
+    fn rejects_bad_headers_ids_and_transaction_control() {
+        let down = "-- revision: x\n";
+        assert!(Revision::parse("x", "-- revision: x\nSELECT 1;", down).is_err());
+        assert!(Revision::parse("x", "-- down_revision: none\n", down).is_err());
+        assert!(Revision::parse("x", "-- revision: x\n-- down_revision: none\n", "-- revision: y\n")
+            .is_err());
+        let long = "a".repeat(33);
+        let up = format!("-- revision: {long}\n-- down_revision: none\n");
+        let dn = format!("-- revision: {long}\n");
+        assert!(Revision::parse("x", &up, &dn).is_err());
+        let commit = "-- revision: x\n-- down_revision: none\nCOMMIT;\n";
+        assert!(Revision::parse("x", commit, down).is_err());
+        let meta = "-- revision: x\n-- down_revision: none\n\\i other.sql\n";
+        assert!(Revision::parse("x", meta, down).is_err());
+        let draft = "-- revision: x\n-- down_revision: none\n-- TODO(flagged): op.create_table(\n";
+        assert!(Revision::parse("x", draft, down).is_err());
+        // PL/pgSQL BEGIN / END blocks are not transaction control.
+        let block = "-- revision: x\n-- down_revision: none\nDO $$\nBEGIN\n  NULL;\nEND $$;\n";
+        assert!(Revision::parse("x", block, down).is_ok());
+    }
+
+    #[test]
+    fn checksum_ignores_line_ending_conversion() {
+        assert_eq!(sha256_hex("a\r\nb\r\n"), sha256_hex("a\nb\n"));
+    }
+
+    #[test]
+    fn graph_validation() {
+        assert!(RevisionSet::new(vec![]).is_err());
+        assert!(RevisionSet::new(vec![rev("a", "a", "missing")]).is_err());
+        assert!(RevisionSet::new(vec![rev("a", "a", "none"), rev("a2", "a", "none")]).is_err());
+        assert!(RevisionSet::new(vec![rev("a", "a", "b"), rev("b", "b", "a")]).is_err());
+        assert!(RevisionSet::new(vec![rev("a", "a", "a")]).is_err());
+        assert!(RevisionSet::new(vec![rev("a", "a", "none"), rev("b", "b", "a, a")]).is_err());
+    }
+
+    #[test]
+    fn order_is_topological_and_deterministic() {
+        let s = diamond();
+        assert_eq!(s.ids_in_order(), ["a", "b", "c", "d", "e"]);
+        assert_eq!(s.heads(), vec!["e"]);
+    }
+
+    #[test]
+    fn fresh_database_upgrades_everything_with_merge_bookkeeping() {
+        let plan = diamond().plan_upgrade(&heads(&[]), &Target::Head).unwrap();
+        assert_eq!(ids(&plan), ["a", "b", "c", "d", "e"]);
+        // a: insert; b: a->b; c: branch point already advanced -> insert c;
+        // d: merge removes both open heads; e: d->e.
+        assert_eq!(plan.steps[0].add, ["a"]);
+        assert!(plan.steps[0].remove.is_empty());
+        assert_eq!((plan.steps[1].remove.clone(), plan.steps[1].add.clone()), (vec!["a".into()], vec!["b".into()]));
+        assert_eq!(plan.steps[2].add, ["c"]);
+        assert!(plan.steps[2].remove.is_empty());
+        assert_eq!(plan.steps[3].remove, ["b", "c"]);
+        assert_eq!(plan.steps[3].add, ["d"]);
+        assert_eq!(plan.after, heads(&["e"]));
+    }
+
+    #[test]
+    fn existing_database_continues_from_its_revision() {
+        let s = diamond();
+        let plan = s.plan_upgrade(&heads(&["d"]), &Target::Head).unwrap();
+        assert_eq!(ids(&plan), ["e"]);
+        assert!(s.plan_upgrade(&heads(&["e"]), &Target::Head).unwrap().steps.is_empty());
+        // Both branch tips open (the pre-merge state).
+        let open = s.plan_upgrade(&heads(&["b", "c"]), &Target::Head).unwrap();
+        assert_eq!(ids(&open), ["d", "e"]);
+    }
+
+    #[test]
+    fn refuses_unknown_or_inconsistent_database_state() {
+        let s = diamond();
+        assert!(s.plan_upgrade(&heads(&["zzz"]), &Target::Head).is_err());
+        assert!(s.plan_upgrade(&heads(&["a", "b"]), &Target::Head).is_err());
+        assert!(s.plan_upgrade(&heads(&[]), &Target::Revision("zzz".into())).is_err());
+        assert!(s.plan_upgrade(&heads(&[]), &Target::Base).is_err());
+    }
+
+    #[test]
+    fn several_script_heads_need_an_explicit_target() {
+        let s = set(&[("a", "none"), ("b", "a"), ("c", "a")]);
+        assert!(s.plan_upgrade(&heads(&[]), &Target::Head).is_err());
+        assert_eq!(ids(&s.plan_upgrade(&heads(&[]), &Target::Heads).unwrap()), ["a", "b", "c"]);
+        assert_eq!(ids(&s.plan_upgrade(&heads(&[]), &Target::Revision("b".into())).unwrap()), ["a", "b"]);
+    }
+
+    #[test]
+    fn downgrade_reverses_in_reverse_order_and_restores_open_heads() {
+        let s = diamond();
+        let plan = s.plan_downgrade(&heads(&["e"]), &Target::Revision("d".into())).unwrap();
+        assert_eq!(ids(&plan), ["e"]);
+        assert_eq!((plan.steps[0].remove.clone(), plan.steps[0].add.clone()), (vec!["e".into()], vec!["d".into()]));
+        // Undoing the merge re-opens both branch tips.
+        let un_merge = s.plan_downgrade(&heads(&["d"]), &Target::Revision("b".into())).unwrap();
+        assert_eq!(ids(&un_merge), ["d", "c"]);
+        assert_eq!(un_merge.steps[0].add, ["b", "c"]);
+        assert_eq!(un_merge.after, heads(&["b"]));
+        let base = s.plan_downgrade(&heads(&["e"]), &Target::Base).unwrap();
+        assert_eq!(ids(&base), ["e", "d", "c", "b", "a"]);
+        assert!(base.after.is_empty());
+    }
+
+    #[test]
+    fn downgrade_rejects_non_applied_or_forward_targets() {
+        let s = diamond();
+        assert!(s.plan_downgrade(&heads(&["b"]), &Target::Revision("e".into())).is_err());
+        assert!(s.plan_downgrade(&heads(&["e"]), &Target::Head).is_err());
+        assert!(s.plan_downgrade(&heads(&["e"]), &Target::Revision("zzz".into())).is_err());
+    }
+
+    #[test]
+    fn lock_detects_drift_and_unpinned_revisions() {
+        let s = diamond();
+        let lock = Lock::from_set(&s, None);
+        assert_eq!(lock.default_engine, "alembic");
+        assert!(lock.verify(&s).is_ok());
+        let mut edited = lock.clone();
+        if let Some(entry) = edited.revisions.get_mut("b") {
+            entry.up_sha256 = "0".repeat(64);
+        }
+        assert!(edited.verify(&s).is_err());
+        let mut missing = lock.clone();
+        missing.revisions.remove("e");
+        assert!(missing.verify(&s).is_err());
+        let mut extra = lock;
+        extra.revisions.insert("z".into(), LockEntry {
+            python: None,
+            python_sha256: None,
+            up_sha256: String::new(),
+            down_sha256: String::new(),
+        });
+        assert!(extra.verify(&s).is_err());
+    }
+
+    #[test]
+    fn database_url_rules() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let owner = "postgresql+psycopg://owner:pw@db:5432/ovg";
+        let url = database_url_from_env(env(&[("OPENVIETGIS_MIGRATION_DATABASE_URL", owner)])).unwrap();
+        assert_eq!(url, "postgresql://owner:pw@db:5432/ovg");
+        // Production never falls back to the runtime URL.
+        assert!(database_url_from_env(env(&[
+            ("OPENVIETGIS_ENVIRONMENT", "production"),
+            ("OPENVIETGIS_DATABASE_URL", owner),
+        ]))
+        .is_err());
+        assert!(database_url_from_env(env(&[("OPENVIETGIS_DATABASE_URL", owner)])).is_ok());
+        assert!(database_url_from_env(env(&[])).is_err());
+        let runtime = "postgresql://openvietgis_runtime:pw@db/ovg";
+        assert!(database_url_from_env(env(&[("OPENVIETGIS_MIGRATION_DATABASE_URL", runtime)])).is_err());
+    }
+
+    #[test]
+    fn table_names_are_restricted_identifiers() {
+        assert!(validate_table_name("alembic_version").is_ok());
+        assert!(validate_table_name("alembic_version_house_numbering").is_ok());
+        assert!(validate_table_name("x\"; DROP TABLE y; --").is_err());
+        assert!(validate_table_name("1abc").is_err());
+        assert!(validate_table_name("").is_err());
+    }
+
+    #[test]
+    fn bridge_arguments_are_a_plain_vector() {
+        assert_eq!(
+            alembic_args("apps/api/alembic.ini", Direction::Up, "head"),
+            ["-c", "apps/api/alembic.ini", "upgrade", "head"]
+        );
+    }
+}

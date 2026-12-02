@@ -1,0 +1,3 @@
+-- revision: 0038_consolidated_feature_index
+-- down_revision: 0037_consolidated_generation, 0034_tile_feature_index
+-- Draft converted from versions/0038_consolidated_feature_index.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

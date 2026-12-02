@@ -1,0 +1,2 @@
+-- revision: 0034_consolidated_heads
+-- Draft converted from versions/0034_consolidated_heads.py downgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

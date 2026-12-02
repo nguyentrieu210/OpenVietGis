@@ -1,0 +1,3 @@
+-- revision: 0036_consolidated_tiles
+-- down_revision: 0035_consolidated_scenes, 0032_tilesets
+-- Draft converted from versions/0036_consolidated_tiles.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.

@@ -1,0 +1,3 @@
+-- revision: 0032_unified_collaboration
+-- down_revision: 0029_cad_documents, 0031_spatial_presence_events
+-- Draft converted from versions/0032_unified_spatial_collaboration.py upgrade() by tools/alembic_to_sql.mjs. UNVERIFIED.
