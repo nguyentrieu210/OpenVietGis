@@ -6,6 +6,6 @@ INSERT INTO transfers.jobs (
                  inspection_report, result_report, error_code, error_message, created_at,
                  updated_at, completed_at
              ) VALUES (
-                 $1, $2, $3, $4, $5, $6, CASE WHEN $17 THEN 'queued' ELSE 'active' END, 'human', $7, $8, NULL, $9, $10, $11, $12, $13,
+                 $1, $2, $3, $4, $5, $6, CASE WHEN $17 THEN 'queued' ELSE 'active' END, $18, $7, $8, $19, $9, $10, $11, $12, $13,
                  NULL, CASE WHEN $17 THEN 0 ELSE 1 END, $14, $15, NULL, NULL, NULL, $16, $16, NULL
              )

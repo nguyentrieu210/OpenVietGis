@@ -22,17 +22,15 @@ dependency readiness is not a release capability gate. See the exact-candidate
   real secrets, commit secret environment files, or copy them into backups.
   Use distinct unpredictable session, CSRF, bootstrap and database credentials.
 - Required variables: `POSTGRES_PASSWORD`, `RUNTIME_DB_PASSWORD`,
-  `RUNTIME_DATABASE_URL`, `RUST_RUNTIME_DATABASE_URL`, `MIGRATION_DATABASE_URL`, `SESSION_SECRET`,
+  `RUST_RUNTIME_DATABASE_URL`, `MIGRATION_DATABASE_URL`, `SESSION_SECRET`,
   `CSRF_SECRET`, `BOOTSTRAP_SECRET`, `PUBLIC_HTTPS_ORIGIN`,
   `OIDC_PROVIDERS_JSON`. Optional: `POSTGRES_USER`, `POSTGRES_DB`,
-  `HTTP_PORT`. Database URLs are explicit SQLAlchemy
-  `postgresql+psycopg` URIs to the same database at host `postgres`,
-  with correctly URL-encoded passwords matching the corresponding role.
-  Do not include query overrides. The API receives the restricted runtime URL
-  only. Set the Rust URL to the same restricted role/database using a SQLx
-  `postgresql://` URI. E08 processing/professional endpoints run exclusively in
-  Rust; the remaining legacy HTTP server forwards those requests without implementing them.
-  The separate migration service receives the owner URL, applies Core
+  `HTTP_PORT`. The runtime URL is a SQLx `postgresql://` URI to the restricted
+  role at host `postgres`; the migration URL is the owner URI for the same
+  database. Use correctly URL-encoded passwords and no query overrides.
+  The only application service is the Rust API (SPEC 085); the FastAPI stack
+  is recoverable from `backup/085-before-python-retirement-20261202`.
+  The separate migration service receives the owner URL, runs `ovg-migrate` for Core
   and official module migrations, and must finish successfully before the API
   starts. Runtime role verification remains active. The API image runs as UID
   10001; writable artifact storage is separate from source.

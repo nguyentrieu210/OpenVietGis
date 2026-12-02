@@ -266,6 +266,9 @@ pub struct TransferScope<'a> {
     project_id: Uuid,
     actor_id: Uuid,
     display: String,
+    /// `human` for a browser session, `service_principal` for a verified bearer credential.
+    actor_type: &'static str,
+    credential_id: Option<Uuid>,
     authority: Option<Authority>,
 }
 
@@ -379,8 +382,157 @@ impl<'a> TransferScope<'a> {
             project_id,
             actor_id,
             display,
+            actor_type: "human",
+            credential_id: None,
             authority: None,
         })
+    }
+
+    /// Service-principal `guard`: verified credential, then the same organization -> project
+    /// lock order. A machine principal is never GIS-scoped (FastAPI `project_access_guard`).
+    pub async fn guard_service(
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        auth: &crate::editing::ServiceAuth,
+        lock_update: bool,
+    ) -> Result<Self> {
+        if organization_id.is_nil() || auth.organization_id() != organization_id {
+            return Err(TransferError::detail(401, "invalid service credential"));
+        }
+        let mut tx = TenantTransaction::begin(
+            pool,
+            &TenantScope {
+                organization_id,
+                workspace_id: None,
+                project_id: None,
+                actor: ActorContext {
+                    actor_type: ActorType::ServicePrincipal,
+                    actor_id: auth.principal_id(),
+                    credential_id: Some(auth.credential_id()),
+                    email: None,
+                },
+                permissions: Vec::new(),
+            },
+        )
+        .await?;
+        let safe_role: bool = sqlx::query_scalar(
+            "SELECT current_user = 'openvietgis_runtime'
+                 AND row_security_active('transfers.jobs'::regclass)
+                 AND row_security_active('spatial.reference_features'::regclass)",
+        )
+        .fetch_one(&mut **tx.tx_mut())
+        .await?;
+        if !safe_role {
+            return Err(TransferError::internal(
+                "transfers require the PostGIS runtime RLS role",
+            ));
+        }
+        tx.clear_project_context().await?;
+        let lock = if lock_update {
+            "FOR UPDATE"
+        } else {
+            "FOR SHARE"
+        };
+        let org_status: Option<String> = sqlx::query_scalar(&format!(
+            "SELECT status FROM org.organizations WHERE id = $1 {lock}"
+        ))
+        .bind(organization_id)
+        .fetch_optional(&mut **tx.tx_mut())
+        .await?;
+        if org_status.as_deref() != Some("active") {
+            return Err(TransferError::detail(401, "invalid service credential"));
+        }
+        let display: Option<String> = sqlx::query_scalar(
+            "UPDATE org.service_credentials c
+             SET last_used_at = GREATEST(c.last_used_at, clock_timestamp())
+             FROM org.service_principals sp
+             WHERE c.organization_id = $1 AND c.service_principal_id = $2 AND c.id = $3
+               AND c.revoked_at IS NULL
+               AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
+               AND sp.organization_id = c.organization_id AND sp.id = c.service_principal_id
+               AND sp.status = 'active' AND sp.revoked_at IS NULL
+             RETURNING sp.name",
+        )
+        .bind(organization_id)
+        .bind(auth.principal_id())
+        .bind(auth.credential_id())
+        .fetch_optional(&mut **tx.tx_mut())
+        .await?;
+        let display =
+            display.ok_or_else(|| TransferError::detail(401, "invalid service credential"))?;
+        sqlx::query(&format!(
+            "SELECT id FROM workspace.projects WHERE organization_id = $1 AND id = $2 {lock}"
+        ))
+        .bind(organization_id)
+        .bind(project_id)
+        .execute(&mut **tx.tx_mut())
+        .await?;
+        Ok(Self {
+            tx,
+            organization_id,
+            project_id,
+            actor_id: auth.principal_id(),
+            display,
+            actor_type: "service_principal",
+            credential_id: Some(auth.credential_id()),
+            authority: None,
+        })
+    }
+
+    /// `guard_service` from a raw bearer: verifies the credential against the tenant first.
+    pub async fn guard_bearer(
+        pool: &'a DbPool,
+        organization_id: Uuid,
+        project_id: Uuid,
+        raw: &str,
+        lock_update: bool,
+    ) -> Result<Self> {
+        let auth = crate::editing::authenticate_service(pool, organization_id, raw)
+            .await
+            .map_err(|error| match error {
+                crate::editing::EditError::Detail(status, message) => {
+                    TransferError::detail(status, message)
+                }
+                _ => TransferError::internal("service credential verification failed"),
+            })?;
+        Self::guard_service(pool, organization_id, project_id, &auth, lock_update).await
+    }
+
+    /// Credential grant check, same predicate as `ProjectRead::begin_service`.
+    async fn service_allows(
+        &mut self,
+        credential_id: Uuid,
+        workspace_id: Option<Uuid>,
+        roles: &str,
+        permission: &str,
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, bool>(&format!(
+            "SELECT EXISTS (
+                 SELECT 1 FROM org.service_credentials c
+                 JOIN org.service_principals sp ON sp.organization_id = c.organization_id
+                      AND sp.id = c.service_principal_id
+                 JOIN org.resource_grants g ON g.organization_id = sp.organization_id
+                      AND g.subject_kind = 'service_principal' AND g.service_principal_id = sp.id
+                 WHERE c.organization_id = $1 AND sp.id = $2 AND c.id = $5
+                   AND c.revoked_at IS NULL
+                   AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
+                   AND sp.status = 'active' AND sp.revoked_at IS NULL
+                   AND g.revoked_at IS NULL AND g.role IN ({roles})
+                   AND (c.permission_ceiling IS NULL OR $6 = ANY(c.permission_ceiling))
+                   AND (g.scope_kind = 'organization'
+                        OR (g.scope_kind = 'workspace' AND g.workspace_id = $3)
+                        OR (g.scope_kind = 'project' AND g.project_id = $4))
+             )"
+        ))
+        .bind(self.organization_id)
+        .bind(self.actor_id)
+        .bind(workspace_id)
+        .bind(self.project_id)
+        .bind(credential_id)
+        .bind(permission)
+        .fetch_one(&mut **self.tx.tx_mut())
+        .await?)
     }
 
     /// `verify_project_authority`: lifecycle, project.read / project.edit, writability.
@@ -416,21 +568,40 @@ impl<'a> TransferScope<'a> {
                    AND (g.scope_kind = 'organization'
                         OR (g.scope_kind = 'workspace' AND g.workspace_id = $3)
                         OR (g.scope_kind = 'project' AND g.project_id = $4))";
-            let (can_read, can_edit) = sqlx::query_as::<_, (bool, bool)>(&format!(
-                "SELECT m.role IN ('owner', 'admin') OR EXISTS ({grants}
-                        AND g.role IN ('manager', 'editor', 'contributor', 'viewer')),
-                        m.role IN ('owner', 'admin') OR EXISTS ({grants}
-                        AND g.role IN ('manager', 'editor', 'contributor'))
-                 FROM org.organization_memberships AS m
-                 WHERE m.organization_id = $1 AND m.user_id = $2 AND m.status = 'active'"
-            ))
-            .bind(self.organization_id)
-            .bind(self.actor_id)
-            .bind(workspace_id)
-            .bind(self.project_id)
-            .fetch_optional(&mut **self.tx.tx_mut())
-            .await?
-            .ok_or_else(|| TransferError::detail(404, "organization not found"))?;
+            let (can_read, can_edit) = if let Some(credential_id) = self.credential_id {
+                (
+                    self.service_allows(
+                        credential_id,
+                        workspace_id,
+                        "'manager', 'editor', 'contributor', 'viewer'",
+                        "project.read",
+                    )
+                    .await?,
+                    self.service_allows(
+                        credential_id,
+                        workspace_id,
+                        "'manager', 'editor', 'contributor'",
+                        "project.edit",
+                    )
+                    .await?,
+                )
+            } else {
+                sqlx::query_as::<_, (bool, bool)>(&format!(
+                    "SELECT m.role IN ('owner', 'admin') OR EXISTS ({grants}
+                            AND g.role IN ('manager', 'editor', 'contributor', 'viewer')),
+                            m.role IN ('owner', 'admin') OR EXISTS ({grants}
+                            AND g.role IN ('manager', 'editor', 'contributor'))
+                     FROM org.organization_memberships AS m
+                     WHERE m.organization_id = $1 AND m.user_id = $2 AND m.status = 'active'"
+                ))
+                .bind(self.organization_id)
+                .bind(self.actor_id)
+                .bind(workspace_id)
+                .bind(self.project_id)
+                .fetch_optional(&mut **self.tx.tx_mut())
+                .await?
+                .ok_or_else(|| TransferError::detail(404, "organization not found"))?
+            };
             sqlx::query("SELECT set_config('openvietgis.project_id', $1, true)")
                 .bind(self.project_id.to_string())
                 .execute(&mut **self.tx.tx_mut())
@@ -521,7 +692,7 @@ impl<'a> TransferScope<'a> {
             "INSERT INTO transfers.source_assets (
                  id, organization_id, project_id, filename, detected_format, byte_size, sha256,
                  storage_key, uploaded_by_type, uploaded_by_id, uploaded_by_display, created_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'human', $9, $10, $11)",
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $12, $9, $10, $11)",
         )
         .bind(asset.id)
         .bind(self.organization_id)
@@ -534,6 +705,7 @@ impl<'a> TransferScope<'a> {
         .bind(self.actor_id)
         .bind(&asset.uploaded_by_display)
         .bind(asset.created_at)
+        .bind(self.actor_type)
         .execute(&mut **self.tx.tx_mut())
         .await?;
         Ok(())
@@ -765,6 +937,8 @@ impl<'a> TransferScope<'a> {
             .bind(inspection)
             .bind(job.created_at)
             .bind(job.deferred)
+            .bind(self.actor_type)
+            .bind(self.credential_id)
             .execute(&mut **self.tx.tx_mut())
             .await?;
         Ok(())
@@ -781,7 +955,7 @@ impl<'a> TransferScope<'a> {
             "INSERT INTO transfers.job_attempts (
                  id, organization_id, project_id, job_id, attempt_number, status, actor_type,
                  actor_id, credential_id, started_at, finished_at, error_code, error_message
-             ) VALUES ($1, $2, $3, $4, $5, 'active', 'human', $6, NULL, $7, NULL, NULL, NULL)",
+             ) VALUES ($1, $2, $3, $4, $5, 'active', $8, $6, $9, $7, NULL, NULL, NULL)",
         )
         .bind(Uuid::new_v4())
         .bind(self.organization_id)
@@ -790,6 +964,8 @@ impl<'a> TransferScope<'a> {
         .bind(attempt_number)
         .bind(self.actor_id)
         .bind(started_at)
+        .bind(self.actor_type)
+        .bind(self.credential_id)
         .execute(&mut **self.tx.tx_mut())
         .await?;
         Ok(())
@@ -1143,7 +1319,7 @@ impl<'a> TransferScope<'a> {
                  created_by_type, created_by_id, created_by_display, created_at, expires_at, state
              ) VALUES (
                  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                 'human', $17, $18, $19, $20, 'ready'
+                 $21, $17, $18, $19, $20, 'ready'
              )",
         )
         .bind(artifact.id)
@@ -1166,6 +1342,7 @@ impl<'a> TransferScope<'a> {
         .bind(&self.display)
         .bind(artifact.created_at)
         .bind(artifact.expires_at)
+        .bind(self.actor_type)
         .execute(&mut **self.tx.tx_mut())
         .await?;
         self.audit(
@@ -1401,7 +1578,7 @@ impl<'a> TransferScope<'a> {
                  id, organization_id, project_id, resource_type, resource_id, source_id,
                  layer_id, actor_type, actor_id, actor_display_snapshot, operation, created_at,
                  audit_event_id, prior_revision, new_revision, changes
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'human', $8, $9, $10, $11, $12, NULL, $13, $14)",
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $15, $8, $9, $10, $11, $12, NULL, $13, $14)",
         )
         .bind(change_id)
         .bind(self.organization_id)
@@ -1417,6 +1594,7 @@ impl<'a> TransferScope<'a> {
         .bind(audit_id)
         .bind(new_revision)
         .bind(changes)
+        .bind(self.actor_type)
         .execute(&mut **self.tx.tx_mut())
         .await?;
         Ok(())
@@ -1454,7 +1632,7 @@ impl<'a> TransferScope<'a> {
             "INSERT INTO audit.audit_events (
                  id, organization_id, actor_type, actor_id, actor_display_snapshot, action,
                  resource_type, resource_id, outcome, metadata, created_at
-             ) VALUES ($1, $2, 'human', $3, $4, $5, $6, $7, 'success', $8, $9)",
+             ) VALUES ($1, $2, $10, $3, $4, $5, $6, $7, 'success', $8, $9)",
         )
         .bind(id)
         .bind(self.organization_id)
@@ -1465,6 +1643,7 @@ impl<'a> TransferScope<'a> {
         .bind(resource_id)
         .bind(metadata)
         .bind(created_at)
+        .bind(self.actor_type)
         .execute(&mut **self.tx.tx_mut())
         .await?;
         Ok(())

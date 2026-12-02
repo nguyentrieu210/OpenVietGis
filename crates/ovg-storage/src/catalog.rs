@@ -253,6 +253,12 @@ impl<'a> ProjectRead<'a> {
         self.service_display_name.as_deref()
     }
 
+    /// Audit display name: the principal name for a service credential, else the session's.
+    #[must_use]
+    pub fn display_or<'s>(&'s self, human: &'s str) -> &'s str {
+        self.service_display_name().unwrap_or(human)
+    }
+
     #[must_use]
     pub fn is_project_manager(&self) -> bool {
         self.manage_authorized
@@ -900,8 +906,8 @@ impl<'a> ProjectRead<'a> {
             return Err(AppError::forbidden("missing permission: project.edit"));
         }
         let (map_id, revision): (Uuid,i64)=sqlx::query_as(
-            "SELECT map_id,committed_revision FROM maps.map_operations WHERE organization_id=$1 AND project_id=$2 AND operation_id=$3 AND actor_type='human' AND actor_id=$4"
-        ).bind(self.tx.organization_id()).bind(self.project_id).bind(operation_id).bind(self.tx.actor_id())
+            "SELECT map_id,committed_revision FROM maps.map_operations WHERE organization_id=$1 AND project_id=$2 AND operation_id=$3 AND actor_type=$5 AND actor_id=$4"
+        ).bind(self.tx.organization_id()).bind(self.project_id).bind(operation_id).bind(self.tx.actor_id()).bind(self.actor_type())
         .fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?.ok_or_else(resource_not_found)?;
         Ok(json!({"map_id":map_id,"operation_id":operation_id,"configuration_revision":revision}))
     }

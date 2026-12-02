@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::identity::HumanSession;
+use crate::catalog::{scope_as, ReadActor};
 use crate::tile_cache::{TileCacheKey, TileCacheLookup};
 use crate::AppState;
 
@@ -68,7 +68,7 @@ fn read_pins<'a>(
 }
 
 async fn viewport(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: LayerPath,
     query: Result<Query<ViewportQuery>, QueryRejection>,
@@ -98,7 +98,7 @@ async fn viewport(
 }
 
 async fn display_extent(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: LayerPath,
     query: Result<Query<PinQuery>, QueryRejection>,
@@ -115,11 +115,17 @@ async fn display_extent(
 
 /// `GET .../layers/{layer_id}/tiles/{z}/{x}/{y}.mvt` (new in Rust, not parity).
 async fn vector_tile(
-    auth: HumanSession,
+    auth: ReadActor,
     State(state): State<AppState>,
     path: TilePath,
     query: Result<Query<PinQuery>, QueryRejection>,
 ) -> Result<Response, RenderError> {
+    // Rust-only route (no FastAPI counterpart): machine principals are not granted it.
+    if !auth.is_human() {
+        return Err(RenderError::Application(AppError::forbidden(
+            "Vector tiles require human project access",
+        )));
+    }
     let Path((organization_id, project_id, layer_id, z, x, tile)) =
         path.map_err(|_| RenderError::InvalidRequest)?;
     let Query(query) = query.map_err(|_| RenderError::InvalidRequest)?;
@@ -204,20 +210,16 @@ fn no_store(body: Value) -> Response {
 
 async fn project_read<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     organization_id: Uuid,
     project_id: Uuid,
 ) -> Result<ProjectRead<'a>, AppError> {
-    let pool = state.db_pool.as_ref().ok_or_else(|| {
-        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
-    })?;
     // Feature reads stay open to GIS-scoped actors; row RLS narrows the features.
-    ProjectRead::begin(
-        pool,
+    scope_as(
+        state,
+        auth,
         organization_id,
         project_id,
-        auth.actor_id(),
-        auth.session_id(),
         ProjectReadPolicy::LayerAcl,
     )
     .await

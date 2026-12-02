@@ -12,6 +12,9 @@ COPY tools/qgis-parity tools/qgis-parity
 COPY tools/plugin-key-rotation-rust tools/plugin-key-rotation-rust
 COPY modules/house_numbering/rust modules/house_numbering/rust
 COPY modules/house_numbering/manifest.json modules/house_numbering/manifest.json
+# Native migration inputs for docker-compose.native.yml (ovg-migrate replaces alembic).
+COPY apps/api/migrations/sql apps/api/migrations/sql
+COPY modules/house_numbering/migrations/sql modules/house_numbering/migrations/sql
 COPY apps/api/openvietgis_api/domains/platform_errors.py apps/api/openvietgis_api/domains/platform_errors.py
 COPY apps/api/openvietgis_api/domains/tenancy/domain.py apps/api/openvietgis_api/domains/tenancy/domain.py
 COPY apps/api/openvietgis_api/domains/authorization/context.py apps/api/openvietgis_api/domains/authorization/context.py

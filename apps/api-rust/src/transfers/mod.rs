@@ -36,7 +36,7 @@ use self::codec::{
     Transform, GEOJSON_HEAD, GEOJSON_TAIL, MAX_TRANSFER_FEATURES, MAX_UPLOAD_BYTES,
 };
 use self::store::{Staged, Store};
-use crate::identity::HumanSession;
+use crate::catalog::ReadActor;
 use crate::AppState;
 
 /// Check ETL output with the exact Core import codec before offering it
@@ -234,24 +234,39 @@ fn param(params: &HashMap<String, String>, key: &str) -> Option<Uuid> {
     params.get(key).and_then(|v| Uuid::parse_str(v).ok())
 }
 
-fn csrf_valid(state: &AppState, auth: &HumanSession, headers: &HeaderMap) -> bool {
-    let Some(secret) = state.config.csrf_secret.as_deref() else {
-        return false;
-    };
-    let Some(candidate) = headers
-        .get("x-openvietgis-csrf")
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| !v.is_empty())
-    else {
-        return false;
-    };
-    auth.csrf_matches(candidate, secret)
+fn csrf_valid(state: &AppState, auth: &ReadActor, headers: &HeaderMap) -> bool {
+    auth.csrf_ok(state, headers)
+}
+
+async fn guard_scope<'a>(
+    pool: &'a ovg_storage::DbPool,
+    auth: &ReadActor,
+    org: Uuid,
+    project: Uuid,
+    lock_update: bool,
+) -> Result<TransferScope<'a>, TransferError> {
+    match auth {
+        ReadActor::Human(human) => {
+            TransferScope::guard(
+                pool,
+                org,
+                project,
+                human.actor_id(),
+                human.session_id(),
+                lock_update,
+            )
+            .await
+        }
+        ReadActor::Bearer(raw) => {
+            TransferScope::guard_bearer(pool, org, project, raw, lock_update).await
+        }
+    }
 }
 
 /// FastAPI order: authentication (extractor), `project_access_guard`, `require_csrf`.
 async fn prelude<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     headers: &HeaderMap,
     params: &HashMap<String, String>,
     post: bool,
@@ -265,10 +280,7 @@ async fn prelude<'a>(
                 .db_pool
                 .as_ref()
                 .ok_or_else(|| TransferError::detail(503, "database unavailable"))?;
-            Some(
-                TransferScope::guard(pool, org, project, auth.actor_id(), auth.session_id(), post)
-                    .await?,
-            )
+            Some(guard_scope(pool, auth, org, project, post).await?)
         }
         _ => None,
     };
@@ -280,7 +292,7 @@ async fn prelude<'a>(
 
 async fn reopen<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: Ids,
     write: bool,
 ) -> Result<TransferScope<'a>, TransferError> {
@@ -288,15 +300,9 @@ async fn reopen<'a>(
         .db_pool
         .as_ref()
         .ok_or_else(|| TransferError::detail(503, "database unavailable"))?;
-    TransferScope::open(
-        pool,
-        ids.0,
-        ids.1,
-        auth.actor_id(),
-        auth.session_id(),
-        write,
-    )
-    .await
+    let mut scope = guard_scope(pool, auth, ids.0, ids.1, write).await?;
+    scope.authorize(write).await?;
+    Ok(scope)
 }
 
 type Ids = (Uuid, Uuid);
@@ -395,7 +401,7 @@ struct ImportConfirmBody {
 
 async fn upload_import_asset(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     request_body: Body,
@@ -493,7 +499,7 @@ async fn load_asset(
 
 async fn inspect_import_asset(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
@@ -528,7 +534,7 @@ async fn inspect_import_asset(
 
 async fn confirm_import(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
@@ -684,7 +690,7 @@ async fn confirm_import(
 /// Record the failed attempt like `_execute_*_attempt` and return the original error.
 async fn fail_job(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: Ids,
     job_id: Uuid,
     attempt: i32,
@@ -726,7 +732,7 @@ async fn fail_job(
 #[allow(clippy::too_many_arguments)]
 async fn execute_import(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: Ids,
     job_id: Uuid,
     attempt: i32,
@@ -768,7 +774,7 @@ async fn execute_import(
 #[allow(clippy::too_many_arguments)]
 async fn run_import(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: Ids,
     job_id: Uuid,
     attempt: i32,
@@ -1082,7 +1088,7 @@ async fn build_preview(
 
 async fn preview_export(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
@@ -1111,7 +1117,7 @@ async fn preview_export(
 
 async fn confirm_export(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
@@ -1222,7 +1228,7 @@ async fn confirm_export(
 
 async fn run_export(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: Ids,
     job_id: Uuid,
     request: &ExportConfirmBody,
@@ -1498,7 +1504,7 @@ async fn stream_export_rows(
 
 async fn list_transfer_jobs(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     Query(query): Query<HashMap<String, String>>,
@@ -1527,7 +1533,7 @@ async fn list_transfer_jobs(
 
 async fn job_prelude<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     headers: &HeaderMap,
     params: &HashMap<String, String>,
     post: bool,
@@ -1547,7 +1553,7 @@ async fn job_prelude<'a>(
 
 async fn get_transfer_job(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
@@ -1570,7 +1576,7 @@ fn cancellation_update(status: &str) -> Option<JobUpdate> {
 
 async fn cancel_transfer_job(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
@@ -1622,14 +1628,24 @@ struct PrepareDelegation {
     max_attempt: i32,
     acknowledge_staged_only: bool,
 }
+/// Rust-only routes (no FastAPI counterpart): machine principals are not granted them.
+fn human_only(auth: &ReadActor) -> Result<(), Fail> {
+    if auth.is_human() {
+        Ok(())
+    } else {
+        Err(TransferError::detail(403, "Human project access required").into())
+    }
+}
+
 async fn prepare_import_delegation(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     if raw.len() > 4096 {
         return Err(invalid());
     }
@@ -1659,22 +1675,24 @@ async fn prepare_import_delegation(
 }
 async fn list_import_delegations(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, false).await?;
+    human_only(&auth)?;
     let result = scope.list_import_delegations(job.id).await?;
     scope.commit().await?;
     Ok(Json(result).into_response())
 }
 async fn revoke_import_delegation(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
     let (mut scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     let grant_id = param(&params, "grant_id").ok_or_else(invalid)?;
     let result = scope.revoke_import_delegation(job.id, grant_id).await?;
     scope.commit().await?;
@@ -1682,12 +1700,13 @@ async fn revoke_import_delegation(
 }
 async fn retry_pinned_transfer_job(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
     raw: Bytes,
 ) -> Reply {
     let (scope, job) = job_prelude(&state, &auth, &headers, &params, true).await?;
+    human_only(&auth)?;
     if raw.len() > 4096 {
         return Err(invalid());
     }
@@ -1703,7 +1722,7 @@ async fn retry_pinned_transfer_job(
 }
 async fn retry_transfer_job(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
@@ -1712,7 +1731,7 @@ async fn retry_transfer_job(
 }
 async fn retry_locked(
     state: &AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     mut scope: TransferScope<'_>,
     job: ovg_storage::transfers::Job,
 ) -> Reply {
@@ -1794,7 +1813,7 @@ async fn retry_locked(
 
 async fn artifact_prelude<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     headers: &HeaderMap,
     params: &HashMap<String, String>,
 ) -> Result<(TransferScope<'a>, Uuid, ovg_storage::transfers::Artifact), Fail> {
@@ -1810,7 +1829,7 @@ async fn artifact_prelude<'a>(
 
 async fn get_derived_artifact(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {
@@ -1820,7 +1839,7 @@ async fn get_derived_artifact(
 
 async fn download_derived_artifact(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(params): Params,
 ) -> Reply {

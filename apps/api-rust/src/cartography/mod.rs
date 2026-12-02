@@ -24,8 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::transfers::store::Store;
 use crate::AppState;
 
@@ -59,10 +58,10 @@ pub(crate) fn router() -> Router<AppState> {
 
 async fn get_layer_style(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<Value>, CatalogError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -79,10 +78,10 @@ async fn get_layer_style(
 
 async fn list_layouts(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, CatalogError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -99,10 +98,10 @@ async fn list_layouts(
 
 async fn list_exports(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, CatalogError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -146,15 +145,14 @@ struct UpsertStyleRequest {
 
 async fn upsert_layer_style(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<UpsertStyleRequest>, JsonRejection>,
 ) -> Result<Json<Value>, CartographyError> {
     let Json(body) = body.map_err(|_| CartographyError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| CartographyError::Access(CatalogError::Identity(error)))?;
-    let mut edit = project_read(
+    csrf_as(&state, &auth, &headers).map_err(CartographyError::Access)?;
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -171,10 +169,11 @@ async fn upsert_layer_style(
         validate_and_build_legend(body.mode, &body.style_spec, &target.name)
             .map_err(CartographyError::Domain)?;
 
+    let actor_id = edit.actor_id();
     let result = cartography_store::upsert_layer_style(
         &mut edit,
         cartography_store::StyleInsert {
-            actor_id: auth.actor_id(),
+            actor_id,
             layer_id,
             source_id: target.source_id,
             mode: body.mode.wire().to_owned(),
@@ -328,14 +327,13 @@ struct CreateLayoutRequest {
 
 async fn create_layout(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
     body: Result<Json<CreateLayoutRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), CartographyError> {
     let Json(body) = body.map_err(|_| CartographyError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| CartographyError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(CartographyError::Access)?;
 
     validate_layout_request(&body).map_err(CartographyError::Domain)?;
     let extent = body
@@ -343,7 +341,7 @@ async fn create_layout(
         .as_ref()
         .map(|extent| serde_json::to_value(extent).expect("finite layout extent"));
 
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -352,9 +350,10 @@ async fn create_layout(
     )
     .await
     .map_err(CartographyError::Access)?;
+    let actor_id = edit.actor_id();
     let result = cartography_store::create_layout(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         cartography_store::LayoutInsert {
             name: normalized_text(&body.name, 200, "Print Layout"),
             title: normalized_text(&body.title, 200, "OpenVietGIS Map"),
@@ -688,16 +687,15 @@ async fn prepare_print_manifest(
 
 async fn preview_layout_export(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layout_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<PreviewLayoutExportRequest>, JsonRejection>,
 ) -> Result<Json<Value>, CartographyError> {
     let Json(body) = body.map_err(|_| CartographyError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| CartographyError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(CartographyError::Access)?;
 
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -725,7 +723,7 @@ async fn preview_layout_export(
 
 async fn export_layout(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layout_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<ExportLayoutRequest>, JsonRejection>,
@@ -734,10 +732,9 @@ async fn export_layout(
     if !is_hex64(&body.expected_revision_fingerprint) {
         return Err(CartographyError::InvalidRequest);
     }
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| CartographyError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(CartographyError::Access)?;
 
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -746,6 +743,7 @@ async fn export_layout(
     )
     .await
     .map_err(CartographyError::Access)?;
+    let actor_id = read.actor_id();
 
     let prepared = prepare_print_manifest(
         &mut read,
@@ -866,7 +864,7 @@ async fn export_layout(
             storage_key: storage_key.clone(),
             sha256: sha256_hex,
             byte_size,
-            created_by_actor_id: auth.actor_id(),
+            created_by_actor_id: actor_id,
             created_at: now,
         },
     )
@@ -890,10 +888,10 @@ async fn export_layout(
 
 async fn download_export(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id, export_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, CartographyError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
