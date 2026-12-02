@@ -220,8 +220,8 @@ fn graph_cli_rejects_duplicate_remote_and_unencrypted_managed_candidates() {
     ] {
         packages.push(json!({"name":name,"id":name,"source":null}));
     }
-    packages.push(json!({"name":"rusqlite","id":"wrapper","version":"0.41.0"}));
-    packages.push(json!({"name":"libsqlite3-sys","id":"sys"}));
+    packages.push(json!({"name":"rusqlite","id":"wrapper","version":"0.42.0"}));
+    packages.push(json!({"name":"libsqlite3-sys","id":"sys","version":"0.40.0"}));
     let run = |v: Value| {
         fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
         Command::new(env!("CARGO_BIN_EXE_ovg-mobile-build"))
@@ -237,6 +237,15 @@ fn graph_cli_rejects_duplicate_remote_and_unencrypted_managed_candidates() {
     input["packages"][0]["source"] = json!("git+https://example.invalid");
     assert!(!run(input.clone()));
     input["packages"][0]["source"] = Value::Null;
+    let sqlite = input["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|package| package["name"] == "libsqlite3-sys")
+        .unwrap();
+    sqlite["version"] = json!("0.39.1");
+    assert!(!run(input.clone()));
+    input["packages"] = json!(packages);
     let mut duplicate = input.clone();
     duplicate["packages"]
         .as_array_mut()
