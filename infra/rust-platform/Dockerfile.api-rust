@@ -4,8 +4,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY apps/api-rust apps/api-rust
-COPY apps/api/openvietgis_api/adapters/formats/raster_worker.py apps/api/openvietgis_api/adapters/formats/raster_worker.py
-COPY apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
 COPY crates crates
 COPY tools/qgis-packager-rust tools/qgis-packager-rust
 COPY tools/qgis-parity tools/qgis-parity
@@ -18,19 +16,10 @@ COPY apps/api/openvietgis_api/domains/authorization/context.py apps/api/openviet
 COPY apps/api/openvietgis_api/domains/spatial/crs.py apps/api/openvietgis_api/domains/spatial/crs.py
 COPY apps/api/openvietgis_api/domains/spatial/domain.py apps/api/openvietgis_api/domains/spatial/domain.py
 COPY apps/api/openvietgis_api/domains/editing/domain.py apps/api/openvietgis_api/domains/editing/domain.py
-COPY apps/api/openvietgis_api/domains/transfers/domain.py apps/api/openvietgis_api/domains/transfers/domain.py
-COPY apps/api/openvietgis_api/domains/transfers/ports.py apps/api/openvietgis_api/domains/transfers/ports.py
 COPY apps/api/openvietgis_api/domains/cad/domain.py apps/api/openvietgis_api/domains/cad/domain.py
 COPY apps/api/openvietgis_api/domains/cad/georeference.py apps/api/openvietgis_api/domains/cad/georeference.py
 COPY apps/api/openvietgis_api/adapters/cad/dxf_codec.py apps/api/openvietgis_api/adapters/cad/dxf_codec.py
 COPY apps/api/openvietgis_api/adapters/cad/native_delta.py apps/api/openvietgis_api/adapters/cad/native_delta.py
-COPY apps/api/openvietgis_api/adapters/formats/wkt_crs.py apps/api/openvietgis_api/adapters/formats/wkt_crs.py
-COPY apps/api/openvietgis_api/adapters/formats/geojson.py apps/api/openvietgis_api/adapters/formats/geojson.py
-COPY apps/api/openvietgis_api/adapters/formats/geopackage.py apps/api/openvietgis_api/adapters/formats/geopackage.py
-COPY apps/api/openvietgis_api/adapters/formats/shapefile_zip.py apps/api/openvietgis_api/adapters/formats/shapefile_zip.py
-COPY apps/api/openvietgis_api/adapters/formats/postgis_sql.py apps/api/openvietgis_api/adapters/formats/postgis_sql.py
-COPY apps/api/openvietgis_api/adapters/formats/offline_snapshot.py apps/api/openvietgis_api/adapters/formats/offline_snapshot.py
-COPY apps/api/openvietgis_api/domains/integration_hub/sync_diff.py apps/api/openvietgis_api/domains/integration_hub/sync_diff.py
 COPY apps/api/openvietgis_api/domains/external_sources/domain.py apps/api/openvietgis_api/domains/external_sources/domain.py
 COPY apps/api/openvietgis_api/domains/external_sources/provider.py apps/api/openvietgis_api/domains/external_sources/provider.py
 COPY apps/api/openvietgis_api/domains/external_sources/tile_provider.py apps/api/openvietgis_api/domains/external_sources/tile_provider.py
@@ -59,7 +48,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --system --uid 10001 --create-home openvietgis \
     && install -d -o openvietgis -g openvietgis -m 0700 /var/lib/openvietgis/artifacts
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
-ENV OPENVIETGIS_VECTOR_CODEC_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
 COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
 USER openvietgis
