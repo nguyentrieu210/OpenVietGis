@@ -1618,6 +1618,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "rustls",
  "sha2 0.10.9",
  "tokio",
  "uuid",

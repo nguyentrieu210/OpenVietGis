@@ -28,6 +28,7 @@ ovg-pyjson = { path = "../../../tools/ovg-pyjson" }
 regex = "1"
 reqwest = { version = "=0.12.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 sha2.workspace = true
 tokio.workspace = true
 uuid.workspace = true
