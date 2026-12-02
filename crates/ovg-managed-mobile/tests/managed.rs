@@ -45,6 +45,16 @@ fn lease_tamper_scope_and_expiry(){
  let mut rollback=c.clone();rollback.wall_ms-=1;assert!(l.check(&rollback,&s,1,false).is_err());
 }
 #[test]
+fn cached_sources_come_from_the_installed_snapshot_only(){
+ let (s,_,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();let mut db=open(&p,&s,&b);
+ assert!(db.cached_sources(&c).is_err(),"nothing is listed before a snapshot is installed");
+ db.install_snapshot(&c,&b).unwrap();
+ assert_eq!(db.cached_sources(&c).unwrap(),vec![src]);
+ let sources=db.cached_sources(&c).unwrap();let plan=db.sync_plan(&c,&sources,false).unwrap();
+ assert!(!plan.progress.unlink_blocked()&&plan.next.is_none());
+ db.lock().unwrap();std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
 fn unlink_is_blocked_by_every_unresolved_progress_counter_and_the_draft_flag(){
  use ovg_managed_mobile::sync::SyncProgress;
  assert!(!SyncProgress{cursor:7,..Default::default()}.unlink_blocked());
