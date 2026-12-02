@@ -45,8 +45,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # Native Rust runner (SPEC 085), no Python/Alembic: Core to head, then each official
-    # module on its own version table. `--engine alembic` is the rollback bridge only.
+    # Native Rust runner: Core to head, then each official module on its own version table.
     entrypoint:
       - /bin/sh
       - -ec

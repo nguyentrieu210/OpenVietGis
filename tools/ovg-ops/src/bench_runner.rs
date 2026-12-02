@@ -2805,7 +2805,7 @@ fn runtime_url_for(owner_url: &str) -> String {
 }
 
 /// Native migration runner invocation; the single place that knows its argument shape.
-/// Assumption: `ovg-migrate upgrade --target head --engine native --apply` reading the owner
+/// Assumption: `ovg-migrate upgrade --target head --apply` reading the owner
 /// URL from `OPENVIETGIS_MIGRATION_DATABASE_URL` (crates/ovg-storage/src/bin/ovg-migrate.rs).
 fn run_migrations(root: &Path, owner_url: &str, runtime_url: &str) -> Result<(), String> {
     // Same rule as testdb::env_executable: an executable named by the environment must be
@@ -2820,9 +2820,7 @@ fn run_migrations(root: &Path, owner_url: &str, runtime_url: &str) -> Result<(),
         _ => root.join("target/debug/ovg-migrate"),
     };
     let status = Command::new(&binary)
-        .args([
-            "upgrade", "--target", "head", "--engine", "native", "--apply",
-        ])
+        .args(["upgrade", "--target", "head", "--apply"])
         .current_dir(root)
         .env("OPENVIETGIS_ENVIRONMENT", "test")
         .env("OPENVIETGIS_DATABASE_URL", owner_url)

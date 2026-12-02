@@ -1,7 +1,7 @@
 //! Conservative byte-preserving native XY DXF rewrite. Reuse the qualified
 //! decoder/mapping; patch coordinate values, insert a qualified LINE pair or
-//! rewrite one LWPOLYLINE vertex block. Unresolved layouts retain the
-//! compatibility adapter.
+//! rewrite one LWPOLYLINE vertex block. Other layouts return `None`, which the
+//! caller refuses as unsupported.
 use super::{delta, placement, records, CadError};
 use crate::{
     connectors::transfer_worker::WorkerError,

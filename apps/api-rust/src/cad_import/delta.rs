@@ -1,6 +1,6 @@
 //! R048 CAD -> GIS preview over the existing native DXF decoder.
 //! No writes. The caller retains authoritative ACL, revision and PostGIS checks.
-use super::{placement, CadError, Inspect};
+use super::{placement, unsupported_dxf, CadError, Inspect};
 use crate::{cad_dxf::Unit, connectors::transfer_worker::WorkerError, transfers::codec::Geom};
 use ovg_storage::editing::domain::validate_feature_id;
 use serde::Deserialize;
@@ -49,8 +49,7 @@ pub(super) struct Entity {
 }
 pub(super) type Index = BTreeMap<String, Entity>;
 
-/// An unresolved format has an explicit compatibility result. Validation
-/// failures never trigger Python fallback.
+/// `None` is a drawing outside the native DXF profile.
 pub(super) fn index(bytes: &[u8], unit: Unit) -> Result<Option<Index>> {
     let report = match (Inspect {
         units: unit,
@@ -161,12 +160,8 @@ impl Preview {
         }
         let placement = placement::reviewed(&self.entity_summary, self.document_id, self.version)?;
         let unit = placement::unit(placement.unit());
-        let Some(base) = index(original, unit)? else {
-            return Ok(json!({"requires_format_adapter":true}));
-        };
-        let Some(next) = index(candidate, unit)? else {
-            return Ok(json!({"requires_format_adapter":true}));
-        };
+        let base = index(original, unit)?.ok_or_else(unsupported_dxf)?;
+        let next = index(candidate, unit)?.ok_or_else(unsupported_dxf)?;
         let links = linked(&base, &self.entity_summary["entity_mapping"])?;
         if !base.keys().eq(next.keys()) {
             return Err(invalid(
@@ -253,7 +248,7 @@ mod tests {
     }
 
     /// UNVERIFIED (not run). Block rows take the first Feature IDs; a native
-    /// draft patches ENTITIES rows only and defers an edited block row.
+    /// draft patches ENTITIES rows only and refuses an edited block row.
     #[test]
     fn model_block_rows_keep_feature_identity_and_draft_guard() {
         let a = model_block_drawing(1.);

@@ -1,6 +1,4 @@
-//! SPEC 085 official-module schema initialisation on the native runner (UNVERIFIED:
-//! not compiled or run yet). Replaces `tools/migrate_official_modules.py` and each
-//! module's `migrate.py`.
+//! Official-module schema initialisation on the native runner.
 //!
 //! A module takes part when it has a `manifest.json` and a `migrations/sql` history.
 //! It runs as its own transaction on its own version table `public.alembic_version_<key>`
@@ -19,7 +17,7 @@ use super::{
 pub const SQL_SUBDIR: &str = "migrations/sql";
 const VERSION_TABLE_PREFIX: &str = "alembic_version_";
 
-/// The promoted R014 extension lifecycle contract (the Python `_require_core_contract`).
+/// The promoted R014 extension lifecycle contract.
 const CORE_CONTRACT_SQL: &str = "SELECT to_regclass('extensions.project_activations') IS NOT NULL \
      AND EXISTS (SELECT 1 FROM information_schema.columns \
        WHERE table_schema='extensions' AND table_name='project_activations' \
@@ -143,23 +141,6 @@ pub async fn run_module(
         policy,
     )
     .await
-}
-
-/// Argument vector for the historical per-module Python entry point (the Alembic
-/// rollback/reference bridge; no shell involved). Its `downgrade` goes to base.
-pub fn bridge_args(modules_dir: &Path, key: &str, direction: Direction) -> Vec<String> {
-    let verb = match direction {
-        Direction::Up => "upgrade",
-        Direction::Down => "downgrade",
-    };
-    vec![
-        modules_dir
-            .join(key)
-            .join("migrate.py")
-            .to_string_lossy()
-            .into_owned(),
-        verb.into(),
-    ]
 }
 
 #[cfg(test)]
@@ -305,13 +286,5 @@ mod tests {
             version_table("house_numbering"),
             "alembic_version_house_numbering"
         );
-    }
-
-    #[test]
-    fn bridge_arguments_are_a_plain_vector() {
-        let args = bridge_args(Path::new("modules"), "house_numbering", Direction::Down);
-        assert_eq!(args.len(), 2);
-        assert!(args[0].ends_with("migrate.py"));
-        assert_eq!(args[1], "downgrade");
     }
 }

@@ -218,7 +218,7 @@ function migrate(owner, direction, environment) {
   const plan = migrationPlan(target);
   const ordered = direction === "down" ? [...plan].reverse() : plan;
   for (const args of ordered) {
-    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...args, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BIN, ["crates"]);
+    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...args, "--apply"], process.env.OVG_MIGRATE_BIN, ["crates"]);
     run(cmd, argv, env);
   }
 }

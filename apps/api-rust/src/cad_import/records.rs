@@ -3,8 +3,8 @@
 //! `EntitySection` layout routing, `entity_linker`). UNVERIFIED in Rust: every
 //! rule below was derived from the ezdxf source and Python probes. What this
 //! port cannot reproduce (kinds with bespoke loaders, geometry beyond the five
-//! mapped kinds, `doc.write` serialisation) still defers to the compatibility
-//! decoder; see the `Compatibility` sites.
+//! mapped kinds, `doc.write` serialisation) is unsupported; see the
+//! `Compatibility` sites.
 use super::{CadError, Result};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

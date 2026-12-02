@@ -23,15 +23,13 @@ fn modules_dir() -> PathBuf {
 }
 
 #[test]
-fn lock_matches_sql_and_python() {
+fn lock_matches_sql() {
     let dir = sql_dir();
     let set = RevisionSet::load_dir(&dir).expect("load revisions");
     let lock = Lock::read(&dir.join("revisions.lock.json")).expect("read lock");
     lock.verify(&set).expect("SQL files match the lock");
-    lock.verify_python(&dir.join("../versions"))
-        .expect("Alembic sources match the lock");
     // One head, at or after 0068 (a later revision, e.g. project publish/clone/lineage,
-    // may be appended; its SQL pair and lock entry come from `alembic_to_sql.mjs`).
+    // may be appended with its SQL pair and lock entry).
     let heads = set.heads();
     assert_eq!(heads.len(), 1, "exactly one head: {heads:?}");
     for id in [
@@ -42,8 +40,6 @@ fn lock_matches_sql_and_python() {
         assert!(set.get(id).is_some(), "{id} must be present");
     }
     assert!(set.descends_from(heads[0], "0068_branch_review_lifecycle"));
-    // The release candidate migrates natively by default; Alembic is the explicit bridge.
-    assert_eq!(lock.default_engine, "native");
 }
 
 /// The real Alembic graph, including the 0029-0038 branches and the 0063 merge.
@@ -109,10 +105,7 @@ fn modules_have_a_verified_history_on_their_own_version_table() {
     assert!(keys.contains(&"house_numbering"), "{keys:?}");
     for module in &found {
         assert_eq!(module.version_table, version_table(&module.key));
-        let (set, lock) = load_verified(&module.dir).expect("module history matches its lock");
-        assert_eq!(lock.default_engine, "native");
-        lock.verify_python(&module.dir.join("../versions"))
-            .expect("module Alembic sources match the lock");
+        let (set, _) = load_verified(&module.dir).expect("module history matches its lock");
         assert_eq!(set.heads().len(), 1, "{} has one head", module.key);
     }
 }

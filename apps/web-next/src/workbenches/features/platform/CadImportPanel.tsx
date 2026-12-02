@@ -31,7 +31,8 @@ const errors: Record<string, string> = {
   INVALID_DXF: "DXF không hợp lệ hoặc có hình học không hỗ trợ.",
   INVALID_GEOMETRY: "Hình học không hợp lệ; không thể xuất bản.",
   CAD_VERSION_UNSUPPORTED: "Chỉ hỗ trợ DXF R2010, R2013 và R2018.",
-  CAD_FORMAT_UNSUPPORTED: "Chỉ hỗ trợ DXF 2D, không hỗ trợ DWG."
+  CAD_FORMAT_UNSUPPORTED: "Chỉ hỗ trợ DXF 2D, không hỗ trợ DWG.",
+  CAD_NATIVE_UNSUPPORTED: "Bản vẽ dùng cấu trúc DXF mà bộ xử lý CAD chưa hỗ trợ."
 };
 
 async function cadFailure(error: unknown): Promise<string> {
