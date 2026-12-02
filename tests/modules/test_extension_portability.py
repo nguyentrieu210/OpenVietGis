@@ -1,7 +1,7 @@
 """R014 independent module histories and copies; run with the guarded DB wrapper.
 
 Reference module names and schemas belong in tests/modules, outside Core runtime
-scope. tools.run_with_test_database migrates the dedicated test database before
+scope. `ovg-ops run-with-test-database` migrates the dedicated test database before
 collection; CI's integration job likewise provisions/migrates that database.
 """
 

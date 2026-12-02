@@ -30,6 +30,18 @@ Invocation everywhere: `cargo run --locked -q -p ovg-ops -- <command> [args]` (o
 `tools/ovg-pyjson` is the shared order-preserving JSON type that reproduces CPython
 `json.dumps` so artifact bytes, hashes and signed webhook bodies match the Python output.
 
+## Cost note: local `cargo run` versus CI
+
+Scripts that were `python tools/x.py` are now `cargo run --locked -q -p ovg-ops -- <subcommand>`.
+On a developer machine the first call compiles `ovg-ops` (and `sqlx`/`reqwest`), which is slow
+and CPU-heavy; later calls reuse `target/`. Per the owner policy heavy builds and tests belong
+on the VPS or GitHub Actions, not on a workstation: run `cargo test -p ovg-ops` and
+`cargo test -p ovg-webhook` there, and use a prebuilt `target/debug/ovg-ops` locally when
+available. Every workflow job that calls `cargo run`/`cargo test -p ovg-ops` installs the
+pinned toolchain and `rust-cache`; `run-with-test-database` also needs `ovg-migrate`
+(`target/debug/ovg-migrate` or `$OVG_MIGRATE_BIN`), which `ci.yml` builds once in `native-api`
+and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
+
 ## Behaviour differences (documented, not hidden)
 
 - Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
@@ -54,7 +66,7 @@ Invocation everywhere: `cargo run --locked -q -p ovg-ops -- <command> [args]` (o
 
 | Path | Role | Reason | Delete when |
 |---|---|---|---|
-| `tools/test_database.py`, `tools/reset_dev.py`, `tools/tests/test_test_database.py` | Python API test support | imported by `apps/api/tests/**` (conftest, db_admin, 12 integration tests, `unit/test_reset_safety.py`) | the Python API test tree is removed (lanes 01/08); Rust versions: `ovg-ops reset-dev`, `run-with-test-database` |
+| `tools/test_database.py`, `tools/reset_dev.py` (its Python test, `tools/tests/test_test_database.py`, was deleted; the Rust copy is the `testdb.rs` unit tests) | Python API test support | imported by `apps/api/tests/**` (conftest, db_admin, 12 integration tests, `unit/test_reset_safety.py`) | the Python API test tree is removed (lanes 01/08); Rust versions: `ovg-ops reset-dev`, `run-with-test-database` |
 | `tools/check_contracts.py`, `tools/tests/test_contracts.py` | library for one test | `apps/api/tests/contract/test_identity_tenancy_contracts.py` calls `validate_contracts` | that test is removed; Rust: `ovg-ops check-contracts` |
 | `tools/check_secret_surfaces.py`, `tools/tests/test_secret_surfaces.py` | library for one test | `apps/api/tests/integration/identity/test_p2_secret_surfaces.py` imports `scan_text` | that test is removed; Rust: `ovg-ops check-secret-surfaces` |
 | `tools/backup_restore.py`, `tools/recovery_authority.py` (+ their tests) | house-numbering recovery drill library | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` | that drill is ported to `ovg-ops backup-restore` (lane 05) |
