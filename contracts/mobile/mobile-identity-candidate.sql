@@ -1,5 +1,7 @@
 -- REVIEW CANDIDATE ONLY: not an applied Alembic revision. Requires DB-owner
 -- privilege/RLS, retention/rate-limit, browser consent and auth route review.
+-- Apply mobile-identity-candidate-lifecycle-upgrade.sql in the same owner
+-- transaction for a fresh install, or once on an existing candidate database.
 CREATE TABLE identity.mobile_grants (
  code_hash bytea PRIMARY KEY CHECK(octet_length(code_hash)=32),
  web_session_id uuid NOT NULL REFERENCES identity.web_sessions(id),
