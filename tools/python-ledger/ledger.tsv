@@ -1,0 +1,89 @@
+# SPEC 085 §02/§10 interpreter ledger. UNVERIFIED: written without running the scanner.
+# Columns (TAB): class, pattern, owner lane, exit condition.
+# Pattern: exact path | "dir/" prefix | "prefix*". First matching rule wins, so keep specific rules first.
+# Classes: production-runtime (executed on a shipped path today), embedded-worker (Python text embedded in or
+# spawned by a Rust binary), migration (schema or data migration execution), oracle (independent reference kept
+# for parity), test, ci-tool (repo check, benchmark or smoke tooling), release-tool, ops-tool, dev-tool,
+# host-mandated (the external host SDK requires Python), partner-sdk, ci-workflow.
+# A rule is not retirement authority: remove a Python path only after the exit condition holds and is evidenced.
+
+# --- Python embedded in or spawned by the Rust API (lane 03 owns the replacement) ---
+embedded-worker	apps/api-rust/src/cad_worker.rs	03-cad-raster	Rust DXF/delta/placement paths reach parity for every variant still sent to the interpreter child
+embedded-worker	apps/api-rust/src/provider_worker.rs	03-cad-raster	Unported provider variants gain native engines; then delete python_reference
+embedded-worker	apps/api/openvietgis_api/domains/platform_errors.py	03-cad-raster	Removed from both worker bundles
+embedded-worker	apps/api/openvietgis_api/domains/tenancy/domain.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/authorization/context.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/spatial/crs.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/spatial/domain.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/editing/domain.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/cad/domain.py	03-cad-raster	Removed from the CAD worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/cad/georeference.py	03-cad-raster	Native georeference parity for GCP solves
+embedded-worker	apps/api/openvietgis_api/adapters/cad/dxf_codec.py	03-cad-raster	Native DXF codec parity (E10 differential harness)
+embedded-worker	apps/api/openvietgis_api/adapters/cad/native_delta.py	03-cad-raster	Native delta parity (spec085-rust-migration-cad-delta)
+embedded-worker	apps/api/openvietgis_api/domains/external_sources/domain.py	03-cad-raster	Removed from the provider worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/external_sources/provider.py	03-cad-raster	Removed from the provider worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/external_sources/tile_provider.py	03-cad-raster	Removed from the provider worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py	03-cad-raster	Removed from the provider worker bundle
+embedded-worker	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	03-cad-raster	Removed from the provider worker bundle
+embedded-worker	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	03-cad-raster	Native transport covers every provider variant, SSRF bounds included
+embedded-worker	crates/ovg-processing/src/photogrammetry/windows_worker.rs	03-cad-raster	Pinned Windows OSGeo runtime replaced or accepted as an external engine exception
+# --- Reference oracles retained for parity ---
+oracle	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	Native raster worker oracle suites retired after owner sign-off
+oracle	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	Native raster worker oracle suites retired after owner sign-off
+oracle	crates/ovg-raster-worker/tests/	03-cad-raster	Pinned goldens stored so the interpreter oracle is no longer re-run
+oracle	fixtures/qgis-parity/	08-integration	QGIS parity evidence captured on the real host; goldens pinned
+oracle	tests/rust-parity/	08-integration	Differential cases become pinned goldens replayed by Rust
+oracle	tools/r015_extension_oracle.py	05-modules	Extension oracle replaced by a stored golden
+# --- Tests ---
+test	apps/desktop/managed-host/src/transport.rs	07-localfirst	In-source TLS fixture server rewritten in Rust (rustls dev-dependency)
+test	apps/api-rust/tests/	01-axum	Negative test only: asserts the interpreter path is unavailable
+test	apps/api/tests/	01-axum	Python API retired after caller replacement
+test	apps/mcp/test_*	04-mcp	Rust MCP parity suite covers the same cases
+test	modules/house_numbering/tests/	05-modules	Rust module tests cover the same cases
+test	integrations/microstation-v8i-bridge/tests/	08-integration	Bridge host binding replaced or exception approved
+test	infra/rust-platform/tests/	06-tools	Safety scripts ported to Rust
+test	packages/plugin-sdk/test_*	08-integration	Partner relay SDK retired or ported
+test	tools/tests/	06-tools	Each tool ported; its test ported with it
+test	tests/	08-integration	Suite replaced by Rust or Playwright equivalents
+# --- Migrations (lane 02) ---
+migration	apps/api/migrations/	02-migrations	Rust/SQL runner applies every revision in order with RLS/role parity; history preserved
+migration	modules/house_numbering/migrations/	02-migrations	Module migration chain ported to the Rust runner
+migration	modules/house_numbering/migrate.py	02-migrations	Module migration chain ported to the Rust runner
+migration	tools/migrate_official_modules.py	02-migrations	Official module migration ported to the Rust runner
+# --- Shipped Python application code ---
+production-runtime	apps/mcp/deploy/	04-mcp	Rust MCP deployment verified against real identity provider
+production-runtime	apps/mcp/live-browser-smoke.mjs	04-mcp	Rust MCP live smoke replaces it
+production-runtime	apps/mcp/	04-mcp	Rust MCP reaches parity (e16) and the gateway is switched with rollback proof
+production-runtime	apps/api/openvietgis_api/	01-axum	Gateway routes served by Rust with parity, negative-security, performance and rollback evidence
+production-runtime	modules/	05-modules	Rust module crates replace the Python workflows after parity and privacy checks
+# --- Host-mandated and partner-facing Python ---
+host-mandated	integrations/qgis_plugin/	06-tools	Mandatory: the QGIS plugin API is Python. Logic stays in native services; packaged by tools/qgis-packager-rust
+host-mandated	integrations/microstation-v8i-bridge/	08-integration	Bridge needs the V8i Python/COM binding; port only if a native COM host is qualified
+partner-sdk	packages/plugin-sdk/	08-integration	Partner-operated stdlib relay: port to a Rust relay binary or declare it a sample outside the platform
+# --- Repo, release and operations tooling (lane 06 owns conversion) ---
+production-runtime	infra/prod/	01-axum	Production compose/Dockerfile switched to the Rust API image with rollback proof
+production-runtime	infra/release/docker-compose.rust.yml	02-migrations	Migration and health steps no longer call the Python venv
+production-runtime	infra/rust-platform/Dockerfile.api-rust	03-cad-raster	Interpreter, venv and COPY of Python sources removed after the embedded workers retire
+production-runtime	infra/rust-platform/docker-compose.hybrid.yml	01-axum	Hybrid gateway retired once every route is Rust-served
+release-tool	infra/release/	06-tools	ovg release CLI covers image manifest, receipt and qualification
+ops-tool	tools/backup_restore.py	06-tools	Rust backup/restore with the same exit codes and artifacts
+ops-tool	tools/recovery_authority.py	06-tools	Rust port with identical decisions
+ops-tool	tools/retention_dry_run.py	06-tools	Rust port with identical counts
+release-tool	tools/release_consolidation.py	06-tools	Rust port with identical receipts
+release-tool	tools/check_release_gate.py	06-tools	Rust port with identical exit codes
+release-tool	tools/local_candidate_gate.py	06-tools	Rust port with identical exit codes
+dev-tool	tools/reset_dev.py	06-tools	Developer reset ported or removed
+dev-tool	tools/seed_identity_e2e.py	06-tools	E2E seeding served by the Rust API or a Rust CLI
+dev-tool	tools/run_with_test_database.py	06-tools	Test database wrapper ported
+dev-tool	tools/test_database.py	06-tools	Test database helper ported
+dev-tool	tools/configure_keycloak_e2e_redirect.py	06-tools	Removed with Keycloak after verified cutover
+dev-tool	tools/spike_r029_*	06-tools	Spike scripts removed after the R029 decision
+dev-tool	infra/cad-relay/	06-tools	Relay staging scripts ported
+dev-tool	.specify/	08-integration	Retired Spec Kit scripts removed by the owner
+ci-tool	tools/	06-tools	Each check ported to Rust with the same exit codes and output
+ci-tool	infra/	06-tools	Each script ported to Rust with the same exit codes and output
+ci-workflow	.github/workflows/	06-tools	Workflows call the Rust tools; trigger policy is owner-controlled
+# --- Interpreter commands in repo-root and E2E configs ---
+dev-tool	package.json	06-tools	Scripts call Rust tools instead of uv/pytest
+dev-tool	playwright.config.ts	06-tools	E2E server is the Rust API
+dev-tool	playwright.house-numbering.config.ts	06-tools	E2E server is the Rust API

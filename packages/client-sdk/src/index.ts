@@ -42,6 +42,7 @@ export * from "./marketplace-developers";
 export * from "./integration-hub";
 export * from "./managed-sync";
 export * from "./collaboration-lifecycle";
+// ./regions and ./data-branches (lane 08) overlap collaboration-lifecycle (lane 07, canonical superset): kept, unexported until consolidated.
 
 export * from "./plugin-v2-contract";
 export * from "./ai-platform";
