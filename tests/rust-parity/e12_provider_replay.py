@@ -581,6 +581,7 @@ def generate(repo, out):
             "cases": len(entries),
         }
         write(out / "reference-source.json", sources)
+        write_png_witnesses(out, entries, sources)
         print(pack(sources))
 
 
@@ -589,6 +590,30 @@ def image_content(encoded):
         io.BytesIO(base64.b64decode(encoded, validate=True)), formats=["PNG"]
     ) as image:
         return image.mode, image.size, image.convert("RGBA").tobytes()
+
+
+def write_png_witnesses(out, entries, sources):
+    images = {}
+    for name, entry in entries.items():
+        if "image_png_base64" not in entry["body"]:
+            continue
+        mode, (width, height), rgba = image_content(entry["body"]["image_png_base64"])
+        images[name] = {
+            "mode": mode,
+            "width": width,
+            "height": height,
+            "rgba_sha256": hashlib.sha256(rgba).hexdigest(),
+        }
+    digests = {}
+    for name in ("cases", "reference"):
+        with (out / f"{name}.json").open("rb") as capture:
+            digests[f"{name}_sha256"] = hashlib.file_digest(capture, "sha256").hexdigest()
+    provenance = {"version": 1, "source": sources, "images": images, **digests}
+    (out / "provider-replay-v1.json").write_text(
+        json.dumps(provenance, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def diff(left, right, path="entry"):

@@ -64,16 +64,23 @@ Differential parity against the unmodified reference: Python 3.13.18 + Pillow 13
 
 The tracked [E12 fixture replay](../../tests/rust-parity/e12_provider_replay.py) extracts the unmodified embedded Python driver and reuses the three provider unit-test fixture modules from Git `3d10cf34087548e6461a20d6cef02722c733d0be`. The synthetic matrix covers approval and operator policy, WMS XML and PNG, WFS XML and GeoJSON, XYZ, WMTS, GeoTIFF, and COG preview and viewport. It uses recorded local bodies and range responses. The harness blocks live DNS and connections during fixture generation. On Windows it supplies the missing `resource.setrlimit` stub.
 
-From the repository root, set `OUT` to a writable scratch directory and `API_TEST_EXE` to the API library test executable for the candidate SHA under comparison. The same scratch directory holds both outputs.
+The [replay provenance](../../fixtures/064-e12/provider-replay-v1.json) pins the archived driver, 136 cases, reference capture and Pillow's decoded image witnesses. Each witness includes mode, dimensions and SHA-256 of the decoded RGBA bytes. The capture was generated twice with identical bytes on Windows. Regenerate the files from the pinned archive if the captured copies are unavailable.
 
 ```sh
 export UV_PROJECT_ENVIRONMENT="$OUT/oracle-venv"
 uv run --project apps/api --frozen --python 3.13.18 python -I -B tests/rust-parity/e12_provider_replay.py generate --repo . --out "$OUT"
-export OVG_E12_CASES="$OUT/cases.json"
-export OVG_E12_NATIVE="$OUT/native.json"
-"$API_TEST_EXE" provider_native::tests::differential_replay_of_python_reference_fixtures --ignored --exact
-uv run --project apps/api --frozen --python 3.13.18 python -I -B tests/rust-parity/e12_provider_replay.py compare --out "$OUT" --native "$OVG_E12_NATIVE"
 ```
+
+Set `API_TEST_EXE` to the API library test executable for the candidate SHA. The Rust replay verifies the captured inputs and compares every case, including the fetch and range call sequence. The JSON report is printed even when cases differ.
+
+```sh
+export OVG_E12_CASES="$OUT/cases.json"
+export OVG_E12_REFERENCE="$OUT/reference.json"
+export OVG_E12_NATIVE="$OUT/native.json"
+"$API_TEST_EXE" provider_native::tests::differential_replay_of_python_reference_fixtures --ignored --exact --nocapture
+```
+
+`OVG_E12_NATIVE` is optional during replay. With an existing captured output, use `provider_native::replay_compare::compare_captured_results` with `--ignored --exact --nocapture` and set `OVG_E12_REFERENCE` and `OVG_E12_NATIVE`. The Python compare command remains available for independent evidence.
 
 Windows replay on candidate `c3a5ec2f4bf588c4e89e1683dea4c4ca50cd30ab` matched all 136 cases against CPython 3.13.18 and Pillow 13.0.0. This includes 36 successes, 100 errors, 22 pixel-identical PNGs and 184 identical fetch and range calls. The comparison checks every JSON field by type and value and compares PNG mode, dimensions and decoded RGBA. Two independent generations produced the same fixture and reference output hashes. This matrix is a new reproducible sample. Real HTTPS transport, HTTP/PostGIS authorization and production host qualification remain separate.
 
