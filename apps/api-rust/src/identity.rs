@@ -833,15 +833,18 @@ async fn begin_login(
     };
 
     let secret = oidc_tx_secret(&state)?;
-    let meta = oidc_worker::discover(&provider_cfg.issuer)
-        .await
-        .map_err(|err| match err {
-            OidcWorkerError::InvalidResponse(reason) => {
-                tracing::warn!(%reason, "OIDC discovery failed");
-                IdentityError::Http(StatusCode::BAD_GATEWAY, "identity provider unavailable")
-            }
-            OidcWorkerError::Internal(msg) => IdentityError::from(AppError::internal(msg)),
-        })?;
+    let meta = oidc_worker::discover(
+        &provider_cfg.issuer,
+        provider_cfg.development_loopback_ca_file.as_deref(),
+    )
+    .await
+    .map_err(|err| match err {
+        OidcWorkerError::InvalidResponse(reason) => {
+            tracing::warn!(%reason, "OIDC discovery failed");
+            IdentityError::Http(StatusCode::BAD_GATEWAY, "identity provider unavailable")
+        }
+        OidcWorkerError::Internal(msg) => IdentityError::from(AppError::internal(msg)),
+    })?;
 
     let oauth_state = identity::random_urlsafe_token(32)?;
     let nonce = identity::random_urlsafe_token(32)?;
@@ -999,6 +1002,7 @@ async fn complete_login(
         &tx.jwks_uri,
         &provider_cfg.issuer,
         &tx.nonce,
+        provider_cfg.development_loopback_ca_file.as_deref(),
     )
     .await
     {

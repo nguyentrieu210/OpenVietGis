@@ -2,11 +2,15 @@
 //! point: until signed manifest/grant/consent integration is qualified, the
 //! product's existing declarative plugin runner remains authoritative.
 use crate::Result;
+use std::sync::OnceLock;
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 const MAX_WASM: usize = 64 * 1024;
 const MAX_MEMORY: usize = 16 * 1024 * 1024;
 const FUEL: u64 = 100_000;
+const MAX_WORKSPACE_LAYERS: usize = 4096;
+const SCHEMA_FLAGS_OFFSET: usize = MAX_WORKSPACE_LAYERS * 4;
+const SCHEMA_FUEL: u64 = 160_000;
 
 /// A narrow import-free numeric ABI for qualification only. No WASI, shell,
 /// file, network, host objects or tenant credentials. The caller must provide
@@ -44,16 +48,10 @@ pub fn evaluate_numeric_candidate(wasm: &[u8], input: i32) -> Result<i32> {
     run.call(&mut store, input).map_err(|_| "SANDBOX_TRAP")
 }
 
-/// The trusted, bundled workspace-inspection guest receives only a byte per
-/// layer (0/1 typed schema). The host checks consent and project revision
-/// before constructing the input. No arbitrary module, filesystem, network,
-/// identity token, or project store is exposed to WebAssembly.
-pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
-    const MAX_LAYERS: usize = 4096;
-    if flags.len() > MAX_LAYERS || flags.iter().any(|&v| v > 1) {
-        return Err("SANDBOX_CATALOG_LIMIT");
-    }
-    // The guest memory is exactly one page; host supplies bounded input.
+fn workspace_instance(fuel: u64) -> Result<(Store<StoreLimits>, Instance)> {
+    // The first 16 KiB hold up to 4096 little-endian field counts. For schema
+    // inspection, -1 means untyped. The guest writes normalized counts back
+    // and puts one presence byte per layer at the 16 KiB offset.
     const GUEST: &str = r#"(module
       (memory (export "input") 1 1)
       (func (export "run") (param $n i32) (result i32)
@@ -74,16 +72,58 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
             i32.add
             local.set $i
             br $next))
-        local.get $sum))"#;
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
-    let module = Module::new(&engine, GUEST.as_bytes()).map_err(|_| "SANDBOX_MODULE")?;
-    if module.imports().next().is_some() {
-        return Err("SANDBOX_IMPORT_DENIED");
-    }
+        local.get $sum)
+      (func (export "schema") (param $n i32)
+        (local $i i32) (local $addr i32) (local $fields i32) (local $typed i32)
+        (block $done
+          (loop $next
+            local.get $i
+            local.get $n
+            i32.ge_u
+            br_if $done
+            local.get $i
+            i32.const 4
+            i32.mul
+            local.tee $addr
+            i32.load
+            local.tee $fields
+            i32.const -1
+            i32.ne
+            local.set $typed
+            local.get $addr
+            local.get $fields
+            i32.const 0
+            local.get $typed
+            select
+            i32.store
+            local.get $i
+            i32.const 16384
+            i32.add
+            local.get $typed
+            i32.store8
+            local.get $i
+            i32.const 1
+            i32.add
+            local.set $i
+            br $next))))"#;
+    // Only this immutable guest is shared. Each invocation starts with its own
+    // store, memory and fuel allowance.
+    static MODULE: OnceLock<Result<Module>> = OnceLock::new();
+    let module = MODULE
+        .get_or_init(|| {
+            let mut config = Config::new();
+            config.consume_fuel(true);
+            let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
+            let module = Module::new(&engine, GUEST.as_bytes()).map_err(|_| "SANDBOX_MODULE")?;
+            if module.imports().next().is_some() {
+                return Err("SANDBOX_IMPORT_DENIED");
+            }
+            Ok(module)
+        })
+        .as_ref()
+        .map_err(|error| *error)?;
     let mut store = Store::new(
-        &engine,
+        module.engine(),
         StoreLimitsBuilder::new()
             .memory_size(65_536)
             .instances(1)
@@ -93,8 +133,19 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
             .build(),
     );
     store.limiter(|limits: &mut StoreLimits| limits);
-    store.set_fuel(FUEL).map_err(|_| "SANDBOX_FUEL")?;
-    let instance = Instance::new(&mut store, &module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
+    store.set_fuel(fuel).map_err(|_| "SANDBOX_FUEL")?;
+    let instance = Instance::new(&mut store, module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
+    Ok((store, instance))
+}
+
+/// The trusted, bundled workspace-inspection guest receives only the input
+/// required for the selected inspection. The host checks consent and project
+/// revision before constructing it. The guest has no host imports.
+pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
+    if flags.len() > MAX_WORKSPACE_LAYERS || flags.iter().any(|&v| v > 1) {
+        return Err("SANDBOX_CATALOG_LIMIT");
+    }
+    let (mut store, instance) = workspace_instance(FUEL)?;
     instance
         .get_memory(&mut store, "input")
         .ok_or("SANDBOX_ABI")?
@@ -103,11 +154,68 @@ pub fn workspace_typed_count(flags: &[u8]) -> Result<usize> {
     let run = instance
         .get_typed_func::<i32, i32>(&mut store, "run")
         .map_err(|_| "SANDBOX_ABI")?;
-    let result = run.call(&mut store, flags.len() as i32).map_err(|_| "SANDBOX_TRAP")?;
+    let result = run
+        .call(&mut store, flags.len() as i32)
+        .map_err(|_| "SANDBOX_TRAP")?;
     usize::try_from(result)
         .ok()
         .filter(|&value| value <= flags.len())
         .ok_or("SANDBOX_OUTPUT")
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorkspaceSchemaLayer {
+    pub typed: bool,
+    pub fields: usize,
+}
+
+pub fn workspace_schema_fields(fields: &[Option<usize>]) -> Result<Vec<WorkspaceSchemaLayer>> {
+    if fields.len() > MAX_WORKSPACE_LAYERS {
+        return Err("SANDBOX_CATALOG_LIMIT");
+    }
+    let mut input = Vec::with_capacity(fields.len() * 4);
+    for &count in fields {
+        let count = match count {
+            Some(count) => i32::try_from(count).map_err(|_| "SANDBOX_CATALOG_LIMIT")?,
+            None => -1,
+        };
+        input.extend(count.to_le_bytes());
+    }
+
+    let (mut store, instance) = workspace_instance(SCHEMA_FUEL)?;
+    let memory = instance
+        .get_memory(&mut store, "input")
+        .ok_or("SANDBOX_ABI")?;
+    memory
+        .write(&mut store, 0, &input)
+        .map_err(|_| "SANDBOX_INPUT")?;
+    instance
+        .get_typed_func::<i32, ()>(&mut store, "schema")
+        .map_err(|_| "SANDBOX_ABI")?
+        .call(&mut store, fields.len() as i32)
+        .map_err(|_| "SANDBOX_TRAP")?;
+
+    let output = memory.data(&store);
+    let counts = output.get(..input.len()).ok_or("SANDBOX_OUTPUT")?;
+    let flags = output
+        .get(SCHEMA_FLAGS_OFFSET..SCHEMA_FLAGS_OFFSET + fields.len())
+        .ok_or("SANDBOX_OUTPUT")?;
+    counts
+        .chunks_exact(4)
+        .zip(flags)
+        .map(|(bytes, flag)| {
+            let count = i32::from_le_bytes(bytes.try_into().map_err(|_| "SANDBOX_OUTPUT")?);
+            let typed = match (flag, count) {
+                (0, 0) => false,
+                (1, 0..) => true,
+                _ => return Err("SANDBOX_OUTPUT"),
+            };
+            Ok(WorkspaceSchemaLayer {
+                typed,
+                fields: count as usize,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -115,6 +223,56 @@ mod tests {
     use super::*;
     fn wasm(wat: &str) -> Vec<u8> {
         wat::parse_str(wat).unwrap()
+    }
+
+    #[test]
+    fn bundled_guest_reuses_code_with_an_independent_bounded_store() {
+        assert_eq!(workspace_typed_count(&[1; 4096]), Ok(4096));
+        assert_eq!(workspace_typed_count(&[0, 1, 0]), Ok(1));
+        assert_eq!(workspace_typed_count(&[]), Ok(0));
+        assert_eq!(
+            workspace_typed_count(&[1; 4097]),
+            Err("SANDBOX_CATALOG_LIMIT")
+        );
+        assert_eq!(workspace_typed_count(&[2]), Err("SANDBOX_CATALOG_LIMIT"));
+    }
+
+    #[test]
+    fn bundled_schema_preserves_untyped_empty_and_populated_layers() {
+        let fields = [None, Some(0), Some(256), None];
+        let untyped = WorkspaceSchemaLayer {
+            typed: false,
+            fields: 0,
+        };
+        assert_eq!(
+            workspace_schema_fields(&fields).unwrap(),
+            [
+                untyped,
+                WorkspaceSchemaLayer {
+                    typed: true,
+                    fields: 0
+                },
+                WorkspaceSchemaLayer {
+                    typed: true,
+                    fields: 256
+                },
+                untyped,
+            ]
+        );
+        assert_eq!(
+            workspace_schema_fields(&[None; 4096]).unwrap(),
+            [untyped; 4096]
+        );
+        assert_eq!(workspace_schema_fields(&[]).unwrap(), []);
+        assert_eq!(
+            workspace_schema_fields(&[None; 4097]),
+            Err("SANDBOX_CATALOG_LIMIT")
+        );
+        assert_eq!(
+            workspace_schema_fields(&[Some(i32::MAX as usize + 1)]),
+            Err("SANDBOX_CATALOG_LIMIT")
+        );
+        assert_eq!(workspace_typed_count(&[0, 1, 0]), Ok(1));
     }
 
     #[test]

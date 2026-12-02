@@ -25,6 +25,7 @@ pub enum Error {
     Tune(autotune::Error),
     Ingest(ingest::Error),
     Worker(local_worker::Error),
+    SparseCuda(super::cuda_candidate::Error),
     Render(pipeline::Error),
     Control(super::control_network::Error),
     Checkpoint,
@@ -305,7 +306,11 @@ fn prepare_with_cuda(
             },
         };
         super::cuda_candidate::run_sparse(root, &config, &input, &policy, stop)
-            .map_err(Error::Dense)?;
+            .map_err(|error| match error {
+                super::cuda_candidate::Error::Cancelled => Error::Cancelled,
+                super::cuda_candidate::Error::Unsupported => Error::Unsupported,
+                error => Error::SparseCuda(error),
+            })?;
     } else {
         local_worker::sparse(root, pack, &plan.sparse, limits()?, &input, stop)
             .map_err(Error::Worker)?;

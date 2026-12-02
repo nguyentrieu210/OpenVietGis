@@ -1,6 +1,6 @@
 //! Local built-in declarative adapter. Existing extension manifest vocabulary,
-//! no arbitrary code or protected/managed data access. The bundled summary
-//! executes in Wasmtime when the native sandbox feature is linked.
+//! no arbitrary code or protected/managed data access. Bundled inspections
+//! execute in Wasmtime when the native sandbox feature is linked.
 use serde_json::{json,Value};
 use ovg_project_store::Store;
 type R<T>=Result<T,&'static str>;
@@ -33,7 +33,17 @@ pub fn run(store:&Store,expected:u64,key:&str,version:&str,command:&str,consent:
    let typed_layers:usize={return Err("PLUGIN_SANDBOX_NOT_LINKED")};
    json!({"layers":catalog.layers.len(),"relations":catalog.relations.len(),"typed_layers":typed_layers})
   },
-  SCHEMA=>json!({"layers":catalog.layers.iter().map(|l|json!({"id":l.id,"name":l.name,"typed":l.fields.is_some(),"fields":l.fields.as_ref().map_or(0,|v|v.len())})).collect::<Vec<_>>()}),
+  SCHEMA=>{
+   let fields:Vec<_>=catalog.layers.iter().map(|layer|layer.fields.as_ref().map(Vec::len)).collect();
+   #[cfg(feature="native-sandbox")]
+   let summaries=ovg_native_accelerator_candidates::sandbox::workspace_schema_fields(&fields)?
+    .into_iter().map(|layer|(layer.typed,layer.fields));
+   #[cfg(not(feature="native-sandbox"))]
+   let summaries=fields.into_iter().map(|count|(count.is_some(),count.unwrap_or(0)));
+   json!({"layers":catalog.layers.iter().zip(summaries).map(|(layer,(typed,fields))|json!({
+    "id":layer.id,"name":layer.name,"typed":typed,"fields":fields
+   })).collect::<Vec<_>>()})
+  },
   _=>return Err("PLUGIN_UNAVAILABLE")
  };
  let r=json!({"extension_key":PLUGIN,"version":VERSION,"command":command,"revision":catalog.revision,"data":data});
@@ -43,14 +53,19 @@ pub fn run(store:&Store,expected:u64,key:&str,version:&str,command:&str,consent:
  use super::*;
  #[test]fn command_scope_consent_and_revision(){
   let d=tempfile::tempdir().unwrap();let s=Store::create(&d.path().join("p.sqlite")).unwrap();
-  s.add_layer(uuid::Uuid::new_v4(),"Fields",0).unwrap();
+  let layer=uuid::Uuid::new_v4();
+  s.add_layer(layer,"Fields",0).unwrap();
   let r=run(&s,1,PLUGIN,VERSION,SUMMARY,true).unwrap();assert_eq!(r["data"]["layers"],1);
   assert_eq!(run(&s,0,PLUGIN,VERSION,SUMMARY,true),Err("REVISION_CONFLICT"));
   assert_eq!(run(&s,1,PLUGIN,VERSION,SUMMARY,false),Err("PLUGIN_CONSENT_REQUIRED"));
   assert_eq!(run(&s,1,"partner_any",VERSION,SUMMARY,true),Err("PLUGIN_UNAVAILABLE"));
   assert_eq!(run(&s,1,PLUGIN,"2.0.0",SUMMARY,true),Err("PLUGIN_UNAVAILABLE"));
   assert_eq!(run(&s,1,PLUGIN,VERSION,"shell",true),Err("PLUGIN_UNAVAILABLE"));
-  assert_eq!(run(&s,1,PLUGIN,VERSION,SCHEMA,true).unwrap()["data"]["layers"].as_array().unwrap().len(),1);
-  assert_eq!(s.revision().unwrap(),1);
+  let untyped=run(&s,1,PLUGIN,VERSION,SCHEMA,true).unwrap();
+  assert_eq!(untyped["data"]["layers"],json!([{"id":layer,"name":"Fields","typed":false,"fields":0}]));
+  s.set_schema(layer,&[],1).unwrap();
+  let typed=run(&s,2,PLUGIN,VERSION,SCHEMA,true).unwrap();
+  assert_eq!(typed["data"]["layers"],json!([{"id":layer,"name":"Fields","typed":true,"fields":0}]));
+  assert_eq!(s.revision().unwrap(),2);
  }
 }

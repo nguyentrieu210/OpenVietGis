@@ -1504,6 +1504,7 @@ mod tests {
             client_id: "ovg".into(),
             client_secret: None,
             require_existing_link,
+            development_loopback_ca_file: None,
         };
         config.oidc_providers.insert("open".into(), provider(false));
         config

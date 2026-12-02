@@ -73,8 +73,8 @@ pub async fn native_raster_preview(window:WebviewWindow,u:State<'_,Unified>,hand
     let mut report=serde_json::to_value(&v).map_err(|_|"INVALID_RASTER")?;
     // Display acceleration is optional; the original samples are still valid.
     if let Ok(display)=ovg_native_accelerator_candidates::raster_compute::stretch_preview(&v.values){
-     report["display_samples"]=serde_json::to_value(display).map_err(|_|"INVALID_RASTER")?;
-     report["display_compute"]=serde_json::json!("cubecl-wgpu");
+     report["display_samples"]=serde_json::to_value(display.samples).map_err(|_|"INVALID_RASTER")?;
+     report["display_compute"]=serde_json::json!(if display.used_gpu {"cubecl-wgpu"} else {"cpu"});
     }
     Ok(Some(report))
    }

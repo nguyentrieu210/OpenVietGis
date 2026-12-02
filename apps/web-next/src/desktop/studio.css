@@ -32,6 +32,7 @@
 .studio-attributes th,.studio-attributes td{white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}.studio-attributes .ovg-local-rows{max-width:100%}.ovg-layer-chip .ovg-gis-symbol{width:24px;height:18px;flex:none}.ovg-project-layers .ovg-gis-panel{max-width:100%;min-width:0}
 .studio-map-frame{flex:1;min-width:0;min-height:0;display:grid;place-items:center}
 .studio-map-frame>.ovg-local-map{width:100%;height:100%;min-height:0}
+.ovg-native-vector-surface{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .studio-map-frame:is(.print-portrait,.print-landscape){container-type:size;background:var(--ovg-ui-panel)}
 /* Match the printable map area after the A4 title, legend and margins. */
 .studio-map-frame.print-portrait{--print-aspect:calc((1240 - 120) / (1754 - 360))}
