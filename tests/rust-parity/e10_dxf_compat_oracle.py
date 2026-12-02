@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -292,9 +293,19 @@ POLYLINES = {
 }
 
 
-def case(unit, kind, crs, rotated, extra, deco):
+def add_underlays(fmt, doc, model, scale):
+    definition = doc.add_underlay_def(f"reference.{fmt}", fmt)
+    ref = model.add_underlay(
+        definition, (1 / scale, 2 / scale), (2, 3, 1), 25, {"layer": "Overlay"}
+    )
+    ref.set_boundary_path([(1, 2), (3, 2), (3, 3), (1, 3)])
+    doc.layout("Layout1").add_underlay(definition, (7, 8), 0.5, 0, {"layer": "Sheet"})
+    model.add_line((50 / scale, 60 / scale), (55 / scale, 65 / scale), dxfattribs={"layer": "Survey"})
+
+
+def case(unit, kind, crs, rotated, extra, deco, *, version="R2010"):
     scale = {"meter": 1.0, "centimeter": 0.01, "millimeter": 0.001}[unit]
-    doc = ezdxf.new("R2010")
+    doc = ezdxf.new(version)
     doc.units = {"meter": 6, "centimeter": 5, "millimeter": 4}[unit]
     m = doc.modelspace()
     if kind == "Point":
@@ -328,7 +339,8 @@ def case(unit, kind, crs, rotated, extra, deco):
             dxfattribs={"layer": "Survey"},
         )
     decorate(deco, entity)
-    EXTRAS[extra](doc, m, scale)
+    add_extra = EXTRAS[extra] if isinstance(extra, str) else extra
+    add_extra(doc, m, scale)
     original = encode(doc)
     if kind == "Point":
         entity.dxf.location = (12 / scale, 24 / scale, 0)
@@ -395,8 +407,8 @@ def case(unit, kind, crs, rotated, extra, deco):
     return req, original, candidate
 
 
-def run(unit, kind, crs, rotated, extra, deco):
-    req, original, candidate = case(unit, kind, crs, rotated, extra, deco)
+def run(unit, kind, crs, rotated, extra, deco, *, version="R2010"):
+    req, original, candidate = case(unit, kind, crs, rotated, extra, deco, version=version)
     with tempfile.TemporaryDirectory(prefix="ovg-cad-oracle-") as td:
         d = Path(td)
         (d / "driver.py").write_text(DRIVER, encoding="utf-8")
@@ -710,8 +722,8 @@ def same_outcome(o, n, label):
 OWNER = ezdxf.new("R2010").modelspace().layout_key
 
 
-def raw_text(entities, mutate=None):
-    doc = ezdxf.new("R2010")
+def raw_text(entities, mutate=None, *, version="R2010"):
+    doc = ezdxf.new(version)
     doc.units = 6
     text = encode(doc).decode("utf-8")
     head = "  0\nSECTION\n  2\nENTITIES\n"
@@ -831,10 +843,9 @@ RAW = {
         + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbPolyline\n"
         "8\nB\n8\nC\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
     ),
-    # S4: registered but unverified (TABLE, CLASS) and unknown names.
+    # S4: registered but unverified TABLE and unregistered entity names.
     "unknown-entity-name": dict(entities=line("A0") + "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
     "table-in-entities": dict(entities=line("A0") + "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
-    "class-in-entities": dict(entities=line("A0") + "0\nCLASS\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
     # S6: comments are dropped; only a raw EOF stops reading.
     "comments": dict(
         entities=line("A0"),
@@ -921,11 +932,115 @@ RAW = {
 }
 
 
-def run_raw(name, spec):
-    original = raw_text(spec["entities"], spec.get("mutate"))
+CANONICAL_CLASS = (
+    "0\nCLASS\n1\nOVG_CUSTOM\n2\nAcDbOvgCustom\n3\nOpenVietGIS\n"
+    "90\n0\n91\n0\n280\n0\n281\n1\n"
+)
+
+
+def append_to_section(section, record):
+    def append(text):
+        header = f"  0\nSECTION\n  2\n{section}\n"
+        endsec = text.index("  0\nENDSEC", text.index(header) + len(header))
+        return text[:endsec] + record + text[endsec:]
+
+    return append
+
+
+PAPER_OWNER = ezdxf.new("R2010").layout("Layout1").layout_key
+GRAPHIC_CLASS = "0\nCLASS\n5\nF1\n100\nAcDbEntity\n8\nX\n"
+CLASS_CASES = {
+    "class-in-entities": dict(entities=line("A0") + GRAPHIC_CLASS),
+    "class-no-graphic-tags": dict(entities=line("A0") + CANONICAL_CLASS, version="R2013"),
+    "class-before-graphics": dict(entities=CANONICAL_CLASS + line("A0"), version="R2018"),
+    "class-paper-flag": dict(entities=line("A0") + GRAPHIC_CLASS + "67\n1\n"),
+    "class-paper-owner": dict(
+        entities=line("A0")
+        + GRAPHIC_CLASS.replace("100\n", f"330\n{PAPER_OWNER}\n100\n")
+        + "67\n1\n410\nLayout1\n"
+    ),
+    "class-ignored-handle": dict(entities=line("A0") + GRAPHIC_CLASS.replace("F1", "ZZ")),
+    "class-binding-before-mapping": dict(entities=CANONICAL_CLASS + line("ZZ")),
+    "class-block-binding-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS, mutate=in_blocks(line("ZZ"))
+    ),
+    "class-object-binding-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=append_to_section("OBJECTS", "0\nDICTIONARY\n5\nZZ\n100\nAcDbDictionary\n"),
+    ),
+    "class-compound-link-before-mapping": dict(entities=line("A0") + POLYLINE_OPEN + CANONICAL_CLASS),
+    "class-block-structure-before-entity-structure": dict(
+        entities=line("A0") + POLYLINE_OPEN + CANONICAL_CLASS,
+        mutate=in_blocks(POLYLINE_OPEN + line("A1")),
+    ),
+    "class-earlier-geometry-error": dict(
+        entities=line("A0").replace("11\n1\n21\n1", "11\n0\n21\n0") + CANONICAL_CLASS
+    ),
+    "class-unit-before-mapping": dict(entities=line("A0") + CANONICAL_CLASS, units="centimeter"),
+    "class-version-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=lambda t: t.replace("AC1024\n", "AC1015\n", 1),
+    ),
+    "class-entity-limit-before-mapping": dict(entities=line() * 10000 + CANONICAL_CLASS),
+    "class-mapping-before-entity-limit": dict(entities=CANONICAL_CLASS + line() * 10000),
+    "class-structure-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS, mutate=lambda t: t.replace("  0\nENDSEC\n", "", 1)
+    ),
+    "class-in-classes": dict(
+        entities=line("A0"), mutate=append_to_section("CLASSES", CANONICAL_CLASS)
+    ),
+    "class-in-model-block": dict(
+        entities=line("A0"), mutate=in_blocks(CANONICAL_CLASS), must_defer=True
+    ),
+    "class-with-populated-model-block": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=in_blocks(line("A1").replace("11\n1\n21\n1", "11\n0\n21\n0")),
+        must_defer=True,
+    ),
+    "class-with-nondictionary-root": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=lambda t: t.replace("  0\nDICTIONARY\n", "  0\nXRECORD\n", 1),
+        must_defer=True,
+    ),
+    "class-in-tables": dict(
+        entities=line("A0"), mutate=append_to_section("TABLES", CANONICAL_CLASS), must_defer=True
+    ),
+    "class-in-objects": dict(
+        entities=line("A0"),
+        mutate=append_to_section("OBJECTS", CANONICAL_CLASS + "5\nZZ\n"),
+        must_defer=True,
+    ),
+}
+
+
+UNDERLAY = f"0\nPDFUNDERLAY\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nOverlay\n"
+UNDERLAY_REF = "100\nAcDbUnderlayReference\n"
+PAPER_UNDERLAY = UNDERLAY.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n") + "67\n1\n"
+UNDERLAY_CASES = {
+    "underlay-missing-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF),
+    "underlay-dangling-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nDEADBEEF\n"),
+    "underlay-nonhex-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nZZ\n"),
+    "underlay-graphic-as-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nA0\n"),
+    "underlay-model-missing-subclass": dict(entities=line("A0") + UNDERLAY, must_defer=True),
+    "underlay-paper-missing-subclass": dict(entities=line("A0") + PAPER_UNDERLAY, must_defer=True),
+    "underlay-paper-unknown-subclass": dict(
+        entities=line("A0") + PAPER_UNDERLAY + "100\nAcDbWrongReference\n",
+        must_defer=True,
+    ),
+    "underlay-bad-format": dict(entities=line("A0") + PAPER_UNDERLAY + UNDERLAY_REF + "41\nBAD\n"),
+    "underlay-broken-coordinate": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "10\n1\n40\n2\n"),
+    "underlay-in-model-block": dict(
+        entities=line("A0"), mutate=in_blocks(UNDERLAY + UNDERLAY_REF), must_defer=True
+    ),
+}
+QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES
+
+
+def run_raw(name, spec, *, require_native=False):
+    original = raw_text(spec["entities"], spec.get("mutate"), version=spec.get("version", "R2010"))
     if "bytes" in spec:  # byte-level damage (legacy code pages)
         original = spec["bytes"](original)
-    plain ={"units": "meter", "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
+    plain = {"units": spec.get("units", "meter"), "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
     with tempfile.TemporaryDirectory(prefix="ovg-cad-raw-") as td:
         d = Path(td)
         (d / "driver.py").write_text(DRIVER, encoding="utf-8")
@@ -941,7 +1056,10 @@ def run_raw(name, spec):
                 "message": o["message"],
             }
         n = native(dict(plain, action="inspect_cad"), original, None, d)
-        if n.get("requires_format_adapter"):
+        if spec.get("must_defer"):
+            assert n == {"requires_format_adapter": True}, (name, "expected adapter", o, n)
+            return "deferred (required format adapter)"
+        if n.get("requires_format_adapter") and not require_native:
             return "deferred"
         if same_outcome(o, n, name):
             return "pass (refused identically)"
@@ -950,6 +1068,42 @@ def run_raw(name, spec):
             close(o[key], n[key], "raw/" + key)
         wkts(o["wkts"], n["wkts"])
         return "pass"
+
+
+def run_class_delta():
+    req, original, candidate = case("meter", "LineString", 3857, False, "none", "plain")
+    # This used to disappear as paper space, so an edited drawing could produce
+    # a GIS update even though the reference rejects this model-space record.
+    candidate = append_to_section("ENTITIES", GRAPHIC_CLASS + "67\n1\n")(
+        candidate.decode("utf-8")
+    ).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-class-delta-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        original_path = d / "original.dxf"
+        original_path.write_bytes(original)
+        candidate_path = d / "candidate-input.dxf"
+        candidate_path.write_bytes(candidate)
+        placed = oracle(dict(req, action="parse_dxf", payload_path=str(original_path)), d)
+        assert placed["ok"], placed
+        delta = dict(
+            document_id=DOC,
+            version=1,
+            entity_summary=placed["entity_summary"],
+            original_sha=sha(original),
+            candidate_sha=sha(candidate),
+            imported_content_revision="a" * 64,
+            current_content_revision="a" * 64,
+            imported_schema_revision="b" * 64,
+            current_schema_revision="b" * 64,
+        )
+        old = oracle(dict(delta, action="preview_native_import", original_path=str(original_path),
+                          candidate_path=str(candidate_path)), d)
+        assert old.get("detail_status") == 500, old
+        expected = dict(ok=False, status=old["detail_status"], message=old["message"])
+        actual = native(dict(delta, action="preview_native_cad"), original, candidate, d)
+        assert same_outcome(expected, actual, "CLASS delta")
+        return "pass (candidate refused identically)"
 
 
 # Placement profiles: exact orthogonal grids plus general rotation, scale and
@@ -1024,12 +1178,31 @@ def main():
         except Exception as exc:  # noqa: BLE001 - report every failure
             results[name] = f"FAIL {exc!r}"[:400]
         print(name, results[name], flush=True)
-    for raw_name, spec in RAW.items():
+    for version in ("R2010", "R2013", "R2018"):
+        for fmt in ("pdf", "dwf", "dgn"):
+            name = f"underlay-{fmt}-{version}"
+            if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+                continue
+            try:
+                result = run("meter", "LineString", 3857, False, partial(add_underlays, fmt), "plain", version=version)
+                assert result == "pass (delta/native-xy refused identically)", result
+                results[name] = result
+            except Exception as exc:  # noqa: BLE001 - report every failure
+                results[name] = f"FAIL {exc!r}"[:400]
+            print(name, results[name], flush=True)
+    for raw_name, spec in (RAW | QUALIFIED_RAW).items():
         name = f"raw-{raw_name}"
         if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
             continue
         try:
-            results[name] = run_raw(name, spec)
+            results[name] = run_raw(name, spec, require_native=raw_name in QUALIFIED_RAW)
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            results[name] = f"FAIL {exc!r}"[:400]
+        print(name, results[name], flush=True)
+    name = "raw-class-delta-candidate"
+    if name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+        try:
+            results[name] = run_class_delta()
         except Exception as exc:  # noqa: BLE001 - report every failure
             results[name] = f"FAIL {exc!r}"[:400]
         print(name, results[name], flush=True)

@@ -72,8 +72,8 @@ pub(super) struct Entity<'a> {
     pub handle: String,
     pub layer: &'a str,
     pub tags: &'a Tags<'a>,
-    /// Not an ezdxf entity class: the reference raises on `dxf.layer` for it.
-    pub unknown: bool,
+    /// Reference mapping cannot read a layer for this record.
+    pub missing_layer: bool,
 }
 /// ezdxf stores one value per group code; the last occurrence wins.
 pub(super) fn attr<'a>(tags: &'a Tags<'a>, code: u16) -> Option<&'a str> {
@@ -454,6 +454,10 @@ fn clearly_invalid_float(value: &str) -> bool {
             .any(|special| body.eq_ignore_ascii_case(special))
 }
 
+fn is_underlay(kind: &str) -> bool {
+    matches!(kind, "PDFUNDERLAY" | "DWFUNDERLAY" | "DGNUNDERLAY")
+}
+
 pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
     if let Err(error) = compile_check(tags) {
         // An earlier structure error can take precedence over the bad tag.
@@ -488,8 +492,8 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             _ => {}
         }
     }
-    // CLASS records carry no handles; if one does, ezdxf marks it used before
-    // ENTITIES and that is not modelled.
+    // CLASSES records normally carry no handles. Leave noncanonical
+    // records with raw group 5 here to the compatibility adapter.
     if section("CLASSES").is_some_and(|s| s.iter().any(|p| p.0 == 5)) {
         return Err(CadError::Compatibility);
     }
@@ -510,10 +514,12 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     for rec in records(section("TABLES").unwrap_or_default()) {
         limits.tick(&mut ticks)?;
         limits.guard(rec)?;
-        let full = rec;
-        let rec = &full[..entity_end(full)];
-        let plain = strip_groups(rec)?;
         let kind = rec[0].1;
+        if kind == "CLASS" || is_underlay(kind) {
+            return Err(CadError::Compatibility);
+        }
+        let rec = &rec[..entity_end(rec)];
+        let plain = strip_groups(rec)?;
         let (handle, _) = base_identity(&plain, if kind == "DIMSTYLE" { 105 } else { 5 });
         match handle {
             Some(h) => {
@@ -538,6 +544,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     let version = version.ok_or(CadError::Compatibility)?;
     let recs = records(section("ENTITIES").ok_or(CadError::Compatibility)?);
     let mut structure_error: Option<String> = None;
+    let mut needs_standard_layout = false;
     let mut out = Vec::new();
     let mut k = 0;
     while k < recs.len() {
@@ -548,6 +555,34 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
         let plain = without_annotations(rec)?;
+        if kind == "CLASS" {
+            // DXFClass skips base attributes, so raw handles and paper flags
+            // have no effect. Keep the model-space row in order: the missing
+            // layer is seen during mapping, after binding and link checks.
+            needs_standard_layout = true;
+            if out.len() <= MAX_ENTITIES {
+                out.push(Entity {
+                    kind,
+                    handle: String::new(),
+                    layer: "0",
+                    tags: rec,
+                    missing_layer: true,
+                });
+            }
+            continue;
+        }
+        let underlay = is_underlay(kind);
+        if underlay {
+            // Underlay's indexed loader fails without its reference subclass,
+            // even for paper-space records or rows past the report limit.
+            let classes = plain
+                .iter()
+                .filter_map(|&(code, value)| (code == 100).then_some(value));
+            if !classes.eq(["AcDbEntity", "AcDbUnderlayReference"]) {
+                return Err(CadError::Compatibility);
+            }
+            needs_standard_layout = true;
+        }
         let (handle, owner) = base_identity(&plain, 5);
         let handle = db.bind(handle)?;
         // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
@@ -635,8 +670,8 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
             // reference lists them as unsupported rows. Any other chain defers
             // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-            // REVOLVEDSURFACE, SWEPTSURFACE, underlays, MULTILEADER and
-            // ACAD_TABLE are not probed and keep deferring.
+            // REVOLVEDSURFACE, SWEPTSURFACE, MULTILEADER and ACAD_TABLE
+            // are not probed and keep deferring.
             "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
             "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
             "SURFACE" | "PLANESURFACE" => &["AcDbEntity", "AcDbModelerGeometry", "AcDbSurface"],
@@ -663,11 +698,13 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
             "LEADER" => &["AcDbEntity", "AcDbLeader"],
             "MLINE" => &["AcDbEntity", "AcDbMline"],
+            // The chain is checked before paper-space exclusion. Reference
+            // and geometry tags stay opaque; only identity reaches mapping.
+            _ if underlay => &[],
             // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
             _ if unknown => &[],
-            // Registered classes without a verified loader. TABLE and CLASS are
-            // registered too (TableHead, DXFClass) and fail differently from
-            // unknown types, so they defer.
+            // Registered classes without a verified loader still defer
+            // (including TABLE, whose loader differs from DXFTagStorage).
             _ => return Err(CadError::Compatibility),
         };
         // The LINE loader reads visible attributes across subclasses. If
@@ -732,7 +769,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
             handle,
             layer: layer.unwrap_or("0"),
             tags: rec,
-            unknown,
+            missing_layer: unknown,
         });
     }
     // ezdxf binds BLOCKS and OBJECTS after ENTITIES; only their handles can fail
@@ -742,6 +779,11 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     for rec in blocks.iter().chain(&objects) {
         limits.tick(&mut ticks)?;
         limits.guard(rec)?;
+        // These records can affect document setup and layout membership
+        // in BLOCKS or OBJECTS; keep that interpretation with the adapter.
+        if rec[0].1 == "CLASS" || is_underlay(rec[0].1) {
+            return Err(CadError::Compatibility);
+        }
         let rec = &rec[..entity_end(rec)];
         if let (Some(handle), _) = base_identity(&strip_groups(rec)?, 5) {
             check_handle(handle)?;
@@ -753,6 +795,24 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     }
     if let Some(message) = structure_error {
         return Err(CadError::Validation("INVALID_DXF", message));
+    }
+    if needs_standard_layout {
+        // The archive can prepend the contents of a model-space block before
+        // ENTITIES. An unfamiliar OBJECTS root can fail before any mapping.
+        let populated_model_block = blocks.windows(2).any(|pair| {
+            let block = pair[0];
+            block[0] == (0, "BLOCK")
+                && pair[1][0] != (0, "ENDBLK")
+                && attr(&block[..entity_end(block)], 2)
+                    .is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("*Model_Space"))
+        });
+        if populated_model_block
+            || objects
+                .first()
+                .is_some_and(|rec| rec[0] != (0, "DICTIONARY"))
+        {
+            return Err(CadError::Compatibility);
+        }
     }
     Ok(Drawing {
         version,
@@ -1438,10 +1498,9 @@ mod tests {
     const LINE_NO_HANDLE: &str = "0\nLINE\n330\n1F\n100\nAcDbEntity\n8\nL\n100\nAcDbLine\n\
                                   10\n0\n20\n0\n11\n1\n21\n1\n";
 
-    /// UNVERIFIED (not run). Registered classes without a verified loader defer
-    /// (TABLE and CLASS are ENTITY_CLASSES keys but fail differently); unknown
-    /// names are DXFTagStorage rows; `REGISTERED` is the 1.4.5 factory table
-    /// (93 names, diffed against `factory.ENTITY_CLASSES`).
+    /// Registered classes without a verified loader defer. CLASS and
+    /// DXFTagStorage rows both lack a layer, through distinct loaders.
+    /// `REGISTERED` is the ezdxf 1.4.5 factory table.
     #[test]
     fn registered_names_follow_the_ezdxf_factory() {
         assert_eq!(REGISTERED.len(), 93);
@@ -1449,17 +1508,17 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted, REGISTERED);
-        for kind in ["TABLE", "CLASS"] {
-            let rec = format!("0\n{kind}\n5\nF1\n100\nAcDbEntity\n8\n0\n");
-            assert!(
-                matches!(kinds(&rec), Err(CadError::Compatibility)),
-                "{kind}"
-            );
-        }
-        let tags_text = drawing("0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n");
+        let table = "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\n0\n";
+        assert!(matches!(kinds(table), Err(CadError::Compatibility)));
+        let unknown = "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n";
+        let class = "0\nCLASS\n5\nZZ\n330\n1E\n100\nAcDbEntity\n8\nX\n67\n1\n";
+        let tags_text = drawing(&format!("{unknown}{class}"));
         let tags = pairs(&tags_text, &Limits::standard()).unwrap();
         let doc = read(&tags, &Limits::standard()).unwrap();
-        assert!(doc.entities[0].unknown);
+        assert!(doc.entities.iter().all(|e| e.missing_layer));
+        assert_eq!(doc.entities.len(), 2);
+        assert_eq!(doc.entities[1].kind, "CLASS");
+        assert!(doc.entities[1].handle.is_empty());
     }
 
     /// UNVERIFIED (not run). Application groups after the base class stay
