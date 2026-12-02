@@ -13,11 +13,14 @@
 // Database URLs come from the environment (a SQLAlchemy `+psycopg` suffix is accepted). The owner URL is
 // OPENVIETGIS_MIGRATION_DATABASE_URL (else OPENVIETGIS_DATABASE_URL); the runtime URL is
 // OPENVIETGIS_RUNTIME_DATABASE_URL (else OPENVIETGIS_DATABASE_URL). Only loopback development/test databases
-// are touched; anything else is refused before a connection is made.
+// are touched; anything else is refused before a connection is made. A database is accepted only on its dev
+// compose port (openvietgis 54329, openvietgis_test 54330), and `reset` (a downgrade) additionally needs
+// OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port> naming exactly that target. Children run with an allow-listed
+// environment (no inherited PG* variables) and receive only the validated owner URL.
 // Binaries: target/debug/ovg-migrate and target/debug/openvietgis-api-rust are used when present (CI downloads
 // the latter); override with OVG_MIGRATE_BINARY / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +29,27 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST_DATABASE = "postgresql://openvietgis:openvietgis@localhost:54330/openvietgis_test";
 const RUNTIME_ROLE = "openvietgis_runtime";
 const RUNTIME_PASSWORD = "openvietgis-runtime-dev";
-const DATABASES = new Set(["openvietgis", "openvietgis_dev", "openvietgis_test"]);
+// Database name -> the one port the dev compose publishes it on (infra/dev/compose.yaml: postgres 54329,
+// postgres-test 54330). `openvietgis` is also the production default name, so the port is what makes a
+// target "the dev compose cluster": an SSH tunnel to a real server on another port is refused.
+const DATABASE_PORTS = new Map([
+  ["openvietgis", "54329"],
+  ["openvietgis_dev", "54329"],
+  ["openvietgis_test", "54330"],
+]);
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
+const KEYCLOAK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// Child processes get only these variables: no inherited PG* (PGHOST, PGHOSTADDR, PGPORT, PGSERVICE,
+// PGSERVICEFILE, PGPASSFILE, PGSSLMODE, ...) and no unrelated database URLs.
+const ENV_KEYS = new Set([
+  "PATH", "Path", "PATHEXT", "SystemRoot", "SYSTEMROOT", "windir", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE",
+  "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "TERM", "SSL_CERT_FILE", "SSL_CERT_DIR",
+]);
+const ENV_PREFIXES = ["OPENVIETGIS_", "OVG_", "CARGO_", "RUSTUP_", "RUST_", "DOCKER_", "COMPOSE_", "LC_"];
+const DATABASE_URL_KEYS = [
+  "OPENVIETGIS_DATABASE_URL", "OPENVIETGIS_RUNTIME_DATABASE_URL", "OPENVIETGIS_MIGRATION_DATABASE_URL",
+  "OPENVIETGIS_TEST_DATABASE_URL",
+];
 
 class Refusal extends Error {}
 
@@ -66,11 +88,33 @@ export function safeTarget(raw, label) {
   }
   if (url.protocol !== "postgresql:" || url.search) fail(`refusing unsupported driver or query parameters in ${label}`);
   if (!LOCAL_HOSTS.has(url.hostname)) fail(`refusing non-local database host in ${label}`);
-  if (!DATABASES.has(url.pathname.slice(1))) fail(`refusing unexpected database name in ${label}`);
-  if (["PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"].some((key) => process.env[key]) || (!url.port && process.env.PGPORT)) {
+  const database = url.pathname.slice(1);
+  if (!DATABASE_PORTS.has(database)) fail(`refusing unexpected database name in ${label}`);
+  if (url.port !== DATABASE_PORTS.get(database)) {
+    fail(`refusing ${label}: ${database} is only accepted on the dev compose port ${DATABASE_PORTS.get(database)}`);
+  }
+  if (["PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE"].some((key) => process.env[key])) {
     fail("refusing libpq destination overrides");
   }
   return url;
+}
+
+/** Downgrading drops data: the caller must name the exact target, `<database>@<port>`, in the environment. */
+export function assertDestructive(owner, env = process.env) {
+  const target = `${owner.pathname.slice(1)}@${owner.port}`;
+  if (env.OVG_ALLOW_DESTRUCTIVE_RESET !== target) {
+    fail(`refusing to downgrade ${target}: set OVG_ALLOW_DESTRUCTIVE_RESET=${target} to confirm`);
+  }
+}
+
+/** Child environment built from an allow-list; the validated values are set explicitly by the caller. */
+export function childEnv(extra = {}, source = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && (ENV_KEYS.has(key) || ENV_PREFIXES.some((prefix) => key.startsWith(prefix)))) env[key] = value;
+  }
+  for (const key of DATABASE_URL_KEYS) delete env[key];
+  return { ...env, ...extra };
 }
 
 /** The owner URL is only needed to migrate or seed; the runtime URL only to serve. */
@@ -106,12 +150,39 @@ export function targets(args, { owner: needOwner = true, runtime: needRuntime = 
 }
 
 /** A binary already built by CI or the developer (target/debug) is used as is; otherwise cargo builds and runs it. */
-function nativeCommand(pkg, bin, extra, override) {
+function nativeCommand(pkg, bin, extra, override, sourceDirs = []) {
   const exe = process.platform === "win32" ? `${bin}.exe` : bin;
   const prebuilt = override ? resolve(root, override) : join(root, "target", "debug", exe);
-  if (existsSync(prebuilt)) return [prebuilt, extra];
+  if (existsSync(prebuilt)) {
+    const newer = override ? null : newerSource(prebuilt, [...sourceDirs.map((dir) => join(root, dir)), join(root, "Cargo.lock")]);
+    if (newer) {
+      const message = `${prebuilt} is older than ${newer}; rebuild it (cargo build -p ${pkg} --bin ${bin})`;
+      if (process.env.OVG_REFUSE_STALE_BINARY === "1") fail(message);
+      console.warn(`native-dev-runtime: warning: ${message}`);
+    }
+    return [prebuilt, extra];
+  }
   if (override) fail(`${override} does not exist`);
   return ["cargo", ["run", "--locked", "-q", "-p", pkg, "--bin", bin, "--", ...extra]];
+}
+
+/** Path of a source file (.rs, .toml, .sql, .lock) under the given files/directories newer than `binary`, else null. */
+export function newerSource(binary, dirs) {
+  const built = statSync(binary).mtimeMs;
+  const stack = [...dirs];
+  while (stack.length > 0) {
+    const path = stack.pop();
+    if (!existsSync(path)) continue;
+    const stat = statSync(path);
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(path)) {
+        if (entry !== "target" && entry !== "node_modules" && entry !== ".git") stack.push(join(path, entry));
+      }
+    } else if (/\.(rs|toml|sql|lock)$/.test(path) && stat.mtimeMs > built) {
+      return path;
+    }
+  }
+  return null;
 }
 
 function run(command, argv, env, input) {
@@ -134,13 +205,15 @@ function migrationPlan() {
   return plan;
 }
 
-function migrate(owner, direction) {
-  const env = { ...process.env, OPENVIETGIS_MIGRATION_DATABASE_URL: owner.href };
+function migrate(owner, direction, environment) {
+  if (direction === "down") assertDestructive(owner);
+  // The only database ovg-migrate can reach is the validated owner URL.
+  const env = childEnv({ OPENVIETGIS_MIGRATION_DATABASE_URL: owner.href, OPENVIETGIS_ENVIRONMENT: environment });
   const plan = migrationPlan();
   const ordered = direction === "down" ? [...plan].reverse() : plan;
   for (const { dir, table } of ordered) {
     const target = direction === "down" ? ["downgrade", "--target", "base"] : ["upgrade", "--target", "head"];
-    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BINARY);
+    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BINARY, ["crates"]);
     run(cmd, argv, env);
   }
 }
@@ -163,7 +236,7 @@ export function seed(owner, uninitialized) {
     "docker",
     ["compose", "-f", "infra/dev/compose.yaml", "exec", "-T", "postgres-test", "psql", "-X", "-v", "ON_ERROR_STOP=1",
       "-v", `uninitialized=${uninitialized ? "true" : "false"}`, "-U", "openvietgis", "-d", "openvietgis_test"],
-    process.env,
+    childEnv(),
     SEED_SQL,
   );
   console.log(`E2E installation marker ${uninitialized ? "uninitialized" : "initialized"} (dedicated test database only).`);
@@ -181,13 +254,13 @@ function serve(args, runtime) {
           OPENVIETGIS_BOOTSTRAP_SECRET: "openvietgis-test-bootstrap-secret",
         }
       : {}),
-    ...process.env,
+    ...childEnv(),
     OPENVIETGIS_ENVIRONMENT: args.environment,
     OPENVIETGIS_BIND_ADDR: process.env.OPENVIETGIS_BIND_ADDR ?? `127.0.0.1:${args.port}`,
     OPENVIETGIS_DATABASE_URL: runtime.href,
     OPENVIETGIS_ARTIFACT_STORE_DIR: process.env.OPENVIETGIS_ARTIFACT_STORE_DIR ?? artifacts,
   };
-  const [cmd, argv] = nativeCommand("openvietgis-api-rust", "openvietgis-api-rust", [], process.env.OPENVIETGIS_RUST_TEST_BINARY);
+  const [cmd, argv] = nativeCommand("openvietgis-api-rust", "openvietgis-api-rust", [], process.env.OPENVIETGIS_RUST_TEST_BINARY, ["apps/api-rust", "crates"]);
   const child = spawn(cmd, argv, { cwd: root, env, stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
@@ -197,16 +270,26 @@ function serve(args, runtime) {
   child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
 }
 
-/** Localhost-only: make the dev Keycloak accept the isolated E2E callback and web origin (retired Python helper). */
+/** An http loopback URL with an explicit port, no userinfo and no wildcard; returns the normalised string. */
+export function loopbackUrl(value, label) {
+  let url;
+  try {
+    url = new URL(value ?? "");
+  } catch {
+    return fail(`${label} is not a valid URL`);
+  }
+  if (url.protocol !== "http:" || !KEYCLOAK_HOSTS.has(url.hostname)) fail(`${label} must be an http loopback URL (127.0.0.1, localhost or [::1])`);
+  if (url.username || url.password) fail(`${label} must not carry userinfo`);
+  if (!url.port) fail(`${label} needs an explicit port`);
+  if (/[*]|%2a/i.test(value) || url.href.includes("*")) fail(`${label} must not contain a wildcard`);
+  return url.href.replace(/[/]+$/, "");
+}
+
+/** Loopback-only: make the dev Keycloak accept the isolated E2E callback and web origin (retired Python helper). */
 async function keycloakRedirect(args) {
-  const local = (value, label) => {
-    const url = new URL(value ?? "");
-    if (url.protocol !== "http:" || !LOCAL_HOSTS.has(url.hostname)) fail(`${label} must be an http localhost URL`);
-    return value.replace(/[/]+$/, "");
-  };
-  const base = local(args.baseUrl ?? "http://127.0.0.1:18080", "base_url");
-  const redirect = local(args.redirectUri, "redirect_uri");
-  const origin = local(args.webOrigin, "web_origin");
+  const base = loopbackUrl(args.baseUrl ?? "http://127.0.0.1:18080", "base_url");
+  const redirect = loopbackUrl(args.redirectUri, "redirect_uri");
+  const origin = loopbackUrl(args.webOrigin, "web_origin");
   const form = new URLSearchParams({
     client_id: "admin-cli",
     username: process.env.OPENVIETGIS_E2E_KEYCLOAK_ADMIN_USER ?? "openvietgis-admin",
@@ -244,18 +327,19 @@ async function keycloakRedirect(args) {
   fail(`local Keycloak did not become configurable: ${last?.message ?? last}`);
 }
 
-function main(argv) {
+export function main(argv) {
   const args = parseArgs(argv);
   if (args.command === "keycloak-redirect") return keycloakRedirect(args);
   const writes = args.command !== "api" || args.migrate || args.seed;
   const { owner, runtime } = targets(args, { owner: writes, runtime: args.command === "api" });
-  if (args.command === "migrate") migrate(owner, "up");
+  if (args.command === "migrate") migrate(owner, "up", args.environment);
   else if (args.command === "reset") {
-    migrate(owner, "down");
-    migrate(owner, "up");
+    assertDestructive(owner);
+    migrate(owner, "down", args.environment);
+    migrate(owner, "up", args.environment);
     console.log("Development foundation data reset and migrations reapplied.");
   } else if (args.command === "api") {
-    if (args.migrate) migrate(owner, "up");
+    if (args.migrate) migrate(owner, "up", args.environment);
     if (args.seed) {
       if (args.environment !== "test") fail("refusing identity E2E seed outside test environment");
       seed(owner, Boolean(args.uninitialized));
