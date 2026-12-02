@@ -3,9 +3,9 @@
 use axum::{Router, extract::{State,Path,DefaultBodyLimit}, body::Bytes, http::{HeaderMap,StatusCode,header}, response::{IntoResponse,Response}, routing::{get,post}, Json};
 use jsonwebtoken::{decode,decode_header,Algorithm,DecodingKey,Validation,jwk::{JwkSet,AlgorithmParameters,EllipticCurve,KeyAlgorithm,PublicKeyUse}};
 use openvietgis_mcp_rust::{Store,Owner,Error,CommandState,tools::{Registry,dispatch}};
-use serde::{Deserialize,Deserializer,de::{self,Visitor,MapAccess,SeqAccess}};
-use serde_json::{Value,json,Map};
-use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Duration},collections::HashSet,fmt};
+use serde::Deserialize;
+use serde_json::{Value,json};
+use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Duration},collections::HashSet};
 use uuid::Uuid;
 use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 const ORIGIN:&str="https://openvietgis.cloud";
@@ -14,7 +14,7 @@ const RESOURCE:&str="https://openvietgis.cloud/mcp";
 const CORE:&str="http://127.0.0.1:8019/api/v1";
 const JWKS:&str="http://127.0.0.1:18080/realms/openvietgis/protocol/openid-connect/certs";
 const CLIENTS:[&str;2]=["openvietgis-mcp-chatgpt","openvietgis-mcp-claude"];
-const PROTOCOLS:[&str;4]=["2025-03-26","2025-06-18","2025-11-25","2026-07-28"];
+use openvietgis_mcp_rust::{PROTOCOLS,strict::Strict};
 #[derive(Clone)]
 struct OAuthIssuer {
     issuer:String,
@@ -28,8 +28,14 @@ impl OAuthIssuer {
         Self{issuer,audience,jwks_url,kanidm_client,cache:Arc::new(tokio::sync::Mutex::new(None))}
     }
 }
+// In-flight tools/call requests keyed by (OAuth subject, JSON-RPC id) so `notifications/cancelled`
+// can stop exactly the caller's own request; another subject can never address it.
+type Inflight=Arc<Mutex<std::collections::HashMap<(String,String),tokio::sync::watch::Sender<bool>>>>;
+const MAX_INFLIGHT:usize=64;
+const MAX_INFLIGHT_PER_SUBJECT:usize=16;
+const NOT_CONNECTED:&str="Open and connect your GIS workspace first";
 #[derive(Clone)]
-struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>}
+struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>,inflight:Inflight}
 impl App {
     fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
         let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
@@ -65,6 +71,20 @@ impl From<Error> for Failure{
 impl IntoResponse for Failure{
     fn into_response(self)->Response{respond(self.status,json!({"error":self.msg}))}
 }
+/// With no explicit session_id and no connected workspace the caller needs the reconnect instruction.
+fn workspace_failure(e:Error,target:Option<Uuid>)->Failure{
+    if e==Error::Unavailable&&target.is_none(){Failure::new(404,NOT_CONNECTED)}else{e.into()}
+}
+/// Actionable tool failure body; same states and codes as the legacy Python adapter's `bridge_failure`.
+fn failure_value(e:&Failure)->Value{
+    if e.status==404&&e.msg==NOT_CONNECTED{
+        return json!({"ok":false,"state":"workspace_not_connected","code":"WORKSPACE_NOT_CONNECTED","status":404,
+            "message":"Chưa kết nối phiên bản đồ OpenVietGIS với tài khoản AI này.",
+            "action":"Mở OpenVietGIS, đăng nhập cùng tài khoản, chọn dự án, nhấn AI Copilot → Kết nối AI và giữ tab bản đồ mở. Sau đó gọi lại lệnh.",
+            "url":ORIGIN});
+    }
+    json!({"ok":false,"state":"failed","code":"GIS_WORKSPACE_ERROR","message":e.msg,"status":e.status})
+}
 fn respond(status:u16,v:Value)->Response{
     let mut response=(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),Json(v)).into_response();
     response.headers_mut().insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));response
@@ -79,36 +99,9 @@ fn unauthorized()->Response{
     r.headers_mut().insert(header::WWW_AUTHENTICATE,header::HeaderValue::from_static("Bearer resource_metadata=\"https://openvietgis.cloud/.well-known/oauth-protected-resource/mcp\""));
     r
 }
-// Deserialize strict JSON and reject repeated members rather than accepting
-// last-member wins semantics at the authorization/command boundary.
-struct Strict(Value);
-impl<'de> Deserialize<'de> for Strict{
-    fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{
-        struct V;
-        impl<'de> Visitor<'de> for V{
-            type Value=Strict;
-            fn expecting(&self,f:&mut fmt::Formatter)->fmt::Result{write!(f,"strict JSON value")}
-            fn visit_bool<E:de::Error>(self,v:bool)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_i64<E:de::Error>(self,v:i64)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_u64<E:de::Error>(self,v:u64)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_f64<E:de::Error>(self,v:f64)->Result<Strict,E>{if v.is_finite(){Ok(Strict(json!(v)))}else{Err(E::custom("non-finite"))}}
-            fn visit_str<E:de::Error>(self,v:&str)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_string<E:de::Error>(self,v:String)->Result<Strict,E>{Ok(Strict(json!(v)))}
-            fn visit_unit<E:de::Error>(self)->Result<Strict,E>{Ok(Strict(Value::Null))}
-            fn visit_none<E:de::Error>(self)->Result<Strict,E>{Ok(Strict(Value::Null))}
-            fn visit_seq<A:SeqAccess<'de>>(self,mut a:A)->Result<Strict,A::Error>{let mut out=Vec::new();while let Some(v)=a.next_element::<Strict>()?{out.push(v.0);}Ok(Strict(Value::Array(out)))}
-            fn visit_map<A:MapAccess<'de>>(self,mut a:A)->Result<Strict,A::Error>{let mut out=Map::new();while let Some((k,v))=a.next_entry::<String,Strict>()?{if out.insert(k,v.0).is_some(){return Err(de::Error::custom("duplicate member"))}}Ok(Strict(Value::Object(out)))}
-        }
-        d.deserialize_any(V)
-    }
-}
 fn parse(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
     if hdr(h,"content-type").split(';').next()!=Some("application/json"){return Err(Failure::new(415,"JSON required"))}
-    if body.len()>128_000{return Err(Failure::new(413,"Request too large"))}
-    let v=serde_json::from_slice::<Strict>(body).map_err(|_|Failure::new(422,"Invalid JSON"))?.0;
-    if !v.is_object(){return Err(Failure::new(422,"JSON object required"))}
-    let mut stack=vec![(&v,0)];while let Some((v,d))=stack.pop(){if d>64{return Err(Failure::new(422,"JSON nesting too deep"))}match v{Value::Array(a)=>stack.extend(a.iter().map(|v|(v,d+1))),Value::Object(m)=>stack.extend(m.values().map(|v|(v,d+1))),_=>{}}}
-    Ok(v)
+    openvietgis_mcp_rust::strict::object(body).map_err(|(status,msg)|Failure::new(status,msg))
 }
 #[derive(Deserialize)]
 struct Claims{iss:String,sub:String,azp:Option<String>,client_id:Option<String>,scope:String,typ:Option<String>,exp:u64,iat:u64}
@@ -214,6 +207,70 @@ async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource"
 fn rpc(id:Value,v:Value)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"result":v}))}
 fn rpc_error(id:Value,code:i64,msg:&str)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))}
 fn tool_result(v:Value,error:bool)->Value{json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v,"isError":error})}
+// --- in-flight request tracking, cancellation and progress streaming (UNVERIFIED: not compiled or run) ---
+struct Tracked{map:Inflight,key:(String,String)}
+impl Drop for Tracked{fn drop(&mut self){if let Ok(mut m)=self.map.lock(){m.remove(&self.key);}}}
+fn track(app:&App,subject:&str,id:&Value)->Result<(Tracked,tokio::sync::watch::Receiver<bool>),Failure>{
+    let key=(subject.to_owned(),id.to_string());
+    let mut m=app.inflight.lock().map_err(|_|Failure::new(503,"Request registry unavailable"))?;
+    if m.len()>=MAX_INFLIGHT||m.keys().filter(|k|k.0==subject).count()>=MAX_INFLIGHT_PER_SUBJECT||m.contains_key(&key){
+        return Err(Failure::new(429,"Too many in-flight requests or duplicate request id"))
+    }
+    let(tx,rx)=tokio::sync::watch::channel(false);
+    m.insert(key.clone(),tx);
+    Ok((Tracked{map:app.inflight.clone(),key},rx))
+}
+/// `notifications/cancelled`: only the same OAuth subject's own request id can be addressed.
+fn cancel_inflight(app:&App,subject:&str,request_id:&Value){
+    if let Ok(m)=app.inflight.lock(){if let Some(tx)=m.get(&(subject.to_owned(),request_id.to_string())){let _=tx.send(true);}}
+}
+/// JSON-RPC message for a finished tools/call; `None` is a cancelled request.
+fn call_message(id:Value,outcome:Option<Result<Value,Failure>>)->Value{
+    match outcome{
+        None=>json!({"jsonrpc":"2.0","id":id,"error":{"code":-32800,"message":"Request cancelled"}}),
+        Some(Ok(out))=>json!({"jsonrpc":"2.0","id":id,"result":tool_result(out,false)}),
+        Some(Err(e))=>json!({"jsonrpc":"2.0","id":id,"result":tool_result(failure_value(&e),true)}),
+    }
+}
+struct Events(tokio::sync::mpsc::Receiver<Bytes>);
+impl futures_core::Stream for Events{
+    type Item=Result<Bytes,std::convert::Infallible>;
+    fn poll_next(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>)->std::task::Poll<Option<Self::Item>>{
+        self.0.poll_recv(cx).map(|o|o.map(Ok))
+    }
+}
+fn sse_event(v:&Value)->Bytes{Bytes::from(format!("event: message\ndata: {v}\n\n"))}
+/// Streamable-HTTP SSE answer: `notifications/progress` every 2 s while the GIS user decides, then the
+/// final JSON-RPC response. A disconnecting client drops the work future, which cancels the pending command.
+fn stream_call(app:App,claims:Claims,id:Value,name:String,args:Value,token:Value,guard:Tracked,mut cancel:tokio::sync::watch::Receiver<bool>)->Response{
+    let(tx,rx)=tokio::sync::mpsc::channel::<Bytes>(8);
+    tokio::spawn(async move{
+        let _guard=guard;
+        let work=operate(&app,&claims,&name,&args);tokio::pin!(work);
+        let period=Duration::from_secs(2);
+        let mut tick=tokio::time::interval_at(tokio::time::Instant::now()+period,period);
+        let mut step=0u64;
+        let outcome=loop{
+            tokio::select!{
+                r=&mut work=>break Some(r),
+                _=cancel.wait_for(|c|*c)=>break None,
+                _=tx.closed()=>return,
+                _=tick.tick()=>{
+                    step+=1;
+                    let note=json!({"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":token,"progress":step,"message":"Waiting for GIS workspace approval"}});
+                    if tx.send(sse_event(&note)).await.is_err(){return}
+                }
+            }
+        };
+        let _=tx.send(sse_event(&call_message(id,outcome))).await;
+    });
+    let mut response=Response::new(axum::body::Body::from_stream(Events(rx)));
+    let headers=response.headers_mut();
+    headers.insert(header::CONTENT_TYPE,header::HeaderValue::from_static("text/event-stream"));
+    headers.insert(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store"));
+    headers.insert("x-accel-buffering",header::HeaderValue::from_static("no"));
+    response
+}
 async fn operate(app:&App,claims:&Claims,name:&str,args:&Value)->Result<Value,Failure>{
     operate_subject(app,&claims.sub,claims.exp,name,args).await
 }
@@ -223,11 +280,11 @@ async fn operate_subject(app:&App,subject:&str,expires:u64,name:&str,args:&Value
     if name=="gis_workspaces"{return Ok(json!({"workspaces":app.store()?.list(subject,app.now())}))}
     if name=="gis_operation_status"{
         let ticket=uuid(&params["operation_ticket"])?;let now=app.now();let mut s=app.store()?;
-        let id=s.resolve(subject,target,now)?;return Ok(json!(s.result(subject,id,ticket,now)?))
+        let id=s.resolve(subject,target,now).map_err(|e|workspace_failure(e,target))?;return Ok(json!(s.result(subject,id,ticket,now)?))
     }
     let(method,version,ttl)=dispatch(name);let now=app.now();
     let deadline=now.saturating_add(expires.saturating_sub(unix_now()).saturating_mul(1000));
-    let(id,cid)=app.store()?.submit(subject,target,method,params,version,ttl,deadline,now)?;
+    let(id,cid)=app.store()?.submit(subject,target,method,params,version,ttl,deadline,now).map_err(|e|workspace_failure(e,target))?;
     if ttl>40_000{return Ok(json!({"state":"queued","session_id":id,"operation_ticket":cid,"expires_in":ttl.min(deadline.saturating_sub(now))/1000,"next":"Wait for browser approval; call gis_operation_status with the same session_id and ticket. Do not resubmit."}))}
     // Cancellation of the HTTP future also cancels an uncompleted command.
     struct Cancel<'a>{app:&'a App,subject:&'a str,id:Uuid,cid:Uuid}
@@ -489,20 +546,34 @@ async fn mcp(State(app):State<App>,h:HeaderMap,body:Bytes)->Response{
     if v["jsonrpc"]!="2.0"||(!id.is_null()&&!id.is_string()&&!id.is_number()){return rpc_error(id,-32600,"Invalid request")}
     let method=v["method"].as_str().unwrap_or("");
     if method.is_empty(){return rpc_error(id,-32600,"Invalid method")}
-    if v.get("id").is_none(){return StatusCode::ACCEPTED.into_response()}
+    // Newer protocol revisions mirror the method in a header that gateways route on; a mismatch is never honoured.
+    let declared=hdr(&h,"mcp-method");
+    if !declared.is_empty()&&declared!=method{return respond(400,json!({"error":"Mcp-Method header does not match the request method"}))}
+    if v.get("id").is_none(){
+        if method=="notifications/cancelled"{cancel_inflight(&app,&claims.sub,&v["params"]["requestId"]);}
+        return StatusCode::ACCEPTED.into_response()
+    }
     let version=hdr(&h,"mcp-protocol-version");
     if !version.is_empty()&&!PROTOCOLS.contains(&version){return respond(400,json!({"error":"Unsupported MCP protocol version"}))}
     match method{
-        "initialize"=>{let requested=v["params"]["protocolVersion"].as_str().unwrap_or("");let protocol=if PROTOCOLS.contains(&requested){requested}else{PROTOCOLS[3]};rpc(id,json!({"protocolVersion":protocol,"serverInfo":{"name":"OpenVietGIS Live Rust","version":"0.2.0"},"capabilities":{"tools":{"listChanged":false},"prompts":{"listChanged":false},"experimental":{"openvietgis.aiPlatform":openvietgis_mcp_rust::platform::manifest()}},"instructions":"Discover built-in GIS workflows using prompts/list and prompts/get. Select an explicit workspace when several are connected. All persistent writes require browser approval; never retry a pending operation."}))},
+        "initialize"=>{let requested=v["params"]["protocolVersion"].as_str().unwrap_or("");let protocol=if PROTOCOLS.contains(&requested){requested}else{PROTOCOLS[3]};rpc(id,json!({"protocolVersion":protocol,"serverInfo":{"name":"OpenVietGIS Live Rust","version":"0.2.0"},"capabilities":{"tools":{"listChanged":false},"prompts":{"listChanged":false},"experimental":{"openvietgis.aiPlatform":openvietgis_mcp_rust::platform::manifest()}},"instructions":format!("{}{}",openvietgis_mcp_rust::policy::GIS_INSTRUCTIONS,openvietgis_mcp_rust::policy::PROMPT_HINT)}))},
         "ping"=>rpc(id,json!({})),
         "prompts/list"=>{if v.get("params").is_some_and(|p| !p.as_object().is_some_and(|o| o.is_empty())){rpc_error(id,-32602,"Invalid prompt list parameters")}else{rpc(id,openvietgis_mcp_rust::skills::list())}},
         "prompts/get"=>match openvietgis_mcp_rust::skills::get(&v["params"]){Some(p)=>rpc(id,p),None=>rpc_error(id,-32602,"Unknown prompt or invalid arguments")},
         "tools/list"=>rpc(id,json!({"tools":app.registry.list()})),
-        "tools/call"=>{let name=v["params"]["name"].as_str().unwrap_or("");let args=v["params"].get("arguments").cloned().unwrap_or(json!({}));
-            match operate(&app,&claims,name,&args).await{
-                Ok(out)=>rpc(id,tool_result(out,false)),
-                Err(e)=>rpc(id,tool_result(json!({"ok":false,"status":e.status,"message":e.msg}),true))
-            }},
+        "tools/call"=>{
+            let name=v["params"]["name"].as_str().unwrap_or("").to_owned();
+            let args=v["params"].get("arguments").cloned().unwrap_or(json!({}));
+            let (guard,mut cancel)=match track(&app,&claims.sub,&id){Ok(t)=>t,Err(e)=>return rpc_error(id,-32600,e.msg)};
+            // Progress streaming is opt-in: the client must send a progressToken and accept text/event-stream.
+            let progress=v["params"]["_meta"].get("progressToken").filter(|t|t.is_number()||t.as_str().is_some_and(|s|s.len()<=256)).cloned();
+            if let Some(token)=progress.filter(|_|hdr(&h,"accept").split(',').any(|p|p.trim().starts_with("text/event-stream"))){
+                return stream_call(app,claims,id,name,args,token,guard,cancel)
+            }
+            let outcome=tokio::select!{r=operate(&app,&claims,&name,&args)=>Some(r),_=cancel.wait_for(|c|*c)=>None};
+            drop(guard);
+            respond(200,call_message(id,outcome))
+        },
         _=>rpc_error(id,-32601,"Method not found")
     }
 }
@@ -512,7 +583,7 @@ async fn mcp_get(State(app):State<App>,h:HeaderMap)->Response{
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 fn app(core:String,jwks_url:String)->Result<App,reqwest::Error>{
-    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:ISSUER.into(),issuers:vec![OAuthIssuer::new(ISSUER.into(),RESOURCE.into(),jwks_url,None)]})
+    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:ISSUER.into(),issuers:vec![OAuthIssuer::new(ISSUER.into(),RESOURCE.into(),jwks_url,None)],inflight:Arc::default()})
 }
 fn routes(app:App)->Router{
     Router::new()
@@ -700,7 +771,61 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         };
         let (report,())=tokio::join!(run,browser_driver);
         let report=report.unwrap();assert_eq!(report.stop,Stop::Complete);assert_eq!(report.calls,1);
+        // A header that contradicts the body method is refused before any work happens.
+        let mismatch=client.post(format!("{url}/mcp")).header("host","openvietgis.cloud").header("mcp-method","tools/call").bearer_auth(&valid).json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap();
+        assert_eq!(mismatch.status(),400);
+        // notifications/cancelled: only the owner's own request id can be cancelled.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let sb_owned=sb.to_string();
+        let (c,u,t)=(client.clone(),url.clone(),valid.clone());
+        let pending=tokio::spawn(async move{c.post(format!("{u}/mcp")).header("host","openvietgis.cloud").bearer_auth(&t).json(&json!({"jsonrpc":"2.0","id":"cancel-me","method":"tools/call","params":{"name":"gis_live_view","arguments":{"session_id":sb_owned}}})).send().await.unwrap().json::<Value>().await.unwrap()});
+        let notify=|token:String|{let c=client.clone();let u=url.clone();async move{c.post(format!("{u}/mcp")).header("host","openvietgis.cloud").bearer_auth(token).json(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"cancel-me"}})).send().await.unwrap().status()}};
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(notify(other.clone()).await,202);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!pending.is_finished(),"another subject cancelled the request");
+        assert_eq!(notify(valid.clone()).await,202);
+        let cancelled=pending.await.unwrap();
+        assert_eq!(cancelled["error"]["code"],-32800);
+        // Opt-in SSE: progressToken + Accept text/event-stream returns the final message as an event.
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let streamed=client.post(format!("{url}/mcp")).header("host","openvietgis.cloud").header("accept","application/json, text/event-stream").bearer_auth(&valid)
+            .json(&json!({"jsonrpc":"2.0","id":"sse","method":"tools/call","params":{"name":"gis_live_view","arguments":{"session_id":sa},"_meta":{"progressToken":"p1"}}})).send();
+        let approve=async{
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let cmd:Value=browser(&client,&url,&format!("/{sa}/poll"),Some(ta),json!({})).await.json().await.unwrap();
+            let cid=cmd["command"]["id"].as_str().unwrap();
+            assert_eq!(browser(&client,&url,&format!("/{sa}/commands/{cid}/prepare"),Some(ta),json!({})).await.status(),200);
+            let ack=browser(&client,&url,&format!("/{sa}/commands/{cid}/ack"),Some(ta),json!({"ok":true,"result":{"crs":"EPSG:4326","center":[1,2],"bbox":[0,0,3,3],"zoom":6}})).await;
+            assert_eq!(ack.status(),200);
+        };
+        let (streamed,())=tokio::join!(streamed,approve);
+        let streamed=streamed.unwrap();
+        assert_eq!(streamed.headers()["content-type"].to_str().unwrap(),"text/event-stream");
+        let text=streamed.text().await.unwrap();
+        assert!(text.contains("event: message")&&text.contains("\"acknowledged\":true"),"{text}");
         task.abort();core_task.abort();
+    }
+    #[test]fn failures_are_actionable_and_cancellation_is_a_protocol_error(){
+        let none=failure_value(&workspace_failure(Error::Unavailable,None));
+        assert_eq!((none["code"].as_str(),none["state"].as_str()),(Some("WORKSPACE_NOT_CONNECTED"),Some("workspace_not_connected")));
+        let targeted=failure_value(&workspace_failure(Error::Unavailable,Some(Uuid::new_v4())));
+        assert_eq!((targeted["code"].as_str(),targeted["status"].as_u64()),(Some("GIS_WORKSPACE_ERROR"),Some(404)));
+        assert_eq!(call_message(json!(1),None)["error"]["code"],-32800);
+        assert_eq!(call_message(json!(1),Some(Err(Failure::new(409,"x"))))["result"]["isError"],true);
+    }
+    #[tokio::test]
+    async fn request_tracking_is_per_subject_bounded_and_released(){
+        let service=app("http://127.0.0.1:1/api/v1".into(),"http://127.0.0.1:1/jwks".into()).unwrap();
+        let(guard,rx)=track(&service,"alice",&json!("r1")).unwrap();
+        assert!(track(&service,"alice",&json!("r1")).is_err(),"duplicate id");
+        assert!(track(&service,"bob",&json!("r1")).is_ok(),"ids are scoped to the subject");
+        cancel_inflight(&service,"mallory",&json!("r1"));assert!(!*rx.borrow());
+        cancel_inflight(&service,"alice",&json!("r1"));assert!(*rx.borrow());
+        drop(guard);assert!(track(&service,"alice",&json!("r1")).is_ok(),"released on drop");
+        let mut held=vec![];
+        for i in 0..MAX_INFLIGHT_PER_SUBJECT{held.push(track(&service,"carol",&json!(i)).unwrap());}
+        assert!(track(&service,"carol",&json!("one more")).is_err());
     }
 }
 

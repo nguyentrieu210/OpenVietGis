@@ -62,3 +62,11 @@ issuance, gateway rate limits, per-user quotas, expiry/abuse monitoring, TLS, OA
 compatible remote MCP clients, and secure multi-process storage or an expressly provisioned
 single process. A sandbox Origin:null header is NOT proof of GIS identity.
 No production route or tenant plugin is registered by this candidate.
+
+## Native Rust replacements (SPEC 085 candidates, UNVERIFIED)
+`apps/mcp-rust` now carries native equivalents of every Python entry point: the Streamable HTTP
+server (`openvietgis-mcp-rust`, with `notifications/cancelled` and opt-in SSE progress),
+`ovg-mcp-readonly` (stdio, replaces `server.py` + `gis_client.py`) and `ovg-mcp-live`
+(stdio, replaces `live_server.py` + `bridge_client.py`). The Python files above stay in place as the
+production caller and parity oracle until real consumer, negative-security and recovery evidence exists.
+The paired-relay HTTP service (`bridge_http.py`) and the Keycloak deploy smoke scripts are not yet ported.

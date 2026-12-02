@@ -10,6 +10,15 @@ pub mod vision;
 pub mod compact;
 pub mod acp;
 pub mod platform;
+pub mod policy;
+pub mod gis_client;
+pub mod bridge;
+pub mod stdio;
+pub mod strict;
+pub mod relay;
+
+/// MCP protocol revisions accepted by every native transport (HTTP and stdio).
+pub const PROTOCOLS: [&str; 4] = ["2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
