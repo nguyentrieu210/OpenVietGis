@@ -64,7 +64,7 @@ Assignment never grants access (`grants_access: false`); merge is the normal cha
 | `package.json` `validate:arch/docs/scope` | Python tools | `cargo run -p ovg-ops -- check-architecture/check-docs/check-scope` (UNVERIFIED equivalence, see `spec085-rust-migration-tools.md`) |
 | `package.json` `bootstrap` | `uv sync` | no Python; `bootstrap:python-reference` keeps `uv sync` for the Python that remains |
 | `playwright.config.ts`, `playwright.house-numbering.config.ts` | seed + migrate + uvicorn, Keycloak redirect script | `native-dev-runtime.mjs api --environment test … --migrate --seed-e2e` (+ `keycloak-redirect`); startup timeout raised to 900 s for a cold `cargo run` |
-| `infra/rust-platform/Dockerfile.api-rust` | 27 Python COPY lines + `OPENVIETGIS_VECTOR_CODEC_PYTHON` | 16 COPY lines, exactly the `include_str!` files; dead ENV removed |
+| `infra/rust-platform/Dockerfile.api-rust` | 27 Python COPY lines + `OPENVIETGIS_VECTOR_CODEC_PYTHON` | 16 COPY lines, exactly the `include_str!` files; dead ENV removed. Round 2 (lane 03): provider worker became native-only, leaving the 10 CAD `include_str!` COPY lines and dropping python3-gdal/pil/pyshp |
 
 Web, Desktop, Mobile and `client-sdk` sources contain no Python invocation (searched `apps/web-next`, `apps/desktop`, `apps/mobile-flutter`, `packages/client-sdk`; the only hit is a test title). They reach native operations through the Rust API contracts.
 

@@ -67,7 +67,7 @@ unresolved-dependency	packages/plugin-sdk/	06-tools	partner-sdk	Rust relay/worke
 # --- Compose, Dockerfiles and packaging ---
 unresolved-dependency	infra/prod/	01-axum	production-runtime	Production compose/Dockerfile switched to the Rust API image and ovg-migrate with rollback proof
 unresolved-dependency	infra/release/docker-compose.rust.yml	02-migrations	migration	migrate service calls ovg-migrate instead of the Python venv
-unresolved-dependency	infra/rust-platform/Dockerfile.api-rust	03-cad-raster	embedded-worker	Drop python3-gdal/numpy/pil/pyshp, the ezdxf venv and OPENVIETGIS_CAD_PYTHON once the embedded workers retire; the remaining 16 COPY lines are the include_str! files
+unresolved-dependency	infra/rust-platform/Dockerfile.api-rust	03-cad-raster	embedded-worker	Drop python3-numpy, the ezdxf venv and OPENVIETGIS_CAD_PYTHON once the E10 residual deferrals are native; the remaining 10 COPY lines are exactly the cad_worker.rs include_str! files (python3-gdal/pil/pyshp and the provider/raster/format copies were removed in round 2)
 unresolved-dependency	infra/rust-platform/docker-compose.hybrid.yml	01-axum	production-runtime	Explicit non-default rollback/reference profile; delete once the Rust ingress is accepted
 unresolved-dependency	infra/release/	06-tools	release-tool	ovg release CLI (ovg-ops) covers image manifest, receipt and qualification
 unresolved-dependency	infra/cad-relay/	06-tools	dev-tool	Relay staging scripts ported
