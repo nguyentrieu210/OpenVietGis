@@ -149,3 +149,9 @@ Khi hoàn thiện, một luồng mở dự án → chọn lớp → biên tập 
 Trước mỗi báo cáo hoàn thành, đọc lại nguyên văn yêu cầu và SPEC ban đầu, đối chiếu toàn bộ phạm vi với mã nguồn và bằng chứng, sửa ngay sai lệch có thể xử lý an toàn trong phạm vi được giao, chạy lại kiểm tra liên quan. Nếu còn blocker hoặc phần chưa kiểm chứng phải ghi rõ, không đổi tiêu chí để hợp thức hóa kết quả và không claim hoàn tất. Quy tắc chi tiết tại AGENTS.md và skill ovg-architecture-review.
 
 SPEC này chốt kiến trúc và nền tảng thiết kế; không tự phát sinh plan/tasks/checklist, không thay đổi CI hoặc cổng release, không tự merge/deploy.
+
+## 09 — High-performance rendering and data plane (2026-12-02)
+
+Theo SPEC 085 Part C, frontend chỉ dùng capability đã qualification của canonical SDK/host adapter. Ưu tiên Arrow IPC/GeoArrow cho dữ liệu lớn qua bounded batches, MVT/MLT/COG/COPC/LOD khi provider hỗ trợ; không nhân đôi dữ liệu thành GeoJSON hoặc DOM toàn nguồn, không làm mất IDs/CRS/revisions/selection/drafts. Legacy JSON/MVT và consumer cũ tiếp tục hoạt động; nếu format/provider không được hỗ trợ phải báo rõ hoặc dùng fallback đã kiểm chứng, không nhận nhầm JSON thành binary. Không mở rộng scope quyền hay caching protected data vì thay format.
+
+Giữ cùng React Workbench, Arco và Dockview; MapLibre/Cesium/CAD renderer tiếp tục dùng cho chức năng hiện hành. wgpu/WebGPU, Vello, deck.gl và native renderer là các ứng viên bên dưới renderer contracts, chỉ kích hoạt theo host/hardware/feature parity, không tạo frontend thứ hai. Bảo toàn camera, viewport, picking, layer/style/label, precision, undo/redo và draft khi chuyển provider, resize, đổi dock hoặc reconnect. Dùng GPU buffers, worker, virtualization và cancellation có giới hạn; đo frame pacing, interaction p95, CPU/RAM/VRAM và data transfer trên dataset/hardware đã pin theo SPEC 085, không dùng demo FPS thay nghiệm thu thực.

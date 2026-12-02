@@ -3,7 +3,7 @@
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderName, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -71,6 +71,7 @@ async fn viewport(
     auth: HumanSession,
     State(state): State<AppState>,
     path: LayerPath,
+    headers: HeaderMap,
     query: Result<Query<ViewportQuery>, QueryRejection>,
 ) -> Result<Response, RenderError> {
     let Path((organization_id, project_id, layer_id)) =
@@ -83,6 +84,32 @@ async fn viewport(
     let bounds = ViewportBounds::new(query.west, query.south, query.east, query.north)
         .ok_or(RenderError::InvalidRequest)?;
     let mut read = project_read(&state, &auth, organization_id, project_id).await?;
+    // Exact, explicit opt-in keeps existing Accept/JSON clients compatible.
+    if headers.get(header::ACCEPT).and_then(|v| v.to_str().ok())
+        == Some("application/vnd.apache.arrow.stream")
+    {
+        #[cfg(feature = "geoarrow-viewport-candidate")]
+        {
+            let body = read
+                .viewport_arrow(layer_id, &pins, bounds, query.limit)
+                .await?;
+            read.commit().await?;
+            return Ok((
+                [
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::CONTENT_TYPE, "application/vnd.apache.arrow.stream"),
+                    (header::VARY, "Accept"),
+                ],
+                body,
+            )
+                .into_response());
+        }
+        #[cfg(not(feature = "geoarrow-viewport-candidate"))]
+        {
+            read.commit().await?;
+            return Err(RenderError::UnsupportedFormat);
+        }
+    }
     let body = read
         .viewport_json(layer_id, &pins, bounds, query.limit)
         .await?;
@@ -91,6 +118,7 @@ async fn viewport(
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::CONTENT_TYPE, "application/json"),
+            (header::VARY, "Accept"),
         ],
         body,
     )
@@ -225,6 +253,8 @@ async fn project_read<'a>(
 
 enum RenderError {
     InvalidRequest,
+    #[cfg(not(feature = "geoarrow-viewport-candidate"))]
+    UnsupportedFormat,
     Application(AppError),
 }
 
@@ -236,6 +266,18 @@ impl From<AppError> for RenderError {
 
 impl IntoResponse for RenderError {
     fn into_response(self) -> Response {
+        #[cfg(not(feature = "geoarrow-viewport-candidate"))]
+        if matches!(&self, Self::UnsupportedFormat) {
+            return (
+                StatusCode::NOT_ACCEPTABLE,
+                [
+                    (header::CACHE_CONTROL, "no-store"),
+                    (header::VARY, "Accept"),
+                ],
+                Json(json!({"detail": "Arrow viewport representation is not supported"})),
+            )
+                .into_response();
+        }
         let Self::Application(error) = self else {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,

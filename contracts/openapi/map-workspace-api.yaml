@@ -634,6 +634,7 @@
     "/organizations/{organization_id}/projects/{project_id}/layers/{layer_id}/viewport": {
       "get": {
         "operationId": "getMapViewport",
+        "description": "Default JSON viewport remains unchanged. A qualified Rust candidate may opt in with the exact Accept header application/vnd.apache.arrow.stream; unsupported Rust candidates return 406. The Arrow IPC stream has one batch, feature_id (non-null Utf8), geometry (non-null Binary, GeoArrow WKB extension with OGC:CRS84 longitude/latitude). Schema metadata ovg.viewport.version=1, ovg.viewport.context (JSON FeatureReadContext), ovg.viewport.complete (true/false), and ovg.viewport.limitation (JSON null or limitation string) preserves revision, CRS and completion. The same authorized stable prefix, feature and position limits and 2 MiB encoded-response limit apply; binary encoding can fit a different prefix than JSON. Consumers must verify content type, schema, metadata and complete stream before use. Candidate is not a production capability claim.",
         "x-required-permission": "project.read",
         "security": [
           {
@@ -689,6 +690,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MapViewport"
+                }
+              },
+              "application/vnd.apache.arrow.stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "maxLength": 2097152
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "Explicit Arrow IPC request not supported by this runtime candidate.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/R002Error"
                 }
               }
             }
@@ -1491,10 +1516,10 @@
         }
       },
       "FeatureReadContext": {
-        "$ref": "../../003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml#/components/schemas/FeatureReadContext"
+        "$ref": "./spatial-catalog-api.yaml#/components/schemas/FeatureReadContext"
       },
       "Geometry": {
-        "$ref": "../../003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml#/components/schemas/Geometry"
+        "$ref": "./spatial-catalog-api.yaml#/components/schemas/Geometry"
       },
       "MapViewportFeature": {
         "type": "object",
@@ -1661,10 +1686,10 @@
         }
       },
       "R002Error": {
-        "$ref": "../../003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml#/components/schemas/R002Error"
+        "$ref": "./spatial-catalog-api.yaml#/components/schemas/R002Error"
       },
       "RequestValidationError": {
-        "$ref": "../../003-spatial-catalog-crs/contracts/spatial-catalog-api.yaml#/components/schemas/RequestValidationError"
+        "$ref": "./spatial-catalog-api.yaml#/components/schemas/RequestValidationError"
       }
     }
   }

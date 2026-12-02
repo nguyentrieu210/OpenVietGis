@@ -6,6 +6,9 @@
 
 use std::io::Write as _;
 
+#[cfg(feature = "geoarrow-viewport-candidate")]
+mod arrow;
+
 use ovg_core::crs::{
     reference_coordinate_wire, reference_transformation, FixtureRequirement, TransformationProfile,
     WEB_MERCATOR_MAX_COORDINATE_METRE, WEB_MERCATOR_MAX_LATITUDE,
@@ -121,6 +124,19 @@ impl ProjectRead<'_> {
     ) -> Result<Vec<u8>, AppError> {
         let (context, features) = self.viewport_rows(layer_id, pins, bounds, limit).await?;
         build_viewport_json_bytes(&context, &features, limit)
+    }
+
+    /// Candidate binary representation of the same authorized viewport.
+    #[cfg(feature = "geoarrow-viewport-candidate")]
+    pub async fn viewport_arrow(
+        &mut self,
+        layer_id: Uuid,
+        pins: &ReadPins<'_>,
+        bounds: ViewportBounds,
+        limit: i64,
+    ) -> Result<Vec<u8>, AppError> {
+        let (context, features) = self.viewport_rows(layer_id, pins, bounds, limit).await?;
+        arrow::build_viewport_arrow(&context, &features, limit)
     }
 
     async fn viewport_rows(

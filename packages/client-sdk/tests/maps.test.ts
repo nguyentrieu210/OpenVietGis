@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ApiClient, ApiError, MapApiError, getMap, saveMap, getMapOperation,
-  listMapHistory, getMapViewport, getMapDisplayExtent,
+  listMapHistory, getMapViewport, getMapViewportArrow, getMapDisplayExtent,
   type ProjectMap, type SaveMapInput, type MapSaveReceipt, type MapHistoryPage,
   type MapConfiguration, type MapViewport, type MapDisplayExtent,
   type MapWorkspaceComponents
@@ -122,6 +122,37 @@ describe("scoped renderer-neutral map SDK", () => {
       base + "/organizations/o%2F/projects/p%3F/layers/l%2F%23/viewport?content_revision=content+%2B%3F&schema_revision=schema%2F%3F&west=105&south=20&east=106&north=21&limit=1000",
       base + "/organizations/o%2F/projects/p%3F/layers/l%2F%23/display-extent?content_revision=content+%2B%3F&schema_revision=schema%2F%3F"
     ]);
+  });
+
+  it("requests Arrow only explicitly, preserving scoped URL and rejecting JSON fallback", async () => {
+    const options = { content_revision: "a", schema_revision: "b", west: 105, south: 20, east: 106, north: 21 };
+    const ipc = new Uint8Array([1, 2, 3, 255, 255, 255, 255, 0, 0, 0, 0]);
+    let seen: RequestInit | undefined;
+    let url = "";
+    const client = new ApiClient({ baseUrl: base, fetchImpl: (async (input, init) => {
+      seen = init;
+      url = String(input);
+      return new Response(ipc, { headers: { "content-type": "application/vnd.apache.arrow.stream" } });
+    }) as typeof fetch });
+    expect(await getMapViewportArrow(client, "o/", "p?", "l/#", options)).toEqual(ipc);
+    expect(new Headers(seen?.headers).get("accept")).toBe("application/vnd.apache.arrow.stream");
+    expect(seen?.cache).toBe("no-store");
+    expect(url).toContain("/organizations/o%2F/projects/p%3F/layers/l%2F%23/viewport?content_revision=a&schema_revision=b");
+    const old = new ApiClient({ baseUrl: base, fetchImpl: (async () => Response.json({ items: [] })) as typeof fetch });
+    await expect(getMapViewportArrow(old, "o", "p", "l", options)).rejects.toThrow("Expected an Arrow");
+  });
+
+  it("rejects oversized or interrupted Arrow streams, never returning partial bytes", async () => {
+    const options = { content_revision: "a", schema_revision: "b", west: 105, south: 20, east: 106, north: 21 };
+    for (const [bytes, error] of [
+      [new Uint8Array(2 * 1024 * 1024 + 1), "exceeds byte limit"],
+      [new Uint8Array([1, 2, 3]), "Incomplete Arrow"]
+    ] as const) {
+      const client = new ApiClient({ baseUrl: base, fetchImpl: (async () => new Response(bytes, {
+        headers: { "content-type": "application/vnd.apache.arrow.stream" }
+      })) as typeof fetch });
+      await expect(getMapViewportArrow(client, "o", "p", "l", options)).rejects.toThrow(error);
+    }
   });
 
   it.each([
