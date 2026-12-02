@@ -610,6 +610,10 @@ pub struct WorkspaceHandler {
     pending_revoke: Option<PendingRevoke>,
 }
 impl WorkspaceHandler {
+    /// True only after an accepted Unlink whose server revoke has not been attempted yet.
+    pub fn revoke_pending(&self) -> bool {
+        self.pending_revoke.as_ref().is_some_and(|p| p.pending())
+    }
     /// Best-effort server-side revoke after Unlink, at most about 15 s. Never affects the local result.
     pub fn finish_revoke(&mut self) {
         if let Some(mut pending) = self.pending_revoke.take() {

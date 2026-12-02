@@ -95,6 +95,7 @@ void main() {
     await c.requestBranchReview(other, 1, uid);
     await c.decideBranchReview(other, approve: true);
     await c.mergeBranch(other, 1, rebasePolicy: 'independent-features-v1');
+    expect(jsonDecode(t.sent.last.body)['rebase_policy'], 'independent-features-v1');
     await c.reopenBranch(other);
     await c.transferBranch(other, uid);
     t.body = {'source_id': uid, 'content_revision': 'a', 'schema_revision': 'b', 'items': [
@@ -107,15 +108,15 @@ void main() {
     await c.updateRegion(other, {'expected_boundary_revision': 1, 'status': 'active'});
     await c.grantRegion(other, {'group_id': uid, 'layer_id': uid, 'actions': ['read']});
     expect(t.sent.map((r) => r.url.path).toList(), [
-      '$base/editing/branches', '$base/editing/branches/$other/draft', '$base/editing/branches/$other/rebase',
+      '$base/editing/branches', '$base/editing/branches/$other/draft',
+      '$base/editing/branches/$other/draft', '$base/editing/branches/$other/rebase',
       '$base/editing/branches/$other/review', '$base/editing/branches/$other/review/decide',
       '$base/editing/branches/$other/merge', '$base/editing/branches/$other/reopen',
       '$base/editing/branches/$other/transfer', '$base/sources/$other/feature-versions',
       '$base/access/regions', '$base/access/regions/$other', '$base/access/regions/$other/grants',
     ]);
     expect(t.sent.map((r) => r.method).toList(),
-        ['POST', 'PUT', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'GET', 'PATCH', 'POST']);
-    expect(jsonDecode(t.sent[5].body)['rebase_policy'], 'independent-features-v1');
+        ['POST', 'PUT', 'PUT', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'POST', 'GET', 'PATCH', 'POST']);
   });
 
   test('capabilities read optional flags as null when a server does not advertise them', () async {
@@ -137,13 +138,19 @@ void main() {
       'rebase_profiles': [],
       'limits': {},
       'feature_revision_preconditions': true,
-      'feature_set_lease': true,
+      'feature_set_lease': {'max_features_per_request': 100, 'max_active_leases_per_actor': 300},
       'lease_token': false,
       'branch_crs_acknowledgement': true,
     };
     caps = await c.capabilities();
-    expect([caps.featureRevisionPreconditions, caps.featureSetLease, caps.leaseToken, caps.branchCrsAcknowledgement],
-        [true, true, false, true]);
+    expect([caps.featureRevisionPreconditions, caps.leaseToken, caps.branchCrsAcknowledgement], [true, false, true]);
+    expect(caps.featureSetLease?.maxFeaturesPerRequest, 100);
+    expect(caps.featureSetLease?.maxActiveLeasesPerActor, 300);
+    // A missing, boolean or incomplete object is "not advertised", never a guess.
+    for (final bad in [null, true, <String, dynamic>{'max_features_per_request': 100}]) {
+      t.body = {'rebase_profiles': [], 'limits': {}, if (bad != null) 'feature_set_lease': bad};
+      expect((await c.capabilities()).featureSetLease, isNull);
+    }
     t.body = {'rebase_profiles': 'x', 'limits': {}};
     await expectLater(c.capabilities(), throwsFormatException);
   });

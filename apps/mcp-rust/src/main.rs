@@ -301,7 +301,7 @@ fn stream_call(app:App,claims:Claims,id:Value,name:String,args:Value,token:Value
         let outcome=loop{
             tokio::select!{
                 r=&mut work=>break Some(r),
-                _=cancel.wait_for(|c|*c)=>break None,
+                _=async { let _=cancel.wait_for(|c|*c).await; }=>break None,
                 _=tx.closed()=>return,
                 _=tick.tick()=>{
                     step+=1;
