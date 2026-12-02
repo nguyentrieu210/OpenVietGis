@@ -1,0 +1,386 @@
+openapi: 3.1.0
+info:
+  title: OpenVietGIS Collaboration Scope API (regions and data branches)
+  version: 0.1.0
+  description: >-
+    SPEC 085 section 07 (regions) and section 06B (data branches), as implemented by
+    apps/api-rust (gis_access.rs, editing.rs). UNVERIFIED: written from the Rust handlers
+    without a live contract run; not yet in tools/check_contracts.py or the SDK generator, so
+    packages/client-sdk/src/regions.ts and data-branches.ts are hand-written against it.
+    Region assignment never grants access; access exists only through an explicit grant rule.
+    A branch merge is the normal changeset commit with a deterministic operation ID, so scope,
+    stale-base, CRS/schema, lease and idempotency outcomes are the commit's. All responses are
+    authorized against current authority; write operations require the CSRF header.
+servers:
+  - url: /api/v1
+paths:
+  /organizations/{organization_id}/projects/{project_id}/access/regions:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listRegions
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Regions with assignments and linked grant rule IDs, content: {application/json: {schema: {$ref: '#/components/schemas/RegionList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateRegion'}}}}
+      responses:
+        '201': {description: Created at boundary revision 1, content: {application/json: {schema: {$ref: '#/components/schemas/RegionRevision'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    patch:
+      operationId: updateRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      description: Optimistic on expected_boundary_revision. A boundary change moves linked active rules and bumps the permission epoch in one transaction; archiving requires the region's grants to be revoked first.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateRegion'}}}}
+      responses:
+        '200': {description: New boundary revision, content: {application/json: {schema: {$ref: '#/components/schemas/RegionRevision'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    post:
+      operationId: assignRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AssignRegion'}}}}
+      responses:
+        '201': {description: Assignment recorded; grants_access is always false, content: {application/json: {schema: {type: object, required: [id, grants_access], properties: {id: {type: string, format: uuid}, grants_access: {const: false}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments/{assignment_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+      - {name: assignment_id, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      operationId: unassignRegion
+      x-required-permission: authorization.manage_grants+project.manage
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Assignment revoked; any access grant is unaffected}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/grants:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    post:
+      operationId: grantRegionAccess
+      x-required-permission: authorization.manage_grants+project.manage
+      description: Creates an ordinary gis_access rule bound to the region and its boundary revision, with the same action and subject validation as any rule grant.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GrantRegionAccess'}}}}
+      responses:
+        '201': {description: Rule created, content: {application/json: {schema: {type: object, required: [rule_id], properties: {rule_id: {type: string, format: uuid}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listDataBranches
+      x-required-permission: project.read
+      description: Scoped members see only branches they created.
+      security: [{sessionCookie: []}]
+      parameters: [{name: source_id, in: query, required: false, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Up to 200 branches, newest first, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchList'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateDataBranch'}}}}
+      responses:
+        '201': {description: Open branch pinned to the base content and schema revisions, content: {application/json: {schema: {$ref: '#/components/schemas/CreatedDataBranch'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    get:
+      operationId: getDataBranch
+      x-required-permission: project.read
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Branch with its draft operations, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranch'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/draft:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    put:
+      operationId: saveDataBranchDraft
+      x-required-permission: project.edit
+      description: Author only. Replaces the draft under the reviewed draft revision; never writes authoritative data.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SaveBranchDraft'}}}}
+      responses:
+        '200': {description: New draft revision, content: {application/json: {schema: {type: object, required: [id, draft_revision], properties: {id: {type: string, format: uuid}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/compare:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    get:
+      operationId: compareDataBranch
+      x-required-permission: project.edit
+      description: Conflict report from the canonical conflict_rebase against the current target. A report is not write authority.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Draft operation count and rebase report, content: {application/json: {schema: {type: object, required: [id, operations], properties: {id: {type: string, format: uuid}, operations: {type: integer}, report: {type: object, additionalProperties: true}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/merge:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: mergeDataBranch
+      x-required-permission: project.edit
+      description: Submits the draft through the normal changeset commit with operation ID branch-merge-{branch_id}-{draft_revision}. Retrying a merged branch returns the recorded merge without re-running it.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MergeDataBranch'}}}}
+      responses:
+        '200': {description: Merged, content: {application/json: {schema: {$ref: '#/components/schemas/DataBranchMerge'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/close:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: closeDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Branch closed; the draft is retained}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    sessionCookie: {type: apiKey, in: cookie, name: openvietgis_session}
+  parameters:
+    OrganizationId: {name: organization_id, in: path, required: true, schema: {type: string, format: uuid}}
+    ProjectId: {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
+    RegionId: {name: region_id, in: path, required: true, schema: {type: string, format: uuid}}
+    BranchId: {name: branch_id, in: path, required: true, schema: {type: string, format: uuid}}
+    Csrf: {name: X-OpenVietGIS-CSRF, in: header, required: true, schema: {type: string}}
+  responses:
+    Error:
+      description: Denial or failure. Bodies never reveal data outside the caller's scope.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      properties: {code: {type: string}, detail: {type: string}}
+      additionalProperties: true
+    Boundary:
+      type: object
+      description: GeoJSON Polygon or MultiPolygon in EPSG:4326; the server validates it and rejects empty, invalid or out-of-range geometry.
+      required: [type, coordinates]
+      properties: {type: {enum: [Polygon, MultiPolygon]}, coordinates: {type: array}}
+    RegionAssignment:
+      type: object
+      required: [id, user_id, group_id, valid_from, valid_until]
+      properties:
+        id: {type: string, format: uuid}
+        user_id: {type: [string, 'null'], format: uuid}
+        group_id: {type: [string, 'null'], format: uuid}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+    Region:
+      type: object
+      required: [id, code, name, crs_code, boundary, boundary_revision, status, valid_from, valid_until, assignments, grant_rule_ids]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        crs_code: {const: 4326}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        boundary_revision: {type: integer, minimum: 1}
+        status: {type: string}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        assignments: {type: array, items: {$ref: '#/components/schemas/RegionAssignment'}}
+        grant_rule_ids: {type: array, items: {type: string, format: uuid}}
+    RegionList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/Region'}}}
+    RegionRevision:
+      type: object
+      required: [id, boundary_revision]
+      properties: {id: {type: string, format: uuid}, boundary_revision: {type: integer}}
+    CreateRegion:
+      type: object
+      additionalProperties: false
+      required: [code, name, boundary]
+      properties:
+        code: {type: string}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+    UpdateRegion:
+      type: object
+      additionalProperties: false
+      required: [expected_boundary_revision]
+      properties:
+        expected_boundary_revision: {type: integer}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        status: {type: string}
+    AssignRegion:
+      type: object
+      additionalProperties: false
+      description: Exactly one of user_id or group_id.
+      properties:
+        user_id: {type: string, format: uuid}
+        group_id: {type: string, format: uuid}
+        valid_until: {type: [string, 'null'], format: date-time}
+    GrantRegionAccess:
+      type: object
+      additionalProperties: false
+      description: Exactly one of user_id or group_id, plus a layer and one or more actions.
+      required: [layer_id, actions]
+      properties:
+        user_id: {type: string, format: uuid}
+        group_id: {type: string, format: uuid}
+        layer_id: {type: string, format: uuid}
+        actions: {type: array, minItems: 1, items: {type: string}}
+    DataBranchSummary:
+      type: object
+      required: [id, source_id, name, base_content_revision, status, draft_revision, operation_count, created_by, created_by_display, created_at, updated_at, merged_changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string}
+        status: {enum: [open, merged, closed]}
+        draft_revision: {type: integer}
+        operation_count: {type: integer}
+        created_by: {type: string, format: uuid}
+        created_by_display: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        merged_changeset_id: {type: [string, 'null'], format: uuid}
+    DataBranchList:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/DataBranchSummary'}}}
+    DataBranch:
+      type: object
+      required: [id, source_id, base_content_revision, base_schema_revision, status, draft_revision, operations, created_by, merged_changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        base_content_revision: {type: string}
+        base_schema_revision: {type: string}
+        status: {enum: [open, merged, closed]}
+        draft_revision: {type: integer}
+        operations: {type: array, description: Changeset commit operations, items: {type: object, additionalProperties: true}}
+        created_by: {type: string, format: uuid}
+        merged_changeset_id: {type: [string, 'null'], format: uuid}
+    CreatedDataBranch:
+      type: object
+      required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision]
+      properties:
+        id: {type: string, format: uuid}
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string}
+        base_schema_revision: {type: string}
+        status: {const: open}
+        draft_revision: {const: 1}
+    CreateDataBranch:
+      type: object
+      additionalProperties: false
+      required: [source_id, name]
+      properties:
+        source_id: {type: string, format: uuid}
+        name: {type: string}
+        base_content_revision: {type: string, description: Defaults to the source's current content revision}
+    SaveBranchDraft:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, operations]
+      properties:
+        expected_draft_revision: {type: integer}
+        operations: {type: array, maxItems: 2000, items: {type: object, additionalProperties: true}}
+    MergeDataBranch:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision]
+      properties:
+        expected_draft_revision: {type: integer}
+        summary: {type: string, maxLength: 500}
+    DataBranchMerge:
+      type: object
+      required: [id, status, changeset_id]
+      properties:
+        id: {type: string, format: uuid}
+        status: {const: merged}
+        changeset_id: {type: [string, 'null'], format: uuid}
+        changeset: {type: object, additionalProperties: true, description: Absent when a recorded merge is replayed after a lost acknowledgement}

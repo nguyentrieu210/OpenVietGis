@@ -41,6 +41,8 @@ export * from "./external-plugins";
 export * from "./marketplace-developers";
 export * from "./integration-hub";
 export * from "./managed-sync";
+export * from "./regions";
+export * from "./data-branches";
 
 export * from "./plugin-v2-contract";
 export * from "./ai-platform";
