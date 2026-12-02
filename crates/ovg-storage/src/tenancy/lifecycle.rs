@@ -1487,13 +1487,11 @@ mod tests {
         assert!(big.validate().is_err());
     }
 
-    #[test]
-    fn waits_are_bounded_and_ordered() {
-        assert!(LOCK_TIMEOUT_MS < SHORT_STATEMENT_TIMEOUT_MS);
-        assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
-        assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
-        assert!(MAX_CLONES_PER_MINUTE >= 1);
-    }
+    // Checked at compile time; assert! on constants inside a test trips clippy -D warnings.
+    const _: () = assert!(LOCK_TIMEOUT_MS < SHORT_STATEMENT_TIMEOUT_MS);
+    const _: () = assert!(SHORT_STATEMENT_TIMEOUT_MS <= LONG_STATEMENT_TIMEOUT_MS);
+    const _: () = assert!(MAX_OPEN_PUBLICATIONS < MAX_ORG_OPEN_PUBLICATIONS);
+    const _: () = assert!(MAX_CLONES_PER_MINUTE >= 1);
 
     #[test]
     fn fingerprint_ignores_only_the_operation_id() {
