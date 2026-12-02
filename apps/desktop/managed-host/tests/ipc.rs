@@ -409,6 +409,37 @@ fn ipc_lock_and_expired_lease_block_reads_and_preflight_does_not_send() {
 }
 
 #[test]
+fn unlink_refuses_unresolved_work_then_revokes_and_locks_without_deleting_data() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("managed.db");
+    let mut w = f.open(&path, true).unwrap();
+    let operation = Uuid::from_u128(60);
+    w.dispatch(Command::Queue {
+        intent: f.edit(operation),
+    })
+    .unwrap();
+    // A queued edit blocks Unlink; the refusal is typed, local only and leaves the workspace usable.
+    assert!(matches!(
+        w.dispatch(Command::Unlink {}),
+        Err(Error::UnlinkBlocked)
+    ));
+    assert_eq!(f.network_attempts.get(), 0);
+    assert!(f.active.load(Ordering::Acquire));
+    assert!(matches!(w.dispatch(Command::Status {}), Ok(Data::Status { .. })));
+    // An explicit discard resolves it; only then does Unlink revoke the OS authority and lock.
+    w.dispatch(Command::Discard { operation }).unwrap();
+    assert!(matches!(w.dispatch(Command::Unlink {}), Ok(Data::Closed {})));
+    assert!(!f.active.load(Ordering::Acquire));
+    assert_eq!(f.network_attempts.get(), 0);
+    assert!(matches!(w.dispatch(Command::Status {}), Err(Error::Locked)));
+    assert!(matches!(w.dispatch(Command::Unlink {}), Err(Error::Locked)));
+    // Nothing was deleted: the encrypted store is still on disk, but it cannot be reopened.
+    assert!(path.exists());
+    assert!(matches!(f.open(&path, false), Err(Error::Locked)));
+}
+
+#[test]
 fn ipc_lost_ack_and_broken_pipe_reopen_recover_without_resending() {
     let fixture = Fixture::new();
     let directory = tempfile::tempdir().unwrap();

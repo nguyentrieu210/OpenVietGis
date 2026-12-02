@@ -48,6 +48,19 @@ pub struct SyncProgress {
     pub draft_pending: bool,
 }
 
+impl SyncProgress {
+    /// True while any local work is unresolved: an explicit Unlink must refuse. Fail-closed:
+    /// every counter and the draft flag count, an acknowledged receipt is not a delta.
+    pub fn unlink_blocked(&self) -> bool {
+        self.queued != 0
+            || self.uncertain != 0
+            || self.conflicts != 0
+            || self.awaiting_delta != 0
+            || self.historical_pending != 0
+            || self.draft_pending
+    }
+}
+
 /// Internal plan only. A host must validate the operation's bound identity and
 /// run its existing authority/receipt/send path before doing any network work.
 #[derive(Clone, Debug, PartialEq, Eq)]

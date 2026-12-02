@@ -141,6 +141,9 @@ pub enum Command {
     Close {},
     /// Explicitly revoke this credential generation and close the view.
     Lock {},
+    /// Explicit user unlink of this managed workspace. Refused with `unlink_blocked` while any queued, uncertain,
+    /// conflict, awaiting-delta, historical or draft work remains; never deletes data or opens a Standalone store.
+    Unlink {},
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -278,7 +281,8 @@ impl Command {
             | Self::SetOffline { .. }
             | Self::SyncTick {}
             | Self::Close {}
-            | Self::Lock {} => true,
+            | Self::Lock {}
+            | Self::Unlink {} => true,
             Self::ConfigureSync {
                 enabled,
                 allow_upload,
@@ -363,6 +367,7 @@ pub enum ErrorCode {
     Reset,
     More,
     Storage,
+    UnlinkBlocked,
 }
 impl From<Error> for ErrorCode {
     fn from(error: Error) -> Self {
@@ -375,6 +380,7 @@ impl From<Error> for ErrorCode {
             Error::Reset => Self::Reset,
             Error::More => Self::More,
             Error::Storage => Self::Storage,
+            Error::UnlinkBlocked => Self::UnlinkBlocked,
         }
     }
 }
@@ -626,11 +632,14 @@ pub fn serve<Rd: Read, Wr: Write, H: Handler>(
             return Err(PipeError::Protocol);
         }
         last_id = request.id;
-        let closes = request.command.closes();
+        let mut closes = request.command.closes();
+        let unlink = matches!(request.command, Command::Unlink {});
         let outcome = match handler.dispatch(request.command) {
             Ok(data) => Outcome::Ok { data },
             Err(error) => Outcome::Error { code: error.into() },
         };
+        // Unlink closes the connection only when it succeeded; a refusal leaves the workspace open for review.
+        closes |= unlink && matches!(outcome, Outcome::Ok { .. });
         let mut reply = Reply {
             version: VERSION,
             id: request.id,
@@ -706,6 +715,11 @@ impl<T: HumanTransport, C: HostClock> BoundWorkspace<T, C> {
             layers: selected,
             sources,
         })
+    }
+    #[cfg(windows)]
+    pub(crate) fn unlink_ready(&mut self) -> R<()> {
+        let sources: Vec<Uuid> = self.sources.iter().copied().collect();
+        self.owner()?.unlink_ready(&sources)
     }
     #[cfg(windows)]
     pub(crate) fn prepare_renewal(&mut self, expected: u64) -> R<()> {
@@ -1422,6 +1436,12 @@ impl<T: HumanTransport, C: HostClock> Handler for BoundWorkspace<T, C> {
                 coordinator.lock();
                 Ok(Data::Closed {})
             }
+            Command::Unlink {} => {
+                let sources: Vec<Uuid> = self.sources.iter().copied().collect();
+                self.owner()?.unlink(&sources)?;
+                self.coordinator = None;
+                Ok(Data::Closed {})
+            }
         }
     }
     fn before_response(&mut self) -> R<()> {
@@ -1606,6 +1626,56 @@ mod tests {
             1
         )))
         .is_err());
+    }
+    #[derive(Default)]
+    struct UnlinkProbe {
+        blocked: bool,
+        dispatched: usize,
+    }
+    impl Handler for UnlinkProbe {
+        fn dispatch(&mut self, command: Command) -> R<Data> {
+            self.dispatched += 1;
+            match command {
+                Command::Unlink {} if self.blocked => Err(Error::UnlinkBlocked),
+                Command::Unlink {} => Ok(Data::Closed {}),
+                _ => Ok(Data::Done {}),
+            }
+        }
+        fn before_response(&mut self) -> R<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn unlink_is_a_bare_command_that_closes_only_on_success() {
+        for forged in [
+            json!({"kind":"unlink","force":true}),
+            json!({"kind":"unlink","path":"C:/Standalone.gpkg"}),
+        ] {
+            assert!(read_request(&mut Cursor::new(request(forged, 1))).is_err());
+        }
+        let mut input = request(json!({"kind":"unlink"}), 1);
+        input.extend(request(json!({"kind":"status"}), 2));
+        // Refused: the connection stays open and the next frame is served; the code is typed.
+        let mut handler = UnlinkProbe {
+            blocked: true,
+            ..Default::default()
+        };
+        let mut output = Vec::new();
+        serve(&mut Cursor::new(input.clone()), &mut output, &mut handler).unwrap();
+        assert_eq!(handler.dispatched, 2);
+        let size = u32::from_be_bytes(output[..4].try_into().unwrap()) as usize;
+        let value: Value = serde_json::from_slice(&output[4..4 + size]).unwrap();
+        assert_eq!(
+            value["outcome"],
+            json!({"status":"error","code":"unlink_blocked"})
+        );
+        // Accepted: the connection ends and the following frame is never dispatched.
+        let mut handler = UnlinkProbe::default();
+        let mut output = Vec::new();
+        serve(&mut Cursor::new(input), &mut output, &mut handler).unwrap();
+        assert_eq!(handler.dispatched, 1);
+        let value: Value = serde_json::from_slice(&output[4..]).unwrap();
+        assert_eq!(value["outcome"]["status"], "ok");
     }
     struct FailingWriter {
         calls: usize,
