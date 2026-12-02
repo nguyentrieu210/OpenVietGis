@@ -112,7 +112,7 @@ fn class_has(body: &[char], c: char) -> bool {
 
 pub fn is_test(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    [".py", ".ts", ".tsx", ".js", ".mjs", ".cs"]
+    [".py", ".ts", ".tsx", ".js", ".mjs", ".cs", ".rs"]
         .iter()
         .any(|ext| path.ends_with(ext))
         && (format!("/{path}").contains("/tests/")
@@ -960,6 +960,33 @@ fn splitlines(text: &str) -> Vec<&str> {
     out
 }
 
+/// MCP tool rows from the Rust server (replaces the Python AST scan of apps/mcp/*.py): the frozen
+/// contract (one row per top-level tool name), the native registry's inline tools, and the two
+/// stdio servers' tool lists. Names only; the parity binary `ovg-mcp-parity` checks the schemas.
+pub fn mcp_rust_candidates(source: &str, path: &str) -> Vec<Row> {
+    let (pattern, detail) = match path {
+        "apps/mcp-rust/contracts/workspace-tools.json" => (r#"^ {4}"name": "([A-Za-z0-9_]+)""#, "frozen contract"),
+        "apps/mcp-rust/src/tools.rs" => (r#"json!\(\{"name":"((?:gis|cad)_[A-Za-z0-9_]+)","description""#, "registry"),
+        "apps/mcp-rust/src/bridge.rs" => (r#"^\s+tool\("((?:gis|cad)_[A-Za-z0-9_]+)""#, "stdio live"),
+        "apps/mcp-rust/src/gis_client.rs" => (r#"^\s+ro_tool\("(gis_[A-Za-z0-9_]+)""#, "stdio readonly"),
+        _ => return Vec::new(),
+    };
+    let re = Regex::new(pattern).expect("static pattern");
+    source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            re.captures(line).map(|c| Row {
+                kind: "mcp_tool",
+                path: path.to_owned(),
+                line: i + 1,
+                name: c[1].to_owned(),
+                detail: detail.to_owned(),
+            })
+        })
+        .collect()
+}
+
 pub fn ui_candidates(source: &str, path: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     for (index, line) in splitlines(source).into_iter().enumerate() {
@@ -1148,7 +1175,14 @@ fn generate(root: &Path, commit: &str, out: &Path) -> Result<J, String> {
         let scan_ui = (path.ends_with(".tsx") || path.ends_with(".jsx"))
             && (path.starts_with("apps/web-next/") || path.starts_with("modules/"))
             && !is_test(path);
-        if !(scan_py || scan_ui) {
+        let scan_mcp_rust = matches!(
+            path.as_str(),
+            "apps/mcp-rust/contracts/workspace-tools.json"
+                | "apps/mcp-rust/src/tools.rs"
+                | "apps/mcp-rust/src/bridge.rs"
+                | "apps/mcp-rust/src/gis_client.rs"
+        );
+        if !(scan_py || scan_ui || scan_mcp_rust) {
             continue;
         }
         let bytes = git(root, &["show", &format!("{sha}:{path}")])?;
@@ -1163,6 +1197,8 @@ fn generate(root: &Path, commit: &str, out: &Path) -> Result<J, String> {
                     ("error", J::s(&error)),
                 ])),
             }
+        } else if scan_mcp_rust {
+            candidates.extend(mcp_rust_candidates(&source, path));
         } else {
             candidates.extend(ui_candidates(&source, path));
         }
@@ -1278,6 +1314,24 @@ mod tests {
         .unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["gis_one", "gis_two"]);
+    }
+
+    #[test]
+    fn mcp_rust_tool_rows() {
+        let contract = "[\n  {\n    \"name\": \"gis_one\",\n    \"inputSchema\": {\n      \"properties\": {\n              \"name\": \"nested\"\n      }\n    }\n  }\n]\n";
+        let rows = mcp_rust_candidates(contract, "apps/mcp-rust/contracts/workspace-tools.json");
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["gis_one"]);
+        assert_eq!(rows[0].line, 3);
+
+        let registry = "json!({\"name\":\"cad_state\",\"description\":\"x\"}),\nlet cycle=json!({\"name\":\"bad\",\"graph\":{}});\n";
+        let rows = mcp_rust_candidates(registry, "apps/mcp-rust/src/tools.rs");
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["cad_state"]);
+
+        let live = "        tool(\"gis_live_view\", \"d\", json!({}), &[], true),\n";
+        assert_eq!(mcp_rust_candidates(live, "apps/mcp-rust/src/bridge.rs")[0].name, "gis_live_view");
+        let ro = "        ro_tool(\"gis_get_project\", \"d\", json!({}), &[]),\n";
+        assert_eq!(mcp_rust_candidates(ro, "apps/mcp-rust/src/gis_client.rs")[0].name, "gis_get_project");
+        assert!(mcp_rust_candidates(ro, "apps/mcp-rust/src/other.rs").is_empty());
     }
 
     #[test]

@@ -11,8 +11,7 @@
 # A rule is a classification, never deletion authority. Delete a path only with a Rust implementation in the tree,
 # every active caller rewired and source-level equivalence evidence; then remove its row.
 # --- Python embedded in or spawned by Rust binaries (lane 03 owns the native replacements) ---
-unresolved-dependency	apps/api-rust/src/cad_worker.rs	03-cad-raster	embedded-worker	Native DXF, delta and placement paths for every variant still sent to the interpreter child (E10 deferrals); then drop the child and its venv
-unresolved-dependency	apps/api-rust/src/provider_worker.rs	03-cad-raster	embedded-worker	Native engines for the unported provider variants; then delete python_reference
+unresolved-dependency	apps/api-rust/src/cad_worker.rs	03-cad-raster	embedded-worker	Native ezdxf-faithful reader/writer for the remaining E10 deferrals (standalone ATTRIB/ATTDEF; MTEXT, SPLINE, HATCH, DIMENSION and other registered kinds; LWPOLYLINE 91 vertex-id draft export that reproduces doc.write); then drop the child, its ten embedded modules and the venv
 unresolved-dependency	apps/api/openvietgis_api/domains/platform_errors.py	03-cad-raster	embedded-worker	Remove from both worker bundles
 unresolved-dependency	apps/api/openvietgis_api/domains/tenancy/domain.py	03-cad-raster	embedded-worker	Remove from the CAD worker bundle
 unresolved-dependency	apps/api/openvietgis_api/domains/authorization/context.py	03-cad-raster	embedded-worker	Remove from the CAD worker bundle
@@ -23,15 +22,13 @@ unresolved-dependency	apps/api/openvietgis_api/domains/cad/domain.py	03-cad-rast
 unresolved-dependency	apps/api/openvietgis_api/domains/cad/georeference.py	03-cad-raster	embedded-worker	Native georeference parity for GCP solves
 unresolved-dependency	apps/api/openvietgis_api/adapters/cad/dxf_codec.py	03-cad-raster	embedded-worker	Native DXF codec parity for the remaining supported entity types
 unresolved-dependency	apps/api/openvietgis_api/adapters/cad/native_delta.py	03-cad-raster	embedded-worker	Native CAD/GIS delta parity (spec085-rust-migration-cad-delta)
-unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/domain.py	03-cad-raster	embedded-worker	Remove from the provider worker bundle
-unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/provider.py	03-cad-raster	embedded-worker	Remove from the provider worker bundle
-unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/tile_provider.py	03-cad-raster	embedded-worker	Remove from the provider worker bundle
-unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py	03-cad-raster	embedded-worker	Remove from the provider worker bundle
-unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	03-cad-raster	embedded-worker	Remove from the provider worker bundle
-unresolved-dependency	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	03-cad-raster	embedded-worker	Native transport covers every provider variant with the SSRF bounds
+unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/domain.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
+unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
+unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/tile_provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
+unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/geotiff_provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
+unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
+unresolved-dependency	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
 external-engine	crates/ovg-processing/src/photogrammetry/windows_worker.rs	03-cad-raster	embedded-worker	Pinned Windows OSGeo4W Python312 (GDAL/rasterio) runtime has no Rust equivalent in the lock; keep as a qualified external engine or add a GDAL-backed native path
-unresolved-dependency	apps/mcp-rust/src/policy.rs	04-mcp	embedded-worker	Port apps/mcp/gis_engineering_policy.py into Rust (the file is include_str!-ed as the policy source) and drop the Python text
-unresolved-dependency	apps/mcp/gis_engineering_policy.py	04-mcp	embedded-worker	Port into Rust apps/mcp-rust policy; then delete
 # --- Reference GDAL/NumPy raster workers and their gated tests (lane 03) ---
 unresolved-dependency	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
 unresolved-dependency	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
@@ -53,9 +50,7 @@ unresolved-dependency	tests/modules/	05-modules	test	Python API integration test
 unresolved-dependency	tests/architecture/	06-tools	test	Port the 11 find_violations cases to tools/ovg-ops tests (only one exists) with the same fixtures; ci.yml pytest argument must change with it
 # --- Python test suites of the retiring Python packages ---
 unresolved-dependency	apps/api/tests/	01-axum	test	Python API retired after callers move; the behavior they pin is covered by Rust tests and the archived ref
-unresolved-dependency	apps/mcp/test_*	04-mcp	test	Rust MCP parity suite covers the same cases
 unresolved-dependency	modules/house_numbering/tests/	05-modules	test	Rust module tests cover the same cases
-unresolved-dependency	packages/plugin-sdk/test_*	06-tools	test	Retired with the stdlib relay
 # --- Migrations (lane 02) ---
 unresolved-dependency	apps/api/migrations/	02-migrations	migration	Rust ovg-migrate applies every revision in order with RLS/role parity; keep the Alembic history only as the compatibility bridge until the native engine is the lock default
 unresolved-dependency	modules/house_numbering/migrations/	02-migrations	migration	Module chain applied by ovg-migrate --engine native (alembic_version_house_numbering)
@@ -79,15 +74,9 @@ unresolved-dependency	infra/cad-relay/	06-tools	dev-tool	Relay staging scripts p
 # --- Repo, release and operations tooling (lane 06 owns conversion) ---
 unresolved-dependency	tools/backup_restore.py	06-tools	ops-tool	Rust backup/restore with the same exit codes and artifacts
 unresolved-dependency	tools/recovery_authority.py	06-tools	ops-tool	Rust port with identical decisions
-unresolved-dependency	tools/retention_dry_run.py	06-tools	ops-tool	Rust port with identical counts
-unresolved-dependency	tools/release_consolidation.py	06-tools	release-tool	Rust port with identical receipts
-unresolved-dependency	tools/check_release_gate.py	06-tools	release-tool	ovg-ops check-release-gate qualified against it, then workflows switch
-unresolved-dependency	tools/local_candidate_gate.py	06-tools	release-tool	Rust port with identical exit codes
 unresolved-dependency	tools/reset_dev.py	08-retirement	dev-tool	No active caller after package.json dev:reset moved to tools/native-dev-runtime.mjs; still imported by tools/test_database.py
-unresolved-dependency	tools/run_with_test_database.py	06-tools	dev-tool	Still wraps validate:integration (Python integration suites); delete when those retire
 unresolved-dependency	tools/test_database.py	06-tools	dev-tool	Helper of run_with_test_database; delete with it
 unresolved-dependency	tools/spike_r029_*	06-tools	dev-tool	Spike scripts removed after the R029 decision
-unresolved-dependency	tools/r015_extension_oracle.py	05-modules	parity-harness	Replace with a golden pinned from the archived ref and a Rust module test, then delete
 unresolved-dependency	tools/benchmark/	06-tools	parity-harness	Python-baseline capture and inventory scripts: pin the captured baselines from the archived ref and keep only Rust benchmark runners
 unresolved-dependency	tools/tests/	06-tools	test	Each tool ported; its test ported with it
 unresolved-dependency	tools/	06-tools	ci-tool	Each check ported to Rust (ovg-ops) with the same exit codes and output

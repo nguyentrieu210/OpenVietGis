@@ -19,30 +19,25 @@ cargo run  --locked --manifest-path tools/python-ledger/Cargo.toml -- --root . -
 
 ## Result of this lane
 
-Tracked `.py`: **752 at `3d10cf34` → 749**. 0 unclassified `.py`, 0 unclassified invocation sites, 0 stale rules (emulated).
+Tracked `.py`: **752 at the pre-retirement ref `3d10cf34` → 658** after round 2 integration (95 deleted; counts recomputed from the merged tree by emulating the ledger rules). 0 unclassified `.py`, 0 stale rules.
 
 | Class | `.py` files | Meaning |
 |---|---:|---|
 | host-mandated | 13 | QGIS plugin (8), QGIS reference runner (1), plugin regression test (1), MicroStation V8i COM host (3) |
 | external-engine | 3 | `tests/spec075/verify_*` (independent GDAL/rasterio/PROJ numerics) |
-| unresolved-dependency | 733 | named Rust replacement or caller rewire still pending (by lane below) |
+| unresolved-dependency | 642 | named Rust replacement, caller rewire or owner decision still pending (by lane below) |
 
-| Role | Files | Role | Files |
-|---|---:|---|---:|
-| production-runtime | 211 | parity-harness | 78 |
-| test | 296 | migration | 93 |
-| embedded-worker | 17 | ci-tool / release-tool / ops-tool | 20 / 6 / 3 |
-| host-adapter | 13 | dev-tool / fixture / partner-sdk | 7 / 3 / 2 |
+By area: `apps/api` **477** (FastAPI app, its tests and the Alembic revisions), `modules/house_numbering` 75, `tests/rust-parity` 50, `tools/tests` 10, QGIS plugin 8, `tests/spec065` 7, V8i bridge 5, `fixtures/qgis-parity` 4, `tests/spec075` 4, other 18. By role: test 262, production-runtime 201 (the FastAPI app, retained as the non-default hybrid rollback profile), migration 94, parity-harness 64, host-adapter 13, embedded-worker 10 (the CAD worker bundle), other 14.
 
 | Owner lane | Files | What it must do (`next` column in the ledger) |
 |---|---:|---|
-| 01 api/identity | 379 | retire `apps/api/openvietgis_api` (166) and its 213 tests as routes and callers move; `infra/prod` and the hybrid profile |
-| 02 migrations | 93 | `ovg-migrate --engine native` becomes the lock default; Alembic revisions stay as the compatibility bridge |
-| 03 cad/raster | 18 | 16 embedded workers + 2 reference raster workers (golden-pin then delete) |
-| 04 mcp | 22 | Rust MCP parity and gateway switch; port `gis_engineering_policy.py` |
-| 05 modules | 68 | house-numbering/land-asset workflows and tests |
-| 06 tools | 98 | CLI/release/ops tools (ovg-ops), benchmarks, partner relay, QGIS plugin packaging |
-| 08 retirement (this lane) | 71 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
+| 01 api/identity | 385 | retire the FastAPI app `apps/api/openvietgis_api` and its tests once the native ingress is accepted and the owner decides the CI jobs that run them; `infra/prod` hybrid profile is the non-default rollback reference |
+| 02 migrations | 94 | `ovg-migrate --engine native` becomes the lock default; Alembic revisions stay as the compatibility bridge |
+| 03 cad/raster | 12 | 10 embedded CAD workers (E10 residual deferrals) + 2 reference raster workers (golden-pin then delete) |
+| 04 mcp | 0 | Python MCP retired in round 2 (28 files); only `tools/benchmark/rust-platform/e16_mcp.py` remains under lane 06 until a Rust relay benchmark exists |
+| 05 modules | 65 | house-numbering Python module + tests (e15-retention CI and the 72-route contract test still run them; owner decision) |
+| 06 tools | 23 | library modules still imported by the Python API tests, benchmark_runner, QGIS exception files |
+| 08 retirement | 63 | `tests/rust-parity` (50), `tests/spec065` (7), `fixtures/qgis-parity` (4), V8i bridge (5), `tests/spec075` (4), `tools/reset_dev.py` |
 
 ## Deleted by this lane (3 files, commit `bf6ba582`, reversible)
 

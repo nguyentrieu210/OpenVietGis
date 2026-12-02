@@ -37,13 +37,14 @@ pub fn classify(paths: &[String]) -> BTreeSet<&'static str> {
             scopes.insert("parity");
         } else if path.starts_with("tests/e17/") {
             scopes.insert("web");
-        } else if path.starts_with("apps/mcp-rust/") {
+        } else if path.starts_with("apps/mcp-rust/") || path.starts_with("apps/mcp/") {
+            // apps/mcp/ now holds only deploy docs/smoke scripts for the Rust MCP server.
             scopes.insert("mcp");
         } else if path.starts_with("crates/") || path.starts_with("apps/api-rust/") {
             scopes.insert("rust");
         } else if path.starts_with("apps/web-next/") || path.starts_with("packages/") {
             scopes.insert("web");
-        } else if path.starts_with("apps/api/") || path.starts_with("apps/mcp/") {
+        } else if path.starts_with("apps/api/") {
             scopes.insert("python");
         } else {
             // Shared manifests, module changes, infrastructure, CI and new application
