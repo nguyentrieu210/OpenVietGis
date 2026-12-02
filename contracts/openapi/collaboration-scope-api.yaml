@@ -759,7 +759,6 @@ components:
         reviewed_draft_revision: {type: [integer, 'null']}
         reviewed_content_revision: {type: [string, 'null']}
         stored_crs: {type: [integer, 'null'], description: Source CRS recorded at creation; a merge or re-pin is refused (409 BRANCH_CRS_CHANGED) if the source CRS differs}
-        permission_epoch: {type: [integer, 'null'], description: Provenance only; authority is re-checked at merge}
     CreatedDataBranch:
       type: object
       required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision]

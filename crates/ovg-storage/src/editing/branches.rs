@@ -64,8 +64,12 @@ struct Branch {
     review_status: String,
     reviewed_draft_revision: Option<i32>,
     reviewed_content_revision: Option<String>,
-    /// Source CRS and permission epoch recorded at creation (migration 0070).
+    /// Source CRS recorded at creation (migration 0070).
     stored_crs: Option<i32>,
+    /// Reserved (migration 0070): recorded at creation, never enforced or exposed. A project's
+    /// permission epoch moves on any grant change, so rejecting merges on it would block
+    /// unrelated work; merge re-checks the caller's and reviewer's live authority instead.
+    #[allow(dead_code)]
     permission_epoch: Option<i64>,
 }
 
@@ -373,7 +377,7 @@ impl EditScope<'_> {
                   "reviewer_user_id": b.reviewer,
                   "reviewed_draft_revision": b.reviewed_draft_revision,
                   "reviewed_content_revision": b.reviewed_content_revision,
-                  "stored_crs": b.stored_crs, "permission_epoch": b.permission_epoch}))
+                  "stored_crs": b.stored_crs}))
     }
 
     /// Replace the draft (owner only), under the reviewed draft revision.
