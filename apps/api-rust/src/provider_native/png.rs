@@ -147,6 +147,61 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
     (0, 1, 1, 2),
 ];
 
+/// Reconstruct one scanline into `cur` (`prev` is the row above, same length).
+fn unfilter(filter: u8, line: &[u8], prev: &[u8], cur: &mut [u8], bpp: usize) -> Result<(), Fail> {
+    cur.copy_from_slice(line);
+    match filter {
+        0 => {}
+        1 => {
+            for i in bpp..cur.len() {
+                cur[i] = cur[i].wrapping_add(cur[i - bpp]);
+            }
+        }
+        2 => {
+            for (x, b) in cur.iter_mut().zip(prev) {
+                *x = x.wrapping_add(*b);
+            }
+        }
+        3 => {
+            for i in 0..cur.len() {
+                let a = if i >= bpp { cur[i - bpp] } else { 0 };
+                cur[i] = cur[i].wrapping_add(((u16::from(a) + u16::from(prev[i])) / 2) as u8);
+            }
+        }
+        4 => {
+            for i in 0..cur.len() {
+                let (a, c) = if i >= bpp {
+                    (cur[i - bpp], prev[i - bpp])
+                } else {
+                    (0, 0)
+                };
+                cur[i] = cur[i].wrapping_add(paeth(a, prev[i], c));
+            }
+        }
+        _ => return Err(unavailable()),
+    }
+    Ok(())
+}
+
+/// 8-bit non-interlaced RGBA, the usual provider tile: the unfiltered rows are
+/// already the RGBA output, so there is no per-sample widening or conversion.
+fn rgba8(idat: &[u8], [width, height]: [usize; 2]) -> Result<Vec<u8>, Fail> {
+    let row = width * 4;
+    let raw = inflate_rows(idat, height * (row + 1)).ok_or_else(unavailable)?;
+    let mut out = vec![0u8; height * row];
+    let top = vec![0u8; row];
+    for (y, line) in raw.chunks_exact(row + 1).enumerate() {
+        let (done, rest) = out.split_at_mut(y * row);
+        let prev = if y == 0 {
+            &top[..]
+        } else {
+            &done[(y - 1) * row..]
+        };
+        unfilter(line[0], &line[1..], prev, &mut rest[..row], 4)?;
+    }
+    Ok(out)
+}
+
 /// Inflate and unfilter every scanline into raw samples (`u16`, one per
 /// channel, row-major over the full image), deinterlacing Adam7 if needed.
 fn samples(
@@ -193,19 +248,7 @@ fn samples(
         for y in 0..h {
             let line = &raw[offset..offset + row + 1];
             offset += row + 1;
-            for i in 0..row {
-                let x = line[1 + i];
-                let a = if i >= bpp { cur[i - bpp] } else { 0 };
-                let (b, c) = (prev[i], if i >= bpp { prev[i - bpp] } else { 0 });
-                cur[i] = match line[0] {
-                    0 => x,
-                    1 => x.wrapping_add(a),
-                    2 => x.wrapping_add(b),
-                    3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
-                    4 => x.wrapping_add(paeth(a, b, c)),
-                    _ => return Err(unavailable()),
-                };
-            }
+            unfilter(line[0], &line[1..], &prev, &mut cur, bpp)?;
             let (x0, y0, dx, dy) = pass;
             for px in 0..w {
                 let target = ((y0 + y * dy) * width + x0 + px * dx) * channels;
@@ -342,6 +385,9 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
         // Pillow ignores tRNS for gray+alpha and RGBA (probed).
         _ => {}
     }
+    if (color, depth, interlaced) == (6, 8, false) {
+        return rgba8(&idat, dimensions);
+    }
     let depth = usize::from(depth);
     let raw = samples(&idat, depth, channels, interlaced, dimensions)?;
     // The 8-bit value Pillow's mode and RGBA conversion produce for a sample.
@@ -409,9 +455,12 @@ pub(super) fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     ihdr[4..8].copy_from_slice(&height.to_be_bytes());
     ihdr[8] = 8;
     ihdr[9] = 6;
-    let mut out = SIGNATURE.to_vec();
+    let idat = zlib(&scanlines);
+    // Signature, IHDR, IDAT and IEND framing take 57 bytes.
+    let mut out = Vec::with_capacity(57 + idat.len());
+    out.extend_from_slice(SIGNATURE);
     push_png_chunk(&mut out, b"IHDR", &ihdr);
-    push_png_chunk(&mut out, b"IDAT", &zlib(&scanlines));
+    push_png_chunk(&mut out, b"IDAT", &idat);
     push_png_chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -419,9 +468,10 @@ pub(super) fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 pub(super) fn image_fields(width: u32, height: u32, rgba: &[u8]) -> Map<String, Value> {
     let png = encode_rgba(width, height, rgba);
     let mut map = Map::new();
+    // `Value::String` moves the text; `json!` would copy it.
     map.insert(
         "image_png_base64".into(),
-        json!(base64::engine::general_purpose::STANDARD.encode(png)),
+        Value::String(base64::engine::general_purpose::STANDARD.encode(png)),
     );
     map.insert("width".into(), json!(width));
     map.insert("height".into(), json!(height));

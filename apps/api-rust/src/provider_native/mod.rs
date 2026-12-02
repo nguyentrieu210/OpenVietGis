@@ -1337,20 +1337,24 @@ fn validate_geometry(geometry: Option<&J>, b: &BBox) -> Option<()> {
 
 /// Output conversion. A lone surrogate makes the reference driver's own
 /// stdout undecodable (502), so it is rejected here as well.
-fn j_value(j: &J) -> Option<Value> {
+fn j_value(j: J) -> Option<Value> {
     Some(match j {
         J::Null => Value::Null,
-        J::Bool(b) => json!(b),
-        J::Int(i) => serde_json::from_str(&i.to_string()).ok()?,
-        J::BigInt(text) => serde_json::from_str(text).ok()?,
+        J::Bool(b) => Value::Bool(b),
+        J::Int(i) => match i64::try_from(i) {
+            Ok(i) => Value::from(i),
+            // Beyond i64: u64 identity, else f64, as serde_json reads the digits.
+            Err(_) => serde_json::from_str(&i.to_string()).ok()?,
+        },
+        J::BigInt(text) => serde_json::from_str(&text).ok()?,
         J::Float(f) => json!(f),
         J::Str(s) if s.lone => return None,
-        J::Str(s) => json!(s.s),
-        J::Arr(items) => Value::Array(items.iter().map(j_value).collect::<Option<_>>()?),
+        J::Str(s) => Value::String(s.s),
+        J::Arr(items) => Value::Array(items.into_iter().map(j_value).collect::<Option<_>>()?),
         J::Obj(items) => Value::Object(
             items
-                .iter()
-                .map(|(k, v)| Some(((!k.lone).then(|| k.s.clone())?, j_value(v)?)))
+                .into_iter()
+                .map(|(k, v)| Some(((!k.lone).then_some(k.s)?, j_value(v)?)))
                 .collect::<Option<_>>()?,
         ),
     })
@@ -1405,7 +1409,6 @@ fn feature_collection(raw: &[u8], profile: &Profile) -> Option<Map<String, Value
         return None;
     }
     let matched = totals.first().copied();
-    let mut safe = Vec::new();
     for feature in features {
         if !feature.get("type").is_some_and(|t| t.is_str("Feature"))
             || !keys_within(feature, &["type", "id", "geometry", "properties"])
@@ -1439,19 +1442,27 @@ fn feature_collection(raw: &[u8], profile: &Profile) -> Option<Map<String, Value
             Some(J::BigInt(text)) if text.len() <= 128 => {}
             _ => return None,
         }
-        safe.push(j_value(feature)?);
     }
+    // Everything is validated: move the features into the output, no copies.
+    let J::Obj(members) = data else { return None };
+    let (_, J::Arr(features)) = members.into_iter().find(|(k, _)| k.is("features"))? else {
+        return None;
+    };
+    let safe = features
+        .into_iter()
+        .map(j_value)
+        .collect::<Option<Vec<_>>>()?;
     let returned = safe.len();
     let coverage = match matched {
         None => "unknown",
         Some(m) if m > returned as i128 => "partial",
         _ => "provider_reported_complete",
     };
+    // `json!` would deep-copy `safe` through the serializer.
+    let mut collection = json!({"type": "FeatureCollection"});
+    collection["features"] = Value::Array(safe);
     let mut out = Map::new();
-    out.insert(
-        "feature_collection".into(),
-        json!({"type": "FeatureCollection", "features": safe}),
-    );
+    out.insert("feature_collection".into(), collection);
     out.insert(
         "feature_result".into(),
         json!({
@@ -1535,22 +1546,6 @@ fn result(profile: &Profile, scope: &str, bbox: Value, content: Map<String, Valu
     out
 }
 
-/// The reference result crosses the driver as Python `repr` floats parsed by
-/// serde_json; reproduce that exact final value.
-fn python_floats(value: &mut Value) {
-    match value {
-        Value::Number(n) if n.is_f64() => {
-            let text = crate::transfers::codec::py_float(n.as_f64().unwrap_or_default());
-            if let Ok(parsed) = serde_json::from_str(&text) {
-                *value = parsed;
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(python_floats),
-        Value::Object(map) => map.values_mut().for_each(python_floats),
-        _ => {}
-    }
-}
-
 fn provider_preview(
     profile: &Profile,
     fetch: &mut Fetch,
@@ -1627,12 +1622,12 @@ pub(crate) fn prove_with(
 ) -> Result<Value, Fail> {
     let (conn, allow) = records(context).ok_or_else(unavailable)?;
     let profile = approved_profile(&conn, &allow, profiles)?;
-    let mut out = match viewport {
-        None => provider_preview(&profile, fetch, range)?,
-        Some(v) => provider_viewport(&profile, range, v)?,
-    };
-    python_floats(&mut out);
-    Ok(out)
+    // Floats need no pass through Python `repr` text: that is the shortest
+    // round-trip form and serde_json (`float_roundtrip`) read it back unchanged.
+    match viewport {
+        None => provider_preview(&profile, fetch, range),
+        Some(v) => provider_viewport(&profile, range, v),
+    }
 }
 
 #[cfg(test)]
