@@ -74,6 +74,8 @@ pub(super) struct Entity<'a> {
     pub tags: &'a Tags<'a>,
     /// Reference mapping cannot read a layer for this record.
     pub missing_layer: bool,
+    /// Stored in the `*Model_Space` BLOCK definition instead of ENTITIES.
+    pub model_block: bool,
 }
 /// ezdxf stores one value per group code; the last occurrence wins.
 pub(super) fn attr<'a>(tags: &'a Tags<'a>, code: u16) -> Option<&'a str> {
@@ -585,6 +587,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
                     layer: "0",
                     tags: rec,
                     missing_layer: true,
+                    model_block: false,
                 });
             }
             continue;
@@ -684,141 +687,15 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         if out.len() > MAX_ENTITIES {
             continue;
         }
-        let unknown = !REGISTERED.contains(&kind);
-        // Loaders that read every subclass (`simple_dxfattribs_loader`) keep the
-        // last value of each group code across all subclasses, the base class
-        // included (probed for every SIMPLE kind); the others read AcDbEntity only.
-        let simple = SIMPLE.contains(&kind);
-        let paper = match owner {
-            Some(o) if Some(o) == model_owner => false,
-            Some(o) if Some(o) == paper_owner => true,
-            _ => paper_flag(&plain, simple, unknown)?,
-        };
-        if paper {
-            if plain.iter().find(|p| p.0 == 100).map(|p| p.1) != Some("AcDbEntity") {
-                return Err(CadError::Compatibility);
-            }
-            continue;
-        }
-        if attr(&plain, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model")) {
-            return Err(CadError::Compatibility);
-        }
-        let classes: Vec<_> = plain.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
-        let expected: &[&str] = match kind {
-            "POINT" => &["AcDbEntity", "AcDbPoint"],
-            "LINE" => &["AcDbEntity", "AcDbLine"],
-            "ARC" => &["AcDbEntity", "AcDbCircle", "AcDbArc"],
-            "CIRCLE" => &["AcDbEntity", "AcDbCircle"],
-            "LWPOLYLINE" => &["AcDbEntity", "AcDbPolyline"],
-            // Reported by the reference as unsupported rows, never as geometry
-            // (each verified by tests/rust-parity/e10_dxf_compat_oracle.py).
-            "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID"
-            | "DIMENSION" | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH"
-            | "ATTDEF" | "VERTEX" | "SEQEND" => &[],
-            // UNVERIFIED (not run): model, annotation and tolerance records with the
-            // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
-            // reference lists them as unsupported rows. Any other chain defers
-            // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-            // REVOLVEDSURFACE, SWEPTSURFACE, MULTILEADER and ACAD_TABLE
-            // are not probed and keep deferring.
-            "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
-            "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
-            "SURFACE" | "PLANESURFACE" => &["AcDbEntity", "AcDbModelerGeometry", "AcDbSurface"],
-            "EXTRUDEDSURFACE" => &[
-                "AcDbEntity",
-                "AcDbModelerGeometry",
-                "AcDbSurface",
-                "AcDbExtrudedSurface",
-            ],
-            "TOLERANCE" => &["AcDbEntity", "AcDbFcf"],
-            "LIGHT" => &["AcDbEntity", "AcDbLight"],
-            "SHAPE" => &["AcDbEntity", "AcDbShape"],
-            "OLE2FRAME" | "ACAD_PROXY_ENTITY" => &["AcDbEntity"],
-            "ARC_DIMENSION" => &["AcDbEntity", "AcDbDimension", "AcDbArcDimension"],
-            "LARGE_RADIAL_DIMENSION" => {
-                &["AcDbEntity", "AcDbDimension", "AcDbRadialDimensionLarge"]
-            }
-            "MPOLYGON" => &["AcDbEntity", "AcDbMPolygon"],
-            // ezdxf 1.4.5 reports HELIX as unsupported in R2010, R2013 and R2018.
-            "HELIX" => &["AcDbEntity", "AcDbSpline", "AcDbHelix"],
-            // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
-            // reference lists them as unsupported rows. Any other chain defers.
-            "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
-            "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
-            "LEADER" => &["AcDbEntity", "AcDbLeader"],
-            "MLINE" => &["AcDbEntity", "AcDbMline"],
-            // The indexed loader is checked before paper-space exclusion.
-            // Reference and geometry tags stay opaque to mapping.
-            _ if underlay || viewport => &[],
-            // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
-            _ if unknown => &[],
-            // Registered classes without a verified loader still defer.
-            _ => return Err(CadError::Compatibility),
-        };
-        // The LINE loader reads visible attributes across subclasses. If
-        // extended data cuts off its subclass, missing endpoints default to
-        // the origin and the hidden tags must stay out of the geometry.
-        let line_before_extended_data =
-            kind == "LINE" && classes == ["AcDbEntity"] && rec.len() < full.len();
-        if classes.first() != Some(&"AcDbEntity")
-            || (!expected.is_empty() && classes != expected && !line_before_extended_data)
-        {
-            return Err(CadError::Compatibility);
-        }
-        // Simple loaders keep the last value of every code. The other loaders
-        // recover misplaced graphic attributes in kind-specific ways, so a
-        // repeated identity or mapped field defers (vertex fields may repeat
-        // only for LWPOLYLINE).
-        let layer = if simple || unknown {
-            plain.iter().rev().find(|p| p.0 == 8).map(|p| p.1)
-        } else {
-            // These two loaders recover the first layer tag from their own
-            // subclass only when AcDbEntity did not supply one.
-            let recover_layer = matches!(kind, "LWPOLYLINE" | "TOLERANCE");
-            let mut subclass = 0;
-            let mut entity_layer = None;
-            let mut recovered_layer = None;
-            let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
-            let mut seen = [false; 391];
-            for &(code, value) in &plain {
-                if code == 100 {
-                    subclass += 1;
-                }
-                if code == 8 {
-                    if subclass == 1 {
-                        entity_layer = Some(value);
-                    } else if recover_layer && subclass == 2 {
-                        recovered_layer.get_or_insert(value);
-                        continue;
-                    } else {
-                        return Err(CadError::Compatibility);
-                    }
-                }
-                let checked = if identity_only {
-                    matches!(code, 8 | 67 | 410)
-                } else {
-                    !matches!(code, 5 | 100 | 330)
-                        && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
-                };
-                if !checked {
-                    continue;
-                }
-                if let Some(flag) = seen.get_mut(usize::from(code)) {
-                    if *flag {
-                        return Err(CadError::Compatibility);
-                    }
-                    *flag = true;
-                }
-            }
-            entity_layer.or(recovered_layer)
-        };
-        out.push(Entity {
-            kind,
+        let cut = rec.len() < full.len();
+        out.extend(graphic(
+            rec,
+            cut,
+            &plain,
             handle,
-            layer: layer.unwrap_or("0"),
-            tags: rec,
-            missing_layer: unknown,
-        });
+            owner,
+            (model_owner, paper_owner),
+        )?);
     }
     // ezdxf binds BLOCKS and OBJECTS after ENTITIES; only their handles can fail
     // there (they are not part of the database consulted above).
@@ -844,21 +721,31 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     if let Some(message) = structure_error {
         return Err(CadError::Validation("INVALID_DXF", message));
     }
-    // The archive can prepend model-space BLOCKS entities before ENTITIES.
-    // Leaving those rows out would also change the IDs of the following rows.
-    let populated_model_block = blocks.windows(2).any(|pair| {
-        let block = pair[0];
-        block[0] == (0, "BLOCK")
-            && pair[1][0] != (0, "ENDBLK")
-            && attr(&block[..entity_end(block)], 2)
-                .is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("*Model_Space"))
-    });
+    // BlocksSection links the `*Model_Space` definition into model space before
+    // EntitySection appends ENTITIES, so its rows come first and number the
+    // `dxf_N` Feature IDs of everything after them.
+    let defined = model_block_records(&blocks)?;
+    if !defined.is_empty() {
+        if !matches!(version, "AC1024" | "AC1027" | "AC1032") {
+            return Err(CadError::Compatibility);
+        }
+        needs_standard_layout = true;
+        let mut rows = model_block_entities(
+            defined,
+            (model_owner, paper_owner),
+            &db,
+            (&blocks[..], &objects[..]),
+            limits,
+        )?;
+        rows.append(&mut out);
+        rows.truncate(MAX_ENTITIES + 1);
+        out = rows;
+    }
     // The qualified entity loaders require a standard document layout.
-    if populated_model_block
-        || (needs_standard_layout
-            && objects
-                .first()
-                .is_some_and(|rec| rec[0] != (0, "DICTIONARY")))
+    if needs_standard_layout
+        && objects
+            .first()
+            .is_some_and(|rec| rec[0] != (0, "DICTIONARY"))
     {
         return Err(CadError::Compatibility);
     }
@@ -867,6 +754,278 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         units,
         entities: out,
     })
+}
+
+/// Load one bound graphic record the way its ezdxf loader feeds the reference
+/// mapping, shared by ENTITIES and the model-space BLOCK definition. `None` is
+/// a paper-space record. `cut` means XDATA or an embedded object ended `rec`.
+fn graphic<'a>(
+    rec: &'a Tags<'a>,
+    cut: bool,
+    plain: &[(u16, &'a str)],
+    handle: String,
+    owner: Option<&str>,
+    (model_owner, paper_owner): (Option<&str>, Option<&str>),
+) -> Result<Option<Entity<'a>>> {
+    let kind = rec[0].1;
+    let underlay = is_underlay(kind);
+    let viewport = kind == "VIEWPORT";
+    let unknown = !REGISTERED.contains(&kind);
+    // Loaders that read every subclass (`simple_dxfattribs_loader`) keep the
+    // last value of each group code across all subclasses, the base class
+    // included (probed for every SIMPLE kind); the others read AcDbEntity only.
+    let simple = SIMPLE.contains(&kind);
+    let paper = match owner {
+        Some(o) if Some(o) == model_owner => false,
+        Some(o) if Some(o) == paper_owner => true,
+        _ => paper_flag(plain, simple, unknown)?,
+    };
+    if paper {
+        if plain.iter().find(|p| p.0 == 100).map(|p| p.1) != Some("AcDbEntity") {
+            return Err(CadError::Compatibility);
+        }
+        return Ok(None);
+    }
+    if attr(plain, 410).is_some_and(|v| !v.eq_ignore_ascii_case("Model")) {
+        return Err(CadError::Compatibility);
+    }
+    let classes: Vec<_> = plain.iter().filter(|p| p.0 == 100).map(|p| p.1).collect();
+    let expected: &[&str] = match kind {
+        "POINT" => &["AcDbEntity", "AcDbPoint"],
+        "LINE" => &["AcDbEntity", "AcDbLine"],
+        "ARC" => &["AcDbEntity", "AcDbCircle", "AcDbArc"],
+        "CIRCLE" => &["AcDbEntity", "AcDbCircle"],
+        "LWPOLYLINE" => &["AcDbEntity", "AcDbPolyline"],
+        // Reported by the reference as unsupported rows, never as geometry
+        // (each verified by tests/rust-parity/e10_dxf_compat_oracle.py).
+        "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID" | "DIMENSION"
+        | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH" | "ATTDEF" | "VERTEX"
+        | "SEQEND" => &[],
+        // UNVERIFIED (not run): model, annotation and tolerance records with the
+        // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
+        // reference lists them as unsupported rows. Any other chain defers
+        // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
+        // REVOLVEDSURFACE, SWEPTSURFACE, MULTILEADER and ACAD_TABLE
+        // are not probed and keep deferring.
+        "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
+        "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
+        "SURFACE" | "PLANESURFACE" => &["AcDbEntity", "AcDbModelerGeometry", "AcDbSurface"],
+        "EXTRUDEDSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbExtrudedSurface",
+        ],
+        "TOLERANCE" => &["AcDbEntity", "AcDbFcf"],
+        "LIGHT" => &["AcDbEntity", "AcDbLight"],
+        "SHAPE" => &["AcDbEntity", "AcDbShape"],
+        "OLE2FRAME" | "ACAD_PROXY_ENTITY" => &["AcDbEntity"],
+        "ARC_DIMENSION" => &["AcDbEntity", "AcDbDimension", "AcDbArcDimension"],
+        "LARGE_RADIAL_DIMENSION" => &["AcDbEntity", "AcDbDimension", "AcDbRadialDimensionLarge"],
+        "MPOLYGON" => &["AcDbEntity", "AcDbMPolygon"],
+        // ezdxf 1.4.5 reports HELIX as unsupported in R2010, R2013 and R2018.
+        "HELIX" => &["AcDbEntity", "AcDbSpline", "AcDbHelix"],
+        // UNVERIFIED (not run): class chains as written by ezdxf 1.4.5; the
+        // reference lists them as unsupported rows. Any other chain defers.
+        "IMAGE" => &["AcDbEntity", "AcDbRasterImage"],
+        "WIPEOUT" => &["AcDbEntity", "AcDbWipeout"],
+        "LEADER" => &["AcDbEntity", "AcDbLeader"],
+        "MLINE" => &["AcDbEntity", "AcDbMline"],
+        // The indexed loader is checked before paper-space exclusion.
+        // Reference and geometry tags stay opaque to mapping.
+        _ if underlay || viewport => &[],
+        // DXFTagStorage: any chain; the reference fails on `dxf.layer`.
+        _ if unknown => &[],
+        // Registered classes without a verified loader still defer.
+        _ => return Err(CadError::Compatibility),
+    };
+    // The LINE loader reads visible attributes across subclasses. If
+    // extended data cuts off its subclass, missing endpoints default to
+    // the origin and the hidden tags must stay out of the geometry.
+    let line_before_extended_data = kind == "LINE" && classes == ["AcDbEntity"] && cut;
+    if classes.first() != Some(&"AcDbEntity")
+        || (!expected.is_empty() && classes != expected && !line_before_extended_data)
+    {
+        return Err(CadError::Compatibility);
+    }
+    // Simple loaders keep the last value of every code. The other loaders
+    // recover misplaced graphic attributes in kind-specific ways, so a
+    // repeated identity or mapped field defers (vertex fields may repeat
+    // only for LWPOLYLINE).
+    let layer = if simple || unknown {
+        plain.iter().rev().find(|p| p.0 == 8).map(|p| p.1)
+    } else {
+        // These two loaders recover the first layer tag from their own
+        // subclass only when AcDbEntity did not supply one.
+        let recover_layer = matches!(kind, "LWPOLYLINE" | "TOLERANCE");
+        let mut subclass = 0;
+        let mut entity_layer = None;
+        let mut recovered_layer = None;
+        let identity_only = !matches!(kind, "POINT" | "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE");
+        let mut seen = [false; 391];
+        for &(code, value) in plain {
+            if code == 100 {
+                subclass += 1;
+            }
+            if code == 8 {
+                if subclass == 1 {
+                    entity_layer = Some(value);
+                } else if recover_layer && subclass == 2 {
+                    recovered_layer.get_or_insert(value);
+                    continue;
+                } else {
+                    return Err(CadError::Compatibility);
+                }
+            }
+            let checked = if identity_only {
+                matches!(code, 8 | 67 | 410)
+            } else {
+                !matches!(code, 5 | 100 | 330)
+                    && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
+            };
+            if !checked {
+                continue;
+            }
+            if let Some(flag) = seen.get_mut(usize::from(code)) {
+                if *flag {
+                    return Err(CadError::Compatibility);
+                }
+                *flag = true;
+            }
+        }
+        entity_layer.or(recovered_layer)
+    };
+    Ok(Some(Entity {
+        kind,
+        handle,
+        layer: layer.unwrap_or("0"),
+        tags: rec,
+        missing_layer: unknown,
+        model_block: false,
+    }))
+}
+
+/// The records of the populated `*Model_Space` definition, empty when there is
+/// none. Only one definition closed by its own ENDBLK is qualified; unnamed,
+/// legacy-named, repeated or unterminated model blocks stay with the adapter.
+fn model_block_records<'r, 'a>(blocks: &'r [&'a Tags<'a>]) -> Result<&'r [&'a Tags<'a>]> {
+    let mut found: &[&Tags] = &[];
+    let mut definitions = 0usize;
+    for (i, rec) in blocks.iter().enumerate() {
+        if rec[0] != (0, "BLOCK") {
+            continue;
+        }
+        let head = strip_groups(&rec[..entity_end(rec)])?;
+        let names = || head.iter().filter(|p| p.0 == 2).map(|p| p.1);
+        let populated = blocks.get(i + 1).is_some_and(|r| r[0] != (0, "ENDBLK"));
+        let model = |name: &str| name.eq_ignore_ascii_case("*Model_Space");
+        let unnamed = names().last().is_none_or(str::is_empty);
+        let legacy = names().any(|n| n.eq_ignore_ascii_case("$Model_Space"));
+        if populated && (unnamed || legacy) {
+            return Err(CadError::Compatibility);
+        }
+        if !names().any(model) {
+            continue;
+        }
+        if !names().all(model) {
+            return Err(CadError::Compatibility);
+        }
+        definitions += 1;
+        let rest = &blocks[i + 1..];
+        let end = rest
+            .iter()
+            .position(|r| matches!(r[0].1, "BLOCK" | "ENDBLK"))
+            .filter(|&n| rest[n][0] == (0, "ENDBLK"))
+            .ok_or(CadError::Compatibility)?;
+        if end > 0 {
+            found = &rest[..end];
+        }
+    }
+    if !found.is_empty() && definitions > 1 {
+        return Err(CadError::Compatibility);
+    }
+    Ok(found)
+}
+
+/// Model-space rows of the `*Model_Space` definition. Qualified only where the
+/// record already agrees with its container (explicit unique canonical handle,
+/// model-space owner, no paper or foreign layout marker) and is not part of a
+/// compound entity; ownership repair and handle reassignment are not ported.
+fn model_block_entities<'a>(
+    defined: &[&'a Tags<'a>],
+    owners: (Option<&str>, Option<&str>),
+    db: &Db,
+    (blocks, objects): (&[&'a Tags<'a>], &[&'a Tags<'a>]),
+    limits: &Limits,
+) -> Result<Vec<Entity<'a>>> {
+    let model_owner = owners.0.ok_or(CadError::Compatibility)?;
+    let mut out = Vec::new();
+    let mut handles = HashSet::new();
+    let mut ticks = 0usize;
+    // Rows beyond the entity limit are never mapped.
+    for &full in defined.iter().take(MAX_ENTITIES + 1) {
+        limits.tick(&mut ticks)?;
+        let rec = &full[..entity_end(full)];
+        let kind = rec[0].1;
+        if !REGISTERED.contains(&kind)
+            || matches!(kind, "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND")
+            || (kind == "INSERT" && integer(rec, 66, 0)? != 0)
+        {
+            return Err(CadError::Compatibility);
+        }
+        let plain = without_annotations(rec)?;
+        let (handle, owner) = base_identity(&plain, 5);
+        let handle = handle.ok_or(CadError::Compatibility)?;
+        let value = py_int(handle, 16)?.ok_or(CadError::Compatibility)?;
+        if value < 1
+            || format!("{value:X}") != handle
+            || !handles.insert(value)
+            || owner != Some(model_owner)
+        {
+            return Err(CadError::Compatibility);
+        }
+        for &(code, value) in &plain {
+            if (code == 67 && integer_tag(value)? != 0)
+                || (code == 410 && !value.eq_ignore_ascii_case("Model"))
+            {
+                return Err(CadError::Compatibility);
+            }
+        }
+        let cut = rec.len() < full.len();
+        let mut entity = graphic(rec, cut, &plain, handle.to_owned(), owner, owners)?
+            .ok_or(CadError::Compatibility)?;
+        entity.model_block = true;
+        out.push(entity);
+    }
+    // ENTITIES (including generated handles) and TABLES are already bound.
+    for used in &db.used {
+        if py_int(used, 16)?.is_some_and(|v| handles.contains(&v)) {
+            return Err(CadError::Compatibility);
+        }
+    }
+    // A BLOCKS record without handle would consume a generated one, and a
+    // repeated handle would be reassigned; neither is reproduced here.
+    let mut seen = 0usize;
+    for (in_blocks, rec) in blocks
+        .iter()
+        .map(|r| (true, r))
+        .chain(objects.iter().map(|r| (false, r)))
+    {
+        limits.tick(&mut ticks)?;
+        match base_identity(&strip_groups(&rec[..entity_end(rec)])?, 5).0 {
+            Some(h) => {
+                if py_int(h, 16)?.is_some_and(|v| handles.contains(&v)) {
+                    seen += 1;
+                }
+            }
+            None if in_blocks => return Err(CadError::Compatibility),
+            None => {}
+        }
+    }
+    if seen != handles.len() {
+        return Err(CadError::Compatibility);
+    }
+    Ok(out)
 }
 
 /// Whether tag `i` lies between the first `100` marker and the next one.
@@ -1627,6 +1786,88 @@ mod tests {
             read(&tags, &limits).unwrap().entities.len(),
             MAX_ENTITIES + 1
         );
+    }
+
+    /// `drawing` plus a BLOCKS section.
+    fn with_blocks(entities: &str, blocks: &str) -> String {
+        drawing(entities).replace(
+            "0\nENDSEC\n0\nEOF\n",
+            &format!("0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n0\nEOF\n"),
+        )
+    }
+    fn model_block(records: &str) -> String {
+        format!("0\nBLOCK\n5\n20\n2\n*Model_Space\n{records}0\nENDBLK\n5\n21\n")
+    }
+    const BLOCK_LINE: &str = "0\nLINE\n5\nF2\n330\n1F\n100\nAcDbEntity\n8\nB\n100\nAcDbLine\n\
+                              10\n0\n20\n0\n11\n2\n21\n2\n";
+
+    /// UNVERIFIED (not run). The pinned reference numbers `*Model_Space` block
+    /// records before ENTITIES (oracle cases `model-block-*`).
+    #[test]
+    fn model_space_block_records_precede_entities() {
+        let rows = |text: String| {
+            let limits = Limits::standard();
+            let tags = pairs(&text, &limits).unwrap();
+            read(&tags, &limits)
+                .unwrap()
+                .entities
+                .into_iter()
+                .map(|e| (e.handle, e.layer.to_owned(), e.model_block))
+                .collect::<Vec<_>>()
+        };
+        let row = |h: &str, l: &str, block| (h.to_owned(), l.to_owned(), block);
+        assert_eq!(
+            rows(with_blocks(LINE, &model_block(BLOCK_LINE))),
+            [row("F2", "B", true), row("A1", "L", false)]
+        );
+        assert_eq!(
+            rows(with_blocks("", &model_block(BLOCK_LINE))),
+            [row("F2", "B", true)]
+        );
+        // An empty definition and other populated blocks add nothing.
+        let other = "0\nBLOCK\n5\n30\n2\nMARK\n0\nLINE\n5\n31\n0\nENDBLK\n5\n32\n";
+        assert_eq!(
+            rows(with_blocks(LINE, &format!("{}{other}", model_block("")))),
+            [row("A1", "L", false)]
+        );
+        // The entity limit applies to the combined model space.
+        let text = with_blocks(&LINE.repeat(MAX_ENTITIES), &model_block(BLOCK_LINE));
+        assert_eq!(rows(text).len(), MAX_ENTITIES + 1);
+    }
+
+    /// UNVERIFIED (not run). Anything that would need ownership repair, handle
+    /// assignment or compound linking inside the definition defers.
+    #[test]
+    fn unproven_model_space_blocks_stay_with_the_reference_decoder() {
+        let good = model_block(BLOCK_LINE);
+        let cases = [
+            model_block(&BLOCK_LINE.replace("330\n1F\n", "330\n1B\n")),
+            model_block(&BLOCK_LINE.replace("330\n1F\n", "")),
+            model_block(&BLOCK_LINE.replace("5\nF2\n", "")),
+            model_block(&BLOCK_LINE.replace("5\nF2\n", "5\nf2\n")),
+            // Collides with the ENTITIES line, or with another block record.
+            model_block(&BLOCK_LINE.replace("F2", "A1")),
+            model_block(&BLOCK_LINE.replace("F2", "20")),
+            model_block(&format!("{BLOCK_LINE}{BLOCK_LINE}")),
+            model_block(&BLOCK_LINE.replace("8\nB\n", "8\nB\n67\n1\n")),
+            model_block(&BLOCK_LINE.replace("8\nB\n", "8\nB\n410\nLayout1\n")),
+            model_block("0\nVERTEX\n5\nF3\n330\n1F\n100\nAcDbEntity\n8\nV\n"),
+            model_block("0\nFOO\n5\nF3\n330\n1F\n100\nAcDbEntity\n8\nV\n"),
+            good.replace("0\nENDBLK\n5\n21\n", ""),
+            good.replace("0\nENDBLK\n5\n21\n", "0\nENDBLK\n"),
+            good.replace("*Model_Space", "$Model_Space"),
+            good.replace("2\n*Model_Space\n", ""),
+            format!("{good}{}", model_block("")),
+        ];
+        for blocks in cases {
+            assert!(
+                matches!(
+                    run(&with_blocks(LINE, &blocks), &Limits::standard()),
+                    Err(CadError::Compatibility)
+                ),
+                "{blocks}"
+            );
+        }
     }
 
     #[test]

@@ -991,10 +991,10 @@ CLASS_CASES = {
     "class-in-model-block": dict(
         entities=line("A0"), mutate=in_blocks(CANONICAL_CLASS), must_defer=True
     ),
+    # The block row is mapped first, so its error precedes the CLASS row.
     "class-with-populated-model-block": dict(
         entities=line("A0") + CANONICAL_CLASS,
         mutate=in_blocks(line("A1").replace("11\n1\n21\n1", "11\n0\n21\n0")),
-        must_defer=True,
     ),
     "class-with-nondictionary-root": dict(
         entities=line("A0") + CANONICAL_CLASS,
@@ -1073,16 +1073,31 @@ MODEL_BLOCK_CASES = {
     "model-block-only": dict(
         entities="",
         mutate=in_blocks(line("F2")),
-        must_defer=True,
         archived_links=[("F2", "dxf_1")],
     ),
     "model-block-before-entities": dict(
         entities=line("A0"),
         mutate=in_blocks(line("F2")),
-        must_defer=True,
         archived_links=[("F2", "dxf_1"), ("A0", "dxf_2")],
     ),
 }
+# UNVERIFIED (not run): further versions and a mixed-family block, plus shapes
+# that need ownership or handle repair and therefore stay with the adapter.
+MODEL_BLOCK_CASES.update({
+    f"model-block-mixed-{version}": dict(
+        entities=line("A0"), mutate=in_blocks(point("F3") + line("F2")), version=version
+    )
+    for version in ("R2010", "R2013", "R2018")
+})
+MODEL_BLOCK_CASES.update({
+    f"model-block-{name}": dict(entities=line("A0"), mutate=in_blocks(record), must_defer=True)
+    for name, record in (
+        ("unowned", line("F2", owner=False)),
+        ("without-handle", line()),
+        ("colliding-handle", line("A0")),
+        ("paper-flag", line("F2", "8\nL\n67\n1\n")),
+    )
+})
 VIEWPORT = f"0\nVIEWPORT\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nKeymap\n100\nAcDbViewport\n"
 PAPER_VIEWPORT = VIEWPORT.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n").replace(
     "8\nKeymap\n", "8\nKeymap\n67\n1\n"
@@ -1145,6 +1160,15 @@ TABLE_CASES.update({
 QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES | VIEWPORT_CASES | TABLE_CASES
 
 
+def assert_links(name, reference, expected):
+    assert reference["ok"], (name, reference)
+    links = [
+        (row["handle"], row["feature_id"])
+        for row in reference["entity_summary"]["entity_mapping"]
+    ]
+    assert links == expected, (name, "archived mapping", links)
+
+
 def run_raw(name, spec, *, require_native=False):
     original = raw_text(spec["entities"], spec.get("mutate"), version=spec.get("version", "R2010"))
     if "bytes" in spec:  # byte-level damage (legacy code pages)
@@ -1171,14 +1195,11 @@ def run_raw(name, spec, *, require_native=False):
                     False, 422, "INVALID_DXF", spec["archived_error"]
                 ), (name, o)
             if "archived_links" in spec:
-                assert o["ok"], (name, o)
-                links = [
-                    (row["handle"], row["feature_id"])
-                    for row in o["entity_summary"]["entity_mapping"]
-                ]
-                assert links == spec["archived_links"], (name, "archived mapping", links)
+                assert_links(name, o, spec["archived_links"])
             assert n == {"requires_format_adapter": True}, (name, "expected adapter", o, n)
             return "deferred (required format adapter)"
+        if "archived_links" in spec:
+            assert_links(name, o, spec["archived_links"])
         if n.get("requires_format_adapter") and not require_native:
             return "deferred"
         if same_outcome(o, n, name):

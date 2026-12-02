@@ -411,6 +411,11 @@ pub(super) fn rewrite(
         let entity = entities
             .get(handle)
             .ok_or_else(|| delta::invalid("Missing native handle"))?;
+        // The reference re-serialises a `*Model_Space` block record into
+        // ENTITIES; an in-place patch of one is not a verified equivalent.
+        if entity.model_block {
+            return Ok(None);
+        }
         if !plan_entity(
             text,
             entity,
