@@ -105,11 +105,42 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
 | `tools/test_database.py`, `tools/reset_dev.py` (its Python test, `tools/tests/test_test_database.py`, was deleted; the Rust copy is the `testdb.rs` unit tests) | Python API test support | imported by `apps/api/tests/**` (conftest, db_admin, 12 integration tests, `unit/test_reset_safety.py`) | the Python API test tree is removed (lanes 01/08); Rust versions: `ovg-ops reset-dev`, `run-with-test-database` |
 | `tools/check_contracts.py`, `tools/tests/test_contracts.py` | library for one test | `apps/api/tests/contract/test_identity_tenancy_contracts.py` calls `validate_contracts` | that test is removed; Rust: `ovg-ops check-contracts` |
 | `tools/check_secret_surfaces.py`, `tools/tests/test_secret_surfaces.py` | library for one test | `apps/api/tests/integration/identity/test_p2_secret_surfaces.py` imports `scan_text` | that test is removed; Rust: `ovg-ops check-secret-surfaces` |
-| `tools/backup_restore.py`, `tools/recovery_authority.py` (+ their tests) | house-numbering recovery drill library | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` | that drill is ported to `ovg-ops backup-restore` (lane 05) |
+| `tools/backup_restore.py`, `tools/recovery_authority.py` (+ `tools/tests/test_backup_restore.py`, `test_recovery_authority.py`) | library of the HN019 recovery drill | `modules/house_numbering/tests/recovery/run_recovery.py` imports `tools.backup_restore` (and `backup_restore` imports `recovery_authority`). Only the library has a Rust twin (`ovg-ops backup-restore`, `recovery-authority`); the drill script itself, which seeds through the Python API test fixtures, has none | port the HN019 drill flow (seed through the native API, backup, isolated restore, verify) as an ovg-ops drill or Rust integration test, then delete `run_recovery.py`, both libraries and both tests in one commit; the test map below is the evidence |
 | `tools/benchmark/rust-platform/benchmark_runner.py` | library oracle | imported by 30 `tests/rust-parity/*.py` (seed, Alembic, load) and parsed by `infra/rust-platform/tests/test_safety.py` | the parity tests are pinned to the archived ref or removed (lane 08) |
 | `tools/smoke_qgis_native.py`, `tools/tests/test_managed_*`, `test_qgis_*` | QGIS host binding | mandatory exception: the QGIS plugin API is Python | never, unless QGIS offers a non-Python binding |
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
 | `tools/__init__.py` | package marker | the retained modules above import `tools.*` | the last of them is removed |
+
+### Test map for the backup/recovery pair (ready for deletion once `run_recovery.py` retires)
+
+Python test (`tools/tests/`) -> Rust test (`tools/ovg-ops/src/`). Each Rust test mirrors the Python case and its error phrases (spot-checked for the first eight backup tests: File exists, corrupt, missing, symbolic links, Unsafe, Missing CAD document table, isolated instance, unsupported backup, Quiesce); no Python case lacks a Rust twin, so no test needed writing.
+
+| Python (`test_backup_restore.py`, 10) | Rust (`backup_restore.rs`, 11) |
+|---|---|
+| `test_verified_artifact_copy_and_tamper` | `verified_artifact_copy_and_tamper` |
+| `test_reject_symlink_and_traversal` | `reject_symlink_and_traversal` |
+| `test_inventory_includes_immutable_cad_versions` | `inventory_includes_immutable_cad_versions` |
+| `test_required_database_reference_cannot_be_missing` | `required_database_reference_cannot_be_missing` |
+| `test_restore_rejects_old_manifest_and_requires_isolation` | `restore_rejects_old_manifest_and_requires_isolation` |
+| `test_backup_requires_consistency_attestation` | `backup_requires_consistency_attestation` |
+| `test_completion_marker_is_atomic_and_never_overwritten` | `completion_marker_is_atomic_and_never_overwritten` |
+| `test_v4_restore_preflight_fails_before_creation` | `v4_restore_preflight_fails_before_creation` |
+| `test_private_independent_key_required` | `private_independent_key_required` |
+| `test_authenticated_manifest_roundtrip_and_exact_dump_bytes` | `authenticated_manifest_roundtrip_and_exact_dump_bytes` |
+| (none) | `duplicate_members_and_hmac_vector` (added) |
+
+| Python (`test_recovery_authority.py`, 7) | Rust (`recovery.rs`, 8) |
+|---|---|
+| `test_default_is_deny_all` | `default_is_deny_all` |
+| `test_only_unchanged_human_authority_retained` | `only_unchanged_human_authority_retained` |
+| `test_changed_or_revoked_scope_does_not_preserve_access` | `changed_or_revoked_scope_does_not_preserve_access` |
+| `test_missing_or_changed_identity_denied` | `missing_or_changed_identity_denied` |
+| `test_current_only_grant_or_user_not_imported` | `current_only_grant_or_user_not_imported` |
+| `test_changed_or_missing_gis_policy_quarantines_all` | `changed_or_missing_gis_policy_quarantines_all` |
+| `test_duplicate_invalid_ids_fail_closed` | `duplicate_invalid_ids_fail_closed` |
+| (none) | `uuid_forms_normalise_like_python` (added) |
+
+Still imported, so kept: `tools/check_contracts.py` (`apps/api/tests/contract/test_identity_tenancy_contracts.py`), `tools/check_secret_surfaces.py` (`apps/api/tests/integration/identity/test_p2_secret_surfaces.py`), `tools/test_database.py` (`apps/api/tests/conftest.py`, a fixture and 9 integration tests; also named in `e06-e08-retention.yml` path filters), `tools/reset_dev.py` (`tools/test_database.py`, `apps/api/tests/unit/test_reset_safety.py`), `tools/migrate_official_modules.py` (`package.json` `db:migrate:alembic`, hybrid compose). All of them go when the FastAPI test tree retires.
 
 ## Shared-file edits for the coordinator
 
