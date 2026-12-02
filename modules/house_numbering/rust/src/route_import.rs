@@ -2261,4 +2261,64 @@ mod tests {
         assert_eq!(raw_root("Đường A  HẺM 12/3"), "Đường A");
         assert_eq!(raw_root("Hẻm 5"), "Hẻm 5");
     }
+
+    // Port of tests/test_address_prefix.py::test_child_prefix_and_number.
+    #[test]
+    fn child_prefix_and_number() {
+        assert_eq!(prefix_join("C19", "30a").unwrap(), "C19/30A");
+        assert_eq!(prefix_join("C19", "c19/30a").unwrap(), "C19/30A");
+        let rows = [
+            crate::domain::Address::new("a", "C19/30A/2", 10.0, "right", "approved").unwrap(),
+            crate::domain::Address::new("b", "C19/30A/4", 30.0, "right", "approved").unwrap(),
+        ];
+        let rule = crate::domain::Rule::new("test", true, "letters", 150.0, None).unwrap();
+        let options = crate::domain::SuggestOptions {
+            prefix: "C19/30A",
+            ..crate::domain::SuggestOptions::default()
+        };
+        let suggestion =
+            crate::domain::suggest_number(&rows, 20.0, "right", &rule, options).unwrap();
+        assert_eq!(suggestion.number.as_deref(), Some("C19/30A/2A"));
+    }
+
+    // Port of tests/test_address_prefix.py::test_opt_in_grouping_holds_aliases_and_rewrites_parent.
+    #[test]
+    fn opt_in_grouping_holds_aliases_and_rewrites_parent() {
+        let grouped =
+            |code: &str, name: &str, logical: &str, parent: &str, kind: &str, prefix: &str| {
+                json!({
+                    "key": format!("s:{code}"), "source_id": "s", "feature_id": code, "code": code,
+                    "name": name, "logical_code": logical, "parent_code": parent,
+                    "route_type": kind, "prefix": prefix, "direction_state": "forward",
+                    "errors": [], "content_revision": "r",
+                })
+                .as_object()
+                .cloned()
+                .unwrap()
+            };
+        let mut rows = vec![
+            grouped("a", "Main", "logical", "", "street", ""),
+            grouped("b", "Main", "logical", "", "street", ""),
+            grouped("c", "Alley", "", "b", "alley", "30A"),
+        ];
+        let result = plan_routes(group_routes(&mut rows), &[]).unwrap();
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|r| s(r, "state") == "ready"));
+        assert_eq!(result[1]["parent_key"], result[0]["key"]);
+        let segments: Vec<&str> = result[0]["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|segment| segment["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(segments, ["a", "b"]);
+        let mut mixed = vec![
+            grouped("a", "Main", "logical", "", "street", ""),
+            grouped("b", "Different", "logical", "", "street", ""),
+        ];
+        assert!(has_error(
+            &group_routes(&mut mixed)[0],
+            "inconsistent_logical_route"
+        ));
+    }
 }

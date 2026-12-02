@@ -1073,4 +1073,43 @@ mod tests {
             "cad_certificate_mismatch"
         );
     }
+
+    // Port of tests/modules/test_house_numbering_domain.py::ReconciliationTests (all categories).
+    #[test]
+    fn reconciliation_all_categories_and_no_guess() {
+        let cases: [(Option<&str>, Option<&str>, Option<&str>, bool, bool, &str); 6] = [
+            (Some("100"), Some("100"), Some("100"), true, true, "matched"),
+            (
+                Some("100"),
+                Some("100"),
+                Some("102"),
+                true,
+                true,
+                "number_mismatch",
+            ),
+            (
+                Some("100"),
+                Some("102"),
+                Some("100"),
+                true,
+                true,
+                "cad_certificate_mismatch",
+            ),
+            (None, None, None, true, true, "new_building"),
+            (Some("100"), None, None, true, false, "no_longer_exists"),
+            (Some("100"), None, None, false, true, "not_surveyed"),
+        ];
+        for (certificate, cad, survey, surveyed, exists, expected) in cases {
+            assert_eq!(
+                classify_reconciliation(certificate, cad, survey, surveyed, exists).unwrap(),
+                expected
+            );
+        }
+        // `building_linked=False` cases (Python flag) are `classify_unlinked_reconciliation`.
+        assert_eq!(
+            classify_unlinked_reconciliation(Some("100")).unwrap(),
+            "certificate_unmatched"
+        );
+        assert!(classify_unlinked_reconciliation(None).is_err());
+    }
 }

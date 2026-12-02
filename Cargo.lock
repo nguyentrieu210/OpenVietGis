@@ -1242,6 +1242,7 @@ dependencies = [
  "sha1",
  "sha2",
  "shapefile",
+ "sqlx",
  "tokio",
  "tokio-rustls",
  "tower",

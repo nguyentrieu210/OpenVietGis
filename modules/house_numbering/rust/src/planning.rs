@@ -620,4 +620,301 @@ mod tests {
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0]["root_route_id"], "s");
     }
+
+    // ---- Ports of modules/house_numbering/tests/test_batch_numbering.py and
+    // ---- test_numbering_audit.py (same fixtures, same expectations).
+
+    fn pt(id: &str, x: f64, y: f64, number: Option<&str>, kind: Option<&str>) -> PointRow {
+        PointRow {
+            id: id.into(),
+            number_id: number.map(|_| format!("n{id}")),
+            number_text: number.map(str::to_owned),
+            kind: kind.map(str::to_owned),
+            x,
+            y,
+        }
+    }
+
+    fn target(id: &str) -> TargetRow {
+        TargetRow {
+            id: id.into(),
+            state: "active".into(),
+            eligibility: "eligible".into(),
+            protected_number: false,
+        }
+    }
+
+    fn number_row(
+        id: &str,
+        building: Option<&str>,
+        text: &str,
+        kind: &str,
+        side: Option<&str>,
+        measure: Option<f64>,
+    ) -> NumberRow {
+        NumberRow {
+            id: id.into(),
+            building_id: building.map(str::to_owned),
+            number_text: text.into(),
+            kind: kind.into(),
+            side: side.map(str::to_owned),
+            measure_m: measure,
+        }
+    }
+
+    const VERTS: [(f64, f64); 2] = [(0.0, 0.0), (100.0, 0.0)];
+
+    fn c19_route(id: &'static str) -> RouteSnapshot<'static> {
+        RouteSnapshot {
+            route_id: id,
+            srid: 3857,
+            prefix: "C19",
+            vertices: &VERTS,
+        }
+    }
+
+    fn plan_c19(
+        points: &[PointRow],
+        numbers: &[NumberRow],
+        ids: &[&str],
+    ) -> (Vec<Change>, Vec<String>) {
+        let rule = Rule::new("test", true, "letters", 30.0, None).unwrap();
+        let targets: Vec<TargetRow> = ids.iter().map(|id| target(id)).collect();
+        build_route_plan(&c19_route("r"), &rule, points, numbers, &targets).unwrap()
+    }
+
+    #[test]
+    fn reserved_before_anchor_and_tied_chainage() {
+        let points = vec![
+            pt("anchor", 40.0, -3.0, Some("C19/10"), Some("approved")),
+            pt("a", 10.0, -3.0, None, None),
+            pt("b", 20.0, -4.0, None, None),
+            pt("c", 60.0, -3.0, None, None),
+            pt("d", 30.0, 3.0, None, None),
+            pt("e", 30.0, 4.0, None, None),
+        ];
+        let nums = vec![
+            number_row(
+                "nanchor",
+                Some("anchor"),
+                "C19/10",
+                "approved",
+                Some("right"),
+                Some(40.0),
+            ),
+            number_row("reserved", None, "C19/2", "reserved", Some("right"), None),
+        ];
+        let (rows, warnings) = plan_c19(&points, &nums, &["e", "anchor", "c", "b", "d", "a"]);
+        let got: BTreeMap<&str, &str> = rows
+            .iter()
+            .map(|c| (c.building_id.as_str(), c.number.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            BTreeMap::from([("a", "C19/4"), ("b", "C19/6"), ("c", "C19/12")])
+        );
+        assert_eq!(warnings.len(), 3);
+    }
+
+    #[test]
+    fn existing_evidence_conflicting_sequence_is_reviewed() {
+        let points = vec![
+            pt("a", 10.0, -4.0, Some("C19/8"), Some("survey")),
+            pt("b", 20.0, -4.0, Some("C19/2"), Some("survey")),
+        ];
+        let nums = vec![
+            number_row(
+                "na",
+                Some("a"),
+                "C19/8",
+                "survey",
+                Some("right"),
+                Some(10.0),
+            ),
+            number_row(
+                "nb",
+                Some("b"),
+                "C19/2",
+                "survey",
+                Some("right"),
+                Some(20.0),
+            ),
+        ];
+        let (rows, warnings) = plan_c19(&points, &nums, &["a", "b"]);
+        assert!(rows.is_empty() && warnings.len() == 2);
+    }
+
+    fn audit_c19(points: &[PointRow], numbers: &[NumberRow], changes: &[Change]) -> Value {
+        let rule = Rule::new("review", true, "letters", 40.0, None).unwrap();
+        audit_route_numbering(&c19_route("route-1"), &rule, points, numbers, changes).unwrap()
+    }
+
+    fn audit_num(bid: &str, text: &str, side: &str, kind: &str) -> NumberRow {
+        number_row(
+            &format!("n-{bid}"),
+            Some(bid),
+            text,
+            kind,
+            Some(side),
+            Some(5.0),
+        )
+    }
+
+    fn audit_pt(bid: &str, x: f64, y: f64, number: &str, kind: &str) -> PointRow {
+        PointRow {
+            number_id: Some(format!("n-{bid}")),
+            ..pt(bid, x, y, Some(number), Some(kind))
+        }
+    }
+
+    #[test]
+    fn audit_gap_is_only_information_and_reservations_count_as_occupied() {
+        let points = vec![
+            audit_pt("a", 10.0, -2.0, "C19/2", "approved"),
+            audit_pt("b", 30.0, -2.0, "C19/8", "approved"),
+        ];
+        let nums = vec![
+            audit_num("a", "C19/2", "right", "approved"),
+            audit_num("b", "C19/8", "right", "approved"),
+            number_row("reserve", None, "C19/4", "reserved", None, None),
+        ];
+        let a = audit_c19(&points, &nums, &[]);
+        assert!(a["blocking_issues"] == 0 && a["gap_count"] == 1);
+        assert_eq!(
+            a["gaps"],
+            json!([{"side": "right", "from_number": "C19/2", "to_number": "C19/8",
+                    "unused_slots": 1}])
+        );
+        assert_eq!(summarize_audit(&[a])["can_save"], true);
+    }
+
+    #[test]
+    fn audit_collision_and_wrong_parity_are_blocking() {
+        let points = vec![
+            audit_pt("a", 10.0, -2.0, "C19/3", "approved"),
+            audit_pt("b", 20.0, -2.0, "C19/3", "survey"),
+        ];
+        let nums = vec![
+            audit_num("a", "C19/3", "right", "approved"),
+            audit_num("b", "C19/3", "right", "survey"),
+        ];
+        let a = audit_c19(&points, &nums, &[]);
+        assert!(a["duplicate_count"] == 1 && a["parity_error_count"] == 2);
+        assert!(a["blocking_issues"].as_i64().unwrap() >= 3);
+        assert_eq!(summarize_audit(&[a])["can_save"], false);
+    }
+
+    #[test]
+    fn audit_wrong_order_and_tied_chainage_are_blocking() {
+        let a = audit_c19(
+            &[
+                audit_pt("a", 10.0, -2.0, "C19/8", "approved"),
+                audit_pt("b", 20.0, -2.0, "C19/2", "approved"),
+            ],
+            &[
+                audit_num("a", "C19/8", "right", "approved"),
+                audit_num("b", "C19/2", "right", "approved"),
+            ],
+            &[],
+        );
+        assert_eq!(a["ordering_error_count"], 1);
+        let a = audit_c19(
+            &[
+                audit_pt("a", 10.0, -2.0, "C19/2", "approved"),
+                audit_pt("b", 10.0, -3.0, "C19/4", "approved"),
+            ],
+            &[
+                audit_num("a", "C19/2", "right", "approved"),
+                audit_num("b", "C19/4", "right", "approved"),
+            ],
+            &[],
+        );
+        assert_eq!(a["ordering_error_count"], 1);
+    }
+
+    #[test]
+    fn audit_wrong_prefix_and_new_candidate_occupied_are_blocking() {
+        let change = Change {
+            building_id: "b".into(),
+            route_id: "route-1".into(),
+            number: "B12/2".into(),
+            side: "right".into(),
+            measure: 20.0,
+            reason: "test",
+        };
+        let a = audit_c19(
+            &[],
+            &[audit_num("a", "B12/2", "right", "approved")],
+            &[change],
+        );
+        assert!(a["invalid_format_count"] == 2 && a["duplicate_count"] == 1);
+    }
+
+    #[test]
+    fn audit_generated_values_are_counted_and_historical_number_is_untouched() {
+        let points = vec![
+            audit_pt("anchor", 40.0, -3.0, "C19/10", "approved"),
+            audit_pt("survey", 20.0, -3.0, "C19/6", "survey"),
+            pt("new", 30.0, -3.0, None, None),
+        ];
+        let nums = vec![
+            audit_num("anchor", "C19/10", "right", "approved"),
+            audit_num("survey", "C19/6", "right", "survey"),
+        ];
+        let rule = Rule::new("review", true, "letters", 40.0, None).unwrap();
+        let targets = vec![target("survey"), target("new")];
+        let (changes, warnings) =
+            build_route_plan(&c19_route("route-1"), &rule, &points, &nums, &targets).unwrap();
+        assert!(changes.len() == 1 && changes[0].number == "C19/8");
+        assert!(warnings
+            .iter()
+            .any(|w| w == "building survey: existing_number_requires_review"));
+        let a = audit_c19(&points, &nums, &changes);
+        // C19/6,8,10 are consecutive even slots.
+        assert!(a["blocking_issues"] == 0 && a["gap_count"] == 0);
+    }
+
+    #[test]
+    fn audit_identical_full_address_is_duplicate_only_within_same_street_tree() {
+        let parents: HashMap<String, Option<String>> = [
+            ("street-a", None),
+            ("alley-a1", Some("street-a")),
+            ("alley-a2", Some("street-a")),
+            ("street-b", None),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.map(str::to_owned)))
+        .collect();
+        let occupants: Vec<Occupant> = [
+            ("alley-a1", "C19/2", "existing"),
+            ("alley-a2", "C19/2", "proposal"),
+            ("street-b", "C19/2", "existing"),
+            ("street-a", "2", "existing"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (route, number, origin))| Occupant {
+            route_id: route.into(),
+            number_text: number.into(),
+            building_id: Some(i.to_string()),
+            origin,
+        })
+        .collect();
+        let issues = find_tree_collisions(&parents, &occupants);
+        assert!(issues.len() == 1 && issues[0]["root_route_id"] == "street-a");
+        assert!(
+            issues[0]["number"] == "C19/2" && issues[0]["occupants"].as_array().unwrap().len() == 2
+        );
+    }
+
+    #[test]
+    fn audit_parity_uses_actual_geometry_not_just_outdated_stored_side() {
+        let a = audit_c19(
+            &[audit_pt("a", 10.0, 3.0, "C19/2", "approved")],
+            &[audit_num("a", "C19/2", "right", "approved")],
+            &[],
+        );
+        assert_eq!(a["parity_error_count"], 1);
+        assert_eq!(a["parity_errors"][0]["origin"], "geometry");
+    }
 }
