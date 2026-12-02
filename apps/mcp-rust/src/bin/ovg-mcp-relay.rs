@@ -1,4 +1,4 @@
-//! Native replacement candidate for `apps/mcp/bridge_http.py`: loopback HTTP relay and partner
+//! Native replacement for `apps/mcp/bridge_http.py`: loopback HTTP relay and partner
 //! plugin host for the paired live-workspace mode. Never exposed without release review.
 //! Config: OVG_HOST_ORIGIN (default https://openvietgis.cloud), OVG_RELAY_LISTEN (loopback only,
 //! default 127.0.0.1:9186), OVG_BRIDGE_PLUGIN_DIR (directory holding index.html, plugin.js, style.css),
