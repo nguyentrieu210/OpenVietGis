@@ -857,6 +857,8 @@ def main():
         for k in ("pass", "deferred", "FAIL")
     }
     print(json.dumps(summary))
+    if not results:
+        raise SystemExit("OVG_E10_ONLY matched no DXF fixtures")
     raise SystemExit(1 if summary["FAIL"] else 0)
 
 
