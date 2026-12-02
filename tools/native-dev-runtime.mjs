@@ -145,7 +145,7 @@ SET initialized_at = CASE WHEN :uninitialized THEN NULL ELSE COALESCE(initialize
 WHERE singleton_key = 'installation';
 `;
 
-function seed(owner, uninitialized) {
+export function seed(owner, uninitialized) {
   // Only the compose test cluster is reachable this way: fixed port, database and container superuser.
   if (owner.port !== "54330" || owner.pathname !== "/openvietgis_test" || owner.username !== "openvietgis") {
     fail("refusing identity E2E seed outside the dedicated compose test database");

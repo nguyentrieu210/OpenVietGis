@@ -1,7 +1,7 @@
 // UNVERIFIED: not run. `node --test tools/native-dev-runtime.test.mjs`
 import assert from "node:assert/strict";
 import test from "node:test";
-import { safeTarget, targets } from "./native-dev-runtime.mjs";
+import { safeTarget, seed, targets } from "./native-dev-runtime.mjs";
 
 const test_url = "postgresql+psycopg://openvietgis:openvietgis@localhost:54330/openvietgis_test";
 
@@ -21,4 +21,10 @@ test("test environment derives a distinct restricted runtime role on the same da
   process.env.OPENVIETGIS_MIGRATION_DATABASE_URL = "postgresql://openvietgis:x@localhost:54329/openvietgis";
   assert.throws(() => targets({ environment: "test" }), /openvietgis_test/);
   delete process.env.OPENVIETGIS_MIGRATION_DATABASE_URL;
+});
+
+test("the E2E seed never reaches a database other than the compose test cluster", () => {
+  const other = (url) => safeTarget(url, "x");
+  assert.throws(() => seed(other("postgresql://openvietgis:x@localhost:54329/openvietgis"), false), /dedicated compose test database/);
+  assert.throws(() => seed(other("postgresql://other:x@localhost:54330/openvietgis_test"), true), /dedicated compose test database/);
 });
