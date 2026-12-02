@@ -1,7 +1,8 @@
-# Default development identity provider (SPEC 085 Part A). Keycloak stays available through
-# compose.identity.yaml. Loopback only, own data volume; never mount existing identity data.
-#   pnpm dev:identity        start Kanidm on https://localhost:18444
-#   pnpm dev:identity:setup  once per volume: public PKCE client, scope map and a developer account.
+# Kanidm rollback profile for development; the default identity provider is Rauthy (SPEC 085 C5,
+# compose.rauthy.yaml). Loopback only, own data volume; never mount existing identity data.
+#   pnpm dev:identity:kanidm        start Kanidm on https://localhost:18444
+#   pnpm dev:api:kanidm             start the Rust API signing in through it
+#   pnpm dev:identity:kanidm:setup  once per volume: public PKCE client, scope map and a developer account.
 #                            Paste the idm_admin password it prints into the login prompt, then
 #                            open the printed credential reset link to set the developer's sign-in.
 services:
