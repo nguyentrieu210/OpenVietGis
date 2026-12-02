@@ -36,6 +36,9 @@ pub(crate) struct VerifiedOidcClaims {
     pub(crate) issuer: String,
     pub(crate) subject: String,
     pub(crate) display_name: String,
+    /// A real name claim, absent when `display_name` fell back to a login or ID.
+    #[serde(default)]
+    pub(crate) full_name: Option<String>,
     pub(crate) email: Option<String>,
     pub(crate) email_verified: bool,
 }
@@ -178,6 +181,7 @@ fn allowed_algorithm(alg: Algorithm) -> bool {
             | Algorithm::RS512
             | Algorithm::ES256
             | Algorithm::ES384
+            | Algorithm::EdDSA
     )
 }
 
@@ -219,6 +223,11 @@ fn jwk_matches(jwk: &Jwk, algorithm: Algorithm, kid: Option<&str>) -> bool {
             Algorithm::ES384,
             AlgorithmParameters::EllipticCurve(_),
             None | Some(KeyAlgorithm::ES384)
+        ) | (
+            // Rauthy signs new clients' ID tokens with Ed25519 by default.
+            Algorithm::EdDSA,
+            AlgorithmParameters::OctetKeyPair(_),
+            None | Some(KeyAlgorithm::EdDSA)
         )
     )
 }
@@ -281,16 +290,31 @@ fn verified_claims(
         .get("email")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let display_name = ["name", "preferred_username", "email"]
-        .iter()
-        .filter_map(|key| claims.get(*key).and_then(Value::as_str))
-        .find(|value| !value.is_empty())
-        .unwrap_or(subject)
-        .to_owned();
+    let text = |key: &str| {
+        claims
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    // Rauthy sends given_name/family_name instead of `name`.
+    let full_name = text("name").map(str::to_owned).or_else(|| {
+        let parts: Vec<&str> = ["given_name", "family_name"]
+            .into_iter()
+            .filter_map(text)
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    });
+    let display_name = full_name.clone().unwrap_or_else(|| {
+        text("preferred_username")
+            .or_else(|| text("email"))
+            .unwrap_or(subject)
+            .to_owned()
+    });
     Ok(VerifiedOidcClaims {
         issuer: issuer.to_owned(),
         subject: subject.to_owned(),
         display_name,
+        full_name,
         email,
         email_verified: claims.get("email_verified") == Some(&Value::Bool(true)),
     })
