@@ -6,7 +6,7 @@
 // through the normal catalog/changeset routes -> commit. A client that crashes or
 // loses an ACK reads the publication back (list/get) to learn exactly what exists,
 // then resumes, commits or aborts. The local project is never modified by any call.
-import {ApiClient} from "./http";
+import {ApiClient, ApiError} from "./http";
 import type {Project} from "./projects";
 
 export type PublicationStatus = "staged" | "committed" | "aborted";
@@ -91,6 +91,22 @@ export interface CloneResult {
   lineage: ProjectLineage;
   /** True when the server returned the original result of a retried operation. */
   replayed: boolean;
+}
+
+/**
+ * Stable codes of a refused lifecycle call that changed nothing. 429 RATE_LIMITED (clone budget)
+ * and 503 LIFECYCLE_BUSY / LIFECYCLE_TIMEOUT are safe to repeat with the same operation_id;
+ * 409 codes (PROJECT_SLUG_EXISTS, OPERATION_ID_REUSED, TOO_MANY_OPEN_PUBLICATIONS,
+ * PUBLICATION_*) need the caller to change something first.
+ */
+export const RETRYABLE_LIFECYCLE_CODES = ["RATE_LIMITED", "LIFECYCLE_BUSY", "LIFECYCLE_TIMEOUT"] as const;
+
+/** True when repeating the identical request may succeed; a non-API error is never retryable. */
+export async function isRetryableLifecycleError(error: unknown): Promise<boolean> {
+  if (!(error instanceof ApiError)) return false;
+  if (error.retryable) return true;
+  const {code} = await error.readPayload();
+  return (RETRYABLE_LIFECYCLE_CODES as readonly string[]).includes(code ?? "");
 }
 
 const csrf = (token: string): Record<string, string> => ({"x-openvietgis-csrf": token});
