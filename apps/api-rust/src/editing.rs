@@ -80,6 +80,34 @@ pub(crate) fn router() -> Router<AppState> {
             post(close_branch),
         )
         .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/rebase"),
+            post(rebase_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/review"),
+            post(request_branch_review),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/review/decide"),
+            post(decide_branch_review),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/reject"),
+            post(reject_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/reopen"),
+            post(reopen_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/archive"),
+            post(archive_branch),
+        )
+        .route(
+            &format!("{PROJECT}/editing/branches/{{branch_id}}/transfer"),
+            post(transfer_branch),
+        )
+        .route(
             &format!("{PROJECT}/collaboration/activities"),
             get(list_activities),
         )
@@ -338,6 +366,8 @@ struct BranchCreate {
     name: String,
     #[serde(default)]
     base_content_revision: Option<String>,
+    #[serde(default)]
+    require_review: bool,
 }
 
 #[derive(Deserialize)]
@@ -353,6 +383,45 @@ struct BranchMerge {
     expected_draft_revision: i32,
     #[serde(default)]
     summary: Option<String>,
+    /// Versioned rebase profile, honoured only by candidate builds like the
+    /// changeset commit; absent keeps the strict source-revision contract.
+    #[serde(default)]
+    rebase_policy: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchRebase {
+    expected_draft_revision: i32,
+    expected_current_content_revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchReviewRequest {
+    expected_draft_revision: i32,
+    reviewer_user_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchDecision {
+    decision: String,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchNote {
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BranchTransfer {
+    owner_id: Uuid,
 }
 
 type ProjectIds = Path<(String, String)>;
@@ -395,12 +464,15 @@ async fn list_branches(
 ) -> Result<Json<Value>, Failure> {
     let Query(pairs) = Query::<Vec<(String, String)>>::try_from_uri(&uri)
         .map_err(|_| EditError::InvalidRequest)?;
+    let include_archived = pairs
+        .iter()
+        .any(|(k, v)| k == "include_archived" && v == "true");
     let source = match pairs.into_iter().find(|(k, _)| k == "source_id") {
         Some((_, v)) => Some(branch_id(&v)?),
         None => None,
     };
     let mut scope = branch_read_scope(&state, &organization, &project, request).await?;
-    let result = scope.list_branches(source).await?;
+    let result = scope.list_branches(source, include_archived).await?;
     scope.commit().await?;
     Ok(Json(result))
 }
@@ -417,6 +489,7 @@ async fn create_branch(
             body.source_id,
             &body.name,
             body.base_content_revision.as_deref(),
+            body.require_review,
         )
         .await?;
     scope.commit().await?;
@@ -475,8 +548,21 @@ async fn merge_branch(
     if summary.chars().count() > 500 {
         return Err(EditError::InvalidRequest.into());
     }
+    let rebase = match body.rebase_policy.as_deref() {
+        None => None,
+        Some(policy) if cfg!(feature = "spec085-rebase-candidate") => {
+            use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
+            Some(
+                [ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1]
+                    .into_iter()
+                    .find(|known| *known == policy)
+                    .ok_or(EditError::InvalidRequest)?,
+            )
+        }
+        Some(_) => return Err(EditError::InvalidRequest.into()),
+    };
     let result = scope
-        .merge_branch(branch, body.expected_draft_revision, &summary)
+        .merge_branch(branch, body.expected_draft_revision, &summary, rebase)
         .await?;
     scope.commit().await?;
     Ok(Json(result))
@@ -492,6 +578,108 @@ async fn close_branch(
     scope.close_branch(branch).await?;
     scope.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rebase_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchRebase = decode(body)?;
+    let result = scope
+        .update_branch_base(
+            branch,
+            body.expected_draft_revision,
+            &body.expected_current_content_revision,
+        )
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn request_branch_review(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchReviewRequest = decode(body)?;
+    let result = scope
+        .request_branch_review(branch, body.expected_draft_revision, body.reviewer_user_id)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn decide_branch_review(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchDecision = decode(body)?;
+    let result = scope
+        .decide_branch_review(branch, &body.decision, &body.note)
+        .await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn reject_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let note = match body {
+        Some(_) => decode::<BranchNote>(body)?.note,
+        None => String::new(),
+    };
+    scope.reject_branch(branch, &note).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reopen_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    let result = scope.reopen_branch(branch).await?;
+    scope.commit().await?;
+    Ok(Json(result))
+}
+
+async fn archive_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<StatusCode, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, _) = branch_write_scope(&state, &organization, &project, request).await?;
+    scope.archive_branch(branch).await?;
+    scope.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn transfer_branch(
+    State(state): State<AppState>,
+    Path((organization, project, branch)): Ids,
+    request: Request,
+) -> Result<Json<Value>, Failure> {
+    let branch = branch_id(&branch)?;
+    let (mut scope, body) = branch_write_scope(&state, &organization, &project, request).await?;
+    let body: BranchTransfer = decode(body)?;
+    let result = scope.transfer_branch(branch, body.owner_id).await?;
+    scope.commit().await?;
+    Ok(Json(result))
 }
 
 async fn list_changesets(

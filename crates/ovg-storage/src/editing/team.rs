@@ -142,7 +142,7 @@ impl EditScope<'_> {
     }
 
     /// Active unrestricted project editors (or owners/admins), by display name.
-    async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
+    pub(super) async fn eligible(&mut self) -> Result<Vec<(Uuid, String)>, EditError> {
         let (organization, project) = self.org_project();
         sqlx::query_as(
             "SELECT DISTINCT u.id, u.display_name FROM org.organization_memberships m

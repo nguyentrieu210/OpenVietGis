@@ -5,8 +5,15 @@
 //! idempotent receipt), with an operation ID derived from the branch and
 //! draft revision so a retried merge replays the same receipt. A stale base
 //! is the normal 409 conflict; the branch stays open and nothing is written.
+//!
+//! Lifecycle: create, edit draft, compare, re-pin (update), request review,
+//! approve/changes-requested, merge (strict or negotiated rebase profile),
+//! reject, close, reopen, archive, owner transfer. Review approval is bound to
+//! the draft revision and the target revision it saw and never authorises a
+//! write: merge repeats every commit check. UNVERIFIED against PostgreSQL.
 
 use chrono::Utc;
+use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
@@ -15,6 +22,11 @@ use super::{db_error, CommitRequest, EditError, EditOperation, EditScope, Permis
 
 const MAX_OPERATIONS: usize = 2000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Any draft change invalidates a review given to an earlier draft.
+const RESET_REVIEW: &str = "review_status='none', reviewer_user_id=NULL, \
+    reviewed_draft_revision=NULL, reviewed_content_revision=NULL, review_note='', \
+    reviewed_at=NULL";
 
 fn not_found() -> EditError {
     EditError::detail(404, "branch not found")
@@ -29,6 +41,14 @@ fn decode_operations(raw: &Value) -> Result<Vec<EditOperation>, EditError> {
     Ok(ops)
 }
 
+fn clean_note(note: &str) -> Result<String, EditError> {
+    let note = note.trim();
+    if note.chars().count() > 500 || note.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(EditError::detail(422, "invalid note"));
+    }
+    Ok(note.to_owned())
+}
+
 struct Branch {
     source_id: Uuid,
     base_content_revision: String,
@@ -37,20 +57,50 @@ struct Branch {
     operations: Value,
     draft_revision: i32,
     created_by: Uuid,
+    owner_id: Uuid,
     merged_changeset_id: Option<Uuid>,
+    review_required: bool,
+    reviewer: Option<Uuid>,
+    review_status: String,
+    reviewed_draft_revision: Option<i32>,
+    reviewed_content_revision: Option<String>,
+}
+
+/// Who may merge and whether the recorded approval still covers this draft.
+/// Pure so the policy is testable without a database; the reviewer's live
+/// authority and the target revision are checked by the caller.
+fn review_gate(b: &Branch, actor: Uuid, manager: bool) -> Result<(), EditError> {
+    if !b.review_required {
+        return Ok(());
+    }
+    if b.owner_id != actor && b.reviewer != Some(actor) && !manager {
+        return Err(EditError::forbidden(
+            "BRANCH_MERGE_FORBIDDEN",
+            "only the branch owner, its reviewer or a project manager may merge a reviewed branch",
+        ));
+    }
+    if b.review_status != "approved" || b.reviewed_draft_revision != Some(b.draft_revision) {
+        return Err(EditError::conflict(
+            "BRANCH_REVIEW_REQUIRED",
+            "this branch needs an approval of the current draft before it can merge",
+        ));
+    }
+    Ok(())
 }
 
 impl EditScope<'_> {
     /// Branch contents may include features outside a scoped member's grants,
-    /// so only the author and unrestricted editors may read or merge them.
-    fn may_see(&self, created_by: Uuid) -> bool {
-        created_by == self.actor_id || !self.scoped
+    /// so only the owner/author and unrestricted editors may read or merge them.
+    fn may_see(&self, b: &Branch) -> bool {
+        b.created_by == self.actor_id || b.owner_id == self.actor_id || !self.scoped
     }
 
     async fn load_branch(&mut self, branch: Uuid, lock: bool) -> Result<Branch, EditError> {
         let sql = format!(
             "SELECT source_id, base_content_revision, base_schema_revision, status, operations,
-                    draft_revision, created_by, merged_changeset_id
+                    draft_revision, created_by, owner_id, merged_changeset_id, review_required,
+                    reviewer_user_id, review_status, reviewed_draft_revision,
+                    reviewed_content_revision
              FROM editing.data_branches
              WHERE organization_id=$1 AND project_id=$2 AND id=$3{}",
             if lock { " FOR UPDATE" } else { "" }
@@ -71,12 +121,59 @@ impl EditScope<'_> {
             operations: row.try_get("operations").map_err(db_error)?,
             draft_revision: row.try_get("draft_revision").map_err(db_error)?,
             created_by: row.try_get("created_by").map_err(db_error)?,
+            owner_id: row.try_get("owner_id").map_err(db_error)?,
             merged_changeset_id: row.try_get("merged_changeset_id").map_err(db_error)?,
+            review_required: row.try_get("review_required").map_err(db_error)?,
+            reviewer: row.try_get("reviewer_user_id").map_err(db_error)?,
+            review_status: row.try_get("review_status").map_err(db_error)?,
+            reviewed_draft_revision: row.try_get("reviewed_draft_revision").map_err(db_error)?,
+            reviewed_content_revision: row
+                .try_get("reviewed_content_revision")
+                .map_err(db_error)?,
         };
-        if !self.may_see(b.created_by) {
+        if !self.may_see(&b) {
             return Err(not_found());
         }
         Ok(b)
+    }
+
+    /// Current (content revision, schema revision, lifecycle) of a source.
+    async fn branch_source(
+        &mut self,
+        source: Uuid,
+    ) -> Result<(String, Option<String>, String), EditError> {
+        sqlx::query_as(
+            "SELECT content_revision, schema_revision, lifecycle FROM spatial.data_sources
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(source)
+        .fetch_optional(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| EditError::detail(404, "data source not found"))
+    }
+
+    fn require_owner(&self, b: &Branch) -> Result<(), EditError> {
+        if b.owner_id != self.actor_id {
+            return Err(EditError::detail(
+                403,
+                "only the branch owner can change its draft",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Owner, or a current project manager (authority is independent of edit).
+    async fn require_owner_or_manager(&mut self, b: &Branch) -> Result<(), EditError> {
+        if b.owner_id == self.actor_id || self.granted(Permission::Manage).await? {
+            return Ok(());
+        }
+        Err(EditError::detail(
+            403,
+            "only the branch owner or a project manager can do this",
+        ))
     }
 
     /// Create a branch pinned to the source's current content/schema revision
@@ -86,24 +183,14 @@ impl EditScope<'_> {
         source: Uuid,
         name: &str,
         base_content_revision: Option<&str>,
+        require_review: bool,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 160 || name.chars().any(char::is_control) {
             return Err(EditError::detail(422, "invalid branch name"));
         }
-        let state: Option<(String, Option<String>, String)> = sqlx::query_as(
-            "SELECT content_revision, schema_revision, lifecycle FROM spatial.data_sources
-             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
-        )
-        .bind(self.tx.organization_id())
-        .bind(self.project_id)
-        .bind(source)
-        .fetch_optional(&mut **self.tx.tx_mut())
-        .await
-        .map_err(db_error)?;
-        let (content, schema, lifecycle) =
-            state.ok_or_else(|| EditError::detail(404, "data source not found"))?;
+        let (content, schema, lifecycle) = self.branch_source(source).await?;
         if lifecycle != "active" {
             return Err(EditError::detail(422, "source is not editable"));
         }
@@ -115,9 +202,9 @@ impl EditScope<'_> {
         let now = Utc::now();
         sqlx::query(
             "INSERT INTO editing.data_branches(organization_id, project_id, id, source_id, name,
-                 base_content_revision, base_schema_revision, created_by, created_by_display,
-                 created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)",
+                 base_content_revision, base_schema_revision, created_by, owner_id,
+                 created_by_display, review_required, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11, $11)",
         )
         .bind(self.tx.organization_id())
         .bind(self.project_id)
@@ -128,6 +215,7 @@ impl EditScope<'_> {
         .bind(&schema)
         .bind(self.actor_id)
         .bind(self.display_name.chars().take(200).collect::<String>())
+        .bind(require_review)
         .bind(now)
         .execute(&mut **self.tx.tx_mut())
         .await
@@ -136,24 +224,32 @@ impl EditScope<'_> {
             "editing.branch_created",
             "data_branch",
             id,
-            json!({"source_id": source, "base_content_revision": base}),
+            json!({"source_id": source, "base_content_revision": base,
+                   "review_required": require_review}),
             now,
         )
         .await?;
         Ok(json!({"id": id, "source_id": source, "name": name,
                   "base_content_revision": base, "base_schema_revision": schema,
-                  "status": "open", "draft_revision": 1}))
+                  "status": "open", "draft_revision": 1,
+                  "review_required": require_review}))
     }
 
-    pub async fn list_branches(&mut self, source: Option<Uuid>) -> Result<Value, EditError> {
+    pub async fn list_branches(
+        &mut self,
+        source: Option<Uuid>,
+        include_archived: bool,
+    ) -> Result<Value, EditError> {
         self.authorize(Permission::Read).await?;
         let rows = sqlx::query(
             "SELECT id, source_id, name, base_content_revision, status, draft_revision,
-                    jsonb_array_length(operations) AS operation_count, created_by,
-                    created_by_display, created_at, updated_at, merged_changeset_id
+                    jsonb_array_length(operations) AS operation_count, created_by, owner_id,
+                    created_by_display, created_at, updated_at, merged_changeset_id,
+                    review_required, review_status, reviewer_user_id, archived_at
              FROM editing.data_branches
              WHERE organization_id=$1 AND project_id=$2 AND ($3::uuid IS NULL OR source_id=$3)
-               AND (created_by=$4 OR NOT $5)
+               AND ((created_by=$4 OR owner_id=$4) OR NOT $5)
+               AND ($6 OR archived_at IS NULL)
              ORDER BY updated_at DESC LIMIT 200",
         )
         .bind(self.tx.organization_id())
@@ -161,6 +257,7 @@ impl EditScope<'_> {
         .bind(source)
         .bind(self.actor_id)
         .bind(self.scoped)
+        .bind(include_archived)
         .fetch_all(&mut **self.tx.tx_mut())
         .await
         .map_err(db_error)?;
@@ -176,10 +273,15 @@ impl EditScope<'_> {
                     "draft_revision": r.try_get::<i32, _>("draft_revision")?,
                     "operation_count": r.try_get::<i32, _>("operation_count")?,
                     "created_by": r.try_get::<Uuid, _>("created_by")?,
+                    "owner_id": r.try_get::<Uuid, _>("owner_id")?,
                     "created_by_display": r.try_get::<String, _>("created_by_display")?,
                     "created_at": r.try_get::<chrono::DateTime<Utc>, _>("created_at")?,
                     "updated_at": r.try_get::<chrono::DateTime<Utc>, _>("updated_at")?,
                     "merged_changeset_id": r.try_get::<Option<Uuid>, _>("merged_changeset_id")?,
+                    "review_required": r.try_get::<bool, _>("review_required")?,
+                    "review_status": r.try_get::<String, _>("review_status")?,
+                    "reviewer_user_id": r.try_get::<Option<Uuid>, _>("reviewer_user_id")?,
+                    "archived_at": r.try_get::<Option<chrono::DateTime<Utc>>, _>("archived_at")?,
                 }))
             })
             .collect::<Result<Vec<_>, _>>()
@@ -194,10 +296,16 @@ impl EditScope<'_> {
                   "base_content_revision": b.base_content_revision,
                   "base_schema_revision": b.base_schema_revision, "status": b.status,
                   "draft_revision": b.draft_revision, "operations": b.operations,
-                  "created_by": b.created_by, "merged_changeset_id": b.merged_changeset_id}))
+                  "created_by": b.created_by, "owner_id": b.owner_id,
+                  "merged_changeset_id": b.merged_changeset_id,
+                  "review_required": b.review_required, "review_status": b.review_status,
+                  "reviewer_user_id": b.reviewer,
+                  "reviewed_draft_revision": b.reviewed_draft_revision,
+                  "reviewed_content_revision": b.reviewed_content_revision}))
     }
 
-    /// Replace the draft (author only), under the reviewed draft revision.
+    /// Replace the draft (owner only), under the reviewed draft revision.
+    /// The draft changes, so any review of the previous draft is cleared.
     pub async fn save_branch(
         &mut self,
         branch: Uuid,
@@ -206,12 +314,7 @@ impl EditScope<'_> {
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
-        if b.created_by != self.actor_id {
-            return Err(EditError::detail(
-                403,
-                "only the branch author can change its draft",
-            ));
-        }
+        self.require_owner(&b)?;
         if b.status != "open" {
             return Err(EditError::detail(409, "branch is not open"));
         }
@@ -223,10 +326,11 @@ impl EditScope<'_> {
             return Err(EditError::detail(422, "branch draft exceeds 4 MiB"));
         }
         let next = b.draft_revision + 1;
-        sqlx::query(
-            "UPDATE editing.data_branches SET operations=$4, draft_revision=$5, updated_at=now()
-             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
-        )
+        sqlx::query(&format!(
+            "UPDATE editing.data_branches SET operations=$4, draft_revision=$5, {RESET_REVIEW},
+                 updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3"
+        ))
         .bind(self.tx.organization_id())
         .bind(self.project_id)
         .bind(branch)
@@ -253,9 +357,293 @@ impl EditScope<'_> {
         Ok(json!({"id": branch, "operations": ops.len(), "report": report}))
     }
 
+    /// Re-pin the draft onto the current source revision. Only when no
+    /// intervening changeset touched a draft feature, the schema is unchanged
+    /// and the independent-features history/geometry proof passes; otherwise
+    /// a 409 keeps the branch (and its draft) exactly as it was. The caller
+    /// names the target revision it reviewed, so a source that moved since the
+    /// compare is refused. Merge repeats every commit check.
+    pub async fn update_branch_base(
+        &mut self,
+        branch: Uuid,
+        expected_draft_revision: i32,
+        expected_current_content_revision: &str,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        let b = self.load_branch(branch, true).await?;
+        self.require_owner(&b)?;
+        if b.status != "open" {
+            return Err(EditError::detail(409, "branch is not open"));
+        }
+        if b.draft_revision != expected_draft_revision {
+            return Err(EditError::detail(409, "branch draft changed; reload it"));
+        }
+        let (content, schema, lifecycle) = self.branch_source(b.source_id).await?;
+        if lifecycle != "active" {
+            return Err(EditError::detail(422, "source is not editable"));
+        }
+        if content != expected_current_content_revision {
+            return Err(
+                EditError::conflict(
+                    "BRANCH_TARGET_ADVANCED",
+                    "the source changed since it was compared; compare again",
+                )
+                .with_details(json!({"current_content_revision": content})),
+            );
+        }
+        if b.base_content_revision == content {
+            return Ok(json!({"id": branch, "draft_revision": b.draft_revision,
+                             "base_content_revision": content, "changed": false}));
+        }
+        if b.base_schema_revision != schema {
+            return Err(EditError::conflict(
+                "BRANCH_SCHEMA_CHANGED",
+                "the source schema changed since the branch base; review field identities",
+            )
+            .with_details(json!({"current_content_revision": content,
+                                 "draft_preserved": true})));
+        }
+        let ops = b.operations.as_array().cloned().unwrap_or_default();
+        if ops.is_empty() {
+            return Err(EditError::detail(422, "branch has no operations"));
+        }
+        let report = self
+            .conflict_rebase(b.source_id, &b.base_content_revision, &ops)
+            .await?;
+        if report["has_conflicts"].as_bool() != Some(false) {
+            return Err(
+                EditError::conflict(
+                    "BRANCH_REBASE_CONFLICT",
+                    "the branch conflicts with intervening changes; resolve them in the draft",
+                )
+                .with_details(json!({"current_content_revision": content,
+                                     "conflicts": report["conflicts"],
+                                     "draft_preserved": true})),
+            );
+        }
+        // Geometry/topology and constraint proof of the unchanged draft.
+        self.prove_features_rebase(
+            b.source_id,
+            CommitRequest {
+                operation_id: format!("branch-repin-{branch}"),
+                base_content_revision: b.base_content_revision.clone(),
+                base_schema_revision: schema.clone(),
+                acknowledge_native_crs: None,
+                summary: String::new(),
+                operations: decode_operations(&b.operations)?,
+            },
+        )
+        .await?;
+        let next = b.draft_revision + 1;
+        sqlx::query(&format!(
+            "UPDATE editing.data_branches SET base_content_revision=$4, base_schema_revision=$5,
+                 rebased_from_content_revision=$6, draft_revision=$7, {RESET_REVIEW},
+                 updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3"
+        ))
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(&content)
+        .bind(&schema)
+        .bind(&b.base_content_revision)
+        .bind(next)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_rebased",
+            "data_branch",
+            branch,
+            json!({"from_content_revision": b.base_content_revision,
+                   "to_content_revision": content, "draft_revision": next}),
+            Utc::now(),
+        )
+        .await?;
+        Ok(json!({"id": branch, "draft_revision": next,
+                  "base_content_revision": content, "changed": true}))
+    }
+
+    /// Ask a current unrestricted editor, other than the owner/author, to
+    /// review exactly this draft. Review becomes mandatory for the branch.
+    pub async fn request_branch_review(
+        &mut self,
+        branch: Uuid,
+        expected_draft_revision: i32,
+        reviewer: Uuid,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        let b = self.load_branch(branch, true).await?;
+        self.require_owner(&b)?;
+        if b.status != "open" {
+            return Err(EditError::detail(409, "branch is not open"));
+        }
+        if b.draft_revision != expected_draft_revision {
+            return Err(EditError::detail(409, "branch draft changed; reload it"));
+        }
+        if b.operations.as_array().is_none_or(Vec::is_empty) {
+            return Err(EditError::detail(422, "branch has no operations"));
+        }
+        if reviewer == b.owner_id || reviewer == b.created_by {
+            return Err(EditError::validation(
+                "INVALID_REVIEWER",
+                "the reviewer must be independent of the branch author",
+            ));
+        }
+        if !self.eligible().await?.iter().any(|(id, _)| *id == reviewer) {
+            return Err(EditError::validation(
+                "INVALID_REVIEWER",
+                "reviewer must have current unrestricted project edit eligibility",
+            ));
+        }
+        sqlx::query(
+            "UPDATE editing.data_branches SET review_required=true, review_status='pending',
+                 reviewer_user_id=$4, reviewed_draft_revision=$5, reviewed_content_revision=NULL,
+                 review_note='', reviewed_at=NULL, updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(reviewer)
+        .bind(expected_draft_revision)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_review_requested",
+            "data_branch",
+            branch,
+            json!({"reviewer_user_id": reviewer, "draft_revision": expected_draft_revision}),
+            Utc::now(),
+        )
+        .await?;
+        Ok(json!({"id": branch, "review_status": "pending", "reviewer_user_id": reviewer,
+                  "draft_revision": expected_draft_revision}))
+    }
+
+    /// The assigned reviewer decides on the exact draft; an approval records
+    /// the target revision it was given against.
+    pub async fn decide_branch_review(
+        &mut self,
+        branch: Uuid,
+        decision: &str,
+        note: &str,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        if !matches!(decision, "approved" | "changes_requested") {
+            return Err(EditError::validation(
+                "VALIDATION_ERROR",
+                "decision must be 'approved' or 'changes_requested'",
+            ));
+        }
+        let note = clean_note(note)?;
+        if self.credential_id.is_some() {
+            return Err(EditError::forbidden(
+                "FORBIDDEN",
+                "only the assigned current reviewer may decide",
+            ));
+        }
+        let b = self.load_branch(branch, true).await?;
+        if b.reviewer != Some(self.actor_id)
+            || b.owner_id == self.actor_id
+            || b.created_by == self.actor_id
+        {
+            return Err(EditError::forbidden(
+                "FORBIDDEN",
+                "only the assigned current reviewer may decide",
+            ));
+        }
+        if b.status != "open" || b.review_status != "pending" {
+            return Err(EditError::conflict(
+                "REVIEW_ALREADY_DECIDED",
+                "no pending review on an open branch",
+            ));
+        }
+        let actor = self.actor_id;
+        if !self.eligible().await?.iter().any(|(id, _)| *id == actor) {
+            return Err(EditError::forbidden(
+                "FORBIDDEN",
+                "reviewer lost unrestricted project edit eligibility",
+            ));
+        }
+        if b.reviewed_draft_revision != Some(b.draft_revision) {
+            return Err(EditError::conflict(
+                "BRANCH_REVIEW_STALE",
+                "the draft changed after the review was requested",
+            ));
+        }
+        let (content, _, _) = self.branch_source(b.source_id).await?;
+        sqlx::query(
+            "UPDATE editing.data_branches SET review_status=$4, reviewed_content_revision=$5,
+                 review_note=$6, reviewed_at=now(), updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(decision)
+        .bind(&content)
+        .bind(&note)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_review_decided",
+            "data_branch",
+            branch,
+            json!({"decision": decision, "draft_revision": b.draft_revision,
+                   "reviewed_content_revision": content}),
+            Utc::now(),
+        )
+        .await?;
+        Ok(json!({"id": branch, "review_status": decision,
+                  "reviewed_content_revision": content}))
+    }
+
+    /// Terminal rejection by the assigned reviewer or a project manager.
+    pub async fn reject_branch(&mut self, branch: Uuid, note: &str) -> Result<(), EditError> {
+        self.authorize(Permission::Edit).await?;
+        let note = clean_note(note)?;
+        let b = self.load_branch(branch, true).await?;
+        if b.status != "open" {
+            return Err(EditError::detail(409, "branch is not open"));
+        }
+        let assigned = b.reviewer == Some(self.actor_id)
+            && b.review_status == "pending"
+            && self.credential_id.is_none();
+        if !assigned && !self.granted(Permission::Manage).await? {
+            return Err(EditError::detail(
+                403,
+                "only the assigned reviewer or a project manager can reject",
+            ));
+        }
+        sqlx::query(
+            "UPDATE editing.data_branches SET status='rejected', rejected_at=now(),
+                 review_note=$4, updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(&note)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_rejected",
+            "data_branch",
+            branch,
+            json!({"draft_revision": b.draft_revision}),
+            Utc::now(),
+        )
+        .await
+    }
+
     pub async fn close_branch(&mut self, branch: Uuid) -> Result<(), EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
+        self.require_owner_or_manager(&b).await?;
         if b.status != "open" {
             return Err(EditError::detail(409, "branch is not open"));
         }
@@ -279,12 +667,130 @@ impl EditScope<'_> {
         .await
     }
 
+    /// Reopen a closed or rejected branch. The draft revision advances and the
+    /// review is cleared; the base is re-checked when the branch next merges.
+    pub async fn reopen_branch(&mut self, branch: Uuid) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        let b = self.load_branch(branch, true).await?;
+        self.require_owner_or_manager(&b).await?;
+        if !matches!(b.status.as_str(), "closed" | "rejected") {
+            return Err(EditError::detail(409, "only a closed or rejected branch reopens"));
+        }
+        let (_, _, lifecycle) = self.branch_source(b.source_id).await?;
+        if lifecycle != "active" {
+            return Err(EditError::detail(422, "source is not editable"));
+        }
+        let next = b.draft_revision + 1;
+        sqlx::query(&format!(
+            "UPDATE editing.data_branches SET status='open', closed_at=NULL, rejected_at=NULL,
+                 archived_at=NULL, draft_revision=$4, {RESET_REVIEW}, updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3"
+        ))
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(next)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_reopened",
+            "data_branch",
+            branch,
+            json!({"from_status": b.status, "draft_revision": next}),
+            Utc::now(),
+        )
+        .await?;
+        Ok(json!({"id": branch, "status": "open", "draft_revision": next}))
+    }
+
+    /// Hide a finished branch from the default list. Nothing is deleted:
+    /// history, receipt link and audit are retained.
+    pub async fn archive_branch(&mut self, branch: Uuid) -> Result<(), EditError> {
+        self.authorize(Permission::Edit).await?;
+        let b = self.load_branch(branch, true).await?;
+        self.require_owner_or_manager(&b).await?;
+        if b.status == "open" {
+            return Err(EditError::detail(409, "close or merge the branch before archiving"));
+        }
+        sqlx::query(
+            "UPDATE editing.data_branches SET archived_at=COALESCE(archived_at, now()),
+                 updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_archived",
+            "data_branch",
+            branch,
+            json!({"status": b.status}),
+            Utc::now(),
+        )
+        .await
+    }
+
+    /// Hand an open branch to another unrestricted editor (project manager
+    /// only). Ownership never widens access: the new owner is checked, the
+    /// review is cleared and the change is audited.
+    pub async fn transfer_branch(
+        &mut self,
+        branch: Uuid,
+        new_owner: Uuid,
+    ) -> Result<Value, EditError> {
+        self.authorize(Permission::Edit).await?;
+        if !self.granted(Permission::Manage).await? {
+            return Err(EditError::detail(
+                403,
+                "only a project manager can transfer a branch",
+            ));
+        }
+        let b = self.load_branch(branch, true).await?;
+        if b.status != "open" {
+            return Err(EditError::detail(409, "branch is not open"));
+        }
+        if !self.eligible().await?.iter().any(|(id, _)| *id == new_owner) {
+            return Err(EditError::validation(
+                "INVALID_OWNER",
+                "the new owner must have current unrestricted project edit eligibility",
+            ));
+        }
+        sqlx::query(&format!(
+            "UPDATE editing.data_branches SET owner_id=$4, {RESET_REVIEW}, updated_at=now()
+             WHERE organization_id=$1 AND project_id=$2 AND id=$3"
+        ))
+        .bind(self.tx.organization_id())
+        .bind(self.project_id)
+        .bind(branch)
+        .bind(new_owner)
+        .execute(&mut **self.tx.tx_mut())
+        .await
+        .map_err(db_error)?;
+        self.audit_project(
+            "editing.branch_transferred",
+            "data_branch",
+            branch,
+            json!({"from_owner": b.owner_id, "to_owner": new_owner}),
+            Utc::now(),
+        )
+        .await?;
+        Ok(json!({"id": branch, "owner_id": new_owner}))
+    }
+
     /// Merge through the normal commit. Same request and receipt on retry.
+    /// `rebase` names a negotiated profile (candidate builds only); a reviewed
+    /// branch rebases only while the target is still the revision the
+    /// reviewer approved, so approval never covers unseen content.
     pub async fn merge_branch(
         &mut self,
         branch: Uuid,
         expected_draft_revision: i32,
         summary: &str,
+        rebase: Option<&str>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
@@ -302,9 +808,38 @@ impl EditScope<'_> {
         if b.status != "open" {
             return Err(EditError::detail(409, "branch is not open"));
         }
+        if rebase.is_some_and(|p| p != ATTRIBUTE_REBASE_V1 && p != FEATURE_REBASE_V1) {
+            return Err(EditError::InvalidRequest);
+        }
         let operations = decode_operations(&b.operations)?;
         if operations.is_empty() {
             return Err(EditError::detail(422, "branch has no operations"));
+        }
+        if b.review_required {
+            let manager = b.owner_id != self.actor_id
+                && b.reviewer != Some(self.actor_id)
+                && self.granted(Permission::Manage).await?;
+            review_gate(&b, self.actor_id, manager)?;
+            let reviewer = b.reviewer.ok_or_else(|| {
+                EditError::Internal("approved branch without reviewer".to_owned())
+            })?;
+            // The approver must still hold the authority they exercised.
+            if !self.eligible().await?.iter().any(|(id, _)| *id == reviewer) {
+                return Err(EditError::conflict(
+                    "BRANCH_REVIEW_AUTHORITY_CHANGED",
+                    "the reviewer no longer has review authority; request a new review",
+                ));
+            }
+            if rebase.is_some() {
+                let (content, _, _) = self.branch_source(b.source_id).await?;
+                if b.reviewed_content_revision.as_deref() != Some(content.as_str()) {
+                    return Err(EditError::conflict(
+                        "BRANCH_REVIEW_STALE",
+                        "the source changed after approval; request a new review",
+                    )
+                    .with_details(json!({"current_content_revision": content})));
+                }
+            }
         }
         let request = CommitRequest {
             operation_id: format!("branch-merge-{branch}-{}", b.draft_revision),
@@ -314,7 +849,17 @@ impl EditScope<'_> {
             summary: summary.chars().take(500).collect(),
             operations,
         };
-        let changeset = self.commit_changeset(b.source_id, request).await?;
+        let changeset = match rebase {
+            Some(ATTRIBUTE_REBASE_V1) => {
+                self.commit_changeset_rebase_attributes_v1(b.source_id, request)
+                    .await?
+            }
+            Some(_) => {
+                self.commit_changeset_rebase_features_v1(b.source_id, request)
+                    .await?
+            }
+            None => self.commit_changeset(b.source_id, request).await?,
+        };
         let changeset_id = changeset
             .get("id")
             .and_then(Value::as_str)
@@ -337,7 +882,8 @@ impl EditScope<'_> {
             "editing.branch_merged",
             "data_branch",
             branch,
-            json!({"changeset_id": changeset_id, "draft_revision": b.draft_revision}),
+            json!({"changeset_id": changeset_id, "draft_revision": b.draft_revision,
+                   "rebase_policy": rebase, "reviewer_user_id": b.reviewer}),
             Utc::now(),
         )
         .await?;
@@ -352,6 +898,25 @@ impl EditScope<'_> {
 mod tests {
     use super::*;
 
+    fn branch() -> Branch {
+        Branch {
+            source_id: Uuid::nil(),
+            base_content_revision: "a".repeat(64),
+            base_schema_revision: Some("b".repeat(64)),
+            status: "open".to_owned(),
+            operations: json!([]),
+            draft_revision: 3,
+            created_by: Uuid::from_u128(1),
+            owner_id: Uuid::from_u128(1),
+            merged_changeset_id: None,
+            review_required: true,
+            reviewer: Some(Uuid::from_u128(2)),
+            review_status: "approved".to_owned(),
+            reviewed_draft_revision: Some(3),
+            reviewed_content_revision: Some("a".repeat(64)),
+        }
+    }
+
     #[test]
     fn draft_operations_use_the_commit_operation_contract() {
         let ok = json!([{"op_type":"update","feature_id":"f1","properties":{"a":1}}]);
@@ -365,5 +930,41 @@ mod tests {
         }
         let many = Value::Array(vec![json!({"op_type":"delete","feature_id":"f"}); 2001]);
         assert!(decode_operations(&many).is_err());
+    }
+
+    #[test]
+    fn reviewed_branch_merges_only_with_a_current_approval() {
+        let (owner, reviewer, stranger) = (
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            Uuid::from_u128(9),
+        );
+        let b = branch();
+        assert!(review_gate(&b, owner, false).is_ok());
+        assert!(review_gate(&b, reviewer, false).is_ok());
+        assert!(review_gate(&b, stranger, true).is_ok());
+        assert!(review_gate(&b, stranger, false).is_err());
+
+        let mut edited = branch();
+        edited.draft_revision = 4; // draft saved after the approval
+        assert!(review_gate(&edited, owner, false).is_err());
+        let mut pending = branch();
+        pending.review_status = "pending".to_owned();
+        assert!(review_gate(&pending, owner, false).is_err());
+        let mut changes = branch();
+        changes.review_status = "changes_requested".to_owned();
+        assert!(review_gate(&changes, owner, false).is_err());
+
+        let mut open_policy = branch();
+        open_policy.review_required = false;
+        open_policy.review_status = "none".to_owned();
+        assert!(review_gate(&open_policy, stranger, false).is_ok());
+    }
+
+    #[test]
+    fn notes_are_bounded_text() {
+        assert_eq!(clean_note("  ok  ").unwrap(), "ok");
+        assert!(clean_note(&"x".repeat(501)).is_err());
+        assert!(clean_note("bad\u{7}").is_err());
     }
 }
