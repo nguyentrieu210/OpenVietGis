@@ -759,8 +759,9 @@ fn raw_join(t: &[Tok]) -> String {
 
 // ---------------------------------------------------------------- candidates
 
-/// Decorated `def`s: `@x.get(...)` (apps/api) and `@mcp.tool(...)` (apps/mcp), plus
-/// the two literal MCP registries of `workspace_tools.py` / `advanced_tools.py`.
+/// Decorated `def`s: `@x.get(...)` (apps/api) and `@mcp.tool(...)` (apps/mcp). The static
+/// `tool(...)` / `TOOLS = {...}` registries of the retired `workspace_tools.py` and
+/// `advanced_tools.py` are gone with those files; MCP tools now come from `mcp_rust_candidates`.
 pub fn python_candidates(source: &str, path: &str) -> Result<Vec<Row>, (usize, String)> {
     let lines = lex(source)?;
     let mut rows: Vec<Row> = Vec::new();
@@ -788,41 +789,6 @@ pub fn python_candidates(source: &str, path: &str) -> Result<Vec<Row>, (usize, S
             }
         }
         pending.clear();
-    }
-    if path == "apps/mcp/workspace_tools.py" {
-        for line in &lines {
-            for (i, tok) in line.iter().enumerate() {
-                let called = tok.is(K::Name, "tool") && line.get(i + 1).is_some_and(|t| t.op("("));
-                let prev_ok = i == 0 || !(line[i - 1].op(".") || line[i - 1].is(K::Name, "def"));
-                if !(called && prev_ok) {
-                    continue;
-                }
-                let strings: Vec<&Tok> =
-                    line[i + 2..].iter().take_while(|t| t.k == K::Str).collect();
-                let after = line.get(i + 2 + strings.len());
-                let plain = !strings.is_empty()
-                    && strings.iter().all(|t| !t.prefix.contains(['f', 'b']))
-                    && after.is_some_and(|t| t.op(",") || t.op(")"));
-                if plain {
-                    let key: String = strings
-                        .iter()
-                        .map(|t| decode_literal(&t.s, t.prefix.contains('r')))
-                        .collect();
-                    rows.push(Row {
-                        kind: "mcp_tool",
-                        path: path.to_owned(),
-                        line: tok.line,
-                        name: key,
-                        detail: "static wrapper registration".to_owned(),
-                    });
-                }
-            }
-        }
-    }
-    if path == "apps/mcp/advanced_tools.py" {
-        for line in &lines {
-            registry_rows(line, path, &mut rows);
-        }
     }
     rows.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
     Ok(rows)
@@ -880,58 +846,6 @@ fn decorator_row(decorator: &[Tok], function: &str, path: &str) -> Option<Row> {
             format!("{method} {route}")
         },
     })
-}
-
-/// `TOOLS = { "key": ..., ... }` (plain assignment of a dict display).
-fn registry_rows(line: &[Tok], path: &str, rows: &mut Vec<Row>) {
-    let mut open = None;
-    for i in 0..line.len().saturating_sub(2) {
-        if line[i].is(K::Name, "TOOLS") && line[i + 1].op("=") && line[i + 2].op("{") {
-            open = Some(i + 2);
-            break;
-        }
-    }
-    let Some(open) = open else { return };
-    let Some(close) = matching(line, open) else {
-        return;
-    };
-    if close != line.len() - 1 {
-        return;
-    }
-    let inner = &line[open + 1..close];
-    // A dict comprehension is not a `Dict` node.
-    let mut depth = 0i32;
-    for tok in inner {
-        if tok.k == K::Op {
-            match tok.s.as_str() {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => depth -= 1,
-                _ => {}
-            }
-        } else if depth == 0 && tok.is(K::Name, "for") {
-            return;
-        }
-    }
-    for entry in split_args(inner) {
-        let strings: Vec<&Tok> = entry.iter().take_while(|t| t.k == K::Str).collect();
-        if strings.is_empty()
-            || strings.iter().any(|t| t.prefix.contains(['f', 'b']))
-            || !entry.get(strings.len()).is_some_and(|t| t.op(":"))
-        {
-            continue;
-        }
-        let key: String = strings
-            .iter()
-            .map(|t| decode_literal(&t.s, t.prefix.contains('r')))
-            .collect();
-        rows.push(Row {
-            kind: "mcp_tool",
-            path: path.to_owned(),
-            line: strings[0].line,
-            name: key,
-            detail: "static TOOLS registry".to_owned(),
-        });
-    }
 }
 
 /// `str.splitlines()` after universal-newline translation.
@@ -1306,14 +1220,14 @@ mod tests {
     }
 
     #[test]
-    fn mcp_decorator_and_wrapper() {
+    fn mcp_decorator() {
         let rows = python_candidates(
-            "@mcp.tool()\ndef gis_one(): pass\ntool(\"gis_two\", Model)\n",
-            "apps/mcp/workspace_tools.py",
+            "@mcp.tool()\ndef gis_one(): pass\n",
+            "apps/mcp/example_tools.py",
         )
         .unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["gis_one", "gis_two"]);
+        assert_eq!(names, ["gis_one"]);
     }
 
     #[test]
@@ -1332,16 +1246,6 @@ mod tests {
         let ro = "        ro_tool(\"gis_get_project\", \"d\", json!({}), &[]),\n";
         assert_eq!(mcp_rust_candidates(ro, "apps/mcp-rust/src/gis_client.rs")[0].name, "gis_get_project");
         assert!(mcp_rust_candidates(ro, "apps/mcp-rust/src/other.rs").is_empty());
-    }
-
-    #[test]
-    fn mcp_literal_registry() {
-        let rows = python_candidates(
-            "TOOLS = {\"gis_example\": (Model, \"example\")}\n",
-            "apps/mcp/advanced_tools.py",
-        )
-        .unwrap();
-        assert_eq!(rows[0].name, "gis_example");
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod http_mini;
 mod keycloak_redirect;
 mod local_gate;
 mod navigation;
+mod postgis_tests;
 mod product_inventory;
 mod qa_fixtures;
 mod r015_drill;
@@ -63,6 +64,7 @@ const COMMANDS: &[(&str, &str, Handler)] = &[
     ("ci-focus", "tools/ci_focus.py", ci_focus::run),
     ("navigation-smoke", "infra/navigation/smoke.py", navigation::run),
     ("run-with-test-database", "tools/run_with_test_database.py + test_database.py", testdb::run),
+    ("spec085-postgis-tests", "ignored SPEC 085 PostGIS suites on a migrated test database (new)", postgis_tests::run),
     ("reset-dev", "tools/reset_dev.py", reset_dev::run),
     ("seed-identity-e2e", "tools/seed_identity_e2e.py", seed_identity::run),
     ("configure-keycloak-e2e-redirect", "tools/configure_keycloak_e2e_redirect.py", keycloak_redirect::run),

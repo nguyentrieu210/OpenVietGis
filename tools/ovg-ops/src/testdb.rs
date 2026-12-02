@@ -272,6 +272,50 @@ pub fn assert_destructive_allowed(
             compose_port.map_or("none".to_owned(), |port| port.to_string())
         ));
     };
+    confirm_destructive(database, port, get)
+}
+
+/// Scratch databases of the SPEC 085 PostGIS suites (spec085_migration_runner and the
+/// project round trip downgrade an empty database): `ovg085_scratch_<name>` on the dev test
+/// compose port only, no query parameters, and the same exact confirmation and CI opt-in as
+/// every other destructive action.
+pub const SCRATCH_DATABASE_PREFIX: &str = "ovg085_scratch_";
+pub const SCRATCH_PORT: u32 = 54330;
+
+pub fn assert_scratch_destructive_allowed(
+    url: &DbUrl,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let database = url.database.as_deref().unwrap_or("");
+    let suffix = database.strip_prefix(SCRATCH_DATABASE_PREFIX).unwrap_or("");
+    let name_ok = !suffix.is_empty()
+        && suffix.len() <= 40
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    if !matches!(url.driver.as_str(), "postgresql" | "postgresql+psycopg")
+        || url.has_query
+        || !matches!(url.host.as_deref(), Some("localhost" | "127.0.0.1"))
+        || !name_ok
+    {
+        return Err(format!(
+            "Refusing reset: a scratch database must be a plain loopback URL naming {SCRATCH_DATABASE_PREFIX}<name> (lower-case letters, digits, underscore)"
+        ));
+    }
+    if url.port != Some(SCRATCH_PORT) {
+        return Err(format!(
+            "Refusing reset: scratch databases live on the dev test compose port ({SCRATCH_PORT})"
+        ));
+    }
+    confirm_destructive(database, SCRATCH_PORT, get)
+}
+
+/// CI opt-in and the exact `OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port>` confirmation.
+fn confirm_destructive(
+    database: &str,
+    port: u32,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
     // A confirmation variable exported in a CI job (or inherited from a shared runner
     // environment) must not be enough on its own: CI also needs an explicit opt-in.
     let in_ci = get("CI").is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"));
