@@ -5,6 +5,13 @@ import type {MapHandle,RenderSessionHandle} from "@maplibre/native-ffi";
 
 export const nativeWebGpuAvailable=()=>import.meta.env.VITE_OVG_NATIVE_WEBGPU==="1"&&globalThis.crossOriginIsolated&&"gpu" in navigator;
 export type NativeCamera={longitude:number;latitude:number;zoom:number;bearing:number;pitch:number};
+export async function loadNativeWebGpu(){
+ if(!nativeWebGpuAvailable())throw Error("NATIVE_WEBGPU_NOT_AVAILABLE");
+ const api=await import("@maplibre/native-ffi");
+ await api.loadModule(new URL(import.meta.env.BASE_URL+"native-maplibre/maplibre_native_ffi.mjs",location.origin));
+ if(!(api.supportedRenderBackendMask()&api.RenderBackendFlag.webGpu))throw Error("NATIVE_WEBGPU_BACKEND_REQUIRED");
+ return api;
+}
 export async function renderNativeQueryPage(features:readonly Feature[],camera:NativeCamera,signal:AbortSignal):Promise<ImageData>{
  signal.throwIfAborted();
  if(!nativeWebGpuAvailable())throw Error("NATIVE_WEBGPU_NOT_AVAILABLE");
@@ -26,9 +33,7 @@ export async function renderNativeQueryPage(features:readonly Feature[],camera:N
   try{return await Promise.race([cancellation,start()])}
   finally{signal.removeEventListener("abort",abort);clearTimeout(timer)}
  };
- const api=await timed(()=>import("@maplibre/native-ffi"));
- await timed(()=>api.loadModule(new URL(import.meta.env.BASE_URL+"native-maplibre/maplibre_native_ffi.mjs",location.origin)));
- if(!(api.supportedRenderBackendMask()&api.RenderBackendFlag.webGpu))throw Error("NATIVE_WEBGPU_BACKEND_REQUIRED");
+ const api=await timed(loadNativeWebGpu);
  // A late-created runtime must not survive cancellation.
  let runtime:Awaited<ReturnType<typeof api.RuntimeHandle.create>>;
  let pendingRuntime:ReturnType<typeof api.RuntimeHandle.create>|undefined;

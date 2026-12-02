@@ -16,13 +16,15 @@ Source integration, not hardware or production qualification.
   The interactive editing renderer is unchanged.
 - `native-cubecl` with `native-ogr`: native GeoTIFF sample reading also computes
   display samples on CubeCL/WGPU; raw values and georeferencing remain unchanged.
-- `VITE_OVG_NATIVE_WEBGPU=1`: packages the pinned MapLibre Native FFI WebGPU WASM,
-  offers a read-only renderer of an authorized local query page, and supplies
-  isolation headers in the dedicated Vite server/preview. With this variable set,
-  `pnpm build:desktop` also applies the Tauri isolation profile via cargo-tauri
-  2.4 or later. Requires WebGPU and cross-origin isolation. Keep the isolation
-  headers scoped to this profile and the Vite lab. This profile enables the
-  query-page renderer while MapLibre GL JS serves Workbench editing and picking.
+- `VITE_OVG_NATIVE_WEBGPU=1` packages the pinned MapLibre Native FFI WebGPU WASM.
+  The Desktop Workbench presents authorized local MLT vector layers on its
+  map canvas and picks features by stable ID. It shares the revision-scoped
+  tile scheduler, camera, feature reader and edit state with MapLibre GL JS.
+  The compatible renderer supplies raster and MVT views and resumes the
+  viewport on unsupported bounds, GPU loss or a failed native surface.
+  With this variable set, `pnpm build:desktop` applies the Tauri isolation
+  profile via cargo-tauri 2.4 or later. Keep the isolation headers scoped to
+  this profile and the Vite lab.
 - Linux COLMAP sparse: `OVG_PHOTO_SPARSE_DEVICE=cuda` selects the existing
   digest-pinned rootless CDI runner for CUDA feature extraction/matching and
   sparse mapping; the host must provide the existing approved CUDA image,
