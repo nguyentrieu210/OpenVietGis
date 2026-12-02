@@ -508,6 +508,7 @@ impl EditScope<'_> {
                 base_content_revision: b.base_content_revision.clone(),
                 base_schema_revision: schema.clone(),
                 acknowledge_native_crs: acknowledge,
+                lease_token: None,
                 summary: String::new(),
                 operations: decode_operations(&b.operations)?,
             },
@@ -943,6 +944,7 @@ impl EditScope<'_> {
             base_content_revision: b.base_content_revision,
             base_schema_revision: b.base_schema_revision,
             acknowledge_native_crs: acknowledge,
+            lease_token: None,
             summary: summary.chars().take(500).collect(),
             operations,
         };

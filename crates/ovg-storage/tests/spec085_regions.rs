@@ -454,3 +454,82 @@ async fn assignment_view_lists_only_the_callers_work_and_never_the_boundary() {
     let nobody = regions::mine(&mut tx, f.a.org, f.a.project, Uuid::new_v4()).await.unwrap();
     assert!(nobody["items"].as_array().unwrap().is_empty());
 }
+
+async fn permission_epoch(f: &Fixture) -> i64 {
+    let mut tx = f.admin(&f.a).await;
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT permission_epoch FROM integration_hub.project_event_counters
+                           WHERE organization_id=$1 AND project_id=$2), 1)",
+    )
+    .bind(f.a.org)
+    .bind(f.a.project)
+    .fetch_one(&mut **tx.tx_mut())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
+async fn boundary_change_moves_linked_rules_and_bumps_the_permission_epoch() {
+    let f = fixture().await;
+    let region = f.create(&f.a, &unique("moves"), square(30.0, 5.0, 1.0)).await.unwrap();
+    let mut tx = f.admin(&f.a).await;
+    let actor = Actor { id: f.a.admin, display: "admin" };
+    let grant: RegionGrantInput = serde_json::from_value(
+        json!({"user_id": f.member, "layer_id": f.layer, "actions": ["read"]}),
+    )
+    .unwrap();
+    let rule = regions::grant(&mut tx, f.a.org, f.a.project, region, &actor, &grant).await.unwrap();
+    tx.commit().await.unwrap();
+
+    // A rename (no boundary change) moves no rule and leaves the epoch alone.
+    let epoch = permission_epoch(&f).await;
+    f.update(&f.a, region, json!({"expected_boundary_revision": 1, "name": "renamed"}))
+        .await
+        .unwrap();
+    assert_eq!(permission_epoch(&f).await, epoch);
+
+    // A boundary change re-points the rule to the new boundary and revision, and bumps the
+    // epoch so offline packages revalidate; the audit event counts the moved rule.
+    assert_eq!(
+        f.update(&f.a, region, json!({"expected_boundary_revision": 1, "boundary": square(30.0, 5.0, 2.0)}))
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(permission_epoch(&f).await > epoch, "linked rules moved: the epoch must advance");
+    let mut tx = f.admin(&f.a).await;
+    let (revision, same_shape): (i32, bool) = sqlx::query_as(
+        "SELECT g.region_revision, ST_Equals(g.region, r.boundary)
+         FROM gis_access.rules g JOIN gis_access.regions r
+           ON r.organization_id=g.organization_id AND r.project_id=g.project_id AND r.id=g.region_id
+         WHERE g.organization_id=$1 AND g.project_id=$2 AND g.id=$3",
+    )
+    .bind(f.a.org)
+    .bind(f.a.project)
+    .bind(rule)
+    .fetch_one(&mut **tx.tx_mut())
+    .await
+    .unwrap();
+    assert_eq!(revision, 2);
+    assert!(same_shape, "the rule's spatial condition is the new boundary");
+    let moved: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'rules_moved' FROM audit.audit_events
+         WHERE organization_id=$1 AND resource_id=$2 AND action='gis_access.region_updated'
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(f.a.org)
+    .bind(region)
+    .fetch_one(&mut **tx.tx_mut())
+    .await
+    .unwrap();
+    assert_eq!(moved.as_deref(), Some("1"));
+
+    // A region with no linked rule changes its boundary without touching the epoch.
+    let bare = f.create(&f.a, &unique("bare"), square(35.0, 5.0, 1.0)).await.unwrap();
+    let epoch = permission_epoch(&f).await;
+    f.update(&f.a, bare, json!({"expected_boundary_revision": 1, "boundary": square(35.0, 5.0, 2.0)}))
+        .await
+        .unwrap();
+    assert_eq!(permission_epoch(&f).await, epoch);
+}

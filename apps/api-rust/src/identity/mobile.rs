@@ -715,6 +715,7 @@ async fn mobile_commit(
             base_content_revision: body.base_content_revision,
             base_schema_revision: Some(body.base_schema_revision),
             acknowledge_native_crs: None,
+            lease_token: None,
             summary: "Mobile online edit".into(),
             operations: body.operations,
         },
