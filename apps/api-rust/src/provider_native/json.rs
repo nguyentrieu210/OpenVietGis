@@ -6,7 +6,7 @@
 
 /// Python `str`. Lone surrogate code units map to U+10F800..U+10FFFF with
 /// `lone` set, so equality with any valid Unicode text is always false.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PyStr {
     pub s: String,
     pub lone: bool,
@@ -114,6 +114,9 @@ impl Parser<'_> {
         }
         self.i += 1;
         let mut items: Vec<(PyStr, J)> = Vec::new();
+        // Linear duplicate-key detection (Python dict semantics); a linear scan
+        // per key would be quadratic on a 512 KiB object with many keys.
+        let mut seen = std::collections::HashSet::new();
         self.ws();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
@@ -131,7 +134,7 @@ impl Parser<'_> {
             self.i += 1;
             self.ws();
             let value = self.value(depth)?;
-            if items.iter().any(|(k, _)| *k == key) {
+            if !seen.insert(key.clone()) {
                 return None; // duplicate JSON key
             }
             items.push((key, value));

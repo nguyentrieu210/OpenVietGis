@@ -49,6 +49,23 @@ Differential parity against the unmodified reference: Python 3.13.18 + Pillow 13
 
 76 native successes and 192 error results were identical (58 images pixel-identical), each with an identical fetch/range call sequence (337 calls recorded across all cases). Delegated: `gray16`, `bilevel`, `palette_short_index` (reference success) and a hand-built `interlaced` PNG (reference 502). Mismatch: `xyz_extra_member_deep_1500` (interpreter recursion limit, above). PNG zlib framing follows Pillow exactly (extra rows, truncated trailer, bytes after stream end accepted; Adler mismatch at the last row and corrupt streams rejected); COG/GeoTIFF Deflate keeps the reference's exact `decompressobj` checks.
 
+## Security review fixes (after independent review)
+
+An independent read-only security review of 9e4b29e6 found the transport's SSRF policy matched the reference. It also found:
+
+- **HIGH:** WMS capability validation copied the inherited SRS token list into every child layer. A ~500 KiB hostile document (about 230 k tokens, 4,990 child layers) would allocate tens of GB inside the API process. The old Python child was bounded by a set and `RLIMIT_AS`. The reference only asks whether the expected code is inherited, so a boolean is now propagated instead; semantics are unchanged.
+- **MEDIUM:** duplicate-key detection in the JSON parser was quadratic. It now uses a per-object hash set, and lone-surrogate keys stay distinct.
+- **LOW:** transport now refuses before sending unless the URL parser sees the vetted DNS name (case-insensitive).
+- **LOW:** body decoding is explicitly disabled (`no_gzip/no_brotli/no_deflate`), whatever crate features are enabled.
+
+Regression tests: `hostile_wms_capabilities_stay_linear` (0.08 s) and `json_duplicate_detection_is_linear_and_exact`.
+
+After the fixes, on the merged branch `085-backend-native`:
+- `cargo test --locked --offline -p openvietgis-api-rust --lib`: 214 passed, 0 failed, 1 ignored.
+- The differential was regenerated from the unmodified Python reference and replayed by the coordinator: 268 identical, 4 delegated, 1 divergence (the 1500-deep TileJSON, where native is stricter).
+
+Build note: verify from a single worktree. Two worktrees sharing one `CARGO_TARGET_DIR` can make cargo reuse the other tree's test binary as fresh.
+
 ## Remaining / unverified
 
 Not verified: Linux build/runtime and the production image; real HTTPS providers, DNS, TLS certificate validation and pinned-connection behaviour (only the URL/header/address policies and pre-network failures are unit-tested; the reqwest glue has not contacted a server); the actual HTTP/PostGIS preview and viewport workflow with authorization, CSRF and revalidation; performance (the 273-case debug replay took about 3 s but no benchmark or comparison with the child); concurrency/timeout behaviour under load; Python 3.11 (production child) differential. The retained interpreter path for the delegated variants is still required, and its known image Python 3.11 compatibility risk remains. E12 is not complete and Python is not retired; no Python file was removed. No CI, merge, release or deployment.

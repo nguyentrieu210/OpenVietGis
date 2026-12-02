@@ -322,6 +322,12 @@ async fn fetch_response(
     {
         return Err(Fail::Unsupported);
     }
+    // The resolve() pin applies only to a DNS name. If the URL parser reads the
+    // host as anything else (e.g. a numeric-looking label), refuse before any
+    // request is sent rather than let the client connect to an unvetted address.
+    if !matches!(parsed.host(), Some(url::Host::Domain(d)) if d.eq_ignore_ascii_case(&host)) {
+        return Err(unavailable());
+    }
     let _slot = REQUEST_SLOTS.try_acquire().map_err(|_| unavailable())?;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     let address = resolve(&host, deadline).await.ok_or_else(unavailable)?;
@@ -334,6 +340,11 @@ async fn fetch_response(
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        // Never decode bodies: size/identity checks apply to wire bytes, even
+        // if another crate later enables reqwest's compression features.
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
         .http1_only()
         .pool_max_idle_per_host(0)
         .connect_timeout(remaining)

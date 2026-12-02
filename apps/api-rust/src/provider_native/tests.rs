@@ -503,3 +503,41 @@ fn differential_replay_of_python_reference_fixtures() {
     }
     std::fs::write(output, serde_json::to_string(&results).unwrap()).unwrap();
 }
+
+#[test]
+fn hostile_wms_capabilities_stay_linear() {
+    // Review regression: one parent with ~240k SRS tokens and ~4,990 child
+    // layers, inside the XML size/element limits. Copying the token set per
+    // child needed tens of GB; the inherited flag must keep this bounded.
+    let tokens = "a ".repeat(230_000);
+    let children = "<Layer/>".repeat(4_990);
+    let doc = format!(
+        "<WMT_MS_Capabilities version=\"1.1.1\"><Capability><Request><GetMap>\
+         <Format>image/png</Format></GetMap></Request><Layer><SRS>{tokens}</SRS>\
+         {children}</Layer></Capability></WMT_MS_Capabilities>"
+    );
+    let profile = profile_for(Protocol::Wms, 4326, BBOX);
+    let started = std::time::Instant::now();
+    let parsed = xml::parse(doc.as_bytes()).expect("within XML limits");
+    {
+        assert!(
+            validate_wms(&parsed, &profile).is_err(),
+            "no matching layer"
+        );
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // Inheritance semantics are unchanged: the SRS may come from an ancestor.
+    assert!(validate_wms(&xml::parse(WMS_XML.as_bytes()).unwrap(), &profile).is_ok());
+}
+
+#[test]
+fn json_duplicate_detection_is_linear_and_exact() {
+    let many: Vec<String> = (0..60_000).map(|i| format!("\"k{i}\":0")).collect();
+    let text = format!("{{{}}}", many.join(","));
+    let started = std::time::Instant::now();
+    assert!(json::parse(&text).is_some());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(json::parse(&format!("{{{},\"k7\":1}}", many.join(","))).is_none());
+    // A lone surrogate key never equals the valid key that shares its text.
+    assert!(json::parse(r#"{"\ud800":1,"a":2}"#).is_some());
+}

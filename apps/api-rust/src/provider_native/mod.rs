@@ -1015,15 +1015,18 @@ fn validate_wms(doc: &roxmltree::Document, profile: &Profile) -> Result<(), Fail
     }
     let expected = format!("EPSG:{}", profile.crs);
     let mut valid = 0;
-    let mut stack: Vec<(xml::El, Vec<String>, Option<BBox>)> = xml::children(capability, "Layer")
+    // The reference only asks whether the inherited SRS set contains the
+    // expected code; carry that boolean instead of copying token sets per
+    // child (copies are O(layers x tokens) memory on hostile capabilities).
+    let mut stack: Vec<(xml::El, bool, Option<BBox>)> = xml::children(capability, "Layer")
         .into_iter()
-        .map(|l| (l, Vec::new(), None))
+        .map(|l| (l, false, None))
         .collect();
     while let Some((layer, inherited, mut extent)) = stack.pop() {
-        let mut srs = inherited;
-        for s in xml::children(layer, "SRS") {
-            srs.extend(py_split(&xml::text(s).unwrap_or_default()).map(str::to_owned));
-        }
+        let has_expected = inherited
+            || xml::children(layer, "SRS")
+                .into_iter()
+                .any(|s| py_split(&xml::text(s).unwrap_or_default()).any(|t| t == expected));
         for b in xml::children(layer, "BoundingBox") {
             if xml::attr(b, "SRS") == Some(expected.as_str()) {
                 extent = Some(xml_bbox(b, profile.crs)?);
@@ -1032,12 +1035,12 @@ fn validate_wms(doc: &roxmltree::Document, profile: &Profile) -> Result<(), Fail
         let names = xml::children(layer, "Name");
         if names.len() == 1 && py_strip(&xml::text(names[0]).unwrap_or_default()) == profile.layer {
             match extent {
-                Some(e) if srs.contains(&expected) && contains(&e, &profile.bbox) => valid += 1,
+                Some(e) if has_expected && contains(&e, &profile.bbox) => valid += 1,
                 _ => return Err(unavailable()),
             }
         }
         for child in xml::children(layer, "Layer") {
-            stack.push((child, srs.clone(), extent));
+            stack.push((child, has_expected, extent));
         }
     }
     if valid != 1 {
