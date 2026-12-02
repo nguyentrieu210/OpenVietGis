@@ -1755,6 +1755,20 @@ fn python_timestamp(value: DateTime<Utc>) -> String {
 }
 
 fn db_error(error: sqlx::Error) -> AppError {
+    // Transaction-local lock_timeout / statement_timeout (set by the long lifecycle paths)
+    // and deadlock victims are retryable, not server faults.
+    match error.as_database_error().and_then(|e| e.code()).as_deref() {
+        Some("55P03") => {
+            return AppError::service_unavailable("LIFECYCLE_BUSY", "the project is busy; retry shortly")
+        }
+        Some("57014") => {
+            return AppError::service_unavailable("LIFECYCLE_TIMEOUT", "the operation timed out; retry")
+        }
+        Some("40P01") => {
+            return AppError::service_unavailable("LIFECYCLE_BUSY", "the project is busy; retry shortly")
+        }
+        _ => {}
+    }
     AppError::internal(format!("tenancy storage query failed: {error}"))
 }
 

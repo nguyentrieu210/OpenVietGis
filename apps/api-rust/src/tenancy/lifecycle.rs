@@ -51,11 +51,14 @@ pub(super) fn router() -> Router<AppState> {
         )
 }
 
-/// Conflicts and validation failures carry a stable code; the rest keep the
+/// Conflicts, validation, rate limits and retryable busy/timeout errors carry a stable code; the rest keep the
 /// tenancy `detail` shape.
 fn coded(error: AppError) -> TenancyError {
     match error {
-        AppError::Conflict { .. } | AppError::Validation { .. } => {
+        AppError::Conflict { .. }
+        | AppError::Validation { .. }
+        | AppError::RateLimited { .. }
+        | AppError::ServiceUnavailable { .. } => {
             TenancyError::Identity(IdentityError::from(error))
         }
         other => other.into(),
@@ -247,6 +250,12 @@ mod tests {
             coded(AppError::validation("INVALID_MANIFEST", "x")),
             TenancyError::Identity(_)
         ));
+        for retryable in [
+            AppError::service_unavailable("LIFECYCLE_BUSY", "retry"),
+            AppError::rate_limited(Some(60)),
+        ] {
+            assert!(matches!(coded(retryable), TenancyError::Identity(_)));
+        }
         assert!(matches!(
             coded(AppError::not_found("publication not found")),
             TenancyError::Detail(StatusCode::NOT_FOUND, _)
