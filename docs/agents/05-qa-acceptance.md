@@ -1,7 +1,7 @@
 # Agent 05 — Automated QA and release gates
 
 ## Scope and ownership
-Own: tools/tests/test_control_kit_audit.py, docs/qa/agent-05-qa.md.
+Own: tools/ovg-ops/src/control_kit.rs (tests inline), docs/qa/agent-05-qa.md.
 May enhance tests only; do not modify production code, CI credentials or application behavior.
 
 ## Task
