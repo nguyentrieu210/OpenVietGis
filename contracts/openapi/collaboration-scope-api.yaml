@@ -431,7 +431,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PROJECT_SLUG_EXISTS (taken by another project since staging), PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PROJECT_SLUG_EXISTS (taken by another project since staging), PUBLICATION_CRS_MISMATCH, PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
         '422': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/project-publications/{publication_id}/abort:
     parameters:
@@ -720,11 +720,12 @@ components:
     PublishManifestLayer:
       type: object
       additionalProperties: false
-      required: [local_layer_id, name, feature_count, ids_sha256]
+      required: [local_layer_id, name, feature_count, stored_crs, ids_sha256]
       properties:
         local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
         name: {type: string, minLength: 1, maxLength: 200}
         feature_count: {type: integer, minimum: 0, maximum: 10000000}
+        stored_crs: {type: integer, minimum: 1, description: CRS of the stored coordinates; commit returns 409 PUBLICATION_CRS_MISMATCH when the staged source differs}
         ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
     PublishRequest:
       type: object

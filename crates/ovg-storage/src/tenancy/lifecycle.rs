@@ -66,6 +66,8 @@ pub struct ManifestLayer {
     pub local_layer_id: String,
     pub name: String,
     pub feature_count: i64,
+    /// CRS the layer's coordinates are stored in; commit refuses a staged source that differs.
+    pub stored_crs: i32,
     /// SHA-256 (lower hex) of the byte-sorted feature IDs joined by `\n`.
     pub ids_sha256: String,
 }
@@ -126,6 +128,7 @@ impl PublishInput {
                 || name.is_empty()
                 || name.chars().count() > 200
                 || !(0..=MAX_PUBLISH_FEATURES).contains(&layer.feature_count)
+                || layer.stored_crs <= 0
                 || !is_sha256(&layer.ids_sha256)
             {
                 return Err(invalid("INVALID_MANIFEST", "invalid manifest layer"));
@@ -799,6 +802,15 @@ impl TenantTx {
                     "a staged source is not valid and ready",
                 ));
             }
+            if stored_crs != Some(declared.stored_crs) {
+                return Err(AppError::conflict(
+                    "PUBLICATION_CRS_MISMATCH",
+                    format!(
+                        "staged layer {} is stored in a different CRS than the manifest declares",
+                        declared.local_layer_id
+                    ),
+                ));
+            }
             // Count first: a source that holds more than declared is refused before the
             // expensive digest aggregation runs over it.
             let count: i64 = sqlx::query_scalar(
@@ -1364,6 +1376,7 @@ mod tests {
                     local_layer_id: "roads".to_owned(),
                     name: "Roads".to_owned(),
                     feature_count: 2,
+                    stored_crs: 4326,
                     ids_sha256: "0".repeat(64),
                 }],
                 assets: Vec::new(),
@@ -1392,6 +1405,19 @@ mod tests {
         let mut origin = input();
         origin.origin_ref = "a\nb".to_owned();
         assert!(origin.validate().is_err());
+    }
+
+    #[test]
+    fn manifest_declares_a_positive_crs_per_layer() {
+        let mut crs = input();
+        crs.manifest.layers[0].stored_crs = 0;
+        assert!(crs.validate().is_err());
+        // The CRS is part of the retry fingerprint: changing it is a different request.
+        let mut other = input();
+        other.manifest.layers[0].stored_crs = 3857;
+        assert_ne!(input().fingerprint().unwrap(), other.fingerprint().unwrap());
+        let wire = r#"{"local_layer_id":"a","name":"A","feature_count":0,"ids_sha256":"x"}"#;
+        assert!(serde_json::from_str::<ManifestLayer>(wire).is_err(), "stored_crs is required");
     }
 
     #[test]

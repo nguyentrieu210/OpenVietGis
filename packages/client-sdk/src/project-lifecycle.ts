@@ -16,6 +16,8 @@ export interface PublishManifestLayer {
   local_layer_id: string;
   name: string;
   feature_count: number;
+  /** CRS the layer's coordinates are stored in; commit returns 409 PUBLICATION_CRS_MISMATCH if the staged source differs. */
+  stored_crs: number;
   /** featureIdsDigest of every feature ID of the layer; feature IDs are preserved. */
   ids_sha256: string;
 }

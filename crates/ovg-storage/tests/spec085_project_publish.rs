@@ -157,7 +157,7 @@ impl Fixture {
             "operation_id": Uuid::new_v4(), "name": "Staged", "slug": slug,
             "origin_ref": "local-1",
             "manifest": {"layers": [{"local_layer_id": "l1", "name": "L1",
-                "feature_count": 0, "ids_sha256": "0".repeat(64)}]},
+                "feature_count": 0, "stored_crs": 4326, "ids_sha256": "0".repeat(64)}]},
         }))
         .unwrap();
         let mut tx = self.tx(self.publisher).await;
@@ -263,7 +263,7 @@ async fn staged_publication_does_not_hold_the_slug() {
     let input: PublishInput = serde_json::from_value(serde_json::json!({
         "operation_id": Uuid::new_v4(), "name": "Second", "slug": slug, "origin_ref": "local-2",
         "manifest": {"layers": [{"local_layer_id": "l1", "name": "L1",
-            "feature_count": 0, "ids_sha256": "0".repeat(64)}]},
+            "feature_count": 0, "stored_crs": 4326, "ids_sha256": "0".repeat(64)}]},
     }))
     .unwrap();
     let mut tx = f.tx(f.other).await;
@@ -285,7 +285,7 @@ fn publish_input(slug: &str, operation: Uuid) -> PublishInput {
     serde_json::from_value(serde_json::json!({
         "operation_id": operation, "name": "Replay", "slug": slug, "origin_ref": "local-r",
         "manifest": {"layers": [{"local_layer_id": "l1", "name": "L1",
-            "feature_count": 0, "ids_sha256": "0".repeat(64)}]},
+            "feature_count": 0, "stored_crs": 4326, "ids_sha256": "0".repeat(64)}]},
     }))
     .unwrap()
 }

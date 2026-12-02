@@ -40,16 +40,20 @@ final class LifecycleError implements Exception {
 final class PublishManifestLayer {
   final String localLayerId, name, idsSha256;
   final int featureCount;
+  /// CRS the layer is stored in; commit answers 409 PUBLICATION_CRS_MISMATCH when it differs.
+  final int storedCrs;
   const PublishManifestLayer({
     required this.localLayerId,
     required this.name,
     required this.featureCount,
+    required this.storedCrs,
     required this.idsSha256,
   });
   Json toJson() => {
         'local_layer_id': localLayerId,
         'name': name,
         'feature_count': featureCount,
+        'stored_crs': storedCrs,
         'ids_sha256': idsSha256,
       };
 }
