@@ -40,7 +40,7 @@ pub fn identity_account_cli(mut args: impl Iterator<Item = OsString>) -> CliResu
             let (input, sha) = read_json::<ProvisionInput>(&target)?;
             let selected = match input.provider.as_deref() {
                 Some(id) => config.oidc_providers.get(id),
-                None => provider::canonical(&config).map(|(_, p)| p),
+                None => provider::canonical(&config),
             }
             .ok_or("identity provider is not configured")?;
             let context = execution("--identity-account", &action, Some(&sha));

@@ -698,25 +698,6 @@ pub async fn complete_oidc_link(
     Ok(new_link_id)
 }
 
-pub async fn verify_password_action_identity(
-    pool: &DbPool,
-    user_id: Uuid,
-    claims: &ExternalIdentityClaims,
-) -> Result<bool, AppError> {
-    let found = sqlx::query_scalar::<_, Uuid>(
-        "SELECT u.id
-         FROM identity.identity_links AS l
-         JOIN identity.users AS u ON u.id = l.user_id
-         WHERE l.issuer = $1 AND l.subject = $2",
-    )
-    .bind(&claims.issuer)
-    .bind(&claims.subject)
-    .fetch_optional(pool.inner())
-    .await
-    .map_err(db_error)?;
-    Ok(found == Some(user_id))
-}
-
 async fn begin_self_read(
     pool: &DbPool,
     session: &VerifiedSession,

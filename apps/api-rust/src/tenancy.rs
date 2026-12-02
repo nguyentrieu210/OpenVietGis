@@ -337,19 +337,13 @@ const MEMBERSHIP_STATUSES: [&str; 3] = ["active", "suspended", "revoked"];
 const LIFECYCLE_STATUSES: [&str; 3] = ["active", "archived", "deleted"];
 
 async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Value>> {
-    let canonical = crate::identity::provider::canonical(&state.config).map(|(id, _)| id);
     let mut providers: Vec<_> = state.config.oidc_providers.iter().collect();
-    providers.sort_by_key(|(id, _)| Some(id.as_str()) != canonical);
+    providers.sort_by_key(|(id, _)| id.as_str() != crate::identity::provider::RAUTHY);
     Json(
         providers
             .into_iter()
             .map(|(id, provider)| {
                 let mut summary = json!({ "id": id, "display_name": provider.display_name });
-                if id == "kanidm" && crate::identity::kanidm::available(&state) {
-                    summary["headless"] = json!(true);
-                    summary["email_login"] = json!(true);
-                    summary["remember_session"] = json!(true);
-                }
                 if provider.require_existing_link {
                     summary["existing_accounts_only"] = json!(true);
                 }
@@ -359,24 +353,11 @@ async fn list_identity_providers(State(state): State<AppState>) -> Json<Vec<Valu
     )
 }
 
-/// `scheme`, `netloc` and `path` like Python `urlsplit`.
-fn split_url(url: &str) -> (&str, &str, &str) {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    let (netloc, path) = rest
-        .find('/')
-        .map_or((rest, ""), |index| rest.split_at(index));
-    (scheme, netloc, path)
-}
-
 /// Starlette `delete_cookie` header value.
-fn deleted_cookie(name: &str, path: &str, secure: bool, http_only: bool) -> String {
+fn deleted_cookie(name: &str, secure: bool) -> String {
     let mut cookie = format!(
-        "{name}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path={path}; SameSite=lax"
+        "{name}=\"\"; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=lax; HttpOnly"
     );
-    if http_only {
-        cookie.push_str("; HttpOnly");
-    }
     if secure {
         cookie.push_str("; Secure");
     }
@@ -415,64 +396,15 @@ async fn end_sessions(
     }
     tx.commit().await?;
 
-    let config = &state.config;
-    let mut cookies = vec![deleted_cookie(
-        &config.session_cookie_name,
-        "/",
-        config.session_cookie_secure,
-        true,
-    )];
-    // The OIDC transaction cookie of the reference session middleware.
-    let has_oidc_state = headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .any(|entry| entry.trim_start().starts_with("ovg_oidc_state="));
-    if has_oidc_state {
-        cookies.push(deleted_cookie(
-            "ovg_oidc_state",
-            "/",
-            config.session_cookie_secure,
-            false,
-        ));
-    }
-    // A reverse-proxied Keycloak realm on the web origin keeps SSO cookies;
-    // discard them too so the next login cannot resume the previous account.
-    if let Some(provider) = config.oidc_providers.get("keycloak") {
-        let (scheme, netloc, path) = split_url(&provider.issuer);
-        let (web_scheme, web_netloc, _) = split_url(&config.web_base_url);
-        let (api_scheme, api_netloc, _) = split_url(&config.api_public_base_url);
-        let realm = path.trim_end_matches('/');
-        if (scheme, netloc) == (web_scheme, web_netloc)
-            && (scheme, netloc) == (api_scheme, api_netloc)
-            && realm.starts_with("/realms/")
-        {
-            for name in [
-                "KEYCLOAK_IDENTITY",
-                "KEYCLOAK_SESSION",
-                "KEYCLOAK_IDENTITY_LEGACY",
-                "KEYCLOAK_SESSION_LEGACY",
-                "KEYCLOAK_REMEMBER_ME",
-                "AUTH_SESSION_ID",
-                "AUTH_SESSION_ID_LEGACY",
-                "KC_AUTH_SESSION_HASH",
-                "KC_RESTART",
-            ] {
-                for cookie_path in [format!("{realm}/"), realm.to_owned()] {
-                    cookies.push(deleted_cookie(name, &cookie_path, scheme == "https", true));
-                }
-            }
-        }
-    }
-
+    let cookie = deleted_cookie(
+        &state.config.session_cookie_name,
+        state.config.session_cookie_secure,
+    );
     let mut response = StatusCode::NO_CONTENT.into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    for cookie in cookies {
-        if let Ok(value) = HeaderValue::from_str(&cookie) {
-            response_headers.append(header::SET_COOKIE, value);
-        }
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response_headers.append(header::SET_COOKIE, value);
     }
     Ok(response)
 }
@@ -1500,7 +1432,7 @@ mod tests {
     async fn providers_expose_existing_accounts_only_limitation() {
         let mut config = crate::AppConfig::default();
         let provider = |require_existing_link| crate::config::OidcProvider {
-            issuer: "https://idm.example/oauth2/openid/ovg".into(),
+            issuer: "https://idm.example/auth/v1/".into(),
             display_name: "IdM".into(),
             client_id: "ovg".into(),
             client_secret: None,
@@ -1553,17 +1485,5 @@ mod tests {
         let blank = Body::parse(br#"{"name":"   "}"#, &["name"]).ok().unwrap();
         assert!(blank.text("name", 200, true).is_err());
         assert!(blank.text("name", 200, false).is_ok());
-    }
-
-    #[test]
-    fn urls_split_like_python() {
-        assert_eq!(
-            split_url("https://gis.example/realms/ovg/"),
-            ("https", "gis.example", "/realms/ovg/")
-        );
-        assert_eq!(
-            split_url("https://gis.example"),
-            ("https", "gis.example", "")
-        );
     }
 }
