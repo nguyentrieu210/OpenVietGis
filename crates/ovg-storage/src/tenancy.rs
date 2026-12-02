@@ -17,6 +17,8 @@ use crate::DbPool;
 pub mod chat;
 mod invitations;
 pub use invitations::{InvitationInput, InvitationProof, InvitationResult};
+pub mod lifecycle;
+pub use lifecycle::{CloneInput, LayerBinding, PublishInput, STAGED};
 
 pub const ORGANIZATION_READ: &str = "organization.read";
 pub const ORGANIZATION_MANAGE_MEMBERS: &str = "organization.manage_members";
@@ -895,7 +897,7 @@ impl TenantTx {
     ) -> Result<Vec<Project>, AppError> {
         let sql = format!(
             "SELECT {PROJECT_COLUMNS} FROM workspace.projects
-             WHERE organization_id = $1 AND status <> 'deleted'
+             WHERE organization_id = $1 AND status NOT IN ('deleted', 'staged')
                AND ($2::uuid IS NULL OR workspace_id = $2)
              ORDER BY name, id"
         );

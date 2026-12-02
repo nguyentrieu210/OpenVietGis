@@ -469,6 +469,12 @@
       "python_sha256": "98e1f3788d875d47c49a2c59ecd696cf87c6c3c0e16c6c5960b3c4834da62df2",
       "up_sha256": "9031cc9470220427786ee270fc0956829c050e4e1905bbce0ee058130a80ecee",
       "down_sha256": "86b41329656b2b9961da03336e519982b58a5514db48914016836635cf5a8bc7"
+    },
+    "0069_project_publish_lineage": {
+      "python": "0069_project_publish_lineage.py",
+      "python_sha256": "9248cf11c332839b636a74558fc9bba1dd72c14df8eaa312f04b665e96893093",
+      "up_sha256": "5c667332f940669c5464f636613309dc1e0a6030bfaa104045ee428db2b25299",
+      "down_sha256": "9ffe99587c410ed654bd1d1dfa5fe332ad5d320f258314effe170ba5deed7275"
     }
   }
 }

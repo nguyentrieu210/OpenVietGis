@@ -1,16 +1,24 @@
 openapi: 3.1.0
 info:
-  title: OpenVietGIS Collaboration Scope API (regions and data branches)
-  version: 0.1.0
+  title: OpenVietGIS Collaboration Scope API (regions, data branches, feature versions, project lifecycle)
+  version: 0.2.0
   description: >-
-    SPEC 085 section 07 (regions) and section 06B (data branches), as implemented by
-    apps/api-rust (gis_access.rs, editing.rs). UNVERIFIED: written from the Rust handlers
-    without a live contract run; not yet in tools/check_contracts.py or the SDK generator, so
-    packages/client-sdk/src/regions.ts and data-branches.ts are hand-written against it.
+    SPEC 085 section 07 (regions), 06B (data branches and review), 06A (feature versions) and
+    04A (project publish, clone and lineage), as implemented by apps/api-rust (gis_access.rs,
+    editing.rs, tenancy/lifecycle.rs). UNVERIFIED: written from the Rust handlers without a live
+    contract run; not yet in tools/check_contracts.py or the SDK generator, so
+    packages/client-sdk/src/collaboration-lifecycle.ts and project-lifecycle.ts are hand-written
+    against it (they are the single client for these routes).
     Region assignment never grants access; access exists only through an explicit grant rule.
     A branch merge is the normal changeset commit with a deterministic operation ID, so scope,
-    stale-base, CRS/schema, lease and idempotency outcomes are the commit's. All responses are
-    authorized against current authority; write operations require the CSRF header.
+    stale-base, CRS/schema, lease and idempotency outcomes are the commit's. The optional
+    rebase_policy is a versioned profile honoured only by builds that negotiate it; absent, the
+    strict source-revision contract applies and a stale base is a 409. Review approval is bound
+    to the draft revision and the target content revision and never grants write authority.
+    A publication stages a hidden project (status staged) that no list, read or other write path
+    sees; commit publishes it atomically after verifying the staged inventory against the
+    manifest, so an interrupted publish never looks finished. All responses are authorized
+    against current authority; write operations require the CSRF header.
 servers:
   - url: /api/v1
 paths:
@@ -218,6 +226,257 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/rebase:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: rebaseDataBranch
+      x-required-permission: project.edit
+      description: Re-pins the draft to the current source revision. Refused with 409 (draft preserved) when any touched Feature changed since the base or topology cannot be proven independent. Resets review.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RebaseDataBranch'}}}}
+      responses:
+        '200': {description: New base, content: {application/json: {schema: {type: object, required: [id, draft_revision, base_content_revision, changed], properties: {id: {type: string, format: uuid}, draft_revision: {type: integer}, base_content_revision: {type: string}, changed: {type: boolean}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/review:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: requestDataBranchReview
+      x-required-permission: project.edit
+      description: Owner only. Names the reviewer, who must hold edit authority and may not be the owner; binds the request to the draft revision.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RequestBranchReview'}}}}
+      responses:
+        '200': {description: Review pending, content: {application/json: {schema: {type: object, required: [id, review_status, reviewer_user_id, draft_revision], properties: {id: {type: string, format: uuid}, review_status: {const: pending}, reviewer_user_id: {type: string, format: uuid}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/review/decide:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: decideDataBranchReview
+      x-required-permission: project.edit
+      description: Reviewer only. The decision is bound to the draft revision and the current target content revision; if either moves, the approval no longer admits a merge.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DecideBranchReview'}}}}
+      responses:
+        '200': {description: Decision recorded, content: {application/json: {schema: {type: object, required: [id, review_status, reviewed_content_revision], properties: {id: {type: string, format: uuid}, review_status: {enum: [approved, changes_requested]}, reviewed_content_revision: {type: string}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: rejectDataBranch
+      x-required-permission: project.edit
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: false, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {note: {type: string, maxLength: 500}}}}}}
+      responses:
+        '204': {description: Branch rejected; the draft is retained for audit}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: reopenDataBranch
+      x-required-permission: project.edit
+      description: Reopens a closed or rejected branch with a new draft revision and a reset review.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '200': {description: Reopened, content: {application/json: {schema: {type: object, required: [id, status, draft_revision], properties: {id: {type: string, format: uuid}, status: {const: open}, draft_revision: {type: integer}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: archiveDataBranch
+      x-required-permission: project.edit
+      description: Hides a non-open branch from the default list; nothing is deleted.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '204': {description: Branch archived}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/editing/branches/{branch_id}/transfer:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/BranchId'
+    post:
+      operationId: transferDataBranch
+      x-required-permission: project.edit
+      description: Changes the owner to a member who holds edit authority; audited.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [owner_id], properties: {owner_id: {type: string, format: uuid}}}}}}
+      responses:
+        '200': {description: New owner, content: {application/json: {schema: {type: object, required: [id, owner_id], properties: {id: {type: string, format: uuid}, owner_id: {type: string, format: uuid}}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/sources/{source_id}/feature-versions:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - {name: source_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: getFeatureVersions
+      x-required-permission: project.read
+      description: Read-only lookup of stable Feature revisions and tombstones from the immutable changeset journal (a POST only because the ID list is a body; it writes nothing). Refused with GIS_SCOPE_DENIED for scoped members, so no version of an out-of-scope Feature is disclosed.
+      security: [{sessionCookie: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [feature_ids], properties: {feature_ids: {type: array, minItems: 1, maxItems: 500, items: {type: string}}}}}}}
+      responses:
+        '200': {description: One item per requested ID, content: {application/json: {schema: {$ref: '#/components/schemas/FeatureVersions'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: listProjectPublications
+      x-required-permission: organization member
+      description: The caller's own publications, newest first, for recovery after a crash or lost acknowledgement.
+      security: [{sessionCookie: []}]
+      parameters: [{name: status, in: query, required: false, schema: {enum: [staged, committed, aborted]}}]
+      responses:
+        '200': {description: Up to 100 publications, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Publication'}}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: stageProjectPublication
+      x-required-permission: project.manage (organization or workspace)
+      description: Stages a hidden project and records the manifest. The same operation_id with the same request returns the same publication (200); a different request under that ID is 409 OPERATION_ID_REUSED. At most 5 open publications per caller; expired ones are aborted lazily. Data is then staged through the normal layer and changeset routes, which accept a staged project only for its publisher.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PublishRequest'}}}}
+      responses:
+        '200': {description: Replay of an earlier identical request, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '201': {description: Staged, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'OPERATION_ID_REUSED, PROJECT_SLUG_EXISTS or TOO_MANY_OPEN_PUBLICATIONS', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'INVALID_MANIFEST, INVALID_ORIGIN_REF, INVALID_ORIGIN_REVISION or PUBLISH_ASSETS_UNSUPPORTED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /organizations/{organization_id}/project-publications/{publication_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    get:
+      operationId: getProjectPublication
+      x-required-permission: publisher only
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Exact publication state, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications/{publication_id}/commit:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    post:
+      operationId: commitProjectPublication
+      x-required-permission: project.manage (re-checked at commit)
+      description: In one transaction verifies that the bound layers equal the manifest and the staged project's active layers, that each source is ready, and that feature count and ID digest match the manifest, then activates the project and records lineage. Retrying with the same bindings returns the committed publication; no data is changed by a refused commit.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CommitPublication'}}}}
+      responses:
+        '200': {description: Committed (or replayed), content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'PUBLICATION_ABORTED, PUBLICATION_EXPIRED, PUBLICATION_ALREADY_COMMITTED (different bindings), PUBLICATION_LAYER_MISMATCH, PUBLICATION_SOURCE_NOT_READY or PUBLICATION_INVENTORY_MISMATCH', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/project-publications/{publication_id}/abort:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/PublicationId'
+    post:
+      operationId: abortProjectPublication
+      x-required-permission: publisher only
+      description: Idempotent. The staged project becomes deleted and its slug is released; the local project is untouched. A committed publication cannot be aborted (409); archive the project instead.
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      responses:
+        '200': {description: Aborted, content: {application/json: {schema: {$ref: '#/components/schemas/Publication'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/clone:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: cloneProject
+      x-required-permission: project.read+project.share on the source, project.manage on the destination
+      description: One-transaction independent copy of the vector catalog (manual, reference and derived sources with fields, features and layers) with its own project ID and preserved feature IDs. History, access rules, map configuration, imported-file sources, rasters and attachments are not copied and are listed in lineage.completeness. Scoped (GIS-restricted) members are refused. A retry with the same operation_id returns the original result (200).
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Csrf'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CloneRequest'}}}}
+      responses:
+        '200': {description: Replay of an earlier identical clone, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
+        '201': {description: Cloned, content: {application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'OPERATION_ID_REUSED, PROJECT_SLUG_EXISTS or CLONE_SOURCE_CHANGED', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: 'CLONE_TOO_LARGE or invalid body', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /organizations/{organization_id}/projects/{project_id}/lineage:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getProjectLineage
+      x-required-permission: project.read
+      description: Provenance of a published or cloned project; null for a project created natively on the Server. The origin project is named only to callers who can read it themselves.
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Lineage or null, content: {application/json: {schema: {oneOf: [{$ref: '#/components/schemas/ProjectLineage'}, {type: 'null'}]}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
     sessionCookie: {type: apiKey, in: cookie, name: openvietgis_session}
@@ -226,6 +485,7 @@ components:
     ProjectId: {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
     RegionId: {name: region_id, in: path, required: true, schema: {type: string, format: uuid}}
     BranchId: {name: branch_id, in: path, required: true, schema: {type: string, format: uuid}}
+    PublicationId: {name: publication_id, in: path, required: true, schema: {type: string, format: uuid}}
     Csrf: {name: X-OpenVietGIS-CSRF, in: header, required: true, schema: {type: string}}
   responses:
     Error:
@@ -234,7 +494,8 @@ components:
   schemas:
     Error:
       type: object
-      properties: {code: {type: string}, detail: {type: string}}
+      description: Standard envelope (code, message, optional details) for coded errors; plain detail for authorization and lookup failures.
+      properties: {code: {type: string}, message: {type: string}, detail: {type: string}}
       additionalProperties: true
     Boundary:
       type: object
@@ -291,7 +552,9 @@ components:
         expected_boundary_revision: {type: integer}
         name: {type: string}
         boundary: {$ref: '#/components/schemas/Boundary'}
-        status: {type: string}
+        status: {enum: [archived, active], description: Archive needs every grant revoked first; active restores an archived region}
+        valid_from: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
     AssignRegion:
       type: object
       additionalProperties: false
@@ -318,7 +581,7 @@ components:
         source_id: {type: string, format: uuid}
         name: {type: string}
         base_content_revision: {type: string}
-        status: {enum: [open, merged, closed]}
+        status: {enum: [open, merged, closed, rejected]}
         draft_revision: {type: integer}
         operation_count: {type: integer}
         created_by: {type: string, format: uuid}
@@ -326,6 +589,11 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         merged_changeset_id: {type: [string, 'null'], format: uuid}
+        owner_id: {type: string, format: uuid}
+        review_required: {type: boolean}
+        review_status: {enum: [none, pending, approved, changes_requested]}
+        reviewer_user_id: {type: [string, 'null'], format: uuid}
+        archived_at: {type: [string, 'null'], format: date-time}
     DataBranchList:
       type: object
       required: [items]
@@ -338,11 +606,17 @@ components:
         source_id: {type: string, format: uuid}
         base_content_revision: {type: string}
         base_schema_revision: {type: string}
-        status: {enum: [open, merged, closed]}
+        status: {enum: [open, merged, closed, rejected]}
         draft_revision: {type: integer}
         operations: {type: array, description: Changeset commit operations, items: {type: object, additionalProperties: true}}
         created_by: {type: string, format: uuid}
         merged_changeset_id: {type: [string, 'null'], format: uuid}
+        owner_id: {type: string, format: uuid}
+        review_required: {type: boolean}
+        review_status: {enum: [none, pending, approved, changes_requested]}
+        reviewer_user_id: {type: [string, 'null'], format: uuid}
+        reviewed_draft_revision: {type: [integer, 'null']}
+        reviewed_content_revision: {type: [string, 'null']}
     CreatedDataBranch:
       type: object
       required: [id, source_id, name, base_content_revision, base_schema_revision, status, draft_revision]
@@ -354,6 +628,7 @@ components:
         base_schema_revision: {type: string}
         status: {const: open}
         draft_revision: {const: 1}
+        review_required: {type: boolean}
     CreateDataBranch:
       type: object
       additionalProperties: false
@@ -362,6 +637,7 @@ components:
         source_id: {type: string, format: uuid}
         name: {type: string}
         base_content_revision: {type: string, description: Defaults to the source's current content revision}
+        require_review: {type: boolean, default: false, description: When true a merge needs an approval bound to the draft and target revisions}
     SaveBranchDraft:
       type: object
       additionalProperties: false
@@ -376,6 +652,135 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         summary: {type: string, maxLength: 500}
+        rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Versioned rebase profile; honoured only by builds that negotiate it (otherwise 422). Absent keeps the strict contract.'}
+    RebaseDataBranch:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, expected_current_content_revision]
+      properties:
+        expected_draft_revision: {type: integer}
+        expected_current_content_revision: {type: string}
+    RequestBranchReview:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision, reviewer_user_id]
+      properties:
+        expected_draft_revision: {type: integer}
+        reviewer_user_id: {type: string, format: uuid}
+    DecideBranchReview:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {enum: [approved, changes_requested]}
+        note: {type: string, maxLength: 500}
+    FeatureVersion:
+      type: object
+      required: [feature_id, exists, tombstone, feature_revision, last_op, content_revision_at_change, created_generation]
+      properties:
+        feature_id: {type: string}
+        exists: {type: boolean}
+        tombstone: {type: boolean, description: The last journaled change deleted the Feature}
+        feature_revision: {type: [string, 'null'], description: 'Opaque: the last changeset that touched the Feature, null for the source baseline'}
+        last_op: {enum: [create, update, delete, null]}
+        content_revision_at_change: {type: [string, 'null']}
+        created_generation: {type: integer, description: Advances when a deleted ID is recreated}
+    FeatureVersions:
+      type: object
+      required: [source_id, content_revision, schema_revision, items]
+      properties:
+        source_id: {type: string, format: uuid}
+        content_revision: {type: string}
+        schema_revision: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/FeatureVersion'}}
+    PublishManifestLayer:
+      type: object
+      additionalProperties: false
+      required: [local_layer_id, name, feature_count, ids_sha256]
+      properties:
+        local_layer_id: {type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$'}
+        name: {type: string, minLength: 1, maxLength: 200}
+        feature_count: {type: integer, minimum: 0, maximum: 10000000}
+        ids_sha256: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of the byte-sorted feature IDs joined by a newline; the server recomputes it from the staged features}
+    PublishRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, name, slug, origin_ref, manifest]
+      properties:
+        operation_id: {type: string, format: uuid}
+        workspace_id: {type: [string, 'null'], format: uuid}
+        name: {type: string, minLength: 1, maxLength: 200}
+        slug: {type: string, maxLength: 120}
+        origin_ref: {type: string, minLength: 1, maxLength: 200, description: Opaque local project identity}
+        origin_revision: {type: string, maxLength: 64}
+        manifest:
+          type: object
+          additionalProperties: false
+          required: [layers]
+          properties:
+            layers: {type: array, minItems: 1, maxItems: 200, items: {$ref: '#/components/schemas/PublishManifestLayer'}}
+            assets: {type: array, maxItems: 0, description: 'Asset transfer is not supported yet; a non-empty list is 422 PUBLISH_ASSETS_UNSUPPORTED'}
+    LayerBinding:
+      type: object
+      additionalProperties: false
+      required: [local_layer_id, layer_id]
+      properties:
+        local_layer_id: {type: string}
+        layer_id: {type: string, format: uuid, description: Layer created in the staged project}
+    CommitPublication:
+      type: object
+      additionalProperties: false
+      required: [layers]
+      properties:
+        layers: {type: array, minItems: 1, maxItems: 200, items: {$ref: '#/components/schemas/LayerBinding'}}
+    Publication:
+      type: object
+      required: [id, project_id, operation_id, origin_ref, status, manifest, layer_map, expires_at, created_at, committed_at, aborted_at]
+      properties:
+        id: {type: string, format: uuid}
+        project_id: {type: string, format: uuid}
+        operation_id: {type: string, format: uuid}
+        origin_ref: {type: string}
+        status: {enum: [staged, committed, aborted]}
+        manifest: {type: object, additionalProperties: true}
+        layer_map: {type: [array, 'null'], items: {type: object, additionalProperties: true}}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        committed_at: {type: [string, 'null'], format: date-time}
+        aborted_at: {type: [string, 'null'], format: date-time}
+    CloneRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, name, slug]
+      properties:
+        operation_id: {type: string, format: uuid}
+        workspace_id: {type: [string, 'null'], format: uuid}
+        name: {type: string, minLength: 1, maxLength: 200}
+        slug: {type: string, maxLength: 120}
+    ProjectLineage:
+      type: object
+      required: [project_id, relation, origin_kind, origin_ref, origin_project_id, origin_visible, origin_revision, operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at]
+      properties:
+        project_id: {type: string, format: uuid}
+        relation: {enum: [publish, clone]}
+        origin_kind: {enum: [local, project]}
+        origin_ref: {type: [string, 'null']}
+        origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller cannot read the origin project}
+        origin_visible: {type: boolean}
+        origin_revision: {type: [string, 'null']}
+        operation_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        feature_id_policy: {const: preserve}
+        layer_map: {type: array, items: {type: object, additionalProperties: true}}
+        completeness: {type: object, additionalProperties: true}
+        created_at: {type: string, format: date-time}
+    CloneResult:
+      type: object
+      required: [project, lineage, replayed]
+      properties:
+        project: {type: object, required: [id, organization_id, workspace_id, name, slug, status], properties: {id: {type: string, format: uuid}, organization_id: {type: string, format: uuid}, workspace_id: {type: [string, 'null'], format: uuid}, name: {type: string}, slug: {type: string}, status: {const: active}}}
+        lineage: {$ref: '#/components/schemas/ProjectLineage'}
+        replayed: {type: boolean}
     DataBranchMerge:
       type: object
       required: [id, status, changeset_id]

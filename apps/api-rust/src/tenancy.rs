@@ -24,9 +24,12 @@ use uuid::Uuid;
 use crate::identity::{require_csrf, HumanSession, IdentityError};
 use crate::AppState;
 
+mod lifecycle;
+
 pub(crate) fn router() -> Router<AppState> {
     const ORG: &str = "/organizations/{organization_id}";
     Router::new()
+        .merge(lifecycle::router())
         .route("/auth/providers", get(list_identity_providers))
         .route("/auth/logout", post(logout))
         .route("/auth/logout-all", post(logout_all))
@@ -908,7 +911,7 @@ async fn get_project(
     let project = tx
         .project(organization_id, project_id)
         .await?
-        .filter(|project| project.status != "deleted")
+        .filter(|project| !matches!(project.status.as_str(), "deleted" | "staged"))
         .ok_or_else(|| not_found("project not found"))?;
     tx.require(organization_id, None, Some(project_id), PROJECT_READ)
         .await?;
@@ -946,6 +949,7 @@ async fn update_project(
     let existing = tx
         .project(organization_id, project_id)
         .await?
+        .filter(|project| project.status != ovg_storage::tenancy::STAGED)
         .ok_or_else(|| not_found("project not found"))?;
     if let Some(workspace_id) = workspace_id {
         if tx.workspace(organization_id, workspace_id).await?.is_none() {
