@@ -8,7 +8,7 @@ x-app-environment: &app-environment
   OPENVIETGIS_SESSION_COOKIE_SECURE: "true"
   OPENVIETGIS_WEB_BASE_URL: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
   OPENVIETGIS_API_PUBLIC_BASE_URL: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
-  OPENVIETGIS_OIDC_PROVIDERS: ${OIDC_PROVIDERS_JSON:?configure independent HTTPS OIDC provider}
+  OPENVIETGIS_OIDC_PROVIDERS: ${OIDC_PROVIDERS_JSON:?configure the HTTPS Rauthy provider}
   OPENVIETGIS_ARTIFACT_STORE_DIR: /var/lib/openvietgis/artifacts
   OPENVIETGIS_INVITATION_WEB_PATH: /app
 
@@ -42,8 +42,7 @@ services:
       retries: 10
 
   # SPEC 085 native runtime (UNVERIFIED): one Rust image serves the API and runs ovg-migrate.
-  # Only the owner migration URL reaches the migrate job. The pre-085 FastAPI/alembic stack is
-  # recoverable from backup/085-before-python-retirement-20261202.
+  # Only the owner migration URL reaches the migrate job.
   migrate:
     build: *api-build
     depends_on:

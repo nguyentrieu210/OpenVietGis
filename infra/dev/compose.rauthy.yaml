@@ -16,7 +16,6 @@
 #     "display_name":"Rauthy","client_id":"openvietgis","client_secret":"...",
 #     "development_loopback_ca_file":"/path/to/ca.pem","require_existing_link":true}}
 #   require_existing_link=true is for copied users; use false only on a disposable database.
-#   OPENVIETGIS_KANIDM_HEADLESS_ENABLED must not be "true".
 #
 # Upgrade from 0.37: stop every node, back up config, TLS, keys and data, then point
 # OVG_RAUTHY_038_DATA_DIR at a writable COPY and keep the old ENC_KEYS. Startup migrates the copy
