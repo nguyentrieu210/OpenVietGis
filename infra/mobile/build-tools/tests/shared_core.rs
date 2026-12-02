@@ -61,7 +61,14 @@ fn desktop_and_mobile_resolve_same_checkout() {
                 .join(dep["path"].as_str().unwrap())
                 .canonicalize()
                 .unwrap();
-            assert_eq!(path, repo.join("crates").join(name).canonicalize().unwrap());
+            let expected = match name {
+                "ovg-desktop-managed-bridge" => repo.join("apps/desktop/managed-bridge"),
+                "ovg-native-accelerator-candidates" => {
+                    repo.join("crates/ovg-native-providers/advanced")
+                }
+                _ => repo.join("crates").join(name),
+            };
+            assert_eq!(path, expected.canonicalize().unwrap());
             assert_eq!(manifest(&path)["package"]["name"].as_str(), Some(name));
         }
     }
