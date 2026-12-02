@@ -376,8 +376,8 @@ export const nativeCad={
  syncLayer:(handle:string,layer:string,asset:string,child:string|null,expected:string)=>host().core.invoke<{revision?:string;features?:number;asset?:string;sha256?:string}>("native_cad_sync_layer",{handle,layer,asset,child,expected,operation:crypto.randomUUID(),assertWgs84:true}),
  reshape:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:CadEdit)=>host().core.invoke<PersistentAsset>("native_cad_reshape",{handle,asset,expected,sha256,entity,edit}),
  preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];unit_code?:number|null;coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
- gpuPreview:async(handle:string,asset:string,expected:string):Promise<Uint8ClampedArray>=>{
-  const raw=await host().core.invoke<ArrayBuffer|number[]>("native_cad_gpu_preview",{handle,asset,expected});
+ gpuPreview:async(handle:string,asset:string,expected:string,view:{x:number;y:number;zoom:number;selected:string;hidden:string[];delta:[number,number]}):Promise<Uint8ClampedArray>=>{
+  const raw=await host().core.invoke<ArrayBuffer|number[]>("native_cad_gpu_preview",{handle,asset,expected,view});
   const bytes=raw instanceof ArrayBuffer?new Uint8ClampedArray(raw):Uint8ClampedArray.from(raw);
   if(bytes.length!==960*608*4)throw Error("INVALID_GPU_FRAME");
   return bytes;

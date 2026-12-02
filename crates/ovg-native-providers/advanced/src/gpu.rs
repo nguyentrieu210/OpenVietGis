@@ -1,11 +1,12 @@
 //! Bounded GPU preview candidate for screen-space vector geometry. Not an
 //! authoritative CAD or GIS geometry engine. Never rounds stored coordinates.
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use vello::{
     kurbo::{Affine, BezPath, Circle, Stroke},
-    peniko::Color,
+    peniko::{Color, Fill},
     AaConfig, RenderParams, Renderer, RendererOptions, Scene,
 };
 
@@ -22,81 +23,85 @@ pub struct VectorPreview {
     pub backend: String,
 }
 
-/// Render already projected screen-space paths. No host/file/network access.
-/// Keep opt-in until actual desktop rendering and device parity are qualified.
-pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result<VectorPreview> {
-    if width == 0
-        || height == 0
-        || width > MAX_SIDE
-        || height > MAX_SIDE
-        || paths.len() > MAX_VERTICES
-        || paths
-            .iter()
-            .try_fold(0usize, |n, p| n.checked_add(p.len()))
-            .is_none_or(|n| n > MAX_VERTICES)
-        || paths
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|v| !v.is_finite() || v.abs() > 1e6)
-    {
-        return Err("GPU_PREVIEW_LIMIT");
-    }
-    pollster::block_on(async {
-        let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        #[cfg(target_os = "windows")]
-        let descriptor = {
-            // The Windows hardware probe succeeded on DX12 and crashed while
-            // creating the Vulkan device on Intel UHD 630.
-            let mut descriptor = descriptor;
-            descriptor.backends = wgpu::Backends::DX12;
-            descriptor
-        };
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                force_fallback_adapter: false,
-                compatible_surface: None,
-                ..Default::default()
+/// One screen-space entity. Its rings share a single even-odd fill.
+pub struct Shape {
+    pub paths: Vec<Vec<[f64; 2]>>,
+    pub rgb: [u8; 3],
+    pub fill: bool,
+}
+
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: Renderer,
+    adapter: String,
+    backend: String,
+    lost: Arc<AtomicBool>,
+}
+
+// Adapter, device and shader setup dominate a frame, so one healthy device is kept.
+static GPU: Mutex<Option<Gpu>> = Mutex::new(None);
+
+impl Gpu {
+    /// Runtime capability detection: only a hardware adapter is accepted.
+    fn open() -> Result<Self> {
+        pollster::block_on(async {
+            let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+            #[cfg(target_os = "windows")]
+            let descriptor = {
+                // The Windows hardware probe succeeded on DX12 and crashed while
+                // creating the Vulkan device on Intel UHD 630.
+                let mut descriptor = descriptor;
+                descriptor.backends = wgpu::Backends::DX12;
+                descriptor
+            };
+            let instance = wgpu::Instance::new(descriptor);
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    force_fallback_adapter: false,
+                    compatible_surface: None,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|_| "GPU_UNAVAILABLE")?;
+            let info = adapter.get_info();
+            if info.device_type == wgpu::DeviceType::Cpu {
+                return Err("GPU_HARDWARE_REQUIRED");
+            }
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+                .map_err(|_| "GPU_DEVICE")?;
+            let lost = Arc::new(AtomicBool::new(false));
+            let flag = lost.clone();
+            device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+            // wgpu's default handler panics; retire the device instead.
+            let flag = lost.clone();
+            device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+                eprintln!("wgpu preview error: {error}");
+                flag.store(true, Ordering::Release);
+            }));
+            let renderer =
+                Renderer::new(&device, RendererOptions::default()).map_err(|_| "GPU_RENDERER")?;
+            Ok(Self {
+                device,
+                queue,
+                renderer,
+                adapter: info.name,
+                backend: format!("{:?}", info.backend),
+                lost,
             })
-            .await
-            .map_err(|_| "GPU_UNAVAILABLE")?;
-        let info = adapter.get_info();
-        if info.device_type == wgpu::DeviceType::Cpu {
-            return Err("GPU_HARDWARE_REQUIRED");
-        }
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .map_err(|_| "GPU_DEVICE")?;
-        let mut renderer =
-            Renderer::new(&device, RendererOptions::default()).map_err(|_| "GPU_RENDERER")?;
-        let mut scene = Scene::new();
-        for path in paths.iter().filter(|p| !p.is_empty()) {
-            if path.len() == 1 {
-                scene.fill(vello::peniko::Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(24,100,220), None, &Circle::new((path[0][0],path[0][1]), 2.5));
-                continue;
-            }
-            let mut bez = BezPath::new();
-            bez.move_to((path[0][0], path[0][1]));
-            for point in &path[1..] {
-                bez.line_to((point[0], point[1]));
-            }
-            scene.stroke(
-                &Stroke::new(1.5),
-                Affine::IDENTITY,
-                Color::from_rgb8(24, 100, 220),
-                None,
-                &bez,
-            );
-        }
+        })
+    }
+
+    fn render(&mut self, scene: &Scene, width: u32, height: u32) -> Result<Vec<u8>> {
         let extent = wgpu::Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("OVG candidate vector preview"),
             size: extent,
             mip_level_count: 1,
@@ -106,14 +111,14 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        renderer
+        self.renderer
             .render_to_texture(
-                &device,
-                &queue,
-                &scene,
+                &self.device,
+                &self.queue,
+                scene,
                 &texture.create_view(&wgpu::TextureViewDescriptor::default()),
                 &RenderParams {
-                    base_color: Color::from_rgb8(255, 255, 255),
+                    base_color: Color::from_rgb8(0xf1, 0xf5, 0xf6),
                     width,
                     height,
                     antialiasing_method: AaConfig::Msaa8,
@@ -121,13 +126,15 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
             )
             .map_err(|_| "GPU_RENDER")?;
         let stride = (width * 4).div_ceil(256) * 256;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("OVG bounded preview readback"),
             size: u64::from(stride) * u64::from(height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -145,13 +152,13 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
             },
             extent,
         );
-        let submission = queue.submit([encoder.finish()]);
+        let submission = self.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
         let (sender, receiver) = mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-        device
+        self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),
                 timeout: Some(Duration::from_secs(10)),
@@ -168,38 +175,91 @@ pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result
         }
         drop(mapped);
         buffer.unmap();
-        Ok(VectorPreview {
-            width,
-            height,
-            rgba,
-            adapter: info.name,
-            backend: format!("{:?}", info.backend),
-        })
-    })
+        Ok(rgba)
+    }
 }
 
-/// Fit original CAD XY coordinates using f64 before handing screen-space
-/// coordinates to the GPU. This is an outline preview, not a geometry write.
-pub fn preview_fitted_paths(paths: &[Vec<[f64; 2]>], width:u32, height:u32) -> Result<VectorPreview> {
-    if width < 64 || height < 64 || width > MAX_SIDE || height > MAX_SIDE
-        || paths.len() > MAX_VERTICES || paths.iter().try_fold(0usize,|n,p|n.checked_add(p.len())).is_none_or(|n|n>MAX_VERTICES) {
+/// Render already projected screen-space shapes, with the stroke, fill and
+/// point sizes of the CAD canvas at its 1.6 device scale. No host/file/network
+/// access. Keep opt-in until desktop rendering and device parity are qualified.
+/// Callers keep their software renderer for every error returned here.
+pub fn preview_shapes(shapes: &[Shape], width: u32, height: u32) -> Result<VectorPreview> {
+    if width == 0
+        || height == 0
+        || width > MAX_SIDE
+        || height > MAX_SIDE
+        || shapes.len() > MAX_VERTICES
+        || shapes
+            .iter()
+            .flat_map(|s| &s.paths)
+            .try_fold(0usize, |n, p| n.checked_add(p.len().max(1)))
+            .is_none_or(|n| n > MAX_VERTICES)
+        || shapes
+            .iter()
+            .flat_map(|s| &s.paths)
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > 1e6)
+    {
         return Err("GPU_PREVIEW_LIMIT");
     }
-    let mut lo=[f64::INFINITY;2]; let mut hi=[f64::NEG_INFINITY;2];
-    for p in paths.iter().flatten() {
-        for i in 0..2 {
-            if !p[i].is_finite() || p[i].abs()>1e12 { return Err("GPU_PREVIEW_LIMIT"); }
-            lo[i]=lo[i].min(p[i]);hi[i]=hi[i].max(p[i]);
+    let mut scene = Scene::new();
+    for shape in shapes {
+        let [r, g, b] = shape.rgb;
+        let color = Color::from_rgb8(r, g, b);
+        let mut bez = BezPath::new();
+        for path in shape.paths.iter().filter(|p| p.len() > 1) {
+            bez.move_to((path[0][0], path[0][1]));
+            for point in &path[1..] {
+                bez.line_to((point[0], point[1]));
+            }
+            if shape.fill {
+                bez.close_path();
+            }
+        }
+        if shape.fill {
+            let tint = Color::from_rgba8(r, g, b, 61);
+            scene.fill(Fill::EvenOdd, Affine::IDENTITY, tint, None, &bez);
+        }
+        scene.stroke(&Stroke::new(3.2), Affine::IDENTITY, color, None, &bez);
+        for path in shape.paths.iter().filter(|p| p.len() == 1) {
+            let dot = Circle::new((path[0][0], path[0][1]), 6.4);
+            scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &dot);
         }
     }
-    if !lo[0].is_finite() { return Err("GPU_PREVIEW_EMPTY"); }
-    let center=[(lo[0]+hi[0])/2.,(lo[1]+hi[1])/2.];
-    let scale=((f64::from(width)-32.)/(hi[0]-lo[0]).max(1e-9)).min((f64::from(height)-32.)/(hi[1]-lo[1]).max(1e-9));
-    let projected:Vec<Vec<[f64;2]>>=paths.iter().map(|p|p.iter().map(|v|[
-        f64::from(width)/2.+(v[0]-center[0])*scale,
-        f64::from(height)/2.-(v[1]-center[1])*scale,
-    ]).collect()).collect();
-    preview_paths(&projected,width,height)
+    // The device is taken out while in use: an error, loss or panic leaves the
+    // slot empty and the next call opens a fresh one.
+    let mut slot = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut gpu = match slot.take() {
+        Some(gpu) if !gpu.lost.load(Ordering::Acquire) => gpu,
+        _ => Gpu::open()?,
+    };
+    let rgba = gpu.render(&scene, width, height)?;
+    if gpu.lost.load(Ordering::Acquire) {
+        return Err("GPU_DEVICE_LOST");
+    }
+    let preview = VectorPreview {
+        width,
+        height,
+        rgba,
+        adapter: gpu.adapter.clone(),
+        backend: gpu.backend.clone(),
+    };
+    *slot = Some(gpu);
+    Ok(preview)
+}
+
+/// Outline-only form of [`preview_shapes`] for already projected paths.
+pub fn preview_paths(paths: &[Vec<[f64; 2]>], width: u32, height: u32) -> Result<VectorPreview> {
+    let shapes: Vec<Shape> = paths
+        .iter()
+        .map(|p| Shape {
+            paths: vec![p.clone()],
+            rgb: [24, 100, 220],
+            fill: false,
+        })
+        .collect();
+    preview_shapes(&shapes, width, height)
 }
 
 #[cfg(test)]
