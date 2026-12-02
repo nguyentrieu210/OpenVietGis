@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
       - name: Pin candidate identity
         id: identity
@@ -125,7 +125,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v4
         with:

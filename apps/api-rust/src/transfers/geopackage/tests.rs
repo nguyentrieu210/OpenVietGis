@@ -1,6 +1,12 @@
 use super::*;
 use std::path::PathBuf;
 
+#[test]
+fn sqlite_runtime_contains_wal_fix() {
+    // SQLite 3.54.0 contains the fix for CVE-2026-119375.
+    assert!(rusqlite::version_number() >= 3_054_000);
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

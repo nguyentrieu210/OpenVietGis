@@ -59,6 +59,10 @@ struct Chunk<'a> {
 
 /// `_check_png_chunks` port; returns the verified chunk list.
 fn check_chunks(raw: &[u8]) -> Option<Vec<Chunk<'_>>> {
+    check_chunks_of_size(raw, [MAP_SIZE; 2])
+}
+
+fn check_chunks_of_size(raw: &[u8], [width, height]: [u32; 2]) -> Option<Vec<Chunk<'_>>> {
     if !raw.starts_with(SIGNATURE) {
         return None;
     }
@@ -82,7 +86,11 @@ fn check_chunks(raw: &[u8]) -> Option<Vec<Chunk<'_>>> {
             return None;
         }
         if chunks.is_empty() {
-            if kind != b"IHDR" || length != 13 || data[..8] != [0, 0, 1, 0, 0, 0, 1, 0] {
+            if kind != b"IHDR"
+                || length != 13
+                || data[..4] != width.to_be_bytes()
+                || data[4..8] != height.to_be_bytes()
+            {
                 return None;
             }
         } else if kind == b"IDAT" {
@@ -141,30 +149,45 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
 
 /// Inflate and unfilter every scanline into raw samples (`u16`, one per
 /// channel, row-major over the full image), deinterlacing Adam7 if needed.
-fn samples(idat: &[u8], depth: usize, channels: usize, interlaced: bool) -> Result<Vec<u16>, Fail> {
-    let size = MAP_SIZE as usize;
-    let passes: Vec<(usize, usize, usize, usize)> = if interlaced {
-        ADAM7.to_vec()
+fn samples(
+    idat: &[u8],
+    depth: usize,
+    channels: usize,
+    interlaced: bool,
+    [width, height]: [usize; 2],
+) -> Result<Vec<u16>, Fail> {
+    let passes = if interlaced {
+        ADAM7.as_slice()
     } else {
-        vec![(0, 0, 1, 1)]
+        &[(0, 0, 1, 1)]
     };
     let dims = |(x0, y0, dx, dy): (usize, usize, usize, usize)| {
-        ((size - x0).div_ceil(dx), (size - y0).div_ceil(dy))
+        (
+            width.saturating_sub(x0).div_ceil(dx),
+            height.saturating_sub(y0).div_ceil(dy),
+        )
     };
     let row_bytes = |w: usize| (w * channels * depth).div_ceil(8);
     let total: usize = passes
         .iter()
         .map(|&p| {
             let (w, h) = dims(p);
-            h * (row_bytes(w) + 1)
+            if w == 0 {
+                0
+            } else {
+                h * (row_bytes(w) + 1)
+            }
         })
         .sum();
     let raw = inflate_rows(idat, total).ok_or_else(unavailable)?;
     let bpp = (channels * depth).div_ceil(8);
-    let mut out = vec![0u16; size * size * channels];
+    let mut out = vec![0u16; width * height * channels];
     let mut offset = 0;
-    for &pass in &passes {
+    for &pass in passes {
         let (w, h) = dims(pass);
+        if w == 0 || h == 0 {
+            continue;
+        }
         let row = row_bytes(w);
         let (mut prev, mut cur) = (vec![0u8; row], vec![0u8; row]);
         for y in 0..h {
@@ -185,7 +208,7 @@ fn samples(idat: &[u8], depth: usize, channels: usize, interlaced: bool) -> Resu
             }
             let (x0, y0, dx, dy) = pass;
             for px in 0..w {
-                let target = ((y0 + y * dy) * size + x0 + px * dx) * channels;
+                let target = ((y0 + y * dy) * width + x0 + px * dx) * channels;
                 for ch in 0..channels {
                     let n = px * channels + ch;
                     out[target + ch] = match depth {
@@ -218,6 +241,10 @@ fn trns_min(color: u8) -> usize {
 
 fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
     let ihdr = chunks[0].data;
+    let dimensions = [
+        u32::from_be_bytes(ihdr[..4].try_into().map_err(|_| unavailable())?) as usize,
+        u32::from_be_bytes(ihdr[4..8].try_into().map_err(|_| unavailable())?) as usize,
+    ];
     let (depth, color) = (ihdr[8], ihdr[9]);
     // Pillow 13 (probed, UNVERIFIED in Rust): IHDR[10] (compression) is never
     // read, IHDR[11] != 0 raises "unknown filter category" (an OSError, so the
@@ -316,7 +343,7 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
         _ => {}
     }
     let depth = usize::from(depth);
-    let raw = samples(&idat, depth, channels, interlaced)?;
+    let raw = samples(&idat, depth, channels, interlaced, dimensions)?;
     // The 8-bit value Pillow's mode and RGBA conversion produce for a sample.
     let eight = |s: u16| -> u8 {
         match (color, depth) {
@@ -410,6 +437,33 @@ pub(super) fn verified_png(raw: &[u8]) -> Result<Map<String, Value>, Fail> {
     Ok(image_fields(MAP_SIZE, MAP_SIZE, &rgba))
 }
 
+/// Decode the bounded PNG emitted by the native replay for the Pillow witness.
+#[cfg(test)]
+pub(super) fn replay_image(raw: &[u8]) -> Option<(&'static str, u32, u32, Vec<u8>)> {
+    const REPLAY_MAX_SIDE: u32 = 512;
+    let width = u32::from_be_bytes(raw.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(raw.get(20..24)?.try_into().ok()?);
+    if raw.len() > MAP_MAX
+        || !(1..=REPLAY_MAX_SIDE).contains(&width)
+        || !(1..=REPLAY_MAX_SIDE).contains(&height)
+    {
+        return None;
+    }
+    let chunks = check_chunks_of_size(raw, [width, height])?;
+    let ihdr = chunks[0].data;
+    let mode = match (ihdr[9], ihdr[8]) {
+        (0, 1) => "1",
+        (0, 2 | 4 | 8) => "L",
+        (0, 16) => "I;16",
+        (2, 8 | 16) => "RGB",
+        (3, 1 | 2 | 4 | 8) => "P",
+        (4, 8) => "LA",
+        (4, 16) | (6, 8 | 16) => "RGBA",
+        _ => return None,
+    };
+    Some((mode, width, height, decode(&chunks).ok()?))
+}
+
 #[cfg(test)]
 pub(super) fn png_bytes(
     depth: u8,
@@ -455,11 +509,18 @@ mod tests {
         let path = std::env::var("OVG_PNG_ORACLE").expect("OVG_PNG_ORACLE");
         let cases: Vec<Value> =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(!cases.is_empty(), "PNG oracle requires reference fixtures");
         let (mut same, mut wrong) = (0, Vec::new());
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let png = STANDARD.decode(case["png"].as_str().unwrap()).unwrap();
-            match (decoded(&png), case["rgba"].as_str()) {
+            let expected_rgba = case["rgba"].as_str();
+            assert_ne!(
+                expected_rgba.is_some(),
+                case["error"].as_str().is_some(),
+                "{name} must provide one reference outcome"
+            );
+            match (decoded(&png), expected_rgba) {
                 (Ok(rgba), Some(expected)) => {
                     let expected = STANDARD.decode(expected).unwrap();
                     match rgba.iter().zip(&expected).position(|(a, b)| a != b) {

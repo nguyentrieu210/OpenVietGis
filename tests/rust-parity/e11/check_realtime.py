@@ -48,9 +48,13 @@ def fastapi_server(work):
         port = probe.getsockname()[1]
     command = [sys.executable, "-m", "uvicorn", "openvietgis_api.main:app"]
     command += ["--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"]
+    oracle_env = os.environ.copy()
+    if sys.platform == "win32":
+        # psycopg async LISTEN requires a selector loop on Windows.
+        oracle_env.setdefault("UVICORN_LOOP", "asyncio:SelectorEventLoop")
     with (
         (work / "fastapi.log").open("w+") as log,
-        subprocess.Popen(command, cwd=work, env=dict(os.environ), stdout=log, stderr=log) as proc,
+        subprocess.Popen(command, cwd=work, env=oracle_env, stdout=log, stderr=log) as proc,
     ):
         try:
             with httpx.Client(

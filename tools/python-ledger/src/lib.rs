@@ -1,7 +1,7 @@
 //! SPEC 085 interpreter ledger. Classifies every tracked `.py` file and every site that
 //! invokes or embeds an interpreter against `ledger.tsv`, so remaining Python is counted by
 //! runtime role rather than by file count. Static discovery is not runtime certification, and a
-//! ledger rule is never authority to delete code. UNVERIFIED: not compiled or run yet.
+//! ledger rule is never authority to delete code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,6 +192,7 @@ pub struct Report {
     pub sites_by_class: BTreeMap<String, usize>,
     pub sites_by_role: BTreeMap<String, usize>,
     pub unclassified_sites: Vec<String>,
+    pub unscanned_sites: Vec<String>,
     /// (Rust source, embedded Python file)
     pub embedded: Vec<(String, String)>,
     pub embedded_misclassified: Vec<String>,
@@ -203,6 +204,7 @@ impl Report {
     pub fn ok(&self) -> bool {
         self.unclassified_py.is_empty()
             && self.unclassified_sites.is_empty()
+            && self.unscanned_sites.is_empty()
             && self.embedded_misclassified.is_empty()
     }
 }
@@ -230,7 +232,10 @@ pub fn build_report(
         if skipped(path) || needles_for(path).is_none() {
             continue;
         }
-        let Some(content) = read(path) else { continue };
+        let Some(content) = read(path) else {
+            report.unscanned_sites.push(path.clone());
+            continue;
+        };
         let embedded = if path.ends_with(".rs") {
             embedded_python(path, &content)
         } else {
@@ -297,6 +302,7 @@ pub fn render(report: &Report) -> String {
     for (title, items) in [
         ("UNCLASSIFIED .py", &report.unclassified_py),
         ("UNCLASSIFIED invocation sites", &report.unclassified_sites),
+        ("UNSCANNED invocation candidates", &report.unscanned_sites),
         ("EMBEDDED MISCLASSIFIED", &report.embedded_misclassified),
         ("stale ledger rules (retirement hygiene)", &report.stale_rules),
     ] {
@@ -410,6 +416,16 @@ mod tests {
         );
         assert!(!report.ok());
         assert!(render(&report).contains("ledger: INCOMPLETE"));
+    }
+
+    #[test]
+    fn unreadable_invocation_candidate_cannot_pass_the_check() {
+        let rules = parse_rules(LEDGER).unwrap();
+        let paths = vec![".github/workflows/ci.yml".to_owned()];
+        let report = build_report(&rules, &paths, &|_| None);
+        assert!(!report.ok());
+        assert!(render(&report)
+            .contains("UNSCANNED invocation candidates:\n  .github/workflows/ci.yml"));
     }
 
     #[test]

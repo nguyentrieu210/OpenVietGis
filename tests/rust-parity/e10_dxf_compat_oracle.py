@@ -3,9 +3,9 @@
 usage (venv with apps/api dependencies, incl. ezdxf):
   PYTHONPATH=apps/api python e10_dxf_compat_oracle.py <repo> <openvietgis-api-rust exe>
 
-<repo> must be a checkout of the archived pre-retirement ref
-(backup/085-before-python-retirement-20261202): the reference decoder is the
-Python source that ref preserves, not a module this branch keeps live.
+<repo> must contain the archived pre-retirement source at
+3d10cf34087548e6461a20d6cef02722c733d0be. The harness loads the Python driver
+and decoder from that revision.
 
 For each generated R2010 drawing, the same requests go to the unmodified
 embedded Python DRIVER (from apps/api-rust/src/cad_worker.rs) and to the
@@ -25,6 +25,8 @@ import re
 import subprocess
 import sys
 import tempfile
+from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -78,12 +80,15 @@ def oracle(req, d):
         text=True,
         encoding="utf-8",
         env=env,
+        timeout=60,
         check=False,  # failures are reported from stdout/stderr below
     )
     try:
         return json.loads(p.stdout.splitlines()[-1])
     except Exception as exc:
-        raise RuntimeError(p.stderr + p.stdout) from exc
+        raise RuntimeError(
+            f"reference driver exited {p.returncode} without a JSON result: {p.stderr}{p.stdout}"
+        ) from exc
 
 
 def native(req, original, candidate, d):
@@ -186,6 +191,7 @@ EXTRAS = {
         msp.add_mesh(),
     ),
     "attdef": lambda doc, msp, s: msp.add_attdef("FREE", (1, 1)),
+    "helix": lambda doc, msp, s: msp.new_entity("HELIX", {"layer": "Helices"}),
     # UNVERIFIED (not run): VERTEX/SEQEND outside a POLYLINE are ordinary
     # identity-only rows in ezdxf's model space.
     "orphan_vertex_seqend": lambda doc, msp, s: (
@@ -287,9 +293,19 @@ POLYLINES = {
 }
 
 
-def case(unit, kind, crs, rotated, extra, deco):
+def add_underlays(fmt, doc, model, scale):
+    definition = doc.add_underlay_def(f"reference.{fmt}", fmt)
+    ref = model.add_underlay(
+        definition, (1 / scale, 2 / scale), (2, 3, 1), 25, {"layer": "Overlay"}
+    )
+    ref.set_boundary_path([(1, 2), (3, 2), (3, 3), (1, 3)])
+    doc.layout("Layout1").add_underlay(definition, (7, 8), 0.5, 0, {"layer": "Sheet"})
+    model.add_line((50 / scale, 60 / scale), (55 / scale, 65 / scale), dxfattribs={"layer": "Survey"})
+
+
+def case(unit, kind, crs, rotated, extra, deco, *, version="R2010"):
     scale = {"meter": 1.0, "centimeter": 0.01, "millimeter": 0.001}[unit]
-    doc = ezdxf.new("R2010")
+    doc = ezdxf.new(version)
     doc.units = {"meter": 6, "centimeter": 5, "millimeter": 4}[unit]
     m = doc.modelspace()
     if kind == "Point":
@@ -323,7 +339,8 @@ def case(unit, kind, crs, rotated, extra, deco):
             dxfattribs={"layer": "Survey"},
         )
     decorate(deco, entity)
-    EXTRAS[extra](doc, m, scale)
+    add_extra = EXTRAS[extra] if isinstance(extra, str) else extra
+    add_extra(doc, m, scale)
     original = encode(doc)
     if kind == "Point":
         entity.dxf.location = (12 / scale, 24 / scale, 0)
@@ -390,8 +407,8 @@ def case(unit, kind, crs, rotated, extra, deco):
     return req, original, candidate
 
 
-def run(unit, kind, crs, rotated, extra, deco):
-    req, original, candidate = case(unit, kind, crs, rotated, extra, deco)
+def run(unit, kind, crs, rotated, extra, deco, *, version="R2010"):
+    req, original, candidate = case(unit, kind, crs, rotated, extra, deco, version=version)
     with tempfile.TemporaryDirectory(prefix="ovg-cad-oracle-") as td:
         d = Path(td)
         (d / "driver.py").write_text(DRIVER, encoding="utf-8")
@@ -567,6 +584,117 @@ def run(unit, kind, crs, rotated, extra, deco):
         return "pass (delta refused identically)" if not odelta["ok"] else "pass"
 
 
+def line_coordinates(payload, handle, codes):
+    """Remove only the listed coordinate groups from one canonical LINE."""
+    lines = payload.splitlines(keepends=True)
+    tags = list(zip(lines[::2], lines[1::2], strict=True))
+    start = next(
+        i for i, (code, value) in enumerate(tags[:-1])
+        if code.strip() == b"0" and value == b"LINE\n"
+        and tags[i + 1][0].strip() == b"5"
+        and tags[i + 1][1].strip() == handle.encode("ascii")
+    )
+    end = next(i for i in range(start + 1, len(tags)) if tags[i][0].strip() == b"0")
+    coordinate_codes = {str(code).encode("ascii") for code in codes}
+    kept = [(code, value) for code, value in tags[start:end] if code.strip() not in coordinate_codes]
+    result = b"".join(code + value for code, value in tags[:start] + kept + tags[end:])
+    return result, end - start - len(kept)
+
+
+def run_missing_line_draft(version, missing, edited, *, extended=False, present_z=True, misplaced_owner=False):
+    doc = ezdxf.new(version)
+    doc.units = 6  # metre
+    doc.layers.new("Control", dxfattribs={"color": 3})
+    props = {"layer": "Control", "color": 2, "lineweight": 25}
+    line = doc.modelspace().add_line((2, 3), (5, 8), dxfattribs=props)
+    other = doc.modelspace().add_line((10, 20), (12, 24), dxfattribs=props)
+    if extended:
+        doc.appids.new("OVG_FIXTURE")
+        line.set_xdata("OVG_FIXTURE", [(1000, "opaque annotation")])
+    handle = line.dxf.handle
+    original, removed = line_coordinates(encode(doc), handle, (10 + missing, 20 + missing, 30 + missing))
+    assert removed == 3
+    if not present_z:
+        original, removed_z = line_coordinates(original, handle, (30 + 1 - missing,))
+        assert removed_z == 1
+    if misplaced_owner:
+        base = f"  0\nLINE\n  5\n{handle}\n".encode("ascii")
+        owner = f"330\n{line.dxf.owner}\n".encode("ascii")
+        marker = b"100\nAcDbEntity\n"
+        assert original.count(base + owner + marker) == 1
+        original = original.replace(base + owner + marker, base + marker + owner, 1)
+    before = ezdxf.read(io.StringIO(original.decode("utf-8")))
+    assert tuple((before.entitydb[handle].dxf.start, before.entitydb[handle].dxf.end)[missing]) == (0, 0, 0)
+
+    req, _, _ = case("meter", "LineString", 3857, False, "none", "plain")
+    _, features, _, _ = parse_dxf_2d(original, units=CadUnit.METER)
+    place_features(features, fit(req))
+    features = [{"feature_id": f["feature_id"], "geometry": f["geometry"]} for f in features]
+    target = deepcopy(features)
+    target[0]["geometry"]["coordinates"][edited][0] += 1.5
+
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-missing-line-draft-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        (d / "original.dxf").write_bytes(original)
+        inspected = oracle(dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d)
+        assert inspected["ok"], inspected
+        native_inspection = native(dict(req, action="inspect_placed_cad"), original, None, d)
+        assert native_inspection["ok"], native_inspection
+        close(native_inspection["entity_summary"], inspected["entity_summary"], "placed LINE identity")
+        draft = {
+            "document_id": DOC,
+            "version": 1,
+            "document_sha256": sha(original),
+            "conversion_id": str(UUID(int=2)),
+            "source_id": str(UUID(int=3)),
+            "layer_id": str(UUID(int=4)),
+            "content_revision": "a" * 64,
+            "schema_revision": "b" * 64,
+            "layer_name": "Control",
+            "entity_summary": inspected["entity_summary"],
+            "features": target,
+            "profile": "native-xy-dxf-v1",
+        }
+        expected = oracle(
+            dict(
+                draft, action="export_georef_draft",
+                original_path=str(d / "original.dxf"), output_path=str(d / "oracle-draft.dxf"),
+            ),
+            d,
+        )
+        assert expected["ok"] and expected["preview"]["changed_handles"] == [handle], expected
+        expected_bytes = (d / "oracle-draft.dxf").read_bytes()
+        assert expected["payload_sha256"] == sha(expected_bytes)
+        actual = native(dict(draft, action="export_placed_cad"), original, None, d)
+        if extended or misplaced_owner:
+            assert actual == {"requires_format_adapter": True}, actual
+            return "pass (noncanonical LINE stays with the adapter)"
+        assert not actual.get("requires_format_adapter"), ("changed LINE deferred", actual)
+        assert actual["ok"], actual
+        assert actual["preview"] == expected["preview"], (actual, expected)
+        assert actual["preview_fingerprint"] == expected["preview_fingerprint"], (actual, expected)
+        payload = (d / "draft.dxf").read_bytes()
+        assert actual["payload_sha256"] == sha(payload)
+        assert line_coordinates(payload, handle, (10 + missing, 20 + missing))[1] == 2
+        all_codes = (10, 20, 30, 11, 21, 31)
+        assert line_coordinates(payload, handle, all_codes)[0] == line_coordinates(original, handle, all_codes)[0]
+        close(geometry_list(expected_bytes, "meter"), geometry_list(payload, "meter"), "reopened geometry")
+        reopened = ezdxf.read(io.StringIO(payload.decode("utf-8")))
+        assert [entity.dxf.handle for entity in reopened.modelspace()] == [handle, other.dxf.handle]
+        for entity in reopened.modelspace():
+            assert entity.dxftype() == "LINE"
+            assert all(entity.dxf.get(key) == value for key, value in props.items())
+            assert entity.dxf.start.z == entity.dxf.end.z == 0
+        assert reopened.entitydb[other.dxf.handle].dxf.start == other.dxf.start
+        assert reopened.entitydb[other.dxf.handle].dxf.end == other.dxf.end
+
+        unchanged = native(dict(draft, features=features, action="export_placed_cad"), original, None, d)
+        assert unchanged["preview"]["changed_handles"] == [], unchanged
+        assert (d / "draft.dxf").read_bytes() == original
+        return "pass"
+
+
 def same_outcome(o, n, label):
     """True when both refused with the same status/code/message.
 
@@ -594,8 +722,8 @@ def same_outcome(o, n, label):
 OWNER = ezdxf.new("R2010").modelspace().layout_key
 
 
-def raw_text(entities, mutate=None):
-    doc = ezdxf.new("R2010")
+def raw_text(entities, mutate=None, *, version="R2010"):
+    doc = ezdxf.new(version)
     doc.units = 6
     text = encode(doc).decode("utf-8")
     head = "  0\nSECTION\n  2\nENTITIES\n"
@@ -653,9 +781,19 @@ CUT = (
 RAW = {
     # Defect 2: exclusion is keyed by handle (dxf_codec.py excluded_handles).
     "dup-handle-curve-exclusion": dict(entities=CIRCLE + RING + line("B1"), tol=0.01),
-    # Defect 1: a LINE whose AcDbLine subclass sits behind XDATA is a zero-length
-    # LINE in ezdxf (INVALID_DXF); the native reader defers.
+    # Coordinates hidden by XDATA or an embedded object leave LINE at its defaults.
     "line-cut-by-xdata": dict(entities=CUT),
+    "line-cut-by-embedded-object": dict(
+        entities=CUT.replace("1001\nAPP\n1000\nv\n", "101\nEmbedded Object\n")
+    ),
+    "line-start-default": dict(entities=line("A0").replace("10\n0\n20\n0\n", "")),
+    "line-end-default": dict(
+        entities=line("A0").replace("10\n0\n20\n0\n11\n1\n21\n1\n", "10\n2\n20\n3\n")
+    ),
+    "line-paper-space-cut-by-xdata": dict(
+        entities=CUT.replace(f"330\n{OWNER}\n", "").replace("8\nX\n", "8\nX\n67\n1\n")
+        + line("A0")
+    ),
     # S1: the linker message names the offending record.
     "linker-wrong-child-line": dict(entities=line("A0") + POLYLINE_OPEN + line("A1")),
     "linker-wrong-child-insert": dict(
@@ -700,10 +838,13 @@ RAW = {
         + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n8\nA\n100\nAcDbPolyline\n"
         "8\nB\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
     ),
-    # S4: registered but unverified (TABLE, CLASS) and unknown names.
+    "recovered-layer-lwpolyline": dict(
+        entities=line("A0")
+        + f"0\nLWPOLYLINE\n5\nA2\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbPolyline\n"
+        "8\nB\n8\nC\n90\n2\n10\n0\n20\n0\n10\n1\n20\n1\n"
+    ),
+    # S4: unregistered entity names.
     "unknown-entity-name": dict(entities=line("A0") + "0\nFOO\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
-    "table-in-entities": dict(entities=line("A0") + "0\nTABLE\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
-    "class-in-entities": dict(entities=line("A0") + "0\nCLASS\n5\nF1\n100\nAcDbEntity\n8\nX\n"),
     # S6: comments are dropped; only a raw EOF stops reading.
     "comments": dict(
         entities=line("A0"),
@@ -740,8 +881,30 @@ RAW = {
     ),
     # ezdxf's tag compiler rejects a bad number anywhere; the native reader defers.
     "bad-number-in-line": dict(entities=line("A0", sub="40\nabc\n")),
+    "bad-number-in-line-after-comment": dict(
+        entities=line("A0", sub="999\ncomment\n40\nabc\n")
+    ),
     "float-in-int-code": dict(entities=line("A0", sub="70\n1.5\n")),
+    "float-in-int-code-header-units": dict(
+        entities=line("A0"),
+        mutate=lambda text: text.replace("$INSUNITS\n 70\n6\n", "$INSUNITS\n 70\n6.99\n"),
+    ),
+    "float-in-int-code-model-space": dict(
+        entities=line("A0", ent="8\nL\n67\n0.9\n", owner=False)
+    ),
+    "float-in-int-code-paper-space": dict(
+        entities=line("A0", ent="8\nP\n67\n1.9\n", owner=False) + line("A1")
+    ),
+    "float-in-int-code-insert-flag": dict(
+        entities=(
+            f"0\nINSERT\n5\nE5\n330\n{OWNER}\n100\nAcDbEntity\n8\nI\n100\nAcDbBlockReference\n"
+            "66\n0.9\n2\nB\n10\n0\n20\n0\n" + line("A1")
+        )
+    ),
     "point-without-y": dict(entities=line("A0", sub="10\n1\n40\n2\n")),
+    "point-without-y-after-comment": dict(
+        entities=line("A0", sub="10\n1\n999\ncomment\n40\n2\n")
+    ),
     # UNVERIFIED (not run). Bytes that are not UTF-8 (ANSI_1258 and other code
     # pages): the reference answers INVALID_DXF with CPython's decode message.
     "non-utf8-invalid-start": dict(
@@ -756,19 +919,261 @@ RAW = {
     "non-utf8-truncated-tail": dict(
         entities=line("A0"), bytes=lambda b: b + b"\xc3"
     ),
-    # A layer outside AcDbEntity on a non-simple kind defers.
+    # TOLERANCE recovers a misplaced layer when AcDbEntity has none.
     "misplaced-layer-tolerance": dict(
         entities=line("A0")
         + f"0\nTOLERANCE\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n100\nAcDbFcf\n8\nS\n"
     ),
+    "repeated-layer-tolerance": dict(
+        entities=line("A0")
+        + f"0\nTOLERANCE\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nA\n100\nAcDbFcf\n8\nS\n"
+    ),
 }
 
 
-def run_raw(name, spec):
-    original = raw_text(spec["entities"], spec.get("mutate"))
+CANONICAL_CLASS = (
+    "0\nCLASS\n1\nOVG_CUSTOM\n2\nAcDbOvgCustom\n3\nOpenVietGIS\n"
+    "90\n0\n91\n0\n280\n0\n281\n1\n"
+)
+
+
+def append_to_section(section, record):
+    def append(text):
+        header = f"  0\nSECTION\n  2\n{section}\n"
+        endsec = text.index("  0\nENDSEC", text.index(header) + len(header))
+        return text[:endsec] + record + text[endsec:]
+
+    return append
+
+
+PAPER_OWNER = ezdxf.new("R2010").layout("Layout1").layout_key
+GRAPHIC_CLASS = "0\nCLASS\n5\nF1\n100\nAcDbEntity\n8\nX\n"
+CLASS_CASES = {
+    "class-in-entities": dict(entities=line("A0") + GRAPHIC_CLASS),
+    "class-no-graphic-tags": dict(entities=line("A0") + CANONICAL_CLASS, version="R2013"),
+    "class-before-graphics": dict(entities=CANONICAL_CLASS + line("A0"), version="R2018"),
+    "class-paper-flag": dict(entities=line("A0") + GRAPHIC_CLASS + "67\n1\n"),
+    "class-paper-owner": dict(
+        entities=line("A0")
+        + GRAPHIC_CLASS.replace("100\n", f"330\n{PAPER_OWNER}\n100\n")
+        + "67\n1\n410\nLayout1\n"
+    ),
+    "class-ignored-handle": dict(entities=line("A0") + GRAPHIC_CLASS.replace("F1", "ZZ")),
+    "class-binding-before-mapping": dict(entities=CANONICAL_CLASS + line("ZZ")),
+    "class-block-binding-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS, mutate=in_blocks(line("ZZ"))
+    ),
+    "class-object-binding-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=append_to_section("OBJECTS", "0\nDICTIONARY\n5\nZZ\n100\nAcDbDictionary\n"),
+    ),
+    "class-compound-link-before-mapping": dict(entities=line("A0") + POLYLINE_OPEN + CANONICAL_CLASS),
+    "class-block-structure-before-entity-structure": dict(
+        entities=line("A0") + POLYLINE_OPEN + CANONICAL_CLASS,
+        mutate=in_blocks(POLYLINE_OPEN + line("A1")),
+    ),
+    "class-earlier-geometry-error": dict(
+        entities=line("A0").replace("11\n1\n21\n1", "11\n0\n21\n0") + CANONICAL_CLASS
+    ),
+    "class-unit-before-mapping": dict(entities=line("A0") + CANONICAL_CLASS, units="centimeter"),
+    "class-version-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=lambda t: t.replace("AC1024\n", "AC1015\n", 1),
+    ),
+    "class-entity-limit-before-mapping": dict(entities=line() * 10000 + CANONICAL_CLASS),
+    "class-mapping-before-entity-limit": dict(entities=CANONICAL_CLASS + line() * 10000),
+    "class-structure-before-mapping": dict(
+        entities=line("A0") + CANONICAL_CLASS, mutate=lambda t: t.replace("  0\nENDSEC\n", "", 1)
+    ),
+    "class-in-classes": dict(
+        entities=line("A0"), mutate=append_to_section("CLASSES", CANONICAL_CLASS)
+    ),
+    "class-in-model-block": dict(
+        entities=line("A0"), mutate=in_blocks(CANONICAL_CLASS), must_defer=True
+    ),
+    # The block row is mapped first, so its error precedes the CLASS row.
+    "class-with-populated-model-block": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=in_blocks(line("A1").replace("11\n1\n21\n1", "11\n0\n21\n0")),
+    ),
+    "class-with-nondictionary-root": dict(
+        entities=line("A0") + CANONICAL_CLASS,
+        mutate=lambda t: t.replace("  0\nDICTIONARY\n", "  0\nXRECORD\n", 1),
+        must_defer=True,
+    ),
+    "class-in-tables": dict(
+        entities=line("A0"), mutate=append_to_section("TABLES", CANONICAL_CLASS), must_defer=True
+    ),
+    "class-in-objects": dict(
+        entities=line("A0"),
+        mutate=append_to_section("OBJECTS", CANONICAL_CLASS + "5\nZZ\n"),
+        must_defer=True,
+    ),
+}
+
+
+UNDERLAY = f"0\nPDFUNDERLAY\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nOverlay\n"
+UNDERLAY_REF = "100\nAcDbUnderlayReference\n"
+UNDERLAY_ALTERNATE_REF = "100\nAcDbWrongReference\n340\nDEADBEEF\n10\n7\n20\n8\n"
+PAPER_UNDERLAY = UNDERLAY.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n") + "67\n1\n"
+UNDERLAY_CASES = {
+    "underlay-missing-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF),
+    "underlay-dangling-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nDEADBEEF\n"),
+    "underlay-nonhex-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nZZ\n"),
+    "underlay-graphic-as-definition": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "340\nA0\n"),
+    "underlay-model-missing-subclass": dict(entities=line("A0") + UNDERLAY),
+    "underlay-paper-missing-subclass": dict(entities=line("A0") + PAPER_UNDERLAY),
+    "underlay-paper-unknown-subclass": dict(
+        entities=line("A0") + PAPER_UNDERLAY + "100\nAcDbWrongReference\n",
+    ),
+    "underlay-missing-subclass-without-handle": dict(
+        entities=line("A0") + UNDERLAY.replace("5\nF1\n", "")
+    ),
+    "underlay-missing-subclass-invalid-own-handle": dict(
+        entities=line("A0") + UNDERLAY.replace("5\nF1\n", "5\nZZ\n")
+    ),
+    "underlay-missing-subclass-before-later-binding": dict(entities=UNDERLAY + line("ZZ")),
+    "underlay-earlier-binding-before-missing-subclass": dict(entities=line("ZZ") + UNDERLAY),
+    "underlay-missing-subclass-before-link-check": dict(
+        entities=line("A0") + POLYLINE_OPEN + UNDERLAY
+    ),
+    "underlay-tag-compiler-before-missing-subclass": dict(
+        entities=line("A0") + UNDERLAY + "41\nBAD\n"
+    ),
+    "underlay-missing-subclass-before-block-binding": dict(
+        entities=line("A0") + UNDERLAY, mutate=in_blocks(line("ZZ"))
+    ),
+    "underlay-xdata-instead-of-subclass": dict(
+        entities=line("A0") + UNDERLAY + "1001\nAPP\n1000\nignored\n"
+    ),
+    "underlay-noncanonical-entity-class": dict(
+        entities=line("A0") + UNDERLAY.replace("AcDbEntity", "DifferentEntity") + UNDERLAY_ALTERNATE_REF,
+        must_defer=True,
+    ),
+    "underlay-extra-subclass": dict(
+        entities=line("A0") + UNDERLAY + UNDERLAY_ALTERNATE_REF + "100\nExtra\n",
+        must_defer=True,
+    ),
+    "underlay-bad-format": dict(entities=line("A0") + PAPER_UNDERLAY + UNDERLAY_REF + "41\nBAD\n"),
+    "underlay-broken-coordinate": dict(entities=line("A0") + UNDERLAY + UNDERLAY_REF + "10\n1\n40\n2\n"),
+    "underlay-in-model-block": dict(
+        entities=line("A0"), mutate=in_blocks(UNDERLAY + UNDERLAY_REF), must_defer=True
+    ),
+}
+UNDERLAY_CASES.update({
+    f"underlay-indexed-{fmt.lower()}-{version}-{space}": dict(
+        entities=line("A0") + record.replace("PDFUNDERLAY", fmt + "UNDERLAY") + UNDERLAY_ALTERNATE_REF,
+        version=version,
+    )
+    for fmt in ("PDF", "DWF", "DGN")
+    for version in ("R2010", "R2013", "R2018")
+    for space, record in (("model", UNDERLAY), ("paper", PAPER_UNDERLAY))
+})
+MODEL_BLOCK_CASES = {
+    "model-block-only": dict(
+        entities="",
+        mutate=in_blocks(line("F2")),
+        archived_links=[("F2", "dxf_1")],
+    ),
+    "model-block-before-entities": dict(
+        entities=line("A0"),
+        mutate=in_blocks(line("F2")),
+        archived_links=[("F2", "dxf_1"), ("A0", "dxf_2")],
+    ),
+}
+# UNVERIFIED (not run): further versions and a mixed-family block, plus shapes
+# that need ownership or handle repair and therefore stay with the adapter.
+MODEL_BLOCK_CASES.update({
+    f"model-block-mixed-{version}": dict(
+        entities=line("A0"), mutate=in_blocks(point("F3") + line("F2")), version=version
+    )
+    for version in ("R2010", "R2013", "R2018")
+})
+MODEL_BLOCK_CASES.update({
+    f"model-block-{name}": dict(entities=line("A0"), mutate=in_blocks(record), must_defer=True)
+    for name, record in (
+        ("unowned", line("F2", owner=False)),
+        ("without-handle", line()),
+        ("colliding-handle", line("A0")),
+        ("paper-flag", line("F2", "8\nL\n67\n1\n")),
+    )
+})
+VIEWPORT = f"0\nVIEWPORT\n5\nF1\n330\n{OWNER}\n100\nAcDbEntity\n8\nKeymap\n100\nAcDbViewport\n"
+PAPER_VIEWPORT = VIEWPORT.replace(f"330\n{OWNER}\n", f"330\n{PAPER_OWNER}\n").replace(
+    "8\nKeymap\n", "8\nKeymap\n67\n1\n"
+)
+VIEWPORT_LAYER_ERROR = 'invalid DXF document: Invalid DXF attribute "name" for entity LINE'
+VIEWPORT_CASES = {
+    f"viewport-{version}-{space}": dict(
+        entities=line("A0") + record + line("A1"), version=version
+    )
+    for version in ("R2010", "R2013", "R2018")
+    for space, record in (("model", VIEWPORT), ("paper", PAPER_VIEWPORT))
+}
+VIEWPORT_CASES.update({
+    f"viewport-frozen-layer-{space}-{name}": dict(
+        entities=line("A0") + record + f"331\n{handle}\n", must_defer=True,
+        archived_error=error,
+    )
+    for space, record in (("model", VIEWPORT), ("paper", PAPER_VIEWPORT))
+    for name, handle, error in (
+        ("dangling", "DEADBEEF", None), ("not-a-layer", "A0", VIEWPORT_LAYER_ERROR)
+    )
+})
+UNNAMED_TABLE = "0\nTABLE\n5\nF1\n"
+TABLE_SUBCLASS = "100\nAcDbSymbolTable\n70\n0\n"
+TABLE_CASES = {
+    "table-in-entities": dict(
+        entities=line("A0") + UNNAMED_TABLE + "100\nAcDbEntity\n8\nX\n",
+    ),
+    "table-name-in-subclass": dict(
+        entities=line("A0") + UNNAMED_TABLE + TABLE_SUBCLASS + "2\nLAYER\n",
+    ),
+    "table-before-later-invalid-handle": dict(
+        entities=UNNAMED_TABLE + TABLE_SUBCLASS + line("ZZ"),
+    ),
+    "table-after-earlier-invalid-handle": dict(
+        entities=line("ZZ") + UNNAMED_TABLE + TABLE_SUBCLASS,
+    ),
+    "table-before-mapping-geometry": dict(
+        entities=line("A0").replace("11\n1\n21\n1", "11\n0\n21\n0") + UNNAMED_TABLE + TABLE_SUBCLASS,
+    ),
+    "table-missing-name-in-tables": dict(
+        entities=line("A0"),
+        mutate=append_to_section("TABLES", UNNAMED_TABLE + TABLE_SUBCLASS),
+        must_defer=True,
+        archived_error="invalid DXF document: 2",
+    ),
+    "table-named-paper": dict(
+        entities=line("A0") + UNNAMED_TABLE + f"330\n{PAPER_OWNER}\n2\nLAYER\n" + TABLE_SUBCLASS,
+        must_defer=True,
+        archived_links=[("A0", "dxf_1")],
+    ),
+}
+TABLE_CASES.update({
+    f"table-unnamed-paper-{version}": dict(
+        entities=line("A0") + UNNAMED_TABLE + f"330\n{PAPER_OWNER}\n" + TABLE_SUBCLASS,
+        version=version,
+    )
+    for version in ("R2010", "R2013", "R2018")
+})
+QUALIFIED_RAW = CLASS_CASES | UNDERLAY_CASES | MODEL_BLOCK_CASES | VIEWPORT_CASES | TABLE_CASES
+
+
+def assert_links(name, reference, expected):
+    assert reference["ok"], (name, reference)
+    links = [
+        (row["handle"], row["feature_id"])
+        for row in reference["entity_summary"]["entity_mapping"]
+    ]
+    assert links == expected, (name, "archived mapping", links)
+
+
+def run_raw(name, spec, *, require_native=False):
+    original = raw_text(spec["entities"], spec.get("mutate"), version=spec.get("version", "R2010"))
     if "bytes" in spec:  # byte-level damage (legacy code pages)
         original = spec["bytes"](original)
-    plain ={"units": "meter", "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
+    plain = {"units": spec.get("units", "meter"), "crs_code": 3857, "curve_tolerance_m": spec.get("tol")}
     with tempfile.TemporaryDirectory(prefix="ovg-cad-raw-") as td:
         d = Path(td)
         (d / "driver.py").write_text(DRIVER, encoding="utf-8")
@@ -784,7 +1189,18 @@ def run_raw(name, spec):
                 "message": o["message"],
             }
         n = native(dict(plain, action="inspect_cad"), original, None, d)
-        if n.get("requires_format_adapter"):
+        if spec.get("must_defer"):
+            if spec.get("archived_error"):
+                assert (o["ok"], o.get("status"), o.get("code"), o.get("message")) == (
+                    False, 422, "INVALID_DXF", spec["archived_error"]
+                ), (name, o)
+            if "archived_links" in spec:
+                assert_links(name, o, spec["archived_links"])
+            assert n == {"requires_format_adapter": True}, (name, "expected adapter", o, n)
+            return "deferred (required format adapter)"
+        if "archived_links" in spec:
+            assert_links(name, o, spec["archived_links"])
+        if n.get("requires_format_adapter") and not require_native:
             return "deferred"
         if same_outcome(o, n, name):
             return "pass (refused identically)"
@@ -793,6 +1209,42 @@ def run_raw(name, spec):
             close(o[key], n[key], "raw/" + key)
         wkts(o["wkts"], n["wkts"])
         return "pass"
+
+
+def run_class_delta():
+    req, original, candidate = case("meter", "LineString", 3857, False, "none", "plain")
+    # This used to disappear as paper space, so an edited drawing could produce
+    # a GIS update even though the reference rejects this model-space record.
+    candidate = append_to_section("ENTITIES", GRAPHIC_CLASS + "67\n1\n")(
+        candidate.decode("utf-8")
+    ).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="ovg-cad-class-delta-") as td:
+        d = Path(td)
+        (d / "driver.py").write_text(DRIVER, encoding="utf-8")
+        original_path = d / "original.dxf"
+        original_path.write_bytes(original)
+        candidate_path = d / "candidate-input.dxf"
+        candidate_path.write_bytes(candidate)
+        placed = oracle(dict(req, action="parse_dxf", payload_path=str(original_path)), d)
+        assert placed["ok"], placed
+        delta = dict(
+            document_id=DOC,
+            version=1,
+            entity_summary=placed["entity_summary"],
+            original_sha=sha(original),
+            candidate_sha=sha(candidate),
+            imported_content_revision="a" * 64,
+            current_content_revision="a" * 64,
+            imported_schema_revision="b" * 64,
+            current_schema_revision="b" * 64,
+        )
+        old = oracle(dict(delta, action="preview_native_import", original_path=str(original_path),
+                          candidate_path=str(candidate_path)), d)
+        assert old.get("detail_status") == 500, old
+        expected = dict(ok=False, status=old["detail_status"], message=old["message"])
+        actual = native(dict(delta, action="preview_native_cad"), original, candidate, d)
+        assert same_outcome(expected, actual, "CLASS delta")
+        return "pass (candidate refused identically)"
 
 
 # Placement profiles: exact orthogonal grids plus general rotation, scale and
@@ -842,12 +1294,56 @@ def main():
                 except Exception as exc:  # noqa: BLE001 - report every failure
                     results[name] = f"FAIL {exc!r}"[:400]
                 print(name, results[name], flush=True)
-    for raw_name, spec in RAW.items():
+    for version in ("R2010", "R2013", "R2018"):
+        for missing, endpoint in enumerate(("start", "end")):
+            for suffix, edited in (("edit-omitted", missing), ("edit-present", 1 - missing)):
+                name = f"draft-missing-line-{version}-{endpoint}-{suffix}"
+                if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+                    continue
+                try:
+                    results[name] = run_missing_line_draft(version, missing, edited)
+                except Exception as exc:  # noqa: BLE001 - report every failure
+                    results[name] = f"FAIL {exc!r}"[:400]
+                print(name, results[name], flush=True)
+    draft_controls = (
+        ("draft-missing-line-R2010-start-xdata", 0, {"extended": True}),
+        ("draft-missing-line-R2010-start-misplaced-owner", 0, {"misplaced_owner": True}),
+        ("draft-missing-line-R2010-start-xy-only", 0, {"present_z": False}),
+        ("draft-missing-line-R2010-end-xy-only", 1, {"present_z": False}),
+    )
+    for name, missing, options in draft_controls:
+        if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+            continue
+        try:
+            results[name] = run_missing_line_draft("R2010", missing, missing, **options)
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            results[name] = f"FAIL {exc!r}"[:400]
+        print(name, results[name], flush=True)
+    for version in ("R2010", "R2013", "R2018"):
+        for fmt in ("pdf", "dwf", "dgn"):
+            name = f"underlay-{fmt}-{version}"
+            if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+                continue
+            try:
+                result = run("meter", "LineString", 3857, False, partial(add_underlays, fmt), "plain", version=version)
+                assert result == "pass (delta/native-xy refused identically)", result
+                results[name] = result
+            except Exception as exc:  # noqa: BLE001 - report every failure
+                results[name] = f"FAIL {exc!r}"[:400]
+            print(name, results[name], flush=True)
+    for raw_name, spec in (RAW | QUALIFIED_RAW).items():
         name = f"raw-{raw_name}"
         if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
             continue
         try:
-            results[name] = run_raw(name, spec)
+            results[name] = run_raw(name, spec, require_native=raw_name in QUALIFIED_RAW)
+        except Exception as exc:  # noqa: BLE001 - report every failure
+            results[name] = f"FAIL {exc!r}"[:400]
+        print(name, results[name], flush=True)
+    name = "raw-class-delta-candidate"
+    if name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+        try:
+            results[name] = run_class_delta()
         except Exception as exc:  # noqa: BLE001 - report every failure
             results[name] = f"FAIL {exc!r}"[:400]
         print(name, results[name], flush=True)
@@ -856,6 +1352,8 @@ def main():
         for k in ("pass", "deferred", "FAIL")
     }
     print(json.dumps(summary))
+    if not results:
+        raise SystemExit("OVG_E10_ONLY matched no DXF fixtures")
     raise SystemExit(1 if summary["FAIL"] else 0)
 
 

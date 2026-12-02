@@ -22,6 +22,9 @@ pub struct OidcProvider {
     /// a replacement issuer until its reviewed subject migration is applied.
     #[serde(default)]
     pub require_existing_link: bool,
+    /// Optional PEM trust anchor for this issuer in a loopback development API.
+    #[serde(default)]
+    pub development_loopback_ca_file: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -157,6 +160,18 @@ impl AppConfig {
                 Ok(parsed) => cfg.oidc_providers = parsed,
                 Err(error) => {
                     tracing::error!(%error, "ignoring invalid OPENVIETGIS_OIDC_PROVIDERS")
+                }
+            }
+        }
+        if !cfg.bind_addr.ip().is_loopback()
+            || !matches!(
+                std::env::var("OPENVIETGIS_ENVIRONMENT").as_deref(),
+                Ok("development" | "test")
+            )
+        {
+            for provider in cfg.oidc_providers.values_mut() {
+                if provider.development_loopback_ca_file.take().is_some() {
+                    tracing::warn!("ignoring development OIDC CA on a non-local development API");
                 }
             }
         }

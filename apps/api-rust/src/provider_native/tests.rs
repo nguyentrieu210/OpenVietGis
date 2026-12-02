@@ -468,24 +468,19 @@ fn viewport_requires_approved_cog() {
 
 /// Differential replay of fixtures recorded from the unmodified Python
 /// reference driver (see docs/integration/spec085-rust-migration-e12-provider.md).
-/// Writes native results for the external comparison script.
+/// Compares the fresh native result with the pinned, independent reference.
 #[test]
-#[ignore = "differential harness: set OVG_E12_CASES and OVG_E12_NATIVE"]
+#[ignore = "differential harness: set OVG_E12_CASES and OVG_E12_REFERENCE"]
 fn differential_replay_of_python_reference_fixtures() {
     use base64::Engine as _;
     use std::cell::RefCell;
-    let (Ok(cases), Ok(output)) = (
-        std::env::var("OVG_E12_CASES"),
-        std::env::var("OVG_E12_NATIVE"),
-    ) else {
-        return;
-    };
     let b64 = |v: &Value| {
         base64::engine::general_purpose::STANDARD
             .decode(v.as_str().unwrap())
             .unwrap()
     };
-    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(cases).unwrap()).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&super::replay_compare::read_cases()).unwrap();
+    assert!(!cases.is_empty(), "E12 replay requires reference fixtures");
     let mut results = Map::new();
     for case in &cases {
         let responses: BTreeMap<String, Vec<u8>> = case["responses"]
@@ -538,9 +533,17 @@ fn differential_replay_of_python_reference_fixtures() {
         };
         let mut entry = entry;
         entry["calls"] = Value::Array(calls.into_inner());
-        results.insert(case["name"].as_str().unwrap().to_owned(), entry);
+        let name = case["name"].as_str().unwrap();
+        assert!(
+            results.insert(name.to_owned(), entry).is_none(),
+            "duplicate E12 replay fixture {name}"
+        );
     }
-    std::fs::write(output, serde_json::to_string(&results).unwrap()).unwrap();
+    let native = serde_json::to_string(&results).unwrap();
+    if let Some(output) = std::env::var_os("OVG_E12_NATIVE").filter(|path| !path.is_empty()) {
+        std::fs::write(output, &native).unwrap();
+    }
+    super::replay_compare::verify(&native);
 }
 
 #[test]

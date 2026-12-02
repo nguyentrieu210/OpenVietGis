@@ -10,6 +10,8 @@
 mod json;
 mod png;
 mod raw_target;
+#[cfg(test)]
+mod replay_compare;
 mod tiff;
 mod tile;
 pub(crate) mod transport;

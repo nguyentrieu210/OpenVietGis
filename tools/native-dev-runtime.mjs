@@ -191,16 +191,17 @@ function run(command, argv, env, input) {
   if (result.status !== 0) fail(`${command} exited with ${result.status}`);
 }
 
-/** Core history first, then every official module that ships SQL revisions (extension_key must equal its directory). */
-function migrationPlan() {
-  const plan = [{ dir: "apps/api/migrations/sql", table: "alembic_version" }];
+/** Core history first, then every official module with pinned SQL revisions. */
+function migrationPlan(target) {
+  const plan = [[...target, "--dir", "apps/api/migrations/sql", "--version-table", "alembic_version"]];
   const modules = join(root, "modules");
   for (const name of readdirSync(modules, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
     const manifest = join(modules, name, "manifest.json");
     const sql = join(modules, name, "migrations", "sql");
     if (!existsSync(manifest) || !existsSync(join(sql, "revisions.lock.json"))) continue;
     if (JSON.parse(readFileSync(manifest, "utf8")).extension_key !== name) fail(`module ${name} does not match its manifest extension_key`);
-    plan.push({ dir: `modules/${name}/migrations/sql`, table: `alembic_version_${name}` });
+    // The module command owns the public ledger and its Core prerequisite.
+    plan.push(["modules", ...target, "--only", name]);
   }
   return plan;
 }
@@ -209,11 +210,11 @@ function migrate(owner, direction, environment) {
   if (direction === "down") assertDestructive(owner);
   // The only database ovg-migrate can reach is the validated owner URL.
   const env = childEnv({ OPENVIETGIS_MIGRATION_DATABASE_URL: owner.href, OPENVIETGIS_ENVIRONMENT: environment });
-  const plan = migrationPlan();
+  const target = direction === "down" ? ["downgrade", "--target", "base"] : ["upgrade", "--target", "head"];
+  const plan = migrationPlan(target);
   const ordered = direction === "down" ? [...plan].reverse() : plan;
-  for (const { dir, table } of ordered) {
-    const target = direction === "down" ? ["downgrade", "--target", "base"] : ["upgrade", "--target", "head"];
-    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...target, "--dir", dir, "--version-table", table, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BIN, ["crates"]);
+  for (const args of ordered) {
+    const [cmd, argv] = nativeCommand("ovg-storage", "ovg-migrate", [...args, "--engine", "native", "--apply"], process.env.OVG_MIGRATE_BIN, ["crates"]);
     run(cmd, argv, env);
   }
 }

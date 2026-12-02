@@ -9,7 +9,7 @@
 //! a Python interpreter (`OVG_PYTHON`, default `python3`/`python`) until those suites
 //! are retired, at which point `REQUIRED` and this table change together.
 //!
-//! UNVERIFIED: not compiled or run.
+//! The architecture receipt includes the repository scan and the Rust fixture suite.
 //!
 //! shortcut: a failed log write in the artifact step is reported as the step failure it
 //! already is; POSIX signals are reported as `-signal` like CPython's `returncode`.
@@ -45,7 +45,7 @@ pub const REQUIRED: [&str; 13] = [
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(240);
 
-type Step = (&'static str, Vec<String>, PathBuf);
+type Step = (&'static str, Vec<Vec<String>>);
 
 fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|p| (*p).to_owned()).collect()
@@ -70,20 +70,16 @@ fn commands(root: &Path, exe: &Path, _mcp_python: &str) -> Vec<Step> {
         argv.extend(strings(tail));
         argv
     };
+    let step = |name, argv| (name, vec![argv]);
     vec![
-        (
+        step(
             "ruff",
             python(&[
                 "-m", "ruff", "check", "apps/api", "tools", "tests", "modules",
             ]),
-            root.to_owned(),
         ),
-        (
-            "mypy",
-            python(&["-m", "mypy", "apps/api/openvietgis_api"]),
-            root.to_owned(),
-        ),
-        (
+        step("mypy", python(&["-m", "mypy", "apps/api/openvietgis_api"])),
+        step(
             "python_tests",
             python(&[
                 "-m",
@@ -91,43 +87,44 @@ fn commands(root: &Path, exe: &Path, _mcp_python: &str) -> Vec<Step> {
                 "apps/api/tests/unit",
                 "apps/api/tests/contract",
                 "tools/tests",
-                "tests/architecture",
                 "-q",
                 "-o",
                 "addopts=",
             ]),
-            root.to_owned(),
-        ),
-        ("architecture", gate("check-architecture"), root.to_owned()),
-        ("scope", gate("check-scope"), root.to_owned()),
-        ("docs", gate("check-docs"), root.to_owned()),
-        ("contracts", gate("check-contracts"), root.to_owned()),
-        (
-            "sdk",
-            pnpm("@openvietgis/client-sdk", "test"),
-            root.to_owned(),
         ),
         (
-            "spatial",
-            pnpm("@openvietgis/spatial-workspace", "test"),
-            root.to_owned(),
+            "architecture",
+            vec![
+                gate("check-architecture"),
+                strings(&[
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "-p",
+                    "ovg-ops",
+                    "--test",
+                    "architecture_port",
+                ]),
+            ],
         ),
-        (
+        step("scope", gate("check-scope")),
+        step("docs", gate("check-docs")),
+        step("contracts", gate("check-contracts")),
+        step("sdk", pnpm("@openvietgis/client-sdk", "test")),
+        step("spatial", pnpm("@openvietgis/spatial-workspace", "test")),
+        step(
             "mcp",
             // Native MCP suite (retired Python suite: backup/085-before-python-retirement-20261202).
-            strings(&["cargo", "test", "--locked", "--manifest-path", "apps/mcp-rust/Cargo.toml"]),
-            root.to_owned(),
+            strings(&[
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "apps/mcp-rust/Cargo.toml",
+            ]),
         ),
-        (
-            "web_build",
-            pnpm("@openvietgis/web-next", "build"),
-            root.to_owned(),
-        ),
-        (
-            "browser",
-            strings(&["pnpm", "validate:canonical-smoke"]),
-            root.to_owned(),
-        ),
+        step("web_build", pnpm("@openvietgis/web-next", "build")),
+        step("browser", strings(&["pnpm", "validate:canonical-smoke"])),
     ]
 }
 
@@ -180,9 +177,18 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
 
-/// Exit code of one step: 124 on timeout, 127 when it cannot be started.
-fn run_step(argv: &[String], cwd: &Path, pythonpath: &std::ffi::OsStr, log: File) -> i32 {
-    let Ok(stderr_log) = log.try_clone() else {
+/// Exit code of one command: 124 on timeout, 127 when it cannot be started.
+fn run_command(
+    argv: &[String],
+    cwd: &Path,
+    pythonpath: &std::ffi::OsStr,
+    log: &File,
+    deadline: Instant,
+) -> i32 {
+    if Instant::now() >= deadline {
+        return 124;
+    }
+    let (Ok(stdout_log), Ok(stderr_log)) = (log.try_clone(), log.try_clone()) else {
         return 127;
     };
     let spawned = Command::new(&argv[0])
@@ -190,13 +196,12 @@ fn run_step(argv: &[String], cwd: &Path, pythonpath: &std::ffi::OsStr, log: File
         .current_dir(cwd)
         .env("PYTHONPATH", pythonpath)
         .stdin(Stdio::null())
-        .stdout(log)
+        .stdout(stdout_log)
         .stderr(stderr_log)
         .spawn();
     let Ok(mut child) = spawned else {
         return 127;
     };
-    let deadline = Instant::now() + STEP_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return exit_code(status),
@@ -209,6 +214,21 @@ fn run_step(argv: &[String], cwd: &Path, pythonpath: &std::ffi::OsStr, log: File
             Err(_) => return 127,
         }
     }
+}
+
+fn run_step(commands: &[Vec<String>], cwd: &Path, pythonpath: &std::ffi::OsStr, log: &File) -> i32 {
+    let deadline = Instant::now() + STEP_TIMEOUT;
+    let mut result = 0;
+    for argv in commands {
+        let code = run_command(argv, cwd, pythonpath, log, deadline);
+        if result == 0 {
+            result = code;
+        }
+        if code == 124 {
+            break;
+        }
+    }
+    result
 }
 
 fn artifact_step(root: &Path, log: &Path) -> i32 {
@@ -261,11 +281,11 @@ pub fn run_gate(root: &Path, output: &Path, mcp_python: &str) -> Result<J, Strin
         .map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut steps: Vec<(String, J)> = Vec::new();
-    for (name, argv, cwd) in commands(root, &exe, mcp_python) {
+    for (name, commands) in commands(root, &exe, mcp_python) {
         let path = output.join(format!("{name}.log"));
         let started = Instant::now();
         let log = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let code = run_step(&argv, &cwd, &pythonpath, log);
+        let code = run_step(&commands, root, &pythonpath, &log);
         steps.push((
             name.to_owned(),
             J::obj(vec![
@@ -401,8 +421,63 @@ mod tests {
     #[test]
     fn step_table_matches_required_names_in_order() {
         let table = commands(Path::new("/r"), Path::new("/bin/ovg-ops"), "py");
-        let names: Vec<&str> = table.iter().map(|(n, _, _)| *n).collect();
+        let names: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
         // `artifact` is the last required record and is produced outside the table.
         assert_eq!(names, REQUIRED[..REQUIRED.len() - 1]);
+    }
+
+    #[test]
+    fn python_step_does_not_collect_retired_architecture_suite() {
+        let table = commands(Path::new("/r"), Path::new("/bin/ovg-ops"), "py");
+        let (_, commands) = table
+            .iter()
+            .find(|(name, _)| *name == "python_tests")
+            .unwrap();
+        assert!(!commands
+            .iter()
+            .flatten()
+            .any(|arg| arg == "tests/architecture"));
+    }
+
+    #[test]
+    fn architecture_step_runs_static_check_and_native_fixture_suite() {
+        let table = commands(Path::new("/r"), Path::new("/bin/ovg-ops"), "py");
+        let (_, commands) = table
+            .iter()
+            .find(|(name, _)| *name == "architecture")
+            .unwrap();
+        assert_eq!(
+            commands,
+            &[
+                strings(&["/bin/ovg-ops", "check-architecture", "--root", "/r"]),
+                strings(&[
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "-p",
+                    "ovg-ops",
+                    "--test",
+                    "architecture_port"
+                ]),
+            ]
+        );
+    }
+
+    #[test]
+    fn step_keeps_failure_and_logs_later_success() {
+        let dir = scratch("gate-sequence");
+        let path = dir.join("architecture.log");
+        let log = File::create(&path).unwrap();
+        let commands = [
+            strings(&["git", "--unknown-local-gate-test-option"]),
+            strings(&["git", "--version"]),
+        ];
+        assert_ne!(run_step(&commands, &dir, std::ffi::OsStr::new(""), &log), 0);
+        let contents = fs::read_to_string(path).unwrap();
+        assert!(
+            contents.contains("unknown-local-gate-test-option"),
+            "{contents}"
+        );
+        assert!(contents.contains("git version"), "{contents}");
     }
 }

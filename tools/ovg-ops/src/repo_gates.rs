@@ -676,9 +676,134 @@ pub fn check_architecture(argv: &[String]) -> i32 {
     }
 }
 
+const CORE_CRATES: [&str; 6] = [
+    "ovg-core",
+    "ovg-storage",
+    "ovg-spatial",
+    "ovg-sync",
+    "ovg-processing",
+    "ovg-module-sdk",
+];
+
+fn core_isolation_violations(metadata: &serde_json::Value) -> Result<Vec<String>, &'static str> {
+    use serde_json::Value;
+
+    let packages = metadata["packages"]
+        .as_array()
+        .ok_or("Cargo metadata is missing its packages array")?;
+    let mut violations = Vec::new();
+    for package in packages {
+        let package_name = package["name"]
+            .as_str()
+            .ok_or("Cargo metadata package is missing its name")?;
+        if !CORE_CRATES.contains(&package_name) {
+            continue;
+        }
+        let dependencies = package["dependencies"]
+            .as_array()
+            .ok_or("Core crate metadata is missing its dependencies array")?;
+        for dependency in dependencies {
+            let name = dependency["name"]
+                .as_str()
+                .ok_or("Cargo metadata dependency is missing its name")?;
+            if name.starts_with("ovg-module-") && name != "ovg-module-sdk" {
+                violations.push(format!("{package_name} depends on vertical module {name}"));
+            }
+            let path = match dependency.get("path") {
+                None | Some(Value::Null) => continue,
+                Some(path) => path
+                    .as_str()
+                    .ok_or("Cargo metadata dependency path must be a string")?,
+            };
+            if path.replace('\\', "/").contains("/modules/") {
+                violations.push(format!(
+                    "{package_name} depends on path inside modules/: {path}"
+                ));
+            }
+        }
+    }
+    Ok(violations)
+}
+
+pub fn check_core_isolation(argv: &[String]) -> i32 {
+    let root = match root_from(argv) {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return 2;
+        }
+    };
+    let result = (|| -> Result<Vec<String>, String> {
+        let output = std::process::Command::new("cargo")
+            .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
+            .current_dir(root)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .map_err(|error| format!("cannot run Cargo metadata: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("Cargo metadata failed: {}", output.status));
+        }
+        let metadata = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("invalid Cargo metadata: {error}"))?;
+        core_isolation_violations(&metadata).map_err(str::to_owned)
+    })();
+    match result {
+        Ok(violations) if violations.is_empty() => {
+            println!("Architecture isolation check passed: core crates have zero dependencies on modules/.");
+            0
+        }
+        Ok(violations) => {
+            eprintln!("ARCHITECTURE ISOLATION VIOLATIONS:");
+            for violation in violations {
+                eprintln!("  - {violation}");
+            }
+            1
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_isolation_allows_sdk_and_noncore_vertical_dependencies() {
+        let metadata = serde_json::json!({"packages": [
+            {"name": "ovg-core", "dependencies": [
+                {"name": "ovg-module-sdk", "path": "/work/crates/ovg-module-sdk"},
+                {"name": "regex", "path": null}
+            ]},
+            {"name": "openvietgis-api-rust", "dependencies": [
+                {"name": "ovg-module-house-numbering", "path": "/work/modules/house_numbering/rust"}
+            ]}
+        ]});
+        assert!(core_isolation_violations(&metadata).unwrap().is_empty());
+    }
+
+    #[test]
+    fn core_isolation_rejects_vertical_dependencies_by_name_or_platform_path() {
+        let metadata = serde_json::json!({"packages": [
+            {"name": "ovg-storage", "dependencies": [
+                {"name": "ovg-module-house-numbering", "path": "/work/modules/house_numbering/rust"},
+                {"name": "renamed-tool", "path": r"C:\work\modules\tool"},
+                {"name": "ovg-module-audit", "path": null}
+            ]}
+        ]});
+        assert_eq!(
+            core_isolation_violations(&metadata).unwrap(),
+            [
+                "ovg-storage depends on vertical module ovg-module-house-numbering",
+                "ovg-storage depends on path inside modules/: /work/modules/house_numbering/rust",
+                r"ovg-storage depends on path inside modules/: C:\work\modules\tool",
+                "ovg-storage depends on vertical module ovg-module-audit",
+            ]
+        );
+        assert!(core_isolation_violations(&serde_json::json!({})).is_err());
+    }
 
     #[test]
     fn scanner_finds_real_imports_and_ignores_strings_and_comments() {

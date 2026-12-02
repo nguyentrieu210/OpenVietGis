@@ -1,4 +1,4 @@
-use super::records::{attr, num, Entity};
+use super::records::{attr, integer, num, Entity};
 use super::{CadError, Result};
 use std::f64::consts::{FRAC_PI_2, TAU};
 pub(super) type XY = [f64; 2];
@@ -140,7 +140,7 @@ fn poly(e: &Entity<'_>, scale: f64, tol: Option<f64>) -> Result<Shape> {
         return Err(invalid("degenerate LWPOLYLINE"));
     }
     let last = vertices.len() - 1;
-    let explicit = num(e.tags, 70, 0.)? as i32 & 1 != 0;
+    let explicit = integer(e.tags, 70, 0)? & 1 != 0;
     if !explicit && vertices[last].1 != 0. {
         return Err(invalid("open polyline has dangling final bulge"));
     }
@@ -217,16 +217,23 @@ pub(super) fn convert(e: &Entity<'_>, scale: f64, tol: Option<f64>) -> Result<Op
     if e.kind == "LWPOLYLINE" {
         return poly(e, scale, tol).map(Some);
     }
-    if attr(e.tags, 10).is_none() || attr(e.tags, 20).is_none() {
+    if e.kind == "LINE" {
+        // Both endpoints default to the origin in the reference. A lone Y
+        // or Z tag is not a point and must not change that default.
+        for x in [10, 11] {
+            let has_x = attr(e.tags, x).is_some();
+            if has_x != attr(e.tags, x + 10).is_some() || (!has_x && attr(e.tags, x + 20).is_some())
+            {
+                return Err(CadError::Compatibility);
+            }
+        }
+    } else if attr(e.tags, 10).is_none() || attr(e.tags, 20).is_none() {
         return Err(CadError::Compatibility);
     }
     let a = coord(n(10)? * scale, n(20)? * scale)?;
     let (family, points, deviation) = match e.kind {
         "POINT" => ("Point", vec![a], None),
         "LINE" => {
-            if attr(e.tags, 11).is_none() || attr(e.tags, 21).is_none() {
-                return Err(CadError::Compatibility);
-            }
             let b = coord(n(11)? * scale, n(21)? * scale)?;
             if a == b {
                 return Err(invalid("zero-length LINE"));

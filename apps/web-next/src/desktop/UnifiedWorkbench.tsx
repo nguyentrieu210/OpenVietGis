@@ -3,6 +3,8 @@ import {ProjectOpenDialog} from "../ProjectOpenDialog";
 import {RenderScheduler,parseTile} from "./resourceScheduler";
 import FrameProbePanel from "./FrameProbePanel";
 import NativeMapPreview from "./NativeMapPreview";
+import {createNativeVectorMap,nativeTileOrigin} from "./nativeVectorMap";
+import {nativeWebGpuAvailable} from "./renderNativeMapPreview";
 import {exportMapLayout} from "./mapLayout";
 import LocalPluginPanel from "./LocalPluginPanel";
 import LocalTilesPanel from "./LocalTilesPanel";
@@ -23,6 +25,24 @@ import "maplibre-gl/dist/maplibre-gl.css";
 export type AdvancedMode="cad"|"scene"|"analysis"|"layout"|"plugins";
 type Props={docked?:boolean;mode?:AdvancedMode;pickingProject:boolean;onPick:(show:boolean)=>void;onBusy:(busy:boolean)=>void;onProjectChange?:(id:string|undefined)=>void};
 type Session={opened:Opened;catalog:UnifiedCatalog;assets:PersistentAsset[]};
+const mapBackground="#eef2f4";
+
+function vectorStyle(ids:readonly string[],handle:string,revision:string,encoding:"mvt"|"mlt",origin:string){
+ const sources:maplibregl.StyleSpecification["sources"]={};
+ const layers:maplibregl.StyleSpecification["layers"]=[];
+ for(const [index,id] of ids.entries()){
+  const key="unified-"+id;
+  const color=["#1976a3","#388659","#a254a1","#b68924"][(index+1)%4]!;
+  sources[key]={type:"vector",tiles:[`${origin}/${handle}/revisions/${revision}/vector/${id}/{z}/{x}/{y}.${encoding}`],minzoom:0,maxzoom:22,promoteId:"stable_id",encoding};
+  const source={source:key,"source-layer":"local"} as const;
+  layers.push(
+   {id:key+"-fill",...source,type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":color,"fill-opacity":.25}},
+   {id:key+"-line",...source,type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":color,"line-width":2}},
+   {id:key+"-point",...source,type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":color,"circle-radius":5}},
+  );
+ }
+ return {sources,layers};
+}
 
 export default function UnifiedWorkbench(props:Props){
  const [session,setSession]=useState<Session>();
@@ -92,10 +112,15 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  const refreshEpoch=useRef(0);
  const scheduler=useRef(new RenderScheduler()).current;
  const renderScope=useRef("");const allowed=useRef<{handle:string;revision:string;layers:Set<string>;asset?:UnifiedAsset;style:typeof tiffStyle;encoding:"mvt"|"mlt"}|undefined>(undefined);
+ const nativeVector=useRef<ReturnType<typeof createNativeVectorMap>|undefined>(undefined);
  const [picked,setPicked]=useState<GeoJSON.Feature>();const [snap,setSnap]=useState<ReturnType<typeof canonicalSnap>>();const [pickedLayer,setPickedLayer]=useState("");const [vertexEdit,setVertexEdit]=useState(false);const draftGeometry=useRef<Exclude<GeoJSON.Geometry,GeoJSON.GeometryCollection>|undefined>(undefined);const [globe,setGlobe]=useState(false);const [layoutTitle,setLayoutTitle]=useState("Bản đồ OpenVietGIS"),[portrait,setPortrait]=useState(false);
  useEffect(()=>{const scope=opened&&catalog?opened.handle+":"+catalog.revision+":"+visibleLayers.join(",")+":"+asset?.id+":"+JSON.stringify(tiffStyle)+":"+tiffMap+":"+tileEncoding:"";renderScope.current=scope;scheduler.activate(scope);
  allowed.current=opened&&catalog?{handle:opened.handle,revision:catalog.revision,layers:new Set(tileMode?visibleLayers:[]),asset:asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined,style:tiffStyle,encoding:tileEncoding}:undefined;
- setPicked(undefined);setSnap(undefined);setVertexEdit(false);return()=>{scheduler.activate("");allowed.current=undefined;renderScope.current=""}},[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode,tileEncoding]);
+ return()=>{scheduler.activate("");allowed.current=undefined;renderScope.current=""}},[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode,tileEncoding]);
+ // A codec change invalidates tile requests but does not change the project revision or feature identity.
+ useEffect(()=>{
+  setPicked(undefined);setSnap(undefined);setVertexEdit(false);
+ },[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode]);
 
  const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;scheduler.activate("");allowed.current=undefined;renderScope.current="";const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>{const a=v.filter(id=>c.layers.some(l=>l.id===id));return a.length?a:c.layers.slice(0,1).map(l=>l.id)});setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);queryLayer.current="";setBatch('{"edits":[],"links":[]}');for(const id of ["edit-preview","processing-preview"])(map.current?.getSource(id) as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
  const run=async(f:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setMessage("");try{await f()}catch(e){if(alive.current)setMessage(String(e))}finally{locked.current=false;if(alive.current)setBusy(false)}};
@@ -122,35 +147,66 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
    setPickerError("");
    try{await open(id)}catch(error){if(alive.current)setPickerError("Không mở được dự án. "+String(error))}
  });
- useEffect(()=>{if(!mapHost)return;setReady(false);
- maplibregl.addProtocol("ovgwork",async(params,abort)=>{
-  const t=parseTile(params.url),a=allowed.current,scope=renderScope.current;
+ const readRenderTile=async(url:string,abort:AbortSignal)=>{
+  const t=parseTile(url),a=allowed.current,scope=renderScope.current;
   if(!a||t.handle!==a.handle||t.revision!==a.revision)throw Error("STALE_RESOURCE");
   if(t.kind==="vector"&&t.format!==a.encoding)throw Error("INVALID_TILE_FORMAT");
   if(t.kind==="vector"?!a.layers.has(t.id):a.asset?.id!==t.id||a.asset.kind!==(t.kind==="tiff"?"tiff":"mbtiles"))throw Error("RESOURCE_NOT_GRANTED");
   const c=map.current?.getCenter(),n=2**t.z;
   const cx=c?(c.lng+180)/360*n:NaN,cy=c?(1-Math.asinh(Math.tan(Math.max(-85.051129,Math.min(85.051129,c.lat))*Math.PI/180))/Math.PI)/2*n:NaN;
   const d=Math.hypot(t.x+.5-cx,t.y+.5-cy),priority=d<=1.5?3:d<=3?2:1;
-  return {data:await scheduler.read(scope,params.url,abort.signal,signal=>t.kind==="vector"?unified.tile(t.handle,t.id,t.revision,t.z,t.x,t.y,signal,a.encoding):unifiedAssets.renderRaster(t.handle,t.id,t.revision,t.z,t.x,t.y,t.kind==="tiff"?a.style.band:null,t.kind==="tiff"?[a.style.min,a.style.max]:null,signal),priority)};
- });
+  return scheduler.read(scope,url,abort,signal=>t.kind==="vector"?unified.tile(t.handle,t.id,t.revision,t.z,t.x,t.y,signal,a.encoding):unifiedAssets.renderRaster(t.handle,t.id,t.revision,t.z,t.x,t.y,t.kind==="tiff"?a.style.band:null,t.kind==="tiff"?[a.style.min,a.style.max]:null,signal),priority);
+ };
+ useEffect(()=>{if(!mapHost)return;setReady(false);
+ maplibregl.addProtocol("ovgwork",async(params,abort)=>({data:await readRenderTile(params.url,abort.signal)}));
  const m=new maplibregl.Map({container:mapHost,trackResize:false,style:{version:8,sources:{},layers:[{id:"background",type:"background",paint:{"background-color":"#eef2f4"}}]},center:[106.7,11],zoom:6,renderWorldCopies:false,maxTileCacheSize:128});map.current=m;m.on("load",()=>{m.addSource("features",{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addSource("assets",{type:"geojson",data:{type:"FeatureCollection",features:[]}});for(const source of ["processing-preview","edit-preview"]){m.addSource(source,{type:"geojson",data:{type:"FeatureCollection",features:[]}});m.addLayer({id:source+"-fill",source,type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#d97515","fill-opacity":.25}});m.addLayer({id:source+"-line",source,type:"line",filter:["in",["geometry-type"],["literal",["LineString","Polygon"]]],paint:{"line-color":"#d97515","line-width":3}});m.addLayer({id:source+"-point",source,type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#d97515","circle-radius":6}});}m.addLayer({id:"fill",source:"features",type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#1976a3","fill-opacity":.25}});m.addLayer({id:"line",source:"features",type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":"#1976a3","line-width":2}});m.addLayer({id:"point",source:"features",type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#1976a3","circle-radius":5}});m.addLayer({id:"asset-fill",source:"assets",type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":"#8548b5","fill-opacity":.25}});m.addLayer({id:"asset-line",type:"line",source:"assets",filter:["==",["geometry-type"],"LineString"],paint:{"line-color":"#8548b5","line-width":2}});m.addLayer({id:"asset-point",type:"circle",source:"assets",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":"#8548b5","circle-radius":3}});setReady(true)});m.on("error",e=>{if(alive.current)setMessage(String(e.error))});m.addControl(new maplibregl.NavigationControl());const stopResize=observeMapSize(mapHost,m);return()=>{stopResize();map.current=undefined;m.remove();maplibregl.removeProtocol("ovgwork");scheduler.activate("")}},[mapHost]);
  useEffect(()=>{
   const m=map.current;if(!m||!ready)return;
-  const ids:string[]=[];
   for(const suffix of ["fill","line","point"])m.setLayoutProperty(suffix,"visibility",tileMode?"none":"visible");
   if(!tileMode||!opened||!catalog)return;
-  for(const id of visibleLayers){
-   if(!catalog.layers.some(l=>l.id===id))continue;
-   const key="unified-"+id;ids.push(key);
-   const color=["#1976a3","#388659","#a254a1","#b68924"][ids.length%4]!;
-   m.addSource(key,{type:"vector",tiles:[`ovgwork://v1/${opened.handle}/revisions/${catalog.revision}/vector/${id}/{z}/{x}/{y}.${tileEncoding}`],minzoom:0,maxzoom:22,promoteId:"stable_id",encoding:tileEncoding});
-   const src={source:key,"source-layer":"local"} as const;
-   m.addLayer({id:key+"-fill",...src,type:"fill",filter:["==",["geometry-type"],"Polygon"],paint:{"fill-color":color,"fill-opacity":.25}});
-   m.addLayer({id:key+"-line",...src,type:"line",filter:["in",["geometry-type"],["literal",["Polygon","LineString"]]],paint:{"line-color":color,"line-width":2}});
-   m.addLayer({id:key+"-point",...src,type:"circle",filter:["==",["geometry-type"],"Point"],paint:{"circle-color":color,"circle-radius":5}});
-  }
-  return()=>{if(map.current!==m)return;for(const id of ids){for(const suffix of ["fill","line","point"])if(m.getLayer(id+"-"+suffix))m.removeLayer(id+"-"+suffix);if(m.getSource(id))m.removeSource(id)}};
+  const ids=visibleLayers.filter(id=>catalog.layers.some(l=>l.id===id));
+  const style=vectorStyle(ids,opened.handle,catalog.revision,tileEncoding,"ovgwork://v1");
+  for(const [id,source] of Object.entries(style.sources))m.addSource(id,source);
+  for(const paint of style.layers)m.addLayer(paint,"processing-preview-fill");
+  return()=>{
+   if(map.current!==m)return;
+   for(const paint of style.layers)if(m.getLayer(paint.id))m.removeLayer(paint.id);
+   for(const id of Object.keys(style.sources))if(m.getSource(id))m.removeSource(id);
+  };
  },[ready,tileMode,opened,catalog,visibleLayers,tileEncoding]);
+ useEffect(()=>{
+  const m=map.current;
+  if(!m||!mapHost||!ready||!tileMode||!opened||!catalog||asset||tileEncoding!=="mlt"||!nativeWebGpuAvailable())return;
+  const ids=visibleLayers.filter(id=>catalog.layers.some(l=>l.id===id));
+  if(!ids.length)return;
+  const nativeStyle=vectorStyle(ids,opened.handle,catalog.revision,"mlt",nativeTileOrigin);
+  const canvas=document.createElement("canvas");
+  canvas.className="ovg-native-vector-surface";
+  canvas.hidden=true;
+  canvas.setAttribute("aria-hidden","true");
+  mapHost.prepend(canvas);
+  const renderer=createNativeVectorMap({
+   canvas,scale:m.getPixelRatio(),readTile:readRenderTile,
+   style:{version:8,sources:nativeStyle.sources,layers:[{id:"background",type:"background",paint:{"background-color":mapBackground}},...nativeStyle.layers]},
+   visible(enabled){
+    canvas.hidden=!enabled;
+    nativeVector.current=enabled?renderer:undefined;
+    if(map.current!==m)return;
+    m.setPaintProperty("background","background-opacity",enabled?0:1);
+    for(const {id} of nativeStyle.layers)if(m.getLayer(id))m.setLayoutProperty(id,"visibility",enabled?"none":"visible");
+    mapHost.dataset.vectorRenderer=enabled?"maplibre-native":"maplibre-gl";
+   },
+   failed(error){if(alive.current)setMessage("Bản đồ đang dùng renderer tương thích. "+String(error))},
+  });
+  const update=()=>{
+   const bounds=m.getBounds();
+   if(bounds.getWest() < -180 || bounds.getEast() > 180 || m.getPitch() > 60){renderer.update();return;}
+   const center=m.getCenter();
+   renderer.update({width:mapHost.clientWidth,height:mapHost.clientHeight,longitude:center.lng,latitude:center.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()});
+  };
+  m.on("move",update);m.on("resize",update);update();
+  return()=>{m.off("move",update);m.off("resize",update);renderer.close();canvas.remove();};
+ },[mapHost,ready,tileMode,opened,catalog,visibleLayers,asset,tileEncoding]);
  useEffect(()=>{
   const m=map.current;if(!ready||!m)return;
   (m.getSource("assets") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});
@@ -165,10 +221,20 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
   const m=map.current;if(!m||!ready||!opened||!catalog)return;
   let current=true,serial=0;
   const click=async(e:maplibregl.MapMouseEvent)=>{
-   if(document.querySelector(".ovg-vertex-handle"))return;const n=++serial;const f=m.queryRenderedFeatures(e.point).find(v=>v.layer.id.startsWith("unified-")&&typeof v.properties?.stable_id==="string");
-   setSnap(undefined);
+   if(document.querySelector(".ovg-vertex-handle"))return;const n=++serial;
    try{
-    if(f){const id=f.layer.id.slice(8).replace(/-(fill|line|point)$/,"");const row=await unified.feature(opened.handle,id,f.properties.stable_id,catalog.revision);
+    const renderer=nativeVector.current;
+    let hit=renderer?await renderer.pick(e.point):undefined;
+    if(!current||n!==serial||active.current?.handle!==opened.handle)return;
+    if(renderer&&renderer!==nativeVector.current)hit=undefined;
+    if(hit===undefined){
+     if(nativeVector.current)return; // A frame for this camera is still pending.
+     const feature=m.queryRenderedFeatures(e.point).find(v=>v.layer.id.startsWith("unified-")&&typeof v.properties?.stable_id==="string");
+     hit=feature?{source:feature.source,id:feature.properties.stable_id}:null;
+    }
+    setSnap(undefined);
+    const id=hit?.source.startsWith("unified-")?hit.source.slice(8):undefined;
+    if(hit&&id&&allowed.current?.layers.has(id)){const row=await unified.feature(opened.handle,id,hit.id,catalog.revision);
      if(current&&n===serial&&active.current?.handle===opened.handle){setPicked(row);setPickedLayer(id);setLayer(id);setSourceId(String(row.id))}
     }else setPicked(undefined);
     const corners=[[-10,-10],[-10,10],[10,-10],[10,10]].map(([dx,dy])=>m.unproject([e.point.x+dx!,e.point.y+dy!]));
@@ -299,11 +365,12 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  <button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Bù trừ giao dịch feature/link cuối cùng?"))return;await unified.compensate(opened.handle,crypto.randomUUID(),catalog.revision);await refresh(opened.handle)})}>Undo / bù trừ</button></>}
  </div>;
  const mapPanel=<div ref={setMapHost} className="ovg-local-map" aria-label="Bản đồ kho thống nhất"/>;
+ const exportBase=()=>nativeVector.current?.captureForExport();
  const tools=opened&&catalog&&<><button onClick={()=>setGlobe(v=>!v)} aria-pressed={globe}>Địa cầu 3D offline</button>
  {map.current&&ready&&<FrameProbePanel key={opened.handle+":"+catalog.revision} map={map.current} scheduler={scheduler}/>}
  <details><summary>Print layout A4 · PNG / PDF</summary><label>Tiêu đề <input value={layoutTitle} maxLength={100} onChange={e=>setLayoutTitle(e.target.value)}/></label><label><input type="checkbox" checked={portrait} onChange={e=>setPortrait(e.target.checked)}/> A4 dọc</label>
- <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current)return;if(!window.confirm("Xuất khung nhìn hiện tại, gồm các lớp và bản nháp đang hiển thị, vào tệp PNG A4?"))return;const png=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait);if(await unified.exportLayout(opened.handle,catalog.revision,png))setMessage("Đã xuất khung A4 PNG")})}>Xuất PNG A4</button>
- <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current||!window.confirm("Xuất khung nhìn hiện tại thành PDF A4 raster để in?"))return;const jpg=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait,"jpeg");if(await unified.exportLayoutPdf(opened.handle,catalog.revision,jpg))setMessage("Đã xuất PDF A4; mở bằng trình đọc PDF để in")})}>Xuất PDF A4</button></details>
+ <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current)return;if(!window.confirm("Xuất khung nhìn hiện tại, gồm các lớp và bản nháp đang hiển thị, vào tệp PNG A4?"))return;const png=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait,"png",undefined,exportBase);if(await unified.exportLayout(opened.handle,catalog.revision,png))setMessage("Đã xuất khung A4 PNG")})}>Xuất PNG A4</button>
+ <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current||!window.confirm("Xuất khung nhìn hiện tại thành PDF A4 raster để in?"))return;const jpg=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait,"jpeg",undefined,exportBase);if(await unified.exportLayoutPdf(opened.handle,catalog.revision,jpg))setMessage("Đã xuất PDF A4; mở bằng trình đọc PDF để in")})}>Xuất PDF A4</button></details>
  {!picked&&snap&&<p>Snap {snap.kind}: {snap.point.join(", ")} <button disabled={busy||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm</button></p>}{picked&&<details open><summary>Đối tượng đã chọn · {String(picked.id)}</summary><pre>{JSON.stringify(picked.properties,null,2)}</pre>{snap&&<><output>Snap {snap.kind} (≤10 px): {snap.point.join(", ")}</output><button disabled={busy||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm tại snap</button></>}<button disabled={busy} onClick={()=>setBatch(JSON.stringify({edits:[{layer:pickedLayer,feature:String(picked.id),expected:picked.properties?.revision,geometry:picked.geometry,attributes:picked.properties?.attributes}],links:[]},null,2))}>Sửa hình học/thuộc tính gốc trong nháp</button><button disabled={busy} aria-pressed={vertexEdit} onClick={()=>setVertexEdit(v=>!v)}>{vertexEdit?"Kết thúc kéo đỉnh":"Kéo đỉnh trực tiếp"}</button><button onClick={()=>{setPicked(undefined);setSnap(undefined);setVertexEdit(false)}}>Bỏ chọn</button></details>}
  </>;
  const scene=opened&&catalog&&globe&&<DesktopCesiumPanel key={opened.handle+":"+catalog.revision+":"+asset?.id+":"+tiffMap+":"+JSON.stringify(tiffStyle)} handle={opened.handle} revision={catalog.revision} asset={asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined} style={tiffStyle} center={map.current?[map.current.getCenter().lng,map.current.getCenter().lat]:[106.7,11]}/>;

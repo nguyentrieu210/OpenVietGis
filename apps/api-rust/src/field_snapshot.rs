@@ -76,8 +76,9 @@ pub(crate) fn writable_with_limit(
 ) -> Result<Connection, VectorError> {
     let db = connect(path, flags)?;
     // A vector export may contain a larger row than the private E13 snapshot.
-    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, limit as i32)?;
-    let page_size: usize = db
+    let limit = i32::try_from(limit).map_err(|_| VectorError::Storage)?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, limit)?;
+    let page_size: i32 = db
         .query_row("PRAGMA page_size", [], |r| r.get(0))
         .map_err(|_| VectorError::Storage)?;
     if !(512..=65536).contains(&page_size) {
@@ -118,7 +119,7 @@ pub fn write_verified(
     }
     let bytes: Vec<u8> = db.query_row(
         "SELECT payload FROM main.ovg_offline_snapshot WHERE typeof(payload)='blob' AND length(payload) BETWEEN 1 AND ?1 LIMIT 1",
-        [MAX_BYTES], |r| r.get(0))?;
+        [MAX_BYTES as i64], |r| r.get(0))?;
     if hex::encode(Sha256::digest(&bytes)) != digest {
         return Err("snapshot checksum mismatch".into());
     }

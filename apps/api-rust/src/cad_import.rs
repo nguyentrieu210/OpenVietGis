@@ -218,7 +218,7 @@ impl Inspect {
             }
             // The reference reads `ent.dxf.get("layer")` first; a type without a
             // layer attribute raises DXFAttributeError, reported as HTTP 500.
-            if e.unknown {
+            if e.missing_layer {
                 return Err(CadError::Internal(format!(
                     "Invalid DXF attribute \"layer\" for entity {}",
                     e.kind

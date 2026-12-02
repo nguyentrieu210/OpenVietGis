@@ -9,6 +9,10 @@
 use crate::fault::{value, Fault, R};
 use ovg_pyjson::{parse, J};
 use reqwest::{redirect::Policy, Client};
+use rustls::{
+    pki_types::{pem::PemObject, CertificateDer},
+    RootCertStore,
+};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
@@ -22,7 +26,12 @@ pub fn pem_certificates(pem: &str) -> Vec<reqwest::Certificate> {
     const END: &str = "-----END CERTIFICATE-----";
     pem.split_inclusive(END)
         .filter(|block| block.contains("-----BEGIN CERTIFICATE-----"))
-        .filter_map(|block| reqwest::Certificate::from_pem(block.trim().as_bytes()).ok())
+        .filter_map(|block| {
+            let certificate = CertificateDer::from_pem_slice(block.trim().as_bytes()).ok()?;
+            // Reqwest defers trust-anchor parsing until ClientBuilder::build.
+            RootCertStore::empty().add(certificate.clone()).ok()?;
+            reqwest::Certificate::from_der(certificate.as_ref()).ok()
+        })
         .collect()
 }
 

@@ -8,18 +8,19 @@ US5 must validate the exact runtime and independent controls before exposing it.
 from dataclasses import dataclass
 from math import isfinite
 from types import MappingProxyType
-from typing import Literal, TypedDict
+from typing import Literal, TypeAlias, TypedDict
 
 CRS_REGISTRY_VERSION = "r003-v1"
 WEB_MERCATOR_MAX_LATITUDE = 85.0511287798066
 WEB_MERCATOR_MAX_COORDINATE_METRE = 20037508.342789244
 WEB_MERCATOR_OUTPUT_EPSILON_METRE = 1e-6
 
-type Axis = Literal["longitude", "latitude", "easting", "northing"]
-type Unit = Literal["degree", "metre"]
-type Disposition = Literal["readable", "definition_only"]
-type ProjectionValue = str | float
-type ProjectionParameters = tuple[tuple[str, ProjectionValue], ...]
+# The embedded E10 DXF adapter also loads this registry on Python 3.11.
+Axis: TypeAlias = Literal["longitude", "latitude", "easting", "northing"]  # noqa: UP040
+Unit: TypeAlias = Literal["degree", "metre"]  # noqa: UP040
+Disposition: TypeAlias = Literal["readable", "definition_only"]  # noqa: UP040
+ProjectionValue: TypeAlias = str | float  # noqa: UP040
+ProjectionParameters: TypeAlias = tuple[tuple[str, ProjectionValue], ...]  # noqa: UP040
 
 
 class CoordinateReferenceWire(TypedDict):

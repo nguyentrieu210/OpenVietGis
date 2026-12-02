@@ -3,6 +3,7 @@
 //! untrusted token headers never select a key URL or an issuer.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::Duration;
 
 use jsonwebtoken::jwk::{
@@ -12,6 +13,7 @@ use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::{Client, RequestBuilder};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::AsyncReadExt;
 use url::Url;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
@@ -20,6 +22,7 @@ const MAX_METADATA_BYTES: usize = 32 * 1024;
 const MAX_TOKEN_BYTES: usize = 64 * 1024;
 const MAX_JWKS_BYTES: usize = 128 * 1024;
 const MAX_JWT_CHARS: usize = 16 * 1024;
+const MAX_DEVELOPMENT_CA_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct OidcMetadata {
@@ -49,15 +52,46 @@ fn invalid(reason: &'static str) -> OidcWorkerError {
     OidcWorkerError::InvalidResponse(reason.to_owned())
 }
 
-fn client() -> Result<Client> {
-    Client::builder()
+async fn client(issuer: &Url, endpoint: &Url, development_ca: Option<&Path>) -> Result<Client> {
+    let mut builder = Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .connect_timeout(Duration::from_secs(5))
         // A discovery document may name other HTTPS hosts (Google does),
         // but neither discovery nor token/JWKS requests may follow redirects.
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(path) = development_ca.filter(|_| uses_development_ca(issuer, endpoint)) {
+        let file = tokio::fs::File::open(path)
+            .await
+            .map_err(|_| invalid("cannot read development OIDC CA"))?;
+        let mut pem = Vec::new();
+        file.take(MAX_DEVELOPMENT_CA_BYTES + 1)
+            .read_to_end(&mut pem)
+            .await
+            .map_err(|_| invalid("cannot read development OIDC CA"))?;
+        if pem.len() as u64 > MAX_DEVELOPMENT_CA_BYTES {
+            return Err(invalid("development OIDC CA too large"));
+        }
+        let certificates = reqwest::Certificate::from_pem_bundle(&pem)
+            .map_err(|_| invalid("invalid development OIDC CA"))?;
+        if certificates.is_empty() {
+            return Err(invalid("empty development OIDC CA"));
+        }
+        builder = builder.tls_built_in_root_certs(false).no_proxy();
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder
         .build()
         .map_err(|_| OidcWorkerError::Internal("cannot create OIDC HTTP client".to_owned()))
+}
+
+fn uses_development_ca(issuer: &Url, endpoint: &Url) -> bool {
+    issuer.scheme() == "https" && is_loopback(issuer) && issuer.origin() == endpoint.origin()
+}
+
+fn is_loopback(url: &Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 fn checked_endpoint(raw: &str) -> Result<Url> {
@@ -65,11 +99,10 @@ fn checked_endpoint(raw: &str) -> Result<Url> {
     if url.username() != "" || url.password().is_some() || url.fragment().is_some() {
         return Err(invalid("OIDC endpoint contains unsupported URL components"));
     }
-    let host = url
-        .host_str()
-        .ok_or_else(|| invalid("OIDC endpoint has no host"))?;
-    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
-    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+    if !url.has_host() {
+        return Err(invalid("OIDC endpoint has no host"));
+    }
+    if url.scheme() != "https" && !(url.scheme() == "http" && is_loopback(&url)) {
         return Err(invalid("OIDC endpoint must use HTTPS"));
     }
     Ok(url)
@@ -98,7 +131,7 @@ async fn fetch_json<T: DeserializeOwned>(request: RequestBuilder, max_bytes: usi
     serde_json::from_slice(&bytes).map_err(|_| invalid("invalid OIDC provider JSON"))
 }
 
-pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata> {
+pub(crate) async fn discover(issuer: &str, development_ca: Option<&Path>) -> Result<OidcMetadata> {
     tokio::time::timeout(TOTAL_TIMEOUT, async {
         // OIDC issuer identifiers are exact strings (including a trailing slash).
         // Normalize only the discovery URL, not the signed identity namespace.
@@ -110,7 +143,8 @@ pub(crate) async fn discover(issuer: &str) -> Result<OidcMetadata> {
         let document_url = checked_endpoint(&format!(
             "{discovery_base}/.well-known/openid-configuration"
         ))?;
-        let provider: Value = fetch_json(client()?.get(document_url), MAX_METADATA_BYTES).await?;
+        let client = client(&issuer_url, &document_url, development_ca).await?;
+        let provider: Value = fetch_json(client.get(document_url), MAX_METADATA_BYTES).await?;
         if provider.get("issuer").and_then(Value::as_str) != Some(issuer) {
             return Err(invalid("OIDC discovery issuer mismatch"));
         }
@@ -338,11 +372,13 @@ pub(crate) async fn exchange_and_verify(
     jwks_uri: &str,
     expected_issuer: &str,
     expected_nonce: &str,
+    development_ca: Option<&Path>,
 ) -> Result<VerifiedOidcClaims> {
     tokio::time::timeout(TOTAL_TIMEOUT, async {
-        let client = client()?;
+        let issuer_url = checked_endpoint(expected_issuer)?;
         let token_endpoint = checked_endpoint(token_endpoint)?;
         let jwks_uri = checked_endpoint(jwks_uri)?;
+        let token_client = client(&issuer_url, &token_endpoint, development_ca).await?;
         let secret = client_secret.filter(|value| !value.is_empty());
         let mut parameters = vec![
             ("grant_type", "authorization_code"),
@@ -356,8 +392,8 @@ pub(crate) async fn exchange_and_verify(
         let body = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(parameters)
             .finish();
-        let mut request = client
-            .post(token_endpoint)
+        let mut request = token_client
+            .post(token_endpoint.as_str())
             .header(
                 reqwest::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",
@@ -391,7 +427,15 @@ pub(crate) async fn exchange_and_verify(
         ) {
             None
         } else {
-            Some(fetch_json::<JwkSet>(client.get(jwks_uri), MAX_JWKS_BYTES).await?)
+            let jwks_client = if development_ca.is_some()
+                && uses_development_ca(&issuer_url, &token_endpoint)
+                    != uses_development_ca(&issuer_url, &jwks_uri)
+            {
+                client(&issuer_url, &jwks_uri, development_ca).await?
+            } else {
+                token_client
+            };
+            Some(fetch_json::<JwkSet>(jwks_client.get(jwks_uri), MAX_JWKS_BYTES).await?)
         };
         verify_id_token(
             token,
@@ -411,6 +455,52 @@ mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
     use serde_json::json;
+
+    #[test]
+    fn development_ca_is_restricted_to_the_issuers_https_loopback_origin() {
+        let issuer = Url::parse("https://localhost:18443/auth/v1/").unwrap();
+        let token = Url::parse("https://localhost:18443/auth/v1/oidc/token").unwrap();
+        assert!(uses_development_ca(&issuer, &token));
+        for endpoint in [
+            "http://localhost:18443/auth/v1/oidc/token",
+            "https://localhost:19443/auth/v1/oidc/token",
+            "https://127.0.0.1:18443/auth/v1/oidc/token",
+            "https://provider.example/auth/v1/oidc/token",
+        ] {
+            assert!(!uses_development_ca(
+                &issuer,
+                &Url::parse(endpoint).unwrap()
+            ));
+        }
+
+        let external = Url::parse("https://provider.example/auth/v1/").unwrap();
+        assert!(!uses_development_ca(&external, &external));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a disposable Rauthy HTTPS issuer and its private CA"]
+    async fn real_loopback_rauthy_uses_only_the_configured_ca() {
+        let issuer = std::env::var("OVG_TEST_RAUTHY_ISSUER").unwrap();
+        let ca = std::env::var_os("OVG_TEST_RAUTHY_CA_FILE").unwrap();
+        let url = checked_endpoint(&issuer).unwrap();
+        assert!(uses_development_ca(&url, &url));
+        assert!(discover(&issuer, None).await.is_err());
+        let metadata = discover(&issuer, Some(Path::new(&ca))).await.unwrap();
+        assert_eq!(
+            url.origin(),
+            Url::parse(&metadata.authorization_endpoint)
+                .unwrap()
+                .origin()
+        );
+        assert_eq!(
+            url.origin(),
+            Url::parse(&metadata.token_endpoint).unwrap().origin()
+        );
+        assert_eq!(
+            url.origin(),
+            Url::parse(&metadata.jwks_uri).unwrap().origin()
+        );
+    }
 
     fn token(aud: Value, nonce: &str, issuer: &str, exp_delta: i64) -> String {
         let now = chrono::Utc::now().timestamp();
@@ -541,10 +631,10 @@ mod tests {
             }),
         );
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let accepted = discover(&format!("{origin}/tenant/")).await.unwrap();
+        let accepted = discover(&format!("{origin}/tenant/"), None).await.unwrap();
         assert_eq!(accepted.jwks_uri, format!("{origin}/jwks"));
         assert!(matches!(
-            discover(&format!("{origin}/tenant")).await,
+            discover(&format!("{origin}/tenant"), None).await,
             Err(OidcWorkerError::InvalidResponse(reason)) if reason == "OIDC discovery issuer mismatch"
         ));
         server.abort();

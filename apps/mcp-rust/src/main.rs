@@ -668,8 +668,8 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
 #[cfg(test)]mod tests{
     use super::*;
     use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD};
-    use rsa::{RsaPrivateKey,traits::PublicKeyParts,pkcs1::EncodeRsaPrivateKey};
     use jsonwebtoken::{encode,Header,EncodingKey};
+    use ring::{rsa::PublicKeyComponents, signature::RsaKeyPair};
 
     #[test]fn duplicate_json_rejected(){
         let mut h=HeaderMap::new();h.insert(header::CONTENT_TYPE,header::HeaderValue::from_static("application/json"));
@@ -684,9 +684,9 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         let task=tokio::spawn(async move{axum::serve(l,router).await.unwrap()});
         (url,task)
     }
-    fn sign(key:&RsaPrivateKey,claims:Value)->String{
+    fn sign(key:&EncodingKey,claims:Value)->String{
         let mut h=Header::new(Algorithm::RS256);h.kid=Some("test-key".into());
-        encode(&h,&claims,&EncodingKey::from_rsa_der(key.to_pkcs1_der().unwrap().as_bytes())).unwrap()
+        encode(&h, &claims, key).unwrap()
     }
     fn claims(subject:&str)->Value{
         let t=unix_now();json!({"iss":ISSUER,"sub":subject,"aud":RESOURCE,"azp":CLIENTS[0],"scope":"openid gis:live","typ":"Bearer","iat":t,"exp":t+900})
@@ -730,9 +730,15 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     }
     #[tokio::test]
     async fn signed_oauth_and_multi_project_browser_roundtrip(){
-        // Ephemeral fixture key; no live OAuth credentials or production calls.
-        let key=RsaPrivateKey::new(&mut rand::thread_rng(),2048).unwrap();
-        let jwks=json!({"keys":[{"kty":"RSA","kid":"test-key","alg":"RS256","use":"sig","n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),"e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())}]});
+        // Synthetic signing key committed for this localhost test fixture.
+        let der = include_bytes!("../tests/fixtures/rs256-test-only.der");
+        let pair = RsaKeyPair::from_der(der).unwrap();
+        let public = PublicKeyComponents::<Vec<u8>>::from(pair.public());
+        let key = EncodingKey::from_rsa_der(der);
+        let jwks = json!({"keys":[{
+            "kty": "RSA", "kid": "test-key", "alg": "RS256", "use": "sig",
+            "n": URL_SAFE_NO_PAD.encode(public.n), "e": URL_SAFE_NO_PAD.encode(public.e),
+        }]});
         let uid=Uuid::new_v4();let org=Uuid::new_v4();let project_a=Uuid::new_v4();let project_b=Uuid::new_v4();
         let core_router=Router::new()
             .route("/jwks",get(move||{let j=jwks.clone();async move{Json(j)}}))

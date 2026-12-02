@@ -1,10 +1,10 @@
 """Pillow oracle for the native PNG decoder (E12 _verified_png subset).
 
-usage: python -I png_oracle.py <out.json>
-Writes [{name, png, rgba | error}] where png/rgba are base64. rgba is Pillow
-Image.open(...).convert("RGBA").tobytes() for a 256x256 image, exactly what
-provider._verified_png re-encodes. Samples are random (seeded), rows use all
-five filter types, and interlaced images are real Adam7 streams.
+Run from the repository root:
+    uv run --project apps/api --frozen python -I tests/rust-parity/e12_png_oracle.py <out.json>
+Writes [{name, png, rgba | error}] where png/rgba are base64. The legacy
+provider checks the chunks before Pillow decodes the pixels. Samples are
+seeded, use all five row filter types, and include real Adam7 streams.
 """
 
 import base64
@@ -16,6 +16,8 @@ import sys
 import zlib
 
 from PIL import Image
+
+from openvietgis_api.domains.external_sources.provider import _check_png_chunks
 
 SIZE = 256
 CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
@@ -289,6 +291,7 @@ def main():
     for name, raw in [*cases(), *header_and_chunk_cases()]:
         entry = {"name": name, "png": base64.b64encode(raw).decode()}
         try:
+            _check_png_chunks(raw)
             with Image.open(io.BytesIO(raw), formats=["PNG"]) as img:
                 img.load()
                 entry["rgba"] = base64.b64encode(img.convert("RGBA").tobytes()).decode()
@@ -298,7 +301,7 @@ def main():
         out.append(entry)
     with open(sys.argv[1], "w", encoding="utf-8") as handle:
         json.dump(out, handle)
-    print(len(out), "cases;", sum("error" in e for e in out), "rejected by Pillow")
+    print(len(out), "cases;", sum("error" in e for e in out), "rejected by the reference")
 
 
 if __name__ == "__main__":

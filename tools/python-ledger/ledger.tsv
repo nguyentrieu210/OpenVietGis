@@ -1,8 +1,8 @@
-# SPEC 085 §02/§10 retained-Python ledger. UNVERIFIED: written without running the scanner.
+# SPEC 085 §02/§10 retained-Python ledger. Validate with ovg-python-ledger --check.
 # Columns (TAB): class, pattern, owner lane, role, next required implementation.
 # Pattern: exact path | "dir/" prefix | "prefix*". First matching rule wins, so keep specific rules first.
-# Class (why the path still exists; there is NO "oracle" class: reference implementations are pinned to the archived
-#   ref backup/085-before-python-retirement-20261202 and are not kept as live source):
+# Class (why the path still exists; reference snapshots are pinned to commit
+#   3d10cf34087548e6461a20d6cef02722c733d0be):
 #   host-mandated          the external host SDK/binding is Python (QGIS PyQGIS, MicroStation V8i COM)
 #   external-engine        a third-party engine reached through Python bindings with no Rust equivalent in the tree
 #   unresolved-dependency  waiting on a named Rust replacement, caller rewire or workflow/owner decision (see next)
@@ -29,9 +29,9 @@ unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/geotiff_
 unresolved-dependency	apps/api/openvietgis_api/domains/external_sources/cog_provider.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
 unresolved-dependency	apps/api/openvietgis_api/adapters/http/external_provider_transport.py	01-axum	production-runtime	Delete with the Python external-sources HTTP adapter and repository when the FastAPI API is retired; the Rust owner is apps/api-rust/src/provider_native (E12 is native-only, no embedded child)
 external-engine	crates/ovg-processing/src/photogrammetry/windows_worker.rs	03-cad-raster	embedded-worker	Pinned Windows OSGeo4W Python312 (GDAL/rasterio) runtime has no Rust equivalent in the lock; keep as a qualified external engine or add a GDAL-backed native path
-# --- Reference GDAL/NumPy raster workers and their gated tests (lane 03) ---
-unresolved-dependency	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
-unresolved-dependency	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	parity-harness	Pin goldens from the archived ref for crates/ovg-raster-worker tests, then delete; referenced only by ignored tests
+# --- FastAPI GDAL/NumPy raster workers and the gated E09 tests (lane 03) ---
+unresolved-dependency	apps/api/openvietgis_api/adapters/formats/raster_worker.py	03-cad-raster	production-runtime	FastAPI raster analysis invokes this worker, and persistent raster jobs stage it beside the persistent worker. Retire the FastAPI raster caller after Rust HTTP parity and keep the pinned independent GDAL reference for E09.
+unresolved-dependency	apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py	03-cad-raster	production-runtime	FastAPI raster layer store and load invoke this worker. Retire the FastAPI raster caller after Rust HTTP, storage and rollback parity and keep the pinned independent GDAL reference for E09.
 external-engine	crates/ovg-raster-worker/tests/	03-cad-raster	parity-harness	Ignored tests spawn a pinned Debian GDAL/NumPy interpreter; replace with goldens captured once from the archived ref
 # --- QGIS: the plugin API is Python (host-mandated) ---
 host-mandated	integrations/qgis_plugin/	06-tools	host-adapter	None for the Python files: the QGIS plugin API (PyQGIS) is Python. Logic stays in native services; packaged by tools/qgis-packager-rust. Keep the plugin a thin client of the Rust API
@@ -75,9 +75,9 @@ host-mandated	tools/tests/test_managed_*	06-tools	test	Tests the Python QGIS plu
 host-mandated	tools/tests/test_qgis_*	06-tools	test	Tests the Python QGIS plugin; stays with the plugin
 unresolved-dependency	crates/ovg-storage/src/bin/ovg-migrate.rs	02-migrations	migration	The `--engine alembic` compatibility bridge (python_bin, alembic_bin) is the rollback path to the historical runner; drop it when the native engine is the lock default and the owner accepts the Alembic history as archive-only
 unresolved-dependency	tools/ovg-ops/src/local_gate.rs	06-tools	ci-tool	Spawns the Python gates that remain (ruff, mypy, pytest over apps/api and the MCP-era suites) through OVG_PYTHON; each step is replaced as its suite is ported or retired
+unresolved-dependency	infra/rust-platform/tests/test_safety.py	06-tools	test	Checks the legacy benchmark URL guards still used by the Python parity callers. Remove with those callers; the staging backup command tests now run in Rust.
 unresolved-dependency	tools/tests/	06-tools	test	Each tool ported; its test ported with it
 unresolved-dependency	tools/	06-tools	ci-tool	Each check ported to Rust (ovg-ops) with the same exit codes and output
-unresolved-dependency	infra/	06-tools	ci-tool	Each script ported to Rust with the same exit codes and output
 unresolved-dependency	.github/workflows/	06-tools	ci-workflow	Workflows call the Rust tools; trigger policy is owner-controlled
 # --- Spec Kit scaffolding (third-party developer tool, not product code) ---
 external-engine	.specify/	08-retirement	dev-tool	Spec Kit's PowerShell helpers look for python3 to parse JSON; third-party scaffolding outside the product runtime

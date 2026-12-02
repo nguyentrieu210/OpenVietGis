@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 chrono.workspace = true
+getrandom = "0.2"
 hmac.workspace = true
 ovg-pyjson = { path = "../ovg-pyjson" }
 ovg-sync.workspace = true

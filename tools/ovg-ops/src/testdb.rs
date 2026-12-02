@@ -523,15 +523,22 @@ fn run_child(
     Ok(status.code().unwrap_or(1))
 }
 
-/// Run the sole E08 implementation (native binary) against the isolated test database.
+/// Start the native API against the isolated database. With no child command,
+/// readiness itself is the check and the native API binary is required.
 fn with_native_e08(
-    command: &[String],
+    command: Option<&[String]>,
     environment: &BTreeMap<String, String>,
     root: &Path,
 ) -> Result<i32, String> {
-    let binary = env_executable(environment, "OPENVIETGIS_RUST_TEST_BINARY")?
-        .unwrap_or_else(|| root.join("target/debug/openvietgis-api-rust"));
+    let binary =
+        env_executable(environment, "OPENVIETGIS_RUST_TEST_BINARY")?.unwrap_or_else(|| {
+            root.join(format!(
+                "target/debug/openvietgis-api-rust{}",
+                std::env::consts::EXE_SUFFIX
+            ))
+        });
     if !binary.is_file() {
+        let command = command.ok_or("Native API binary is required to probe the runtime role")?;
         // Tests not exercising native E08 still run; E08 requests fail closed without the binary.
         let mut plain = environment.clone();
         plain.remove("OPENVIETGIS_E08_RUST_URL");
@@ -565,6 +572,9 @@ fn with_native_e08(
             .spawn()
             .map_err(|error| error.to_string())?;
         let result = wait_ready(&mut child, &origin).and_then(|()| {
+            let Some(command) = command else {
+                return Ok(0);
+            };
             let mut test_environment = environment.clone();
             test_environment.insert("OPENVIETGIS_E08_RUST_URL".into(), origin.clone());
             run_child(command, &test_environment, root)
@@ -578,17 +588,26 @@ fn with_native_e08(
 }
 
 pub fn run(rest: &[String]) -> i32 {
-    if rest.is_empty() {
-        eprintln!("RuntimeError: A test command is required");
+    let Some(first) = rest.first() else {
+        eprintln!("RuntimeError: A test command or --probe-runtime is required");
         return 1;
-    }
+    };
+    let command = if first == "--probe-runtime" {
+        if rest.len() != 1 {
+            eprintln!("RuntimeError: --probe-runtime does not take a test command");
+            return 1;
+        }
+        None
+    } else {
+        Some(rest)
+    };
     let current: BTreeMap<String, String> = std::env::vars().collect();
     let outcome = (|| -> Result<i32, String> {
         // build_test_environment already pins ENVIRONMENT=test and the validated owner URL.
         let environment = build_test_environment(&current)?;
         let root = repo_root(None)?;
         migrate_up(&environment, &root)?;
-        with_native_e08(rest, &environment, &root)
+        with_native_e08(command, &environment, &root)
     })();
     match outcome {
         Ok(code) => code,
@@ -608,6 +627,17 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn runtime_probe_requires_the_native_binary() {
+        // A regular file cannot contain the default API binary path.
+        let root = std::env::current_exe().unwrap();
+        let result = with_native_e08(None, &env(&[]), &root).unwrap_err();
+        assert_eq!(
+            result,
+            "Native API binary is required to probe the runtime role"
+        );
     }
 
     #[test]

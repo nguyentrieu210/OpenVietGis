@@ -30,7 +30,7 @@ use crate::http_mini::{self, Response};
 use ovg_pyjson::{dumps_with, parse, same, Format, J};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -77,9 +77,7 @@ macro_rules! ensure {
 
 pub fn random_bytes(count: usize) -> R<Vec<u8>> {
     let mut bytes = vec![0u8; count];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|error| format!("no entropy source (/dev/urandom): {error}"))?;
+    getrandom::getrandom(&mut bytes).map_err(|error| format!("OS entropy unavailable: {error}"))?;
     Ok(bytes)
 }
 

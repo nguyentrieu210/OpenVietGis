@@ -8,19 +8,25 @@ Source integration, not hardware or production qualification.
   records when linked. MVT is retained as an explicit interchange and
   older-host codec, not an intermediate MLT format.
 - Desktop built-in workspace inspection: `native-sandbox` is a default feature.
-  The existing consent, catalog and revision checks precede execution of a bundled
-  import-free Wasmtime guest; the guest receives only typed-layer flags, with fuel
-  and memory limits. External marketplace plugins do not yet execute in Wasmtime.
+  The existing consent, catalog and revision checks precede both commands in a
+  bundled, import-free Wasmtime guest. Workspace summary passes typed-layer flags
+  and schema inspection passes optional field counts. Layer IDs and names stay
+  on the host. Each invocation has its own memory and fuel limits. External
+  marketplace plugins do not yet execute in Wasmtime.
 - `native-vello`: existing DXF preview authority provides a bounded, read-only
   outline frame via wgpu/Vello. No persisted CAD geometry is rounded or rewritten.
   The interactive editing renderer is unchanged.
 - `native-cubecl` with `native-ogr`: native GeoTIFF sample reading also computes
   display samples on CubeCL/WGPU; raw values and georeferencing remain unchanged.
-- `VITE_OVG_NATIVE_WEBGPU=1`: packages the pinned MapLibre Native FFI WebGPU WASM,
-  offers a read-only renderer of an authorized local query page, and supplies
-  isolation headers in the dedicated Vite server/preview. Requires WebGPU and
-  cross-origin isolation. Do not enable isolation globally on the identity
-  gateway. This is not a replacement of MapLibre GL JS editing, tiles or picking.
+- `VITE_OVG_NATIVE_WEBGPU=1` packages the pinned MapLibre Native FFI WebGPU WASM.
+  The Desktop Workbench presents authorized local MLT vector layers on its
+  map canvas and picks features by stable ID. It shares the revision-scoped
+  tile scheduler, camera, feature reader and edit state with MapLibre GL JS.
+  The compatible renderer supplies raster and MVT views and resumes the
+  viewport on unsupported bounds, GPU loss or a failed native surface.
+  With this variable set, `pnpm build:desktop` applies the Tauri isolation
+  profile via cargo-tauri 2.4 or later. Keep the isolation headers scoped to
+  this profile and the Vite lab.
 - Linux COLMAP sparse: `OVG_PHOTO_SPARSE_DEVICE=cuda` selects the existing
   digest-pinned rootless CDI runner for CUDA feature extraction/matching and
   sparse mapping; the host must provide the existing approved CUDA image,

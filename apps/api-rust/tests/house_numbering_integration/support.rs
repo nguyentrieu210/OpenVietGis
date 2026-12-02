@@ -1,8 +1,8 @@
 //! Shared harness for the ignored House Numbering PostGIS/HTTP integration tests.
-//! UNVERIFIED: written without execution. These port the Python suites under
-//! modules/house_numbering/tests/integration/** so the Python module can be retired.
+//! Ports the Python suites under modules/house_numbering/tests/integration/**
+//! to exercise the native API and its PostGIS storage.
 //!
-//! Fixture contract (all variables required; fixture must be disposable and migrated
+//! Fixture contract (fixture must be disposable and migrated
 //! through the core chain and the house_numbering module chain; tests MUTATE it and
 //! namespace their rows with random suffixes, so never point this at shared data):
 //!   OVG_HN_TEST_ISOLATED=1
@@ -12,6 +12,7 @@
 //!   OVG_HN_TEST_OWNER_COOKIE  `ovg_session=...` of a human with project manage
 //!   OVG_HN_TEST_MEMBER_COOKIE `ovg_session=...` of a lower-privileged project member
 //!   OVG_HN_TEST_OUTSIDER_COOKIE `ovg_session=...` of a human outside the organization
+//!   OVG_HN_TEST_ARTIFACT_ROOT   optional existing absolute directory owned by the test run
 //! Run: `cargo test -p openvietgis-api-rust --test house_numbering_integration -- --ignored --test-threads=1`
 
 #![allow(dead_code)]
@@ -21,6 +22,7 @@ use axum::Router;
 use http::{Method, Request, StatusCode};
 use openvietgis_api_rust::{build_router, AppConfig, AppState};
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -49,6 +51,17 @@ fn var(name: &str) -> String {
 
 /// Connect the API under test and the admin seeding pool.
 pub async fn fixture() -> Env {
+    let artifact_root = std::env::var_os("OVG_HN_TEST_ARTIFACT_ROOT").map(|root| {
+        let root = PathBuf::from(root);
+        assert!(root.is_absolute(), "test artifact root must be absolute");
+        let root = root.canonicalize().expect("resolve test artifact root");
+        assert!(root.is_dir(), "test artifact root must be a directory");
+        root
+    });
+    fixture_with_artifacts(artifact_root.as_deref()).await
+}
+
+pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     assert_eq!(
         var("ISOLATED"),
         "1",
@@ -56,10 +69,7 @@ pub async fn fixture() -> Env {
     );
     // Import/export/document routes re-exec the API binary beside the current exe
     // (field_snapshot::reader_executable); in a test binary that is target/*/deps.
-    let reader = std::env::current_exe().unwrap().with_file_name(format!(
-        "openvietgis-api-rust{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    let reader = snapshot_reader();
     if !reader.exists() {
         std::fs::copy(env!("CARGO_BIN_EXE_openvietgis-api-rust"), &reader).unwrap();
     }
@@ -70,6 +80,9 @@ pub async fn fixture() -> Env {
     config.api_public_base_url = "https://gis.example.invalid".into();
     config.session_cookie_secure = true;
     config.csrf_secret = Some("fixture-csrf-secret".into());
+    if let Some(root) = artifact_root {
+        config.artifact_store_dir = root.to_path_buf();
+    }
     let admin = sqlx::PgPool::connect(&var("ADMIN_URL")).await.unwrap();
     Env {
         app: build_router(AppState::new(config, Some(runtime)).unwrap()),
@@ -82,6 +95,13 @@ pub async fn fixture() -> Env {
             var("OUTSIDER_COOKIE"),
         ],
     }
+}
+
+pub fn snapshot_reader() -> PathBuf {
+    std::env::current_exe().unwrap().with_file_name(format!(
+        "openvietgis-api-rust{}",
+        std::env::consts::EXE_SUFFIX
+    ))
 }
 
 pub fn unique(prefix: &str) -> String {
@@ -285,7 +305,7 @@ impl Env {
         .bind(self.org)
         .bind(self.project)
         .bind(format!("HN test {family}"))
-        .bind(unique("hn-ref"))
+        .bind(format!("hn_ref_{}", source.simple()))
         .bind(&manifest)
         .bind(family)
         .bind(extent)

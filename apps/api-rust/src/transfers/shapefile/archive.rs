@@ -57,7 +57,7 @@ pub(crate) fn unpack_with_limits(
     let mut remaining = max_bytes;
     for i in 0..count {
         let raw = zip.by_index_raw(i).map_err(|_| invalid())?;
-        let name = raw.name().replace('\\', "/");
+        let name = raw.name().map_err(|_| invalid())?.replace('\\', "/");
         if name.is_empty()
             || name.starts_with('/')
             || name.contains(':')

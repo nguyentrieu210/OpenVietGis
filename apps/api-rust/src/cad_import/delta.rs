@@ -236,6 +236,63 @@ mod tests {
             Some("CAD_DELTA_UNSUPPORTED")
         );
     }
+    /// One POINT in the `*Model_Space` definition, one in ENTITIES.
+    fn model_block_drawing(first: f64) -> Vec<u8> {
+        let point = |handle: &str, x: f64| {
+            format!("0\nPOINT\n5\n{handle}\n330\n1F\n100\nAcDbEntity\n8\nSURVEY\n100\nAcDbPoint\n10\n{x}\n20\n2\n30\n0\n")
+        };
+        format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n0\nENDSEC\n\
+             0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n20\n2\n*Model_Space\n{}0\nENDBLK\n5\n21\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+            point("F2", first),
+            point("A1", 7.)
+        )
+        .into_bytes()
+    }
+
+    /// UNVERIFIED (not run). Block rows take the first Feature IDs; a native
+    /// draft patches ENTITIES rows only and defers an edited block row.
+    #[test]
+    fn model_block_rows_keep_feature_identity_and_draft_guard() {
+        let a = model_block_drawing(1.);
+        let b = model_block_drawing(3.);
+        let mut req = request(&a, &b);
+        req.entity_summary["entity_mapping"] = json!([
+            {"handle":"F2","feature_id":"dxf_1","entity":"POINT","layer":"SURVEY","family":"Point","disposition":"mapped"},
+            {"handle":"A1","feature_id":"dxf_2","entity":"POINT","layer":"SURVEY","family":"Point","disposition":"mapped"}
+        ]);
+        let result = req.run(&a, &b).unwrap();
+        assert_eq!(result["operations"].as_array().unwrap().len(), 1);
+        assert_eq!(result["operations"][0]["feature_id"], "dxf_1");
+
+        let fitted = placement::reviewed(&req.entity_summary, req.document_id, 1).unwrap();
+        let draft = |first: f64, second: f64| {
+            let local: Vec<_> = [("dxf_1", first), ("dxf_2", second)]
+                .into_iter()
+                .map(|(id, x)| json!({"feature_id":id,"geometry":{"type":"Point","coordinates":[x, 2.]}}))
+                .collect();
+            let projected: Vec<_> = [("dxf_1", first), ("dxf_2", second)]
+                .into_iter()
+                .map(|(id, x)| {
+                    let p = fitted.web_point([x, 2.]).unwrap();
+                    json!({"feature_id":id,"geometry":{"type":"Point","coordinates":p}})
+                })
+                .collect();
+            super::super::native_draft::rewrite(
+                &a,
+                &req.entity_summary["entity_mapping"],
+                &projected,
+                &local,
+                &fitted,
+            )
+            .unwrap()
+        };
+        assert_eq!(draft(1., 7.), Some((a.clone(), Vec::new())));
+        assert_eq!(draft(1., 9.).unwrap().1, ["A1"]);
+        assert!(draft(5., 7.).is_none());
+    }
     #[test]
     fn stale_and_invalid_mapping_fail_closed() {
         let a = drawing(1., "A1");

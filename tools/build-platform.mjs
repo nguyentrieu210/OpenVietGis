@@ -6,7 +6,15 @@ import {relative,resolve} from 'node:path';
 const root=resolve(import.meta.dirname,'..');
 const requested=process.argv[2];
 if(!['web','desktop','mobile','all'].includes(requested))throw Error('Usage: node tools/build-platform.mjs <web|desktop|mobile|all>');
-const run=(cmd,args,env={},cwd=root)=>{const r=spawnSync(cmd,args,{cwd,stdio:'inherit',env:{...process.env,...env}});if(r.error)throw r.error;if(r.status!==0)throw Error(`${cmd} ${args.join(' ')} failed (${r.status})`)};
+const run=(cmd,args,env={},cwd=root)=>{
+ const pnpmEntry=process.env.npm_execpath;
+ const usePnpmEntry=cmd==='pnpm'&&/[/\\]pnpm\.[cm]?js$/.test(pnpmEntry??'');
+ const executable=usePnpmEntry?process.execPath:cmd;
+ const commandArgs=usePnpmEntry?[pnpmEntry,...args]:args;
+ const r=spawnSync(executable,commandArgs,{cwd,stdio:'inherit',env:{...process.env,...env}});
+ if(r.error)throw r.error;
+ if(r.status!==0)throw Error(`${cmd} ${args.join(' ')} failed (${r.status})`);
+};
 const output=(cmd,args,cwd=root,env={})=>{const r=spawnSync(cmd,args,{cwd,encoding:'utf8',env:{...process.env,...env}});return r.status===0?r.stdout.trim():''};
 const which=cmd=>spawnSync(process.platform==='win32'?'where':'which',[cmd],{encoding:'utf8'}).status===0;
 run('node',['tools/generate-ui-commands.mjs','--check']);run('node',['packages/design-tokens/generate.mjs','--check']);
@@ -24,7 +32,28 @@ const compatibility=()=>({
 });
 const identity=(target,artifacts,release)=>{const pkg=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8'));const commit=output('git',['rev-parse','HEAD']);const dirty=output('git',['status','--porcelain','--untracked-files=no']);const receipt={schema:4,product:'OpenVietGIS',target,release,host:{platform:platform(),arch:arch()},source:{commit,dirty:!!dirty},versions:{repository:pkg.version??'workspace',...compatibility()},artifacts:artifacts.map(digestPath),generatedAt:new Date().toISOString()};mkdirSync(resolve(root,'dist/artifact-identity'),{recursive:true});writeFileSync(resolve(root,`dist/artifact-identity/${target}.json`),JSON.stringify(receipt,null,2)+'\n');return receipt};
 const web=()=>{run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'0'});const version=JSON.parse(readFileSync(resolve(root,'apps/web-next/package.json'),'utf8')).version;const dest='dist/web';rmSync(resolve(root,dest),{recursive:true,force:true});cpSync(resolve(root,'apps/web-next/dist'),resolve(root,dest),{recursive:true});return identity('web',[dest],{productVersion:version,releaseClass:'deployment-assets',signing:'not-applicable'})};
-const desktop=()=>{if(!which('cargo'))throw Error('Desktop build requires Cargo on the current host');if(spawnSync('cargo',['tauri','--version'],{encoding:'utf8',env:{...process.env,RUSTUP_TOOLCHAIN:'1.100.1'}}).status!==0)throw Error('Desktop packaging requires cargo-tauri 2.x on the current host');const bundle=platform()==='win32'?'nsis':platform()==='darwin'?'dmg':platform()==='linux'?'deb':null;if(!bundle)throw Error(`Desktop packaging is unsupported on host ${platform()}`);run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1'});run('cargo',['tauri','icon',resolve(root,'apps/web-next/public/brand/ovg-icon-512.png'),'--output',resolve(root,'apps/desktop/src-tauri/icons')],{RUSTUP_TOOLCHAIN:'1.100.1'},resolve(root,'apps/desktop/src-tauri'));run('cargo',['tauri','build','--ci','--bundles',bundle,'--config','tauri.package.conf.json'],{RUSTUP_TOOLCHAIN:'1.100.1'},resolve(root,'apps/desktop/src-tauri'));const cargo=readFileSync(resolve(root,'apps/desktop/src-tauri/Cargo.toml'),'utf8'),version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';const metadata=JSON.parse(output('cargo',['metadata','--no-deps','--format-version','1'],resolve(root,'apps/desktop/src-tauri'),{RUSTUP_TOOLCHAIN:'1.100.1'}));const source=resolve(metadata.target_directory,'release','bundle',bundle);const dest=`dist/desktop/${platform()}-${arch()}`;rmSync(resolve(root,dest),{recursive:true,force:true});cpSync(source,resolve(root,dest),{recursive:true});return identity(`desktop-${platform()}-${arch()}`,[dest],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build'})};
+const desktop=()=>{
+ const tauriDir=resolve(root,'apps/desktop/src-tauri');
+ const env={RUSTUP_TOOLCHAIN:'1.100.1'};
+ if(!which('cargo'))throw Error('Desktop build requires Cargo on the current host');
+ if(spawnSync('cargo',['tauri','--version'],{encoding:'utf8',env:{...process.env,...env}}).status!==0)throw Error('Desktop packaging requires cargo-tauri 2.x on the current host');
+ const bundle=platform()==='win32'?'nsis':platform()==='darwin'?'dmg':platform()==='linux'?'deb':null;
+ if(!bundle)throw Error(`Desktop packaging is unsupported on host ${platform()}`);
+ const nativeWebGpu=process.env.VITE_OVG_NATIVE_WEBGPU==='1';
+ const configs=['--config','tauri.package.conf.json'];
+ if(nativeWebGpu)configs.push('--config','tauri.native-webgpu.conf.json');
+ run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1',VITE_OVG_NATIVE_WEBGPU:nativeWebGpu?'1':'0'});
+ run('cargo',['tauri','icon',resolve(root,'apps/web-next/public/brand/ovg-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
+ run('cargo',['tauri','build','--ci','--bundles',bundle,...configs],env,tauriDir);
+ const cargo=readFileSync(resolve(tauriDir,'Cargo.toml'),'utf8');
+ const version=cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1]??'unknown';
+ const metadata=JSON.parse(output('cargo',['metadata','--no-deps','--format-version','1'],tauriDir,env));
+ const source=resolve(metadata.target_directory,'release','bundle',bundle);
+ const dest=`dist/desktop/${platform()}-${arch()}`;
+ rmSync(resolve(root,dest),{recursive:true,force:true});
+ cpSync(source,resolve(root,dest),{recursive:true});
+ return identity(`desktop-${platform()}-${arch()}`,[dest],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build',nativeWebGpu});
+};
 const flutterMobile=()=>{
  const target=process.env.OVG_MOBILE_TARGET??(platform()==='darwin'?'ios':'android');
  if(!['ios','android'].includes(target))throw Error('OVG_MOBILE_TARGET must be android or ios');

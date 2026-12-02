@@ -1,4 +1,4 @@
-//! SPEC 085 §07 region qualification against real PostGIS. UNVERIFIED: written, never run.
+//! SPEC 085 §07 region qualification against real PostGIS.
 //!
 //! Always ignored: needs a disposable database migrated through 0071 and OVG085_TEST_ISOLATED=1
 //! (it creates regions, assignments and grant rules; never run it on live or shared data).
@@ -174,6 +174,7 @@ async fn polygon_with_hole_multipolygon_and_invalid_shapes() {
     .await
     .unwrap();
     assert!(!in_hole && in_ring && parts == 2);
+    tx.commit().await.unwrap();
 
     // Self-intersecting, out-of-range and empty boundaries are 422 and leave nothing behind.
     let bowtie = json!({"type": "Polygon", "coordinates": [[
@@ -244,10 +245,12 @@ async fn tenant_b_cannot_see_or_change_tenant_a_regions() {
         .await
         .unwrap_err();
     assert_eq!(status(&error), 404);
+    drop(tx);
 
     // Addressing A's organization from B's session never gets as far as a region.
     let mut cross = TenantTx::begin(&f.pool, f.b.admin, f.b.session, "admin").await.unwrap();
     assert!(cross.member(f.a.org, true, false).await.is_err());
+    drop(cross);
     // A's region is untouched.
     assert_ne!(f.region(&f.a, region).await["name"], "stolen");
 }
@@ -292,6 +295,8 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
         .await
         .unwrap_err();
     assert_eq!(status(&error), 409);
+    // Release the denied request's organization lock before opening the next admin scope.
+    drop(tx);
     let frozen = f
         .update(
             &f.a,
@@ -351,6 +356,7 @@ async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     assert_eq!((first_point[0].as_f64(), first_point[1].as_f64()), (Some(80.0), Some(5.0)));
     assert_ne!(items[3]["name"], "renamed", "the first snapshot keeps the original name");
     assert!(items.iter().all(|i| i["status"] == "active"));
+    tx.commit().await.unwrap();
 
     // The runtime role may add history but never change or remove it.
     for statement in [
@@ -524,6 +530,7 @@ async fn boundary_change_moves_linked_rules_and_bumps_the_permission_epoch() {
     .await
     .unwrap();
     assert_eq!(moved.as_deref(), Some("1"));
+    tx.commit().await.unwrap();
 
     // A region with no linked rule changes its boundary without touching the epoch.
     let bare = f.create(&f.a, &unique("bare"), square(35.0, 5.0, 1.0)).await.unwrap();

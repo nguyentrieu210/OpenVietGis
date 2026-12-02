@@ -128,6 +128,16 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
 
     // And it applies again on the retired data.
     run(&mut conn, &set, table, Direction::Up, &head, true, &policy).await.expect("re-upgrade");
+
+    // Return the application schema to base for the next scratch suite.
+    run(&mut conn, &set, table, Direction::Down, &Target::Base, true, &policy)
+        .await
+        .expect("return scratch database to base");
+    let workspace_removed: bool = sqlx::query_scalar("SELECT to_regnamespace('workspace') IS NULL")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert!(workspace_removed, "scratch workspace schema must be removed");
 }
 
 // ---- staged visibility ----------------------------------------------------------------

@@ -7,7 +7,7 @@
 //! cargo test -p ovg-storage --test spec085_migration_runner -- --ignored
 use std::path::PathBuf;
 
-use ovg_storage::migrations::modules::{discover, require_core_contract, version_table};
+use ovg_storage::migrations::modules::{discover, run_module, version_table};
 use ovg_storage::migrations::{
     is_local_dev_target, load_verified, run, Direction, Lock, Policy, RevisionSet, Target,
     DEV_DATABASE_PORTS,
@@ -203,21 +203,74 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     .expect("idempotent re-run");
     assert!(again.plan.steps.is_empty());
 
-    // The House Numbering module on top of the migrated Core, on a scratch version table.
-    require_core_contract(&mut conn)
-        .await
-        .expect("Core extension contract after upgrade");
+    // Alembic created its version table in public. Seed that table and install the
+    // matching older module revision before running the canonical module migrator.
+    const LEGACY_MODULE_HEAD: &str = "hn_0010_address_verification";
+    const SHADOW_MODULE_HEAD: &str = "hn_0001_house_numbering";
     let module = discover(&modules_dir())
         .expect("discover modules")
         .into_iter()
         .find(|m| m.key == "house_numbering")
         .expect("house_numbering module");
     let (module_set, _) = load_verified(&module.dir).expect("module history");
-    let module_table = "ovg085_runner_test_version_hn";
-    let hn_up = run(
+    sqlx::raw_sql(
+        "SET search_path TO public;
+         CREATE TABLE public.alembic_version_house_numbering (
+             version_num VARCHAR(32) NOT NULL PRIMARY KEY
+         );",
+    )
+    .execute(&mut conn)
+    .await
+    .expect("create the legacy module version table");
+    run(
         &mut conn,
         &module_set,
-        module_table,
+        &module.version_table,
+        Direction::Up,
+        &Target::Revision(LEGACY_MODULE_HEAD.into()),
+        true,
+        &policy,
+    )
+    .await
+    .expect("install the older module revision");
+    sqlx::raw_sql(
+        "CREATE SCHEMA ovg085_module_shadow;
+         CREATE TABLE ovg085_module_shadow.alembic_version_house_numbering (
+             version_num VARCHAR(32) NOT NULL PRIMARY KEY
+         );",
+    )
+    .execute(&mut conn)
+    .await
+    .expect("create the shadow version table");
+    sqlx::query("INSERT INTO ovg085_module_shadow.alembic_version_house_numbering VALUES ($1)")
+        .bind(SHADOW_MODULE_HEAD)
+        .execute(&mut conn)
+        .await
+        .expect("seed the shadow version table");
+    sqlx::query("SET search_path TO ovg085_module_shadow, public")
+        .execute(&mut conn)
+        .await
+        .expect("put the shadow schema first on the search path");
+    let plan = run_module(
+        &mut conn,
+        &module,
+        Direction::Up,
+        &Target::Head,
+        false,
+        &policy,
+    )
+    .await
+    .expect("plan from the public module table");
+    assert!(!plan.applied);
+    assert_eq!(
+        plan.plan.before,
+        std::collections::BTreeSet::from([LEGACY_MODULE_HEAD.to_owned()])
+    );
+    assert_eq!(plan.plan.steps.len(), 1);
+    assert_eq!(plan.plan.steps[0].revision, "hn_0011_survey_signoffs");
+    let hn_up = run_module(
+        &mut conn,
+        &module,
         Direction::Up,
         &Target::Head,
         true,
@@ -234,10 +287,15 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
             .collect::<Vec<_>>(),
         module_set.heads()
     );
-    let hn_down = run(
+    let public_revision: String =
+        sqlx::query_scalar("SELECT version_num FROM public.alembic_version_house_numbering")
+            .fetch_one(&mut conn)
+            .await
+            .expect("read the public module version table");
+    assert_eq!(public_revision, "hn_0011_survey_signoffs");
+    let hn_down = run_module(
         &mut conn,
-        &module_set,
-        module_table,
+        &module,
         Direction::Down,
         &Target::Base,
         true,
@@ -246,6 +304,28 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     .await
     .expect("module downgrade");
     assert!(hn_down.plan.after.is_empty());
+    let public_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM public.alembic_version_house_numbering")
+            .fetch_one(&mut conn)
+            .await
+            .expect("read the downgraded public module version table");
+    assert_eq!(public_rows, 0);
+    let shadow_revision: String = sqlx::query_scalar(
+        "SELECT version_num FROM ovg085_module_shadow.alembic_version_house_numbering",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("read the untouched shadow version table");
+    assert_eq!(shadow_revision, SHADOW_MODULE_HEAD);
+    sqlx::raw_sql(
+        "SET search_path TO DEFAULT;
+         DROP TABLE ovg085_module_shadow.alembic_version_house_numbering;
+         DROP SCHEMA ovg085_module_shadow;
+         DROP TABLE public.alembic_version_house_numbering;",
+    )
+    .execute(&mut conn)
+    .await
+    .expect("remove the module ledger fixture");
 
     // Without the confirmation a downgrade (any, base included) is refused before any script
     // runs, and the database is left untouched. Declaring OPENVIETGIS_ENVIRONMENT=test does

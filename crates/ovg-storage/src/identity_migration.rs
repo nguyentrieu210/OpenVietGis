@@ -224,30 +224,32 @@ pub fn plan(
             source_display_name: link.display_name_snapshot.clone(),
             source_email: link.email_snapshot.clone(),
         };
-        if let Some(existing) = target.get(m.target_subject.as_str()) {
-            if existing.user_id == user {
-                already_linked.push(planned);
-            } else {
-                // Linking would merge two internal accounts; never decide silently.
-                findings.push(finding(
-                    "target_subject_linked_to_other_user",
-                    true,
-                    Some(m),
-                    Some(user),
-                ));
-            }
+        let existing = target.get(m.target_subject.as_str());
+        if existing.is_some_and(|link| link.user_id != user) {
+            // Linking would merge two internal accounts; never decide silently.
+            findings.push(finding(
+                "target_subject_linked_to_other_user",
+                true,
+                Some(m),
+                Some(user),
+            ));
             continue;
         }
-        if target_by_user
-            .get(&user)
-            .is_some_and(|subjects| !subjects.is_empty())
-        {
+        if target_by_user.get(&user).is_some_and(|subjects| {
+            subjects
+                .iter()
+                .any(|&subject| subject != m.target_subject.as_str())
+        }) {
             findings.push(finding(
                 "user_has_other_target_link",
                 true,
                 Some(m),
                 Some(user),
             ));
+            continue;
+        }
+        if existing.is_some() {
+            already_linked.push(planned);
             continue;
         }
         if let Some(previous) = planned_for_user.insert(user, &m.target_subject) {
@@ -596,6 +598,27 @@ pub async fn rollback(
         ..Default::default()
     };
     for link in &receipt.linked {
+        // Use the same user-row lock as identity.unlink_identity before
+        // checking for the surviving source link. A concurrent self-unlink
+        // may have removed it while this transaction was waiting.
+        let locked_user: Option<Uuid> = sqlx::query_scalar(
+            "SELECT u.id FROM identity.users AS u
+             WHERE u.id = $2 AND EXISTS (
+                 SELECT 1 FROM identity.identity_links
+                 WHERE id = $1 AND user_id = u.id AND issuer = $3 AND subject = $4
+             )
+             FOR NO KEY UPDATE OF u",
+        )
+        .bind(link.identity_link_id)
+        .bind(link.user_id)
+        .bind(&receipt.target_issuer)
+        .bind(&link.target_subject)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked_user.is_none() {
+            report.not_found.push(link.identity_link_id);
+            continue;
+        }
         // Only a link that still has the receipt's exact identity is eligible,
         // and only while the user keeps a source-issuer link to fall back on.
         let (matches, has_source): (bool, bool) = sqlx::query_as(
@@ -733,6 +756,33 @@ mod tests {
         assert!(after.ready);
         assert_eq!((after.counts.to_link, after.counts.already_linked), (0, 1));
         assert_ne!(before.plan_digest, after.plan_digest);
+    }
+
+    #[test]
+    fn already_linked_target_must_be_the_users_only_subject_at_that_issuer() {
+        let (user, unrelated) = (Uuid::new_v4(), Uuid::new_v4());
+        let source = [row(SRC, "kc-a", user, "active")];
+        let request = input(&[("kc-a", "kd-a")]);
+        let mut target = vec![
+            row(DST, "kd-a", user, "active"),
+            row(DST, "kd-other-1", unrelated, "active"),
+            row(DST, "kd-other-2", unrelated, "active"),
+        ];
+
+        let ready = plan(&request, &source, &target).unwrap();
+        assert!(ready.ready);
+        assert_eq!((ready.counts.to_link, ready.counts.already_linked), (0, 1));
+
+        target.push(row(DST, "kd-a-extra", user, "active"));
+        let blocked = plan(&request, &source, &target).unwrap();
+        assert!(!blocked.ready);
+        assert_eq!(
+            (blocked.counts.to_link, blocked.counts.already_linked),
+            (0, 0)
+        );
+        assert_eq!(blocked.counts.blocking_findings, 1);
+        assert_eq!(kinds(&blocked), vec!["user_has_other_target_link"]);
+        assert_ne!(ready.plan_digest, blocked.plan_digest);
     }
 
     #[test]

@@ -1,0 +1,146 @@
+{
+  "cases_sha256": "662775326827aeb1547d155bc315c4c9c1d44f4c5ce2dc6b684982359805262c",
+  "images": {
+    "approval/allowlist_id_differs": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "approval/display_name": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "approval/exact_policy": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "approval/organization_differs": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "approval/readonly_false": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "cog_preview/overview": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "6a9095f307839ba44c6ef182097ed34de218b488f8b4b8281840a408e119f309",
+      "width": 256
+    },
+    "cog_viewport/crop": {
+      "height": 128,
+      "mode": "RGBA",
+      "rgba_sha256": "daa5e2d5d91fbb7d8b12d9bf50710e5506bcdf485bfba6834aa47984cf4754ea",
+      "width": 128
+    },
+    "cog_viewport/many_tiles": {
+      "height": 512,
+      "mode": "RGBA",
+      "rgba_sha256": "0a4df6accd471bd36fa53ee739b99efdf620e72cb02779a7a546c454e9e1358b",
+      "width": 512
+    },
+    "cog_viewport/scaled_crop": {
+      "height": 64,
+      "mode": "RGBA",
+      "rgba_sha256": "f12424b07c4295b6a618b2a2b9689ed7fc1231ea74a76d329e68a40b6f22bb73",
+      "width": 64
+    },
+    "geotiff/archived_valid": {
+      "height": 32,
+      "mode": "RGBA",
+      "rgba_sha256": "75774cbd7a8518d0c5210e3544aca3dac2a9f3262257e91ee877578012217e1f",
+      "width": 32
+    },
+    "wms_png/archived_rgba": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "wms_png/mode_1": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b",
+      "width": 256
+    },
+    "wms_png/mode_I;16": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "bd69dd02c98c78f15b8397023285374c3b2cd27de315e47b630eee92950d57f0",
+      "width": 256
+    },
+    "wms_png/mode_L": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "bd69dd02c98c78f15b8397023285374c3b2cd27de315e47b630eee92950d57f0",
+      "width": 256
+    },
+    "wms_png/mode_LA": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "659b1661d7ac280913c6f89228d2352826de275b884c276a03f29adfb4f6e082",
+      "width": 256
+    },
+    "wms_png/mode_P": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "e14159b94a3794c67781d4493d6972d9fa0a09d837b4573a80b33acb413658a2",
+      "width": 256
+    },
+    "wms_png/mode_RGB": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "21b858c5522bade11876b24c1cabe4d2658b71d7b60263313e729f530f7ff0f5",
+      "width": 256
+    },
+    "wms_xml/archived_valid": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "wms_xml/bom": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "wmts/archived_valid": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "xyz/archived_valid": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    },
+    "xyz/ignored_member": {
+      "height": 256,
+      "mode": "RGBA",
+      "rgba_sha256": "c54d8e7837e1fac843ddc87ea0f53f53c04109069e05e79c6d69f19a52426fbd",
+      "width": 256
+    }
+  },
+  "reference_sha256": "fd7e54dd0b0f95e0ba01e10d8d546552b18cd33edad9d951ebd2481859659d44",
+  "source": {
+    "archive": "3d10cf34087548e6461a20d6cef02722c733d0be",
+    "cases": 136,
+    "driver_sha256": "95dccaf7b8f1ecac684a21c41aa0a24486f0e1211f2503d28ef1742e93bc8f43",
+    "pillow": "13.0.0",
+    "python": "3.13.18"
+  },
+  "version": 1
+}

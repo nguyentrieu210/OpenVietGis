@@ -121,10 +121,13 @@ fn check_graph(metadata: &Value) -> Result<bool> {
             return Err(format!("{name} must use the shared checkout").into());
         }
     }
-    if one("rusqlite")?["version"] != "0.41.0" {
+    if one("rusqlite")?["version"] != "0.42.0" {
         return Err("unexpected SQLite wrapper version".into());
     }
     let sqlite = one("libsqlite3-sys")?;
+    if sqlite["version"] != "0.40.0" {
+        return Err("unexpected SQLite native library version".into());
+    }
     if !packages.iter().any(|p| p["name"] == "ovg-managed-mobile") {
         return Ok(false);
     }

@@ -638,9 +638,18 @@ async fn us5_offline_survey_sync_review_conflict_and_progress() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(&report[..2], b"PK");
     let archive = zip::ZipArchive::new(Cursor::new(report)).expect("xlsx is a zip");
-    let names: Vec<&str> = archive.file_names().collect();
-    assert!(names.contains(&"xl/workbook.xml"), "{names:?}");
-    assert!(names.contains(&"xl/worksheets/sheet1.xml"), "{names:?}");
+    let names: Vec<_> = archive
+        .file_names()
+        .collect::<Result<_, _>>()
+        .expect("valid XLSX archive entry names");
+    assert!(
+        names.iter().any(|name| name == "xl/workbook.xml"),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name == "xl/worksheets/sheet1.xml"),
+        "{names:?}"
+    );
 }
 
 /// Port of test_house_numbering_us4_us5.py::test_house_numbering_import_format_matrix

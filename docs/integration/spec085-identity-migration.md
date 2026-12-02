@@ -18,7 +18,7 @@ Both login implementations (Rust `complete_oidc_login`, shared by Web, Desktop, 
 Limitations:
 - The operator user ID is self-declared. The audit also records OS user, host and input digest, but there is no platform-admin role check because no such role exists.
 - A self-service link committed in the instant between apply's final check and commit can still give one user two target-issuer links. The existing link flow allows this today; the MCP verifier then fails closed for that user.
-- Where the native identity candidate schema (`contracts/mobile/mobile-identity-candidate.sql`) is installed, `mobile_sessions.web_session_id` has no `ON DELETE` action. A rollback touching a link whose browser session already issued a native session aborts as a whole; the existing self-service unlink has the same limitation.
+- Databases with only the original native candidate schema still reject an unlink or migration rollback when the browser session has a native grant or session. The optional [candidate lifecycle upgrade](../../contracts/mobile/mobile-identity-candidate-lifecycle-upgrade.sql) deletes the ephemeral grants and atomically detaches and revokes existing native sessions, preserving their IDs and managed operation history. Apply the upgrade in a schema-owner transaction. Retain the upgraded schema on a binary rollback after detachment.
 - Not yet implemented: comparing the verified email on the first sign-in through a migrated link against the source snapshot (suggested by review). Mapping correctness rests on operator review of the plan.
 
 ## Multi-device logout (Part A §1)

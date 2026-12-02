@@ -1,4 +1,4 @@
-//! Explicitly experimental Linux NVIDIA CDI / Podman dense reconstruction runner.
+//! Explicitly experimental Linux NVIDIA CDI / Podman reconstruction runner.
 //! No production qualification: CDI isolation, GPU memory and filesystem quota
 //! must be independently verified. No automatic fallback to host execution.
 use super::{colmap, fused_ply, Device};
@@ -200,6 +200,9 @@ pub fn run_sparse(
     {
         return Err(Error::Invalid);
     }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = &mut cancelled;
@@ -229,7 +232,11 @@ pub fn run_sparse(
         }
         let verify = |cancelled: &mut dyn FnMut() -> bool| {
             super::ingest::verify_staged(&root, c.image_count, p.max_input_bytes, cancelled)
-                .map_err(|_| Error::Invalid)
+                .map_err(|error| match error {
+                    super::ingest::Error::Cancelled => Error::Cancelled,
+                    super::ingest::Error::Limit => Error::Limit,
+                    _ => Error::Invalid,
+                })
                 .and_then(|digest| {
                     if digest == approved_manifest {
                         Ok(())
@@ -589,6 +596,25 @@ mod tests {
             },
         }
     }
+
+    #[test]
+    fn cancelled_sparse_job_does_not_touch_the_staging_tree() {
+        let root = std::env::temp_dir().join(format!("ovg-cuda-cancel-{}", uuid::Uuid::new_v4()));
+        let config = colmap::Config {
+            image_count: 2,
+            max_image_side: 256,
+            threads: 1,
+            device: Device::Cuda,
+            gpu_index: Some(0),
+            pairing: colmap::Pairing::ExhaustiveSmall,
+        };
+        assert!(matches!(
+            run_sparse(&root, &config, &"a".repeat(64), &p(), || true),
+            Err(Error::Cancelled)
+        ));
+        assert!(!root.exists());
+    }
+
     #[test]
     fn rejects_tags_and_wildcard_gpu() {
         let mut q = p();

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
       - name: Build the native API and DEM worker once for this CI run
         run: |
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
       - name: Check workflow concurrency and trigger coverage
         run: cargo test --locked -p ovg-ops --test spec066_port
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
 
       - uses: astral-sh/setup-uv@v6
@@ -140,21 +140,19 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
-          "from openvietgis_api.adapters.persistence.db import get_engine;
-          connection = get_engine().connect(); connection.close()"
+          cargo run --locked -q -p ovg-ops -- run-with-test-database --probe-runtime
 
       - name: Validate restricted-runtime integration, migration and performance
         run: >-
           cargo run --locked -q -p ovg-ops -- run-with-test-database
-          pytest apps/api/tests/integration apps/api/tests/performance tests/modules --show-capture=no
+          uv run --project apps/api --frozen python -m pytest apps/api/tests/integration apps/api/tests/performance tests/modules --show-capture=no
 
       - name: Verify live synthetic Keycloak OIDC code and PKCE
         env:
           OPENVIETGIS_LIVE_OIDC: "1"
         run: >-
           cargo run --locked -q -p ovg-ops -- run-with-test-database
-          pytest apps/api/tests/integration/identity/test_live_keycloak_oidc.py --show-capture=no
+          uv run --project apps/api --frozen python -m pytest apps/api/tests/integration/identity/test_live_keycloak_oidc.py --show-capture=no
 
   validate:
     needs: native-api
@@ -175,7 +173,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.1
+          toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
 
       - uses: pnpm/action-setup@v4
@@ -239,9 +237,7 @@ jobs:
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
-          cargo run --locked -q -p ovg-ops -- run-with-test-database python -c
-          "from openvietgis_api.adapters.persistence.db import get_engine;
-          connection = get_engine().connect(); connection.close()"
+          cargo run --locked -q -p ovg-ops -- run-with-test-database --probe-runtime
 
       - name: Test CAD and GIS draft review in Chromium
         if: ${{ !inputs.browser_only }}

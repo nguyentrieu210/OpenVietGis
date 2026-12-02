@@ -79,6 +79,40 @@ fn request(a: &[u8], b: &[u8]) -> Value {
 }
 
 #[test]
+fn helix_is_reported_as_loss_without_python_or_unpublished_geometry() {
+    let workspace = Work::new();
+    let base = drawing(&[
+        entity("A1", 1.),
+        "0\nHELIX\n5\nB2\n100\nAcDbEntity\n8\nHELICES\n100\nAcDbSpline\n100\nAcDbHelix\n".into(),
+    ]);
+    let base = String::from_utf8(base).unwrap();
+    let request = json!({
+        "action": "inspect_cad",
+        "units": "meter",
+        "crs_code": 3857,
+        "curve_tolerance_m": null,
+    });
+
+    for version in ["AC1024", "AC1027", "AC1032"] {
+        let source = base.replace("AC1024", version);
+        let (meta, report) = workspace.run(&request, source.as_bytes(), b"unused");
+        assert_eq!(meta["ok"], true, "{version}: {meta}");
+        let report = report.unwrap();
+        assert_eq!(report["wkts"], json!(["POINT(1.0 2.0)"]));
+        assert_eq!(
+            report["loss_report"]["unsupported_entities"],
+            json!({"HELIX": 1})
+        );
+        assert_eq!(report["loss_report"]["requires_acknowledgement"], true);
+        assert_eq!(report["entity_summary"]["entity_mapping"][1]["handle"], "B2");
+        assert_eq!(
+            report["entity_summary"]["entity_mapping"][1]["disposition"],
+            "unsupported"
+        );
+    }
+}
+
+#[test]
 fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_python() {
     let w = Work::new();
     let a = drawing(&[entity("A1", 1.), entity("B2", 4.)]);
@@ -107,10 +141,19 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     let (meta, _) = w.run(&request(&a, &c), &a, &c);
     assert_eq!(meta["status"], 422);
     assert_eq!(meta["code"], "CAD_DELTA_UNSUPPORTED");
-    // The native reader explicitly declines unresolved format bytes.
-    // It must not fabricate a successful empty edit list.
-    let c = b"unqualified-format";
-    let (meta, data) = w.run(&request(&a, c), &a, c);
+    let malformed = b"unqualified-format";
+    let (meta, data) = w.run(&request(&a, malformed), &a, malformed);
+    assert_eq!(meta["status"], 422);
+    assert_eq!(meta["code"], "INVALID_DXF");
+    assert!(data.is_none());
+
+    // A structurally valid DXF with an unqualified entity still needs the format adapter.
+    let unresolved = drawing(&[
+        entity("A1", 1.),
+        entity("B2", 4.),
+        "0\nMULTILEADER\n5\nC3\n100\nAcDbEntity\n8\nANNOTATION\n100\nAcDbMLeader\n".into(),
+    ]);
+    let (meta, data) = w.run(&request(&a, &unresolved), &a, &unresolved);
     assert_eq!(meta["ok"], true);
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
 }
