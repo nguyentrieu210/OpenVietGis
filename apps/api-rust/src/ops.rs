@@ -17,8 +17,9 @@ use ovg_storage::tenancy::{ORGANIZATION_MANAGE_SETTINGS, ORGANIZATION_READ};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::identity::{require_csrf, HumanSession, IdentityError};
-use crate::tenancy::{begin, uuid, TenancyError};
+use crate::catalog::ReadActor;
+use crate::identity::IdentityError;
+use crate::tenancy::{begin_as, csrf_as, uuid, TenancyError};
 use crate::AppState;
 
 async fn dependency_versions(state: &AppState) -> (Option<String>, Option<String>) {
@@ -227,11 +228,11 @@ impl IntoResponse for OpsError {
 
 async fn get_entitlement(
     State(state): State<AppState>,
-    session: HumanSession,
+    session: ReadActor,
     Path(organization_id): Path<String>,
 ) -> Result<Json<Value>, OpsError> {
     let organization_id = uuid(&organization_id)?;
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member_scope(organization_id).await?;
     tx.require(organization_id, None, None, ORGANIZATION_READ)
         .await?;
@@ -375,7 +376,7 @@ fn json_content_type(headers: &HeaderMap) -> bool {
 
 async fn put_entitlement(
     State(state): State<AppState>,
-    session: Result<HumanSession, IdentityError>,
+    session: Result<ReadActor, IdentityError>,
     headers: HeaderMap,
     Path(organization_id): Path<String>,
     body: Bytes,
@@ -386,13 +387,13 @@ async fn put_entitlement(
         return Err(TenancyError::InvalidRequest.into());
     }
     let session = session?;
-    require_csrf(&state, &session, &headers)?;
+    csrf_as(&state, &session, &headers)?;
     let organization_id = uuid(&organization_id)?;
     if !json {
         return Err(TenancyError::InvalidRequest.into());
     }
     let request = EntitlementRequest::parse(&body)?;
-    let mut tx = begin(&state, &session).await?;
+    let mut tx = begin_as(&state, &session, Some(organization_id)).await?;
     tx.member_scope(organization_id).await?;
     tx.require(organization_id, None, None, ORGANIZATION_MANAGE_SETTINGS)
         .await?;

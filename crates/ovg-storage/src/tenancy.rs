@@ -321,6 +321,11 @@ impl TenantTx {
         Ok(permissions)
     }
 
+    #[must_use]
+    pub fn actor_id(&self) -> Uuid {
+        self.actor_id
+    }
+
     pub fn tx_mut(&mut self) -> &mut Transaction<'static, Postgres> {
         &mut self.tx
     }

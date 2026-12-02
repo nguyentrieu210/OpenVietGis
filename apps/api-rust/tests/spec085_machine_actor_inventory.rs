@@ -10,9 +10,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// `file:handler` pairs whose FastAPI route accepts a service principal.
-const MACHINE_ALLOWED: &[&str] = &[
-    // pre-existing service-capable reads (editing/spatial guard)
+/// Service-capable before this lane (editing/spatial guard); not changed by it.
+const PREEXISTING_SERVICE_CAPABLE: &[&str] = &[
     "catalog.rs:page_features",
     "catalog.rs:get_feature",
     "catalog.rs:list_layers",
@@ -23,6 +22,10 @@ const MACHINE_ALLOWED: &[&str] = &[
     "catalog.rs:list_crs_profiles",
     "catalog.rs:get_map",
     "catalog.rs:map_history",
+];
+
+/// `file:handler` pairs widened by this lane whose FastAPI route accepts a service principal.
+const MACHINE_ALLOWED: &[&str] = &[
     // maps.py: MapService accepts human and service_principal
     "catalog.rs:save_map",
     "catalog.rs:map_operation",
@@ -146,6 +149,33 @@ const HUMAN_GUARDED: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Handlers that authenticate a bearer and then reach a permission check no resource role can
+/// pass (FastAPI: 401 only for an invalid credential, 403 `missing permission` otherwise):
+/// (file, handler, file holding the check, function holding it, permission token).
+const SERVICE_DENIED_BY_PERMISSION: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "external_sources.rs",
+        "register_allowlist",
+        "../../../crates/ovg-storage/src/external_sources.rs",
+        "register_allowlist",
+        "ORGANIZATION_MANAGE_SETTINGS",
+    ),
+    (
+        "ops.rs",
+        "get_entitlement",
+        "ops.rs",
+        "get_entitlement",
+        "ORGANIZATION_READ",
+    ),
+    (
+        "ops.rs",
+        "put_entitlement",
+        "ops.rs",
+        "put_entitlement",
+        "ORGANIZATION_MANAGE_SETTINGS",
+    ),
+];
+
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("read src directory") {
         let path = entry.expect("directory entry").path();
@@ -211,7 +241,7 @@ fn read_actor_handlers(text: &str) -> Vec<String> {
                 break;
             }
         }
-        if signature.contains(": ReadActor") {
+        if signature.contains(": ReadActor") || signature.contains("Result<ReadActor") {
             found.push(rest[..end].to_owned());
         }
     }
@@ -237,7 +267,16 @@ fn bearer_capable_handlers_are_exactly_the_reviewed_fastapi_set() {
             actual.insert(format!("{relative}:{name}"));
         }
     }
-    let mut reviewed: BTreeSet<String> = MACHINE_ALLOWED.iter().map(|e| (*e).to_owned()).collect();
+    let mut reviewed: BTreeSet<String> = MACHINE_ALLOWED
+        .iter()
+        .chain(PREEXISTING_SERVICE_CAPABLE)
+        .map(|e| (*e).to_owned())
+        .collect();
+    reviewed.extend(
+        SERVICE_DENIED_BY_PERMISSION
+            .iter()
+            .map(|(file, name, ..)| format!("{file}:{name}")),
+    );
     reviewed.extend(
         HUMAN_GUARDED
             .iter()
@@ -332,12 +371,27 @@ fn organization_administration_stays_human_only() {
             "{name} must not accept a bearer"
         );
     }
-    let external = read("external_sources.rs");
-    let register = body_of(&external, "register_allowlist");
-    assert!(register.contains("HumanSession"));
-    let ops = read("ops.rs");
+}
+
+#[test]
+fn organization_level_routes_authenticate_a_bearer_but_it_never_holds_the_permission() {
+    for (file, name, check_file, check_fn, permission) in SERVICE_DENIED_BY_PERMISSION {
+        let handler = body_of(&read(file), name);
+        assert!(
+            handler.contains("open_as(") || handler.contains("begin_as("),
+            "{file}:{name} must authenticate the credential (401) before the permission (403)"
+        );
+        let check = body_of(&read(check_file), check_fn);
+        assert!(
+            check.contains(".require(") && check.contains(permission),
+            "{check_file}:{check_fn} must require {permission}"
+        );
+    }
+    // The permission engine for a machine principal is resource-role only.
+    let storage = read("../../../crates/ovg-storage/src/tenancy.rs");
+    let roles = body_of(&storage, "resource_role_permissions");
     assert!(
-        !ops.contains("ReadActor"),
-        "ops entitlement needs organization.* permissions"
+        !roles.contains("ORGANIZATION_"),
+        "a resource role must never carry an organization.* permission"
     );
 }

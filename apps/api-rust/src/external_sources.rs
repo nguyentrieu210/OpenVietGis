@@ -13,7 +13,6 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
-use crate::identity::{require_csrf, HumanSession};
 use crate::tenancy::{self, TenancyError};
 use crate::AppState;
 
@@ -79,31 +78,22 @@ impl IntoResponse for ExternalError {
 
 async fn register_allowlist(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path(organization_id): Path<Uuid>,
     input: Result<Json<AllowlistInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ExternalError> {
     let Json(input) = input.map_err(|_| CatalogError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
-    let pool = state.db_pool.as_ref().ok_or_else(|| {
-        CatalogError::Application(AppError::service_unavailable(
-            "DATABASE_UNAVAILABLE",
-            "database unavailable",
-        ))
-    })?;
-    let mut tx = ovg_storage::tenancy::TenantTx::begin(
-        pool,
-        auth.actor_id(),
-        auth.session_id(),
-        auth.display_name(),
-    )
-    .await
-    .map_err(ExternalError::Domain)?;
-    let result =
-        external_sources::register_allowlist(&mut tx, organization_id, auth.actor_id(), input)
-            .await
-            .map_err(ExternalError::Domain)?;
+    csrf_as(&state, &auth, &headers)?;
+    // A verified service credential reaches the permission check and is refused there (403):
+    // no resource role holds organization.manage_settings, as in FastAPI.
+    let mut tx = tenancy::open_as(&state, &auth, Some(organization_id))
+        .await
+        .map_err(ExternalError::Domain)?;
+    let actor_id = tx.actor_id();
+    let result = external_sources::register_allowlist(&mut tx, organization_id, actor_id, input)
+        .await
+        .map_err(ExternalError::Domain)?;
     tx.commit().await.map_err(ExternalError::Domain)?;
     Ok((StatusCode::CREATED, Json(result)))
 }
@@ -138,8 +128,7 @@ async fn list_allowlist(
     auth: ReadActor,
     Path(organization_id): Path<Uuid>,
 ) -> Result<Json<Value>, TenancyError> {
-    // FastAPI lets a verified service credential read the allowlist; registering needs
-    // organization.manage_settings, which no resource role grants, so that stays human-only.
+    // FastAPI lets a verified service credential read the allowlist.
     let mut tx = tenancy::begin_as(&state, &auth, Some(organization_id)).await?;
     let result = external_sources::list_allowlisted_hosts(&mut tx, organization_id).await?;
     tx.commit().await?;
