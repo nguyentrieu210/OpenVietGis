@@ -1,0 +1,19 @@
+[package]
+name = "ovg-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Native replacements for the OpenVietGIS Python build, release and gate scripts (SPEC 085 Rust migration, UNVERIFIED until built)"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ovg-ops"
+path = "src/main.rs"
+
+[dependencies]
+ovg-pyjson = { path = "../ovg-pyjson" }
+regex = "1"

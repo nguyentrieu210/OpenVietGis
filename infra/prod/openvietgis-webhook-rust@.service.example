@@ -1,0 +1,32 @@
+# Candidate for the Rust worker (SPEC 085 migration). UNVERIFIED: do not install until
+# `cargo test -p ovg-webhook` passes and a synthetic receiver has seen byte-identical
+# payloads from both workers. The Python unit next to this file stays authoritative.
+# Install as /etc/systemd/system/openvietgis-webhook@.service only after provisioning a
+# dedicated non-login openvietgis-webhook user, the same private env file as the Python
+# unit and a locked release build copied to /opt/openvietgis/bin/ovg-webhook-worker.
+[Unit]
+Description=OpenVietGIS outbound journal worker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openvietgis-webhook
+Group=openvietgis-webhook
+EnvironmentFile=/etc/openvietgis/webhooks/%i.env
+Environment=RELAY_STATE_DB=/var/lib/openvietgis-webhooks/%i/events.sqlite3
+StateDirectory=openvietgis-webhooks/%i
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/openvietgis/bin/ovg-webhook-worker
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
