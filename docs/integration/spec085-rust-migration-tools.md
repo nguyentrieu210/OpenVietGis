@@ -93,12 +93,15 @@ and `-p openvietgis-api-rust --test house_numbering_integration`, and `spec085_r
 
 - `ISOLATED=1`, `RUNTIME_URL` and (house numbering) `ADMIN_URL` are derived from the validated test
   database; values of those names in the caller's environment are dropped.
-- Fixture ids (tenants, editors, sessions, cookies, source/base revision) need seeded rows and are
+- Fixture ids (tenants, editors, sessions, cookies, source and schema revision) need seeded rows and are
   forwarded by exact name from the caller's environment. Missing ones are listed by name and fail the run
   unless `--allow-missing-fixtures` skips those suites (a run with nothing runnable still fails).
   Required names: `regions` ORG PROJECT ADMIN ADMIN_SESSION MEMBER LAYER OTHER_ORG OTHER_PROJECT OTHER_ADMIN
-  OTHER_ADMIN_SESSION; `features_branches` and `attribute_rebase` ORG PROJECT SOURCE BASE SCHEMA ACTOR_A ACTOR_B
-  SESSION_A SESSION_B; `project_publish` ORG PUBLISHER PUBLISHER_SESSION OTHER OTHER_SESSION;
+  OTHER_ADMIN_SESSION; `features_branches` and `attribute_rebase` ORG PROJECT SOURCE SCHEMA ACTOR_A ACTOR_B
+  SESSION_A SESSION_B, with two distinct authorized editors; `attribute_rebase` also needs OUTSIDER and
+  OUTSIDER_SESSION for a foreign-tenant user. Each test reads the current content revision via its
+  runtime role before seeding edits and checks the pinned schema revision. `project_publish` requires
+  ORG PUBLISHER PUBLISHER_SESSION OTHER OTHER_SESSION SOURCE_PROJECT;
   `house_numbering_integration` (prefix `OVG_HN_TEST_`) ORG PROJECT OWNER_COOKIE MEMBER_COOKIE OUTSIDER_COOKIE;
   `identity_migration` and `logout_all` need none.
 - `migration_runner` and the round-trip half of `project_publish` downgrade an empty database, so they need

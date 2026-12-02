@@ -131,7 +131,7 @@ pub const SUITES: &[Suite] = &[
         prefix: P085,
         derived: &[("RUNTIME_URL", Source::Runtime)],
         fixtures: &[
-            "ORG", "PROJECT", "SOURCE", "BASE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
+            "ORG", "PROJECT", "SOURCE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
             "SESSION_B",
         ],
     },
@@ -142,8 +142,8 @@ pub const SUITES: &[Suite] = &[
         prefix: P085,
         derived: &[("RUNTIME_URL", Source::Runtime)],
         fixtures: &[
-            "ORG", "PROJECT", "SOURCE", "BASE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
-            "SESSION_B",
+            "ORG", "PROJECT", "SOURCE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
+            "SESSION_B", "OUTSIDER", "OUTSIDER_SESSION",
         ],
     },
     Suite {

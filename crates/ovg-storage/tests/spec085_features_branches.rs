@@ -4,9 +4,8 @@
 //! with the standard code/ward/metric_val/active schema and TWO distinct
 //! unrestricted human editors (both eligible for review). It mutates the
 //! fixture; never run it on live or shared data (OVG085_TEST_ISOLATED=1).
-//! Same OVG085_TEST_* variables as spec085_attribute_rebase. OVG085_TEST_BASE
-//! must be the source's CURRENT content revision, so run one test per fixture
-//! state (each seeds its own uniquely named features).
+//! Uses the same two-editor fixture as spec085_attribute_rebase. Each test
+//! reads its starting content pin and checks it against the fixture schema.
 use ovg_storage::editing::{CommitRequest, EditError, EditScope, Guard};
 use ovg_storage::{DbPool, DbPoolConfig};
 use serde_json::{json, Value};
@@ -56,6 +55,17 @@ impl Fixture {
         )
         .await
         .unwrap()
+    }
+
+    async fn current_content_revision(&self, feature_id: &str) -> String {
+        let mut scope = self.scope(0).await;
+        let versions = scope
+            .feature_versions(self.source, &[feature_id.to_owned()])
+            .await
+            .unwrap();
+        scope.rollback().await.unwrap();
+        assert_eq!(versions["schema_revision"], self.schema);
+        versions["content_revision"].as_str().unwrap().to_owned()
     }
 
     /// Run `f` in one transaction for actor `who`, committing only on success.
@@ -158,11 +168,12 @@ async fn independent_features_profile_rebases_only_provably_independent_edits() 
         format!("{prefix}-3"),
     );
     let op = |s: &str| format!("{prefix}-{s}");
+    let current = f.current_content_revision(&far1).await;
     let seeded = f
         .commit(
             0,
             None,
-            &env("BASE"),
+            &current,
             &op("seed"),
             json!([create(&far1, 105.0, 21.0), create(&far2, 106.0, 22.0)]),
         )
@@ -262,11 +273,12 @@ async fn branch_review_merge_and_authority_rules() {
     let f = fixture().await;
     let prefix = format!("b085-{}", Uuid::new_v4().simple());
     let fid = format!("{prefix}-1");
+    let current = f.current_content_revision(&fid).await;
     let seeded = f
         .commit(
             0,
             None,
-            &env("BASE"),
+            &current,
             &format!("{prefix}-seed"),
             json!([create(&fid, 105.0, 21.0)]),
         )

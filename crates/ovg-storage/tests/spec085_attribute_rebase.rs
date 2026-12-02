@@ -41,6 +41,23 @@ fn code(error: &EditError) -> &str {
 }
 
 impl Fixture {
+    async fn scope(&self, b: bool) -> Result<EditScope<'_>, EditError> {
+        let (actor, session) = if b {
+            (self.actor_b, self.session_b)
+        } else {
+            (self.actor_a, self.session_a)
+        };
+        EditScope::begin(
+            &self.pool,
+            self.org,
+            self.project,
+            actor,
+            session,
+            Guard::ScopedAllowed,
+        )
+        .await
+    }
+
     async fn commit(
         &self,
         b: bool,
@@ -55,20 +72,7 @@ impl Fixture {
             "operations":operations
         }))
         .unwrap();
-        let (actor, session) = if b {
-            (self.actor_b, self.session_b)
-        } else {
-            (self.actor_a, self.session_a)
-        };
-        let mut edit = EditScope::begin(
-            &self.pool,
-            self.org,
-            self.project,
-            actor,
-            session,
-            Guard::ScopedAllowed,
-        )
-        .await?;
+        let mut edit = self.scope(b).await?;
         let result = if rebase {
             edit.commit_changeset_rebase_attributes_v1(self.source, request)
                 .await
@@ -109,9 +113,8 @@ async fn atomic_attribute_rebase_two_editors_and_receipt() {
     run_rebase_cases(&fixture).await;
 }
 
-/// Use the existing standard benchmark fixture as seeded, without granting
-/// additional membership/permissions. This is a same-editor, two-draft test;
-/// it is not evidence of distinct authorized users editing together.
+/// Exercise two drafts by the same editor and prove a separate foreign-tenant
+/// actor cannot acquire edit scope.
 #[tokio::test]
 #[ignore = "requires disposable migrated standard benchmark PostGIS fixture"]
 async fn atomic_attribute_rebase_two_drafts_and_tenant_denial() {
@@ -129,14 +132,15 @@ async fn atomic_attribute_rebase_two_drafts_and_tenant_denial() {
         session_b: id("SESSION_A"),
         schema: env("SCHEMA"),
     };
-    let outsider = id("ACTOR_B");
+    let outsider = id("OUTSIDER");
     assert_ne!(fixture.actor_a, outsider);
+    assert_ne!(id("ACTOR_B"), outsider);
     let denied = EditScope::begin(
         &fixture.pool,
         fixture.org,
         fixture.project,
         outsider,
-        id("SESSION_B"),
+        id("OUTSIDER_SESSION"),
         Guard::ScopedAllowed,
     )
     .await;
@@ -165,11 +169,19 @@ async fn run_rebase_cases(fixture: &Fixture) {
             "geometry":{"type":"Point","coordinates":[105.84,21.02]}
         })
     };
+    let mut scope = fixture.scope(false).await.unwrap();
+    let versions = scope
+        .feature_versions(fixture.source, std::slice::from_ref(&f1))
+        .await
+        .unwrap();
+    scope.rollback().await.unwrap();
+    assert_eq!(versions["schema_revision"], fixture.schema);
+    let current = versions["content_revision"].as_str().unwrap();
     let seeded = fixture
         .commit(
             false,
             false,
-            &env("BASE"),
+            current,
             &op("seed"),
             json!([create(&f1), create(&f2)]),
         )
