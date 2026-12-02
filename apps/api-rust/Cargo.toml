@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [features]
 geoarrow-viewport-candidate = ["ovg-storage/geoarrow-viewport-candidate"]
+# Direct MLT server tiles. Building with it needs Rust 1.100.1 (mlt-core).
+mlt-tiles-candidate = ["dep:ovg-native-accelerator-candidates"]
 default = ["house-numbering"]
 e11-candidate = []
 mobile-auth-candidate = []
@@ -51,6 +53,7 @@ skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 ovg-core.workspace = true
 ovg-module-house-numbering = { workspace = true, optional = true }
 ovg-module-sdk.workspace = true
+ovg-native-accelerator-candidates = { path = "../../crates/ovg-native-providers/advanced", optional = true, features = ["mlt-candidate"] }
 ovg-processing.workspace = true
 ovg-spatial.workspace = true
 ovg-storage.workspace = true
