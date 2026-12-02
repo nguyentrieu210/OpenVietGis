@@ -406,10 +406,10 @@ paths:
     get:
       operationId: getEditingCapabilities
       x-required-permission: project.read
-      description: Negotiation of the editing profiles and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
+      description: Negotiation of the editing profiles, feature flags and limits this server enforces. rebase_profiles is empty unless the server was built with the rebase candidate. Static values only, so scoped members may read it.
       security: [{sessionCookie: []}]
       responses:
-        '200': {description: Profiles and limits, content: {application/json: {schema: {type: object, required: [rebase_profiles, limits], properties: {rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}, limits: {type: object, required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features], properties: {max_operations_per_commit: {type: integer}, max_rebase_operations: {type: integer}, max_feature_versions_per_request: {type: integer}, max_offline_package_features: {type: integer}}}}}}}}
+        '200': {description: Profiles, flags and limits, content: {application/json: {schema: {$ref: '#/components/schemas/EditingCapabilities'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -723,6 +723,30 @@ components:
       description: Retryable contention or timeout (LIFECYCLE_BUSY when a lock could not be taken within 5 seconds, LIFECYCLE_TIMEOUT when the statement limit was reached). The transaction was rolled back; retry the same request with the same operation_id.
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
+    EditingCapabilities:
+      type: object
+      description: Static values read from the constants and code paths that enforce them. A client must not assume a feature whose flag is false or absent.
+      required: [rebase_profiles, limits, feature_revision_preconditions, feature_set_lease, lease_token, branch_crs_acknowledgement]
+      properties:
+        rebase_profiles: {type: array, items: {enum: [independent-attributes-v1, independent-features-v1]}}
+        feature_revision_preconditions: {type: boolean, description: 'EditOperation.expected_feature_revision is honoured (409 FEATURE_REVISION_CONFLICT).'}
+        feature_set_lease:
+          type: object
+          description: The all-or-nothing feature-set lease routes.
+          required: [max_features_per_request, max_active_leases_per_actor]
+          properties:
+            max_features_per_request: {type: integer}
+            max_active_leases_per_actor: {type: integer}
+        lease_token: {type: boolean, description: 'CommitChangesetRequest.lease_token is accepted; false means a commit ignores leases it is not told about.'}
+        branch_crs_acknowledgement: {type: boolean, description: 'Branch merge, rebase and review accept acknowledge_native_crs for native-CRS sources.'}
+        limits:
+          type: object
+          required: [max_operations_per_commit, max_rebase_operations, max_feature_versions_per_request, max_offline_package_features]
+          properties:
+            max_operations_per_commit: {type: integer}
+            max_rebase_operations: {type: integer}
+            max_feature_versions_per_request: {type: integer}
+            max_offline_package_features: {type: integer}
     EditOperation:
       type: object
       additionalProperties: false

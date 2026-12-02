@@ -206,6 +206,13 @@ export function getFeatureVersions(
 
 export interface EditingCapabilities {
   rebase_profiles: RebasePolicy[];
+  /** expected_feature_revision on commit operations is honoured (409 FEATURE_REVISION_CONFLICT). */
+  feature_revision_preconditions: boolean;
+  feature_set_lease: {max_features_per_request: number; max_active_leases_per_actor: number};
+  /** The commit request accepts lease_token. */
+  lease_token: boolean;
+  /** Branch merge, rebase and review accept acknowledge_native_crs. */
+  branch_crs_acknowledgement: boolean;
   limits: {
     max_operations_per_commit: number;
     max_rebase_operations: number;
