@@ -82,7 +82,6 @@ unresolved-dependency	.github/workflows/	06-tools	ci-workflow	Workflows call the
 # --- Spec Kit scaffolding (third-party developer tool, not product code) ---
 external-engine	.specify/	08-retirement	dev-tool	Spec Kit's PowerShell helpers look for python3 to parse JSON; third-party scaffolding outside the product runtime
 # --- Test-only Rust sites that spawn or fixture an interpreter ---
-unresolved-dependency	apps/desktop/managed-host/src/transport.rs	07-localfirst	test	Replace the Python TLS fixture server with an in-source Rust rustls server
 unresolved-dependency	apps/api-rust/tests/	01-axum	test	Negative test only: asserts the interpreter path is unavailable
 # --- Interpreter commands in repo-root configs ---
 unresolved-dependency	package.json	08-retirement	dev-tool	validate:py, validate:integration, validate:contracts and bootstrap:python-reference still call uv for the Python that remains; remove each with its last Python consumer
