@@ -309,7 +309,7 @@ fn rejects_wrong_image_mode_pixels_and_dimensions() {
         rgba_sha256: digest(&rgba),
     };
     let compare =
-        |candidate| first_difference(&expected, candidate, "entry", Some(&expected_image));
+        |candidate: &J| first_difference(&expected, candidate, "entry", Some(&expected_image));
     assert_eq!(compare(&expected), None);
     let mut changed = rgba;
     changed[1] ^= 1;
