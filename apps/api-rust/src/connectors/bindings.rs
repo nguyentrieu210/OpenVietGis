@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -348,17 +348,11 @@ async fn list_pairing_tokens(
     Ok(no_store_json(StatusCode::OK, body))
 }
 
-fn resolve_server_url(headers: &HeaderMap, fallback: &str) -> String {
+fn resolve_server_url(headers: &HeaderMap, scheme: &str, fallback: &str) -> String {
     if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         let host = host.trim();
         if !host.is_empty() {
-            let proto = headers
-                .get("x-forwarded-proto")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .unwrap_or("http");
-            return format!("{proto}://{host}");
+            return format!("{scheme}://{host}");
         }
     }
     fallback.trim_end_matches('/').to_owned()
@@ -369,6 +363,10 @@ async fn issue_pairing_token(
     Path((org, proj, binding_id)): Path<(String, String, Uuid)>,
     request: Request,
 ) -> Result<Response, Failure> {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
     let (actor, headers, raw) = authenticate_json(&state, request, &org).await?;
     let parsed: IssuePairingTokenBody = edit_auth::decode(raw)?;
     let label = parsed.label.trim().to_owned();
@@ -383,7 +381,8 @@ async fn issue_pairing_token(
     };
     scope.authorize(Permission::Manage).await?;
     require_csrf(&state, &actor, &headers)?;
-    let server_url = resolve_server_url(&headers, &state.config.api_public_base_url);
+    let scheme = crate::forwarded::request_scheme(peer, &headers, &state.config.trusted_proxies);
+    let server_url = resolve_server_url(&headers, scheme, &state.config.api_public_base_url);
     let body = integration_hub::issue_pairing_token(
         &mut scope,
         binding_id,

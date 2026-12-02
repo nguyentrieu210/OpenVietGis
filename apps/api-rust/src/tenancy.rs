@@ -187,17 +187,27 @@ pub(crate) async fn begin(state: &AppState, session: &HumanSession) -> Result<Te
 }
 
 /// `begin` for a human session or a service credential pinned to `organization_id`.
-pub(crate) async fn begin_as(
+/// A bearer that fails verification is 401; one that passes is bound like Python's
+/// `require_tenant_access`, so organization-level permissions then answer 403.
+pub(crate) async fn open_as(
     state: &AppState,
     actor: &ReadActor,
     organization_id: Option<Uuid>,
-) -> Result<TenantTx> {
+) -> std::result::Result<TenantTx, AppError> {
+    let pool = state.db_pool.as_ref().ok_or_else(|| {
+        AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
+    })?;
     match actor {
-        ReadActor::Human(session) => begin(state, session).await,
+        ReadActor::Human(session) => {
+            TenantTx::begin(
+                pool,
+                session.actor_id(),
+                session.session_id(),
+                session.display_name(),
+            )
+            .await
+        }
         ReadActor::Bearer(raw) => {
-            let pool = state.db_pool.as_ref().ok_or_else(|| {
-                AppError::service_unavailable("DATABASE_UNAVAILABLE", "database unavailable")
-            })?;
             let organization_id = organization_id
                 .ok_or_else(|| AppError::unauthorized("invalid service credential"))?;
             let service = ovg_storage::editing::authenticate_service(pool, organization_id, raw)
@@ -212,13 +222,21 @@ pub(crate) async fn begin_as(
                     }
                     _ => AppError::unauthorized("invalid service credential"),
                 })?;
-            Ok(TenantTx::begin_service(pool, organization_id, &service).await?)
+            TenantTx::begin_service(pool, organization_id, &service).await
         }
     }
 }
 
+pub(crate) async fn begin_as(
+    state: &AppState,
+    actor: &ReadActor,
+    organization_id: Option<Uuid>,
+) -> Result<TenantTx> {
+    Ok(open_as(state, actor, organization_id).await?)
+}
+
 /// Python `require_csrf`: only a cookie session carries CSRF; bearers skip it.
-fn csrf_as(state: &AppState, actor: &ReadActor, headers: &HeaderMap) -> Result<()> {
+pub(crate) fn csrf_as(state: &AppState, actor: &ReadActor, headers: &HeaderMap) -> Result<()> {
     match actor {
         ReadActor::Human(session) => Ok(require_csrf(state, session, headers)?),
         ReadActor::Bearer(_) => Ok(()),

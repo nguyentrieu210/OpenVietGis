@@ -44,7 +44,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv --system-site-packages /opt/ovg-cad-venv \
     && /opt/ovg-cad-venv/bin/pip install --no-cache-dir "ezdxf>=1.4.5" \
-    && useradd --system --uid 10001 --create-home openvietgis \
+    && groupadd --system --gid 10001 openvietgis \
+    && useradd --system --uid 10001 --gid 10001 --create-home openvietgis \
     && install -d -o openvietgis -g openvietgis -m 0700 /var/lib/openvietgis/artifacts
 ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
@@ -55,6 +56,8 @@ COPY --from=build /out/ovg-migrate /usr/local/bin/ovg-migrate
 COPY apps/api/migrations/sql /app/apps/api/migrations/sql
 COPY modules/house_numbering/manifest.json /app/modules/house_numbering/manifest.json
 COPY modules/house_numbering/migrations/sql /app/modules/house_numbering/migrations/sql
-USER openvietgis
+# Numeric so an orchestrator can verify non-root. Every worker (raster, CAD, provider, field,
+# connector) is a child of this process and inherits it; none drops privileges itself.
+USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/openvietgis-api-rust"]

@@ -18,6 +18,7 @@ pub mod error;
 pub(crate) mod extensions;
 pub(crate) mod external_sources;
 pub(crate) mod field_offline;
+pub mod forwarded;
 pub mod field_snapshot;
 mod field_worker;
 pub(crate) mod gis_access;
