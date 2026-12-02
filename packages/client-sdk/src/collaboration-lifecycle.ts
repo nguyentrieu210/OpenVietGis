@@ -47,6 +47,10 @@ export interface Branch {
   reviewer_user_id: string | null;
   reviewed_draft_revision: number | null;
   reviewed_content_revision: string | null;
+  /** Source CRS recorded at creation; merge and re-pin are refused (409 BRANCH_CRS_CHANGED) if it differs. */
+  stored_crs: number | null;
+  /** Provenance only: authority is re-checked at merge. */
+  permission_epoch: number | null;
   merged_changeset_id: string | null;
 }
 
