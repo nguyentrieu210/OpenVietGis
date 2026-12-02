@@ -106,9 +106,12 @@ export function getBranch(
   return client.request(branchesPath(organization, project) + "/" + encodeURIComponent(branch));
 }
 
+// acknowledge_native_crs is the CRS the draft geometry is in: required (and equal to the layer's
+// native EPSG) for an extended native VN-2000 source, refused for any other. The server never
+// supplies it, so a WGS84 lon/lat draft cannot be committed as easting/northing.
 export function saveBranchDraft(
   client: ApiClient, organization: string, project: string, branch: string, token: string,
-  body: {expected_draft_revision: number; operations: BranchOperation[]},
+  body: {expected_draft_revision: number; operations: BranchOperation[]; acknowledge_native_crs?: number},
 ): Promise<{id: string; draft_revision: number}> {
   return client.request(branchesPath(organization, project) + "/" + encodeURIComponent(branch) + "/draft", {
     method: "PUT", headers: csrf(token), body: JSON.stringify(body),
@@ -131,7 +134,7 @@ function branchAction<T>(
 /** Re-pin the draft to the current source; refused (409) on any intervening touch or unproven topology. */
 export function rebaseBranch(
   client: ApiClient, organization: string, project: string, branch: string, token: string,
-  body: {expected_draft_revision: number; expected_current_content_revision: string},
+  body: {expected_draft_revision: number; expected_current_content_revision: string; acknowledge_native_crs?: number},
 ) {
   return branchAction<{id: string; draft_revision: number; base_content_revision: string; changed: boolean}>(
     client, organization, project, branch, "rebase", token, body);
@@ -155,7 +158,7 @@ export function decideBranchReview(
 /** Merge goes through the normal changeset commit; a retry returns the same receipt. */
 export function mergeBranch(
   client: ApiClient, organization: string, project: string, branch: string, token: string,
-  body: {expected_draft_revision: number; summary?: string; rebase_policy?: RebasePolicy},
+  body: {expected_draft_revision: number; summary?: string; rebase_policy?: RebasePolicy; acknowledge_native_crs?: number},
 ) {
   return branchAction<{id: string; status: "merged"; changeset_id: string}>(
     client, organization, project, branch, "merge", token, body);

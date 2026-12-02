@@ -788,6 +788,10 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         operations: {type: array, maxItems: 2000, items: {type: object, additionalProperties: true}}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
+    DraftCrsDeclaration:
+      type: integer
+      description: The CRS the draft geometry is in. Required, and must equal the source's native EPSG, when the source is an extended native VN-2000 layer (XY is easting/northing in metres); otherwise 422 NATIVE_CRS_ACK_REQUIRED. Refused with 422 UNSUPPORTED_CRS for any other source. A branch whose creation CRS differs from the source's current CRS is refused with 409 BRANCH_CRS_CHANGED before the declaration is considered.
     MergeDataBranch:
       type: object
       additionalProperties: false
@@ -795,6 +799,7 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         summary: {type: string, maxLength: 500}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
         rebase_policy: {enum: [independent-attributes-v1, independent-features-v1], description: 'Versioned rebase profile; honoured only by builds that negotiate it (otherwise 422). Absent keeps the strict contract.'}
     RebaseDataBranch:
       type: object
@@ -803,6 +808,7 @@ components:
       properties:
         expected_draft_revision: {type: integer}
         expected_current_content_revision: {type: string}
+        acknowledge_native_crs: {$ref: '#/components/schemas/DraftCrsDeclaration'}
     RequestBranchReview:
       type: object
       additionalProperties: false

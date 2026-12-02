@@ -392,10 +392,16 @@ final class CollaborationLifecycleClient {
     });
   }
 
-  Future<Json> saveBranchDraft(String id, int expectedDraftRevision, List<Json> operations) {
+  /// [acknowledgeNativeCrs] is the CRS the draft geometry is in: required (and equal to the layer's
+  /// native EPSG) for an extended native VN-2000 source, refused for any other.
+  Future<Json> saveBranchDraft(String id, int expectedDraftRevision, List<Json> operations,
+      {int? acknowledgeNativeCrs}) {
     _id(id);
-    return _object('PUT', _uri([..._branches, id, 'draft']),
-        write: true, body: {'expected_draft_revision': expectedDraftRevision, 'operations': operations});
+    return _object('PUT', _uri([..._branches, id, 'draft']), write: true, body: {
+      'expected_draft_revision': expectedDraftRevision,
+      'operations': operations,
+      if (acknowledgeNativeCrs != null) 'acknowledge_native_crs': acknowledgeNativeCrs,
+    });
   }
 
   Future<Json> compareBranch(String id) {
@@ -403,11 +409,13 @@ final class CollaborationLifecycleClient {
     return _object('GET', _uri([..._branches, id, 'compare']));
   }
 
-  Future<Json> rebaseBranch(String id, int expectedDraftRevision, String expectedCurrentContentRevision) {
+  Future<Json> rebaseBranch(String id, int expectedDraftRevision, String expectedCurrentContentRevision,
+      {int? acknowledgeNativeCrs}) {
     _id(id);
     return _object('POST', _uri([..._branches, id, 'rebase']), write: true, body: {
       'expected_draft_revision': expectedDraftRevision,
       'expected_current_content_revision': expectedCurrentContentRevision,
+      if (acknowledgeNativeCrs != null) 'acknowledge_native_crs': acknowledgeNativeCrs,
     });
   }
 
@@ -427,7 +435,8 @@ final class CollaborationLifecycleClient {
   }
 
   /// [rebasePolicy] is honoured only by builds that negotiate it; null keeps the strict contract.
-  Future<Json> mergeBranch(String id, int expectedDraftRevision, {String? summary, String? rebasePolicy}) {
+  Future<Json> mergeBranch(String id, int expectedDraftRevision,
+      {String? summary, String? rebasePolicy, int? acknowledgeNativeCrs}) {
     _id(id);
     if (rebasePolicy != null && !['independent-attributes-v1', 'independent-features-v1'].contains(rebasePolicy)) {
       throw ArgumentError('Invalid rebase policy');
@@ -436,6 +445,7 @@ final class CollaborationLifecycleClient {
       'expected_draft_revision': expectedDraftRevision,
       if (summary != null) 'summary': summary,
       if (rebasePolicy != null) 'rebase_policy': rebasePolicy,
+      if (acknowledgeNativeCrs != null) 'acknowledge_native_crs': acknowledgeNativeCrs,
     });
   }
 

@@ -69,23 +69,46 @@ struct Branch {
     permission_epoch: Option<i64>,
 }
 
-/// The native-CRS acknowledgement a merge or re-pin sends to the normal commit, derived from
-/// the CRS the branch was created under. Fails closed when the source's CRS differs or either
-/// side is unknown, so a draft authored in one CRS can never be applied in another.
+/// The native-CRS acknowledgement a save, re-pin or merge sends to the normal commit.
+/// The caller must declare the CRS its draft geometry is in: for an extended native VN-2000
+/// source XY is easting/northing in metres, and only the client knows whether it authored it
+/// that way, so the server never supplies the acknowledgement itself. The declaration must
+/// equal BOTH the CRS the branch was created under and the source's current CRS. Fails closed
+/// when those two differ or either is unknown. Other sources keep the old contract: no
+/// declaration is accepted.
 fn crs_acknowledgement(
     branch_crs: Option<i32>,
     source_crs: Option<i32>,
+    declared: Option<i32>,
 ) -> Result<Option<i32>, EditError> {
-    match (branch_crs, source_crs) {
-        (Some(branch), Some(source)) if branch == source => Ok(u32::try_from(branch)
-            .ok()
-            .filter(|crs| ovg_core::crs::is_extended_native_vn2000(*crs))
-            .map(|_| branch)),
-        _ => Err(EditError::conflict(
-            "BRANCH_CRS_CHANGED",
-            "the source CRS differs from the CRS the branch was created under; create a new branch",
+    let (Some(branch), Some(source)) = (branch_crs, source_crs) else {
+        return Err(crs_changed());
+    };
+    if branch != source {
+        return Err(crs_changed());
+    }
+    let native = u32::try_from(branch)
+        .ok()
+        .is_some_and(ovg_core::crs::is_extended_native_vn2000);
+    match (native, declared) {
+        (true, Some(crs)) if crs == branch => Ok(Some(branch)),
+        (true, _) => Err(EditError::validation(
+            "NATIVE_CRS_ACK_REQUIRED",
+            "declare the draft CRS (the layer's native EPSG); XY means easting/northing in metres",
+        )),
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(EditError::validation(
+            "UNSUPPORTED_CRS",
+            "Native CRS acknowledgement is only for extended VN-2000 layers",
         )),
     }
+}
+
+fn crs_changed() -> EditError {
+    EditError::conflict(
+        "BRANCH_CRS_CHANGED",
+        "the source CRS differs from the CRS the branch was created under; create a new branch",
+    )
 }
 
 /// Who may merge and whether the recorded approval still covers this draft.
@@ -360,6 +383,7 @@ impl EditScope<'_> {
         branch: Uuid,
         expected_draft_revision: i32,
         operations: &Value,
+        acknowledge_native_crs: Option<i32>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
@@ -370,6 +394,8 @@ impl EditScope<'_> {
         if b.draft_revision != expected_draft_revision {
             return Err(EditError::detail(409, "branch draft changed; reload it"));
         }
+        let source_crs = self.source_crs(b.source_id).await?;
+        crs_acknowledgement(b.stored_crs, source_crs, acknowledge_native_crs)?;
         decode_operations(operations)?;
         if serde_json::to_vec(operations).map_or(true, |v| v.len() > MAX_BYTES) {
             return Err(EditError::detail(422, "branch draft exceeds 4 MiB"));
@@ -418,6 +444,7 @@ impl EditScope<'_> {
         branch: Uuid,
         expected_draft_revision: i32,
         expected_current_content_revision: &str,
+        acknowledge_native_crs: Option<i32>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
@@ -456,7 +483,7 @@ impl EditScope<'_> {
             return Err(EditError::detail(422, "branch has no operations"));
         }
         let source_crs = self.source_crs(b.source_id).await?;
-        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs)?;
+        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs, acknowledge_native_crs)?;
         let report = self
             .conflict_rebase(b.source_id, &b.base_content_revision, &ops)
             .await?;
@@ -852,6 +879,7 @@ impl EditScope<'_> {
         expected_draft_revision: i32,
         summary: &str,
         rebase: Option<&str>,
+        acknowledge_native_crs: Option<i32>,
     ) -> Result<Value, EditError> {
         self.authorize(Permission::Edit).await?;
         let b = self.load_branch(branch, true).await?;
@@ -902,11 +930,10 @@ impl EditScope<'_> {
                 }
             }
         }
-        // Fail closed on a CRS change before anything is submitted; an extended native
-        // VN-2000 source gets its own recorded EPSG as the acknowledgement (the rebase
-        // profiles still refuse it, so they stay WGS84-only).
+        // Fail closed on a CRS change or a missing/wrong CRS declaration before anything is
+        // submitted (the rebase profiles still refuse the acknowledgement: WGS84 only).
         let source_crs = self.source_crs(b.source_id).await?;
-        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs)?;
+        let acknowledge = crs_acknowledgement(b.stored_crs, source_crs, acknowledge_native_crs)?;
         let request = CommitRequest {
             operation_id: format!("branch-merge-{branch}-{}", b.draft_revision),
             base_content_revision: b.base_content_revision,
@@ -986,19 +1013,31 @@ mod tests {
     }
 
     #[test]
-    fn branch_crs_must_match_the_source_and_native_crs_is_acknowledged() {
-        // WGS84 (and any non-extended CRS): same CRS, no acknowledgement sent.
-        assert_eq!(crs_acknowledgement(Some(4326), Some(4326)).unwrap(), None);
-        // A changed or unknown CRS on either side fails closed with a stable code.
+    fn branch_crs_must_match_the_source_and_native_crs_is_declared_by_the_client() {
+        let code = |r: Result<Option<i32>, EditError>| match r {
+            Err(EditError::Platform { code, .. }) => code,
+            other => panic!("expected a coded error, got {other:?}"),
+        };
+        // WGS84 (any non-extended CRS): same CRS and no declaration keeps today's behaviour.
+        assert_eq!(crs_acknowledgement(Some(4326), Some(4326), None).unwrap(), None);
+        assert_eq!(code(crs_acknowledgement(Some(4326), Some(4326), Some(4326))), "UNSUPPORTED_CRS");
+        // A changed or unknown CRS on either side fails closed, whatever was declared.
         for (branch, source) in [(Some(4326), Some(3857)), (None, Some(4326)), (Some(4326), None), (None, None)] {
-            assert!(
-                matches!(
-                    crs_acknowledgement(branch, source),
-                    Err(EditError::Platform { code: "BRANCH_CRS_CHANGED", .. })
-                ),
-                "{branch:?} {source:?}"
+            for declared in [None, branch, source] {
+                assert_eq!(code(crs_acknowledgement(branch, source, declared)), "BRANCH_CRS_CHANGED");
+            }
+        }
+        // Extended native VN-2000: only the client's matching declaration is accepted, so a
+        // WGS84 lon/lat draft (declared 4326, or nothing) is never committed as easting/northing.
+        assert_eq!(crs_acknowledgement(Some(9210), Some(9210), Some(9210)).unwrap(), Some(9210));
+        for declared in [None, Some(4326), Some(9211)] {
+            assert_eq!(
+                code(crs_acknowledgement(Some(9210), Some(9210), declared)),
+                "NATIVE_CRS_ACK_REQUIRED"
             );
         }
+        // The branch and the source disagreeing is reported as a changed CRS first.
+        assert_eq!(code(crs_acknowledgement(Some(9210), Some(9211), Some(9210))), "BRANCH_CRS_CHANGED");
     }
 
     #[test]

@@ -64,6 +64,16 @@ describe("branch, feature-version and region callers", () => {
     expect(csrfOf(fetchMock.mock.calls[2])).toBe("csrf");
   });
 
+  it("the draft CRS declaration is sent by the client on save, re-pin and merge", async () => {
+    const {fetchMock, client} = recorder();
+    await saveBranchDraft(client, "org", "proj", "b1", "csrf", {expected_draft_revision: 1, operations: [], acknowledge_native_crs: 9210});
+    await rebaseBranch(client, "org", "proj", "b1", "csrf", {expected_draft_revision: 1, expected_current_content_revision: "r", acknowledge_native_crs: 9210});
+    await mergeBranch(client, "org", "proj", "b1", "csrf", {expected_draft_revision: 1, acknowledge_native_crs: 9210});
+    for (const call of fetchMock.mock.calls) {
+      expect(JSON.parse(String(call[1]?.body))).toMatchObject({acknowledge_native_crs: 9210});
+    }
+  });
+
   it("close, reject and archive are body-less POSTs with CSRF", async () => {
     const ok = recorder(204);
     await closeBranch(ok.client, "org", "proj", "b1", "csrf");
