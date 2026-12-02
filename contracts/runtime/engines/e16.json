@@ -8,6 +8,7 @@
   ],
   "child_spec": "specs/064-rust-platform/engines/e16-ai-mcp.md",
   "baseline_sha": "3e78ac142acfc050ec22d30da5c44ad0e6b8459a",
+  "post_baseline_note": "Frozen snapshot of the baseline commit. The Python MCP files listed below were retired from the working tree in SPEC 085; their content lives at git ref backup/085-before-python-retirement-20261202 and in the baseline commit. Native replacements: apps/mcp-rust.",
   "generated_by": "specs/064-rust-platform/contracts/extract_client_module_inventory.py",
   "ac1_status": "verified",
   "architecture_candidate": "Migrate MCP server, OAuth verifier, and live bridge internals behind existing MCP/OAuth/ai-copilot contracts; retain browser copilot actions and partner plugin.",
