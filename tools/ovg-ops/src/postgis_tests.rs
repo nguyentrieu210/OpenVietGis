@@ -542,6 +542,7 @@ mod tests {
         let url = "postgresql://owner:pw@127.0.0.1:54330/ovg085_scratch_runner";
         let caller = map(&[
             ("OVG085_TEST_ORG", "o"),
+            ("OVG085_TEST_SOURCE_PROJECT", "source"),
             ("OVG085_TEST_PUBLISHER", "p"),
             ("OVG085_TEST_PUBLISHER_SESSION", "ps"),
             ("OVG085_TEST_OTHER", "x"),

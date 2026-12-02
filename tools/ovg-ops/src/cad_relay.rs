@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(translate_path(root, "/a%5C..%5Cb"), Path::new("/srv/root"));
         assert!(translate_path(root, "/dir/")
             .to_string_lossy()
-            .ends_with('/'));
+            .ends_with(std::path::is_separator));
     }
 
     fn request(addr: std::net::SocketAddr, text: &str) -> String {
