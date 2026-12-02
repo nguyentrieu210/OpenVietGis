@@ -17,6 +17,8 @@
 // compose port (openvietgis 54329, openvietgis_test 54330), and `reset` (a downgrade) additionally needs
 // OVG_ALLOW_DESTRUCTIVE_RESET=<database>@<port> naming exactly that target. Children run with an allow-listed
 // environment (no inherited PG* variables) and receive only the validated owner URL.
+// The default identity provider is Rauthy, configured through OPENVIETGIS_OIDC_PROVIDERS (infra/dev/RAUTHY.md);
+// `api --identity kanidm` selects the dev compose Kanidm rollback profile instead.
 // Binaries: target/debug/ovg-migrate and target/debug/openvietgis-api-rust are used when present (CI downloads
 // the latter); override with OVG_MIGRATE_BIN / OPENVIETGIS_RUST_TEST_BINARY, else `cargo run --locked`.
 import { spawn, spawnSync } from "node:child_process";
@@ -64,6 +66,7 @@ function parseArgs(argv) {
     if (flag === "--migrate") out.migrate = true;
     else if (flag === "--seed-e2e") out.seed = true;
     else if (flag === "--uninitialized") out.uninitialized = true;
+    else if (flag === "--identity") out.identity = argv[++i];
     else if (flag === "--environment") out.environment = argv[++i];
     else if (flag === "--port") out.port = Number(argv[++i]);
     else if (flag === "--redirect-uri") out.redirectUri = argv[++i];
@@ -73,6 +76,7 @@ function parseArgs(argv) {
   }
   if (!["development", "test"].includes(out.environment)) fail("refusing outside development/test environment");
   if (!Number.isInteger(out.port) || out.port < 1024 || out.port > 65535) fail("--port must be an unprivileged port");
+  if (out.identity !== undefined && out.identity !== "kanidm") fail("--identity only selects kanidm; configure other providers with OPENVIETGIS_OIDC_PROVIDERS");
   if (out.uninitialized && !out.seed) fail("--uninitialized needs --seed-e2e");
   return out;
 }
@@ -243,6 +247,34 @@ export function seed(owner, uninitialized) {
   console.log(`E2E installation marker ${uninitialized ? "uninitialized" : "initialized"} (dedicated test database only).`);
 }
 
+/**
+ * Sign-in through the dev compose Kanidm (public PKCE client, no secret). The API honours the private CA
+ * only in development/test on a loopback bind.
+ */
+function kanidmProfile() {
+  const ca = resolve(root, "dist", "dev-identity", "kanidm-ca.pem");
+  mkdirSync(dirname(ca), { recursive: true });
+  run(
+    "docker",
+    ["compose", "-f", "infra/dev/compose.yaml", "-f", "infra/dev/compose.kanidm.yaml", "cp", "kanidm:/data/ca.pem", ca],
+    childEnv(),
+  );
+  // The callback goes through the web dev proxy, matching the redirect URL registered by dev:identity:kanidm:setup.
+  const web = process.env.OPENVIETGIS_WEB_BASE_URL ?? "http://127.0.0.1:5173";
+  return {
+    OPENVIETGIS_WEB_BASE_URL: web,
+    OPENVIETGIS_API_PUBLIC_BASE_URL: process.env.OPENVIETGIS_API_PUBLIC_BASE_URL ?? web,
+    OPENVIETGIS_OIDC_PROVIDERS: JSON.stringify({
+      kanidm: {
+        issuer: "https://localhost:18444/oauth2/openid/openvietgis-web",
+        client_id: "openvietgis-web",
+        display_name: "OpenVietGIS Development",
+        development_loopback_ca_file: ca,
+      },
+    }),
+  };
+}
+
 function serve(args, runtime) {
   const test = args.environment === "test";
   const artifacts = test ? mkdtempSync(join(tmpdir(), "ovg-native-e2e-")) : resolve(root, "dist", "dev-artifacts");
@@ -256,6 +288,7 @@ function serve(args, runtime) {
         }
       : {}),
     ...childEnv(),
+    ...(args.identity === "kanidm" ? kanidmProfile() : {}),
     OPENVIETGIS_ENVIRONMENT: args.environment,
     OPENVIETGIS_BIND_ADDR: process.env.OPENVIETGIS_BIND_ADDR ?? `127.0.0.1:${args.port}`,
     OPENVIETGIS_DATABASE_URL: runtime.href,

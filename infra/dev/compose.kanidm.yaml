@@ -1,0 +1,51 @@
+# Kanidm rollback profile for development; the default identity provider is Rauthy (SPEC 085 C5,
+# compose.rauthy.yaml). Loopback only, own data volume; never mount existing identity data.
+#   pnpm dev:identity:kanidm        start Kanidm on https://localhost:18444
+#   pnpm dev:api:kanidm             start the Rust API signing in through it
+#   pnpm dev:identity:kanidm:setup  once per volume: public PKCE client, scope map and a developer account.
+#                            Paste the idm_admin password it prints into the login prompt, then
+#                            open the printed credential reset link to set the developer's sign-in.
+services:
+  kanidm-certs:
+    image: kanidm/server:1.12.2
+    command: ["kanidmd", "cert-generate"] # keeps existing certificates
+    volumes:
+      - openvietgis_kanidm_data:/data
+      - ./kanidm/server.toml:/data/server.toml:ro
+
+  kanidm:
+    image: kanidm/server:1.12.2
+    depends_on:
+      kanidm-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:18444:18444"
+    volumes:
+      - openvietgis_kanidm_data:/data
+      - ./kanidm/server.toml:/data/server.toml:ro
+
+  kanidm-setup:
+    image: kanidm/tools:1.12.2
+    profiles: ["setup"]
+    # Shares the server's loopback so the certificate name and port match the origin.
+    network_mode: "service:kanidm"
+    volumes:
+      - openvietgis_kanidm_data:/data:ro
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        mkdir -p "$$HOME/.config"
+        printf 'uri = "https://localhost:18444"\nca_path = "/data/ca.pem"\n' > "$$HOME/.config/kanidm"
+        kanidm login --name idm_admin
+        kanidm system oauth2 create-public openvietgis-web "OpenVietGIS Development" http://127.0.0.1:5173 --name idm_admin
+        kanidm system oauth2 add-redirect-url openvietgis-web http://127.0.0.1:5173/api/v1/auth/callback/kanidm --name idm_admin
+        kanidm system oauth2 enable-localhost-redirects openvietgis-web --name idm_admin
+        kanidm group create openvietgis_users --name idm_admin
+        kanidm system oauth2 update-scope-map openvietgis-web openvietgis_users openid email profile --name idm_admin
+        kanidm person create developer "OpenVietGIS Developer" --name idm_admin
+        kanidm person update developer --mail developer@openvietgis.test --name idm_admin
+        kanidm group add-members openvietgis_users developer --name idm_admin
+        kanidm person credential create-reset-token developer --name idm_admin
+
+volumes:
+  openvietgis_kanidm_data:
