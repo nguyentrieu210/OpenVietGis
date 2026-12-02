@@ -17,8 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::tilesets_codec::{
     build_tiles, is_valid_feature_id, is_valid_tile_uri, manifest_check, read_archive,
     validate_glb_bytes, CodecError, MAX_ARCHIVE_BYTES, MAX_FEATURES,
@@ -78,10 +77,10 @@ fn is_python_printable(s: &str) -> bool {
 
 async fn list_tilesets(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p)): Path<(Uuid, Uuid)>,
 ) -> Result<(HeaderMap, Json<Value>), TilesetError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
     let v = tilesets::list(&mut r).await.map_err(TilesetError::Domain)?;
@@ -91,14 +90,13 @@ async fn list_tilesets(
 
 async fn create_tileset(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p)): Path<(Uuid, Uuid)>,
     body: Body,
 ) -> Result<(StatusCode, Json<Value>), TilesetError> {
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|e| TilesetError::Access(CatalogError::Identity(e)))?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    csrf_as(&state, &auth, &request_headers).map_err(TilesetError::Access)?;
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(TilesetError::Access)?;
 
@@ -171,10 +169,11 @@ async fn create_tileset(
         })
         .collect();
 
+    let actor_id = edit.actor_id();
     let created = tilesets::persist_tileset(
         &mut edit,
         PersistTilesetArgs {
-            actor_id: auth.actor_id(),
+            actor_id,
             actor_display: auth.display_name(),
             name,
             manifest: doc,
@@ -218,14 +217,13 @@ fn is_valid_field_id(s: &str) -> bool {
 
 async fn generate_tileset(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     request_headers: HeaderMap,
     Path((o, p)): Path<(Uuid, Uuid)>,
     body: Result<Json<GenerateTilesetBody>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), TilesetError> {
-    require_csrf(&state, &auth, &request_headers)
-        .map_err(|e| TilesetError::Access(CatalogError::Identity(e)))?;
-    let mut edit = project_read(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
+    csrf_as(&state, &auth, &request_headers).map_err(TilesetError::Access)?;
+    let mut edit = read_as(&state, &auth, o, p, ProjectReadPolicy::UnrestrictedEdit)
         .await
         .map_err(TilesetError::Access)?;
 
@@ -337,10 +335,11 @@ async fn generate_tileset(
         "triangle_count": generated.total_triangles,
     });
 
+    let actor_id = edit.actor_id();
     let created = tilesets::persist_tileset(
         &mut edit,
         PersistTilesetArgs {
-            actor_id: auth.actor_id(),
+            actor_id,
             actor_display: auth.display_name(),
             name,
             manifest: generated.manifest,
@@ -532,11 +531,11 @@ async fn resolve_tile_feature(
 
 async fn get_tile_feature(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, tileset_id)): Path<(Uuid, Uuid, Uuid)>,
     query: Result<Query<TileFeatureQuery>, QueryRejection>,
 ) -> Result<(HeaderMap, Json<Value>), TilesetError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
     let Query(q) = query.map_err(|_| {
@@ -555,11 +554,11 @@ async fn get_tile_feature(
 
 async fn locate_tile_feature(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, tileset_id)): Path<(Uuid, Uuid, Uuid)>,
     query: Result<Query<LocateFeatureQuery>, QueryRejection>,
 ) -> Result<(HeaderMap, Json<Value>), TilesetError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
     let Query(q) = query.map_err(|_| {
@@ -588,10 +587,10 @@ async fn locate_tile_feature(
 
 async fn get_manifest(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, TilesetError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
     let v = tilesets::manifest(&mut r, id)
@@ -619,10 +618,10 @@ async fn get_manifest(
 
 async fn get_tile(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((o, p, id, uri)): Path<(Uuid, Uuid, Uuid, String)>,
 ) -> Result<Response, TilesetError> {
-    let mut r = project_read(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
+    let mut r = read_as(&state, &auth, o, p, ProjectReadPolicy::Unrestricted)
         .await
         .map_err(TilesetError::Access)?;
     if !is_valid_tile_uri(&uri) {

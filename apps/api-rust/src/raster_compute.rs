@@ -23,8 +23,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::raster_policy::{valid_geotiff_magic, validate_store_intent, RasterMethod, StoreIntent};
 use crate::transfers::store::multipart_parts;
 use crate::AppState;
@@ -388,7 +387,7 @@ fn parse_method(method: &str) -> Result<RasterMethod> {
 
 async fn authorize<'a>(
     state: &'a AppState,
-    auth: &HumanSession,
+    auth: &ReadActor,
     ids: (Uuid, Uuid),
     write: bool,
 ) -> Result<ProjectRead<'a>> {
@@ -397,16 +396,16 @@ async fn authorize<'a>(
     } else {
         ProjectReadPolicy::Unrestricted
     };
-    Ok(project_read(state, auth, ids.0, ids.1, policy).await?)
+    Ok(read_as(state, auth, ids.0, ids.1, policy).await?)
 }
 
 async fn analyze(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     authorize(&state, &auth, ids, false).await?.commit().await?;
     let _permit = gate()?;
     let (kind, data) = body(req, 65 * MIB).await?;
@@ -457,12 +456,12 @@ async fn analyze(
 
 async fn georeference(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
     use sha2::{Digest, Sha256};
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     authorize(&state, &auth, ids, false).await?.commit().await?;
     let _permit = gate()?;
     let (kind, data) = body(req, 33 * MIB).await?;
@@ -707,11 +706,11 @@ async fn read_tiles(scratch: &Scratch, manifest: Value, cog_len: usize) -> Resul
 
 async fn store(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<(StatusCode, Json<Value>)> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     let mut edit = authorize(&state, &auth, ids, true).await?;
     check_quota(&mut edit, 0).await?;
     edit.commit().await?;
@@ -833,6 +832,7 @@ async fn store(
             ));
         }
     }
+    let actor_id = edit.actor_id();
     let value = raster::insert_layer(
         &mut edit,
         NewRaster {
@@ -840,7 +840,7 @@ async fn store(
             metadata,
             cog,
             tiles,
-            actor_id: auth.actor_id(),
+            actor_id,
             actor_display: auth.display_name().to_owned(),
         },
     )
@@ -851,11 +851,11 @@ async fn store(
 
 async fn report(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path(ids): Path<(Uuid, Uuid)>,
     req: Request,
 ) -> Result<Json<Value>> {
-    require_csrf(&state, &auth, req.headers()).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, req.headers())?;
     let mut read = authorize(&state, &auth, ids, false).await?;
     let _permit = gate()?;
     let (kind, bytes) = body(req, MIB).await?;
@@ -957,12 +957,12 @@ struct TerrainProfile {
 
 async fn terrain(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((org, project, layer)): Path<(Uuid, Uuid, Uuid)>,
     input: std::result::Result<Json<TerrainProfile>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
-    require_csrf(&state, &auth, &headers).map_err(CatalogError::Identity)?;
+    csrf_as(&state, &auth, &headers)?;
     let Json(input) = input.map_err(|_| ComputeError::InvalidRequest)?;
     if input.elevation_unit != "metre"
         || !input.acknowledge_dem

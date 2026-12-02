@@ -299,6 +299,9 @@ impl ProjectRead<'_> {
         let organization_id = self.tx.organization_id();
         let project_id = self.project_id;
         let actor_id = self.tx.actor_id();
+        // Machine actors keep their own attribution (FastAPI MapService stores the actor type).
+        let actor_type = self.actor_type();
+        let display_name = self.display_or(display_name).to_owned();
         let map_id = map_identity(project_id);
         let operation_id = intent.operation_id;
         let hash = intent.fingerprint()?;
@@ -306,7 +309,7 @@ impl ProjectRead<'_> {
             "SELECT actor_type,actor_id,request_hash,committed_revision FROM maps.map_operations WHERE organization_id=$1 AND project_id=$2 AND operation_id=$3"
         ).bind(organization_id).bind(project_id).bind(operation_id).fetch_optional(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         if let Some((kind, actor, previous_hash, revision)) = prior {
-            if kind != "human" || actor != actor_id || previous_hash != hash {
+            if kind != actor_type || actor != actor_id || previous_hash != hash {
                 return Err(AppError::conflict(
                     "OPERATION_INTENT_CONFLICT",
                     "This save operation cannot be reused.",
@@ -384,17 +387,17 @@ impl ProjectRead<'_> {
         }
         let audit_id = Uuid::new_v4();
         sqlx::query("INSERT INTO audit.audit_events(id,organization_id,actor_type,actor_id,actor_display_snapshot,action,resource_type,resource_id,outcome,metadata,created_at)
-                     VALUES($1,$2,'human',$3,$4,'map.configuration.saved','project_map',$5,'success',$6,$7)")
-            .bind(audit_id).bind(organization_id).bind(actor_id).bind(display_name).bind(map_id)
-            .bind(json!({"project_id":project_id.to_string(),"operation_id":operation_id.to_string(),"configuration_revision":new_revision})).bind(now)
+                     VALUES($1,$2,$8,$3,$4,'map.configuration.saved','project_map',$5,'success',$6,$7)")
+            .bind(audit_id).bind(organization_id).bind(actor_id).bind(&display_name).bind(map_id)
+            .bind(json!({"project_id":project_id.to_string(),"operation_id":operation_id.to_string(),"configuration_revision":new_revision})).bind(now).bind(actor_type)
             .execute(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         sqlx::query("INSERT INTO maps.map_operations(organization_id,project_id,operation_id,map_id,actor_type,actor_id,request_hash,committed_revision,created_at)
-                     VALUES($1,$2,$3,$4,'human',$5,$6,$7,$8)")
-            .bind(organization_id).bind(project_id).bind(operation_id).bind(map_id).bind(actor_id).bind(hash).bind(new_revision).bind(now)
+                     VALUES($1,$2,$3,$4,$9,$5,$6,$7,$8)")
+            .bind(organization_id).bind(project_id).bind(operation_id).bind(map_id).bind(actor_id).bind(hash).bind(new_revision).bind(now).bind(actor_type)
             .execute(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         sqlx::query("INSERT INTO maps.map_revisions(organization_id,project_id,map_id,configuration_revision,prior_revision,operation_id,actor_type,actor_id,actor_display_snapshot,created_at,before_configuration,after_configuration,audit_event_id)
-                     VALUES($1,$2,$3,$4,$5,$6,'human',$7,$8,$9,$10,$11,$12)")
-            .bind(organization_id).bind(project_id).bind(map_id).bind(new_revision).bind(revision).bind(operation_id).bind(actor_id).bind(display_name).bind(now).bind(before).bind(configuration).bind(audit_id)
+                     VALUES($1,$2,$3,$4,$5,$6,$13,$7,$8,$9,$10,$11,$12)")
+            .bind(organization_id).bind(project_id).bind(map_id).bind(new_revision).bind(revision).bind(operation_id).bind(actor_id).bind(&display_name).bind(now).bind(before).bind(configuration).bind(audit_id).bind(actor_type)
             .execute(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         Ok(
             json!({"map_id":map_id,"operation_id":operation_id,"configuration_revision":new_revision}),

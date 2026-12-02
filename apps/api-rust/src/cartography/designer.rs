@@ -15,8 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{validate_hex_color, PaperSize};
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::AppState;
 
 const BASE: &str = "/organizations/{organization_id}/projects/{project_id}/cartography/designer";
@@ -142,10 +141,10 @@ struct DeleteDesignerQuery {
 
 async fn list_designer(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, DesignerError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -165,17 +164,16 @@ async fn list_designer(
 
 async fn create_designer(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
     body: Result<Json<CreateDesignerRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), DesignerError> {
     let Json(body) = body.map_err(|_| DesignerError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| DesignerError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(DesignerError::Access)?;
     let input = validate_designer_write(body.name, &body.document)?;
 
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -184,10 +182,10 @@ async fn create_designer(
     )
     .await
     .map_err(DesignerError::Access)?;
-    let result =
-        store::create_designer_layout(&mut edit, auth.actor_id(), auth.display_name(), input)
-            .await
-            .map_err(DesignerError::Store)?;
+    let actor_id = edit.actor_id();
+    let result = store::create_designer_layout(&mut edit, actor_id, auth.display_name(), input)
+        .await
+        .map_err(DesignerError::Store)?;
     edit.commit()
         .await
         .map_err(|_| DesignerError::Store(DesignerStoreError::Database))?;
@@ -196,7 +194,7 @@ async fn create_designer(
 
 async fn update_designer(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layout_id)): Path<(Uuid, Uuid, Uuid)>,
     body: Result<Json<UpdateDesignerRequest>, JsonRejection>,
@@ -205,11 +203,10 @@ async fn update_designer(
     if body.revision < 1 {
         return Err(DesignerError::InvalidRequest);
     }
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| DesignerError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(DesignerError::Access)?;
     let input = validate_designer_write(body.name, &body.document)?;
 
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -218,9 +215,10 @@ async fn update_designer(
     )
     .await
     .map_err(DesignerError::Access)?;
+    let actor_id = edit.actor_id();
     let result = store::update_designer_layout(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         auth.display_name(),
         layout_id,
         body.revision,
@@ -236,16 +234,15 @@ async fn update_designer(
 
 async fn delete_designer(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layout_id)): Path<(Uuid, Uuid, Uuid)>,
     query: Result<Query<DeleteDesignerQuery>, QueryRejection>,
 ) -> Result<StatusCode, DesignerError> {
     let Query(query) = query.map_err(|_| DesignerError::InvalidRequest)?;
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| DesignerError::Access(CatalogError::Identity(error)))?;
+    csrf_as(&state, &auth, &headers).map_err(DesignerError::Access)?;
 
-    let mut edit = project_read(
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -254,9 +251,10 @@ async fn delete_designer(
     )
     .await
     .map_err(DesignerError::Access)?;
+    let actor_id = edit.actor_id();
     store::delete_designer_layout(
         &mut edit,
-        auth.actor_id(),
+        actor_id,
         auth.display_name(),
         layout_id,
         query.revision,

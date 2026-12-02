@@ -226,22 +226,24 @@ pub async fn insert_layer(edit: &mut ProjectRead<'_>, input: NewRaster) -> Resul
         .await
         .map_err(db_error)?;
     }
+    let display = edit.display_or(&input.actor_display).to_owned();
     sqlx::query(
         "INSERT INTO audit.audit_events (
             id,organization_id,actor_type,actor_id,actor_display_snapshot,
             action,resource_type,resource_id,outcome,metadata,created_at)
-         VALUES ($1,$2,'human',$3,$4,'raster.layer.create',
+         VALUES ($1,$2,$8,$3,$4,'raster.layer.create',
                  'raster_layer',$5,'success',$6,$7)",
     )
     .bind(Uuid::new_v4())
     .bind(organization_id)
     .bind(input.actor_id)
-    .bind(input.actor_display)
+    .bind(display)
     .bind(id)
     .bind(serde_json::json!({
         "name": input.name, "method": method, "tiles": count, "byte_size": byte_size
     }))
     .bind(Utc::now())
+    .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;
@@ -268,20 +270,22 @@ pub async fn delete_layer(
     let Some(name) = name else {
         return Ok(None);
     };
+    let display = edit.display_or(actor_display).to_owned();
     sqlx::query(
         "INSERT INTO audit.audit_events (
             id,organization_id,actor_type,actor_id,actor_display_snapshot,
             action,resource_type,resource_id,outcome,metadata,created_at
-         ) VALUES ($1,$2,'human',$3,$4,'raster.layer.delete',
+         ) VALUES ($1,$2,$8,$3,$4,'raster.layer.delete',
                    'raster_layer',$5,'success',$6,$7)",
     )
     .bind(Uuid::new_v4())
     .bind(edit.organization_id())
     .bind(actor_id)
-    .bind(actor_display)
+    .bind(display)
     .bind(layer_id)
     .bind(serde_json::json!({"name": name}))
     .bind(Utc::now())
+    .bind(edit.actor_type())
     .execute(&mut **edit.transaction())
     .await
     .map_err(db_error)?;

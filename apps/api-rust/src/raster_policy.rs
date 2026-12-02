@@ -15,8 +15,7 @@ use ovg_storage::raster;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::catalog::{project_read, CatalogError};
-use crate::identity::{require_csrf, HumanSession};
+use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
 use crate::AppState;
 
 const BASE: &str = "/organizations/{organization_id}/projects/{project_id}/raster";
@@ -41,12 +40,12 @@ pub(crate) fn router() -> Router<AppState> {
 
 async fn list_raster_layers(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Value>, CatalogError> {
     // The Python raster_scope rejects GIS-scoped actors; unrestricted read
     // reproduces that fail-closed boundary before raster table access.
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -76,7 +75,7 @@ fn no_cache_headers() -> HeaderMap {
 
 async fn raster_tile(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     Path((organization_id, project_id, layer_id, z, x, tile)): Path<(
         Uuid,
         Uuid,
@@ -98,7 +97,7 @@ async fn raster_tile(
         return Err(RasterHttpError::NotFound("Tile not found"));
     }
 
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -162,11 +161,11 @@ fn parse_raster_byte_range(header: &str, size: i64) -> Option<(i64, i64)> {
 
 async fn raster_file(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Response, RasterHttpError> {
-    let mut read = project_read(
+    let mut read = read_as(
         &state,
         &auth,
         organization_id,
@@ -235,13 +234,12 @@ async fn raster_file(
 
 async fn delete_raster_layer(
     State(state): State<AppState>,
-    auth: HumanSession,
+    auth: ReadActor,
     headers: HeaderMap,
     Path((organization_id, project_id, layer_id)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<StatusCode, RasterHttpError> {
-    require_csrf(&state, &auth, &headers)
-        .map_err(|error| RasterHttpError::Access(CatalogError::Identity(error)))?;
-    let mut edit = project_read(
+    csrf_as(&state, &auth, &headers).map_err(RasterHttpError::Access)?;
+    let mut edit = read_as(
         &state,
         &auth,
         organization_id,
@@ -250,7 +248,8 @@ async fn delete_raster_layer(
     )
     .await
     .map_err(RasterHttpError::Access)?;
-    let deleted = raster::delete_layer(&mut edit, auth.actor_id(), auth.display_name(), layer_id)
+    let actor_id = edit.actor_id();
+    let deleted = raster::delete_layer(&mut edit, actor_id, auth.display_name(), layer_id)
         .await
         .map_err(RasterHttpError::Domain)?;
     if deleted.is_none() {
