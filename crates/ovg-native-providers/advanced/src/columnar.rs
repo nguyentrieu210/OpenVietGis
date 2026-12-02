@@ -1,7 +1,8 @@
 //! Fixed, bounded point analytics candidate. No arbitrary SQL, file paths,
 //! external tables, or network access can be supplied by a caller.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use datafusion::arrow::{
     array::{Array, Float64Array, Int64Array},
@@ -17,8 +18,14 @@ use crate::Result;
 
 const BATCH_ROWS: usize = 8192;
 const QUERY_MEMORY: usize = 128 * 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(10);
+const CANCEL_POLL: Duration = Duration::from_millis(20);
 
-pub fn summarize_columnar(points: &[[f64; 2]], spatial: bool) -> Result<Summary> {
+pub fn summarize_columnar(
+    points: &[[f64; 2]],
+    spatial: bool,
+    cancel: &AtomicBool,
+) -> Result<Summary> {
     validate_points(points)?;
     // The canonical Tauri caller invokes this synchronous provider on a
     // bounded blocking worker, never inside the async UI runtime.
@@ -27,9 +34,20 @@ pub fn summarize_columnar(points: &[[f64; 2]], spatial: bool) -> Result<Summary>
         .build()
         .map_err(|_| "COLUMNAR_RUNTIME")?;
     runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(10), summarize(points, spatial))
-            .await
-            .map_err(|_| "COLUMNAR_TIMEOUT")?
+        let deadline = Instant::now() + TIMEOUT;
+        let mut query = std::pin::pin!(summarize(points, spatial));
+        loop {
+            // Returning drops the query and its runtime, aborting DataFusion tasks.
+            if cancel.load(Ordering::Acquire) {
+                return Err("CANCELLED");
+            }
+            if let Ok(done) = tokio::time::timeout(CANCEL_POLL, &mut query).await {
+                return done;
+            }
+            if Instant::now() >= deadline {
+                return Err("COLUMNAR_TIMEOUT");
+            }
+        }
     })
 }
 
@@ -119,7 +137,7 @@ mod tests {
     fn exact_summary_and_spatial_parity() {
         let points = [[105.125, -20.25], [-180., 30.], [1.5, 2.5]];
         for spatial in [false, true] {
-            let s = summarize_columnar(&points, spatial).unwrap();
+            let s = summarize_columnar(&points, spatial, &AtomicBool::new(false)).unwrap();
             assert_eq!(
                 (s.count, s.min_x, s.min_y, s.max_x, s.max_y, s.spatial),
                 (
@@ -136,10 +154,11 @@ mod tests {
 
     #[test]
     fn null_extrema_for_empty_and_invalid_input_denied() {
-        let s = summarize_columnar(&[], false).unwrap();
+        let live = AtomicBool::new(false);
+        let s = summarize_columnar(&[], false, &live).unwrap();
         assert_eq!((s.count, s.min_x, s.max_y), (0, None, None));
-        assert!(summarize_columnar(&[[f64::NAN, 0.]], false).is_err());
-        assert!(summarize_columnar(&vec![[0., 0.]; 100_001], false).is_err());
+        assert!(summarize_columnar(&[[f64::NAN, 0.]], false, &live).is_err());
+        assert!(summarize_columnar(&vec![[0., 0.]; 100_001], false, &live).is_err());
     }
 
     #[test]
@@ -148,7 +167,7 @@ mod tests {
             .map(|n| [n as f64 / 1000., -(n as f64)])
             .collect();
         let start = std::time::Instant::now();
-        let s = summarize_columnar(&points, false).unwrap();
+        let s = summarize_columnar(&points, false, &AtomicBool::new(false)).unwrap();
         eprintln!("100000 point candidate wall time: {:?}", start.elapsed());
         assert_eq!(
             (s.count, s.min_x, s.max_x, s.min_y, s.max_y),

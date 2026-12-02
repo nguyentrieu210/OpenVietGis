@@ -28,35 +28,39 @@ pub async fn native_proj(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,so
  #[cfg(not(feature="native-ogr"))]{let _=(u,handle,source,target,xy);trusted(&window)?;Err("NATIVE_PROJ_NOT_LINKED".into())}
 }
 #[tauri::command]
-pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,spatial:bool)->Reply<Value>{
+pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,spatial:bool,request_id:Uuid)->Reply<Value>{
  #[cfg(feature="native-analytics")]{
+  trusted(&window)?;
+  let read=ReadPermit::acquire(request_id)?;
+  // The shared read lane bounds concurrent query memory pools.
+  let slot=tokio::select!{p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,_=read.token.notify.notified()=>return Err("CANCELLED".into())};
   work(window,u.inner().clone(),move|s|{
+   let _slot=slot;
    let rev=unified::number(&expected)?;
    // Read a bounded snapshot using the existing project/revision authority.
-   // No JSON geometry conversion, and no project mutex held during analysis.
-   let pts=s.with(handle,|store|{
-    let mut pts=Vec::new();let mut after=0;
-    loop{
-     let p=store.query(layer,[-180.,-90.,180.,90.],after,200,rev).map_err(|e|if e==ovg_project_store::Error::Conflict{"STALE_REVISION"}else{"STORE_QUERY_FAILED"})?;
-     for r in p.rows{
-      let g=ovg_spatial::parse_xy_wkb(&r.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
-      let geo::Geometry::Point(point)=g.geometry else{return Err("POINT_LAYER_REQUIRED")};
-      if pts.len()>=ovg_native_providers::analytics::MAX_POINTS{return Err("RESOURCE_LIMIT")}
-      pts.push([point.x(),point.y()]);
-     }
-     match p.next{Some(n) if n>after=>after=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
+   // The project mutex is held one page at a time; each page rechecks the revision.
+   let mut pts=Vec::new();let mut after=0;
+   loop{
+    if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+    let p=s.with(handle,|store|store.query(layer,[-180.,-90.,180.,90.],after,200,rev).map_err(|e|if e==ovg_project_store::Error::Conflict{"STALE_REVISION"}else{"STORE_QUERY_FAILED"}))?;
+    for r in p.rows{
+     let g=ovg_spatial::parse_xy_wkb(&r.image.wkb,&ovg_spatial::ValidationLimits::default()).map_err(|_|"INVALID_GEOMETRY")?;
+     let geo::Geometry::Point(point)=g.geometry else{return Err("POINT_LAYER_REQUIRED")};
+     if pts.len()>=ovg_native_providers::analytics::MAX_POINTS{return Err("RESOURCE_LIMIT")}
+     pts.push([point.x(),point.y()]);
     }
-    Ok(pts)
-   })?;
-   let report=ovg_native_accelerator_candidates::columnar::summarize_columnar(&pts,spatial)?;
+    match p.next{Some(n) if n>after=>after=n,Some(_)=>return Err("INVALID_CURSOR"),None=>break}
+   }
+   let report=ovg_native_accelerator_candidates::columnar::summarize_columnar(&pts,spatial,&read.token.flag)?;
    s.with(handle,|store|{
     if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=rev{return Err("STALE_REVISION")}
     Ok(())
    })?;
+   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
    serde_json::to_value(report).map_err(|_|"INVALID_REPORT")
   }).await
  }
- #[cfg(not(feature="native-analytics"))]{let _=(u,handle,layer,expected,spatial);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
+ #[cfg(not(feature="native-analytics"))]{let _=(u,handle,layer,expected,spatial,request_id);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
 }
 
 #[tauri::command]
