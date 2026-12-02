@@ -1,5 +1,5 @@
 //! E05 revision-pinned map presentation routes: the FastAPI viewport and
-//! display extent wire, plus native Mapbox vector tiles.
+//! display extent wire, plus native vector tiles (MVT; MLT by explicit opt-in).
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog::{scope_as, ReadActor};
-use crate::tile_cache::{TileCacheKey, TileCacheLookup};
+use crate::tile_cache::{TileCacheKey, TileCacheLookup, TileEncoding};
 use crate::AppState;
 
 pub(crate) fn router() -> Router<AppState> {
@@ -142,6 +142,7 @@ async fn display_extent(
 }
 
 /// `GET .../layers/{layer_id}/tiles/{z}/{x}/{y}.mvt` (new in Rust, not parity).
+/// `.mlt` negotiates MapLibre Tiles in builds with `mlt-tiles-candidate`.
 async fn vector_tile(
     auth: ReadActor,
     State(state): State<AppState>,
@@ -158,12 +159,20 @@ async fn vector_tile(
         path.map_err(|_| RenderError::InvalidRequest)?;
     let Query(query) = query.map_err(|_| RenderError::InvalidRequest)?;
     let pins = read_pins(&query.content_revision, &query.schema_revision)?;
-    let y: u32 = tile
-        .strip_suffix(".mvt")
-        .and_then(|y| y.parse().ok())
-        .ok_or(RenderError::InvalidRequest)?;
+    let (y, encoding) = match tile.split_once('.') {
+        Some((y, "mvt")) => (y, TileEncoding::Mvt),
+        Some((y, "mlt")) => (y, TileEncoding::Mlt),
+        _ => return Err(RenderError::InvalidRequest),
+    };
+    let y: u32 = y.parse().map_err(|_| RenderError::InvalidRequest)?;
     if z > MAX_TILE_ZOOM || x >= 1 << z || y >= 1 << z {
         return Err(RenderError::InvalidRequest);
+    }
+    if encoding == TileEncoding::Mlt && !cfg!(feature = "mlt-tiles-candidate") {
+        return Err(RenderError::Application(AppError::validation(
+            "UNSUPPORTED_TILE_ENCODING",
+            "MapLibre Tiles are not supported; request .mvt.",
+        )));
     }
     // Bound total time spent joining a flight, even if its leader stalls or
     // successive leaders fail. Do not bypass the same flight and stampede DB.
@@ -174,9 +183,8 @@ async fn vector_tile(
         // authorization path again before consuming the completed entry.
         let mut read = project_read(&state, &auth, organization_id, project_id).await?;
         let Some(cache_scope) = read.tile_cache_scope(layer_id, &pins).await? else {
-            let (body, complete) = read.vector_tile(layer_id, &pins, z, x, y).await?;
-            read.commit().await?;
-            return Ok(tile_response(body.into(), complete));
+            let (body, complete) = read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
+            return Ok(tile_response(body.into(), complete, encoding));
         };
         let key = TileCacheKey::authorized(
             cache_scope,
@@ -185,11 +193,12 @@ async fn vector_tile(
             z,
             x,
             y,
+            encoding,
         );
         match state.tile_cache.lookup_or_reserve(key) {
             TileCacheLookup::Hit(value) => {
                 read.commit().await?;
-                return Ok(tile_response(value.body, value.complete));
+                return Ok(tile_response(value.body, value.complete, encoding));
             }
             TileCacheLookup::Wait(mut completion) => {
                 read.commit().await?;
@@ -206,23 +215,79 @@ async fn vector_tile(
                 }
             }
             TileCacheLookup::Bypass => {
-                let (body, complete) = read.vector_tile(layer_id, &pins, z, x, y).await?;
-                read.commit().await?;
-                return Ok(tile_response(body.into(), complete));
+                let (body, complete) = read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
+                return Ok(tile_response(body.into(), complete, encoding));
             }
             TileCacheLookup::Leader(lease) => {
-                let (body, complete) = read.vector_tile(layer_id, &pins, z, x, y).await?;
-                read.commit().await?;
+                let (body, complete) = read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
                 let value = lease.finish(body, complete);
-                return Ok(tile_response(value.body, value.complete));
+                return Ok(tile_response(value.body, value.complete, encoding));
             }
         }
     }
 }
 
-fn tile_response(body: axum::body::Bytes, complete: bool) -> Response {
+/// One bounded tile in the requested encoding. The authorized transaction ends
+/// before any in-process encoding.
+#[cfg_attr(not(feature = "mlt-tiles-candidate"), allow(unused_variables))]
+async fn read_tile(
+    mut read: ProjectRead<'_>,
+    layer_id: Uuid,
+    pins: &ReadPins<'_>,
+    [z, x, y]: [u32; 3],
+    encoding: TileEncoding,
+) -> Result<(Vec<u8>, bool), AppError> {
+    #[cfg(feature = "mlt-tiles-candidate")]
+    if encoding == TileEncoding::Mlt {
+        let (records, complete) = read.vector_tile_records(layer_id, pins, z, x, y).await?;
+        read.commit().await?;
+        return Ok((encode_mlt(records).await?, complete));
+    }
+    let tile = read.vector_tile(layer_id, pins, z, x, y).await?;
+    read.commit().await?;
+    Ok(tile)
+}
+
+/// Direct MLT from the records PostGIS clipped and quantized; no MVT in between.
+#[cfg(feature = "mlt-tiles-candidate")]
+async fn encode_mlt(
+    records: Vec<ovg_storage::viewport::TileRecordRow>,
+) -> Result<Vec<u8>, AppError> {
+    use ovg_native_accelerator_candidates::mlt;
+    // shortcut: a disconnected request does not stop an encode already running (its
+    // input is bounded by the tile budgets); pass a real cancel flag if that shows up.
+    tokio::task::spawn_blocking(move || -> Result<Vec<u8>, &'static str> {
+        let records = records
+            .into_iter()
+            .map(|record| -> Result<_, &'static str> {
+                let parsed = ovg_spatial::parse_xy_wkb(&record.wkb, &Default::default())
+                    .map_err(|_| "INVALID_GEOMETRY")?;
+                Ok((record.feature_id, mlt::tile_space(parsed.geometry)?))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        mlt::encode_records(
+            "features",
+            "feature_id",
+            ovg_storage::viewport::MAX_TILE_FEATURES as usize,
+            records,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    })
+    .await
+    .map_err(|_| AppError::internal("MLT encoder task failed"))?
+    .map_err(|code| {
+        tracing::warn!(code, "MLT tile encoding failed");
+        AppError::service_unavailable("MAP_READ_UNAVAILABLE", "Map read unavailable; retry.")
+    })
+}
+
+fn tile_response(body: axum::body::Bytes, complete: bool, encoding: TileEncoding) -> Response {
+    let content_type = match encoding {
+        TileEncoding::Mvt => "application/vnd.mapbox-vector-tile",
+        TileEncoding::Mlt => "application/vnd.maplibre-vector-tile",
+    };
     let headers = [
-        (header::CONTENT_TYPE, "application/vnd.mapbox-vector-tile"),
+        (header::CONTENT_TYPE, content_type),
         (header::CACHE_CONTROL, "private, no-store"),
         (
             HeaderName::from_static("x-openvietgis-tile-complete"),
