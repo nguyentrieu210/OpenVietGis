@@ -176,6 +176,9 @@ final class DataBranch {
   final String id, sourceId, name, status, reviewStatus;
   final int draftRevision;
   final String? reviewerUserId;
+  /// Source CRS recorded when the branch was created (the create and get responses carry it; a list summary may
+  /// not). Merge and re-pin are refused with 409 BRANCH_CRS_CHANGED if the source CRS differs. Null = not reported.
+  final int? storedCrs;
   const DataBranch({
     required this.id,
     required this.sourceId,
@@ -184,6 +187,7 @@ final class DataBranch {
     required this.reviewStatus,
     required this.draftRevision,
     required this.reviewerUserId,
+    this.storedCrs,
   });
   factory DataBranch.fromJson(Json j) => DataBranch(
         id: _str(j, 'id'),
@@ -193,6 +197,62 @@ final class DataBranch {
         reviewStatus: (j['review_status'] as String?) ?? 'none',
         draftRevision: (j['draft_revision'] as num).toInt(),
         reviewerUserId: j['reviewer_user_id'] as String?,
+        storedCrs: (j['stored_crs'] as num?)?.toInt(),
+      );
+}
+
+/// Profiles and limits to negotiate before editing (static values, readable by scoped members). The four flags are
+/// optional because older servers do not send them: null = not advertised, never "false".
+final class EditingCapabilities {
+  final List<String> rebaseProfiles;
+  final Map<String, int> limits;
+  final bool? featureRevisionPreconditions, featureSetLease, leaseToken, branchCrsAcknowledgement;
+  const EditingCapabilities({
+    required this.rebaseProfiles,
+    required this.limits,
+    this.featureRevisionPreconditions,
+    this.featureSetLease,
+    this.leaseToken,
+    this.branchCrsAcknowledgement,
+  });
+  static bool? _flag(Json j, String key) => j[key] is bool ? j[key] as bool : null;
+  factory EditingCapabilities.fromJson(Json j) {
+    final profiles = j['rebase_profiles'];
+    final limits = j['limits'];
+    if (profiles is! List || profiles.any((e) => e is! String) || limits is! Map) {
+      throw const FormatException('INVALID_RESPONSE');
+    }
+    return EditingCapabilities(
+      rebaseProfiles: profiles.cast<String>().toList(),
+      limits: {
+        for (final e in limits.entries)
+          if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
+      },
+      featureRevisionPreconditions: _flag(j, 'feature_revision_preconditions'),
+      featureSetLease: _flag(j, 'feature_set_lease'),
+      leaseToken: _flag(j, 'lease_token'),
+      branchCrsAcknowledgement: _flag(j, 'branch_crs_acknowledgement'),
+    );
+  }
+}
+
+/// One feature held by an all-or-nothing set lease.
+final class FeatureLease {
+  final String sourceId, featureId, actorId, actorName;
+  final DateTime expiresAt;
+  const FeatureLease({
+    required this.sourceId,
+    required this.featureId,
+    required this.actorId,
+    required this.actorName,
+    required this.expiresAt,
+  });
+  factory FeatureLease.fromJson(Json j) => FeatureLease(
+        sourceId: _str(j, 'source_id'),
+        featureId: _str(j, 'feature_id'),
+        actorId: _str(j, 'actor_id'),
+        actorName: _str(j, 'actor_name'),
+        expiresAt: DateTime.parse(_str(j, 'expires_at')),
       );
 }
 
@@ -361,6 +421,12 @@ final class CollaborationLifecycleClient {
     return v == null ? null : ProjectLineage.fromJson((v as Map).cast<String, dynamic>());
   }
 
+  // ---- editing negotiation ----
+
+  /// Read before editing: rebase profiles, limits and the optional feature flags.
+  Future<EditingCapabilities> capabilities() async =>
+      EditingCapabilities.fromJson(await _object('GET', _uri([..._project, 'editing', 'capabilities'])));
+
   // ---- 06B data branches and review ----
 
   Future<List<DataBranch>> listBranches({String? sourceId, bool includeArchived = false}) async {
@@ -377,6 +443,7 @@ final class CollaborationLifecycleClient {
     return DataBranch.fromJson(await _object('GET', _uri([..._branches, id])));
   }
 
+  /// The create response parses with [DataBranch.fromJson] (it carries stored_crs).
   Future<Json> createBranch({
     required String sourceId,
     required String name,
@@ -477,6 +544,39 @@ final class CollaborationLifecycleClient {
     return FeatureVersions.fromJson(await _object(
         'POST', _uri([..._project, 'sources', sourceId, 'feature-versions']),
         write: true, body: {'feature_ids': featureIds}));
+  }
+
+  // ---- feature-set lease: all-or-nothing, 45 s, up to 100 features (409 FEATURE_LOCKED acquires none) ----
+
+  static void _leaseArguments(String sourceId, List<String> featureIds, String token) {
+    _id(sourceId);
+    _id(token);
+    if (featureIds.isEmpty ||
+        featureIds.length > 100 ||
+        featureIds.toSet().length != featureIds.length ||
+        featureIds.any((f) => f.isEmpty || f.length > 128)) {
+      throw ArgumentError('Invalid feature IDs');
+    }
+  }
+
+  /// [token] is a caller-generated UUID that identifies this lease holder; reuse it to release.
+  Future<List<FeatureLease>> acquireFeatureSetLease(String sourceId, List<String> featureIds, String token) async {
+    _leaseArguments(sourceId, featureIds, token);
+    final v = await _object('POST', _uri([..._project, 'collaboration', 'edit-locks', 'batch']),
+        write: true, body: {'source_id': sourceId, 'feature_ids': featureIds, 'token': token});
+    final items = v['items'];
+    if (items is! List) throw const ProtocolError(502, 'INVALID_RESPONSE');
+    return items.map((e) => FeatureLease.fromJson((e as Map).cast<String, dynamic>())).toList();
+  }
+
+  /// Returns the number of leases released.
+  Future<int> releaseFeatureSetLease(String sourceId, List<String> featureIds, String token) async {
+    _leaseArguments(sourceId, featureIds, token);
+    final v = await _object('POST', _uri([..._project, 'collaboration', 'edit-locks', 'batch', 'release']),
+        write: true, body: {'source_id': sourceId, 'feature_ids': featureIds, 'token': token});
+    final count = v['count'];
+    if (v['released'] != true || count is! num) throw const ProtocolError(502, 'INVALID_RESPONSE');
+    return count.toInt();
   }
 
   // ---- 07 regions (assignment never grants access; only an explicit grant does) ----

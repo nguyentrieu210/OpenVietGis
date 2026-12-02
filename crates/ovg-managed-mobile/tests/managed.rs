@@ -45,6 +45,24 @@ fn lease_tamper_scope_and_expiry(){
  let mut rollback=c.clone();rollback.wall_ms-=1;assert!(l.check(&rollback,&s,1,false).is_err());
 }
 #[test]
+fn store_enforces_create_and_delete_claims_per_operation_before_any_write(){
+ let (s,_,src,b)=fixture();let d=temp();let c=clock();
+ let commit=|ops:Vec<serde_json::Value>,deletes:bool,id:&str|Commit{session_id:s.session,source_id:src,base_content_revision:"a".repeat(64),base_schema_revision:Some("b".repeat(64)),operation_id:id.into(),allow_deletes:deletes,operations:ops};
+ let update=json!({"op_type":"update","feature_id":"feature1","properties":{"name":"edited"}});
+ let create=json!({"op_type":"create","feature_id":"feature2","geometry":{"type":"Point","coordinates":[106.,10.]},"properties":{}});
+ let delete=json!({"op_type":"delete","feature_id":"feature1"});
+ // The fixture lease has can_edit only: update passes, create and delete are denied (and revoke the store).
+ let mut db=open(&d.join("a.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ db.enqueue(&c,&commit(vec![update.clone()],false,"mobile-u")).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![create],false,"mobile-c")).is_err());assert!(db.cursor(&c).is_err());
+ let mut db=open(&d.join("b.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![delete],true,"mobile-d")).is_err());assert!(db.cursor(&c).is_err());
+ // allow_deletes alone, without any delete operation, is also a Delete request.
+ let mut db=open(&d.join("c.db"),&s,&b);db.install_snapshot(&c,&b).unwrap();
+ assert!(db.enqueue(&c,&commit(vec![update],true,"mobile-e")).is_err());assert!(db.cursor(&c).is_err());
+ std::fs::remove_dir_all(d).unwrap();
+}
+#[test]
 fn cached_sources_come_from_the_installed_snapshot_only(){
  let (s,_,src,b)=fixture();let d=temp();let p=d.join("private.db");let c=clock();let mut db=open(&p,&s,&b);
  assert!(db.cached_sources(&c).is_err(),"nothing is listed before a snapshot is installed");

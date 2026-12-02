@@ -273,7 +273,12 @@ impl Vault {
             return Err(Error::Locked);
         }
         let lease = package.lease()?;
-        lease.check(now, &self.scope, package.epoch, false)?;
+        lease.check(
+            now,
+            &self.scope,
+            package.epoch,
+            ovg_managed_mobile::lease::Action::Read,
+        )?;
         if lease.claims().issued_ms != package.server_ms
             || lease
                 .claims()
@@ -577,6 +582,7 @@ impl Workspace {
             request_edit,
         } = self;
         Ok(WorkspaceHandler {
+            pending_revoke: None,
             inner: Some(WorkspaceOwner {
                 data: BoundWorkspace::new(coordinator, &layers)?,
                 vault,
@@ -600,8 +606,16 @@ struct WorkspaceOwner {
 }
 pub struct WorkspaceHandler {
     inner: Option<WorkspaceOwner>,
+    /// Set only by a successful explicit Unlink; drained by `finish_revoke` after the pipe closes.
+    pending_revoke: Option<PendingRevoke>,
 }
 impl WorkspaceHandler {
+    /// Best-effort server-side revoke after Unlink, at most about 15 s. Never affects the local result.
+    pub fn finish_revoke(&mut self) {
+        if let Some(mut pending) = self.pending_revoke.take() {
+            pending.run(std::thread::sleep);
+        }
+    }
     fn renew(&mut self, expected: u64) -> R<ipc::Data> {
         // The read-only preflight can fail offline without consuming any
         // credential. Keep the current owner and allow normal offline use.
@@ -647,7 +661,15 @@ impl Handler for WorkspaceHandler {
         // re-checks, then locks. A refusal leaves the generation and the encrypted store untouched.
         if matches!(&command, ipc::Command::Unlink {}) {
             owner.data.unlink_ready()?;
-            owner.generation.invalidate()?
+            // The server credential must be captured before the shared authority is invalidated. If it cannot be
+            // (expired token) the local Unlink still proceeds; the server session then simply expires.
+            let pending = owner.session.begin_revoke().ok();
+            owner.generation.invalidate()?;
+            let result = owner.data.dispatch(command);
+            if result.is_ok() {
+                self.pending_revoke = pending;
+            }
+            return result;
         }
         owner.data.dispatch(command)
     }

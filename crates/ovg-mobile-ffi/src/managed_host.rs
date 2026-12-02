@@ -2,7 +2,7 @@
 //! arbitrary clock, or unsigned snapshot is accepted from Dart or plugins.
 //! The platform enrollment/lease issuer must be qualified before activation.
 use std::{path::{Path,PathBuf},sync::Mutex,time::{Instant,SystemTime,UNIX_EPOCH}};
-use ovg_managed_mobile::{Scope,Error,connection::{ConnectionController,ConnectionStatus,SyncMode,TickResult},lease::{Clock,Lease},store::Store,sync::{Commit,Receipt,SyncPlan,SyncWork}};
+use ovg_managed_mobile::{Scope,Error,connection::{ConnectionController,ConnectionStatus,LinkState,SyncMode,TickResult},lease::{Clock,Lease},store::Store,sync::{Commit,Receipt,SyncPlan,SyncWork}};
 use zeroize::Zeroizing;
 use sha2::{Digest,Sha256};
 use ed25519_dalek::{Signature,VerifyingKey};
@@ -95,6 +95,20 @@ impl ManagedHost {
   self.access(|s,c|s.enqueue(c,&intent))
  }
  pub(crate) fn edit_allowed(&self)->Result<bool,Error>{self.access(|s,c|s.edit_allowed(c))}
+ /// Authority-validated evidence only (a freshly verified enrollment). Never call this from a Dart-driven path.
+ pub(crate) fn mark_verified(&self)->Result<(),Error>{
+  self.access(|_,c|{self.link()?.controller.verified(c.monotonic_ms);Ok(())})
+ }
+ /// Bounded failure report from the transport owner: only Offline, ServerUnavailable or ProtocolError. It does not
+ /// need or touch an open tick, grants no authority and cannot mark the link Online.
+ pub(crate) fn report_link(&self,state:LinkState)->Result<ConnectionStatus,Error>{
+  if !matches!(state,LinkState::Offline|LinkState::ServerUnavailable|LinkState::ProtocolError){return Err(Error::Invalid);}
+  self.access(|s,c|{
+   let left=s.lease_remaining_ms(c)?;let mut l=self.link()?;
+   l.controller.observe_failure(state);
+   Ok(l.controller.status(c.monotonic_ms,left))
+  })
+ }
  fn link(&self)->Result<std::sync::MutexGuard<'_,Link>,Error>{self.link.lock().map_err(|_|Error::Locked)}
  /// Local-only inspection over the installed snapshot's own sources, never a renderer-supplied selection.
  pub(crate) fn sync_plan(&self,allow_upload:bool)->Result<SyncPlan,Error>{
@@ -153,7 +167,9 @@ impl ManagedHost {
   let value:serde_json::Value=serde_json::from_slice(payload).map_err(|_|Error::Invalid)?;
   if value["profile"]!="ovg-mobile-receipt-v1"||value["key_id"]!=key_id||value["scope"]!=serde_json::to_value(&self.scope).map_err(|_|Error::Invalid)?{return Err(Error::Scope);}
   let receipt:Receipt=serde_json::from_value(value["receipt"].clone()).map_err(|_|Error::Invalid)?;
-  self.access(|s,c|s.receipt(c,&receipt))
+  // The pinned key, profile, scope and a stored receipt all passed: the only network-derived evidence that
+  // may mark the link Online. It decays back to Unverified after 30 s inside the controller.
+  self.access(|s,c|{s.receipt(c,&receipt)?;self.link()?.controller.verified(c.monotonic_ms);Ok(())})
  }
  pub(crate) fn status(&self,after:Option<&str>,limit:usize)->Result<Vec<serde_json::Value>,Error>{self.access(|s,c|s.outbox_status(c,after,limit))}
  pub(crate) fn begin_send(&self,id:&str)->Result<Vec<u8>,Error>{self.access(|s,c|s.begin_send(c,id))}
@@ -277,6 +293,32 @@ mod tests {
   host.lock().unwrap();std::fs::remove_dir_all(root).unwrap();
  }
  #[test]
+ fn link_state_is_driven_only_by_verified_evidence_and_bounded_failure_reports(){
+  let (host,root)=linked_host(true);
+  // A fresh install-time host starts Unverified here because linked_host does not go through enrollment.
+  assert!(host.connection_status().unwrap().link==LinkState::Unverified);
+  host.mark_verified().unwrap();
+  assert!(host.connection_status().unwrap().link==LinkState::Online);
+  // 30 s later, with no new evidence, the controller reports Unverified again.
+  let later=host.clock.now().unwrap().monotonic_ms+30_000;
+  assert!(host.link().unwrap().controller.status(later,1).link==LinkState::Unverified);
+  // Failure reports need no open tick and never open or close one.
+  assert!(host.report_link(LinkState::Offline).unwrap().link==LinkState::Offline);
+  assert!(host.report_link(LinkState::ServerUnavailable).unwrap().link==LinkState::ServerUnavailable);
+  assert!(host.report_link(LinkState::ProtocolError).unwrap().link==LinkState::ProtocolError);
+  assert!(matches!(host.tick_finish(TickResult::Idle),Err(Error::Conflict)));
+  // Anything else is refused as Invalid (not a detach); a report can never claim Online.
+  for bad in [LinkState::Online,LinkState::Unverified,LinkState::Reconnecting,LinkState::ManualOffline]{
+   assert!(matches!(host.report_link(bad),Err(Error::Invalid)));
+  }
+  assert_eq!(host.cursor().unwrap(),10);
+  // Manual offline wins over any failure report and over verification.
+  host.set_offline(true).unwrap();
+  host.mark_verified().unwrap();
+  assert!(host.report_link(LinkState::Offline).unwrap().link==LinkState::ManualOffline);
+  host.lock().unwrap();std::fs::remove_dir_all(root).unwrap();
+ }
+ #[test]
  fn sync_tick_opens_one_bounded_step_and_only_an_open_tick_can_be_reported(){
   let (host,root)=linked_host(true);
   let p=host.sync_plan(false).unwrap();
@@ -378,5 +420,6 @@ pub(crate) fn install_enrollment(root:&Path,scope:&Scope,payload:&[u8],signature
  let raw_key=crate::media_keys::PlatformKeys.key_for(key_scope).map_err(|_|Error::Locked)?;
  let host=ManagedHost::open(root,scope.clone(),lease,raw_key,p.clock)?;
  host.install(package)?;
+ host.mark_verified()?;
  attach(host)
 }

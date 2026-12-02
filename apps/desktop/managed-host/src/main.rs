@@ -55,7 +55,10 @@ fn run() -> Result<(), ()> {
         _ => return Err(()),
     };
     let mut handler = workspace.into_handler().map_err(|_| ())?;
-    ipc::serve(&mut input, &mut io::stdout().lock(), &mut handler).map_err(|_| ())
+    let served = ipc::serve(&mut input, &mut io::stdout().lock(), &mut handler).map_err(|_| ());
+    // Only an accepted Unlink leaves anything to do: a bounded in-memory server revoke.
+    handler.finish_revoke();
+    served
 }
 #[cfg(not(target_os = "windows"))]
 fn run() -> Result<(), ()> {

@@ -818,6 +818,18 @@ pub fn managed_unlink(scope_json:String)->Result<(),String>{
  #[cfg(not(feature="managed-sync-candidate"))]
  {let _=scope_json;Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
 }
+/// Transport-failure report: `offline`, `server_unavailable` or `protocol_error` only (the shared link-state enum;
+/// anything else is INVALID). It never marks the link Online, needs no open tick and grants no authority.
+pub fn managed_report_link(scope_json:String,state:String)->Result<String,String>{
+ #[cfg(feature="managed-sync-candidate")]
+ {
+  if state.len()>32{return Err("INVALID".into());}
+  let state:ovg_managed_mobile::connection::LinkState=serde_json::from_value(serde_json::Value::String(state)).map_err(|_|"INVALID".to_owned())?;
+  scoped_managed(&scope_json,|host|host.report_link(state).and_then(|s|serde_json::to_string(&s).map_err(|_|ovg_managed_mobile::Error::Invalid)))
+ }
+ #[cfg(not(feature="managed-sync-candidate"))]
+ {let _=(scope_json,state);Err("OFFLINE_PROFILE_UNAVAILABLE".into())}
+}
 /// Read-only plan over the installed snapshot's own sources.
 pub fn managed_sync_plan(scope_json:String)->Result<String,String>{
  #[cfg(feature="managed-sync-candidate")]
