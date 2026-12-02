@@ -281,6 +281,25 @@ impl TenantTx {
         Ok(())
     }
 
+    /// Share-lock the organization row to the end of the transaction and require it active.
+    /// A suspension or erasure (any update of the row) then waits behind this long copy or
+    /// fails its own lock_timeout, and one that already committed is seen here, so a project
+    /// can never be created in an organization that was suspended while the copy ran.
+    /// Shared, so concurrent clones and publications do not block each other.
+    async fn hold_organization_active(&mut self, organization_id: Uuid) -> Result<(), AppError> {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM org.organizations WHERE id = $1 FOR SHARE")
+                .bind(organization_id)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(db_error)?;
+        match status.as_deref() {
+            Some("active") => Ok(()),
+            Some(_) => Err(AppError::forbidden("organization is not active")),
+            None => Err(AppError::not_found("organization not found")),
+        }
+    }
+
     /// Advisory lock on a stable key (org plus project, publication or operation), held to
     /// the end of the transaction. Unlike a row lock on the organization it blocks only
     /// requests for the same key, and `lock_timeout` turns contention into a retryable error.
@@ -573,6 +592,7 @@ impl TenantTx {
     ) -> Result<(Value, bool), AppError> {
         self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
         self.member(organization_id, false, false).await?;
+        self.hold_organization_active(organization_id).await?;
         bindings.sort_by(|a, b| a.local_layer_id.cmp(&b.local_layer_id));
         // Serializes this publication only; every bound below is checked after this lock.
         self.advisory(&format!("publication:{organization_id}:{publication_id}"))
@@ -1007,6 +1027,7 @@ impl TenantTx {
         // per organization clone slot, both with a bounded wait.
         self.limit_waits(LONG_STATEMENT_TIMEOUT_MS).await?;
         self.member(organization_id, false, false).await?;
+        self.hold_organization_active(organization_id).await?;
         self.advisory(&format!(
             "clone-op:{organization_id}:{}:{}",
             self.actor_id, input.operation_id
