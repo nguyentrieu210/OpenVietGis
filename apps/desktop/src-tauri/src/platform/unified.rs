@@ -389,8 +389,13 @@ pub async fn unified_feature(window:WebviewWindow,u:State<'_,Unified>,handle:Uui
  })).await
 }
 #[tauri::command]
-pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,z:u8,x:u32,y:u32,request_id:Uuid)->Reply<tauri::ipc::Response>{
- trusted(&window)?;let read=ReadPermit::acquire(request_id)?;
+pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,layer:Uuid,expected:String,z:u8,x:u32,y:u32,request_id:Uuid,format:Option<String>)->Reply<tauri::ipc::Response>{
+ trusted(&window)?;
+ let format=format.unwrap_or_else(||"mvt".into());
+ if !matches!(format.as_str(),"mvt"|"mlt"){return Err("INVALID_TILE_FORMAT".into())}
+ #[cfg(not(feature="native-mlt-candidate"))]
+ if format=="mlt"{return Err("MLT_NOT_LINKED".into())}
+ let read=ReadPermit::acquire(request_id)?;
  let slot=tokio::select!{
   p=READ_SLOTS.get_or_init(||tokio::sync::Semaphore::new(4)).acquire()=>p.map_err(|_|"SESSION_FAILED".to_owned())?,
   _=read.token.notify.notified()=>return Err("CANCELLED".into())
@@ -399,6 +404,9 @@ pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,l
   let _slot=slot;
   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
   let b=s.with(handle,|store|crate::mvt::unified_tile(store,layer,number(&expected)?,z,x,y,&read.token.flag))?;
+  if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}
+  #[cfg(feature="native-mlt-candidate")]
+  let b=if format=="mlt"{ovg_native_accelerator_candidates::mlt::transcode_generated_mvt(&b)?}else{b};
   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}Ok(b)
  }).await?;
  Ok(tauri::ipc::Response::new(b))

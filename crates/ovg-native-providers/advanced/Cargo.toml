@@ -4,10 +4,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 license = "AGPL-3.0-or-later"
-rust-version = "1.100"
+rust-version = "1.100.1"
 
-# Deliberately independent: geo 0.33 and the existing Desktop's geo 0.31
-# have incompatible i_overlay constraints. Do not link this into Desktop.
+# Separate qualification workspace; Desktop now shares geo 0.33.1 and may link opt-in providers.
 [workspace]
 
 [features]

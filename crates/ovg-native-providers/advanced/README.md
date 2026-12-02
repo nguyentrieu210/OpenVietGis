@@ -29,14 +29,16 @@ The four candidates pass eight portable tests together; GPU hardware remains
 unqualified. The parent native provider retains its existing dependency set,
 with only the shared analytics contract factored out.
 
-The advanced dependency graph deliberately remains separate. GeoDataFusion
-requires geo 0.33.1/i_overlay 4.5.x while the existing Desktop uses geo
-0.31/i_overlay 4.0.x; an optional dependency in the Desktop graph still
-causes resolution failure. MLT 0.25 also conflicts with the candidate
-earcut constraints. Do not silently upgrade existing topology dependencies.
-Desktop/renderer activation and signed plugin integration need separately
-qualified, bounded integration boundaries. The default Desktop path, MVT,
-DuckDB, and current identity provider stay unchanged.
+Desktop, Mobile Engine and Project Store now use geo 0.33.1 and the
+resolved graph uses i_overlay 4.5.2. Native toolchain is Rust 1.100.1.
+Desktop links the candidate through `native-columnar-candidate` and
+`native-mlt-candidate`, using the existing authorized point-summary and
+tile commands. The renderer uses MLT only with the linked capability and
+`VITE_OVG_MLT_CANDIDATE=1`; the default remains MVT. MLT 0.25 still
+conflicts with the current GeoDataFusion earcut constraints. Desktop source
+compilation with both candidate features and managed-candidate passed on
+Windows; full packaged renderer and cross-platform qualification remain open.
+GPU and signed plugin integration remain disabled pending qualification.
 
 For Arrow HTTP benchmark reproduction see
 `tests/rust-parity/e05_arrow_benchmark.py` and its required isolated

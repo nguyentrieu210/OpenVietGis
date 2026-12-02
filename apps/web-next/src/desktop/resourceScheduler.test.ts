@@ -62,7 +62,9 @@ describe("revision-scoped rendering",()=>{
  });
  it("parses only canonical UUID/revision/XYZ paths",()=>{
   const id="12345678-1234-1234-1234-123456789abc",base="ovgwork://v1/"+id+"/revisions/7/vector/"+id;
-  expect(parseTile(base+"/3/2/1.mvt")).toMatchObject({revision:"7",z:3,x:2,y:1});
+  expect(parseTile(base+"/3/2/1.mvt")).toMatchObject({revision:"7",z:3,x:2,y:1,format:"mvt"});
+  expect(parseTile(base+"/3/2/1.mlt")).toMatchObject({revision:"7",z:3,x:2,y:1,format:"mlt"});
+  expect(()=>parseTile(base.replace("/vector/","/raster/")+"/3/2/1.mlt")).toThrow("INVALID_TILE_URI");
   for(const suffix of ["/3/8/1.mvt","/23/0/0.mvt","/03/2/1.mvt","/3/2/1.png","/3/2/1.mvt?x=1","/3/%32/1.mvt"])expect(()=>parseTile(base+suffix)).toThrow("INVALID_TILE_URI");
  });
 });
