@@ -4,7 +4,8 @@
 //! Requires a disposable migrated database (never live data):
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_RUNTIME_URL=postgres://openvietgis_runtime@...
 use ovg_storage::identity::{
-    authenticate_session, complete_oidc_login, ExternalIdentityClaims, OidcIdentityError,
+    authenticate_session, complete_oidc_link, complete_oidc_login, ExternalIdentityClaims,
+    OidcIdentityError,
 };
 use ovg_storage::identity_migration::{
     apply, dry_run, rollback, MigrationError, MigrationInput, SubjectMapping,
@@ -202,6 +203,90 @@ async fn issuer_migration_preserves_internal_user_and_rolls_back() {
     ));
     // Audit rows are platform-level; the runtime role cannot read them (RLS).
     // They are verified with the owner role in the qualification record.
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated migrated PostgreSQL database"]
+async fn rollback_rechecks_the_source_link_after_a_concurrent_unlink() {
+    use std::time::Duration;
+
+    assert_eq!(env("ISOLATED"), "1", "never run against production data");
+    let pool = DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+        .await
+        .unwrap();
+    let run = Uuid::new_v4().simple().to_string();
+    let source = format!("https://keycloak.spec085.test/realms/{run}");
+    let target = format!("https://idm.spec085.test/oauth2/openid/{run}");
+    let third = format!("https://backup.spec085.test/oauth2/openid/{run}");
+    let ctx = serde_json::json!({"tool": "spec085 concurrent rollback test"});
+    let (operator, _) = login(&pool, &source, "operator", true).await.unwrap();
+    let original = complete_oidc_login(&pool, &claims(&source, "old-subject"), 3600, true)
+        .await
+        .unwrap_or_else(|_| panic!("source login fixture failed"));
+    complete_oidc_link(
+        &pool,
+        original.user_id,
+        original.session_id,
+        &claims(&third, "third-subject"),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("third issuer link fixture failed"));
+    let request = input(&source, &target, &[("old-subject", "new-subject")]);
+    let plan = dry_run(&pool, &request).await.unwrap();
+    let receipt = apply(&pool, &request, operator, &plan.plan_digest, &ctx)
+        .await
+        .unwrap();
+    let migrated_link = receipt.linked[0].identity_link_id;
+    let (_, target_session) = login(&pool, &target, "new-subject", false).await.unwrap();
+
+    let mut source_unlink = pool.inner().begin().await.unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *source_unlink)
+        .await
+        .unwrap();
+    sqlx::query("SELECT set_config('openvietgis.actor_user_id', $1, true)")
+        .bind(original.user_id.to_string())
+        .execute(&mut *source_unlink)
+        .await
+        .unwrap();
+    let outcome: String = sqlx::query_scalar("SELECT identity.unlink_identity($1, $2)")
+        .bind(original.user_id)
+        .bind(original.identity_link_id)
+        .fetch_one(&mut *source_unlink)
+        .await
+        .unwrap();
+    assert_eq!(outcome, "unlinked");
+
+    let rollback_pool = pool.clone();
+    let task = tokio::spawn(async move { rollback(&rollback_pool, &receipt, operator, &ctx).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(pool.inner())
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("rollback must wait for the concurrent unlink transaction");
+    source_unlink.commit().await.unwrap();
+
+    let report = task.await.unwrap().unwrap();
+    assert_eq!(report.unlinked, 0);
+    assert_eq!(report.source_link_missing, [migrated_link]);
+    assert!(authenticate_session(&pool, &target_session).await.is_ok());
+    assert_eq!(
+        login(&pool, &third, "third-subject", false).await.unwrap().0,
+        original.user_id,
+    );
 }
 
 #[tokio::test]

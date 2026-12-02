@@ -596,6 +596,27 @@ pub async fn rollback(
         ..Default::default()
     };
     for link in &receipt.linked {
+        // Use the same user-row lock as identity.unlink_identity before
+        // checking for the surviving source link. A concurrent self-unlink
+        // may have removed it while this transaction was waiting.
+        let locked_user: Option<Uuid> = sqlx::query_scalar(
+            "SELECT u.id FROM identity.users AS u
+             WHERE u.id = $2 AND EXISTS (
+                 SELECT 1 FROM identity.identity_links
+                 WHERE id = $1 AND user_id = u.id AND issuer = $3 AND subject = $4
+             )
+             FOR NO KEY UPDATE OF u",
+        )
+        .bind(link.identity_link_id)
+        .bind(link.user_id)
+        .bind(&receipt.target_issuer)
+        .bind(&link.target_subject)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked_user.is_none() {
+            report.not_found.push(link.identity_link_id);
+            continue;
+        }
         // Only a link that still has the receipt's exact identity is eligible,
         // and only while the user keeps a source-issuer link to fall back on.
         let (matches, has_source): (bool, bool) = sqlx::query_as(
