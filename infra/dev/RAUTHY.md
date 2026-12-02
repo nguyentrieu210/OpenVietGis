@@ -21,6 +21,13 @@ Disable OPENVIETGIS_KANIDM_HEADLESS_ENABLED when switching the configured
 identity provider. The same OIDC login/callback, state, nonce, PKCE and
 issuer+subject authorization path is used for Rauthy.
 
+For a private CA in a local HTTPS rehearsal, add
+`development_loopback_ca_file` to the `rauthy` entry, pointing to the CA's
+PEM bundle. The Rust API uses it only in development or test when its bind
+address is loopback, and only for HTTPS requests to that issuer's exact
+loopback host and port. Browser access needs the test CA in the browser's
+own trust store.
+
 For a rehearsal with copied OpenVietGIS users, set `require_existing_link: true`
 on the `rauthy` provider before accepting sign-ins. Dry-run the reviewed
 issuer/subject mapping with the [identity migration tool](../../docs/integration/spec085-identity-migration.md)
