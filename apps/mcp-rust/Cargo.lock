@@ -673,6 +673,7 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "futures-core",
  "jsonwebtoken",
  "rand 0.8.8",
  "regex",
