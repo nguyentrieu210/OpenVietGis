@@ -28,9 +28,5 @@ base64 = "0.22"
 ring = "0.17"
 futures-core = "0.3"
 
-[dev-dependencies]
-rsa = "0.9"
-rand = "0.8"
-
 [profile.dev]
 debug = 0
