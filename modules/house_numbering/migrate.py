@@ -1,4 +1,8 @@
-"""Module-owned migration entry point with an independent Alembic version table."""
+"""Module-owned migration entry point with an independent Alembic version table.
+
+Alembic rollback/reference bridge (`ovg-migrate modules ... --engine alembic`). The default
+runtime is the native runner on migrations/sql; both use `alembic_version_house_numbering`.
+"""
 
 from __future__ import annotations
 

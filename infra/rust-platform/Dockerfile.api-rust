@@ -49,7 +49,9 @@ RUN --mount=type=cache,id=ovg-cargo-registry-rust185,target=/usr/local/cargo/reg
       *) echo "Unsupported Rust profile" >&2; exit 1 ;; \
     esac && install -D -m 0755 /src/target/release/openvietgis-api-rust /out/openvietgis-api-rust \
     && CARGO_TARGET_DIR=/src/target cargo build --locked --release --manifest-path crates/ovg-raster-worker/Cargo.toml \
-    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker
+    && install -m 0755 /src/target/release/ovg-raster-worker /out/ovg-raster-worker \
+    && CARGO_TARGET_DIR=/src/target cargo build --locked --release -p ovg-storage --bin ovg-migrate \
+    && install -m 0755 /src/target/release/ovg-migrate /out/ovg-migrate
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl sqlite3 libgdal32 python3-gdal python3-numpy python3-pil python3-pyshp fonts-dejavu-core python3-venv \
@@ -62,6 +64,12 @@ ENV OPENVIETGIS_CAD_PYTHON=/opt/ovg-cad-venv/bin/python3
 ENV OPENVIETGIS_VECTOR_CODEC_PYTHON=/opt/ovg-cad-venv/bin/python3
 COPY --from=build /out/openvietgis-api-rust /usr/local/bin/openvietgis-api-rust
 COPY --from=build /out/ovg-raster-worker /usr/local/bin/ovg-raster-worker
+# Native migration runner (SPEC 085): the release `migrate` service runs this image with
+# `ovg-migrate`; it reads the pinned SQL histories below, never Python/Alembic.
+COPY --from=build /out/ovg-migrate /usr/local/bin/ovg-migrate
+COPY apps/api/migrations/sql /app/apps/api/migrations/sql
+COPY modules/house_numbering/manifest.json /app/modules/house_numbering/manifest.json
+COPY modules/house_numbering/migrations/sql /app/modules/house_numbering/migrations/sql
 USER openvietgis
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/openvietgis-api-rust"]

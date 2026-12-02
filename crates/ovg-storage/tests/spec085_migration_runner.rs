@@ -1,17 +1,22 @@
 //! SPEC 085 lane 02 native migration runner qualification. UNVERIFIED: written, never run.
 //!
-//! `lock_matches_sql_and_python` needs only the repository files. The database test needs a
+//! The tests without `#[ignore]` need only the repository files. The database test needs a
 //! DISPOSABLE empty database that already has the `openvietgis_runtime` role and PostGIS
 //! available (never live data):
 //! OVG085_TEST_ISOLATED=1 OVG085_TEST_MIGRATION_URL=postgres://owner@host/scratch
 //! cargo test -p ovg-storage --test spec085_migration_runner -- --ignored
 use std::path::PathBuf;
 
-use ovg_storage::migrations::{run, Direction, Lock, RevisionSet, Target};
+use ovg_storage::migrations::modules::{discover, require_core_contract, version_table};
+use ovg_storage::migrations::{load_verified, run, Direction, Lock, RevisionSet, Target};
 use sqlx::{Connection, PgConnection};
 
 fn sql_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/api/migrations/sql")
+}
+
+fn modules_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules")
 }
 
 #[test]
@@ -22,9 +27,90 @@ fn lock_matches_sql_and_python() {
     lock.verify(&set).expect("SQL files match the lock");
     lock.verify_python(&dir.join("../versions"))
         .expect("Alembic sources match the lock");
-    assert_eq!(set.heads(), vec!["0067_data_branches"]);
-    for id in ["0066_region_management", "0067_data_branches"] {
+    // One head, at or after 0068 (a later revision, e.g. project publish/clone/lineage,
+    // may be appended; its SQL pair and lock entry come from `alembic_to_sql.mjs`).
+    let heads = set.heads();
+    assert_eq!(heads.len(), 1, "exactly one head: {heads:?}");
+    for id in [
+        "0066_region_management",
+        "0067_data_branches",
+        "0068_branch_review_lifecycle",
+    ] {
         assert!(set.get(id).is_some(), "{id} must be present");
+    }
+    assert!(set.descends_from(heads[0], "0068_branch_review_lifecycle"));
+    // The release candidate migrates natively by default; Alembic is the explicit bridge.
+    assert_eq!(lock.default_engine, "native");
+}
+
+/// The real Alembic graph, including the 0029-0038 branches and the 0063 merge.
+#[test]
+fn fresh_database_order_is_topological_and_follows_the_alembic_walk() {
+    let (set, _) = load_verified(&sql_dir()).expect("verified history");
+    let order = set.ids_in_order();
+    assert_eq!(
+        order
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        order.len()
+    );
+    let at = |id: &str| {
+        order
+            .iter()
+            .position(|x| x == id)
+            .unwrap_or_else(|| panic!("{id} missing"))
+    };
+    // Parents always come first (merge points included).
+    for id in order {
+        let revision = set.get(id).expect("revision");
+        for parent in &revision.down {
+            assert!(at(parent) < at(id), "{parent} must precede {id}");
+        }
+    }
+    assert_eq!(
+        order.first().map(String::as_str),
+        Some("0001_foundation_sample")
+    );
+    assert_eq!(order.last().map(String::as_str), Some(set.heads()[0]));
+    // The 0063 merge follows both of its parents.
+    assert!(at("0062_etl_job_delegations") < at("0063_merge_0052_0062"));
+    assert!(at("0052_relation_write_scope") < at("0063_merge_0052_0062"));
+    // Alembic finishes one branch before starting the next (pinned from its
+    // _topological_sort over this graph, not from the order of the files): the
+    // chat/collaboration branch is applied contiguously before the CAD branch, and the
+    // 0052 relation-scope branch after the plugin chain it forked alongside.
+    assert!(at("0029_team_chat_tasks") < at("0030_collaboration_realtime"));
+    assert!(at("0030_collaboration_realtime") < at("0031_spatial_presence_events"));
+    assert!(at("0031_spatial_presence_events") < at("0029_cad_documents"));
+    assert!(at("0062_etl_job_delegations") < at("0052_relation_write_scope"));
+    // The planner uses the same order for a fresh database and records each head change.
+    let plan = set
+        .plan_upgrade(&Default::default(), &Target::Head)
+        .expect("plan");
+    let planned: Vec<&str> = plan.steps.iter().map(|s| s.revision.as_str()).collect();
+    assert_eq!(
+        planned,
+        order.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        plan.after.iter().map(String::as_str).collect::<Vec<_>>(),
+        set.heads()
+    );
+}
+
+#[test]
+fn modules_have_a_verified_history_on_their_own_version_table() {
+    let found = discover(&modules_dir()).expect("discover modules");
+    let keys: Vec<&str> = found.iter().map(|m| m.key.as_str()).collect();
+    assert!(keys.contains(&"house_numbering"), "{keys:?}");
+    for module in &found {
+        assert_eq!(module.version_table, version_table(&module.key));
+        let (set, lock) = load_verified(&module.dir).expect("module history matches its lock");
+        assert_eq!(lock.default_engine, "native");
+        lock.verify_python(&module.dir.join("../versions"))
+            .expect("module Alembic sources match the lock");
+        assert_eq!(set.heads().len(), 1, "{} has one head", module.key);
     }
 }
 
@@ -52,12 +138,57 @@ async fn upgrade_head_then_downgrade_base_in_one_transaction_each() {
     let up = run(&mut conn, &set, table, Direction::Up, &Target::Head, true)
         .await
         .expect("upgrade");
-    assert_eq!(up.plan.after.iter().map(String::as_str).collect::<Vec<_>>(), set.heads());
+    assert_eq!(
+        up.plan.after.iter().map(String::as_str).collect::<Vec<_>>(),
+        set.heads()
+    );
 
     let again = run(&mut conn, &set, table, Direction::Up, &Target::Head, true)
         .await
         .expect("idempotent re-run");
     assert!(again.plan.steps.is_empty());
+
+    // The House Numbering module on top of the migrated Core, on a scratch version table.
+    require_core_contract(&mut conn)
+        .await
+        .expect("Core extension contract after upgrade");
+    let module = discover(&modules_dir())
+        .expect("discover modules")
+        .into_iter()
+        .find(|m| m.key == "house_numbering")
+        .expect("house_numbering module");
+    let (module_set, _) = load_verified(&module.dir).expect("module history");
+    let module_table = "ovg085_runner_test_version_hn";
+    let hn_up = run(
+        &mut conn,
+        &module_set,
+        module_table,
+        Direction::Up,
+        &Target::Head,
+        true,
+    )
+    .await
+    .expect("module upgrade");
+    assert_eq!(
+        hn_up
+            .plan
+            .after
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        module_set.heads()
+    );
+    let hn_down = run(
+        &mut conn,
+        &module_set,
+        module_table,
+        Direction::Down,
+        &Target::Base,
+        true,
+    )
+    .await
+    .expect("module downgrade");
+    assert!(hn_down.plan.after.is_empty());
 
     let down = run(&mut conn, &set, table, Direction::Down, &Target::Base, true)
         .await

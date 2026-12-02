@@ -9,8 +9,9 @@ unique source/run/attempt tags, attaches BuildKit provenance and SBOM, and emits
 a manifest containing digest references. It does not deploy. Configure registry
 package access separately; a registry write permission failure blocks the run.
 Use the full Rust profile for the Rust-live API; core-only remains the default
-for the historical hybrid staging fixture. The Python migration image is still
-required. This workflow is not a replacement for existing CI or release gates.
+for the historical hybrid staging fixture. The migrate role is built from the same
+Rust Dockerfile and runs the native `ovg-migrate` runner (Core, then official
+modules); the Python/Alembic image is no longer part of the release set. This workflow is not a replacement for existing CI or release gates.
 
 ## Exact candidate / same image for staging and deployment
 Obtain the receipt from the trusted GitHub Actions run for the independently
@@ -104,9 +105,10 @@ docker compose -p "$STAGING_PROJECT" --env-file "$STAGING_ENV" \\
     --repository "$repo" --candidate "$SHA" --format verify-compose
 ```
 
-Use only a synthetic or authorized isolated database. The Python migration
-role still needs the SQLAlchemy runtime URL and distinct migration owner URL;
-the Rust API receives only the SQLx restricted runtime URL. Identity/TLS,
+Use only a synthetic or authorized isolated database. The native migration
+role (`ovg-migrate`) needs a distinct migration owner URL
+(`MIGRATION_DATABASE_URL`, a `postgresql://` or legacy `postgresql+psycopg://`
+URL, never the restricted runtime role); the Rust API receives only the SQLx restricted runtime URL. Identity/TLS,
 optional email provider configuration and backup/restore remain operator
 gates. Verify all four local digests before any authorized staging start.
 Public nginx rejects the metrics endpoint; scrape the private API endpoint

@@ -31,8 +31,8 @@ jobs:
             dockerfile: infra/prod/Dockerfile.web
             args: ''
           - role: migrate
-            dockerfile: infra/prod/Dockerfile.api
-            args: ''
+            dockerfile: infra/rust-platform/Dockerfile.api-rust
+            args: OVG_RUST_PROFILE=full
           - role: postgres
             dockerfile: infra/prod/Dockerfile.postgres
             args: ''

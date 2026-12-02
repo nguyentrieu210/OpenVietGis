@@ -1,7 +1,7 @@
 -- revision: 0046_map_display_config
 -- down_revision: 0045_postgis_bbox_leakproof
 -- Converted from versions/0046_map_display_config.py upgrade() (_BASE with the group/display extension). UNVERIFIED.
-CREATE OR REPLACE FUNCTION maps.valid_configuration(v jsonb) RETURNS boolean
+        CREATE OR REPLACE FUNCTION maps.valid_configuration(v jsonb) RETURNS boolean
         LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
         DECLARE item jsonb; s jsonb; p jsonb; ids uuid[] := ARRAY[]::uuid[]; ident uuid;
         BEGIN
@@ -26,35 +26,7 @@ CREATE OR REPLACE FUNCTION maps.valid_configuration(v jsonb) RETURNS boolean
                         OR cardinality(string_to_array(item->>'group','/')) > 4
                         OR EXISTS (SELECT 1 FROM
                             unnest(string_to_array(item->>'group','/')) AS parts(part)
-                            WHERE part = '' OR part ~ '^[[:space:]]|[[:space:]] (item->>'layer_id')::uuid;
-                IF ident=ANY(ids) THEN RETURN false; END IF;
-                ids := array_append(ids,ident);
-                s:=item->'style';
-                IF jsonb_typeof(s)<>'object'
-                    OR NOT s ?& ARRAY['color','opacity','width','radius']
-                    OR s-ARRAY['color','opacity','width','radius']<>'{}'::jsonb
-                    OR jsonb_typeof(s->'color')<>'string'
-                    OR (s->>'color') !~ '^#[0-9A-F]{6}$'
-                    OR NOT maps.valid_number(s->'opacity',0,1)
-                    OR NOT maps.valid_number(s->'width',1,12)
-                    OR NOT maps.valid_number(s->'radius',2,20)
-                THEN RETURN false; END IF;
-            END LOOP;
-            p:=v->'default_viewpoint';
-            IF p='null'::jsonb THEN RETURN true; END IF;
-            RETURN COALESCE(
-                jsonb_typeof(p)='object'
-                AND p ?& ARRAY['longitude','latitude','zoom','bearing','pitch','crs']
-                AND p-ARRAY['longitude','latitude','zoom','bearing','pitch','crs']='{}'::jsonb
-                AND maps.valid_number(p->'longitude',-180,180)
-                AND maps.valid_number(p->'latitude',-85.05112878,85.05112878)
-                AND maps.valid_number(p->'zoom',0,22)
-                AND maps.valid_number(p->'bearing',-180,180)
-                AND maps.valid_number(p->'pitch',0,60)
-                AND p->'crs'='4326'::jsonb,false);
-        EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range
-            THEN RETURN false;
-        END $$;)
+                            WHERE part = '' OR part ~ '^[[:space:]]|[[:space:]]$')
                     THEN RETURN false; END IF;
                 END IF;
                 IF item ? 'display' THEN

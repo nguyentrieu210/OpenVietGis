@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "default_engine": "alembic",
+  "default_engine": "native",
   "revisions": {
     "0001_foundation_sample": {
       "python": "0001_foundation_sample.py",
@@ -329,7 +329,7 @@
     "0046_map_display_config": {
       "python": "0046_map_display_config.py",
       "python_sha256": "1d3d273b32492e4da0f911466564b2144130716fdba03b98f10086636aca6338",
-      "up_sha256": "adee942e30f0036d26439a4274c21422adbfb960a640a44ceede71114b18a554",
+      "up_sha256": "dbd20fb3b263564c5afba0971bbb151f33c32604e872e3db7dedf30ccdbc7d52",
       "down_sha256": "0c64680c0bb24af6147ca95fad826a26408b5864c3989117ecbee2503d83dbfe"
     },
     "0047_processing_overlay": {
