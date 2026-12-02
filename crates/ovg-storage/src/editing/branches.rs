@@ -383,13 +383,11 @@ impl EditScope<'_> {
             return Err(EditError::detail(422, "source is not editable"));
         }
         if content != expected_current_content_revision {
-            return Err(
-                EditError::conflict(
-                    "BRANCH_TARGET_ADVANCED",
-                    "the source changed since it was compared; compare again",
-                )
-                .with_details(json!({"current_content_revision": content})),
-            );
+            return Err(EditError::conflict(
+                "BRANCH_TARGET_ADVANCED",
+                "the source changed since it was compared; compare again",
+            )
+            .with_details(json!({"current_content_revision": content})));
         }
         if b.base_content_revision == content {
             return Ok(json!({"id": branch, "draft_revision": b.draft_revision,
@@ -411,15 +409,13 @@ impl EditScope<'_> {
             .conflict_rebase(b.source_id, &b.base_content_revision, &ops)
             .await?;
         if report["has_conflicts"].as_bool() != Some(false) {
-            return Err(
-                EditError::conflict(
-                    "BRANCH_REBASE_CONFLICT",
-                    "the branch conflicts with intervening changes; resolve them in the draft",
-                )
-                .with_details(json!({"current_content_revision": content,
+            return Err(EditError::conflict(
+                "BRANCH_REBASE_CONFLICT",
+                "the branch conflicts with intervening changes; resolve them in the draft",
+            )
+            .with_details(json!({"current_content_revision": content,
                                      "conflicts": report["conflicts"],
-                                     "draft_preserved": true})),
-            );
+                                     "draft_preserved": true})));
         }
         // Geometry/topology and constraint proof of the unchanged draft.
         self.prove_features_rebase(
@@ -518,8 +514,10 @@ impl EditScope<'_> {
             Utc::now(),
         )
         .await?;
-        Ok(json!({"id": branch, "review_status": "pending", "reviewer_user_id": reviewer,
-                  "draft_revision": expected_draft_revision}))
+        Ok(
+            json!({"id": branch, "review_status": "pending", "reviewer_user_id": reviewer,
+                  "draft_revision": expected_draft_revision}),
+        )
     }
 
     /// The assigned reviewer decides on the exact draft; an approval records
@@ -674,7 +672,10 @@ impl EditScope<'_> {
         let b = self.load_branch(branch, true).await?;
         self.require_owner_or_manager(&b).await?;
         if !matches!(b.status.as_str(), "closed" | "rejected") {
-            return Err(EditError::detail(409, "only a closed or rejected branch reopens"));
+            return Err(EditError::detail(
+                409,
+                "only a closed or rejected branch reopens",
+            ));
         }
         let (_, _, lifecycle) = self.branch_source(b.source_id).await?;
         if lifecycle != "active" {
@@ -711,7 +712,10 @@ impl EditScope<'_> {
         let b = self.load_branch(branch, true).await?;
         self.require_owner_or_manager(&b).await?;
         if b.status == "open" {
-            return Err(EditError::detail(409, "close or merge the branch before archiving"));
+            return Err(EditError::detail(
+                409,
+                "close or merge the branch before archiving",
+            ));
         }
         sqlx::query(
             "UPDATE editing.data_branches SET archived_at=COALESCE(archived_at, now()),
@@ -753,7 +757,12 @@ impl EditScope<'_> {
         if b.status != "open" {
             return Err(EditError::detail(409, "branch is not open"));
         }
-        if !self.eligible().await?.iter().any(|(id, _)| *id == new_owner) {
+        if !self
+            .eligible()
+            .await?
+            .iter()
+            .any(|(id, _)| *id == new_owner)
+        {
             return Err(EditError::validation(
                 "INVALID_OWNER",
                 "the new owner must have current unrestricted project edit eligibility",
@@ -934,11 +943,8 @@ mod tests {
 
     #[test]
     fn reviewed_branch_merges_only_with_a_current_approval() {
-        let (owner, reviewer, stranger) = (
-            Uuid::from_u128(1),
-            Uuid::from_u128(2),
-            Uuid::from_u128(9),
-        );
+        let (owner, reviewer, stranger) =
+            (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(9));
         let b = branch();
         assert!(review_gate(&b, owner, false).is_ok());
         assert!(review_gate(&b, reviewer, false).is_ok());

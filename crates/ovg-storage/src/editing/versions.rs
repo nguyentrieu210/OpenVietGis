@@ -97,7 +97,10 @@ impl EditScope<'_> {
                 Some(r) => (
                     Some(r.try_get::<Uuid, _>("changeset_id").map_err(db_error)?),
                     Some(r.try_get::<String, _>("last_op").map_err(db_error)?),
-                    Some(r.try_get::<String, _>("content_revision").map_err(db_error)?),
+                    Some(
+                        r.try_get::<String, _>("content_revision")
+                            .map_err(db_error)?,
+                    ),
                     r.try_get::<i64, _>("generation").map_err(db_error)?,
                 ),
                 None => (None, None, None, 0),

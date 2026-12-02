@@ -100,7 +100,9 @@ impl Fixture {
             Box::pin(async move {
                 match policy {
                     Some("independent-features-v1") => {
-                        scope.commit_changeset_rebase_features_v1(source, request).await
+                        scope
+                            .commit_changeset_rebase_features_v1(source, request)
+                            .await
                     }
                     Some(_) => {
                         scope

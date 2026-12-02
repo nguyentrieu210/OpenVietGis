@@ -243,7 +243,10 @@ pub async fn update(
     let Some((revision, status)) = current else {
         return Err(EditError::detail(404, "region not found"));
     };
-    type Window = (Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>);
+    type Window = (
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
     let (valid_from, valid_until): Window = sqlx::query_as(
         "SELECT valid_from, valid_until FROM gis_access.regions
          WHERE organization_id=$1 AND project_id=$2 AND id=$3",
