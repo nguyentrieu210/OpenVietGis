@@ -207,6 +207,15 @@ fn samples(idat: &[u8], depth: usize, channels: usize, interlaced: bool) -> Resu
 /// Decode a 256x256 PNG whose chunks already passed `check_chunks` to RGBA
 /// with Pillow `convert("RGBA")` semantics (verified pixel-exact against a
 /// Pillow 13 oracle for every legal depth/colour type, Adam7 and tRNS).
+/// Shortest gray (2) or RGB (6) tRNS Pillow accepts ("Truncated tRNS chunk").
+fn trns_min(color: u8) -> usize {
+    if color == 0 {
+        2
+    } else {
+        6
+    }
+}
+
 fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
     let ihdr = chunks[0].data;
     let (depth, color) = (ihdr[8], ihdr[9]);
@@ -241,7 +250,7 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             // length-checked, even when a later one replaces it.
             (0, b"PLTE") => palette = Some(chunk.data),
             (0, b"tRNS") => {
-                if matches!(color, 0 | 2) && chunk.data.len() < if color == 0 { 2 } else { 6 } {
+                if matches!(color, 0 | 2) && chunk.data.len() < trns_min(color) {
                     return Err(unavailable());
                 }
                 trns = Some(chunk.data);
@@ -275,7 +284,7 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             if let Some(t) = trns {
                 // Pillow reads the first two (gray) or six (RGB) bytes and
                 // rejects a shorter chunk as "Truncated tRNS chunk" (502).
-                if t.len() < if color == 0 { 2 } else { 6 } {
+                if t.len() < trns_min(color) {
                     return Err(unavailable());
                 }
                 key = Some(match color {
