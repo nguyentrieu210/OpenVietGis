@@ -57,3 +57,34 @@ Evidence. The harness is `tests/rust-parity/e10_dxf_compat_oracle.py`. It drives
 Unit tests in `cad_import::records::tests` cover the collapse and owner rules and 13 malformed structures that must stay on the reference decoder. `cargo test -p openvietgis-api-rust --lib`: 216 passed. `--test spec085_cad_delta_cli`: 5 passed.
 
 Not verified: drawings saved by AutoCAD/BricsCAD/QGIS (the fixtures are ezdxf-generated), DXF versions other than R2010, Linux, HTTP/PostGIS workflow. The compatibility adapter is still required for the remaining deferred structures and for non-orthogonal placement receipts.
+
+## General placement receipts: root cause and removal of the orthogonal gate (2026-12-02)
+
+This supersedes the conservative gate described above, which allowed only integer-metre, unit-scale, orthogonal control grids natively.
+
+**Root cause of the receipt drift.** The placement receipt (inspection and preview fingerprints) hashes the reference's float results. The project pins Python ≥ 3.13, and three operations there differ from what the Rust kernel computed:
+- `sum()` of floats uses Neumaier compensated summation (since 3.12). This feeds the origin, the translation and the RMSE.
+- `math.hypot` uses CPython's own `vector_norm`: power-of-two scaling, exact FMA squares and sums, one differential correction. This feeds the scale.
+- `math.dist` uses the same `vector_norm`. This feeds the residuals and the radius checks.
+
+Rust used naive summation and libm `hypot`. The remaining operations (`cos/sin/atan2/sqrt`) resolve to the same platform libm on both sides, and the formula order already matched. On integer orthogonal grids all three are exact, which is why only that profile qualified.
+
+**Fix.** `crates/ovg-core/src/cad_placement.rs` now has exact ports `py_sum` and `py_hypot`, used for the origin, translation, scale, residuals, RMSE and radius checks. Unit test `cpython_hypot_and_sum_are_bit_exact` compares bit patterns with CPython 3.13.18: 17 `hypot` cases, 12 of them chosen where CPython differs from `sqrt(x²+y²)`, and 8 sums chosen where it differs from naive addition. `receipt_compatible_profile()` and its two call sites (placed inspection and both draft profiles) are removed.
+
+**Evidence.** `tests/rust-parity/e10_dxf_compat_oracle.py` now also requires the placed `inspection_fingerprint` and both drafts' `preview_fingerprint` to be identical, not just close.
+
+| Placement profiles (all four operations) | Result |
+| --- | --- |
+| 3 orthogonal integer-grid profiles | identical |
+| Rotations of 23.7°, -17.3°, 13.5° (13.5° with VN-2000 paired controls) | identical receipts |
+| Scale 1.0031; scale 0.9987 with 0.013 m control noise; VN-2000 at -44.4° with scale 1.0007 and 0.021 m noise | identical receipts |
+| Whole harness (with the 51 structural drawings) | 60/60 |
+
+Control run: with the helpers switched back to libm `hypot` and naive `sum`, 3 of the 6 non-orthogonal profiles produce a different fingerprint. That is the drift seen earlier, so the harness detects it. The CLI test `arbitrary_rotation_reproduces_the_reference_receipt_natively` pins fingerprint `9de93b23…4f53`, computed by the unmodified Python driver on the same request bytes.
+
+Test runs: `cargo test -p ovg-core -p openvietgis-api-rust --lib`: 12 + 216 passed. `--test spec085_cad_delta_cli`: 5 passed.
+
+**Limits.**
+- The Python reference and the native child each call the host's libm for `cos/sin/atan2`. Receipts are therefore compared on the same platform, and receipts persisted by one platform's runtime are not claimed to match another platform's bit for bit (true before this change too).
+- Linux has not been run.
+- The compatibility adapter remains for the structural deferrals listed in the previous section and for native polyline vertex-cardinality changes.

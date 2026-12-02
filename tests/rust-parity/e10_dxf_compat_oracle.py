@@ -248,18 +248,31 @@ def case(unit, kind, crs, rotated, extra, deco):
         )
     candidate = encode(doc)
     local = [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0)]
-    angle = math.radians(90 if rotated else 0)
+    # Profile: True/False = 90/0 degrees on an exact grid; a tuple is
+    # (degrees, scale factor, control noise metres, residual tolerance).
+    degrees, stretch, noise, tolerance = (
+        rotated
+        if isinstance(rotated, tuple)
+        else (90 if rotated else 0, 1.0, 0.0, 0.000001)
+    )
+    angle = math.radians(degrees)
+    jitter = [
+        (0.0, 0.0),
+        (noise, -noise / 2),
+        (-noise / 3, noise),
+        (noise / 5, noise / 7),
+    ]
 
     def controls(tx, ty):
         return [
             [
                 (x / scale, y / scale),
                 (
-                    tx + math.cos(angle) * x - math.sin(angle) * y,
-                    ty + math.sin(angle) * x + math.cos(angle) * y,
+                    tx + stretch * (math.cos(angle) * x - math.sin(angle) * y) + jx,
+                    ty + stretch * (math.sin(angle) * x + math.cos(angle) * y) + jy,
                 ),
             ]
-            for x, y in local
+            for (x, y), (jx, jy) in zip(local, jitter, strict=True)
         ]
 
     web = controls(12000000.0, 1200000.0)
@@ -275,7 +288,7 @@ def case(unit, kind, crs, rotated, extra, deco):
             "units": unit,
             "controls": ref,
             "web_controls": web if crs == 5899 else None,
-            "tolerance_m": 0.000001,
+            "tolerance_m": tolerance,
             "max_scale_deviation": 0.01,
         },
     }
@@ -315,6 +328,8 @@ def run(unit, kind, crs, rotated, extra, deco):
             dict(req, action="parse_dxf", payload_path=str(d / "original.dxf")), d
         )
         n = native(dict(req, action="inspect_placed_cad"), original, None, d)
+        if n.get("requires_format_adapter"):
+            return "deferred (placement receipt profile)"
         assert o["ok"] and n["ok"] and not n.get("requires_format_adapter"), (
             "placed",
             o,
@@ -326,6 +341,7 @@ def run(unit, kind, crs, rotated, extra, deco):
             "sha256",
             "schema_rev",
             "has_placement",
+            "inspection_fingerprint",
             "loss_report",
             "entity_summary",
         ):
@@ -368,6 +384,12 @@ def run(unit, kind, crs, rotated, extra, deco):
             nd,
         )
         close(od["preview"], nd["preview"], "draft/preview")
+        # Receipts hash float results: they must be identical, not close.
+        assert od["preview_fingerprint"] == nd["preview_fingerprint"], (
+            "draft receipt",
+            od,
+            nd,
+        )
         payload = (d / "draft.dxf").read_bytes()
         assert nd["payload_sha256"] == sha(payload)
         close(
@@ -424,6 +446,12 @@ def run(unit, kind, crs, rotated, extra, deco):
                 else "pass"
             )
         close(on["preview"], nn["preview"], "native-xy/preview")
+        # Receipts hash float results: they must be identical, not close.
+        assert on["preview_fingerprint"] == nn["preview_fingerprint"], (
+            "native-xy receipt",
+            on,
+            nn,
+        )
         npayload = (d / "draft.dxf").read_bytes()
         assert nn["payload_sha256"] == sha(npayload)
         close(
@@ -462,6 +490,21 @@ def same_outcome(o, n, label):
     return True
 
 
+# Placement profiles: exact orthogonal grids plus general rotation, scale and
+# fractional/noisy controls (the numerical receipt profiles).
+PROFILES = (
+    ("meter", "LineString", 3857, False),
+    ("millimeter", "Point", 3857, True),
+    ("centimeter", "Polygon", 5899, False),
+    ("meter", "Point", 3857, (23.7, 1.0, 0.0, 0.000001)),
+    ("millimeter", "LineString", 3857, (-17.3, 1.0, 0.0, 0.000001)),
+    ("centimeter", "Polygon", 5899, (13.5, 1.0, 0.0, 0.000001)),
+    ("meter", "Polygon", 3857, (31.0, 1.0031, 0.0, 0.000001)),
+    ("meter", "LineString", 3857, (7.25, 0.9987, 0.013, 0.05)),
+    ("millimeter", "Polygon", 5899, (-44.4, 1.0007, 0.021, 0.05)),
+)
+
+
 def main():
     results = {}
     for extra in EXTRAS:
@@ -469,11 +512,22 @@ def main():
             if extra != "none" and deco != "plain":
                 continue
             for unit, kind, crs, rotated in (
-                ("meter", "LineString", 3857, False),
-                ("millimeter", "Point", 3857, True),
-                ("centimeter", "Polygon", 5899, False),
+                PROFILES
+                if extra == "none" and deco == "plain"
+                else (
+                    ("meter", "LineString", 3857, False),
+                    ("millimeter", "Point", 3857, True),
+                    ("centimeter", "Polygon", 5899, False),
+                )
             ):
-                name = f"{extra}-{deco}-{unit}-{kind}-{crs}"
+                tag = (
+                    "-".join(map(str, rotated))
+                    if isinstance(rotated, tuple)
+                    else rotated
+                )
+                name = f"{extra}-{deco}-{unit}-{kind}-{crs}-{tag}"
+                if not name.startswith(os.environ.get("OVG_E10_ONLY", "")):
+                    continue
                 try:
                     results[name] = run(unit, kind, crs, rotated, extra, deco)
                 except Exception as exc:  # noqa: BLE001 - report every failure

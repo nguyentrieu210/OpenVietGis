@@ -269,7 +269,7 @@ fn native_polyline_cardinality_change_is_explicit_compatibility_not_partial_expo
 }
 
 #[test]
-fn arbitrary_rotation_retains_compatibility_without_emitting_a_changed_receipt() {
+fn arbitrary_rotation_reproduces_the_reference_receipt_natively() {
     let w = Work::new();
     let original = drawing(&[entity("A1", 1.), entity("B2", 4.)]);
     let mut req = placed_request();
@@ -280,15 +280,33 @@ fn arbitrary_rotation_retains_compatibility_without_emitting_a_changed_receipt()
         .map(|[x, y]| [[x, y], [100. + cos * x - sin * y, 200. + sin * x + cos * y]])
         .collect();
     req["georef"]["controls"] = json!(controls);
-    let (_, result) = w.run(&req, &original, b"unused");
-    assert_eq!(result.unwrap(), json!({"requires_format_adapter":true}));
-    let (_, base) = w.run(&placed_request(), &original, b"unused");
-    let mut summary = base.unwrap()["entity_summary"].clone();
-    summary["placement"]["controls"] = json!(controls);
+    let (meta, report) = w.run(&req, &original, b"unused");
+    assert_eq!(meta["ok"], true);
+    let report = report.unwrap();
+    // Computed by the unmodified Python reference driver (CPython 3.13) on
+    // these exact request bytes; the kernel reproduces its sum()/hypot().
+    assert_eq!(
+        report["inspection_fingerprint"],
+        "9de93b23da746a4840a4b29bb0636cc520a369431421e9cfffed7de17eb54f53"
+    );
+    assert_eq!(
+        report["entity_summary"]["placement"]["scale"],
+        json!(1.0000000000000004)
+    );
     for profile in ["derived-local-dxf-v1", "native-xy-dxf-v1"] {
-        let req = draft_request(&original, summary.clone(), projected(3.), profile);
-        let (_, result) = w.run(&req, &original, b"unused");
-        assert_eq!(result.unwrap(), json!({"requires_format_adapter":true}));
-        assert!(!w.0.join("draft.dxf").exists());
+        let req = draft_request(
+            &original,
+            report["entity_summary"].clone(),
+            projected(3.),
+            profile,
+        );
+        let (meta, data) = w.run(&req, &original, b"unused");
+        assert_eq!(meta["ok"], true, "{profile}");
+        let data = data.unwrap();
+        let payload = fs::read(w.0.join("draft.dxf")).unwrap();
+        assert_eq!(
+            data["payload_sha256"],
+            hex::encode(Sha256::digest(&payload))
+        );
     }
 }

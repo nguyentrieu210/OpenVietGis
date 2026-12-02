@@ -54,12 +54,8 @@ impl PlacedInspect {
                 "Unsupported control-point placement profile",
             ));
         }
-        // The old inspection receipt hashes every floating-point fit field.
-        // Keep the compatibility implementation for numerical profiles whose
-        // exact legacy receipt parity has not been demonstrated.
-        if !fitted.receipt_compatible_profile() {
-            return Ok(json!({"requires_format_adapter":true}));
-        }
+        // The inspection receipt hashes every floating-point fit field; the
+        // kernel reproduces the reference's CPython sum/hypot bit for bit.
         let mut report = match self.inspect.inspect(bytes, true) {
             Ok(value) => value,
             Err(CadError::Compatibility) => return Ok(json!({"requires_format_adapter":true})),
