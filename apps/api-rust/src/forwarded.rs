@@ -21,24 +21,25 @@ impl TrustedProxies {
         Self::parse("127.0.0.0/8,::1")
     }
 
-    /// Parse IPs or CIDRs. An invalid entry is dropped, so a typo trusts less, never more.
+    /// Parse IPs or CIDRs. An invalid entry is dropped (and logged by position, never by
+    /// value), so a typo trusts less, never more.
     #[must_use]
     pub fn parse(list: &str) -> Self {
-        let entries = list
+        let mut entries = Vec::new();
+        for (index, entry) in list
             .split(',')
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
-            .filter_map(|entry| {
-                let (address, prefix) = match entry.split_once('/') {
-                    Some((address, prefix)) => (address, Some(prefix.parse::<u8>().ok()?)),
-                    None => (entry, None),
-                };
-                let address = address.parse::<IpAddr>().ok()?.to_canonical();
-                let max = if address.is_ipv4() { 32 } else { 128 };
-                let prefix = prefix.unwrap_or(max);
-                (prefix <= max).then_some((address, prefix))
-            })
-            .collect();
+            .enumerate()
+        {
+            match parse_entry(entry) {
+                Some(parsed) => entries.push(parsed),
+                None => tracing::warn!(
+                    position = index + 1,
+                    "ignoring invalid OPENVIETGIS_TRUSTED_PROXIES entry"
+                ),
+            }
+        }
         Self(entries)
     }
 
@@ -57,6 +58,17 @@ impl TrustedProxies {
             _ => false,
         })
     }
+}
+
+fn parse_entry(entry: &str) -> Option<(IpAddr, u8)> {
+    let (address, prefix) = match entry.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix.parse::<u8>().ok()?)),
+        None => (entry, None),
+    };
+    let address = address.parse::<IpAddr>().ok()?.to_canonical();
+    let max = if address.is_ipv4() { 32 } else { 128 };
+    let prefix = prefix.unwrap_or(max);
+    (prefix <= max).then_some((address, prefix))
 }
 
 impl Default for TrustedProxies {
@@ -121,6 +133,21 @@ mod tests {
         assert!(!trusted.contains(ip("172.29.86.1")));
         assert!(!trusted.contains(ip("10.0.0.1")));
         assert!(TrustedProxies::parse("").0.is_empty());
+    }
+
+    #[test]
+    fn invalid_entries_are_dropped_one_by_one() {
+        assert_eq!(parse_entry("10.0.0.0/40"), None);
+        assert_eq!(parse_entry("bogus"), None);
+        assert_eq!(parse_entry("10.0.0.0/x"), None);
+        assert_eq!(parse_entry("10.0.0.1"), Some((ip("10.0.0.1"), 32)));
+        // Two bad entries between good ones leave exactly the good ones.
+        assert_eq!(
+            TrustedProxies::parse("1.1.1.1, nope, 2.2.2.2/33, 3.3.3.3")
+                .0
+                .len(),
+            2
+        );
     }
 
     #[test]
