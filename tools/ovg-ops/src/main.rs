@@ -9,6 +9,7 @@
 mod args;
 mod ci_focus;
 mod fsutil;
+mod navigation;
 mod release;
 mod release_gate;
 mod repo_gates;
@@ -29,6 +30,7 @@ commands (Python script replaced):
   check-architecture     tools/check_architecture.py
   check-secret-surfaces  tools/check_secret_surfaces.py
   check-tenant-timing    tools/check_tenant_timing.py
+  navigation-smoke       infra/navigation/smoke.py
   check-release-gate     tools/check_release_gate.py
   ci-focus               tools/ci_focus.py";
 
@@ -45,6 +47,7 @@ fn dispatch(command: &str, rest: &[String]) -> Option<i32> {
         "check-tenant-timing" => timing::run(rest),
         "check-release-gate" => release_gate::run(rest),
         "ci-focus" => ci_focus::run(rest),
+        "navigation-smoke" => navigation::run(rest),
         _ => return None,
     })
 }
