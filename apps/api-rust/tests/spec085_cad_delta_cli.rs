@@ -115,6 +115,37 @@ fn actual_rust_child_preserves_handle_identity_with_reordered_entities_and_no_py
     assert_eq!(data.unwrap(), json!({"requires_format_adapter":true}));
 }
 
+/// UNVERIFIED (not run): paper-space records are skipped like ezdxf's
+/// `modelspace()`, and the mapping/feature ids count only model space.
+#[test]
+fn paper_space_records_never_reach_the_model_space_report() {
+    let w = Work::new();
+    let sheet = "0\nPOINT\n5\nC3\n330\n1B\n100\nAcDbEntity\n67\n1\n410\nLayout1\n8\nSHEET\n100\nAcDbPoint\n10\n9\n20\n9\n30\n0\n\
+                 0\nVIEWPORT\n5\nC4\n330\n1B\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n10\n0\n20\n0\n";
+    let model = |h: &str, x: f64| {
+        entity(h, x).replace(&format!("5\n{h}\n"), &format!("5\n{h}\n330\n1F\n"))
+    };
+    let bytes = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nBLOCK_RECORD\n5\n1F\n2\n*Model_Space\n0\nBLOCK_RECORD\n5\n1B\n2\n*Paper_Space\n0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n{}{sheet}{}0\nENDSEC\n0\nEOF\n",
+        model("A1", 1.),
+        model("B2", 4.)
+    )
+    .into_bytes();
+    let (meta, report) = w.run(
+        &json!({"action":"inspect_cad","units":"meter","crs_code":3857,"curve_tolerance_m":null}),
+        &bytes,
+        b"unused",
+    );
+    assert_eq!(meta["ok"], true);
+    let report = report.unwrap();
+    assert_eq!(report["wkts"], json!(["POINT(1.0 2.0)", "POINT(4.0 2.0)"]));
+    let rows = report["entity_summary"]["entity_mapping"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["feature_id"], "dxf_2");
+}
+
 fn placed_request() -> Value {
     json!({
         "action":"inspect_placed_cad","units":"meter","crs_code":3857,"curve_tolerance_m":null,

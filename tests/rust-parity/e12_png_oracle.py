@@ -165,9 +165,63 @@ def cases():
             )
 
 
+def with_ihdr_byte(raw, index, value):
+    """Copy of an encoded PNG with one IHDR data byte replaced and the CRC fixed."""
+    data = bytearray(raw)
+    data[16 + index] = value
+    data[29:33] = struct.pack(">I", zlib.crc32(bytes(data[12:29])))
+    return bytes(data)
+
+
+def header_and_chunk_cases():
+    """Variants that used to be delegated to the Python child (Pillow decides)."""
+    rng = random.Random(20261203)
+    rgba = image(rng, 6, 8)
+    gray = image(rng, 0, 8)
+    base = {il: encode(8, 2, image(rng, 2, 8), il) for il in (0, 1)}
+    for il, raw in base.items():
+        for index, value in ((10, 1), (10, 255), (11, 1), (12, 2), (12, 255), (12, 1 - il)):
+            yield f"ihdr{index}_{value}_il{il}", with_ihdr_byte(raw, index, value)
+    for kind, lengths in ((b"gAMA", (0, 3, 4)), (b"cHRM", (0, 31, 32)), (b"sRGB", (0, 1)), (b"pHYs", (0, 8, 9))):
+        for n in lengths:
+            yield f"{kind.decode()}_{n}", encode(8, 6, rgba, 0, [(kind, bytes(n))])
+    for n in (0, 1, 2, 3, 5):
+        yield f"gray8_trns_len{n}", encode(8, 0, gray, 0, [(b"tRNS", bytes([0, 9, 1, 1, 1][:n]))])
+    rgb = image(rng, 2, 8)
+    for n in (0, 5, 6, 7, 9):
+        yield f"rgb8_trns_len{n}", encode(8, 2, rgb, 0, [(b"tRNS", bytes(range(n)))])
+    for color in (4, 6):
+        yield f"c{color}_trns_ignored", encode(8, color, image(rng, color, 8), 0, [(b"tRNS", b"\0\5\0\5\0\5")])
+    px1 = image(rng, 0, 1)
+    for key in (b"\0\0", b"\0\1", b"\0\2", b"\1\0", b"\0\0\0\0"):
+        yield f"gray1_trns_{key.hex()}", encode(1, 0, px1, 0, [(b"tRNS", key)])
+    idx = [[(x,) for x in range(SIZE)] for _ in range(SIZE)]
+    pal = bytes(range(10, 40))
+    yield "pal8_no_plte", encode(8, 3, idx, 0, [])
+    yield "pal8_no_plte_trns", encode(8, 3, idx, 0, [(b"tRNS", b"\1\2\3")])
+    for n in (0, 4, 5, 6, 7):
+        yield f"pal8_plte_len{n}", encode(8, 3, idx, 0, [(b"PLTE", pal[:n])])
+    small = image(rng, 3, 2)
+    a, b = bytes(range(1, 13)), bytes(range(101, 113))
+    yield "pal2_plte_twice", encode(2, 3, small, 0, [(b"PLTE", a), (b"PLTE", b)])
+    yield "pal2_trns_then_plte", encode(
+        2, 3, small, 0, [(b"tRNS", bytes([7, 8])), (b"PLTE", a)]
+    )
+    yield "pal2_trns_twice", encode(
+        2, 3, small, 0, [(b"PLTE", a), (b"tRNS", bytes([0, 255, 255])), (b"tRNS", bytes([7, 8]))]
+    )
+    yield "gray8_trns_short_then_ok", encode(
+        8, 0, gray, 0, [(b"tRNS", bytes([0])), (b"tRNS", bytes([0, 9]))]
+    )
+    yield "gray8_trns_twice", encode(
+        8, 0, gray, 0, [(b"tRNS", bytes([0, 5])), (b"tRNS", bytes([0, 9]))]
+    )
+    yield "pal2_plte_768", encode(2, 3, image(rng, 3, 2), 0, [(b"PLTE", bytes(range(256)) * 3)])
+
+
 def main():
     out = []
-    for name, raw in cases():
+    for name, raw in [*cases(), *header_and_chunk_cases()]:
         entry = {"name": name, "png": base64.b64encode(raw).decode()}
         try:
             with Image.open(io.BytesIO(raw), formats=["PNG"]) as img:

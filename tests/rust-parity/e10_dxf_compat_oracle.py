@@ -149,6 +149,16 @@ def block_with_attribs(doc, msp, s):
     ref.add_attrib("TAG", "A-01", (30 / s, 30 / s))
 
 
+def paper_space(doc):
+    layout = doc.layout("Layout1")
+    layout.add_line((5, 5), (6, 6), dxfattribs={"layer": "Sheet"})
+    layout.add_text("Sheet", dxfattribs={"layer": "Sheet"})
+    layout.add_polyline2d([(0, 0), (1, 0), (1, 1)], dxfattribs={"layer": "Sheet"})
+    layout.add_viewport(
+        center=(5, 5), size=(2, 2), view_center_point=(0, 0), view_height=10
+    )
+
+
 EXTRAS = {
     "none": lambda doc, msp, s: None,
     "polyline2d": lambda doc, msp, s: msp.add_polyline2d(
@@ -172,6 +182,16 @@ EXTRAS = {
         msp.add_mesh(),
     ),
     "attdef": lambda doc, msp, s: msp.add_attdef("FREE", (1, 1)),
+    # Annotation kinds the reference lists as unsupported rows.
+    "image": lambda doc, msp, s: msp.add_image(
+        doc.add_image_def("a.png", (100, 100)), (0, 0), (1, 1)
+    ),
+    "wipeout": lambda doc, msp, s: msp.add_wipeout([(0, 0), (1, 0), (1, 1)]),
+    "leader": lambda doc, msp, s: msp.add_leader([(0, 0), (1, 1), (2, 1)]),
+    "mline": lambda doc, msp, s: msp.add_mline([(0, 0), (1, 1), (2, 0)]),
+    # Paper-space records in ENTITIES (owner = *Paper_Space) must be skipped by
+    # the native decoder exactly as doc.modelspace() skips them.
+    "paper_space": lambda doc, msp, s: paper_space(doc),
     # Previously allowed kinds whose repeated group codes are now checked only
     # for identity fields (handle, layer, space, owner).
     "hatch": lambda doc, msp, s: msp.add_hatch(color=1).paths.add_polyline_path(
