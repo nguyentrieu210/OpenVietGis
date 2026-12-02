@@ -57,27 +57,24 @@ unresolved-dependency	modules/house_numbering/migrations/	02-migrations	migratio
 unresolved-dependency	modules/house_numbering/migrate.py	02-migrations	migration	Superseded by tools/native-dev-runtime.mjs migrate and the Rust runner; delete with the module Python
 unresolved-dependency	tools/migrate_official_modules.py	02-migrations	migration	Superseded by tools/native-dev-runtime.mjs migrate; still called by infra/prod and infra/release compose until lane 02 switches them
 # --- Shipped Python application code ---
-unresolved-dependency	apps/mcp/deploy/	04-mcp	production-runtime	Rust MCP deployment verified against the real identity provider
-unresolved-dependency	apps/mcp/live-browser-smoke.mjs	04-mcp	production-runtime	Rust MCP live smoke replaces it
-unresolved-dependency	apps/mcp/	04-mcp	production-runtime	Rust MCP reaches parity (e16) and the gateway switches with rollback proof
 unresolved-dependency	apps/api/openvietgis_api/	01-axum	production-runtime	Remaining routes served by Rust with parity, negative-security, performance and rollback evidence; then retire the package
 unresolved-dependency	modules/	05-modules	production-runtime	Rust module crates replace the Python workflows after parity and privacy checks
 # --- Partner SDK ---
-unresolved-dependency	packages/plugin-sdk/	06-tools	partner-sdk	Rust relay/worker (packages/plugin-sdk/webhook-rust) takes over; delete the stdlib relay once the partner contract is covered
 # --- Compose, Dockerfiles and packaging ---
 unresolved-dependency	infra/prod/	01-axum	production-runtime	Production compose/Dockerfile switched to the Rust API image and ovg-migrate with rollback proof
-unresolved-dependency	infra/release/docker-compose.rust.yml	02-migrations	migration	migrate service calls ovg-migrate instead of the Python venv
 unresolved-dependency	infra/rust-platform/Dockerfile.api-rust	03-cad-raster	embedded-worker	Drop python3-numpy, the ezdxf venv and OPENVIETGIS_CAD_PYTHON once the E10 residual deferrals are native; the remaining 10 COPY lines are exactly the cad_worker.rs include_str! files (python3-gdal/pil/pyshp and the provider/raster/format copies were removed in round 2)
 unresolved-dependency	infra/rust-platform/docker-compose.hybrid.yml	01-axum	production-runtime	Explicit non-default rollback/reference profile; delete once the Rust ingress is accepted
-unresolved-dependency	infra/release/	06-tools	release-tool	ovg release CLI (ovg-ops) covers image manifest, receipt and qualification
-unresolved-dependency	infra/cad-relay/	06-tools	dev-tool	Relay staging scripts ported
 # --- Repo, release and operations tooling (lane 06 owns conversion) ---
 unresolved-dependency	tools/backup_restore.py	06-tools	ops-tool	Rust backup/restore with the same exit codes and artifacts
 unresolved-dependency	tools/recovery_authority.py	06-tools	ops-tool	Rust port with identical decisions
 unresolved-dependency	tools/reset_dev.py	08-retirement	dev-tool	No active caller after package.json dev:reset moved to tools/native-dev-runtime.mjs; still imported by tools/test_database.py
 unresolved-dependency	tools/test_database.py	06-tools	dev-tool	Helper of run_with_test_database; delete with it
-unresolved-dependency	tools/spike_r029_*	06-tools	dev-tool	Spike scripts removed after the R029 decision
 unresolved-dependency	tools/benchmark/	06-tools	parity-harness	Python-baseline capture and inventory scripts: pin the captured baselines from the archived ref and keep only Rust benchmark runners
+host-mandated	tools/smoke_qgis_native.py	06-tools	host-adapter	Drives the plugin dialog inside native QGIS (PyQGIS); stays with the plugin
+host-mandated	tools/tests/test_managed_*	06-tools	test	Tests the Python QGIS plugin managed client; stays with the plugin
+host-mandated	tools/tests/test_qgis_*	06-tools	test	Tests the Python QGIS plugin; stays with the plugin
+unresolved-dependency	crates/ovg-storage/src/bin/ovg-migrate.rs	02-migrations	migration	The `--engine alembic` compatibility bridge (python_bin, alembic_bin) is the rollback path to the historical runner; drop it when the native engine is the lock default and the owner accepts the Alembic history as archive-only
+unresolved-dependency	tools/ovg-ops/src/local_gate.rs	06-tools	ci-tool	Spawns the Python gates that remain (ruff, mypy, pytest over apps/api and the MCP-era suites) through OVG_PYTHON; each step is replaced as its suite is ported or retired
 unresolved-dependency	tools/tests/	06-tools	test	Each tool ported; its test ported with it
 unresolved-dependency	tools/	06-tools	ci-tool	Each check ported to Rust (ovg-ops) with the same exit codes and output
 unresolved-dependency	infra/	06-tools	ci-tool	Each script ported to Rust with the same exit codes and output
