@@ -43,6 +43,7 @@ import {CoreWorkbench} from "./CoreWorkbench";
 import {useAdvancedEditor} from "./editing/AdvancedEditor";
 import {useProfessionalTools} from "./ProfessionalTools";
 import {useProfessionalTiles,tileEligible} from "./ProfessionalTiles";
+import {useViewportPreview} from "./viewport-preview";
 import {useCoreMapTools} from "./CoreMapTools";
 import "./core-toolkit.css";
 import {QgisTools,QgisLayerDock,QgisAttributeTable,QgisMapStatus} from "./QgisWorkspace";
@@ -523,6 +524,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
   syncPointLabels(m,LEASE_SOURCE,tags,false);
   return()=>removePointLabels(m,LEASE_SOURCE)},[ready,featureLeases.leases,data.rows,peers]);
  useProfessionalTiles({client,org,pid,map,ready,enabled:performance,layers:toolkit.ordered,hidden,views:workspace.layerViews,renderOrder:workspace.renderOrder,selected,selection,styleFor:toolkit.styleFor,blocked:()=>!!draftRef.current||!!toolkit.modeRef.current||advanced.activeRef.current||pro.activeRef.current||mouseModeRef.current==="pan",onRow:r=>{setData(d=>({...d,rows:[...d.rows.filter(x=>x.key!==r.key),r]}));setSelected(r.key);toolkit.setLayerId(r.layer.id)},notify:setNotice,fail});
+ useViewportPreview({client,org,pid,map,ready,enabled:loading&&!performance&&spatialRead&&!extension,layers:toolkit.ordered,rows:data.rows,hidden,views:workspace.layerViews,styleFor:toolkit.styleFor});
   useEffect(()=>{
     if(!org||!pid||!gisStarted)return;
     let stopped=false;
