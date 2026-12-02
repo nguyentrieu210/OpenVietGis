@@ -1,8 +1,9 @@
 //! `_verified_png`: strict chunk policy, decode with Pillow 13 `convert("RGBA")`
 //! semantics (every legal depth/colour type, Adam7, tRNS, short palettes;
 //! pixel-exact against a Pillow oracle) and metadata-free RGBA re-encode.
-//! Non-canonical chunk order, a palette image without PLTE and non-standard
-//! method bytes still return `Unsupported` (retained reference child).
+//! Non-canonical chunk order still returns `Unsupported` (retained reference
+//! child). Method bytes, partial/missing palettes, short ancillary chunks and
+//! gray/RGB tRNS lengths follow Pillow 13 as probed (UNVERIFIED in Rust).
 use super::{unavailable, Fail, MAP_MAX, MAP_SIZE};
 use crate::cartography::renderer::{push_png_chunk, zlib};
 use base64::Engine as _;
@@ -209,10 +210,13 @@ fn samples(idat: &[u8], depth: usize, channels: usize, interlaced: bool) -> Resu
 fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
     let ihdr = chunks[0].data;
     let (depth, color) = (ihdr[8], ihdr[9]);
-    // Non-standard method bytes: Pillow's handling is not verified here.
-    if ihdr[10] != 0 || ihdr[11] != 0 || ihdr[12] > 1 {
-        return Err(Fail::Unsupported);
+    // Pillow 13 (probed, UNVERIFIED in Rust): IHDR[10] (compression) is never
+    // read, IHDR[11] != 0 raises "unknown filter category" (an OSError, so the
+    // reference answers 502) and any nonzero IHDR[12] selects Adam7.
+    if ihdr[11] != 0 {
+        return Err(unavailable());
     }
+    let interlaced = ihdr[12] != 0;
     let channels = match (color, depth) {
         (0, 1 | 2 | 4 | 8 | 16) | (3, 1 | 2 | 4 | 8) => 1,
         (2, 8 | 16) => 3,
@@ -234,7 +238,13 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
             (1, b"IEND") => phase = 2,
             (0, b"PLTE") if palette.is_none() && trns.is_none() => palette = Some(chunk.data),
             (0, b"tRNS") if trns.is_none() => trns = Some(chunk.data),
-            (0, b"sRGB" | b"gAMA" | b"cHRM" | b"pHYs") => {}
+            // Pillow parses these before IDAT and raises ValueError (502) when
+            // shorter than 1/4/32/9 bytes; longer data is ignored.
+            (0, b"sRGB") if !chunk.data.is_empty() => {}
+            (0, b"gAMA") if chunk.data.len() >= 4 => {}
+            (0, b"cHRM") if chunk.data.len() >= 32 => {}
+            (0, b"pHYs") if chunk.data.len() >= 9 => {}
+            (0, b"sRGB" | b"gAMA" | b"cHRM" | b"pHYs") => return Err(unavailable()),
             _ => return Err(Fail::Unsupported),
         }
     }
@@ -245,11 +255,9 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
     let mut key: Option<[u8; 3]> = None;
     match color {
         3 => {
-            let pal = palette.ok_or(Fail::Unsupported)?;
-            if pal.is_empty() || pal.len() % 3 != 0 {
-                return Err(Fail::Unsupported);
-            }
-            palette_rgb = pal;
+            // Pillow: a missing, empty or partial PLTE leaves the remaining
+            // entries black (probed); only whole three-byte entries count.
+            palette_rgb = palette.unwrap_or_default();
             alpha_table = vec![255u8; 256];
             for (a, t) in alpha_table.iter_mut().zip(trns.unwrap_or_default()) {
                 *a = *t;
@@ -257,23 +265,24 @@ fn decode(chunks: &[Chunk]) -> Result<Vec<u8>, Fail> {
         }
         0 | 2 => {
             if let Some(t) = trns {
-                key = Some(match (color, t.len()) {
-                    // Mode "1" keys are compared as 0/255 (Pillow oracle).
-                    (0, 2) if depth == 1 && t == [0, 1] => [255; 3],
-                    (0, 2) => [t[1]; 3],
-                    (2, 6) => [t[1], t[3], t[5]],
-                    _ => return Err(Fail::Unsupported),
+                // Pillow reads the first two (gray) or six (RGB) bytes and
+                // rejects a shorter chunk as "Truncated tRNS chunk" (502).
+                if t.len() < if color == 0 { 2 } else { 6 } {
+                    return Err(unavailable());
+                }
+                key = Some(match color {
+                    // Mode "1": any nonzero 16-bit value keys white (probed).
+                    0 if depth == 1 => [if t[..2] != [0, 0] { 255 } else { 0 }; 3],
+                    0 => [t[1]; 3],
+                    _ => [t[1], t[3], t[5]],
                 });
             }
         }
-        _ => {
-            if trns.is_some() {
-                return Err(Fail::Unsupported);
-            }
-        }
+        // Pillow ignores tRNS for gray+alpha and RGBA (probed).
+        _ => {}
     }
     let depth = usize::from(depth);
-    let raw = samples(&idat, depth, channels, ihdr[12] == 1)?;
+    let raw = samples(&idat, depth, channels, interlaced)?;
     // The 8-bit value Pillow's mode and RGBA conversion produce for a sample.
     let eight = |s: u16| -> u8 {
         match (color, depth) {
@@ -531,14 +540,74 @@ mod tests {
         assert_eq!(&decoded(&out_of_palette).unwrap()[..4], &[0, 0, 0, 255]);
         // An Adam7 flag over a non-interlaced stream has too few bytes: 502.
         assert!(matches!(verified_png(&interlaced), Err(Fail::Domain(..))));
-        // Still deferred to the reference: palette image without PLTE, and
-        // non-standard compression/filter method bytes.
-        let mut method = good.clone();
-        method[26] = 1;
-        let fix = crc32fast::hash(&method[12..29]).to_be_bytes();
-        method[29..33].copy_from_slice(&fix);
-        for deferred in [&no_plte, &method] {
-            assert!(matches!(verified_png(deferred), Err(Fail::Unsupported)));
+        // UNVERIFIED (not run); expectations come from Pillow 13 probes. A
+        // palette image without PLTE is all black; any compression byte is
+        // ignored; a filter byte is an error; any nonzero interlace byte is Adam7.
+        assert_eq!(&decoded(&no_plte).unwrap()[..4], &[0, 0, 0, 255]);
+        let with_ihdr_byte = |index: usize, value: u8| {
+            let mut png = good.clone();
+            png[16 + index] = value;
+            let fix = crc32fast::hash(&png[12..29]).to_be_bytes();
+            png[29..33].copy_from_slice(&fix);
+            png
+        };
+        assert_eq!(
+            decoded(&with_ihdr_byte(10, 7)).unwrap(),
+            decoded(&good).unwrap()
+        );
+        assert!(matches!(
+            verified_png(&with_ihdr_byte(11, 1)),
+            Err(Fail::Domain(..))
+        ));
+        assert!(matches!(
+            verified_png(&with_ihdr_byte(12, 2)),
+            Err(Fail::Domain(..))
+        ));
+    }
+
+    /// UNVERIFIED (not run); expectations come from Pillow 13 probes.
+    #[test]
+    fn pillow_ancillary_chunk_rules() {
+        let body = rows(256, 0, |x, _| x as u8);
+        // Truncated gAMA/cHRM/sRGB/pHYs are errors; full-length ones are ignored.
+        for (kind, short, long) in [
+            (b"gAMA", 3, 4),
+            (b"cHRM", 31, 32),
+            (b"sRGB", 0, 1),
+            (b"pHYs", 8, 9),
+        ] {
+            let png = |n: usize| png_bytes(8, 0, &[(kind, vec![0; n])], &body);
+            assert!(matches!(verified_png(&png(short)), Err(Fail::Domain(..))));
+            assert!(verified_png(&png(long)).is_ok());
         }
+        // Gray/RGB tRNS: first two/six bytes, shorter is an error.
+        let gray = |t: Vec<u8>| png_bytes(8, 0, &[(b"tRNS", t)], &body);
+        assert!(matches!(verified_png(&gray(vec![0])), Err(Fail::Domain(..))));
+        assert_eq!(
+            &decoded(&gray(vec![0, 7, 9, 9])).unwrap()[28..36],
+            &[7, 7, 7, 0, 8, 8, 8, 255]
+        );
+        let rgb_rows = rows(768, 0, |x, _| x as u8);
+        assert!(matches!(
+            verified_png(&png_bytes(8, 2, &[(b"tRNS", vec![0; 5])], &rgb_rows)),
+            Err(Fail::Domain(..))
+        ));
+        // Gray+alpha and RGBA ignore tRNS.
+        let la_rows = rows(512, 0, |x, _| x as u8);
+        assert_eq!(
+            decoded(&png_bytes(8, 4, &[(b"tRNS", vec![0, 5])], &la_rows)).unwrap(),
+            decoded(&png_bytes(8, 4, &[], &la_rows)).unwrap()
+        );
+        // 1-bit gray: any nonzero key keys white (0x0002 and 0x0100 too).
+        let bits = rows(32, 0, |x, _| (x * 7) as u8);
+        for key in [[0, 1], [0, 2], [1, 0]] {
+            let out = decoded(&png_bytes(1, 0, &[(b"tRNS", key.to_vec())], &bits)).unwrap();
+            assert!(out.chunks_exact(4).all(|p| (p[3] == 0) == (p[0] == 255)));
+        }
+        // Partial palettes: whole entries only, the rest black.
+        let pal = png_bytes(8, 3, &[(b"PLTE", vec![10, 11, 12, 13])], &body);
+        let out = decoded(&pal).unwrap();
+        assert_eq!(&out[..4], &[10, 11, 12, 255]);
+        assert_eq!(&out[4..8], &[0, 0, 0, 255]);
     }
 }

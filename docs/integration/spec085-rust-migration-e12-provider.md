@@ -84,3 +84,14 @@ Build note: verify from a single worktree. Two worktrees sharing one `CARGO_TARG
 ## Remaining / unverified
 
 Not verified: Linux build/runtime and the production image; real HTTPS providers, DNS, TLS certificate validation and pinned-connection behaviour (only the URL/header/address policies and pre-network failures are unit-tested; the reqwest glue has not contacted a server); the actual HTTP/PostGIS preview and viewport workflow with authorization, CSRF and revalidation; performance (the 273-case debug replay took about 3 s but no benchmark or comparison with the child); concurrency/timeout behaviour under load; Python 3.11 (production child) differential. The retained interpreter path for the delegated variants is still required, and its known image Python 3.11 compatibility risk remains. E12 is not complete and Python is not retired; no Python file was removed. No CI, merge, release or deployment.
+
+## PNG header, ancillary-chunk and tRNS rules (Sonnet pass, 2026-12-02) — UNVERIFIED
+
+Source edit only; Rust not compiled or run in this pass. Expected outputs were measured with Pillow 13 in an existing local venv (read-only probes), then written into `provider_native/png.rs`:
+
+- IHDR compression byte (`[10]`) is ignored; `[11] != 0` is an error (`UnidentifiedImageError`, an `OSError`, so 502); any nonzero interlace byte (`[12]`) selects Adam7. These three used to defer to the Python child.
+- `gAMA`/`cHRM`/`sRGB`/`pHYs` before IDAT shorter than 4/32/1/9 bytes raise `ValueError` in Pillow (502). The native decoder used to accept them. This corrects a latent divergence, not only a deferral.
+- Gray and RGB tRNS: the first 2 or 6 bytes are used and a shorter chunk is a 502; the 1-bit gray key is white for any nonzero 16-bit value (the native code only handled `00 01`). tRNS on gray+alpha and RGBA is ignored. These variants used to defer.
+- Palette images: a missing, empty or partial PLTE leaves the missing entries black (only whole 3-byte entries count). These used to defer.
+- Still deferred: non-canonical chunk order (PLTE after tRNS, duplicate PLTE/tRNS, chunks after IDAT), bracketed IPv6 endpoint authorities, request targets reqwest would re-encode.
+- Evidence prepared, not executed: `png::tests::{rejects_or_defers_unverified_png, pillow_ancillary_chunk_rules}` and 48 new cases in `tests/rust-parity/e12_png_oracle.py` (`header_and_chunk_cases`, 150 cases total, 17 rejected by Pillow). Running the ignored `pillow_png_oracle` test with that JSON is the required check before any claim.
