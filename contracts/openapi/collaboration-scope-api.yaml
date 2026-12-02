@@ -65,6 +65,21 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+  /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/history:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RegionId'
+    get:
+      operationId: listRegionHistory
+      x-required-permission: authorization.manage_grants+project.manage
+      description: The current boundary revision followed by every replaced revision, newest first (at most 200 replaced revisions).
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Boundary history, content: {application/json: {schema: {$ref: '#/components/schemas/RegionHistory'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /organizations/{organization_id}/projects/{project_id}/access/regions/{region_id}/assignments:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -551,6 +566,22 @@ components:
       type: object
       required: [items]
       properties: {items: {type: array, items: {$ref: '#/components/schemas/Region'}}}
+    RegionHistoryItem:
+      type: object
+      required: [boundary_revision, current, name, boundary, valid_from, valid_until, replaced_by, replaced_at]
+      properties:
+        boundary_revision: {type: integer, minimum: 1}
+        current: {type: boolean}
+        name: {type: string}
+        boundary: {$ref: '#/components/schemas/Boundary'}
+        valid_from: {type: [string, 'null'], format: date-time}
+        valid_until: {type: [string, 'null'], format: date-time}
+        replaced_by: {type: [string, 'null'], format: uuid, description: Actor whose update replaced this boundary; null for the current revision}
+        replaced_at: {type: [string, 'null'], format: date-time}
+    RegionHistory:
+      type: object
+      required: [items]
+      properties: {items: {type: array, items: {$ref: '#/components/schemas/RegionHistoryItem'}}}
     RegionRevision:
       type: object
       required: [id, boundary_revision]

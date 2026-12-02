@@ -49,6 +49,10 @@ pub(crate) fn router() -> Router<AppState> {
             patch(update_region),
         )
         .route(
+            &format!("{BASE}/regions/{{region_id}}/history"),
+            get(region_history),
+        )
+        .route(
             &format!("{BASE}/regions/{{region_id}}/assignments"),
             post(assign_region),
         )
@@ -124,6 +128,19 @@ async fn update_region(
         .map_err(GisAccessError::Edit)?;
     tx.commit().await.map_err(GisAccessError::Domain)?;
     Ok(Json(json!({ "id": region, "boundary_revision": revision })))
+}
+
+async fn region_history(
+    State(state): State<AppState>,
+    auth: HumanSession,
+    Path((org, project, region)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, GisAccessError> {
+    let mut tx = open_admin_scope(&state, &auth, org, project, false).await?;
+    let body = regions::history(&mut tx, org, project, region)
+        .await
+        .map_err(GisAccessError::Edit)?;
+    tx.commit().await.map_err(GisAccessError::Domain)?;
+    Ok(Json(body))
 }
 
 async fn assign_region(

@@ -312,6 +312,23 @@ pub async fn update(
         check_boundary(t, text).await?;
     }
     let new_revision = revision + i32::from(boundary.is_some());
+    if boundary.is_some() {
+        // Keep the boundary being replaced (same transaction, row already locked above).
+        sqlx::query(
+            "INSERT INTO gis_access.region_revisions(organization_id, project_id, region_id,
+                 boundary_revision, name, boundary, valid_from, valid_until, replaced_by)
+             SELECT organization_id, project_id, id, boundary_revision, name, boundary,
+                    valid_from, valid_until, $4
+             FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+        )
+        .bind(org)
+        .bind(project)
+        .bind(region)
+        .bind(actor.id)
+        .execute(&mut **t.tx_mut())
+        .await
+        .map_err(db_err)?;
+    }
     sqlx::query(
         "UPDATE gis_access.regions SET
            name = COALESCE($4, name),
@@ -375,6 +392,63 @@ pub async fn update(
     .await
     .map_err(db_err)?;
     Ok(new_revision)
+}
+
+/// Boundary history: the current revision first, then every replaced one, newest first.
+pub async fn history(
+    t: &mut TenantTx,
+    org: Uuid,
+    project: Uuid,
+    region: Uuid,
+) -> Result<Value, EditError> {
+    let current = sqlx::query(
+        "SELECT name, boundary_revision, valid_from, valid_until, updated_at,
+                CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
+         FROM gis_access.regions WHERE organization_id=$1 AND project_id=$2 AND id=$3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .fetch_optional(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| EditError::detail(404, "region not found"))?;
+    let rows = sqlx::query(
+        "SELECT name, boundary_revision, valid_from, valid_until, replaced_by, replaced_at,
+                CAST(ST_AsGeoJSON(boundary) AS jsonb) AS boundary
+         FROM gis_access.region_revisions
+         WHERE organization_id=$1 AND project_id=$2 AND region_id=$3
+         ORDER BY boundary_revision DESC LIMIT 200",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(region)
+    .fetch_all(&mut **t.tx_mut())
+    .await
+    .map_err(db_err)?;
+    let mut items = vec![json!({
+        "boundary_revision": current.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
+        "current": true,
+        "name": current.try_get::<String, _>("name").map_err(db_err)?,
+        "boundary": current.try_get::<Value, _>("boundary").map_err(db_err)?,
+        "valid_from": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
+        "valid_until": current.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+        "replaced_by": Value::Null,
+        "replaced_at": Value::Null,
+    })];
+    for r in &rows {
+        items.push(json!({
+            "boundary_revision": r.try_get::<i32, _>("boundary_revision").map_err(db_err)?,
+            "current": false,
+            "name": r.try_get::<String, _>("name").map_err(db_err)?,
+            "boundary": r.try_get::<Value, _>("boundary").map_err(db_err)?,
+            "valid_from": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_from").map_err(db_err)?,
+            "valid_until": r.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>("valid_until").map_err(db_err)?,
+            "replaced_by": r.try_get::<Uuid, _>("replaced_by").map_err(db_err)?,
+            "replaced_at": r.try_get::<chrono::DateTime<chrono::Utc>, _>("replaced_at").map_err(db_err)?,
+        }));
+    }
+    Ok(json!({ "items": items }))
 }
 
 async fn active_region(
