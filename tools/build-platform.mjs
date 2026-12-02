@@ -40,7 +40,12 @@ const desktop=()=>{
  const bundle=platform()==='win32'?'nsis':platform()==='darwin'?'dmg':platform()==='linux'?'deb':null;
  if(!bundle)throw Error(`Desktop packaging is unsupported on host ${platform()}`);
  const nativeWebGpu=process.env.VITE_OVG_NATIVE_WEBGPU==='1';
+ // Opt-in GPU candidate profile, by existing cargo feature name. native-cubecl also links native-ogr (host GDAL/PROJ).
+ const features=(process.env.OVG_DESKTOP_FEATURES??'').split(/[\s,]+/).filter(Boolean);
+ const unknown=features.filter(name=>!['native-vello','native-cubecl','native-ogr'].includes(name));
+ if(unknown.length)throw Error(`Unsupported OVG_DESKTOP_FEATURES: ${unknown.join(', ')}`);
  const configs=['--config','tauri.package.conf.json'];
+ if(features.length)configs.push('--features',features.join(','));
  if(nativeWebGpu)configs.push('--config','tauri.native-webgpu.conf.json');
  run('pnpm',['--filter','@openvietgis/web-next','build'],{VITE_OVG_DESKTOP:'1',VITE_OVG_NATIVE_WEBGPU:nativeWebGpu?'1':'0'});
  run('cargo',['tauri','icon',resolve(root,'apps/web-next/public/brand/ovg-icon-512.png'),'--output',resolve(tauriDir,'icons')],env,tauriDir);
@@ -52,7 +57,7 @@ const desktop=()=>{
  const dest=`dist/desktop/${platform()}-${arch()}`;
  rmSync(resolve(root,dest),{recursive:true,force:true});
  cpSync(source,resolve(root,dest),{recursive:true});
- return identity(`desktop-${platform()}-${arch()}`,[dest],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build',nativeWebGpu});
+ return identity(`desktop-${platform()}-${arch()}`,[dest],{productVersion:version,releaseClass:'candidate',bundle,signing:'not-qualified-by-this-build',nativeWebGpu,cargoFeatures:features});
 };
 const flutterMobile=()=>{
  const target=process.env.OVG_MOBILE_TARGET??(platform()==='darwin'?'ios':'android');
