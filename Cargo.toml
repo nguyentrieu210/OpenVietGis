@@ -10,6 +10,8 @@ members = [
     "crates/ovg-module-sdk",
     "tools/qgis-packager-rust",
     "tools/ovg-ops",
+    "tools/ovg-pyjson",
+    "packages/plugin-sdk/webhook-rust",
     "tools/qgis-parity",
     "tools/plugin-key-rotation-rust",
     "modules/house_numbering/rust",

@@ -15,4 +15,5 @@ name = "ovg-ops"
 path = "src/main.rs"
 
 [dependencies]
+ovg-pyjson = { path = "../ovg-pyjson" }
 regex = "1"

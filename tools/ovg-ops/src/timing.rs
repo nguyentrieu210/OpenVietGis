@@ -2,7 +2,7 @@
 //! timing evidence attached to Playwright JSON reports. Report contents and parser
 //! errors are never printed. UNVERIFIED until compared with the Python checker.
 
-use crate::pyjson::{self, J};
+use ovg_pyjson::{self as pyjson, J};
 use std::fs;
 use std::path::Path;
 

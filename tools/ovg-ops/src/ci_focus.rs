@@ -3,7 +3,7 @@
 //! Workflow triggers and policies are untouched; this only reproduces the selection.
 //! UNVERIFIED until built and compared with the Python classifier.
 
-use crate::pyjson::{self, J};
+use ovg_pyjson::{self as pyjson, J};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;

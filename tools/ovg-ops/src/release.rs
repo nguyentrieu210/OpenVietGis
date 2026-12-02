@@ -7,7 +7,7 @@
 //! subprocess is the read-only `docker ps|inspect|image inspect` the Python tool ran.
 
 use crate::args;
-use crate::pyjson::{self, same, J};
+use ovg_pyjson::{self as pyjson, same, J};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;

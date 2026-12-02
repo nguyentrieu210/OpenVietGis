@@ -9,7 +9,6 @@
 mod args;
 mod ci_focus;
 mod fsutil;
-mod pyjson;
 mod release;
 mod release_gate;
 mod repo_gates;

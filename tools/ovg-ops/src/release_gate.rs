@@ -9,7 +9,7 @@
 
 use crate::args;
 use crate::fsutil::repo_root;
-use crate::pyjson::J;
+use ovg_pyjson::J;
 use std::process::Command;
 
 const RELEASE_CAPABILITIES: [(&str, &str, &str); 15] = [

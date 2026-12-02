@@ -354,26 +354,115 @@ impl Parser<'_> {
     }
 }
 
+/// Output style of the CPython `json.dumps` call being reproduced.
+#[derive(Clone, Copy)]
+pub struct Format {
+    /// `indent=2` (otherwise the compact `separators=(",", ":")`).
+    pub indent: bool,
+    /// `ensure_ascii`.
+    pub ascii: bool,
+    pub sort_keys: bool,
+}
+
+/// `json.dumps(value, indent=2)`.
+pub const INDENT2: Format = Format {
+    indent: true,
+    ascii: true,
+    sort_keys: false,
+};
+/// `json.dumps(value, indent=2, ensure_ascii=False)`.
+pub const INDENT2_UTF8: Format = Format {
+    indent: true,
+    ascii: false,
+    sort_keys: false,
+};
+/// `json.dumps(value, sort_keys=True, separators=(",", ":"))`.
+pub const COMPACT_SORTED: Format = Format {
+    indent: false,
+    ascii: true,
+    sort_keys: true,
+};
+
 /// CPython `json.dumps(value, indent=2)`, without the trailing newline.
 pub fn dumps(value: &J) -> String {
+    dumps_with(value, INDENT2)
+}
+
+pub fn dumps_with(value: &J, format: Format) -> String {
     let mut out = String::new();
-    write_value(value, 0, &mut out);
+    write_value(value, 0, format, &mut out);
     out
 }
 
-fn indent(level: usize, out: &mut String) {
-    for _ in 0..level {
-        out.push_str("  ");
+/// `repr(float(token))`, as `json.loads` followed by `json.dumps` would write it.
+fn float_repr(token: &str) -> String {
+    let Ok(value) = token.parse::<f64>() else {
+        return token.to_owned();
+    };
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0"
+        } else {
+            "0.0"
+        }
+        .to_owned();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .unwrap_or((scientific.as_str(), "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    if (-4..16).contains(&exponent) {
+        if exponent >= 0 {
+            let integer_len = exponent as usize + 1;
+            if digits.len() <= integer_len {
+                format!("{sign}{digits}{}.0", "0".repeat(integer_len - digits.len()))
+            } else {
+                format!(
+                    "{sign}{}.{}",
+                    &digits[..integer_len],
+                    &digits[integer_len..]
+                )
+            }
+        } else {
+            format!("{sign}0.{}{digits}", "0".repeat((-exponent - 1) as usize))
+        }
+    } else {
+        let mantissa = if digits.len() == 1 {
+            digits
+        } else {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        };
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        format!("{sign}{mantissa}e{exponent_sign}{:02}", exponent.abs())
     }
 }
 
-fn write_value(value: &J, level: usize, out: &mut String) {
+fn newline_indent(level: usize, format: Format, out: &mut String) {
+    if format.indent {
+        out.push('\n');
+        for _ in 0..level {
+            out.push_str("  ");
+        }
+    }
+}
+
+fn write_value(value: &J, level: usize, format: Format, out: &mut String) {
     match value {
         J::Null => out.push_str("null"),
         J::Bool(true) => out.push_str("true"),
         J::Bool(false) => out.push_str("false"),
-        J::Int(text) | J::Float(text) => out.push_str(text),
-        J::Str(text) => quote(text, out),
+        J::Int(text) => out.push_str(text),
+        J::Float(text) => out.push_str(&float_repr(text)),
+        J::Str(text) => quote(text, format.ascii, out),
         J::Arr(items) if items.is_empty() => out.push_str("[]"),
         J::Arr(items) => {
             out.push('[');
@@ -381,35 +470,35 @@ fn write_value(value: &J, level: usize, out: &mut String) {
                 if index > 0 {
                     out.push(',');
                 }
-                out.push('\n');
-                indent(level + 1, out);
-                write_value(item, level + 1, out);
+                newline_indent(level + 1, format, out);
+                write_value(item, level + 1, format, out);
             }
-            out.push('\n');
-            indent(level, out);
+            newline_indent(level, format, out);
             out.push(']');
         }
         J::Obj(entries) if entries.is_empty() => out.push_str("{}"),
         J::Obj(entries) => {
+            let mut ordered: Vec<&(String, J)> = entries.iter().collect();
+            if format.sort_keys {
+                ordered.sort_by(|a, b| a.0.cmp(&b.0));
+            }
             out.push('{');
-            for (index, (key, item)) in entries.iter().enumerate() {
+            for (index, (key, item)) in ordered.into_iter().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
-                out.push('\n');
-                indent(level + 1, out);
-                quote(key, out);
-                out.push_str(": ");
-                write_value(item, level + 1, out);
+                newline_indent(level + 1, format, out);
+                quote(key, format.ascii, out);
+                out.push_str(if format.indent { ": " } else { ":" });
+                write_value(item, level + 1, format, out);
             }
-            out.push('\n');
-            indent(level, out);
+            newline_indent(level, format, out);
             out.push('}');
         }
     }
 }
 
-fn quote(text: &str, out: &mut String) {
+fn quote(text: &str, ascii: bool, out: &mut String) {
     out.push('"');
     for ch in text.chars() {
         match ch {
@@ -421,6 +510,7 @@ fn quote(text: &str, out: &mut String) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(ch),
+            other if !ascii && other >= ' ' => out.push(other),
             other => {
                 let code = other as u32;
                 if code < 0x10000 {
@@ -485,5 +575,39 @@ mod tests {
         let a = parse("{\"x\": 1, \"y\": {\"p\": 1, \"q\": 2}}").unwrap();
         let b = parse("{\"y\": {\"q\": 2, \"p\": 1}, \"x\": 1}").unwrap();
         assert!(same(&a, &b));
+    }
+
+    #[test]
+    fn compact_sorted_matches_cpython_separators_and_key_order() {
+        let value =
+            parse("{\"b\": [1, 2.50, {\"z\": null, \"a\": \"\u{e9}\"}], \"a\": 1e16}").unwrap();
+        assert_eq!(
+            dumps_with(&value, COMPACT_SORTED),
+            "{\"a\":1e+16,\"b\":[1,2.5,{\"a\":\"\\u00e9\",\"z\":null}]}"
+        );
+    }
+
+    #[test]
+    fn utf8_mode_keeps_non_ascii_but_escapes_controls() {
+        let value = J::obj(vec![("k", J::s("\u{e9}\u{1}"))]);
+        assert_eq!(
+            dumps_with(&value, INDENT2_UTF8),
+            "{\n  \"k\": \"\u{e9}\\u0001\"\n}"
+        );
+    }
+
+    #[test]
+    fn float_repr_follows_cpython() {
+        for (token, expected) in [
+            ("1.0", "1.0"),
+            ("1e3", "1000.0"),
+            ("0.00001", "1e-05"),
+            ("0.0001", "0.0001"),
+            ("123456789012345678.0", "1.2345678901234568e+17"),
+            ("-2.5E-3", "-0.0025"),
+            ("1e999", "Infinity"),
+        ] {
+            assert_eq!(float_repr(token), expected, "{token}");
+        }
     }
 }
