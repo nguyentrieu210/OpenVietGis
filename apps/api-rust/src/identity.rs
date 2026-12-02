@@ -29,13 +29,12 @@ use crate::{ApiError, AppState};
 pub mod account;
 #[cfg(feature = "desktop-auth-candidate")]
 mod desktop;
-pub(crate) mod kanidm;
 pub mod migration;
 #[cfg(feature = "mobile-auth-candidate")]
 mod mobile;
 pub(crate) mod provider;
 
-use provider::{IdentityManagement, ProviderKind};
+use provider::IdentityManagement;
 
 pub(crate) struct HumanSession {
     verified: VerifiedSession,
@@ -206,8 +205,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/auth/login/{provider}", get(begin_login))
         .route("/auth/callback/{provider}", get(complete_login))
-        .route("/auth/csrf", get(get_csrf))
-        .merge(kanidm::router());
+        .route("/auth/csrf", get(get_csrf));
     #[cfg(feature = "mobile-auth-candidate")]
     let router = router.merge(mobile::router());
     #[cfg(feature = "desktop-auth-candidate")]
@@ -333,18 +331,9 @@ async fn get_me(
         .iter()
         .find(|(_, provider)| provider.issuer == session.verified.issuer())
         .map(|(id, _)| id.clone());
-    let identity_management = state
-        .config
-        .oidc_providers
-        .iter()
-        .filter(|(_, provider)| provider.issuer == session.verified.issuer())
-        .find_map(|(id, provider)| {
-            let kind = ProviderKind::of(id);
-            if kind == ProviderKind::Kanidm && state.config.kanidm_headless_enabled {
-                return None;
-            }
-            kind.management(provider)
-        });
+    let identity_management = provider::canonical(&state.config)
+        .filter(|provider| provider.issuer == session.verified.issuer())
+        .and_then(provider::management);
     (
         [(header::CACHE_CONTROL, "no-store, private")],
         Json(CurrentUserResponse {
@@ -594,8 +583,6 @@ fn make_csrf_token(session_token: &str, secret: &str) -> Result<String, AppError
 }
 
 const OIDC_TX_COOKIE_NAME: &str = "ovg_oidc_tx";
-/// Starlette `SessionMiddleware` cookie of the retired FastAPI OIDC flow.
-const LEGACY_OIDC_STATE_COOKIE: &str = "ovg_oidc_state";
 const OIDC_TX_TTL_SECONDS: i64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -604,8 +591,6 @@ struct OidcTransaction {
     provider: String,
     mode: String,
     return_to: String,
-    #[serde(default)]
-    action: Option<String>,
     #[serde(default)]
     user_id: Option<String>,
     #[serde(default)]
@@ -723,24 +708,22 @@ async fn begin_login(
     uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, IdentityError> {
-    let kind = ProviderKind::of(&provider);
-    if kind == ProviderKind::Kanidm && state.config.kanidm_headless_enabled {
-        return Err(IdentityError::Http(
-            StatusCode::GONE,
-            "Use first-party sign-in",
-        ));
-    }
     let mut mode: Option<String> = None;
     let mut return_to_raw: Option<String> = None;
     let mut prompt: Option<String> = None;
-    let mut action: Option<String> = None;
     let mut remember_me = None;
     for (k, v) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
         match k.as_ref() {
             "mode" => mode = Some(v.into_owned()),
             "return_to" => return_to_raw = Some(v.into_owned()),
             "prompt" => prompt = Some(v.into_owned()),
-            "action" => action = Some(v.into_owned()),
+            // Credentials change on the Rauthy account page (`identity_management`).
+            "action" => {
+                return Err(IdentityError::Http(
+                    StatusCode::BAD_REQUEST,
+                    "account action unsupported; use the identity provider account page",
+                ))
+            }
             "remember_me" => remember_me = Some(match v.as_ref() {
                 "true" => true, "false" => false, _ => return Err(IdentityError::InvalidPayload),
             }),
@@ -757,13 +740,8 @@ async fn begin_login(
             return Err(IdentityError::InvalidPayload);
         }
     }
-    if let Some(ref a) = action {
-        if a != "password" {
-            return Err(IdentityError::InvalidPayload);
-        }
-    }
 
-    let mut return_to = safe_return_to(return_to_raw.as_deref()).to_string();
+    let return_to = safe_return_to(return_to_raw.as_deref()).to_string();
     let mut tx_user_id: Option<String> = None;
     let mut tx_session_id: Option<String> = None;
 
@@ -786,19 +764,6 @@ async fn begin_login(
         let session = authenticate_cookie_session(&state, &headers).await?;
         tx_user_id = Some(session.actor_id().to_string());
         tx_session_id = Some(session.session_id().to_string());
-    }
-
-    if action.as_deref() == Some("password") {
-        if kind.password_action().is_none() || mode != "login" {
-            return Err(IdentityError::Http(
-                StatusCode::BAD_REQUEST,
-                "invalid account action",
-            ));
-        }
-        let session = authenticate_cookie_session(&state, &headers).await?;
-        tx_user_id = Some(session.actor_id().to_string());
-        tx_session_id = Some(session.session_id().to_string());
-        return_to = "/app".to_string();
     }
 
     let Some(provider_cfg) = state
@@ -851,9 +816,6 @@ async fn begin_login(
         if prompt.as_deref() == Some("login") && mode == "login" {
             qp.append_pair("prompt", "login");
         }
-        if let Some((name, value)) = kind.password_action().filter(|_| action.is_some()) {
-            qp.append_pair(name, value);
-        }
     }
 
     let tx = OidcTransaction {
@@ -861,7 +823,6 @@ async fn begin_login(
         provider,
         mode,
         return_to,
-        action,
         user_id: tx_user_id,
         session_id: tx_session_id,
         remember_me,
@@ -879,17 +840,7 @@ async fn begin_login(
         OIDC_TX_TTL_SECONDS,
         state.config.session_cookie_secure,
     );
-    let mut cookies = vec![tx_cookie];
-    // A FastAPI session cookie (`ovg_oidc_state`) cannot complete a Rust transaction; drop it.
-    if session_cookie(&headers, LEGACY_OIDC_STATE_COOKIE).is_some() {
-        cookies.push(format_cookie(
-            LEGACY_OIDC_STATE_COOKIE,
-            "",
-            0,
-            state.config.session_cookie_secure,
-        ));
-    }
-    redirect_response(auth_url.as_str(), &cookies)
+    redirect_response(auth_url.as_str(), &[tx_cookie])
 }
 
 async fn complete_login(
@@ -901,13 +852,11 @@ async fn complete_login(
     let mut states: Vec<String> = Vec::new();
     let mut code: Option<String> = None;
     let mut oauth_error: Option<String> = None;
-    let mut kc_action_status: Option<String> = None;
     for (k, v) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
         match k.as_ref() {
             "state" => states.push(v.into_owned()),
             "code" => code = Some(v.into_owned()),
             "error" => oauth_error = Some(v.into_owned()),
-            "kc_action_status" => kc_action_status = Some(v.into_owned()),
             _ => {}
         }
     }
@@ -937,12 +886,7 @@ async fn complete_login(
     let web_base = state.config.web_base_url.trim_end_matches('/');
 
     if oauth_error.as_deref() == Some("access_denied") && tx.mode == "login" {
-        let path = if tx.action.as_deref() == Some("password") {
-            "/app?auth_complete=1&password_result=cancelled"
-        } else {
-            "/?auth_cancelled=1"
-        };
-        return redirect_response(&format!("{web_base}{path}"), &[clear_tx_cookie]);
+        return redirect_response(&format!("{web_base}/?auth_cancelled=1"), &[clear_tx_cookie]);
     }
     if oauth_error.is_some() {
         return Ok(json_error_with_clear(
@@ -1009,37 +953,6 @@ async fn complete_login(
     };
     let db = database(&state)?;
 
-    if tx.action.as_deref() == Some("password") {
-        let same = match authenticate_cookie_session(&state, &headers).await {
-            Ok(session) => {
-                let user_matches = tx
-                    .user_id
-                    .as_deref()
-                    .is_some_and(|u| u == session.actor_id().to_string());
-                let session_matches = tx
-                    .session_id
-                    .as_deref()
-                    .is_some_and(|s| s == session.session_id().to_string());
-                if user_matches && session_matches {
-                    identity::verify_password_action_identity(db, session.actor_id(), &claims)
-                        .await?
-                } else {
-                    false
-                }
-            }
-            Err(_) => false,
-        };
-        let outcome = match (same, kc_action_status.as_deref()) {
-            (true, Some("success")) => "success",
-            (true, Some("cancelled")) => "cancelled",
-            _ => "unconfirmed",
-        };
-        return redirect_response(
-            &format!("{web_base}/app?auth_complete=1&password_result={outcome}"),
-            &[clear_tx_cookie],
-        );
-    }
-
     if tx.mode == "link" {
         let Ok(session) = authenticate_cookie_session(&state, &headers).await else {
             return Ok(json_error_with_clear(
@@ -1098,7 +1011,7 @@ async fn complete_login(
         Ok(login) => {
             // Profile and email changes made at the canonical provider reach
             // the account; a secondary linked provider never overwrites them.
-            if provider::canonical(&state.config).is_some_and(|(_, p)| p.issuer == claims.issuer) {
+            if provider::canonical(&state.config).is_some_and(|p| p.issuer == claims.issuer) {
                 let email = claims.email.as_deref().filter(|_| claims.email_verified);
                 if let Err(error) =
                     identity::sync_profile(db, login.user_id, full_name.as_deref(), email).await
@@ -1211,16 +1124,15 @@ mod tests {
     fn signs_and_verifies_oidc_transactions() {
         let tx = OidcTransaction {
             state: "st".to_string(),
-            provider: "keycloak".to_string(),
+            provider: "rauthy".to_string(),
             mode: "login".to_string(),
             return_to: "/app".to_string(),
-            action: None,
             user_id: None,
             session_id: None,
             remember_me: None,
             nonce: "nn".to_string(),
             code_verifier: "cv".to_string(),
-            redirect_uri: "http://127.0.0.1:8000/api/v1/auth/callback/keycloak".to_string(),
+            redirect_uri: "http://127.0.0.1:8000/api/v1/auth/callback/rauthy".to_string(),
             token_endpoint: "http://127.0.0.1:9000/token".to_string(),
             jwks_uri: "http://127.0.0.1:9000/jwks".to_string(),
             exp: 2000,

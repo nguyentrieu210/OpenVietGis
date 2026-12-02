@@ -1,5 +1,4 @@
-//! Native HTTP/OAuth candidate. The legacy production service remains in place
-//! until real consumer and permission-parity gates pass.
+//! Native HTTP/OAuth MCP service. Rauthy is the only trusted authorization server.
 use axum::{Router, extract::{State,Path,DefaultBodyLimit}, body::Bytes, http::{HeaderMap,StatusCode,header}, response::{IntoResponse,Response}, routing::{get,post}, Json};
 use jsonwebtoken::{decode,decode_header,Algorithm,DecodingKey,Validation,jwk::{JwkSet,AlgorithmParameters,EllipticCurve,KeyAlgorithm,PublicKeyUse}};
 use openvietgis_mcp_rust::{Store,Owner,Error,CommandState,tools::{Registry,dispatch}};
@@ -9,18 +8,17 @@ use std::{sync::{Arc,Mutex,MutexGuard},time::{Instant,SystemTime,UNIX_EPOCH,Dura
 use uuid::Uuid;
 use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 const ORIGIN:&str="https://openvietgis.cloud";
-const ISSUER:&str="https://openvietgis.cloud/realms/openvietgis";
+/// Unit-test profile only: `from_env` requires OVG_MCP_RAUTHY_ISSUER.
+const ISSUER:&str="https://openvietgis.cloud/auth/v1/";
 const RESOURCE:&str="https://openvietgis.cloud/mcp";
 const CORE:&str="http://127.0.0.1:8019/api/v1";
-const JWKS:&str="http://127.0.0.1:18080/realms/openvietgis/protocol/openid-connect/certs";
 const CLIENTS:[&str;2]=["openvietgis-mcp-chatgpt","openvietgis-mcp-claude"];
 use openvietgis_mcp_rust::{PROTOCOLS,strict::Strict};
-/// Deployment profile. Defaults are the canonical production values (what the tests exercise); the
-/// environment replaces the former Python `create_from_env` (OVG_OIDC_ISSUER, OVG_MCP_RESOURCE,
-/// OVG_MCP_OAUTH_CLIENTS, OVG_OIDC_JWKS_URL, OVG_MCP_FULL_TOOLS) with the same fixed-HTTPS validation.
-struct Config{origin:String,host:String,issuer:String,resource:String,clients:Vec<String>,jwks_url:String,full_tools:bool}
+/// Deployment profile: OVG_MCP_RAUTHY_ISSUER (required), OVG_MCP_RESOURCE, OVG_MCP_OAUTH_CLIENTS and
+/// OVG_MCP_FULL_TOOLS, with fixed-HTTPS validation.
+struct Config{origin:String,host:String,issuer:String,resource:String,clients:Vec<String>,full_tools:bool}
 impl Default for Config{
-    fn default()->Self{Self{origin:ORIGIN.into(),host:"openvietgis.cloud".into(),issuer:ISSUER.into(),resource:RESOURCE.into(),clients:CLIENTS.iter().map(|c|(*c).into()).collect(),jwks_url:JWKS.into(),full_tools:false}}
+    fn default()->Self{Self{origin:ORIGIN.into(),host:"openvietgis.cloud".into(),issuer:ISSUER.into(),resource:RESOURCE.into(),clients:CLIENTS.iter().map(|c|(*c).into()).collect(),full_tools:false}}
 }
 static CONFIG:std::sync::OnceLock<Config>=std::sync::OnceLock::new();
 // Fail closed: the unit-test profile alone opts into the full tool set (production reads OVG_MCP_FULL_TOOLS in main).
@@ -36,7 +34,9 @@ impl Config{
     fn from_env()->Result<Self,String>{
         let var=|k:&str|std::env::var(k).ok().filter(|v|!v.is_empty());
         let mut c=Self::default();
-        if let Some(v)=var("OVG_OIDC_ISSUER"){fixed_https(&v)?;c.issuer=v;}
+        // The exact string, trailing slash included, is the identity namespace shared with the Core API.
+        c.issuer=var("OVG_MCP_RAUTHY_ISSUER").ok_or("OVG_MCP_RAUTHY_ISSUER required")?;
+        if fixed_https(&c.issuer).is_err()||!c.issuer.ends_with("/auth/v1/"){return Err("invalid Rauthy issuer".into())}
         if let Some(v)=var("OVG_MCP_RESOURCE"){
             let(origin,host,path)=fixed_https(&v)?;
             if path!="/mcp"{return Err("MCP resource path must be /mcp".into())}
@@ -46,34 +46,12 @@ impl Config{
             c.clients=v.split(',').map(str::trim).filter(|x|!x.is_empty()).map(String::from).collect();
             if c.clients.is_empty()||c.clients.iter().any(|x|x.len()>200){return Err("Explicit approved OAuth client allowlist required".into())}
         }
-        let public=format!("{}/protocol/openid-connect/certs",c.issuer.trim_end_matches('/'));
-        c.jwks_url=if c.issuer==ISSUER{JWKS.into()}else{public.clone()};
-        if let Some(u)=var("OVG_OIDC_JWKS_URL"){
-            if u!=public&&!(c.issuer==ISSUER&&u==JWKS){return Err("Unexpected internal Keycloak JWKS endpoint".into())}
-            c.jwks_url=u;
-        }
-        // Same as the retired Python server: the full tool set only when the variable is exactly "1"; otherwise live view/selection/navigate only.
+        // The full tool set only when the variable is exactly "1"; otherwise live view/selection/navigate only.
         c.full_tools=std::env::var("OVG_MCP_FULL_TOOLS").as_deref()==Ok("1");
         Ok(c)
     }
 }
 const LIVE_TOOLS:[&str;3]=["gis_live_view","gis_live_selection","gis_live_navigate"];
-/// Access-token shape of the trusted provider. Rauthy is the SPEC 085 target; the others stay for rollback.
-#[derive(Clone)]
-enum Idp{Keycloak,Kanidm(String),Rauthy}
-#[derive(Clone)]
-struct OAuthIssuer {
-    issuer:String,
-    audience:String,
-    jwks_url:String,
-    idp:Idp,
-    cache:Arc<tokio::sync::Mutex<Option<(Instant,JwkSet)>>>,
-}
-impl OAuthIssuer {
-    fn new(issuer:String,audience:String,jwks_url:String,idp:Idp)->Self{
-        Self{issuer,audience,jwks_url,idp,cache:Arc::new(tokio::sync::Mutex::new(None))}
-    }
-}
 // In-flight tools/call requests keyed by (OAuth subject, JSON-RPC id) so `notifications/cancelled`
 // can stop exactly the caller's own request; another subject can never address it.
 type Inflight=Arc<Mutex<std::collections::HashMap<(String,String),tokio::sync::watch::Sender<bool>>>>;
@@ -81,28 +59,7 @@ const MAX_INFLIGHT:usize=64;
 const MAX_INFLIGHT_PER_SUBJECT:usize=16;
 const NOT_CONNECTED:&str="Open and connect your GIS workspace first";
 #[derive(Clone)]
-struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,browser_issuer:String,issuers:Vec<OAuthIssuer>,inflight:Inflight}
-impl App {
-    fn configure_rauthy(&mut self,issuer:&str)->Result<(), &'static str>{
-        // The exact string, trailing slash included, is the identity namespace shared with the Core API.
-        if fixed_https(issuer).is_err()||!issuer.ends_with("/auth/v1/"){return Err("invalid Rauthy issuer")}
-        self.browser_issuer=issuer.into();
-        self.issuers=vec![OAuthIssuer::new(issuer.into(),cfg().resource.clone(),format!("{issuer}oidc/certs"),Idp::Rauthy)];
-        Ok(())
-    }
-    fn configure_kanidm(&mut self,origin:&str,browser_client:&str)->Result<(), &'static str>{
-        let url=reqwest::Url::parse(origin).map_err(|_|"invalid Kanidm origin")?;
-        if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||url.path()!="/"||url.query().is_some()||url.fragment().is_some(){return Err("invalid Kanidm origin")}
-        if !kanidm_client_id(browser_client)||cfg().clients.iter().any(|c|c==browser_client){return Err("invalid distinct browser OAuth client")}
-        // Client ids become issuer and JWKS URL path segments.
-        if !cfg().clients.iter().all(|c|kanidm_client_id(c)){return Err("invalid Kanidm MCP OAuth client")}
-        let root=url.as_str().trim_end_matches('/');
-        self.browser_issuer=format!("{root}/oauth2/openid/{browser_client}");
-        self.issuers=cfg().clients.iter().map(|id|{let issuer=format!("{root}/oauth2/openid/{id}");OAuthIssuer::new(issuer.clone(),id.clone(),format!("{issuer}/public_key.jwk"),Idp::Kanidm(id.clone()))}).collect();
-        Ok(())
-    }
-}
-fn kanidm_client_id(v:&str)->bool{!v.is_empty()&&v.len()<=128&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')}
+struct App {store:Arc<Mutex<Store>>,registry:Arc<Registry>,http:reqwest::Client,clock:Instant,core:String,issuer:String,jwks_url:String,jwks:Arc<tokio::sync::Mutex<Option<(Instant,JwkSet)>>>,inflight:Inflight}
 impl App{
     fn now(&self)->u64{self.clock.elapsed().as_millis().try_into().unwrap_or(u64::MAX)}
     fn store(&self)->Result<MutexGuard<'_,Store>,Failure>{self.store.lock().map_err(|_|Failure::new(503,"Workspace store unavailable"))}
@@ -165,25 +122,24 @@ fn parse(body:&Bytes,h:&HeaderMap)->Result<Value,Failure>{
     openvietgis_mcp_rust::strict::object(body).map_err(|(status,msg)|Failure::new(status,msg))
 }
 #[derive(Deserialize)]
-struct Claims{iss:String,sub:String,azp:Option<String>,client_id:Option<String>,scope:String,typ:Option<String>,exp:u64,iat:u64}
+struct Claims{iss:String,sub:String,azp:Option<String>,scope:String,typ:Option<String>,exp:u64,iat:u64}
 async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     let err=||Failure::new(401,"Invalid OAuth token");
     let token=hdr(h,"authorization").strip_prefix("Bearer ").filter(|v|!v.is_empty()&&v.len()<=12000).ok_or_else(err)?;
-    // Untrusted issuer is used ONLY to choose a preconfigured trust profile, never a network URL.
+    // Strict parse refuses duplicate keys; a foreign issuer is rejected before any network fetch.
     let raw=B64URL.decode(token.split('.').nth(1).ok_or_else(err)?).map_err(|_|err())?;
-    let route=serde_json::from_slice::<Strict>(&raw).map_err(|_|err())?.0;
-    let profile=app.issuers.iter().find(|p|route["iss"].as_str()==Some(p.issuer.as_str())).ok_or_else(err)?;
+    let unverified=serde_json::from_slice::<Strict>(&raw).map_err(|_|err())?.0;
+    if unverified["iss"].as_str()!=Some(app.issuer.as_str()){return Err(err())}
     let head=decode_header(token).map_err(|_|err())?;
-    let allowed:&[Algorithm]=match profile.idp{Idp::Keycloak=>&[Algorithm::RS256],Idp::Kanidm(_)=>&[Algorithm::ES256],Idp::Rauthy=>&[Algorithm::EdDSA,Algorithm::RS256]};
     let algorithm=head.alg;
-    if !allowed.contains(&algorithm)||head.jku.is_some()||head.jwk.is_some()||head.x5u.is_some(){return Err(err())}
+    if !matches!(algorithm,Algorithm::EdDSA|Algorithm::RS256)||head.jku.is_some()||head.jwk.is_some()||head.x5u.is_some(){return Err(err())}
     // RFC 9068 header type keeps an ID token from the same client out of the resource server.
-    if !matches!(profile.idp,Idp::Keycloak)&&head.typ.as_deref()!=Some("at+jwt"){return Err(err())}
+    if head.typ.as_deref()!=Some("at+jwt"){return Err(err())}
     let kid=head.kid.filter(|k|!k.is_empty()&&k.len()<=256).ok_or_else(err)?;
-    let mut cache=profile.cache.lock().await;
+    let mut cache=app.jwks.lock().await;
     if cache.as_ref().is_none_or(|(t,k)|t.elapsed()>Duration::from_secs(300)||k.find(&kid).is_none()){
         if cache.as_ref().is_some_and(|(t,k)|t.elapsed()<Duration::from_secs(5)&&k.find(&kid).is_none()){return Err(err())}
-        let mut r=app.http.get(&profile.jwks_url).send().await.map_err(|_|err())?.error_for_status().map_err(|_|err())?;
+        let mut r=app.http.get(&app.jwks_url).send().await.map_err(|_|err())?.error_for_status().map_err(|_|err())?;
         let mut bytes=Vec::new();while let Some(chunk)=r.chunk().await.map_err(|_|err())?{if chunk.len()>131072usize.saturating_sub(bytes.len()){return Err(err())}bytes.extend_from_slice(&chunk)}
         let keys: JwkSet=serde_json::from_slice(&bytes).map_err(|_|err())?;
         if keys.keys.is_empty()||keys.keys.len()>32{return Err(err())}
@@ -193,21 +149,17 @@ async fn verify(app:&App,h:&HeaderMap)->Result<Claims,Failure>{
     let jwk=cache.as_ref().and_then(|(_,k)|k.find(&kid)).ok_or_else(err)?;
     if jwk.common.public_key_use.as_ref().is_some_and(|u|*u!=PublicKeyUse::Signature){return Err(err())}
     match (&jwk.algorithm,algorithm,jwk.common.key_algorithm){
-        (AlgorithmParameters::EllipticCurve(k),Algorithm::ES256,Some(KeyAlgorithm::ES256)) if k.curve==EllipticCurve::P256=>{},
         (AlgorithmParameters::RSA(_),Algorithm::RS256,None|Some(KeyAlgorithm::RS256))=>{},
         (AlgorithmParameters::OctetKeyPair(k),Algorithm::EdDSA,Some(KeyAlgorithm::EdDSA)) if k.curve==EllipticCurve::Ed25519=>{},
         _=>return Err(err()),
     }
     let key=DecodingKey::from_jwk(jwk).map_err(|_|err())?;drop(cache);
     let mut v=Validation::new(algorithm);
-    v.set_audience(&[&profile.audience]);v.set_issuer(&[&profile.issuer]);v.set_required_spec_claims(&["exp","iat","iss","aud","sub"]);v.leeway=0;v.validate_nbf=true;
+    v.set_audience(&[&cfg().resource]);v.set_issuer(&[&app.issuer]);v.set_required_spec_claims(&["exp","iat","iss","aud","sub"]);v.leeway=0;v.validate_nbf=true;
     let claims=decode::<Claims>(token,&key,&v).map_err(|_|err())?.claims;
-    let client_ok=match &profile.idp{
-        Idp::Kanidm(client)=>claims.client_id.as_deref()==Some(client.as_str())&&Uuid::parse_str(&claims.sub).is_ok(),
-        // `Bearer` excludes DPoP-bound tokens, whose proof this server does not check.
-        Idp::Keycloak|Idp::Rauthy=>claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|cfg().clients.iter().any(|c|c==azp)),
-    };
-    if claims.iss!=profile.issuer||!client_ok||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
+    // `Bearer` excludes DPoP-bound tokens, whose proof this server does not check.
+    let client_ok=claims.typ.as_deref()==Some("Bearer")&&claims.azp.as_deref().is_some_and(|azp|cfg().clients.iter().any(|c|c==azp));
+    if claims.iss!=app.issuer||!client_ok||claims.sub.is_empty()||!claims.scope.split_whitespace().any(|s|s=="gis:live")||claims.exp<=unix_now()||claims.exp<=claims.iat||claims.exp-claims.iat>3600||claims.iat>unix_now().saturating_add(30){return Err(err())}
     Ok(claims)
 }
 fn browser_guard(h:&HeaderMap)->Result<String,Failure>{
@@ -226,7 +178,7 @@ async fn identity(app:&App,cookie:&str,org:Uuid,project:Uuid)->Result<Owner,Fail
     let access_path=format!("/organizations/{org}/projects/{project}/access/mine");
     let (me,links,access)=tokio::try_join!(get(app,cookie,"/me"),get(app,cookie,"/me/identity-links"),get(app,cookie,&access_path))?;
     if me["status"]!="active"||access["restricted"]!=false{return Err(Failure::new(403,"Unrestricted project read access required"))}
-    let subjects:HashSet<_>=links.as_array().ok_or(Failure::new(403,"Identity links unavailable"))?.iter().filter(|x|x["issuer"]==app.browser_issuer.as_str()).filter_map(|x|x["subject"].as_str()).collect();
+    let subjects:HashSet<_>=links.as_array().ok_or(Failure::new(403,"Identity links unavailable"))?.iter().filter(|x|x["issuer"]==app.issuer.as_str()).filter_map(|x|x["subject"].as_str()).collect();
     if subjects.len()!=1{return Err(Failure::new(403,"Exactly one linked identity from the configured identity provider required"))}
     let subject=subjects.into_iter().next().unwrap_or_default().to_string();
     let user_id=uuid(&me["id"]).map_err(|_|Failure::new(403,"Invalid GIS identity"))?;
@@ -268,7 +220,7 @@ async fn browser_command(State(app):State<App>,Path((id,cid,action)):Path<(Uuid,
         _=>return Err(Failure::new(404,"Unknown action"))
     };Ok(respond(200,r))
 }
-async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource":cfg().resource,"authorization_servers":app.issuers.iter().map(|p|p.issuer.as_str()).collect::<Vec<_>>(),"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
+async fn metadata(State(app):State<App>)->Response{respond(200,json!({"resource":cfg().resource,"authorization_servers":[app.issuer.as_str()],"scopes_supported":["gis:live"],"bearer_methods_supported":["header"]}))}
 fn rpc(id:Value,v:Value)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"result":v}))}
 fn rpc_error(id:Value,code:i64,msg:&str)->Response{respond(200,json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}}))}
 fn tool_result(v:Value,error:bool)->Value{json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v,"isError":error})}
@@ -649,7 +601,7 @@ async fn mcp_get(State(app):State<App>,h:HeaderMap)->Response{
     StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 fn app(core:String,jwks_url:String)->Result<App,reqwest::Error>{
-    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,browser_issuer:cfg().issuer.clone(),issuers:vec![OAuthIssuer::new(cfg().issuer.clone(),cfg().resource.clone(),jwks_url,Idp::Keycloak)],inflight:Arc::default()})
+    Ok(App{store:Arc::new(Mutex::new(Store::default())),registry:Arc::new(Registry::new()),http:reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5)).build()?,clock:Instant::now(),core,issuer:cfg().issuer.clone(),jwks_url,jwks:Arc::default(),inflight:Arc::default()})
 }
 fn routes(app:App)->Router{
     Router::new()
@@ -669,19 +621,7 @@ fn routes(app:App)->Router{
 #[tokio::main]
 async fn main()->Result<(),Box<dyn std::error::Error>>{
     CONFIG.set(Config::from_env()?).map_err(|_|"deployment profile already initialised")?;
-    let mut app=app(CORE.into(),cfg().jwks_url.clone())?;
-    let set=|k:&str|std::env::var_os(k).is_some_and(|v|!v.is_empty());
-    if set("OVG_MCP_RAUTHY_ISSUER"){
-        if set("OVG_MCP_KANIDM_ORIGIN")||set("OVG_MCP_KANIDM_BROWSER_CLIENT"){return Err("select either the Rauthy or the Kanidm profile".into())}
-        app.configure_rauthy(&std::env::var("OVG_MCP_RAUTHY_ISSUER")?)?;
-    }else if let Some(origin)=std::env::var_os("OVG_MCP_KANIDM_ORIGIN"){
-        let origin=origin.into_string().map_err(|_|"invalid Kanidm origin encoding")?;
-        let browser=std::env::var("OVG_MCP_KANIDM_BROWSER_CLIENT").map_err(|_|"Kanidm browser client required")?;
-        app.configure_kanidm(&origin,&browser)?;
-    }else if set("OVG_MCP_KANIDM_BROWSER_CLIENT"){
-        // A half-configured Kanidm profile must not silently fall back to the Keycloak issuer.
-        return Err("OVG_MCP_KANIDM_ORIGIN required with OVG_MCP_KANIDM_BROWSER_CLIENT".into())
-    }
+    let app=app(CORE.into(),format!("{}oidc/certs",cfg().issuer))?;
     // Loopback only, behind the reviewed reverse proxy; /mcp and /ai-copilot/** must reach this one process.
     let listen:std::net::SocketAddr=std::env::var("OVG_MCP_LISTEN").unwrap_or_else(|_|"127.0.0.1:9188".into()).parse()?;
     if !listen.ip().is_loopback(){return Err("OVG_MCP_LISTEN must be a loopback address".into())}
@@ -709,7 +649,7 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
         (url,task)
     }
     fn sign(key:&EncodingKey,claims:Value)->String{
-        let mut h=Header::new(Algorithm::RS256);h.kid=Some("test-key".into());
+        let mut h=Header::new(Algorithm::RS256);h.kid=Some("test-key".into());h.typ=Some("at+jwt".into());
         encode(&h, &claims, key).unwrap()
     }
     fn claims(subject:&str)->Value{
@@ -721,36 +661,6 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
     async fn browser(client:&reqwest::Client,url:&str,path:&str,token:Option<&str>,data:Value)->reqwest::Response{
         let req=client.post(format!("{url}/ai-copilot/sessions{path}")).header("host","openvietgis.cloud").header("origin",ORIGIN).header("x-ovg-ai","1").header("cookie","ovg_session=test-cookie");
         let req=if let Some(t)=token{req.header("x-ovg-bridge",t)}else{req};req.json(&data).send().await.unwrap()
-    }
-    #[tokio::test]
-    async fn kanidm_access_tokens_are_bound_to_dedicated_mcp_clients() {
-        // Ephemeral P-256 key generated per run (ring); no key material in the source.
-        let (private,x,y)={
-            use ring::{rand::SystemRandom,signature::{EcdsaKeyPair,KeyPair,ECDSA_P256_SHA256_FIXED_SIGNING as P256}};
-            let rng=SystemRandom::new();
-            let pkcs8=EcdsaKeyPair::generate_pkcs8(&P256,&rng).unwrap();
-            let pair=EcdsaKeyPair::from_pkcs8(&P256,pkcs8.as_ref(),&rng).unwrap();
-            let point=pair.public_key().as_ref().to_vec();
-            (pkcs8.as_ref().to_vec(),B64URL.encode(&point[1..33]),B64URL.encode(&point[33..]))
-        };
-        let jwks=json!({"keys":[{"kty":"EC","alg":"ES256","use":"sig","kid":"ec-test","crv":"P-256","x":x,"y":y}]});
-        let (keys,keys_task)=serve(Router::new().route("/jwks",get(move||{let j=jwks.clone();async move{Json(j)}}))).await;
-        let mut service=app("http://127.0.0.1:1/api/v1".into(),format!("{keys}/jwks")).unwrap();
-        assert!(service.configure_kanidm("http://identity.invalid","openvietgis-web").is_err());
-        assert!(service.configure_kanidm("https://identity.invalid","openvietgis-mcp-chatgpt").is_err());
-        service.configure_kanidm("https://identity.invalid","openvietgis-web").unwrap();
-        assert_eq!(service.browser_issuer,"https://identity.invalid/oauth2/openid/openvietgis-web");
-        assert_eq!(service.issuers.len(),2);
-        // Only the JWKS transport is local in this synthetic fixture.
-        for p in &mut service.issuers{p.jwks_url=format!("{keys}/jwks");}
-        let issuer=service.issuers[0].issuer.clone();let now=unix_now();
-        let claims=json!({"iss":issuer,"sub":Uuid::new_v4(),"aud":CLIENTS[0],"client_id":CLIENTS[0],"scope":"openid gis:live","iat":now,"nbf":now,"exp":now+900});
-        let sign=|c:&Value,typ:&str|{let mut h=Header::new(Algorithm::ES256);h.kid=Some("ec-test".into());h.typ=Some(typ.into());encode(&h,c,&EncodingKey::from_ec_der(&private)).unwrap()};
-        let headers=|token:String|{let mut h=HeaderMap::new();h.insert(header::AUTHORIZATION,header::HeaderValue::from_str(&format!("Bearer {token}")).unwrap());h};
-        assert!(verify(&service,&headers(sign(&claims,"at+jwt"))).await.is_ok());
-        assert!(verify(&service,&headers(sign(&claims,"JWT"))).await.is_err());
-        for (field,bad) in [("iss",json!(service.browser_issuer)),("aud",json!("finance-web")),("client_id",json!(CLIENTS[1])),("scope",json!("openid")),("sub",json!("not-a-uuid")),("exp",json!(now)),("nbf",json!(now+900)),("exp",json!(now+3601)),("iat",json!(now+60))]{let mut c=claims.clone();c[field]=bad;assert!(verify(&service,&headers(sign(&c,"at+jwt"))).await.is_err(),"accepted {field}");}
-        keys_task.abort();
     }
     #[tokio::test]
     async fn signed_oauth_and_multi_project_browser_roundtrip(){
