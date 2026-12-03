@@ -174,10 +174,7 @@ fn activity(n: u128) -> J {
 fn feed_page(items: Vec<J>, next_cursor: Option<&str>) -> J {
     J::obj(vec![
         ("items", J::Arr(items)),
-        (
-            "next_cursor",
-            next_cursor.map_or(J::Null, |cursor| J::s(cursor)),
-        ),
+        ("next_cursor", next_cursor.map_or(J::Null, J::s)),
     ])
 }
 

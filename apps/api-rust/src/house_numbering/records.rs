@@ -81,12 +81,6 @@ async fn integration_addresses(
     request: Request,
 ) -> HnResult<Response> {
     let (organization_id, project_id) = scope_ids(&params)?;
-    let q = query
-        .get("query")
-        .map(|value| value.trim())
-        .filter(|value| text_len(value, 2, 120))
-        .ok_or(HouseNumberingError::InvalidRequest)?;
-    let limit = query_int(&query, "limit", 50, 1, 100)?;
 
     let (mut parts, _body) = request.into_parts();
     let bearer = parts
@@ -117,6 +111,13 @@ async fn integration_addresses(
             .map_err(|error| HouseNumberingError::Access(CatalogError::Identity(error)))?;
         module_read(&state, &auth, organization_id, project_id).await?
     };
+    // Validate only after authentication: an anonymous caller learns nothing but 401.
+    let q = query
+        .get("query")
+        .map(|value| value.trim())
+        .filter(|value| text_len(value, 2, 120))
+        .ok_or(HouseNumberingError::InvalidRequest)?;
+    let limit = query_int(&query, "limit", 50, 1, 100)?;
 
     let result = store::integration_addresses(&mut read, q, limit).await?;
     read.commit().await?;

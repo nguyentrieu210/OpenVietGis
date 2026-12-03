@@ -2003,6 +2003,7 @@ fn run_edit_and_conflict_benchmark(
                 for _ in 0..c {
                     suffixes.push(uuid4_hex_prefix(8)?);
                 }
+                #[allow(clippy::type_complexity)]
                 let results: Vec<Result<(u16, f64, Option<String>), String>> =
                     std::thread::scope(|scope| {
                         let handles: Vec<_> = pool

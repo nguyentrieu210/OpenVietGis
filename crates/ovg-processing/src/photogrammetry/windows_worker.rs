@@ -40,11 +40,11 @@ fn quote(arg: &[u16]) -> Result<Vec<u16>, Error> {
             continue;
         }
         let n = if ch == 34 { slash * 2 + 1 } else { slash };
-        out.extend(std::iter::repeat(92).take(n));
+        out.extend(std::iter::repeat_n(92, n));
         slash = 0;
         out.push(ch);
     }
-    out.extend(std::iter::repeat(92).take(slash * 2));
+    out.extend(std::iter::repeat_n(92, slash * 2));
     out.push(34);
     Ok(out)
 }

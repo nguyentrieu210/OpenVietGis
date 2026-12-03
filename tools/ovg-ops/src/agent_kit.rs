@@ -750,7 +750,7 @@ mod tests {
 
     #[test]
     fn v8i_codex_flag_order_differs() {
-        assert!(V8I.approval_first && !CONTROL.approval_first);
+        const { assert!(V8I.approval_first && !CONTROL.approval_first) };
         assert_eq!(V8I.tracks[0].0, "windows");
     }
 

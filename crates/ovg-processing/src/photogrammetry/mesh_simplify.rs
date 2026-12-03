@@ -244,7 +244,7 @@ fn reduce_inner(
         .iter()
         .map(|&v| key(v, p.cell_size))
         .collect::<Result<_, _>>()?;
-    for (&(a, b), _) in &edges {
+    for &(a, b) in edges.keys() {
         let (a, b) = (a as usize, b as usize);
         if locked[a] || locked[b] || keys[a] != keys[b] {
             continue;

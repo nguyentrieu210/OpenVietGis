@@ -29,7 +29,7 @@ pub struct Store {
 }
 impl Store {
     pub fn new(max_tiles: usize, max_revisions: usize) -> Result<Self, Error> {
-        if max_tiles == 0 || max_tiles > 1_000_000 || max_revisions < 2 || max_revisions > 100_000 {
+        if max_tiles == 0 || max_tiles > 1_000_000 || !(2..=100_000).contains(&max_revisions) {
             return Err(Error::Limit);
         }
         let genesis = Revision {

@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn endpoints_and_odd_shapes() {
         let a: Vec<u8> = (0..35).flat_map(|i| [i as u8, 20, 100, 255]).collect();
-        let b = vec![200, 100, 30, 255].repeat(35);
+        let b = [200, 100, 30, 255].repeat(35);
         assert_eq!(
             blend(&a, &b, &[0.; 35], 7, 5, [0; 3], p(), || false).unwrap(),
             a
@@ -192,10 +192,10 @@ mod tests {
     }
     #[test]
     fn uniform_linear_light_and_nodata() {
-        let a = vec![0, 0, 0, 255].repeat(9);
-        let mut b = vec![255, 255, 255, 255].repeat(9);
+        let a = [0, 0, 0, 255].repeat(9);
+        let mut b = [255, 255, 255, 255].repeat(9);
         let q = blend(&a, &b, &[0.5; 9], 3, 3, [0; 3], p(), || false).unwrap();
-        assert_eq!(q, vec![188, 188, 188, 255].repeat(9));
+        assert_eq!(q, [188, 188, 188, 255].repeat(9));
         b[3] = 0;
         assert_eq!(
             blend(&a, &b, &[0.5; 9], 3, 3, [0; 3], p(), || false),

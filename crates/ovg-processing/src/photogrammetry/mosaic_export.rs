@@ -223,7 +223,6 @@ fn stage_vrt_inner(
         append("</VRTRasterBand>\n")?;
     }
     append("</VRTDataset>\n")?;
-    drop(append);
     f.sync_all()?;
     Ok(vrt)
 }

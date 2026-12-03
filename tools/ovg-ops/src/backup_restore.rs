@@ -1379,6 +1379,7 @@ mod tests {
         key
     }
 
+    #[allow(clippy::type_complexity)]
     fn refs(items: &[(&str, bool, Option<(&str, i64)>)]) -> Vec<J> {
         items
             .iter()

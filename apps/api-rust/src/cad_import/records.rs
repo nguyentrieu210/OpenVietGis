@@ -992,7 +992,7 @@ fn model_block_records<'r, 'a>(blocks: &'r [&'a Tags<'a>]) -> Result<&'r [&'a Ta
         let names = || head.iter().filter(|p| p.0 == 2).map(|p| p.1);
         let populated = blocks.get(i + 1).is_some_and(|r| r[0] != (0, "ENDBLK"));
         let model = |name: &str| name.eq_ignore_ascii_case("*Model_Space");
-        let unnamed = names().last().is_none_or(str::is_empty);
+        let unnamed = names().next_back().is_none_or(str::is_empty);
         let legacy = names().any(|n| n.eq_ignore_ascii_case("$Model_Space"));
         if populated && (unnamed || legacy) {
             return Err(CadError::Compatibility);

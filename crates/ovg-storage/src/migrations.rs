@@ -1577,7 +1577,7 @@ mod tests {
     }
 
     fn env_with(environment: &str, name: &str, value: &str) -> impl Fn(&str) -> Option<String> {
-        let pairs = vec![
+        let pairs = [
             ("OPENVIETGIS_ENVIRONMENT".to_owned(), environment.to_owned()),
             (name.to_owned(), value.to_owned()),
         ];

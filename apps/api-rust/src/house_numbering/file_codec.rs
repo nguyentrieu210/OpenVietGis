@@ -64,7 +64,7 @@ pub fn import_cli() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn codec_cli(importing: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let _limits = crate::transfers::inspection_file::limits::apply(25, LIMIT)?;
+    crate::transfers::inspection_file::limits::apply(25, LIMIT)?;
     let input = File::open("request.json")?;
     if input.metadata()?.len() > LIMIT as u64 {
         return Err("oversized request".into());

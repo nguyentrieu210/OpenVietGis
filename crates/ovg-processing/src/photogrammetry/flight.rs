@@ -390,8 +390,7 @@ pub fn prepare_staged_with_cuda(
         || !root.is_absolute()
         || root.starts_with(input)
         || !super::digest(expected)
-        || count < 2
-        || count > 4096
+        || !(2..=4096).contains(&count)
         || bytes == 0
         || bytes > 8 * hardware::GIB
     {
@@ -1024,7 +1023,7 @@ pub fn reconstruct_dense(
         threads: gpu.threads,
         device: super::Device::Cuda,
         gpu_index: Some(0),
-        pairing: flight.plan.sparse.pairing.clone(),
+        pairing: flight.plan.sparse.pairing,
     };
     // Depth maps and fusion; the provider reports finished steps.
     progress(Stage::Dense, 0, 2);
@@ -1213,7 +1212,7 @@ pub fn reconstruct_clustered_cloud(
                     threads: gpu.threads,
                     device: super::Device::Cuda,
                     gpu_index: Some(0),
-                    pairing: flight.plan.sparse.pairing.clone(),
+                    pairing: flight.plan.sparse.pairing,
                 };
                 handles.push(scope.spawn(move || {
                     let result = super::cuda_candidate::run_prepared_cluster(

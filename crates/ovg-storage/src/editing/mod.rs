@@ -636,7 +636,7 @@ impl<'a> EditScope<'a> {
             // §04A: a staged project exists only for its publisher's open publication.
             let organization_id = self.tx.organization_id();
             crate::tenancy::lifecycle::require_staged_publisher(
-                &mut **self.tx.tx_mut(),
+                self.tx.tx_mut(),
                 organization_id,
                 self.project_id,
                 self.actor_id,

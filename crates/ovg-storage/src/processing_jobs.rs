@@ -580,6 +580,7 @@ pub async fn submit_job_pinned(
 }
 
 /// Reuse the exact Core job submission transaction after a verified human manager approval.
+#[allow(clippy::too_many_arguments)]
 pub async fn submit_plugin_job(
     read: &mut ProjectRead<'_>,
     algorithm_id: &str,
@@ -926,6 +927,7 @@ pub struct ExecutionInputs {
     pub raw_rows: Vec<RawOutputRow>,
 }
 
+#[allow(clippy::large_enum_variant)] // matched once per job, never stored in bulk
 pub enum ExecutionLockState {
     Terminal(Value),
     Ready(ExecutionInputs),

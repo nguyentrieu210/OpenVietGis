@@ -504,10 +504,8 @@ async fn feature_set_lease_conflict_cap_and_release() {
 
     // Conflict: all or nothing, and the conflicting IDs are listed.
     let token = Uuid::new_v4();
-    acquire(&f, f.admin, &ids[0..2].to_vec(), token)
-        .await
-        .unwrap();
-    let error = acquire(&f, f.other, &ids[1..3].to_vec(), Uuid::new_v4())
+    acquire(&f, f.admin, &ids[0..2], token).await.unwrap();
+    let error = acquire(&f, f.other, &ids[1..3], Uuid::new_v4())
         .await
         .unwrap_err();
     assert_eq!(code(&error), "FEATURE_LOCKED");
@@ -521,53 +519,37 @@ async fn feature_set_lease_conflict_cap_and_release() {
     }
     // Nothing was taken for the non-conflicting ID: another account can still lease it.
     let free = Uuid::new_v4();
-    acquire(&f, f.other, &ids[2..3].to_vec(), free)
-        .await
-        .unwrap();
-    release(&f, f.other, &ids[2..3].to_vec(), free).await;
+    acquire(&f, f.other, &ids[2..3], free).await.unwrap();
+    release(&f, f.other, &ids[2..3], free).await;
     // The same account under a different token conflicts as well.
-    let error = acquire(&f, f.admin, &ids[0..1].to_vec(), Uuid::new_v4())
+    let error = acquire(&f, f.admin, &ids[0..1], Uuid::new_v4())
         .await
         .unwrap_err();
     assert_eq!(code(&error), "FEATURE_LOCKED");
     // Renewing under the same token is fine.
-    acquire(&f, f.admin, &ids[0..2].to_vec(), token)
-        .await
-        .unwrap();
+    acquire(&f, f.admin, &ids[0..2], token).await.unwrap();
 
     // Cap: 500 live leases per member (the two above count); a request past it is 429.
-    acquire(&f, f.admin, &ids[2..102].to_vec(), token)
-        .await
-        .unwrap();
-    acquire(&f, f.admin, &ids[102..202].to_vec(), token)
-        .await
-        .unwrap();
-    acquire(&f, f.admin, &ids[202..302].to_vec(), token)
-        .await
-        .unwrap();
-    acquire(&f, f.admin, &ids[302..402].to_vec(), token)
-        .await
-        .unwrap();
-    acquire(&f, f.admin, &ids[402..500].to_vec(), token)
-        .await
-        .unwrap();
-    let error = acquire(&f, f.admin, &ids[500..501].to_vec(), token)
+    acquire(&f, f.admin, &ids[2..102], token).await.unwrap();
+    acquire(&f, f.admin, &ids[102..202], token).await.unwrap();
+    acquire(&f, f.admin, &ids[202..302], token).await.unwrap();
+    acquire(&f, f.admin, &ids[302..402], token).await.unwrap();
+    acquire(&f, f.admin, &ids[402..500], token).await.unwrap();
+    let error = acquire(&f, f.admin, &ids[500..501], token)
         .await
         .unwrap_err();
     assert_eq!(code(&error), "LEASE_LIMIT_EXCEEDED");
     // Another member is not affected by this member's count.
-    acquire(&f, f.other, &ids[500..501].to_vec(), Uuid::new_v4())
+    acquire(&f, f.other, &ids[500..501], Uuid::new_v4())
         .await
         .unwrap();
 
     // Release frees both the features and the budget.
     for chunk in ids[0..500].chunks(100) {
-        release(&f, f.admin, &chunk.to_vec(), token).await;
+        release(&f, f.admin, chunk, token).await;
     }
-    acquire(&f, f.admin, &ids[501..502].to_vec(), token)
-        .await
-        .unwrap();
-    release(&f, f.admin, &ids[501..502].to_vec(), token).await;
+    acquire(&f, f.admin, &ids[501..502], token).await.unwrap();
+    release(&f, f.admin, &ids[501..502], token).await;
 }
 
 // ---- section 07A scoped ACL matrix -----------------------------------------------------
