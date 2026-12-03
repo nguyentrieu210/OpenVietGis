@@ -2275,17 +2275,6 @@ class OpenVietGisConnectorDialog(QDialog):
             self._delta_task.cancel()
             self._delta_task = None
 
-    def _has_uncommitted_managed_changes(self) -> bool:
-        for info in self._managed_layers.values():
-            if info.get("recovery_blocked"):
-                return True
-            local_layer = QgsProject.instance().mapLayer(info["map_layer_id"])
-            if isinstance(local_layer, QgsVectorLayer) and (
-                local_layer.isModified() or self._managed_is_dirty(local_layer, info)
-            ):
-                return True
-        return False
-
     def _on_managed_fetch_delta(self) -> None:
         if (self._managed_session is None or not self._managed_layers
                 or self._delta_task is not None or self._commit_task is not None):

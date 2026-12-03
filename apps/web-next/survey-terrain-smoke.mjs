@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 try{
  const page=await browser.newPage({viewport:{width:1280,height:850}}),errors=[];
- page.setDefaultTimeout(30000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.message)});
+ page.setDefaultTimeout(30000);page.on("pageerror",e=>{errors.push(e.message);console.error("PAGE ERROR",e.stack??e.message)});
  const org="fixture-org",pid="fixture-project",id="drawing-id",feature={feature_id:"building",geometry_state:"present",attributes:{height_m:25},geometry:{type:"Polygon",coordinates:[[[106.66,10.76],[106.662,10.76],[106.662,10.762],[106.66,10.762],[106.66,10.76]]],coordinate_reference:{code:4326}}};
  const layer={id:"layer1",source_id:"source1",name:"Buildings",lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{feature_count:1,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:"Polygon",fields:[]}}};
  const saved=[];let restricted=false,pluginActive=false,pluginCompatible=true,holdSave=false,releaseSave;
@@ -30,7 +30,7 @@ try{
   else if(p.endsWith("/extensions/activations"))body={items:pluginActive?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:"active"}]:[]};
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/layers"))body={items:[layer],next_after_id:null};
-  else if(p.endsWith("/features"))body={context:{source_id:"source1",project_id:pid,response_crs:{code:4326}},items:[feature],next_after_feature_id:null};
+  else if(p.endsWith("/features"))body={context:{organization_id:org,project_id:pid,layer_id:layer.id,source_id:layer.source_id,content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,response_crs:{code:4326},geometry_included:true},items:[feature],next_after_feature_id:null};
   else if(p.endsWith("/cad/documents")||p.endsWith("/cad/documents/"+id+"/versions")){
     if(m==="POST"){if(holdSave)await new Promise(resolve=>{releaseSave=resolve});const x=ver();saved.unshift(x);body=x}
     else body={items:p.endsWith("/versions")?saved:saved.slice(0,1)};
@@ -40,12 +40,13 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const work=page.getByRole("group",{name:"Không gian làm việc"}),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
+ const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
  await work.waitFor();await modes.waitFor();
- assert.equal(await page.locator("header.top #ovg-workspace-topbar button").count(),2);
+ assert.equal(await work.getByRole("button",{name:/^(GIS|CAD)$/}).count(),2);
  assert.equal(await page.locator(".qgis-map-region .ovg-map-mode").count(),1);
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached"});
- await page.getByRole("button",{name:"Bảng thuộc tính",exact:true}).click();
+ const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
+ await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
  await page.locator(".live-table-row").first().click();
  const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
  const mapCanvas=page.locator(".qgis-map-region .maplibregl-canvas");
@@ -66,8 +67,9 @@ try{
  assert.ok(Math.abs(await read()-125.5)<.1);
  await page.getByLabel("Đổ bóng địa hình").uncheck();
  await page.getByRole("button",{name:"Lấy điểm đầu mặt cắt tại tâm"}).click();
- const box=await mapCanvas.boundingBox(),cx=box.x+box.width*.45,cy=box.y+box.height*.48;
- await page.mouse.move(cx,cy);await page.mouse.down();await page.mouse.move(cx+70,cy+20,{steps:3});await page.mouse.up();
+ const box=await mapCanvas.boundingBox(),cx=box.x+box.width*.25,cy=box.y+box.height*.48;
+ await mapCanvas.focus();await page.mouse.move(cx,cy);await page.keyboard.down("Space");
+ await page.mouse.move(cx+70,cy+20,{steps:3});await page.keyboard.up("Space");
  await page.getByRole("button",{name:"Lấy điểm cuối tại tâm bản đồ"}).click();
  await page.getByRole("img",{name:"Mặt cắt cao độ tham khảo"}).waitFor();
  await page.getByLabel("Nguồn DEM").selectOption("aws");

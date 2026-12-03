@@ -320,23 +320,6 @@ async fn operate_subject(app:&App,subject:&str,expires:u64,name:&str,args:&Value
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
-/// Wave 2 native host bridge. Call only with claims verified by the OAuth boundary.
-/// Wave 3 supplies the provider and user-facing entry; no new remote route here.
-#[allow(dead_code)]
-async fn run_workspace_agent<M, MF>(app:&App,claims:&Claims,session:Uuid,allowed:Vec<String>,skill:Option<&str>,user:String,cancel:tokio::sync::watch::Receiver<bool>,model:M)->Result<openvietgis_mcp_rust::agent::Report,Failure>
-where M:FnMut(openvietgis_mcp_rust::agent::ModelRequest)->MF, MF:std::future::Future<Output=Result<openvietgis_mcp_rust::agent::Reply,openvietgis_mcp_rust::agent::ProviderError>>{
-    if claims.exp<=unix_now(){return Err(Failure::new(401,"OAuth token expired"))}
-    app.store()?.resolve(&claims.sub,Some(session),app.now())?;
-    let mut agent=openvietgis_mcp_rust::agent::Agent::new(&app.registry,session,allowed,Duration::from_secs(300));
-    if let Some(name)=skill{agent=agent.with_skill(name).map_err(|_|Failure::new(422,"Unknown GIS skill"))?;}
-    Ok(agent.run(user,cancel,model,|call|async move{
-        match operate(app,claims,&call.name,&call.arguments).await{
-            Ok(value)=>openvietgis_mcp_rust::agent::from_dispatch(&call,value),
-            Err(_)=>openvietgis_mcp_rust::agent::ToolOutcome::Failed
-        }
-    }).await)
-}
-
 // Wave 3: opt-in first-party model gateway. Disabled unless the operator allowlists
 // a subject and configures a provider. Never accept a caller-supplied URL or key.
 fn provider_allowed(subject:&str)->bool{
@@ -631,9 +614,24 @@ async fn main()->Result<(),Box<dyn std::error::Error>>{
 }
 #[cfg(test)]mod tests{
     use super::*;
-    use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use jsonwebtoken::{encode,Header,EncodingKey};
     use ring::{rsa::PublicKeyComponents, signature::RsaKeyPair};
+
+    /// Drive the workspace command path with verified claims and a test model.
+    async fn run_workspace_agent<M, MF>(app:&App,claims:&Claims,session:Uuid,allowed:Vec<String>,skill:Option<&str>,user:String,cancel:tokio::sync::watch::Receiver<bool>,model:M)->Result<openvietgis_mcp_rust::agent::Report,Failure>
+    where M:FnMut(openvietgis_mcp_rust::agent::ModelRequest)->MF, MF:std::future::Future<Output=Result<openvietgis_mcp_rust::agent::Reply,openvietgis_mcp_rust::agent::ProviderError>>{
+        if claims.exp<=unix_now(){return Err(Failure::new(401,"OAuth token expired"))}
+        app.store()?.resolve(&claims.sub,Some(session),app.now())?;
+        let mut agent=openvietgis_mcp_rust::agent::Agent::new(&app.registry,session,allowed,Duration::from_secs(300));
+        if let Some(name)=skill{agent=agent.with_skill(name).map_err(|_|Failure::new(422,"Unknown GIS skill"))?;}
+        Ok(agent.run(user,cancel,model,|call|async move{
+            match operate(app,claims,&call.name,&call.arguments).await{
+                Ok(value)=>openvietgis_mcp_rust::agent::from_dispatch(&call,value),
+                Err(_)=>openvietgis_mcp_rust::agent::ToolOutcome::Failed
+            }
+        }).await)
+    }
 
     #[test]fn duplicate_json_rejected(){
         let mut h=HeaderMap::new();h.insert(header::CONTENT_TYPE,header::HeaderValue::from_static("application/json"));

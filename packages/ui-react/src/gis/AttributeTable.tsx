@@ -1,6 +1,7 @@
 import type {ReactNode, Ref} from "react";
-import {GisIcon} from "../GisIcon";
-import {TableScrollRef} from "../ui/primitives";
+import {Button, Input} from "../arco";
+import {IconApps} from "../arco-icons";
+import {TableScroll} from "../compat";
 import "./attribute-table.css";
 
 interface Filter {
@@ -17,14 +18,14 @@ export function AttributeTableToolbar({scope, beforeSearch, filter, summary, chi
   children?: ReactNode;
 }) {
   return <header className="ovg-attribute-toolbar">
-    <GisIcon name="table"/><b>Bảng thuộc tính</b>{scope}{beforeSearch}
-    {filter && <input aria-label="Lọc bảng thuộc tính" placeholder={filter.placeholder ?? "Tìm thuộc tính…"}
-      value={filter.value} onChange={event => filter.onChange(event.target.value)}/>}
+    <IconApps aria-hidden="true"/><b>Bảng thuộc tính</b>{scope}{beforeSearch}
+    {filter && <Input size="small" aria-label="Lọc bảng thuộc tính" placeholder={filter.placeholder ?? "Tìm thuộc tính…"}
+      value={filter.value} onChange={filter.onChange}/>}
     <small>{summary}</small>{children}
   </header>;
 }
 
-export function AttributeGrid<T>({rows, rowKey, selected, open, canOpen, header, cells, scrollRef, window, columnCount}: {
+export function AttributeGrid<T>({rows, rowKey, selected, open, canOpen, header, cells, scrollRef, window, columnCount, identityColumn}: {
   rows: readonly T[];
   rowKey: (row: T) => string;
   selected: (row: T) => boolean;
@@ -35,17 +36,18 @@ export function AttributeGrid<T>({rows, rowKey, selected, open, canOpen, header,
   scrollRef?: Ref<HTMLDivElement>;
   window?: {start: number; end: number; top: number; bottom: number};
   columnCount: number;
+  identityColumn: 1 | 2;
 }) {
   const start = window?.start ?? 0;
   function spacer(height: number) {
     return height > 0 && <tr aria-hidden="true"><td colSpan={columnCount} style={{height, padding: 0, border: 0}}/></tr>;
   }
-  return <TableScrollRef ref={scrollRef} className="qgis-table-scroll attribute-grid-scroll ovg-attribute-scroll">
+  return <TableScroll ref={scrollRef} data-identity-column={identityColumn} className="qgis-table-scroll attribute-grid-scroll ovg-attribute-scroll">
     <table aria-rowcount={rows.length + 1}><thead><tr>{header}</tr></thead><tbody>
       {spacer(window?.top ?? 0)}
       {rows.slice(start, window?.end).map((row, index) => {
         const enabled = canOpen?.(row) ?? true;
-        return <tr key={rowKey(row)} aria-rowindex={start + index + 2} tabIndex={enabled ? 0 : -1}
+        return <tr key={rowKey(row)} aria-rowindex={start + index + 2} aria-selected={selected(row)} tabIndex={enabled ? 0 : -1}
           className={"live-table-row " + (selected(row) ? "selected" : "")}
           onClick={() => {if (enabled) open(row)}}
           onKeyDown={event => {if (enabled && event.key === "Enter" && event.target === event.currentTarget) {event.preventDefault(); open(row)}}}>
@@ -54,14 +56,14 @@ export function AttributeGrid<T>({rows, rowKey, selected, open, canOpen, header,
       })}
       {spacer(window?.bottom ?? 0)}
     </tbody></table>
-  </TableScrollRef>;
+  </TableScroll>;
 }
 
 export function AttributePager({first, previous, next, label}: {first?: () => void; previous?: () => void; next?: () => void; label: string}) {
   return <footer className="ovg-attribute-pager">
-    <button type="button" disabled={!first} onClick={first}>Trang đầu</button>
-    <button type="button" disabled={!previous} onClick={previous}>‹ Trang trước</button>
+    <Button size="small" disabled={!first} onClick={first}>Trang đầu</Button>
+    <Button size="small" disabled={!previous} onClick={previous}>‹ Trang trước</Button>
     <span>{label}</span>
-    <button type="button" disabled={!next} onClick={next}>Trang sau ›</button>
+    <Button size="small" disabled={!next} onClick={next}>Trang sau ›</Button>
   </footer>;
 }

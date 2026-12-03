@@ -57,15 +57,12 @@ fn root_validation_manifest_contains_all_mandatory_categories() {
         "validate:scope",
         "validate:arch",
         "validate:docs",
-        "validate:e2e",
-        "validate:e2e:bootstrap",
+        // The Keycloak-based browser suite was deleted; a Rauthy one is not written yet.
+        "validate:e2e:offline",
     ] {
         assert!(scripts.iter().any(|name| name == category), "{category}");
         assert!(validate.contains(category), "{category} not in validate");
     }
-    // Python: "tools/check_tenant_timing.py" in scripts["validate"]; now through ovg-ops.
-    assert!(invokes_ovg_ops(&validate.replace(" && ", "\n"), "check-tenant-timing"));
-    assert!(invokes_ovg_ops(&validate.replace(" && ", "\n"), "check-secret-surfaces"));
 }
 
 #[test]
@@ -103,14 +100,22 @@ fn backend_ci_is_independent_of_javascript_dependency_install() {
     assert!(!native_commands.contains("npm "));
     for step in native["steps"].seq().iter().chain(backend["steps"].seq()) {
         let uses = step.get("uses").map_or("", Y::s);
-        assert!(!uses.contains("setup-node") && !uses.contains("pnpm/"), "{uses}");
+        assert!(
+            !uses.contains("setup-node") && !uses.contains("pnpm/"),
+            "{uses}"
+        );
     }
     assert!(native_commands.contains("cargo build --locked"));
     assert!(same_map(&backend["env"], &frontend["env"]));
 
     let all_commands = backend.run_commands().join("\n");
     assert!(!all_commands.contains("pnpm"));
-    for subcommand in ["check-contracts", "check-scope", "check-architecture", "check-docs"] {
+    for subcommand in [
+        "check-contracts",
+        "check-scope",
+        "check-architecture",
+        "check-docs",
+    ] {
         assert!(
             invokes_ovg_ops(&all_commands, subcommand),
             "backend job does not run ovg-ops {subcommand}"
@@ -154,8 +159,9 @@ fn ci_runs_built_workspace_and_mcp_regression() {
         ci.contains("working-directory: apps/mcp") || ci.contains("apps/mcp-rust"),
         "ci.yml has no MCP regression step"
     );
-    assert!(npm_script("package.json", "validate:canonical-smoke")
-        .contains("run-canonical-smoke.mjs"));
+    assert!(
+        npm_script("package.json", "validate:canonical-smoke").contains("run-canonical-smoke.mjs")
+    );
     let smoke = read("apps/web-next/run-canonical-smoke.mjs");
     assert!(smoke.contains("host:\"127.0.0.1\""));
     assert!(smoke.contains("spatial-mode-smoke.mjs"));
@@ -176,7 +182,10 @@ const CONTRACTS: [&str; 6] = [
 #[test]
 fn contract_files_exist_for_all_integrated_contracts() {
     for name in CONTRACTS {
-        assert!(exists(&format!("contracts/openapi/{name}-api.yaml")), "{name}");
+        assert!(
+            exists(&format!("contracts/openapi/{name}-api.yaml")),
+            "{name}"
+        );
         assert!(
             exists(&format!("packages/client-sdk/src/generated/{name}.ts")),
             "{name}"

@@ -1,7 +1,7 @@
 //! Bounded reference perspective Gaussian splat renderer, DC color only.
 //! First-order projection of anisotropic 3D covariance; global center-depth
 //! sort and front-to-back alpha compositing. Not differentiable or GPU accelerated.
-use super::{gaussian::Splat, ortho::Camera};
+use super::{gaussian::Splat, ortho::Camera, vector::dot};
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     pub max_splats: usize,
@@ -32,9 +32,6 @@ struct Projected {
     radius: f64,
     opacity: f64,
     rgb: [f64; 3],
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
 }
 fn rotation(q: [f64; 4]) -> [[f64; 3]; 3] {
     let [w, x, y, z] = q;

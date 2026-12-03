@@ -1,5 +1,11 @@
 //! Typed, fail-closed photogrammetry provider control-plane contracts.
 //! No execution, filesystem access or network capability is granted by these types.
+// Numeric kernels index several parallel arrays and take explicit bounds.
+#![allow(
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
 pub mod admission;
 pub mod alignment3d;
 pub mod autotune;
@@ -100,6 +106,7 @@ pub mod tileset;
 pub mod tsdf;
 pub mod tsdf_blocks;
 pub mod tsdf_source;
+mod vector;
 pub mod vertical_grid;
 pub mod windows_cog;
 pub mod windows_compression;

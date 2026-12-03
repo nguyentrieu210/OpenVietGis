@@ -1733,7 +1733,6 @@ async fn collect_environment_metadata(
                 .and_then(|v| v.parse::<f64>().ok())
         })
         .map(|kib| kib / 1024.0);
-    let (mut pg_version, mut postgis_version) = ("unknown".to_owned(), "unknown".to_owned());
     let probe = async {
         let mut conn = connect(db_url).await?;
         let version = (&mut conn)
@@ -1748,13 +1747,10 @@ async fn collect_environment_metadata(
         let second: String = postgis.try_get(0).map_err(sql_err)?;
         Ok::<(String, String), String>((first, second))
     };
-    match probe.await {
-        Ok((first, second)) => {
-            pg_version = first;
-            postgis_version = second;
-        }
-        Err(error) => pg_version = format!("error: {error}"),
-    }
+    let (pg_version, postgis_version) = match probe.await {
+        Ok(versions) => versions,
+        Err(error) => (format!("error: {error}"), "unknown".to_owned()),
+    };
     let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|text| text.trim().to_owned())
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -2007,6 +2003,7 @@ fn run_edit_and_conflict_benchmark(
                 for _ in 0..c {
                     suffixes.push(uuid4_hex_prefix(8)?);
                 }
+                #[allow(clippy::type_complexity)]
                 let results: Vec<Result<(u16, f64, Option<String>), String>> =
                     std::thread::scope(|scope| {
                         let handles: Vec<_> = pool
@@ -2906,9 +2903,7 @@ const USAGE: &str = "usage: ovg-ops bench-runner [--target-url URL] [--target-la
 
 fn parse_config(rest: &[String]) -> Result<Config, String> {
     // `args::Args` exposes no flag lookup outside tests, so the boolean flags are peeled off here.
-    let is_flag = |item: &String| {
-        matches!(item.as_str(), "--spawn-isolated" | "--skip-seed")
-    };
+    let is_flag = |item: &String| matches!(item.as_str(), "--spawn-isolated" | "--skip-seed");
     let spawn = rest.iter().any(|item| item == "--spawn-isolated");
     let skip_seed = rest.iter().any(|item| item == "--skip-seed");
     let remaining: Vec<String> = rest.iter().filter(|item| !is_flag(item)).cloned().collect();

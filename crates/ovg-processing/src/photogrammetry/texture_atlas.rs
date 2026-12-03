@@ -266,6 +266,7 @@ fn png(a: &Atlas, max_bytes: u64, stop: impl FnMut() -> bool) -> Result<Vec<u8>,
     png_pixels(a.width, a.height, &a.rgb, 3, max_bytes, stop)
 }
 /// Preserve the orthomosaic's alpha channel. Transparent samples remain nodata.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 pub(super) fn rgba_png(
     width: u32,
     height: u32,

@@ -47,9 +47,7 @@ services:
         condition: service_healthy
     # Native Rust runner (SPEC 085): Core to head, then each official module on its own
     # version table.
-    entrypoint:
-      - /bin/sh
-      - -ec
+    entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
         /usr/local/bin/ovg-migrate upgrade --apply --dir /app/apps/api/migrations/sql

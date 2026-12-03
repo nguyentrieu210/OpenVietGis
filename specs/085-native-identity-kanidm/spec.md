@@ -1,29 +1,38 @@
-# SPEC 085 — Unified Rust Native Backend, Local-First Runtime, Collaboration & Kanidm
+# SPEC 085 — Unified Rust Native Backend, Local-First Runtime, Collaboration & Rauthy
 **Status:** Active requirement; implementation and production cutover NOT VERIFIED.
-**Frontend companion:** SPEC 084. **Candidate PR:** #160 (Kanidm), based on main e58dc615.
-**Identity migration scope:** Replace Keycloak as the *running identity provider* only after full functional, data and security parity is verified. This specification does not assert that Keycloak has been removed.
+**Frontend companion:** SPEC 084. The directory name keeps its original slug so existing references stay valid.
+**Identity scope:** Rauthy is the sole identity provider in source. Production cutover still requires account migration, verification and rollback evidence.
 
-## Part A — Rust-native Identity & Kanidm
+## Owner decision — 2026-12-03 (supersedes any conflicting text below)
+
+- Rauthy replaces both Keycloak and the earlier Kanidm candidate.
+- The obsolete stack (project-owned Python/FastAPI/SQLAlchemy/Alembic, Keycloak, Kanidm and their duplicate fallbacks) is deleted from source without waiting for the release gates. Recovery point: branch `checkpoint/pre-legacy-removal-20261203`.
+- Preserved: user data, volumes, SQL schema history, internal user IDs, issuer+subject links and the issuer migration tool.
+- Mandatory external host bindings remain Python: the QGIS PyQGIS plugin with its runners and tests, QGIS Python for GDAL COG validation, the MicroStation V8i COM bridge, and independent GDAL/QGIS verification oracles.
+- A capability lost with the removal must answer with an explicit unsupported error until a native implementation exists.
+- Release gates still govern production cutover and any claim of completion.
+
+## Part A — Rust-native Identity & Rauthy
 
 ### 1. Authoritative identity architecture
-- Kanidm provides OIDC identity, login, user account/profile, credential and passkey lifecycle. Rust API/MCP enforce trusted issuer, issuer+subject mapping, audience, expiry, signature and tenant/project authorization; no frontend-only access control.
+- Rauthy provides OIDC identity, login, user account/profile, credential, passkey and MFA lifecycle. Rust API/MCP enforce trusted issuer, issuer+subject mapping, audience, expiry, signature and tenant/project authorization; no frontend-only access control.
 - Maintain the existing internal user ID, organization/membership, audit references, project ownership, service principals and durable data identities. Never derive authorization from an email address alone.
 - Web and Desktop Studio use the same stable login/session contract and browser-safe authorization-code + PKCE, state/nonce, strict redirect/origin allowlist, session rotation, CSRF and logout; Mobile uses native OIDC handoff where supported. Never expose identity secrets in Web bundles.
 - Define one canonical contract under `contracts/openapi/auth-session-api.yaml` and one provider abstraction. Rust API, MCP token verifier, Desktop IPC/browser, client SDK and Flutter SDK must consume the intended contract without duplicating authorization logic.
-- Google/Microsoft login, account linking/unlinking, password/passkey recovery, profile and email changes, account suspension, multi-device logout, and administrative provisioning require explicit acceptance. Provider availability and limitations must be accurately exposed in UI.
+- Password, passkey, MFA and recovery ceremonies happen on Rauthy's own pages through the redirect flow; the product does not reimplement credential entry. Google/Microsoft login, account linking/unlinking, profile and email changes, account suspension, multi-device logout, and administrative provisioning require explicit acceptance. Provider availability and limitations must be accurately exposed in UI.
 
 ### 2. Migration and cutover
-- Inventory actual Keycloak users, issuer/subject mapping, credentials, clients, groups/roles, service accounts, callbacks and resource permissions; distinguish portable data from password/passkey credentials that cannot be transplanted.
+- Inventory actual users of the running provider, issuer/subject mapping, credentials, clients, groups/roles, service accounts, callbacks and resource permissions; distinguish portable data from password/passkey credentials that cannot be transplanted.
 - Perform reversible, audited ID linking/migration with collision prevention, dry-run, migration counts, explicit user reauthentication where required and no silent creation of duplicate internal users.
-- Prepare Kanidm HTTPS canonical issuer, DNS, certificates, external IdP registration, secrets, health checks and recovery. Migrate Rust API/MCP/Frontend/SDK one boundary at a time using a verified candidate.
-- Do not remove Keycloak binaries, configurations, volumes, secrets or production DNS until real Kanidm sign-in, logout, session refresh, account administration, Google/Microsoft SSO, token verification, permissions and cross-tenant negative tests all pass and rollback is proven.
-- After successful independent end-to-end qualification and authorized cutover, remove Keycloak runtime dependencies and dead config; retain immutable evidence and backup/rollback according to the approved retention policy.
+- Prepare the Rauthy HTTPS canonical issuer, DNS, certificates, external IdP registration, secrets, health checks, backup of its data and encryption keys, and recovery. Verify on an isolated test environment before any live host.
+- Do not remove a running provider's data, volumes, secrets or production DNS until real Rauthy sign-in, logout, session refresh, account administration, Google/Microsoft SSO, token verification, permissions and cross-tenant negative tests all pass and rollback is proven.
+- After qualification and authorized cutover, retain immutable evidence and backup/rollback according to the approved retention policy.
 
 ### 3. Completion and evidence
 - Verify sign-in, denied login, session expiry/refresh, logout, password change, passkey, recoverability, profile, account linking, Google and Microsoft providers, admin authorization and subject continuity on real configured HTTPS host (mock-only evidence is insufficient).
 - Verify Rust API/MCP, Web, packaged Desktop and supported Mobile; tenant isolation, issuer pinning, CSRF, revoked/expired tokens, redirect abuse, duplicate subject and session invalidation.
 - Produce evidence for exact SHA/host, migration dry-run counts, immutable receipt, backup/restore and rollback. Distinguish source implemented, focused tests, real integrated tests and production cutover.
-- Any unfinished provider integration, migration, native host or authorization test is a blocker to claiming **Keycloak fully replaced**.
+- Any unfinished provider integration, migration, native host or authorization test is a blocker to claiming **identity cutover complete**.
 - Follow Constitution and AGENTS.md. This SPEC is WHAT/WHY only; do not generate plan/tasks/checklist/CI merely from this request.
 
 ---
@@ -75,7 +84,7 @@ Core nghiệp vụ và contract định danh/quyền/revision là nền tảng c
 - Tận dụng các crate ovg-core, ovg-spatial, ovg-processing, ovg-sync, ovg-storage, ovg-local-storage, ovg-project-store, ovg-mobile-engine, ovg-managed-mobile, ovg-native-providers, ovg-module-sdk và worker Rust đã có. Không mặc định tách thêm crate/engine chỉ vì tên tính năng mới. Tách logic khi có ranh giới sử dụng thực tế và giữ tương thích với caller.
 - Hợp đồng domain, validation, CRS, geometry, algorithm, transaction intent, errors và capabilities được dùng chung. Lõi portable không phụ thuộc vào Axum, HTTP request, Tauri/WebView, Flutter UI, SQLx/Postgres hoặc credential Server. Adapter HTTP, Tauri IPC, FFI, storage, file và remote provider chịu trách nhiệm giao tiếp và quyền tại ranh giới tương ứng.
 - Server dùng PostGIS khi phù hợp với dữ liệu tập trung; Desktop/Mobile dùng storage và provider Native được kiểm chứng. Không bắt buộc đồng nhất physical schema, workspace Cargo hay tiến trình nếu khác ABI, yêu cầu bảo mật hoặc native linkage. Đặc biệt giữ cách ly SQLCipher với bundled SQLite và các worker không tin cậy. Mọi host phải giữ semantics nghiệp vụ, format/revision và giới hạn tài nguyên đã công bố.
-- Hoàn thiện chuyển đổi toàn bộ Python do dự án sở hữu theo SPEC 083, kể cả code nhúng, route, worker, migration runner, CLI, tool build/CI và test. Ưu tiên caller production và ghi nhận chính xác số đường chạy còn phụ thuộc interpreter. Python lịch sử/oracle không tự động là runtime; phân biệt binding bên ngoài bắt buộc (ví dụ SDK của QGIS) và giới hạn tương thích cần quyết định rõ. Không xóa Python, thay gateway mặc định hoặc retire migration đang có người dùng trước khi caller thật, parity, bảo mật, hiệu năng và rollback được xác minh. Không giữ hai implementation production song song vô thời hạn sau khi đã có đường thay thế đạt chuẩn.
+- Hoàn thiện chuyển đổi toàn bộ Python do dự án sở hữu theo SPEC 083, kể cả code nhúng, route, worker, migration runner, CLI, tool build/CI và test. Ưu tiên caller production và ghi nhận chính xác số đường chạy còn phụ thuộc interpreter. Python lịch sử/oracle không tự động là runtime; phân biệt binding bên ngoài bắt buộc (ví dụ SDK của QGIS) và giới hạn tương thích cần quyết định rõ. Theo quyết định ngày 03/12/2026, mã Python cũ đã được xóa khỏi nguồn; không thay gateway Live hoặc retire migration đang có người dùng trước khi caller thật, parity, bảo mật, hiệu năng và rollback được xác minh.
 - Bảo toàn phần E09 Native đã hợp nhất ở baseline: Calculator, RGB, Clip, COG, Tile Pyramid, spectral indices, terrain, contour và zonal; không quay lại subprocess Python hoặc tạo một Calculator thứ hai. Kiểm chứng các semantics, giới hạn, quota và quyền trước/sau xử lý qua caller thực; kết quả đối chứng worker không tự chứng minh toàn bộ HTTP/PostGIS hay Desktop đã đạt.
 - Các nghiệp vụ module dọc vẫn thuộc module/SDK, không chuyển logic số nhà hoặc nghiệp vụ riêng vào Core. Plugin và AI dùng cùng quyền, consent, command, audit và execution boundary, không được chạy code tùy ý hoặc vượt quyền native.
 
@@ -238,7 +247,7 @@ SPEC 085 chốt yêu cầu và hành vi thống nhất; không tự tạo plan/t
 
 ### Reconciliation — 2026-12-02
 
-Part A preserves the Kanidm identity requirements from main d937026994f4dc538aebb3eeee5d676e7aaf1e72. Part B preserves Backend Revision 2 from 670366d2; original development and evidence references remain immutable in Git history. The historical SPEC 001–083 requirements are pinned at e58dc615 and the archive branch documented in [spec-history](../../docs/spec-history.md); runtime contracts are under contracts/. Identity cutover and release gates in Part A apply throughout Part B. This consolidation is not a release or implementation-complete claim.
+Part A carries the identity requirements from main d937026994f4dc538aebb3eeee5d676e7aaf1e72, retargeted to Rauthy on 2026-12-03. Part B preserves Backend Revision 2 from 670366d2; original development and evidence references remain immutable in Git history. The historical SPEC 001–083 requirements are pinned at e58dc615 and the archive branch documented in [spec-history](../../docs/spec-history.md); runtime contracts are under contracts/. Identity cutover and release gates in Part A apply throughout Part B. This consolidation is not a release or implementation-complete claim.
 
 ## Part C — High-Performance Native Spatial Platform (owner-approved, 2026-12-02)
 
@@ -246,8 +255,8 @@ Part A preserves the Kanidm identity requirements from main d937026994f4dc538aeb
 
 ### C1 — Technology selection and convergence
 
-- Giữ Axum/Tokio, PostgreSQL/PostGIS cho giao dịch và authority, GeoPackage/SQLite/SQLCipher cho Native, ID/revision/ACL/CRS/changeset/outbox/receipt và các hợp đồng đã phát hành. Tiếp tục thay caller Python/FastAPI/SQLAlchemy bằng Rust/SQLx theo Part B; không đếm mã thử nghiệm là production migration, không xóa oracle/rollback còn cần.
-- Kanidm là provider đang được triển khai theo Part A; đối chiếu Rauthy trên cùng workload và cùng yêu cầu email/password, đăng ký, passkey, Google/Microsoft, account linking, MFA, recovery, revocation, audit, migration/rollback. Không thay Kanidm hay chuyển issuer trước khi provider thắng rõ về hiệu năng/tài nguyên và đầy đủ parity/security trên host thật. Không đồng nhất email với internal user ID; không tạo dịch vụ IAM song song dài hạn.
+- Giữ Axum/Tokio, PostgreSQL/PostGIS cho giao dịch và authority, GeoPackage/SQLite/SQLCipher cho Native, ID/revision/ACL/CRS/changeset/outbox/receipt và các hợp đồng đã phát hành. Backend là Rust/SQLx theo Part B; không đếm mã thử nghiệm là production migration, không xóa oracle độc lập hoặc đường rollback dữ liệu còn cần.
+- Rauthy là identity provider duy nhất theo Part A; vẫn phải đạt đủ email/password, đăng ký, passkey, Google/Microsoft, account linking, MFA, recovery, revocation, audit, migration/rollback trên host thật trước khi chuyển issuer Live. Không đồng nhất email với internal user ID; không tạo dịch vụ IAM song song.
 - Mỗi dependency/provider mới phải có canonical owner, real caller, version/lockfile, MSRV/ABI, license/security/supply-chain review, upstream maintenance, measured resource budget và khả năng rollback. Tận dụng existing feature profiles, runtime registry và contract; không đưa mọi dependency vào default binary. Nếu không có lợi ích đo được hoặc làm tăng footprint đáng kể thì không bật mặc định. Không tự hạ MSRV hoặc chọn bản cũ không còn được hỗ trợ chỉ để build.
 - Pingora, NATS JetStream, Tantivy, Garage, Wasmtime, Burn/Candle và công nghệ bổ sung chỉ được đưa vào khi có workload thực, scope/permission và đối chứng với owner hiện có. Không thêm service mới vì tên công nghệ; ưu tiên modular monolith, durable PostGIS log, existing proxy/storage/AI/plugin contracts nếu đáp ứng tốt.
 
@@ -267,12 +276,12 @@ Part A preserves the Kanidm identity requirements from main d937026994f4dc538aeb
 ### C4 — Measured acceptance and staged activation
 
 - Pin baseline source SHA, toolchain, dataset, hardware, driver, permission profile và workload. Cùng fixture đo cold/warm p50/p95/p99, throughput, CPU/RSS/VRAM, disk/network bytes, allocations/copies, cancellation, recovery, error rate và parity; sử dụng các ngân sách SPEC 064/066/073/074/076/083 hiện có. Các target 60 FPS (frame P95 16.7 ms trên thiết bị phù hợp), interactive pick P95 <= 50 ms, 10–100M vector qua tile/stream, tới 1B point qua COPC/LOD và out-of-core là profile qualification đề xuất, không phải số liệu đã đạt hoặc cam kết cho mọi hardware/VPS.
-- Candidate opt-in/feature-gated; production capability chỉ bật sau khi exact SHA có contract + real consumer, negative ACL/CRS/revision tests, resource bounds, parity, benchmark có lợi và rollback; giữ default cũ nếu chưa đạt. Không quảng cáo target là measured result. Tái kiểm toàn bộ Part A/B, 18 engine và cross-host requirements trước khi claim hoàn thành; không tự merge/deploy hoặc xóa legacy khi chưa đủ release gates.
+- Candidate opt-in/feature-gated; production capability chỉ bật sau khi exact SHA có contract + real consumer, negative ACL/CRS/revision tests, resource bounds, parity, benchmark có lợi và rollback; giữ default cũ nếu chưa đạt. Không quảng cáo target là measured result. Tái kiểm toàn bộ Part A/B, 18 engine và cross-host requirements trước khi claim hoàn thành; không tự deploy hoặc chuyển Live khi chưa đủ release gates.
 
 ### C5 — Runtime convergence and legacy retirement (owner-approved, 2026-12-02)
 
 - Mỗi capability có một canonical execution owner. Chuyển caller thật, hợp đồng SDK/IPC/FFI, runtime mặc định của ứng viên và dependency graph trước khi loại bỏ implementation cũ. Không giữ hai engine nghiệp vụ chỉ vì lịch sử. Thay dependency phải bao gồm build profiles, CI hiện có, registry/capability, SDK, lockfiles và docs; gate không cho tái đưa dependency đã nghỉ hưu vào runtime. Các kiểm tra, oracle, lịch sử Git và dữ liệu migration cần cho rollback vẫn được giữ.
 - DataFusion/GeoDataFusion sở hữu point-summary và analytics native đã chuyển đổi, không cần DuckDB/extension loader tương đương. Cùng kết quả, CRS, giới hạn dữ liệu, quyền và revision. MLT nhận trực tiếp canonical clipped/quantized tile records, không phải serialize MVT rồi transcode. MVT tiếp tục là format trao đổi và compatibility cho caller chưa chuyển đổi; không đồng nhất việc loại engine trung gian với bỏ hỗ trợ định dạng mở.
 - Chuyển đổi renderer, Wasmtime, CubeCL, Rauthy và COLMAP theo canonical contracts của Part A/B/C. Không coi preview riêng, sandbox số học, dependency hoặc flag là thay thế toàn bộ runtime. GPU-first cho workload/hardware phù hợp; giữ CPU/software provider cần cho thiết bị không hỗ trợ GPU hoặc tính chính xác. Wasmtime không được bypass grant, signature, consent hoặc tenant scope. Rauthy cutover phải giữ internal user IDs, issuer+subject mapping, token/lease fencing, MFA, recovery và rollback.
-- Làm song song với PR Python-to-Rust: migration engine độc lập không phải chờ; giữ phạm vi Backend Python và migration DB do nhánh Rust sở hữu, đồng bộ main sau khi nhánh đó merge. Chỉ xóa Python/FastAPI/SQLAlchemy/Alembic production khi caller và migration authority đã thực sự chuyển giao; không xóa schema history hay dữ liệu của identity/store.
+- Rust sở hữu Backend và migration database (ovg-migrate, SQL native). Không xóa schema history hay dữ liệu của identity/store.
 - Source-level migration có thể hoàn thành trên Draft trước khi chạy bộ qualification tích hợp; không tuyên bố phát hành hoặc thay live chỉ từ source. Giữ toàn bộ điều kiện nghiệm thu, quyền, rollback và cross-host parity ở C4, Part A/B và SPEC 084. Không lấy việc xóa dependency làm bằng chứng thay thế toàn bộ chức năng.

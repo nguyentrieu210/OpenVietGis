@@ -32,3 +32,15 @@ test("mixed group checkbox shows only hidden layers, then hides all",()=>{
  assert.deepEqual(groupVisibilityChanges(["a","b"],new Set(["b"])),["b"]);
  assert.deepEqual(groupVisibilityChanges(["a","b"],new Set()),["a","b"]);
 });
+
+test('windowed tree keeps group depth and layer navigation order after collapse and filtering', async () => {
+  const {visibleTreeRows} = await import('./src/layer-tree.ts');
+  assert.equal(typeof visibleTreeRows, 'function');
+  const tree = buildLayerTree(['a', 'b', 'c', 'd'], id => ({b: 'Survey/North', c: 'Survey/South'})[id]);
+  const rows = visibleTreeRows(tree, path => path !== 'Survey/South', id => id !== 'd', false);
+  assert.deepEqual(rows.map(({node, depth}) => [node.kind === 'group' ? node.path : node.id, depth]), [
+    ['a', 0], ['Survey', 0], ['Survey/North', 1], ['b', 2], ['Survey/South', 1],
+  ]);
+  const filtered = visibleTreeRows(tree, () => true, id => id === 'c', true);
+  assert.deepEqual(filtered.map(row => row.key), ['group:Survey', 'group:Survey/South', 'layer:c']);
+});

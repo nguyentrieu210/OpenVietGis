@@ -17,6 +17,7 @@ fn extent() -> Value {
 
 /// Port of the Python `seed` helper: one LineString source holding one feature, with the
 /// route-import attributes written through the admin pool. Returns the layer body.
+#[allow(clippy::too_many_arguments)]
 async fn seed(
     env: &Env,
     code: &str,

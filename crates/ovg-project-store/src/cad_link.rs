@@ -8,15 +8,14 @@ pub struct Binding{pub handle:String,pub feature:Uuid}
 pub struct CadLink{pub layer:Uuid,pub asset:Uuid,pub root:Uuid,pub automatic:bool,pub source_epsg:u32,pub bindings:Vec<Binding>}
 pub struct CadPublication<'a>{pub id:Uuid,pub path:&'a Path,pub sha:&'a str,pub parent_sha:&'a str}
 fn handle(s:&str)->bool{!s.is_empty()&&s.len()<=16&&s.bytes().all(|v|v.is_ascii_hexdigit()&&!v.is_ascii_lowercase())}
-fn uuid(s:&str)->Result<Uuid>{Uuid::parse_str(s).ok().filter(|v|!v.is_nil()&&v.to_string()==s).ok_or(Error::Invalid)}
 fn read(db:&Connection,layer:Uuid)->Result<Option<CadLink>>{
  let row=db.query_row("SELECT asset,root,automatic FROM cad_link WHERE layer=?1",[layer.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).optional()?;
  let Some((asset,root,automatic))=row else{return Ok(None)};
  let mut q=db.prepare("SELECT handle,feature FROM cad_binding WHERE layer=?1 ORDER BY handle LIMIT 4097")?;
  let mut rows=q.query([layer.to_string()])?;let mut bindings=Vec::new();
- while let Some(r)=rows.next()?{let h:String=r.get(0)?;if !handle(&h)||bindings.len()>=4096{return Err(Error::Limit)}bindings.push(Binding{handle:h,feature:uuid(&r.get::<_,String>(1)?)?});}
+ while let Some(r)=rows.next()?{let h:String=r.get(0)?;if !handle(&h)||bindings.len()>=4096{return Err(Error::Limit)}bindings.push(Binding{handle:h,feature:canonical_uuid(&r.get::<_,String>(1)?)?});}
  let source_epsg=db.query_row("SELECT epsg FROM cad_link_crs WHERE layer=?1",[layer.to_string()],|r|r.get::<_,u32>(0)).optional()?.unwrap_or(4326);
- Ok(Some(CadLink{layer,asset:uuid(&asset)?,root:uuid(&root)?,automatic,source_epsg,bindings}))
+ Ok(Some(CadLink{layer,asset:canonical_uuid(&asset)?,root:canonical_uuid(&root)?,automatic,source_epsg,bindings}))
 }
 fn root(db:&Connection,asset:Uuid)->Result<Uuid>{
  let mut at=asset;let mut seen=HashSet::new();
@@ -25,7 +24,7 @@ fn root(db:&Connection,asset:Uuid)->Result<Uuid>{
   let kind:String=db.query_row("SELECT kind FROM project_asset WHERE id=?1",[at.to_string()],|r|r.get(0))?;
   if kind!="cad-native-dxf"{return Err(Error::Invalid)}
   let parent=db.query_row("SELECT parent FROM cad_version WHERE asset=?1",[at.to_string()],|r|r.get::<_,String>(0)).optional()?;
-  if let Some(p)=parent{at=uuid(&p)?}else{return Ok(at)}
+  if let Some(p)=parent{at=canonical_uuid(&p)?}else{return Ok(at)}
  }
 }
 fn insert_bindings(db:&Connection,layer:Uuid,bindings:&[Binding])->Result<()>{
@@ -46,10 +45,10 @@ fn navigation(db:&Connection,link:&CadLink)->Result<CadNavigation>{
  let mut rows=q.query([link.layer.to_string()])?;let mut stack=Vec::new();let mut cursor=0;let mut physical=None;let mut count=0;
  while let Some(r)=rows.next()?{
   count+=1;if count>31{return Err(Error::Limit)}
-  let prev=uuid(&r.get::<_,String>(0)?)?;let asset=uuid(&r.get::<_,String>(1)?)?;
+  let prev=canonical_uuid(&r.get::<_,String>(0)?)?;let asset=canonical_uuid(&r.get::<_,String>(1)?)?;
   if stack.is_empty(){stack.push(prev);physical=Some(prev)}
   if physical!=Some(prev){return Err(Error::Invalid)}
-  let restore=r.get::<_,Option<String>>(2)?.map(|v|uuid(&v)).transpose()?;
+  let restore=r.get::<_,Option<String>>(2)?.map(|v|canonical_uuid(&v)).transpose()?;
   if let Some(at)=restore.and_then(|v|stack.iter().position(|x|*x==v)){cursor=at}
   else{stack.truncate(cursor+1);stack.push(asset);cursor=stack.len()-1}
   physical=Some(asset)
@@ -81,7 +80,7 @@ impl Store{
   let mut q=db.prepare("SELECT previous,asset FROM cad_link_publication WHERE layer=?1 ORDER BY revision LIMIT 33")?;
   let mut rows=q.query([layer.to_string()])?;let mut out=Vec::new();
   while let Some(r)=rows.next()?{
-   let previous=uuid(&r.get::<_,String>(0)?)?;let asset=uuid(&r.get::<_,String>(1)?)?;
+   let previous=canonical_uuid(&r.get::<_,String>(0)?)?;let asset=canonical_uuid(&r.get::<_,String>(1)?)?;
    if out.is_empty(){out.push(previous)}
    if out.last()!=Some(&previous)||out.len()>=32{return Err(Error::Invalid)}
    out.push(asset);
@@ -149,7 +148,7 @@ pub(crate) fn verify(db:&Connection)->Result<bool>{
  if db.query_row("SELECT EXISTS(SELECT 1 FROM cad_link_publication h LEFT JOIN cad_version v ON v.asset=h.asset WHERE v.asset IS NULL OR v.parent<>h.previous OR h.revision>(SELECT revision FROM project WHERE singleton=1))",[],|r|r.get::<_,bool>(0))?{return Ok(false)}
  let mut q=db.prepare("SELECT layer FROM cad_link LIMIT 257")?;let mut rows=q.query([])?;let mut count=0;
  while let Some(r)=rows.next()?{count+=1;if count>256{return Ok(false)}
-  let l=read(db,uuid(&r.get::<_,String>(0)?)?)?.ok_or(Error::Invalid)?;
+  let l=read(db,canonical_uuid(&r.get::<_,String>(0)?)?)?.ok_or(Error::Invalid)?;
   if root(db,l.asset)?!=l.root||navigation(db,&l).is_err(){return Ok(false)}
  }
  Ok(true)

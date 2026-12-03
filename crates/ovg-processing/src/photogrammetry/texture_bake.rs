@@ -5,6 +5,7 @@ use super::{
     mesh::{Mesh, Vertex},
     texture_atlas::{self, Atlas, Rect},
     texture_visibility as vis,
+    vector::{cross, norm, sub},
 };
 #[derive(Debug)]
 pub enum Error {
@@ -31,18 +32,11 @@ pub struct Baked {
     pub surface_texels: u64,
     pub blended_texels: u64,
 }
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|k| a[k] - b[k])
-}
 fn normal(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<[f64; 3]> {
     let u = sub(b, a);
     let v = sub(c, a);
-    let n = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
-    let len = n[0].hypot(n[1]).hypot(n[2]);
+    let n = cross(u, v);
+    let len = norm(n);
     (len.is_finite() && len > 0.).then(|| n.map(|v| v / len))
 }
 /// Each square chart contains a right-triangle UV domain. Its unused half

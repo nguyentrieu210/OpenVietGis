@@ -11,6 +11,7 @@
     "./gis": "./src/gis/index.ts",
     "./data": "./src/data/index.tsx",
     "./commands": "./src/commands/index.ts",
+    "./commands/palette": "./src/commands/palette-view.tsx",
     "./preferences": "./src/preferences/index.ts",
     "./preferences.css": "./src/preferences/styles.css",
     "./plugin": "./src/plugin/index.tsx",
@@ -21,6 +22,7 @@
     "./commands/discovery": "./src/commands/discovery.ts",
     "./compat.css": "./src/compat.css",
     "./workbench": "./src/workbench.tsx",
+    "./panel-boundary": "./src/panel-boundary.tsx",
     "./arco": "./src/arco.ts",
     "./arco-icons": "./src/arco-icons.ts",
     "./arco-theme": "./src/arco-theme.ts"

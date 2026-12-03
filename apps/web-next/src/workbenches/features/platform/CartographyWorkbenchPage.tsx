@@ -1,3 +1,4 @@
+import type {WorkbenchProject} from "../../../workbench-contract";
 import {
   createPrintLayout,
   exportPrintLayout,
@@ -16,8 +17,9 @@ import { useParams } from "react-router-dom";
 import { apiClient } from "../../app/api";
 import { ProjectToolbar } from "./ProjectToolbar";
 
-export function CartographyWorkbenchPage() {
-  const { organizationId = "", projectId = "" } = useParams();
+export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject} = {}) {
+  const route = useParams();
+  const { organizationId = "", projectId = "" } = project ?? route;
   const qc = useQueryClient();
   const [layerId, setLayerId] = useState("");
   const [fillColor, setFillColor] = useState("#2563eb");

@@ -9,7 +9,6 @@ pub struct Track{pub layer:Uuid,pub id:Uuid,pub name:String,pub state:String,pub
 pub struct Sample{pub seq:u64,pub segment:u64,pub fix:Fix}
 #[derive(Clone,Debug,Serialize)]
 pub struct SurveyPage{pub revision:String,pub rows:Vec<Sample>,pub next:Option<String>}
-fn uuid(s:&str)->Result<Uuid>{let u=Uuid::parse_str(s).map_err(|_|Error::Invalid)?;if u.is_nil()||u.to_string()!=s{return Err(Error::Invalid)}Ok(u)}
 fn name_ok(name:&str)->bool{!name.trim().is_empty()&&name.len()<=128&&!name.chars().any(char::is_control)}
 fn validate_sample(seq:u64,seg:u64,utc:i64,raw:&str,prev:(u64,u64,i64),max:u64)->Result<Fix>{
  if raw.len()>4096||seq!=prev.0+1||seq>100_000||seg==0||seg<prev.1||seg>max||utc<=prev.2{return Err(Error::Invalid)}
@@ -21,7 +20,7 @@ pub(crate) fn migrate_layer(tx:&rusqlite::Transaction<'_>,layer:Uuid,legacy:&Con
  let mut rows=q.query([])?;
  while let Some(r)=rows.next()?{
   if cancel.load(Ordering::Acquire){return Err(Error::Conflict)}
-  let id:String=r.get(0)?;uuid(&id)?;let name:String=r.get(1)?;let state:String=r.get(2)?;let segment:u64=r.get(3)?;
+  let id:String=r.get(0)?;canonical_uuid(&id)?;let name:String=r.get(1)?;let state:String=r.get(2)?;let segment:u64=r.get(3)?;
   if !name_ok(&name)||!matches!(state.as_str(),"recording"|"paused"|"finished")||segment>i64::MAX as u64{return Err(Error::Invalid)}
   tracks+=1;if tracks>10_000{return Err(Error::Limit)}
   tx.execute("INSERT INTO survey_track VALUES(?1,?2,?3,?4,?5)",params![l,id,name,if state=="recording"{"paused"}else{&state},segment])?;
@@ -43,7 +42,7 @@ pub(crate) fn verify(db:&Connection)->Result<bool>{
  let mut rows=q.query([])?;let mut total=0u64;let mut tracks=0u64;
  while let Some(r)=rows.next()?{
   let l:String=r.get(0)?;let id:String=r.get(1)?;let name:String=r.get(2)?;let state:String=r.get(3)?;let max:u64=r.get(4)?;
-  tracks+=1;if tracks>330_000||uuid(&l).is_err()||uuid(&id).is_err()||!name_ok(&name)||!matches!(state.as_str(),"recording"|"paused"|"finished"){return Ok(false)}
+  tracks+=1;if tracks>330_000||canonical_uuid(&l).is_err()||canonical_uuid(&id).is_err()||!name_ok(&name)||!matches!(state.as_str(),"recording"|"paused"|"finished"){return Ok(false)}
   let mut q=db.prepare("SELECT seq,segment,utc_ms,fix_json FROM survey_fix WHERE layer=?1 AND track_id=?2 ORDER BY seq")?;
   let mut rs=q.query(params![l,id])?;let mut prev=(0,0,0);
   while let Some(f)=rs.next()?{
@@ -55,11 +54,11 @@ pub(crate) fn verify(db:&Connection)->Result<bool>{
 }
 impl Store{
  pub fn survey_tracks(&self,layer:Uuid,after:&str,limit:u32,expected:u64)->Result<Vec<Track>>{
-  if !(1..=200).contains(&limit)||!after.is_empty()&&uuid(after).is_err(){return Err(Error::Invalid)}
+  if !(1..=200).contains(&limit)||!after.is_empty()&&canonical_uuid(after).is_err(){return Err(Error::Invalid)}
   let db=self.db.lock().map_err(lock_err)?;if rev(&db)?!=expected{return Err(Error::Conflict)}known_layer(&db,layer)?;
   let mut q=db.prepare("SELECT id,name,state,segment FROM survey_track WHERE layer=?1 AND id>?2 ORDER BY id LIMIT ?3")?;
   let mut rows=q.query(params![layer.to_string(),after,limit])?;let mut out=Vec::new();
-  while let Some(r)=rows.next()?{out.push(Track{layer,id:uuid(&r.get::<_,String>(0)?)?,name:r.get(1)?,state:r.get(2)?,segment:r.get(3)?});}Ok(out)
+  while let Some(r)=rows.next()?{out.push(Track{layer,id:canonical_uuid(&r.get::<_,String>(0)?)?,name:r.get(1)?,state:r.get(2)?,segment:r.get(3)?});}Ok(out)
  }
  pub fn survey_fixes(&self,layer:Uuid,track:Uuid,after:u64,limit:u32,expected:u64)->Result<SurveyPage>{
   if !(1..=200).contains(&limit)||after>100_000{return Err(Error::Invalid)}

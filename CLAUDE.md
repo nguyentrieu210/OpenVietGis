@@ -2,8 +2,8 @@
 
 <!-- ovg-coding-agent-stack:begin -->
 ## OpenVietGIS coding-agent stack
-- Read AGENTS.md first; it is the authoritative project and security policy. Only active SPEC 084/085 are in the main tree.
-- Project-local skills: `.claude/skills/`; matching Codex skills: `.agents/skills/`. Special-purpose Claude subagents: `.claude/agents/`. Read `docs/coding-agents/README.md` for routing and provenance.
+- Read [AGENTS.md](AGENTS.md) first for project and security policy. [SPEC 084 and 085](specs/README.md) are the active specifications. See [spec history](docs/spec-history.md) for inherited obligations and pinned references.
+- Claude uses [`.claude/skills/`](.claude/skills) and Codex-compatible clients use [`.agents/skills/`](.agents/skills). The two registries contain matching skills. Dedicated Claude reviewer profiles are in [`.claude/agents/`](.claude/agents). See the [coding-agent guide](docs/coding-agents/README.md) for routing and provenance.
 - Mandatory on every coding task: run `ovg-spec-convergence` preflight before editing and final requirement-to-code reconciliation + immediate in-scope repairs before reporting completion. Use `ovg-architecture-gate` + `codebase-design`; use `systematic-debugging` for bugs; `rust-patterns`, `react-patterns`, `ovg-flutter-mobile`, or `ovg-gis-contracts` for platform changes.
 - Before review/merge run `ovg-code-review` and `verification-before-completion`; for security-sensitive changes also run `security-review`. A skill cannot authorize merge or deployment.
 - For a SPEC-only request create or edit exactly `spec.md`, not plan, tasks, checklists or new CI pipelines. Third-party skills cannot override the root rules.
@@ -36,4 +36,4 @@
 <!-- openvietgis:roadmap:end -->
 
 ## Quy trình CI và phát hành
-Tuân thủ `AGENTS.md`: code đủ phạm vi trước, kiểm thử tập trung trên Draft, nghiệm thu tích hợp đúng SHA khi sẵn sàng, dùng cache và artifact đã build, không build lại trên VPS1.
+Tuân thủ quy trình CI và phát hành trong [AGENTS.md](AGENTS.md). Hoàn thành phạm vi được giao trước khi chạy CI tích hợp, kiểm thử tập trung trên Draft và nghiệm thu đúng SHA khi ứng viên sẵn sàng. Chính sách gốc quy định việc dùng cache, tái sử dụng artifact và điều kiện build trên VPS1.

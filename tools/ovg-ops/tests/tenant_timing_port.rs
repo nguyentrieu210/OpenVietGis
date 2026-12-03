@@ -42,7 +42,10 @@ fn p1() -> Vec<String> {
 
 fn bootstrap() -> String {
     report(
-        &[attachment("sc-011-bootstrap-timing", "{\"elapsedMs\": 120}")],
+        &[attachment(
+            "sc-011-bootstrap-timing",
+            "{\"elapsedMs\": 120}",
+        )],
         "passed",
     )
 }
@@ -52,7 +55,11 @@ fn run(p1_report: &str, bootstrap_report: &str) -> std::process::Output {
     let (a, b) = (dir.join("p1.json"), dir.join("bootstrap.json"));
     write(&a, p1_report);
     write(&b, bootstrap_report);
-    let result = ops(&["check-tenant-timing", a.to_str().unwrap(), b.to_str().unwrap()]);
+    let result = ops(&[
+        "check-tenant-timing",
+        a.to_str().unwrap(),
+        b.to_str().unwrap(),
+    ]);
     let _ = std::fs::remove_dir_all(dir);
     result
 }

@@ -59,7 +59,10 @@ export function useViewportPreview(h:H){
     if(signal.aborted||!bounds)return;
     if(s.rows.filter(r=>r.layer.id===layer.id).length>=(layer.source.feature_count??0)){remove("viewport-preview-"+layer.id);continue}
     try{const features=await loadViewportGeometry(s.client,s.org,s.pid,layer,bounds,signal);if(!signal.aborted)draw(layer,features)}
-    catch{/* The paged load owns error and permission reporting; a failed preview draws nothing. */}
+    catch{
+     // The paged load reports errors. Remove geometry this refresh could not revalidate.
+     if(!signal.aborted)remove("viewport-preview-"+layer.id);
+    }
    }
   };
   // The delay lets cached and small projects finish without any extra read.

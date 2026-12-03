@@ -46,54 +46,195 @@ type Handler = fn(&[String]) -> i32;
 
 /// (subcommand, Python script or workflow step it replaces, handler).
 const COMMANDS: &[(&str, &str, Handler)] = &[
-    ("release-qualify", "infra/release/qualification.py", release::qualify),
-    ("release-assemble", "release-images.yml manifest/qualification heredoc", release::assemble),
-    ("image-manifest", "infra/release/image_manifest.py", release::image_manifest),
-    ("deploy-observation", "infra/release/deployment_receipt.py", release::deployment_observation),
+    (
+        "release-qualify",
+        "infra/release/qualification.py",
+        release::qualify,
+    ),
+    (
+        "release-assemble",
+        "release-images.yml manifest/qualification heredoc",
+        release::assemble,
+    ),
+    (
+        "image-manifest",
+        "infra/release/image_manifest.py",
+        release::image_manifest,
+    ),
+    (
+        "deploy-observation",
+        "infra/release/deployment_receipt.py",
+        release::deployment_observation,
+    ),
     ("check-docs", "tools/check_docs.py", repo_gates::check_docs),
-    ("check-scope", "tools/check_scope.py", repo_gates::check_scope),
-    ("check-architecture", "tools/check_architecture.py", repo_gates::check_architecture),
+    (
+        "check-scope",
+        "tools/check_scope.py",
+        repo_gates::check_scope,
+    ),
+    (
+        "check-architecture",
+        "tools/check_architecture.py",
+        repo_gates::check_architecture,
+    ),
     (
         "check-core-isolation",
         "Rust Platform CI architecture isolation gate",
         repo_gates::check_core_isolation,
     ),
-    ("check-contracts", "tools/check_contracts.py", contracts::run),
-    ("check-self-host-fixture", "tools/check_self_host_fixture.py", self_host::run),
-    ("check-secret-surfaces", "tools/check_secret_surfaces.py", secrets::run),
-    ("check-tenant-timing", "tools/check_tenant_timing.py", timing::run),
-    ("check-release-gate", "tools/check_release_gate.py", release_gate::run),
+    (
+        "check-contracts",
+        "tools/check_contracts.py",
+        contracts::run,
+    ),
+    (
+        "check-self-host-fixture",
+        "tools/check_self_host_fixture.py",
+        self_host::run,
+    ),
+    (
+        "check-secret-surfaces",
+        "tools/check_secret_surfaces.py",
+        secrets::run,
+    ),
+    (
+        "check-tenant-timing",
+        "tools/check_tenant_timing.py",
+        timing::run,
+    ),
+    (
+        "check-release-gate",
+        "tools/check_release_gate.py",
+        release_gate::run,
+    ),
     ("ci-focus", "tools/ci_focus.py", ci_focus::run),
-    ("navigation-smoke", "infra/navigation/smoke.py", navigation::run),
-    ("run-with-test-database", "tools/run_with_test_database.py + test_database.py", testdb::run),
-    ("spec085-postgis-tests", "ignored SPEC 085 PostGIS suites on a migrated test database (new)", postgis_tests::run),
+    (
+        "navigation-smoke",
+        "infra/navigation/smoke.py",
+        navigation::run,
+    ),
+    (
+        "run-with-test-database",
+        "tools/run_with_test_database.py + test_database.py",
+        testdb::run,
+    ),
+    (
+        "spec085-postgis-tests",
+        "ignored SPEC 085 PostGIS suites on a migrated test database (new)",
+        postgis_tests::run,
+    ),
     ("reset-dev", "tools/reset_dev.py", reset_dev::run),
-    ("seed-identity-e2e", "tools/seed_identity_e2e.py", seed_identity::run),
-    ("smoke-org-chat-sse", "tools/smoke_org_chat_sse.py", smoke_chat::run),
-    ("retention-dry-run", "tools/retention_dry_run.py", retention::run),
-    ("generate-community-qa-fixtures", "tools/generate_community_qa_fixtures.py", qa_fixtures::run),
-    ("backup-restore", "tools/backup_restore.py", backup_restore::run),
-    ("recovery-authority", "tools/recovery_authority.py", recovery::run),
-    ("v8i-bridge", "microstation-v8i-bridge/bridge.py validate|diff", v8i::run),
-    ("local-candidate-gate", "tools/local_candidate_gate.py", local_gate::run),
-    ("release-consolidation", "tools/release_consolidation.py", consolidation::run),
-    ("control-kit-audit", "tools/control_kit_audit.py", control_kit::run),
+    (
+        "seed-identity-e2e",
+        "tools/seed_identity_e2e.py",
+        seed_identity::run,
+    ),
+    (
+        "smoke-org-chat-sse",
+        "tools/smoke_org_chat_sse.py",
+        smoke_chat::run,
+    ),
+    (
+        "retention-dry-run",
+        "tools/retention_dry_run.py",
+        retention::run,
+    ),
+    (
+        "generate-community-qa-fixtures",
+        "tools/generate_community_qa_fixtures.py",
+        qa_fixtures::run,
+    ),
+    (
+        "backup-restore",
+        "tools/backup_restore.py",
+        backup_restore::run,
+    ),
+    (
+        "recovery-authority",
+        "tools/recovery_authority.py",
+        recovery::run,
+    ),
+    (
+        "v8i-bridge",
+        "microstation-v8i-bridge/bridge.py validate|diff",
+        v8i::run,
+    ),
+    (
+        "local-candidate-gate",
+        "tools/local_candidate_gate.py",
+        local_gate::run,
+    ),
+    (
+        "release-consolidation",
+        "tools/release_consolidation.py",
+        consolidation::run,
+    ),
+    (
+        "control-kit-audit",
+        "tools/control_kit_audit.py",
+        control_kit::run,
+    ),
     ("agent-kit", "tools/agent_kit.py", agent_kit::run),
-    ("agent-kit-v8i", "tools/agent_kit_v8i.py", agent_kit::run_v8i),
-    ("r015-extension-oracle", "tools/r015_extension_oracle.py", r015_oracle::run),
-    ("r015-synthetic-drill", "tools/r015_synthetic_drill.py", r015_drill::run),
-    ("bench-runner", "tools/benchmark/rust-platform/benchmark_runner.py", bench_runner::run),
-    ("bench-e16-mcp", "apps/mcp-rust ovg-mcp-bench driver (was e16_mcp.py)", bench_e16::run),
-    ("bench-mobile-collect-android", "tools/benchmark/mobile/collect_android.py", bench_mobile::collect_android),
-    ("bench-mobile-screen-formats", "tools/benchmark/mobile/columnar/screen_formats.py", bench_mobile::screen_formats),
-    ("spec066-postgis-viewport", "tools/benchmark/spec066/postgis-viewport.py", spec066::postgis_viewport),
-    ("spec066-qualification-gate", "tools/benchmark/spec066/qualification_gate.py", spec066::qualification_gate),
-    ("cad-relay-serve-test", "infra/cad-relay/serve-test.py", cad_relay::serve_test),
-    ("cad-relay-stage-test", "infra/cad-relay/stage-test.py", cad_relay::stage_test),
+    (
+        "agent-kit-v8i",
+        "tools/agent_kit_v8i.py",
+        agent_kit::run_v8i,
+    ),
+    (
+        "r015-extension-oracle",
+        "tools/r015_extension_oracle.py",
+        r015_oracle::run,
+    ),
+    (
+        "r015-synthetic-drill",
+        "tools/r015_synthetic_drill.py",
+        r015_drill::run,
+    ),
+    (
+        "bench-runner",
+        "tools/benchmark/rust-platform/benchmark_runner.py",
+        bench_runner::run,
+    ),
+    (
+        "bench-e16-mcp",
+        "apps/mcp-rust ovg-mcp-bench driver (was e16_mcp.py)",
+        bench_e16::run,
+    ),
+    (
+        "bench-mobile-collect-android",
+        "tools/benchmark/mobile/collect_android.py",
+        bench_mobile::collect_android,
+    ),
+    (
+        "bench-mobile-screen-formats",
+        "tools/benchmark/mobile/columnar/screen_formats.py",
+        bench_mobile::screen_formats,
+    ),
+    (
+        "spec066-postgis-viewport",
+        "tools/benchmark/spec066/postgis-viewport.py",
+        spec066::postgis_viewport,
+    ),
+    (
+        "spec066-qualification-gate",
+        "tools/benchmark/spec066/qualification_gate.py",
+        spec066::qualification_gate,
+    ),
+    (
+        "cad-relay-serve-test",
+        "infra/cad-relay/serve-test.py",
+        cad_relay::serve_test,
+    ),
+    (
+        "cad-relay-stage-test",
+        "infra/cad-relay/stage-test.py",
+        cad_relay::stage_test,
+    ),
 ];
 
 fn usage() -> String {
-    let mut text = String::from("usage: ovg-ops <command> [args]\n\ncommands (Python script replaced):\n");
+    let mut text =
+        String::from("usage: ovg-ops <command> [args]\n\ncommands (Python script replaced):\n");
     for (name, replaces, _) in COMMANDS {
         text.push_str(&format!("  {name:<32} {replaces}\n"));
     }

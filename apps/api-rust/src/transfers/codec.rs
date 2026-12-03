@@ -1305,7 +1305,14 @@ pub fn parse_geojson(data: &[u8]) -> Result<Parsed> {
             if seen.contains(&fid) {
                 fid = fallback;
             }
-            seen.insert(fid.clone());
+            if !seen.insert(fid.clone()) {
+                findings.push(Finding::new(
+                    "INVALID_ATTRIBUTE_VALUE",
+                    "Generated feature ID conflicts with an existing ID.",
+                    Some(idx),
+                ));
+                continue;
+            }
             let props: HashMap<&str, &J> = props_of(feat)
                 .unwrap_or(&[])
                 .iter()
@@ -2506,6 +2513,19 @@ mod tests {
         assert!(matches!(detect_format(b"  {}"), Ok("geojson")));
         assert!(matches!(detect_format(b"PK\x03\x04"), Ok("shapefile_zip")));
         assert!(detect_format(b"hello").is_err());
+    }
+
+    #[test]
+    fn generated_feature_id_collision_is_reported_without_emitting_a_duplicate() {
+        let document = br#"{"type":"FeatureCollection","features":[
+            {"type":"Feature","id":"feat-000002","geometry":{"type":"Point","coordinates":[105,21]}},
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[106,22]}}]}"#;
+        let parsed = parse_geojson(document).unwrap();
+        assert_eq!(parsed.records.len(), 1);
+        assert_eq!(parsed.records[0].feature_id, "feat-000002");
+        assert_eq!(parsed.findings.len(), 1);
+        assert_eq!(parsed.findings[0].code, "INVALID_ATTRIBUTE_VALUE");
+        assert_eq!(parsed.findings[0].feature_index, Some(1));
     }
 
     #[test]

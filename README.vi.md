@@ -40,21 +40,17 @@ Mã nguồn đã tích hợp; mức hỗ trợ tùy phiên bản, quyền và ng
 
 Các artifact Preview chưa ký không phải bản Stable. Xem checksum, nguồn và trạng thái trong manifest.
 
-## Architecture
+## Kiến trúc
 
-```text
-Web / React    Desktop / Tauri    Mobile / Flutter
-         \            |            /
-          Public contracts / SDK / Plugins
-                       |
-                 Rust GIS services
-                       |
-               PostgreSQL / PostGIS
-```
+| Môi trường | Điểm vào trong mã nguồn |
+| --- | --- |
+| Web và Desktop Studio | Lệnh phát triển Web dùng [`apps/web-next`](apps/web-next). [Cấu hình Tauri](apps/desktop/src-tauri/tauri.conf.json) dùng bundle từ cùng ứng dụng. [`apps/frontend-lab`](apps/frontend-lab/README.md) là ứng viên DEV của SPEC 084. |
+| Mobile | [Ứng dụng Flutter](apps/mobile-flutter/README.md) dùng các hợp đồng dùng chung và kết nối Rust qua [FFI](crates/ovg-mobile-ffi). |
+| Server | [Rust API](apps/api-rust) phục vụ HTTP với PostgreSQL/PostGIS. [MCP Rust](apps/mcp-rust) là tiến trình riêng. OpenAPI và các hợp đồng công khai nằm trong [`contracts`](contracts). |
 
-Sơ đồ khái niệm; không khẳng định mọi host đã hội tụ.
+Cấu hình phát triển trong kho mã dùng [Rauthy qua OIDC](infra/dev/compose.rauthy.yaml). Việc chuyển đổi tài khoản, phiên và quyền giữ nguyên tiêu chí nghiệm thu theo SPEC 085. Bảng trên mô tả mã nguồn và cấu hình của từng môi trường. Tình trạng nghiệm thu trên bản Desktop đóng gói, thiết bị Mobile và môi trường production cần bằng chứng riêng.
 
-[Architecture](docs/architecture.md) · [Rust platform](specs/084-product-architecture/spec.md) · [Design system](specs/084-product-architecture/spec.md)
+[Kiến trúc](docs/architecture.md) · [Frontend thống nhất và Design System](specs/084-product-architecture/spec.md) · [Rust Native Backend và định danh](specs/085-native-identity-kanidm/spec.md)
 
 ## Quick start
 
@@ -74,4 +70,4 @@ Sơ đồ khái niệm; không khẳng định mọi host đã hội tụ.
 OpenVietGIS Core: [AGPL-3.0-or-later](LICENSE). Independent project; third-party components may have separate licenses.
 
 
-**Đặc tả đang hoạt động:** [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Identity/Kanidm Rust](specs/085-native-identity-kanidm/spec.md). Đặc tả lịch sử nằm tại [kho lưu trữ](docs/spec-history.md); liên kết lịch sử không chứng minh đã nghiệm thu.
+**Đặc tả đang hoạt động** · [SPEC 084 — Frontend thống nhất](specs/084-product-architecture/spec.md) · [SPEC 085 — Rust Native Backend và định danh](specs/085-native-identity-kanidm/spec.md). [Kho lưu trữ đặc tả](docs/spec-history.md) lưu yêu cầu và bằng chứng lịch sử theo revision đã ghi nhận.

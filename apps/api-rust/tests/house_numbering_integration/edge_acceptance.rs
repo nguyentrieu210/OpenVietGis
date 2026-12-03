@@ -432,12 +432,8 @@ async fn lifecycle_scope_and_land_asset_coexistence() {
     // Land-asset coexistence.
     let land: Value = serde_json::from_str(LAND_MANIFEST).unwrap();
     let land_id = id_of(&ok(
-        env.post(
-            Who::Owner,
-            &format!("{org}/extensions/manifests"),
-            land,
-        )
-        .await,
+        env.post(Who::Owner, &format!("{org}/extensions/manifests"), land)
+            .await,
         StatusCode::CREATED,
     ));
     ok(

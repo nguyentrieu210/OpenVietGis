@@ -182,9 +182,7 @@ impl Parser<'_> {
             Some(b'f') => self.literal("false", J::Bool(false)),
             Some(b'n') => self.literal("null", J::Null),
             Some(b'N') if self.cpython => self.literal("NaN", J::Float("NaN".to_owned())),
-            Some(b'I') if self.cpython => {
-                self.literal("Infinity", J::Float("Infinity".to_owned()))
-            }
+            Some(b'I') if self.cpython => self.literal("Infinity", J::Float("Infinity".to_owned())),
             Some(b'-') if self.cpython && self.bytes[self.pos..].starts_with(b"-I") => {
                 self.literal("-Infinity", J::Float("-Infinity".to_owned()))
             }

@@ -4,11 +4,11 @@ pub use ovg_native_providers::Result;
 
 #[cfg(feature = "columnar-analytics")]
 pub mod columnar;
-#[cfg(feature = "mlt-candidate")]
-pub mod mlt;
 #[cfg(feature = "gpu-candidate")]
 pub mod gpu;
-#[cfg(feature = "sandbox-candidate")]
-pub mod sandbox;
+#[cfg(feature = "mlt-candidate")]
+pub mod mlt;
 #[cfg(feature = "cubecl-candidate")]
 pub mod raster_compute;
+#[cfg(feature = "sandbox-candidate")]
+pub mod sandbox;

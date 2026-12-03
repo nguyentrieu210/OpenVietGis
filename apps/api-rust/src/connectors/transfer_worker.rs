@@ -140,7 +140,7 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
 }
 /// Called in a single-threaded child before the API connects to database or network services.
 pub fn connector_transfer_cli(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let _limits = crate::transfers::inspection_file::limits::apply(20, PROCESS_BYTES)?;
+    crate::transfers::inspection_file::limits::apply(20, PROCESS_BYTES)?;
     let reply = match execute(dir) {
         Ok(()) => json!({"ok":true}),
         Err(e) => json!({"ok":false,"status":e.status.as_u16(),"code":e.code,"message":e.message}),

@@ -86,6 +86,7 @@
 .ovg-project-layers .ovg-project-layer-filter{display:flex;align-items:center;gap:5px;min-width:0;align-self:stretch;margin:3px 0;padding:0 5px;border:1px solid var(--ovg-ui-line-strong);border-radius:3px}
 .ovg-project-layers .ovg-project-layer-filter input{flex:1;min-width:0;border:0;background:transparent;color:inherit}
 .ovg-local-layer-tree{width:100%;min-width:0}
+.ovg-local-layer-tree[data-windowed=true]{max-height:40vh;overflow:auto}
 .ovg-local-layer-tree .ovg-project-layer-row{display:flex;align-items:center;gap:4px;min-width:0;min-height:26px;padding:0 3px}
 .ovg-local-layer-tree .ovg-project-layer-row.active{background:var(--ovg-ui-panel);box-shadow:inset 2px 0 var(--ovg-ui-primary)}
 .ovg-local-layer-tree .qgis-layer-name{display:flex;align-items:center;justify-content:flex-start;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border:0}

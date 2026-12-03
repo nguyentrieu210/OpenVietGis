@@ -26,7 +26,7 @@ test('100k virtual grid, cell edit, selection, filter',async({page})=>{
 });
 test('plugin host callback, command palette and theme preferences',async({page})=>{
  await page.goto('/?platform');await page.getByLabel('Notice').fill('hello');await page.getByRole('button',{name:'Send notice'}).click();await expect(page.getByRole('region',{name:'Read-only plugin'})).toContainText('hello');
- await page.getByRole('button',{name:'Command palette'}).click();await page.getByRole('button',{name:/Zoom map/}).click();await expect(page.getByTestId('platform-status')).toHaveText('zoom');
+ await page.getByRole('button',{name:'Command palette'}).click();await page.getByRole('option',{name:/Zoom map/}).click();await expect(page.getByTestId('platform-status')).toHaveText('zoom');
  await page.getByLabel('Theme',{exact:true}).selectOption('dark');await expect(page.locator('html')).toHaveAttribute('data-ovg-theme','dark');await page.getByLabel('Contrast').selectOption('high');await expect(page.locator('html')).toHaveAttribute('data-ovg-contrast','high');
 });
 test('revoked plugin session discards private input and output before restoration',async({page})=>{

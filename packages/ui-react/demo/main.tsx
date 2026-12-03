@@ -1,3 +1,4 @@
+import '../src/arco-theme';
 import {HostedDialog} from '../src/hosted-dialog';
 import {useState,useRef,lazy,Suspense} from 'react';
 import {createRoot} from 'react-dom/client';

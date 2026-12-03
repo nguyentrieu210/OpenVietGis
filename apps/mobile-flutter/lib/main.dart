@@ -26,12 +26,6 @@ import 'package:openvietgis_mobile/features/plugins/marketplace_page.dart';
 import 'package:openvietgis_mobile/features/plugins/local_plugin_page.dart';
 import 'package:openvietgis_mobile/features/ai/ai_page.dart';
 
-const offlineStyle = <String,Object>{
-  'version':8, 'sources': <String,Object>{},
-  'layers':[
-    {'id':'background','type':'background','paint':{'background-color':'#e9efed'}}
-  ]
-};
 String tr(bool vi,String vn,String en)=>vi?vn:en;
 final controllerProvider=ChangeNotifierProvider<WorkspaceController>((ref){
   final c=WorkspaceController();

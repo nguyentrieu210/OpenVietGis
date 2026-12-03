@@ -1,3 +1,4 @@
+import type {WorkbenchProject} from "../../../workbench-contract";
 import {
   createSavedQuery, executeLayerQuery, getEffectivePermissions, listSavedQueries, listSpatialLayers, loadCsrfToken,
   type LayerQueryResponse, type SavedQuery, type SpatialLayer
@@ -215,8 +216,9 @@ function QueryWorkbench({organizationId,projectId,accountId}:{organizationId:str
   </div>;
 }
 
-export function QueryWorkbenchPage() {
-  const {organizationId,projectId}=useParams();
+export function QueryWorkbenchPage({project}: {project?: WorkbenchProject} = {}) {
+  const route = useParams();
+  const {organizationId,projectId} = project ?? route;
   if(!organizationId||!projectId) return <p role="alert">Thiếu ngữ cảnh dự án.</p>;
   return <FreshAccount key={organizationId+":"+projectId}>{account=><QueryWorkbench
     key={account.id+":"+organizationId+":"+projectId} accountId={account.id}

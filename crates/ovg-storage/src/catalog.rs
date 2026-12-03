@@ -590,7 +590,7 @@ impl<'a> ProjectRead<'a> {
         if project_status == "staged" {
             // §04A: only the publisher of an open publication may stage layers.
             crate::tenancy::lifecycle::require_staged_publisher(
-                &mut **tx.tx_mut(),
+                tx.tx_mut(),
                 organization_id,
                 project_id,
                 actor_id,

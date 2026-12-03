@@ -61,6 +61,7 @@ pub async fn fixture() -> Env {
     fixture_with_artifacts(artifact_root.as_deref()).await
 }
 
+#[allow(clippy::field_reassign_with_default)]
 pub async fn fixture_with_artifacts(artifact_root: Option<&Path>) -> Env {
     assert_eq!(
         var("ISOLATED"),

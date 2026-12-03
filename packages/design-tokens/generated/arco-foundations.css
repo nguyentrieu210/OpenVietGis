@@ -181,4 +181,22 @@
   --ovg-ui-motion-reduced: 0ms;
 }
 body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }
+:root[data-ovg-density=comfortable] .ovg-arco-theme {
+  --ovg-ui-gap: 12px;
+  --ovg-ui-inset: 20px;
+  --ovg-ui-section-gap: 20px;
+  --ovg-ui-field-gap: 8px;
+  --ovg-ui-control-height: 40px;
+  --ovg-ui-toolbar-gap: 8px;
+  --ovg-ui-touch-target: 40px;
+}
+:root[data-ovg-density=touch] .ovg-arco-theme {
+  --ovg-ui-gap: 12px;
+  --ovg-ui-inset: 20px;
+  --ovg-ui-section-gap: 24px;
+  --ovg-ui-field-gap: 10px;
+  --ovg-ui-control-height: 48px;
+  --ovg-ui-toolbar-gap: 8px;
+  --ovg-ui-touch-target: 48px;
+}
 @media(prefers-reduced-motion:reduce){.ovg-arco-theme{--ovg-ui-motion-fast:0ms;--ovg-ui-motion-normal:0ms;--ovg-ui-motion-slow:0ms;}}

@@ -1,9 +1,13 @@
 import {TransferQueue} from "./TransferQueue";
 import React,{Suspense,useEffect,useState} from "react";
 import {ApiError,getIntegrationHubAdapterProfile,listAllowlistedHosts,registerAllowlistedHost,listExternalConnections,createExternalConnection,loadCsrfToken,type IntegrationAdapterProfileResponse,type ExternalConnection} from "@openvietgis/client-sdk";
-import {BatchExport} from "../IntegrationCatalog";
+import {lazyPanel} from "../workbenches/ui/lazy-panel";
 import {ImportPanel} from "../LiveApp";
 import {ExternalPreview} from "../workbench-registry";
+
+const BatchExport=lazyPanel<React.ComponentProps<typeof import("../IntegrationCatalog").BatchExport>>(
+  () => import("../IntegrationCatalog").then(module=>({default:module.BatchExport})),
+);
 
 // Spec 058: QGIS-style tools replacing the legacy Import/Export and External sources pages.
 import {apiClient as client} from "../workbenches/app/api";

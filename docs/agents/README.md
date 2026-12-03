@@ -1,4 +1,6 @@
-# OpenVietGIS Agent Kit — five isolated workstreams
+# OpenVietGIS Agent Kit — November 2026 dispatch records
+
+For current engineering tasks, start with [AGENTS.md](../../AGENTS.md) and the [coding-agent guide](../coding-agents/README.md). The dispatch examples below record the November 2026 control-kit and MicroStation workstreams. The [`ovg-ops` dispatcher](../../tools/ovg-ops/src/agent_kit.rs) implements both commands. The VPS paths, branches and CLI availability below describe the original environment.
 
 This kit does not include an AI model or credentials. It prepares five isolated Git
 worktrees and task contracts for authenticated Codex/Claude CLI agents, with a
@@ -9,11 +11,11 @@ specification workflow; this kit is its worktree/ownership dispatch layer.
 
 | ID | Track | Task contract | Own output |
 | --- | --- | --- | --- |
-| 01 | Git | 01-git-governance.md | docs/qa/agent-01-git.md |
-| 02 | Frontend | 02-frontend-parity.md | docs/qa/agent-02-frontend.md |
-| 03 | Backend | 03-api-plugin-migrations.md | docs/qa/agent-03-backend.md |
-| 04 | Release | 04-release-rollback.md | docs/qa/agent-04-release.md |
-| 05 | QA | 05-qa-acceptance.md | docs/qa/agent-05-qa.md |
+| 01 | Git | [Task contract](01-git-governance.md) | [Evidence](../qa/agent-01-git.md) |
+| 02 | Frontend | [Task contract](02-frontend-parity.md) | [Evidence](../qa/agent-02-frontend.md) |
+| 03 | Backend | [Task contract](03-api-plugin-migrations.md) | [Evidence](../qa/agent-03-backend.md) |
+| 04 | Release | [Task contract](04-release-rollback.md) | [Evidence](../qa/agent-04-release.md) |
+| 05 | QA | [Task contract](05-qa-acceptance.md) | [Evidence](../qa/agent-05-qa.md) |
 
 ## Initialize on VPS (safe to repeat)
 
@@ -31,8 +33,9 @@ branch. They all start from the same committed base SHA, not current dirty code.
 
 ## Execute after CLI authorization/quota is available
 
-The VPS currently has neither codex nor claude in PATH, so execution on the
-VPS is expected to refuse, while preparation/status/tests still work.
+At the recorded checkpoint, the VPS had neither `codex` nor `claude` in `PATH`,
+so execution there was expected to refuse. Preparation, status and tests could
+still run.
 Do not copy a browser OAuth token, API key or CLI session from Windows to VPS.
 Instead run the same kit against a clean local clone on an authenticated host,
 or install/authenticate an agent CLI securely on the target host.
@@ -77,9 +80,7 @@ privacy before sharing. On machines with limited free memory, keep concurrency 1
 
 ## R025 MicroStation V8i Bridge Agent Track
 
-# R025 MicroStation V8i Agent Dispatch
-
-Governing feature spec: `specs/025-microstation-v8i-bridge`. Baseline `feature/025-microstation-v8i-bridge`.
+The governing [historical SPEC 025](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/025-microstation-v8i-bridge/spec.md) is pinned in the archive. The original dispatch branch was `feature/025-microstation-v8i-bridge`.
 
 Five isolated tracks: windows, backend, frontend, qa, release. Each track owns a separate Git worktree and task contract. The installed dispatcher **prepares** agent runs but cannot execute an AI model without an authenticated `codex` or `claude` CLI.
 

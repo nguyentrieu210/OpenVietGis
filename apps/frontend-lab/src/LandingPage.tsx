@@ -80,7 +80,7 @@ export default function LandingPage({preferences, onPreferences, onOpenWorkspace
               <span className="hero-meta-divider" />
               <span>{t("Phát triển tại Việt Nam","Built in Vietnam")}</span>
             </div>
-            <p className="hero-preview"><Tag color="arcoblue">Preview</Tag>{t("Frontend Lab · Chưa kết nối dữ liệu thực", "Frontend Lab · Not connected to live data")}</p>
+            <p className="hero-preview"><Tag color="arcoblue">Preview</Tag>{t("Đăng nhập để mở dự án của bạn", "Sign in to open your projects")}</p>
             <button className="hero-support" type="button" onClick={() => setDonate(true)}>
               <img src={donateQR} width="56" height="56" alt={t("Mã VietQR ủng hộ dự án","Project donation VietQR")} />
               <span><strong>{t("Cùng xây dựng mã nguồn mở","Support open source")}</strong><small>{t("Đóng góp tự nguyện cho cộng đồng","Voluntary community support")}</small></span>

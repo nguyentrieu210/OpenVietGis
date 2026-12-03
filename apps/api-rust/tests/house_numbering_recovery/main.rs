@@ -10,6 +10,7 @@
 //! Provision a fresh source for each run. The fixture operator owns its lifecycle.
 //! Run: cargo test --locked -p openvietgis-api-rust --test house_numbering_recovery --
 //!      --ignored --exact hn019_signed_recovery --test-threads=1
+#![cfg(feature = "house-numbering")]
 
 #[path = "../house_numbering_integration/numbering_fixture.rs"]
 mod numbering_fixture;

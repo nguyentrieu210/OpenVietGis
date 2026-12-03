@@ -60,9 +60,7 @@ fn coded(error: AppError) -> TenancyError {
         AppError::Conflict { .. }
         | AppError::Validation { .. }
         | AppError::RateLimited { .. }
-        | AppError::ServiceUnavailable { .. } => {
-            TenancyError::Identity(IdentityError::from(error))
-        }
+        | AppError::ServiceUnavailable { .. } => TenancyError::Identity(IdentityError::from(error)),
         other => other.into(),
     }
 }
@@ -271,7 +269,9 @@ mod tests {
     #[test]
     fn bodies_are_strict() {
         assert!(parse::<CommitBody>(br#"{"layers":[],"extra":1}"#).is_err());
-        assert!(parse::<CommitBody>(br#"{"layers":[{"local_layer_id":"a","layer_id":"x"}]}"#).is_err());
+        assert!(
+            parse::<CommitBody>(br#"{"layers":[{"local_layer_id":"a","layer_id":"x"}]}"#).is_err()
+        );
         let ok = parse::<CommitBody>(
             br#"{"layers":[{"local_layer_id":"a","layer_id":"00000000-0000-0000-0000-000000000001"}]}"#,
         );
@@ -279,8 +279,14 @@ mod tests {
         assert!(parse::<CloneInput>(br#"{"operation_id":"nope","name":"a","slug":"a"}"#).is_err());
         let id = "00000000-0000-0000-0000-000000000001";
         let fork = format!(r#"{{"operation_id":"{id}","name":"a","slug":"a","relation":"fork"}}"#);
-        assert_eq!(parse::<CloneInput>(fork.as_bytes()).ok().map(|i| i.relation), Some(CloneRelation::Fork));
-        let bad = format!(r#"{{"operation_id":"{id}","name":"a","slug":"a","relation":"publish"}}"#);
+        assert_eq!(
+            parse::<CloneInput>(fork.as_bytes())
+                .ok()
+                .map(|i| i.relation),
+            Some(CloneRelation::Fork)
+        );
+        let bad =
+            format!(r#"{{"operation_id":"{id}","name":"a","slug":"a","relation":"publish"}}"#);
         assert!(parse::<CloneInput>(bad.as_bytes()).is_err());
     }
 

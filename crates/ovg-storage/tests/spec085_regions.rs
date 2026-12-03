@@ -8,6 +8,7 @@
 //!   authorization.manage_grants and project.manage there.
 //! - MEMBER: an active organization member (assignment target); LAYER: a layer id in PROJECT.
 //! - OTHER_ORG, OTHER_PROJECT, OTHER_ADMIN, OTHER_ADMIN_SESSION: the same for a second tenant.
+//!
 //! Each test uses its own region codes, so the tests can run in any order on one fixture.
 use ovg_storage::editing::EditError;
 use ovg_storage::gis_access::regions::{
@@ -92,7 +93,10 @@ impl Fixture {
             json!({"code": code, "name": format!("Region {code}"), "boundary": boundary}),
         )
         .unwrap();
-        let actor = Actor { id: t.admin, display: "admin" };
+        let actor = Actor {
+            id: t.admin,
+            display: "admin",
+        };
         let region = regions::create(&mut tx, t.org, t.project, &actor, &input).await;
         if region.is_ok() {
             tx.commit().await.unwrap();
@@ -103,7 +107,10 @@ impl Fixture {
     async fn update(&self, t: &Tenant, region: Uuid, body: Value) -> Result<i32, EditError> {
         let mut tx = self.admin(t).await;
         let input: RegionUpdate = serde_json::from_value(body).unwrap();
-        let actor = Actor { id: t.admin, display: "admin" };
+        let actor = Actor {
+            id: t.admin,
+            display: "admin",
+        };
         let revision = regions::update(&mut tx, t.org, t.project, region, &actor, &input).await;
         if revision.is_ok() {
             tx.commit().await.unwrap();
@@ -190,7 +197,10 @@ async fn polygon_with_hole_multipolygon_and_invalid_shapes() {
     // A duplicate code in one project is 409.
     let code = unique("dup");
     f.create(&f.a, &code, square(0.0, 0.0, 1.0)).await.unwrap();
-    let error = f.create(&f.a, &code, square(5.0, 5.0, 1.0)).await.unwrap_err();
+    let error = f
+        .create(&f.a, &code, square(5.0, 5.0, 1.0))
+        .await
+        .unwrap_err();
     assert_eq!(status(&error), 409);
 }
 
@@ -198,11 +208,20 @@ async fn polygon_with_hole_multipolygon_and_invalid_shapes() {
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn touching_and_overlapping_regions_are_both_allowed_and_boundary_is_covered() {
     let f = fixture().await;
-    let left = f.create(&f.a, &unique("left"), square(50.0, 5.0, 1.0)).await.unwrap();
+    let left = f
+        .create(&f.a, &unique("left"), square(50.0, 5.0, 1.0))
+        .await
+        .unwrap();
     // Shares the whole edge x = 51 with `left`.
-    let right = f.create(&f.a, &unique("right"), square(51.0, 5.0, 1.0)).await.unwrap();
+    let right = f
+        .create(&f.a, &unique("right"), square(51.0, 5.0, 1.0))
+        .await
+        .unwrap();
     // Overlaps both.
-    let over = f.create(&f.a, &unique("over"), square(50.5, 5.0, 1.0)).await.unwrap();
+    let over = f
+        .create(&f.a, &unique("over"), square(50.5, 5.0, 1.0))
+        .await
+        .unwrap();
     for region in [left, right, over] {
         assert_eq!(f.region(&f.a, region).await["boundary_revision"], 1);
     }
@@ -226,21 +245,32 @@ async fn touching_and_overlapping_regions_are_both_allowed_and_boundary_is_cover
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn tenant_b_cannot_see_or_change_tenant_a_regions() {
     let f = fixture().await;
-    let region = f.create(&f.a, &unique("tenant-a"), square(60.0, 5.0, 1.0)).await.unwrap();
+    let region = f
+        .create(&f.a, &unique("tenant-a"), square(60.0, 5.0, 1.0))
+        .await
+        .unwrap();
     assert!(!f.list(&f.b).await.iter().any(|r| r["id"] == json!(region)));
 
     // Under B's own scope, A's region id is simply absent: 404 for every operation.
     let update = f
-        .update(&f.b, region, json!({"expected_boundary_revision": 1, "name": "stolen"}))
+        .update(
+            &f.b,
+            region,
+            json!({"expected_boundary_revision": 1, "name": "stolen"}),
+        )
         .await
         .unwrap_err();
     assert_eq!(status(&update), 404);
     let mut tx = f.admin(&f.b).await;
-    let history = regions::history(&mut tx, f.b.org, f.b.project, region).await.unwrap_err();
+    let history = regions::history(&mut tx, f.b.org, f.b.project, region)
+        .await
+        .unwrap_err();
     assert_eq!(status(&history), 404);
-    let actor = Actor { id: f.b.admin, display: "admin" };
-    let assign: AssignmentInput =
-        serde_json::from_value(json!({"user_id": f.member})).unwrap();
+    let actor = Actor {
+        id: f.b.admin,
+        display: "admin",
+    };
+    let assign: AssignmentInput = serde_json::from_value(json!({"user_id": f.member})).unwrap();
     let error = regions::assign(&mut tx, f.b.org, f.b.project, region, &actor, &assign)
         .await
         .unwrap_err();
@@ -248,7 +278,9 @@ async fn tenant_b_cannot_see_or_change_tenant_a_regions() {
     drop(tx);
 
     // Addressing A's organization from B's session never gets as far as a region.
-    let mut cross = TenantTx::begin(&f.pool, f.b.admin, f.b.session, "admin").await.unwrap();
+    let mut cross = TenantTx::begin(&f.pool, f.b.admin, f.b.session, "admin")
+        .await
+        .unwrap();
     assert!(cross.member(f.a.org, true, false).await.is_err());
     drop(cross);
     // A's region is untouched.
@@ -259,9 +291,15 @@ async fn tenant_b_cannot_see_or_change_tenant_a_regions() {
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again() {
     let f = fixture().await;
-    let region = f.create(&f.a, &unique("archive"), square(70.0, 5.0, 1.0)).await.unwrap();
+    let region = f
+        .create(&f.a, &unique("archive"), square(70.0, 5.0, 1.0))
+        .await
+        .unwrap();
     let mut tx = f.admin(&f.a).await;
-    let actor = Actor { id: f.a.admin, display: "admin" };
+    let actor = Actor {
+        id: f.a.admin,
+        display: "admin",
+    };
     let grant: RegionGrantInput = serde_json::from_value(
         json!({"user_id": f.member, "layer_id": f.layer, "actions": ["read"]}),
     )
@@ -277,7 +315,11 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
 
     // Archiving while a grant is active is refused and nothing changes.
     let error = f
-        .update(&f.a, region, json!({"expected_boundary_revision": 1, "status": "archived"}))
+        .update(
+            &f.a,
+            region,
+            json!({"expected_boundary_revision": 1, "status": "archived"}),
+        )
         .await
         .unwrap_err();
     assert_eq!(status(&error), 409);
@@ -285,11 +327,17 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
 
     // Revoke, then archive; an archived region takes no new grant, assignment or boundary.
     let mut tx = f.admin(&f.a).await;
-    revoke_rule(&mut tx, f.a.org, f.a.project, f.a.admin, "admin", rule).await.unwrap();
-    tx.commit().await.unwrap();
-    f.update(&f.a, region, json!({"expected_boundary_revision": 1, "status": "archived"}))
+    revoke_rule(&mut tx, f.a.org, f.a.project, f.a.admin, "admin", rule)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
+    f.update(
+        &f.a,
+        region,
+        json!({"expected_boundary_revision": 1, "status": "archived"}),
+    )
+    .await
+    .unwrap();
     let mut tx = f.admin(&f.a).await;
     let error = regions::grant(&mut tx, f.a.org, f.a.project, region, &actor, &grant)
         .await
@@ -306,9 +354,13 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
         .await
         .unwrap_err();
     assert_eq!(status(&frozen), 409);
-    f.update(&f.a, region, json!({"expected_boundary_revision": 1, "status": "active"}))
-        .await
-        .unwrap();
+    f.update(
+        &f.a,
+        region,
+        json!({"expected_boundary_revision": 1, "status": "active"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(f.region(&f.a, region).await["status"], "active");
 }
 
@@ -316,36 +368,60 @@ async fn archive_needs_revoked_grants_and_a_restored_region_can_be_granted_again
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     let f = fixture().await;
-    let region = f.create(&f.a, &unique("history"), square(80.0, 5.0, 1.0)).await.unwrap();
-    // A rename keeps the boundary revision but still snapshots the row it replaced.
-    f.update(&f.a, region, json!({"expected_boundary_revision": 1, "name": "renamed"}))
+    let region = f
+        .create(&f.a, &unique("history"), square(80.0, 5.0, 1.0))
         .await
         .unwrap();
+    // A rename keeps the boundary revision but still snapshots the row it replaced.
+    f.update(
+        &f.a,
+        region,
+        json!({"expected_boundary_revision": 1, "name": "renamed"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        f.update(&f.a, region, json!({"expected_boundary_revision": 1, "boundary": square(80.0, 6.0, 1.0)}))
-            .await
-            .unwrap(),
+        f.update(
+            &f.a,
+            region,
+            json!({"expected_boundary_revision": 1, "boundary": square(80.0, 6.0, 1.0)})
+        )
+        .await
+        .unwrap(),
         2
     );
     // A stale revision is 409 and records nothing.
     let stale = f
-        .update(&f.a, region, json!({"expected_boundary_revision": 1, "boundary": square(80.0, 7.0, 1.0)}))
+        .update(
+            &f.a,
+            region,
+            json!({"expected_boundary_revision": 1, "boundary": square(80.0, 7.0, 1.0)}),
+        )
         .await
         .unwrap_err();
     assert_eq!(status(&stale), 409);
     assert_eq!(
-        f.update(&f.a, region, json!({"expected_boundary_revision": 2, "boundary": square(80.0, 8.0, 1.0)}))
-            .await
-            .unwrap(),
+        f.update(
+            &f.a,
+            region,
+            json!({"expected_boundary_revision": 2, "boundary": square(80.0, 8.0, 1.0)})
+        )
+        .await
+        .unwrap(),
         3
     );
 
     let mut tx = f.admin(&f.a).await;
-    let history = regions::history(&mut tx, f.a.org, f.a.project, region).await.unwrap();
+    let history = regions::history(&mut tx, f.a.org, f.a.project, region)
+        .await
+        .unwrap();
     let items = history["items"].as_array().unwrap();
     // Current, then a snapshot per update, newest first: boundary change 2 (rev 2), boundary
     // change 1 (rev 1, renamed), and the rename itself (rev 1, original name).
-    let revisions: Vec<i64> = items.iter().map(|i| i["boundary_revision"].as_i64().unwrap()).collect();
+    let revisions: Vec<i64> = items
+        .iter()
+        .map(|i| i["boundary_revision"].as_i64().unwrap())
+        .collect();
     assert_eq!(revisions, [3, 2, 1, 1]);
     assert_eq!(items[0]["current"], true);
     assert_eq!(items[1]["replaced_by"], json!(f.a.admin));
@@ -353,8 +429,14 @@ async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
     // Stored as a MultiPolygon: coordinates[polygon][ring][point][axis]; GeoJSON from PostGIS
     // writes 80, not 80.0, so compare as numbers rather than as JSON values.
     let first_point = &items[3]["boundary"]["coordinates"][0][0][0];
-    assert_eq!((first_point[0].as_f64(), first_point[1].as_f64()), (Some(80.0), Some(5.0)));
-    assert_ne!(items[3]["name"], "renamed", "the first snapshot keeps the original name");
+    assert_eq!(
+        (first_point[0].as_f64(), first_point[1].as_f64()),
+        (Some(80.0), Some(5.0))
+    );
+    assert_ne!(
+        items[3]["name"], "renamed",
+        "the first snapshot keeps the original name"
+    );
     assert!(items.iter().all(|i| i["status"] == "active"));
     tx.commit().await.unwrap();
 
@@ -364,7 +446,13 @@ async fn boundary_history_keeps_every_replaced_revision_and_is_append_only() {
         "UPDATE gis_access.region_revisions SET name = 'x'",
     ] {
         let mut tx = f.admin(&f.a).await;
-        assert!(sqlx::query(statement).execute(&mut **tx.tx_mut()).await.is_err(), "{statement}");
+        assert!(
+            sqlx::query(statement)
+                .execute(&mut **tx.tx_mut())
+                .await
+                .is_err(),
+            "{statement}"
+        );
     }
 }
 
@@ -379,33 +467,59 @@ async fn a_validity_window_end_can_be_cleared_kept_replaced_and_not_both() {
         .unwrap();
     let start = "2030-01-01T00:00:00Z";
     let end = "2031-01-01T00:00:00Z";
-    f.update(&f.a, id, json!({"expected_boundary_revision": 1, "valid_from": start, "valid_until": end}))
-        .await
-        .unwrap();
+    f.update(
+        &f.a,
+        id,
+        json!({"expected_boundary_revision": 1, "valid_from": start, "valid_until": end}),
+    )
+    .await
+    .unwrap();
     // Absent keeps both ends.
-    f.update(&f.a, id, json!({"expected_boundary_revision": 1, "name": "kept"})).await.unwrap();
+    f.update(
+        &f.a,
+        id,
+        json!({"expected_boundary_revision": 1, "name": "kept"}),
+    )
+    .await
+    .unwrap();
     let kept = f.region(&f.a, id).await;
     assert!(kept["valid_from"].is_string() && kept["valid_until"].is_string());
     // Clearing one end leaves the other.
-    f.update(&f.a, id, json!({"expected_boundary_revision": 1, "clear_valid_until": true}))
-        .await
-        .unwrap();
+    f.update(
+        &f.a,
+        id,
+        json!({"expected_boundary_revision": 1, "clear_valid_until": true}),
+    )
+    .await
+    .unwrap();
     let cleared = f.region(&f.a, id).await;
     assert!(cleared["valid_from"].is_string() && cleared["valid_until"].is_null());
     // Setting and clearing the same end is ambiguous; an empty window is refused.
     let both = f
-        .update(&f.a, id, json!({"expected_boundary_revision": 1, "valid_from": start, "clear_valid_from": true}))
+        .update(
+            &f.a,
+            id,
+            json!({"expected_boundary_revision": 1, "valid_from": start, "clear_valid_from": true}),
+        )
         .await
         .unwrap_err();
     assert_eq!(status(&both), 422);
     let empty = f
-        .update(&f.a, id, json!({"expected_boundary_revision": 1, "valid_until": "2029-01-01T00:00:00Z"}))
+        .update(
+            &f.a,
+            id,
+            json!({"expected_boundary_revision": 1, "valid_until": "2029-01-01T00:00:00Z"}),
+        )
         .await
         .unwrap_err();
     assert_eq!(status(&empty), 422);
-    f.update(&f.a, id, json!({"expected_boundary_revision": 1, "clear_valid_from": true}))
-        .await
-        .unwrap();
+    f.update(
+        &f.a,
+        id,
+        json!({"expected_boundary_revision": 1, "clear_valid_from": true}),
+    )
+    .await
+    .unwrap();
     let open = f.region(&f.a, id).await;
     assert!(open["valid_from"].is_null() && open["valid_until"].is_null());
 }
@@ -414,12 +528,27 @@ async fn a_validity_window_end_can_be_cleared_kept_replaced_and_not_both() {
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn assignment_view_lists_only_the_callers_work_and_never_the_boundary() {
     let f = fixture().await;
-    let live = f.create(&f.a, &unique("mine-live"), square(20.0, 5.0, 1.0)).await.unwrap();
-    let past = f.create(&f.a, &unique("mine-past"), square(21.0, 5.0, 1.0)).await.unwrap();
-    let revoked = f.create(&f.a, &unique("mine-revoked"), square(22.0, 5.0, 1.0)).await.unwrap();
-    let unassigned = f.create(&f.a, &unique("mine-none"), square(23.0, 5.0, 1.0)).await.unwrap();
+    let live = f
+        .create(&f.a, &unique("mine-live"), square(20.0, 5.0, 1.0))
+        .await
+        .unwrap();
+    let past = f
+        .create(&f.a, &unique("mine-past"), square(21.0, 5.0, 1.0))
+        .await
+        .unwrap();
+    let revoked = f
+        .create(&f.a, &unique("mine-revoked"), square(22.0, 5.0, 1.0))
+        .await
+        .unwrap();
+    let unassigned = f
+        .create(&f.a, &unique("mine-none"), square(23.0, 5.0, 1.0))
+        .await
+        .unwrap();
 
-    let actor = Actor { id: f.a.admin, display: "admin" };
+    let actor = Actor {
+        id: f.a.admin,
+        display: "admin",
+    };
     let mut tx = f.admin(&f.a).await;
     let assign = |region: Uuid, body: Value| {
         let input: AssignmentInput = serde_json::from_value(body).unwrap();
@@ -427,8 +556,11 @@ async fn assignment_view_lists_only_the_callers_work_and_never_the_boundary() {
     };
     let work = [
         assign(live, json!({"user_id": f.member})),
-        assign(past, json!({"user_id": f.member,
-            "valid_from": "2020-01-01T00:00:00Z", "valid_until": "2020-02-01T00:00:00Z"})),
+        assign(
+            past,
+            json!({"user_id": f.member,
+            "valid_from": "2020-01-01T00:00:00Z", "valid_until": "2020-02-01T00:00:00Z"}),
+        ),
         assign(revoked, json!({"user_id": f.member})),
     ];
     let mut revoke = None;
@@ -440,24 +572,43 @@ async fn assignment_view_lists_only_the_callers_work_and_never_the_boundary() {
             revoke = Some(assignment);
         }
     }
-    regions::unassign(&mut tx, f.a.org, f.a.project, revoked, revoke.unwrap(), &actor)
-        .await
-        .unwrap();
+    regions::unassign(
+        &mut tx,
+        f.a.org,
+        f.a.project,
+        revoked,
+        revoke.unwrap(),
+        &actor,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = f.admin(&f.a).await;
-    let mine = regions::mine(&mut tx, f.a.org, f.a.project, f.member).await.unwrap();
+    let mine = regions::mine(&mut tx, f.a.org, f.a.project, f.member)
+        .await
+        .unwrap();
     let items = mine["items"].as_array().unwrap();
     let find = |region: Uuid| items.iter().find(|i| i["id"] == json!(region));
     assert_eq!(find(live).unwrap()["expired"], false);
     assert_eq!(find(past).unwrap()["expired"], true);
     assert!(find(revoked).is_none() && find(unassigned).is_none());
     for item in items {
-        let keys: Vec<&str> = item.as_object().unwrap().keys().map(String::as_str).collect();
-        assert!(!keys.contains(&"boundary") && !keys.contains(&"assignments"), "{keys:?}");
+        let keys: Vec<&str> = item
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(
+            !keys.contains(&"boundary") && !keys.contains(&"assignments"),
+            "{keys:?}"
+        );
     }
     // A person with no assignment sees an empty list: assignment is per person.
-    let nobody = regions::mine(&mut tx, f.a.org, f.a.project, Uuid::new_v4()).await.unwrap();
+    let nobody = regions::mine(&mut tx, f.a.org, f.a.project, Uuid::new_v4())
+        .await
+        .unwrap();
     assert!(nobody["items"].as_array().unwrap().is_empty());
 }
 
@@ -478,32 +629,51 @@ async fn permission_epoch(f: &Fixture) -> i64 {
 #[ignore = "needs OVG085_TEST_ISOLATED=1 and a migrated disposable database"]
 async fn boundary_change_moves_linked_rules_and_bumps_the_permission_epoch() {
     let f = fixture().await;
-    let region = f.create(&f.a, &unique("moves"), square(30.0, 5.0, 1.0)).await.unwrap();
+    let region = f
+        .create(&f.a, &unique("moves"), square(30.0, 5.0, 1.0))
+        .await
+        .unwrap();
     let mut tx = f.admin(&f.a).await;
-    let actor = Actor { id: f.a.admin, display: "admin" };
+    let actor = Actor {
+        id: f.a.admin,
+        display: "admin",
+    };
     let grant: RegionGrantInput = serde_json::from_value(
         json!({"user_id": f.member, "layer_id": f.layer, "actions": ["read"]}),
     )
     .unwrap();
-    let rule = regions::grant(&mut tx, f.a.org, f.a.project, region, &actor, &grant).await.unwrap();
+    let rule = regions::grant(&mut tx, f.a.org, f.a.project, region, &actor, &grant)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     // A rename (no boundary change) moves no rule and leaves the epoch alone.
     let epoch = permission_epoch(&f).await;
-    f.update(&f.a, region, json!({"expected_boundary_revision": 1, "name": "renamed"}))
-        .await
-        .unwrap();
+    f.update(
+        &f.a,
+        region,
+        json!({"expected_boundary_revision": 1, "name": "renamed"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(permission_epoch(&f).await, epoch);
 
     // A boundary change re-points the rule to the new boundary and revision, and bumps the
     // epoch so offline packages revalidate; the audit event counts the moved rule.
     assert_eq!(
-        f.update(&f.a, region, json!({"expected_boundary_revision": 1, "boundary": square(30.0, 5.0, 2.0)}))
-            .await
-            .unwrap(),
+        f.update(
+            &f.a,
+            region,
+            json!({"expected_boundary_revision": 1, "boundary": square(30.0, 5.0, 2.0)})
+        )
+        .await
+        .unwrap(),
         2
     );
-    assert!(permission_epoch(&f).await > epoch, "linked rules moved: the epoch must advance");
+    assert!(
+        permission_epoch(&f).await > epoch,
+        "linked rules moved: the epoch must advance"
+    );
     let mut tx = f.admin(&f.a).await;
     let (revision, same_shape): (i32, bool) = sqlx::query_as(
         "SELECT g.region_revision, ST_Equals(g.region, r.boundary)
@@ -518,7 +688,10 @@ async fn boundary_change_moves_linked_rules_and_bumps_the_permission_epoch() {
     .await
     .unwrap();
     assert_eq!(revision, 2);
-    assert!(same_shape, "the rule's spatial condition is the new boundary");
+    assert!(
+        same_shape,
+        "the rule's spatial condition is the new boundary"
+    );
     let moved: Option<String> = sqlx::query_scalar(
         "SELECT metadata->>'rules_moved' FROM audit.audit_events
          WHERE organization_id=$1 AND resource_id=$2 AND action='gis_access.region_updated'
@@ -533,10 +706,17 @@ async fn boundary_change_moves_linked_rules_and_bumps_the_permission_epoch() {
     tx.commit().await.unwrap();
 
     // A region with no linked rule changes its boundary without touching the epoch.
-    let bare = f.create(&f.a, &unique("bare"), square(35.0, 5.0, 1.0)).await.unwrap();
-    let epoch = permission_epoch(&f).await;
-    f.update(&f.a, bare, json!({"expected_boundary_revision": 1, "boundary": square(35.0, 5.0, 2.0)}))
+    let bare = f
+        .create(&f.a, &unique("bare"), square(35.0, 5.0, 1.0))
         .await
         .unwrap();
+    let epoch = permission_epoch(&f).await;
+    f.update(
+        &f.a,
+        bare,
+        json!({"expected_boundary_revision": 1, "boundary": square(35.0, 5.0, 2.0)}),
+    )
+    .await
+    .unwrap();
     assert_eq!(permission_epoch(&f).await, epoch);
 }

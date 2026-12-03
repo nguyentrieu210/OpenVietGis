@@ -18,7 +18,7 @@ pub(super) fn text(v: ValueRef<'_>) -> Option<String> {
 }
 fn decimal(raw: &str) -> Result<String, &'static str> {
     let n: BigDecimal = raw.trim().parse().map_err(|_| "expected decimal")?;
-    if n == BigDecimal::from(0) {
+    if n == 0 {
         return Ok(if raw.trim_start().starts_with('-') {
             "-0"
         } else {

@@ -1,6 +1,6 @@
 //! Signed offline lease verification primitive, not an offline authorization
 //! grant. Native runtime remains disabled until host trust/time/revocation gates.
-use crate::release_v2::canonical;
+use crate::{entitlement::valid_hash, release_v2::canonical};
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
@@ -66,11 +66,7 @@ pub fn verify_lease(
         || lease.project_id != trust.project_id
         || lease.manifest_id != trust.manifest_id
         || lease.release_digest != trust.release_digest
-        || lease.release_digest.len() != 64
-        || !lease
-            .release_digest
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !valid_hash(&lease.release_digest)
         || lease.catalog_epoch == 0
         || lease.catalog_epoch > 9_007_199_254_740_991
         || lease.catalog_epoch < trust.minimum_epoch

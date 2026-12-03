@@ -21,57 +21,6 @@ pub(super) struct Export {
     features: Vec<Value>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn layer(format: &str, geom: Value) -> Export {
-        serde_json::from_value(json!({
-            "layer_name":"Đình làng", "format":format, "crs_code":5899,
-            "geometry_family": geom["type"], "field_mappings": [
-                {"field_id":"name", "source_name":"name", "output_name":"geom", "field_type":"text"}
-            ], "features":[{"feature_id":"p1", "geometry":geom, "attributes":{"name":"O'Brien"}}]
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn dxf_rejects_holes_and_unbounded_coordinates() {
-        let outer = json!([[0, 0], [0, 4], [4, 4], [4, 0], [0, 0]]);
-        let hole = json!([[1, 1], [2, 1], [2, 2], [1, 1]]);
-        let polygon = layer("dxf", json!({"type":"Polygon","coordinates":[outer,hole]}));
-        let err = cad_dxf::write(
-            &mut Vec::new(),
-            &polygon.layer_name,
-            &polygon.features,
-            Profile::Connector(&polygon.geometry_family),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, Some("CAD_GEOMETRY_UNSUPPORTED"));
-        let point = layer("dxf", json!({"type":"Point","coordinates":[1000000001,0]}));
-        let err = cad_dxf::write(
-            &mut Vec::new(),
-            &point.layer_name,
-            &point.features,
-            Profile::Connector(&point.geometry_family),
-        )
-        .unwrap_err();
-        assert_eq!(err.code, Some("CAD_COORDINATE_LIMIT"));
-    }
-
-    #[test]
-    fn sql_preserves_holes_reserved_column_names_and_accented_layer_slug() {
-        let geom = json!({"type":"Polygon","coordinates":[[[0,0],[0,4],[4,4],[0,0]],[[1,1],[2,1],[2,2],[1,1]]]});
-        let mut bytes = Vec::new();
-        sql::write(&layer("postgis_sql", geom), &mut bytes).unwrap();
-        let text = String::from_utf8(bytes).unwrap();
-        assert!(text.contains("\"dinh_lang\" (fid BIGSERIAL"));
-        assert!(text.contains("\"attr_geom\" TEXT"));
-        assert!(text.contains("'O''Brien', ST_GeomFromText('POLYGON((0.0 0.0, 0.0 4.0, 4.0 4.0, 0.0 0.0), (1.0 1.0, 2.0 1.0, 2.0 2.0, 1.0 1.0))', 5899)"));
-    }
-}
-
 fn invalid(message: &str) -> WorkerError {
     WorkerError::invalid(message)
 }
@@ -156,5 +105,56 @@ impl Export {
         }
         out.write_all(codec::GEOJSON_TAIL.as_bytes())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn layer(format: &str, geom: Value) -> Export {
+        serde_json::from_value(json!({
+            "layer_name":"Đình làng", "format":format, "crs_code":5899,
+            "geometry_family": geom["type"], "field_mappings": [
+                {"field_id":"name", "source_name":"name", "output_name":"geom", "field_type":"text"}
+            ], "features":[{"feature_id":"p1", "geometry":geom, "attributes":{"name":"O'Brien"}}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn dxf_rejects_holes_and_unbounded_coordinates() {
+        let outer = json!([[0, 0], [0, 4], [4, 4], [4, 0], [0, 0]]);
+        let hole = json!([[1, 1], [2, 1], [2, 2], [1, 1]]);
+        let polygon = layer("dxf", json!({"type":"Polygon","coordinates":[outer,hole]}));
+        let err = cad_dxf::write(
+            &mut Vec::new(),
+            &polygon.layer_name,
+            &polygon.features,
+            Profile::Connector(&polygon.geometry_family),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Some("CAD_GEOMETRY_UNSUPPORTED"));
+        let point = layer("dxf", json!({"type":"Point","coordinates":[1000000001,0]}));
+        let err = cad_dxf::write(
+            &mut Vec::new(),
+            &point.layer_name,
+            &point.features,
+            Profile::Connector(&point.geometry_family),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Some("CAD_COORDINATE_LIMIT"));
+    }
+
+    #[test]
+    fn sql_preserves_holes_reserved_column_names_and_accented_layer_slug() {
+        let geom = json!({"type":"Polygon","coordinates":[[[0,0],[0,4],[4,4],[0,0]],[[1,1],[2,1],[2,2],[1,1]]]});
+        let mut bytes = Vec::new();
+        sql::write(&layer("postgis_sql", geom), &mut bytes).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"dinh_lang\" (fid BIGSERIAL"));
+        assert!(text.contains("\"attr_geom\" TEXT"));
+        assert!(text.contains("'O''Brien', ST_GeomFromText('POLYGON((0.0 0.0, 0.0 4.0, 4.0 4.0, 0.0 0.0), (1.0 1.0, 2.0 1.0, 2.0 2.0, 1.0 1.0))', 5899)"));
     }
 }

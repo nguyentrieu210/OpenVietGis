@@ -46,7 +46,11 @@ fn sql_dir() -> PathBuf {
 fn up_files() -> Vec<(String, String)> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(sql_dir()).expect("read migrations dir") {
-        let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
+        let name = entry
+            .expect("dir entry")
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
         let number: u32 = name.get(..4).and_then(|n| n.parse().ok()).unwrap_or(0);
         if !(66..=71).contains(&number) || !name.ends_with(".up.sql") {
             continue;
@@ -62,7 +66,11 @@ fn up_files() -> Vec<(String, String)> {
         files.push((name, text.split_whitespace().collect::<Vec<_>>().join(" ")));
     }
     files.sort();
-    assert_eq!(files.len(), 6, "expected up files 0066..0071, got {files:?}");
+    assert_eq!(
+        files.len(),
+        6,
+        "expected up files 0066..0071, got {files:?}"
+    );
     files
 }
 
@@ -100,7 +108,9 @@ fn created_tables(sql: &str) -> Vec<(String, String)> {
 
 /// Statements (split on `;`) that start with `prefix`.
 fn statements<'a>(sql: &'a str, prefix: &'a str) -> impl Iterator<Item = &'a str> {
-    sql.split(';').map(str::trim).filter(move |s| s.starts_with(prefix))
+    sql.split(';')
+        .map(str::trim)
+        .filter(move |s| s.starts_with(prefix))
 }
 
 /// Schema of the table in every `CREATE TABLE` / `ALTER TABLE` statement.
@@ -155,10 +165,19 @@ fn up_files_enable_and_force_rls_on_every_org_table() {
         }
     }
     println!("0066-0071 org tables: {found:?}");
-    let expected: BTreeSet<String> = CREATED_BY_0066_0071.iter().map(|t| (*t).to_owned()).collect();
-    assert_eq!(found, expected, "the SQL scan and CREATED_BY_0066_0071 must agree");
+    let expected: BTreeSet<String> = CREATED_BY_0066_0071
+        .iter()
+        .map(|t| (*t).to_owned())
+        .collect();
+    assert_eq!(
+        found, expected,
+        "the SQL scan and CREATED_BY_0066_0071 must agree"
+    );
     let known: BTreeSet<String> = SCHEMAS.iter().map(|s| (*s).to_owned()).collect();
-    assert!(schemas.is_subset(&known), "0066-0071 touch schemas {schemas:?}, not all in SCHEMAS");
+    assert!(
+        schemas.is_subset(&known),
+        "0066-0071 touch schemas {schemas:?}, not all in SCHEMAS"
+    );
     // Region history is append-only for the runtime role: SELECT and INSERT, nothing else.
     let region_revisions: Vec<&str> = files
         .iter()
@@ -189,16 +208,37 @@ async fn every_org_table_is_forced_rls_with_an_org_policy() {
     let name = database_name(&url).expect("database name");
     let policy = Policy::new(Some("test".into()), &url, Some(name)).expect("policy");
     let table = "ovg085_rls_inventory_version";
-    run(&mut conn, &set, table, Direction::Up, &Target::Head, true, &policy)
-        .await
-        .expect("upgrade to head");
+    run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Up,
+        &Target::Head,
+        true,
+        &policy,
+    )
+    .await
+    .expect("upgrade to head");
 
     // Collect every failure first (no panic in between), then always leave the scratch
     // database empty again: the migration_runner / project_publish round trips expect that.
     let failures = inventory_failures(&mut conn).await;
-    let down = run(&mut conn, &set, table, Direction::Down, &Target::Base, true, &policy).await;
+    let down = run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Down,
+        &Target::Base,
+        true,
+        &policy,
+    )
+    .await;
 
-    assert!(failures.is_empty(), "tenant isolation gaps:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "tenant isolation gaps:\n{}",
+        failures.join("\n")
+    );
     down.expect("downgrade back to base");
 }
 
@@ -240,7 +280,9 @@ async fn inventory_failures(conn: &mut PgConnection) -> Vec<String> {
         }
         let projects = qualified == "workspace.projects";
         if !rls || !forced {
-            failures.push(format!("{qualified}: relrowsecurity={rls} relforcerowsecurity={forced}"));
+            failures.push(format!(
+                "{qualified}: relrowsecurity={rls} relforcerowsecurity={forced}"
+            ));
         }
         if *org_policies == 0 && !(projects && *staged_policies > 0) {
             failures.push(format!("{qualified}: no policy references organization_id"));

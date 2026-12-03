@@ -134,6 +134,12 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+pub use connectors::transfer_worker::connector_transfer_cli;
+#[cfg(feature = "house-numbering")]
+pub use house_numbering::export_cli as house_numbering_export_cli;
+#[cfg(feature = "house-numbering")]
+pub use house_numbering::import_cli as house_numbering_import_cli;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,9 +281,3 @@ mod tests {
         assert_eq!(body["request_id"], "req-404");
     }
 }
-
-pub use connectors::transfer_worker::connector_transfer_cli;
-#[cfg(feature = "house-numbering")]
-pub use house_numbering::export_cli as house_numbering_export_cli;
-#[cfg(feature = "house-numbering")]
-pub use house_numbering::import_cli as house_numbering_import_cli;

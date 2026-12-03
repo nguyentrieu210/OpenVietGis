@@ -46,12 +46,18 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     // with the database name (the `--allow-destructive` equivalent), as in spec085_migration_runner.
     let confirm = database_name(&url).expect("database name");
     let policy = Policy::new(Some("test".into()), &url, Some(confirm)).expect("policy");
-    run(&mut conn, &set, table, Direction::Up, &head, true, &policy).await.expect("upgrade to 0069");
+    run(&mut conn, &set, table, Direction::Up, &head, true, &policy)
+        .await
+        .expect("upgrade to 0069");
 
     // Seed: one organization; a settled and two staged projects sharing a slug. The partial
     // unique index must allow exactly this; the full constraint must not exist yet.
-    let (org, active, staged_a, staged_b) =
-        (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (org, active, staged_a, staged_b) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
     sqlx::query(
         "INSERT INTO org.organizations (id, name, slug, status, created_by_actor_type,
                                         created_at, updated_at)
@@ -61,7 +67,11 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     .execute(&mut conn)
     .await
     .unwrap();
-    for (project, status) in [(active, "active"), (staged_a, "staged"), (staged_b, "staged")] {
+    for (project, status) in [
+        (active, "active"),
+        (staged_a, "staged"),
+        (staged_b, "staged"),
+    ] {
         sqlx::query(
             "INSERT INTO workspace.projects (id, organization_id, name, slug, status,
                                              created_by_actor_type, created_at, updated_at)
@@ -83,12 +93,23 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     .bind(org)
     .execute(&mut conn)
     .await;
-    assert!(duplicate_settled.is_err(), "two settled projects must still not share a slug");
+    assert!(
+        duplicate_settled.is_err(),
+        "two settled projects must still not share a slug"
+    );
 
     let base = Target::Revision("0068_branch_review_lifecycle".into());
-    run(&mut conn, &set, table, Direction::Down, &base, true, &policy)
-        .await
-        .expect("downgrade to 0068");
+    run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Down,
+        &base,
+        true,
+        &policy,
+    )
+    .await
+    .expect("downgrade to 0068");
 
     // Staged rows are retired with a unique slug, never deleted; the settled one is untouched.
     let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
@@ -117,7 +138,10 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     .fetch_one(&mut conn)
     .await
     .unwrap();
-    assert_eq!(leftovers, 0, "the downgrade must drop everything 0069 added");
+    assert_eq!(
+        leftovers, 0,
+        "the downgrade must drop everything 0069 added"
+    );
     let full_constraint: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_projects_organization_slug')",
     )
@@ -127,17 +151,30 @@ async fn migration_0069_round_trip_retires_staged_rows_and_restores_constraints(
     assert!(full_constraint, "the full slug constraint must be restored");
 
     // And it applies again on the retired data.
-    run(&mut conn, &set, table, Direction::Up, &head, true, &policy).await.expect("re-upgrade");
+    run(&mut conn, &set, table, Direction::Up, &head, true, &policy)
+        .await
+        .expect("re-upgrade");
 
     // Return the application schema to base for the next scratch suite.
-    run(&mut conn, &set, table, Direction::Down, &Target::Base, true, &policy)
-        .await
-        .expect("return scratch database to base");
+    run(
+        &mut conn,
+        &set,
+        table,
+        Direction::Down,
+        &Target::Base,
+        true,
+        &policy,
+    )
+    .await
+    .expect("return scratch database to base");
     let workspace_removed: bool = sqlx::query_scalar("SELECT to_regnamespace('workspace') IS NULL")
         .fetch_one(&mut conn)
         .await
         .unwrap();
-    assert!(workspace_removed, "scratch workspace schema must be removed");
+    assert!(
+        workspace_removed,
+        "scratch workspace schema must be removed"
+    );
 }
 
 // ---- staged visibility ----------------------------------------------------------------
@@ -152,18 +189,25 @@ struct Fixture {
 
 async fn fixture() -> Fixture {
     let f = Fixture {
-        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default()).await.unwrap(),
+        pool: DbPool::connect(&env("RUNTIME_URL"), DbPoolConfig::default())
+            .await
+            .unwrap(),
         org: id("ORG"),
         publisher: (id("PUBLISHER"), id("PUBLISHER_SESSION")),
         other: (id("OTHER"), id("OTHER_SESSION")),
     };
-    assert_ne!(f.publisher.0, f.other.0, "two distinct privileged members are required");
+    assert_ne!(
+        f.publisher.0, f.other.0,
+        "two distinct privileged members are required"
+    );
     f
 }
 
 impl Fixture {
     async fn tx(&self, who: (Uuid, Uuid)) -> TenantTx {
-        TenantTx::begin(&self.pool, who.0, who.1, "test").await.unwrap()
+        TenantTx::begin(&self.pool, who.0, who.1, "test")
+            .await
+            .unwrap()
     }
 
     /// Stage a project as the publisher; returns (project_id, publication_id, slug).
@@ -201,7 +245,10 @@ async fn staged_project_is_absent_from_lookup_list_grants_and_invitations() {
     let (project, publication, _) = f.stage().await;
     for who in [f.publisher, f.other] {
         let mut tx = f.tx(who).await;
-        assert!(tx.project(f.org, project).await.unwrap().is_none(), "lookup");
+        assert!(
+            tx.project(f.org, project).await.unwrap().is_none(),
+            "lookup"
+        );
         assert!(tx.project(f.org, Uuid::new_v4()).await.unwrap().is_none());
         let listed = tx.list_projects(f.org, None).await.unwrap();
         assert!(listed.iter().all(|p| p.id != project), "list");
@@ -235,12 +282,22 @@ async fn row_policy_hides_staged_rows_from_non_publishers_only() {
     let mut other = f.tx(f.other).await;
     other.member(f.org, true, false).await.unwrap();
     let hidden = other.permissions(f.org, None, Some(project)).await.unwrap();
-    let missing = other.permissions(f.org, None, Some(Uuid::new_v4())).await.unwrap();
-    assert!(hidden.is_empty() && missing.is_empty(), "same answer as a nonexistent project");
+    let missing = other
+        .permissions(f.org, None, Some(Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert!(
+        hidden.is_empty() && missing.is_empty(),
+        "same answer as a nonexistent project"
+    );
     other.commit().await.unwrap();
     let mut publisher = f.tx(f.publisher).await;
     publisher.member(f.org, true, false).await.unwrap();
-    assert!(!publisher.permissions(f.org, None, Some(project)).await.unwrap().is_empty());
+    assert!(!publisher
+        .permissions(f.org, None, Some(project))
+        .await
+        .unwrap()
+        .is_empty());
     publisher.commit().await.unwrap();
     f.abort(publication).await;
 }
@@ -262,10 +319,19 @@ async fn catalog_and_editing_open_staged_project_only_for_the_publisher() {
             }
         }
     };
-    assert!(!opened(f.other).await, "a non-publisher must get the not-found refusal");
-    assert!(opened(f.publisher).await, "the publisher stages through the normal pipeline");
+    assert!(
+        !opened(f.other).await,
+        "a non-publisher must get the not-found refusal"
+    );
+    assert!(
+        opened(f.publisher).await,
+        "the publisher stages through the normal pipeline"
+    );
     f.abort(publication).await;
-    assert!(!opened(f.publisher).await, "an aborted publication reopens nothing");
+    assert!(
+        !opened(f.publisher).await,
+        "an aborted publication reopens nothing"
+    );
 }
 
 /// Family: slug lifecycle. A staged (even abandoned) publication does not hold the slug;
@@ -283,7 +349,10 @@ async fn staged_publication_does_not_hold_the_slug() {
     }))
     .unwrap();
     let mut tx = f.tx(f.other).await;
-    let (second, _) = tx.stage_publication(f.org, &input).await.expect("slug is not held");
+    let (second, _) = tx
+        .stage_publication(f.org, &input)
+        .await
+        .expect("slug is not held");
     tx.commit().await.unwrap();
     f.abort(publication).await;
     let mut tx = f.tx(f.other).await;
@@ -350,16 +419,24 @@ async fn replays_recheck_membership_and_role() {
     for (to_status, to_role) in [("revoked", role.as_str()), ("active", "member")] {
         set_membership(&mut owner, org, user, to_status, to_role).await;
         let mut tx = f.tx(f.publisher).await;
-        assert!(tx.stage_publication(org, &input).await.is_err(), "stage replay");
+        assert!(
+            tx.stage_publication(org, &input).await.is_err(),
+            "stage replay"
+        );
         drop(tx);
         let mut tx = f.tx(f.publisher).await;
         assert!(
-            tx.commit_publication(org, publication, vec![]).await.is_err(),
+            tx.commit_publication(org, publication, vec![])
+                .await
+                .is_err(),
             "commit replay"
         );
         drop(tx);
         let mut tx = f.tx(f.publisher).await;
-        assert!(tx.abort_publication(org, publication).await.is_err(), "abort replay");
+        assert!(
+            tx.abort_publication(org, publication).await.is_err(),
+            "abort replay"
+        );
         drop(tx);
     }
     set_membership(&mut owner, org, user, &status, &role).await;
@@ -401,7 +478,13 @@ async fn open_publication_limit_is_enforced_under_the_lock() {
         }
     }
     assert!(
-        matches!(refused, Some(ovg_core::AppError::Conflict { code: "TOO_MANY_OPEN_PUBLICATIONS", .. })),
+        matches!(
+            refused,
+            Some(ovg_core::AppError::Conflict {
+                code: "TOO_MANY_OPEN_PUBLICATIONS",
+                ..
+            })
+        ),
         "the cap must be reached with its stable code"
     );
     for publication in open {
@@ -422,12 +505,19 @@ async fn contention_fails_fast_with_a_retryable_code() {
     let mut second = f.tx(f.publisher).await;
     let error = second.stage_publication(f.org, &input).await.unwrap_err();
     assert!(
-        matches!(error, ovg_core::AppError::ServiceUnavailable { code: "LIFECYCLE_BUSY", .. }),
+        matches!(
+            error,
+            ovg_core::AppError::ServiceUnavailable {
+                code: "LIFECYCLE_BUSY",
+                ..
+            }
+        ),
         "got {error:?}"
     );
     drop(second);
     first.commit().await.unwrap();
-    f.abort(publication["id"].as_str().unwrap().parse().unwrap()).await;
+    f.abort(publication["id"].as_str().unwrap().parse().unwrap())
+        .await;
 }
 
 /// A suspension or erasure is any update of the organization row. A commit holds the row
@@ -448,7 +538,10 @@ async fn commit_serializes_against_a_concurrent_organization_change() {
         .await
         .unwrap();
     let mut tx = f.tx(f.publisher).await;
-    let error = tx.commit_publication(f.org, publication, vec![]).await.unwrap_err();
+    let error = tx
+        .commit_publication(f.org, publication, vec![])
+        .await
+        .unwrap_err();
     assert!(
         matches!(error, ovg_core::AppError::ServiceUnavailable { .. }),
         "got {error:?}"
@@ -476,26 +569,67 @@ async fn fork_replay_and_relation_reuse() {
         .unwrap()
     };
     let mut tx = f.tx(f.publisher).await;
-    let (first, created) = tx.clone_project(f.org, source, &input("fork")).await.unwrap();
+    let (first, created) = tx
+        .clone_project(f.org, source, &input("fork"))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert!(created);
     assert_eq!(first["lineage"]["relation"], "fork");
-    assert_eq!(first["lineage"]["origin_project_id"], serde_json::json!(source));
+    assert_eq!(
+        first["lineage"]["origin_project_id"],
+        serde_json::json!(source)
+    );
 
     // Same operation, same relation: the original answer, nothing new created.
     let mut tx = f.tx(f.publisher).await;
-    let (again, created) = tx.clone_project(f.org, source, &input("fork")).await.unwrap();
+    let (again, created) = tx
+        .clone_project(f.org, source, &input("fork"))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert!(!created);
     assert_eq!(again["project"]["id"], first["project"]["id"]);
 
     // Same operation, other relation: refused, and nothing is created.
     let mut tx = f.tx(f.publisher).await;
-    let error = tx.clone_project(f.org, source, &input("clone")).await.unwrap_err();
+    let error = tx
+        .clone_project(f.org, source, &input("clone"))
+        .await
+        .unwrap_err();
     assert!(
-        matches!(error, ovg_core::AppError::Conflict { code: "OPERATION_ID_REUSED", .. }),
+        matches!(
+            error,
+            ovg_core::AppError::Conflict {
+                code: "OPERATION_ID_REUSED",
+                ..
+            }
+        ),
         "got {error:?}"
     );
+}
+
+/// The reader has project.read on both copies and no read on either origin.
+/// The fixture gives the reader full GIS scope on LINEAGE_COPY and restricts
+/// them on LINEAGE_SCOPED_COPY. Both copies contain a mapped layer.
+#[tokio::test]
+#[ignore = "needs an isolated PostGIS lineage fixture with restricted reads"]
+async fn clone_lineage_obeys_origin_and_destination_scope() {
+    let f = fixture().await;
+    let reader = (id("LINEAGE_READER"), id("LINEAGE_READER_SESSION"));
+    let mut tx = f.tx(reader).await;
+    let visible = tx.project_lineage(f.org, id("LINEAGE_COPY")).await.unwrap();
+    assert_eq!(visible["origin_visible"], false);
+    assert!(visible["origin_project_id"].is_null());
+    assert!(visible["origin_ref"].is_null());
+    assert!(visible["origin_revision"].is_null());
+    assert_eq!(visible["layer_map"], serde_json::json!([]));
+    assert_eq!(visible["completeness"], serde_json::json!({}));
+    tx.commit().await.unwrap();
+
+    let mut tx = f.tx(reader).await;
+    let denied = tx.project_lineage(f.org, id("LINEAGE_SCOPED_COPY")).await;
+    assert!(matches!(denied, Err(ovg_core::AppError::Forbidden { .. })));
 }
 
 /// A publication staged before stored_crs existed has no CRS in its stored manifest; commit
@@ -519,9 +653,18 @@ async fn publication_staged_before_crs_existed_is_refused_clearly() {
     .await
     .unwrap();
     let mut tx = f.tx(f.publisher).await;
-    let error = tx.commit_publication(f.org, publication, vec![]).await.unwrap_err();
+    let error = tx
+        .commit_publication(f.org, publication, vec![])
+        .await
+        .unwrap_err();
     assert!(
-        matches!(error, ovg_core::AppError::Validation { code: "PUBLICATION_CRS_MISSING", .. }),
+        matches!(
+            error,
+            ovg_core::AppError::Validation {
+                code: "PUBLICATION_CRS_MISSING",
+                ..
+            }
+        ),
         "got {error:?}"
     );
     drop(tx);

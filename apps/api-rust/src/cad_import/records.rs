@@ -849,7 +849,8 @@ fn graphic<'a>(
         // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
         // reference lists them as unsupported rows. Any other chain defers
         // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-        // REVOLVEDSURFACE and SWEPTSURFACE are not probed and keep deferring.
+        // REVOLVEDSURFACE and SWEPTSURFACE use the DXF reference's chains (no
+        // ezdxf probe): they are reported as loss, never turned into geometry.
         "MULTILEADER" | "MLEADER" => &["AcDbEntity", "AcDbMLeader"],
         "ACAD_TABLE" => &["AcDbEntity", "AcDbBlockReference", "AcDbTable"],
         "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
@@ -860,6 +861,24 @@ fn graphic<'a>(
             "AcDbModelerGeometry",
             "AcDbSurface",
             "AcDbExtrudedSurface",
+        ],
+        "LOFTEDSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbLoftedSurface",
+        ],
+        "REVOLVEDSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbRevolvedSurface",
+        ],
+        "SWEPTSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbSweptSurface",
         ],
         "TOLERANCE" => &["AcDbEntity", "AcDbFcf"],
         "LIGHT" => &["AcDbEntity", "AcDbLight"],
@@ -934,8 +953,8 @@ fn graphic<'a>(
             let checked = if identity_only {
                 matches!(code, 8 | 67 | 410)
             } else {
-                !matches!(code, 5 | 100 | 330)
-                    && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
+                !(matches!(code, 5 | 100 | 330)
+                    || (kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91)))
             };
             if !checked {
                 continue;
@@ -973,7 +992,7 @@ fn model_block_records<'r, 'a>(blocks: &'r [&'a Tags<'a>]) -> Result<&'r [&'a Ta
         let names = || head.iter().filter(|p| p.0 == 2).map(|p| p.1);
         let populated = blocks.get(i + 1).is_some_and(|r| r[0] != (0, "ENDBLK"));
         let model = |name: &str| name.eq_ignore_ascii_case("*Model_Space");
-        let unnamed = names().last().is_none_or(str::is_empty);
+        let unnamed = names().next_back().is_none_or(str::is_empty);
         let legacy = names().any(|n| n.eq_ignore_ascii_case("$Model_Space"));
         if populated && (unnamed || legacy) {
             return Err(CadError::Compatibility);
@@ -1022,7 +1041,10 @@ fn model_block_entities<'a>(
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
         if !REGISTERED.contains(&kind)
-            || matches!(kind, "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND" | "VIEWPORT")
+            || matches!(
+                kind,
+                "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND" | "VIEWPORT"
+            )
             || (kind == "INSERT" && integer(rec, 66, 0)? != 0)
         {
             return Err(CadError::Compatibility);
@@ -1506,7 +1528,7 @@ mod tests {
     /// AcDbEntity layer and the exact class chain ezdxf 1.4.5 writes.
     #[test]
     fn more_graphic_kinds_are_unsupported_rows() {
-        let chains: [(&str, &[&str]); 15] = [
+        let chains: [(&str, &[&str]); 18] = [
             ("3DSOLID", &["AcDbModelerGeometry", "AcDb3dSolid"]),
             ("REGION", &["AcDbModelerGeometry"]),
             ("BODY", &["AcDbModelerGeometry"]),
@@ -1515,6 +1537,18 @@ mod tests {
             (
                 "EXTRUDEDSURFACE",
                 &["AcDbModelerGeometry", "AcDbSurface", "AcDbExtrudedSurface"],
+            ),
+            (
+                "LOFTEDSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbLoftedSurface"],
+            ),
+            (
+                "REVOLVEDSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbRevolvedSurface"],
+            ),
+            (
+                "SWEPTSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbSweptSurface"],
             ),
             ("TOLERANCE", &["AcDbFcf"]),
             ("LIGHT", &["AcDbLight"]),

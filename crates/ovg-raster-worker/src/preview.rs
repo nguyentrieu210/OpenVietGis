@@ -1,4 +1,4 @@
-use super::{open_tiff, Result};
+use super::{band_is_complex, open_tiff, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use gdal::{raster::Buffer, Dataset, DriverManager, Metadata};
 use serde_json::{json, Value};
@@ -64,11 +64,7 @@ pub(super) fn unreferenced(path: &Path) -> Result<Dataset> {
     }
     for index in 1..=bands {
         let band = ds.rasterband(index)?;
-        // gdal's safe type enum maps complex samples to Unknown.
-        if unsafe {
-            gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband()))
-        } != 0
-        {
+        if band_is_complex(&band) {
             return Err("Complex-valued raster is unsupported".into());
         }
     }

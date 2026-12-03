@@ -6,11 +6,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use uuid::Uuid;
 
-#[allow(dead_code)]
 /// Rows created by `seed_world`;`buildings[0..6]` are the Python buildings `a..f`.
 pub(crate) struct World {
-    pub route_id: String,
-    pub route_name: String,
     /// Unique token embedded in the route name (matches the route in text searches).
     pub token: String,
     /// X translation (EPSG:3857 metres) applied to the whole Python fixture so coordinate
@@ -123,8 +120,6 @@ pub(crate) async fn seed_world(env: &Env) -> World {
         .unwrap();
     }
     World {
-        route_id,
-        route_name,
         token,
         dx,
         buildings,

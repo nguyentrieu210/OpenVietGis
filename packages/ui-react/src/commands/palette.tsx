@@ -1,9 +1,18 @@
-import {useState} from 'react';
-import {Dialog} from '../overlays';
-import {Button,Input} from '../primitives';
-import {CommandRegistry,type CommandContext} from './index';
+import {lazy,Suspense,useState} from 'react';
+import type {CommandRegistry,CommandContext} from './index';
+
+type RegisteredOption=ReturnType<CommandRegistry['list']>[number]&{alias:string;disabled:boolean};
+const Palette=lazy(()=>import('./palette-view').then(m=>({default:m.CommandPaletteView<RegisteredOption>})));
+
 export function CommandPalette({registry,context,open,onOpenChange}:{registry:CommandRegistry;context:()=>CommandContext;open:boolean;onOpenChange:(v:boolean)=>void}){
- const [q,setQ]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const items=registry.list(context()).filter(x=>[x.id,x.label,x.group].some(v=>v.toLowerCase().includes(q.toLowerCase())));
- return <Dialog open={open} onOpenChange={onOpenChange} title={context().locale==='vi'?'Lệnh':'Commands'}><Input aria-label="Search commands" value={q} onChange={e=>setQ(e.target.value)}/>{items.slice(0,100).map(c=><div key={c.id}><Button disabled={busy||!!c.reason} onClick={async()=>{setBusy(true);setError('');try{await registry.execute(c.id,context);onOpenChange(false)}catch{setError('Command denied')}finally{setBusy(false)}}}>{c.label} {c.shortcut} {c.reason}</Button></div>)}{error&&<p role="alert">{error}</p>}</Dialog>;
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const scope=context();
+ const [activated,setActivated]=useState(open);
+ if(open&&!activated)setActivated(true);
+ if(!activated&&!open)return null;
+ const commands=registry.list(scope).map(c=>({...c,alias:c.id,disabled:!!c.reason}));
+ return <Suspense fallback={null}><Palette commands={commands} open={open} locale={scope.locale} busy={busy} error={error}
+  disabledReason={c=>c.reason??''} onClose={()=>{setError('');onOpenChange(false)}}
+  onChoose={async c=>{setBusy(true);setError('');try{await registry.execute(c.id,context);onOpenChange(false)}
+   catch{setError(scope.locale==='vi'?'Không thể thực hiện lệnh.':'Unable to run this command.')}finally{setBusy(false)}}}/></Suspense>;
 }

@@ -1367,14 +1367,19 @@ async fn run_export(
             expires_at: done_at + Duration::hours(24),
         };
         let job = scope.publish_export_artifact(&artifact, comparison_report).await?;
-        scope.commit().await?;
         Ok::<Value, TransferError>(job.wire)
     }
     .await;
-    if published.is_err() {
-        store.delete(&storage_key).await;
-    }
-    published
+    let job = match published {
+        Ok(job) => job,
+        Err(error) => {
+            store.delete(&storage_key).await;
+            return Err(error);
+        }
+    };
+    // After COMMIT starts, the durable row may already reference the file.
+    scope.commit().await?;
+    Ok(job)
 }
 
 enum ExportTarget<'a> {
@@ -1526,7 +1531,7 @@ async fn list_transfer_jobs(
         Some("dispatchable_imports") => {
             scope.list_dispatchable_imports(limit, now_micros()).await?
         }
-        _ => return Err(invalid().into()),
+        _ => return Err(invalid()),
     };
     Ok(Json(json!({ "items": items })).into_response())
 }
@@ -1745,7 +1750,7 @@ async fn retry_locked(
         .source_asset_id
         .ok_or_else(|| TransferError::internal("import job without asset"))?;
     let (asset, payload) = load_asset(
-        &state,
+        state,
         &mut scope,
         asset_id,
         "Source asset unavailable for retry.",
@@ -1797,8 +1802,8 @@ async fn retry_locked(
     scope.record_attempt(job.id, next, now_micros()).await?;
     scope.commit().await?;
     let job = execute_import(
-        &state,
-        &auth,
+        state,
+        auth,
         ids,
         job.id,
         next,

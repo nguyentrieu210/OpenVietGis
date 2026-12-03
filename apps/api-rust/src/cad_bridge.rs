@@ -971,12 +971,13 @@ async fn export_cad_dxf(
         scope.organization_id(),
         scope.project_id()
     );
-    Store::new(&state)
+    let store = Store::new(&state);
+    store
         .put(&skey, &dxf_bytes)
         .await
         .map_err(|e| EditError::Internal(format!("CAD export store failed: {e:?}")))?;
 
-    insert_dxf_export_conversion(
+    if let Err(error) = insert_dxf_export_conversion(
         &mut scope,
         conv_id,
         &fname,
@@ -990,7 +991,12 @@ async fn export_cad_dxf(
         &src.content_revision,
         feature_count,
     )
-    .await?;
+    .await
+    {
+        store.delete(&skey).await;
+        return Err(error.into());
+    }
+    // A lost acknowledgement could leave a committed conversion referencing this file.
     scope.commit().await?;
 
     let mut resp_headers = HeaderMap::new();

@@ -1,6 +1,6 @@
 # OpenVietGIS Frontend Lab — SPEC 084
 
-Local-only React/Vite experiment for one shared Web + Desktop frontend. It does not replace the current apps/web-next application or packaged Studio.
+The Web and Tauri Desktop source builds use the React router in `src/main.tsx`. The existing GIS, CAD and native project modules are shared through `apps/web-next/src`. Tauri embeds the output of the compatibility build at `apps/web-next/dist`.
 
 ## Run
 
@@ -11,17 +11,17 @@ pnpm --filter @openvietgis/frontend-lab dev
 ```
 
 - http://localhost:8080/ — new public landing page.
-- http://localhost:8080/preview — anonymous, isolated experimental map workspace.
-- http://localhost:8080/app — authenticated project dashboard; never falls back to the preview.
+- http://localhost:8080/preview — compatibility redirect to the authenticated Workbench.
+- http://localhost:8080/app — authenticated Workbench. The project catalog is at `/app/projects`.
 - Public routes: `/features`, `/download`, `/download/archive`, `/docs`, `/plugins`, `/community`, `/changelog`.
 - Identity routes: `/login`, `/register`, `/forgot-password`, `/auth/callback`.
 - Protected routes: `/app/projects`, `/app/organizations/:org/projects/:project`, `/app/projects/:id?organization=...`, `/app/account`, `/app/settings`, `/app/admin`.
 
-Vite binds to loopback and uses strict port 8080. The API proxy points to 127.0.0.1:8000 (override the local port with `OPENVIETGIS_API_PROXY_PORT`). The public site remains usable if the API is unavailable. No production API, production credentials, or native Tauri integration are configured here.
+Vite binds to loopback and uses strict port 8080. The API proxy points to 127.0.0.1:8000 (override the local port with `OPENVIETGIS_API_PROXY_PORT`). The public site remains usable if the API is unavailable. The packaged Studio origin selects its typed native adapter.
 
 ## Shared foundations
 
-Use the pinned official Arco React components, icons and theme through packages/ui-react and generated Arco tokens from packages/design-tokens. Do not add a competing component or design-token library. The landing page reuses the existing public capability/release registry, brand, approved VietQR and real product screenshots in apps/web-next. Public pages are routed locally and reuse the shared release manifest and documentation guide index. The marketplace reads official source manifests and published API catalogs, with an explicit warning when the server is unavailable. The local map Workbench is explicitly labeled Preview.
+Use the pinned official Arco React components, icons and theme through packages/ui-react and generated Arco tokens from packages/design-tokens. Do not add a competing component or design-token library. The landing page reuses the existing public capability/release registry, brand, approved VietQR and real product screenshots in apps/web-next. Public pages are routed locally and reuse the shared release manifest and documentation guide index. The marketplace reads official source manifests and published API catalogs, with an explicit warning when the server is unavailable.
 
 ## Verify
 
@@ -51,17 +51,9 @@ This is a browser-tested local candidate. The Windows executable icon, native mo
 
 ## Authentication and project dashboard
 
-The React Router candidate uses the existing client SDK and backend OIDC contract. Credentials, password recovery and registration remain owned by Keycloak or the configured provider. The same-origin Keycloak frame follows the provider's own registration/recovery links; other identity providers use top-level navigation. Callback messages are checked against origin and source window, and the server's `/me` response must confirm the active session. Return destinations are restricted to local protected paths. Logout uses the existing CSRF contract. A missing API or denied project never opens the anonymous map under a real project identity.
+The shared React router uses the client SDK and the existing Rauthy-backed application session. The server confirms the actor through `/me`. Login accepts scoped local return paths. Logout and sign-out from all devices use the server CSRF contract. For an end-to-end login on an isolated PostgreSQL/PostGIS database, follow the [Rust and Rauthy quickstart](../../docs/QUICKSTART.md).
 
-For actual end-to-end login, start an isolated local PostgreSQL/PostGIS, Keycloak and Rust API according to [Rust quickstart](../../docs/QUICKSTART.md) and [identity validation guide](../../specs/002-identity-organization-tenancy/quickstart.md). Configure the backend `OPENVIETGIS_WEB_BASE_URL` and `OPENVIETGIS_API_PUBLIC_BASE_URL` to the same local frontend origin (e.g. `http://127.0.0.1:8080`), and register the matching backend OIDC callback with the test provider. If using a same-origin local Keycloak reverse proxy, set `OPENVIETGIS_KEYCLOAK_PROXY_PORT` to its loopback port (e.g. 18080), and configure the provider's public issuer and redirect URLs consistently. Do not use production credentials or a production proxy.
-
-The protected dashboard reads real organizations/projects, identity links, and permitted organization members using the SDK. Project detail and read-only admin are a migration slice: the new Workbench is not yet connected to real project data, and create/edit organization/project, permission administration and native host consent are not implemented in this candidate. Existing native/QGIS/offline entrypoints remain on the legacy application; the HTTP lab explicitly rejects those entrypoints rather than bypassing their requirements.
-
-The router smoke uses the actual local server for public routes and the unavailable-API path; separate Playwright request interception fixtures exercise the SDK/session and navigation contracts. Passing those fixtures is **not** evidence of actual Keycloak, database, native-device or production authentication. No fixture authentication or simulated account is shipped in runtime code.
-
-## Transitional VPS public-site deployment
-
-For an owner-authorized dev migration, build with `VITE_OVG_PUBLIC_CUTOVER=1` and, if the identity issuer uses a different origin (such as dev.openvietgis.cloud), `VITE_OVG_AUTH_TOP_LEVEL=1`. The asset base is /ovg084/. Serve the new HTML only on the public routes, identity dialog routes, /auth/callback and /preview; preserve the existing /app, scoped project, native consent/callback, offline, QGIS, invitation and developer entrypoints. The authentication callback confirms /me, then hands the protected URL back to the existing complete application via a real browser navigation. The new read-only dashboard remains local until its replacement workbench meets parity. Do not rewrite the shared Keycloak issuer, API or cookie configuration. Do not activate the public cutover on live until its release gates pass.
+The project catalog, organization list, account and administration screens use the SDK. Opening a project enters its existing scoped Workbench. Native consent, offline field packages, invitation acceptance, QGIS pairing and plugin publishing enter through this router. The browser smoke uses controlled HTTP responses to verify session transitions and navigation. Provider qualification requires the real issuer and database.
 
 ## VPS realtime development (SPEC 084)
 
@@ -81,9 +73,9 @@ Prepare permissions for the public-code service, then use the existing systemd u
 
 The source-dev config is not a production hosting configuration. It intentionally serves public repository source and denies sensitive files/outside paths; LIVE remains on the release-image deployment. HMR, actual DEV same-origin credential form navigation, and a read-only browser session fixture through the single Router are distinct evidence; do not claim actual account login, external social-provider qualification or complete feature parity from a fixture.
 
-## Adaptive Workbench — DEV implementation slice
+## Adaptive Workbench
 
-The approved workbench layout uses a compact left activity rail (Home, GIS, CAD, Flycam, 3D, Data, Layout, Plugin, AI), contextual menus and tools, Browser above Layers, and the existing map/drawing/scene canvas and Dockview workspace. The real account menu sits at the bottom of the rail. On the SPEC 084 DEV host this is integrated into ProjectWorkbenchFrame and LiveStudio, not a separate preview, router or second renderer. ModeCoordinator continues to enforce renderer transitions and editing/capability guards; GIS-based work areas filter the existing command catalog and remember the area within the existing user/project scope. Data-source browser entries open the existing source manager or integrations. The GIS command palette uses the existing CoreCommand host execution path and Arco controls.
+The approved workbench layout uses a compact left activity rail (Home, GIS, CAD, Flycam, 3D, Data, Layout, Plugin, AI), contextual menus and tools, Browser above Layers, and the existing map/drawing/scene canvas and Dockview workspace. The real account menu sits at the bottom of the rail. ProjectWorkbenchFrame supplies the shared rail. LiveStudio and DesktopEntry bind its actions to their project commands. ModeCoordinator continues to enforce renderer transitions and editing/capability guards; GIS-based work areas filter the existing command catalog and remember the area within the existing user/project scope. Data-source browser entries open the existing source manager or integrations. The GIS command palette uses the existing CoreCommand host execution path and Arco controls.
 
 Focused browser regression on the active DEV source server:
 

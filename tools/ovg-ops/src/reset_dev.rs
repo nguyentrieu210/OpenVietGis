@@ -274,12 +274,20 @@ mod tests {
     #[test]
     fn refuses_reset_without_or_with_the_wrong_confirmation() {
         let url = "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis_test";
-        for wrong in ["", "openvietgis_test", "openvietgis_test@54329", "openvietgis@54330"] {
+        for wrong in [
+            "",
+            "openvietgis_test",
+            "openvietgis_test@54329",
+            "openvietgis@54330",
+        ] {
             let error = assert_safe_reset("test", url, url, &confirm(wrong)).unwrap_err();
             assert!(error.starts_with("Refusing reset"), "{wrong}: {error}");
         }
         let error = assert_safe_reset("test", url, url, &none).unwrap_err();
-        assert!(error.contains("OVG_ALLOW_DESTRUCTIVE_RESET=openvietgis_test@54330"), "{error}");
+        assert!(
+            error.contains("OVG_ALLOW_DESTRUCTIVE_RESET=openvietgis_test@54330"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -293,9 +301,13 @@ mod tests {
             "postgresql+psycopg://owner:dummy@localhost:54330/openvietgis",
             "postgresql+psycopg://owner:dummy@localhost:54329/openvietgis_test",
         ] {
-            let port = parse_url(url).unwrap().port.map_or(String::new(), |p| p.to_string());
+            let port = parse_url(url)
+                .unwrap()
+                .port
+                .map_or(String::new(), |p| p.to_string());
             let wrong = format!("{}@{port}", parse_url(url).unwrap().database.unwrap());
-            let get = move |key: &str| (key == "OVG_ALLOW_DESTRUCTIVE_RESET").then(|| wrong.clone());
+            let get =
+                move |key: &str| (key == "OVG_ALLOW_DESTRUCTIVE_RESET").then(|| wrong.clone());
             let error = assert_safe_reset("development", url, url, &get).unwrap_err();
             assert!(error.starts_with("Refusing reset"), "{url}: {error}");
         }

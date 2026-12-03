@@ -33,7 +33,7 @@ export function boundedRangeReader(url:URL,signal:AbortSignal,fetcher:typeof fet
   if(at!==length)throw Error("Truncated COPC range");
   return out.buffer;
  }
- return {read,get size(){return size},get remaining(){return MAX_BYTES-transferred}};
+ return {read,get size(){return size},get remaining(){return MAX_BYTES-transferred},get remainingRequests(){return MAX_REQUESTS-requests}};
 }
 type Key=readonly [number,number,number,number];
 type Entry={key:Key;offset:number;bytes:number;count:number};
@@ -97,12 +97,14 @@ export async function readRemoteCopc(raw:string,crs:4326|3857,depth:number,signa
  await page(root,rootOffset,rootBytes);
  if(!entries.has(id(root)))throw Error("COPC root hierarchy unavailable");
  const sorted=[...entries.values()].sort((a,b)=>a.key[0]-b.key[0]||id(a.key).localeCompare(id(b.key)));
+ // Header and hierarchy reads share the request budget with planned chunks.
+ const nodeLimit=Math.min(MAX_NODES,reader.remainingRequests);
  const selected=new Set<string>(),chunks:Uint8Array[]=[],planned:Entry[]=[];let count=0,nodeCount=0,reserved=0;
  for(const e of sorted){
   signal.throwIfAborted();
   if(e.key[0]>0&&!selected.has(id(parent(e.key)))){complete=false;continue}
   if(!e.count){selected.add(id(e.key));continue}
-  if(nodeCount>=MAX_NODES||count+e.count>MAX_POINTS||(count+e.count)*length>LAS_MAX_BYTES||e.bytes>reader.remaining-reserved){complete=false;continue}
+  if(nodeCount>=nodeLimit||count+e.count>MAX_POINTS||(count+e.count)*length>LAS_MAX_BYTES||e.bytes>reader.remaining-reserved){complete=false;continue}
   claim(e.offset,e.bytes,offset,evlr);
   planned.push(e);reserved+=e.bytes;count+=e.count;nodeCount++;selected.add(id(e.key));
  }

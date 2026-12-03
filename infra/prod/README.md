@@ -1,18 +1,17 @@
 # Proposed small-team self-host container fixture
 
-**Status: proposed fixture, isolated build/start and HTTPS smoke verified.
-Not an approved production release.** No images have been independently
-certified, no live installation has been migrated by this remediation, and
-dependency readiness is not a release capability gate. See the exact-candidate
-[verification checkpoint](../../specs/018-full-product-audit/remediation/v1-preflight-20261123.md).
+**Status: proposed self-host fixture.** The isolated build, startup and HTTPS
+smoke results apply to the candidate pinned in the archived [verification
+checkpoint](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/018-full-product-audit/remediation/v1-preflight-20261123.md).
+The current fixture requires fresh exact-candidate checks and independent
+release approval before production use.
 
 ## Configuration contract
 
-- Python 3.13, PostGIS 18 / 3.7, Node 26 and the locked pnpm version follow the
-  product's declared development/validation baseline. The isolated image
-  build and start drill succeeded on the pinned candidate recorded in the
-  checkpoint. Independent digest selection, OS dependency/SBOM review,
-  vulnerability review and production deployment approval remain outstanding.
+- The fixture builds the Rust API and `ovg-migrate` with the Rust Dockerfile,
+  uses PostGIS 18 / 3.7, and builds the web bundle with Node 26 and the pinned
+  pnpm version. Release acceptance requires independent digest selection,
+  OS dependency and SBOM review, vulnerability review and deployment approval.
 - Create a fresh dedicated Compose project/volumes for verification. PostgreSQL
   18's volume is mounted at `/var/lib/postgresql`. The initialization script
   provisions a restricted `openvietgis_runtime` role only on a fresh volume.
@@ -45,9 +44,8 @@ dependency readiness is not a release capability gate. See the exact-candidate
   type; SSE buffering is disabled and WebSocket upgrade is forwarded. The
   separate CAD relay and remote MCP service are not provisioned or enabled
   by this fixture.
-- Configure an independent HTTPS OIDC provider and approved issuer/client
-  settings, including the exact application redirect and trusted TLS chain.
-  This fixture deliberately does not deploy or claim to configure Keycloak.
+- Configure Rauthy separately with approved HTTPS issuer/client settings,
+  including the exact application redirect and trusted TLS chain.
   Authentication, bootstrap and tenant workflows with the selected provider,
   TLS termination, network restrictions, monitoring, rotation, backup
   retention, and operator approval remain acceptance gates.
@@ -79,5 +77,5 @@ browser modes. Stop the isolated project after verification and retain evidence
 without retaining active sessions or publishing test credentials.
 
 The recovery procedure uses signed v4 manifests with externally held keys; see
-[recovery authentication](../../specs/018-full-product-audit/remediation/G010-recoverable-backup/authenticated-recovery.md).
+[recovery authentication](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/018-full-product-audit/remediation/G010-recoverable-backup/authenticated-recovery.md).
 No release certification is granted by this profile.

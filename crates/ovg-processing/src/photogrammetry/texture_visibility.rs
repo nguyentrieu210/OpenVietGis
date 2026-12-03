@@ -2,6 +2,8 @@
 //! and camera-Z depth maps. Strict four-tap support avoids blending across
 //! missing depth and foreground discontinuities. No inferred hidden color.
 use super::ortho::Camera;
+use super::seam::{linear, srgb};
+use super::vector::{dot, norm};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,
@@ -32,29 +34,6 @@ pub struct Sample {
     pub rgb: [u8; 3],
     pub views: usize,
     pub best_view: usize,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn norm(v: [f64; 3]) -> f64 {
-    v[0].hypot(v[1]).hypot(v[2])
-}
-fn linear(v: u8) -> f64 {
-    let x = f64::from(v) / 255.;
-    if x <= 0.04045 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn srgb(x: f64) -> u8 {
-    let x = x.clamp(0., 1.);
-    let y = if x <= 0.0031308 {
-        x * 12.92
-    } else {
-        1.055 * x.powf(1. / 2.4) - 0.055
-    };
-    (y * 255.).round() as u8
 }
 pub struct Sampler<'a> {
     views: &'a [View<'a>],

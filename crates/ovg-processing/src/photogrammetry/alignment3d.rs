@@ -1,29 +1,17 @@
 //! Weighted 3D similarity fit (Horn quaternion method), not bundle adjustment.
 //! Source/target must be Cartesian in known units; target projected CRS and
 //! vertical datum are host responsibilities. Independent checks required.
-use super::{colmap_model::Alignment, survey::Control};
+use super::{
+    colmap_model::Alignment,
+    survey::Control,
+    vector::{cross, dot, norm, sub},
+};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,
     Degenerate,
     Limit,
     Convergence,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
-}
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
 }
 fn mul(r: [[f64; 3]; 3], x: [f64; 3]) -> [f64; 3] {
     r.map(|v| dot(v, x))

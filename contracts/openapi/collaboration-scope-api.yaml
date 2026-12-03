@@ -692,7 +692,7 @@ paths:
     get:
       operationId: getProjectLineage
       x-required-permission: project.read
-      description: Provenance of a published or cloned project; null for a project created natively on the Server. The origin project is named only to callers who can read it themselves.
+      description: Provenance of a published or cloned project; null for a project created natively on the Server. The caller needs unrestricted GIS scope on the destination. Origin details, mappings and counts require unrestricted read access to the origin project.
       security: [{sessionCookie: []}]
       responses:
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -1170,14 +1170,14 @@ components:
         relation: {enum: [publish, clone, fork]}
         origin_kind: {enum: [local, project]}
         origin_ref: {type: [string, 'null']}
-        origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller cannot read the origin project}
+        origin_project_id: {type: [string, 'null'], format: uuid, description: Null when the caller lacks unrestricted read access to the origin project}
         origin_visible: {type: boolean}
         origin_revision: {type: [string, 'null']}
         operation_id: {type: string, format: uuid}
         actor_id: {type: string, format: uuid}
         feature_id_policy: {const: preserve}
-        layer_map: {type: array, items: {type: object, additionalProperties: true}}
-        completeness: {type: object, additionalProperties: true}
+        layer_map: {type: array, items: {type: object, additionalProperties: true}, description: Empty when origin_visible is false}
+        completeness: {type: object, additionalProperties: true, description: Empty when origin_visible is false}
         created_at: {type: string, format: date-time}
     CloneResult:
       type: object

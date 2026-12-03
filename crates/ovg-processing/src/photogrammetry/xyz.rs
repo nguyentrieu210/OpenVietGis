@@ -194,10 +194,8 @@ pub fn render(
                 if checks > 8_000_000 {
                     return Err(Error::Limit);
                 }
-                if contains(refs[i].window, sx, sy) {
-                    if found.replace(i).is_some() {
-                        return Err(Error::Invalid);
-                    }
+                if contains(refs[i].window, sx, sy) && found.replace(i).is_some() {
+                    return Err(Error::Invalid);
                 }
             }
             let i = found.ok_or(Error::Invalid)?;

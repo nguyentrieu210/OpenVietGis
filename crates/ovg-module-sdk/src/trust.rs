@@ -1,6 +1,6 @@
 //! Offline trust-authority policy, distinct from the online catalog operator.
 //! A verified policy is required before admitting a configured V2 catalog.
-use crate::release_v2::canonical;
+use crate::{entitlement::valid_hash, release_v2::canonical};
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
@@ -9,11 +9,6 @@ use sha2::{Digest, Sha256};
 
 pub fn fingerprint(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
-}
-fn valid_hash(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn denied() -> AppError {
     AppError::forbidden("untrusted or stale marketplace policy")

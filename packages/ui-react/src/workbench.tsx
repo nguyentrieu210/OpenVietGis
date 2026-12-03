@@ -1,8 +1,10 @@
-import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent,type ComponentProps} from 'react';
-import {DockviewReact,EdgeGroupModule,registerModules,type DockviewApi,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview,type EdgeGroupPosition} from 'dockview-react';
+import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode,type FunctionComponent} from 'react';
+import {DockviewReact,EdgeGroupModule,registerModules,type DockviewApi,type IDockviewReactProps,type DockviewReadyEvent,type IDockviewPanelProps,type IDockviewPanelHeaderProps,type SerializedDockview,type EdgeGroupPosition} from 'dockview-react';
 import 'dockview-react/dist/styles/dockview.css';
 import './workbench.css';
-import {Button,Select} from './primitives';
+import {Button} from './arco';
+import {Select} from './primitives';
+import {WorkbenchPanelBoundary} from './panel-boundary';
 import {Popover} from './overlays';
 registerModules([EdgeGroupModule]);
 import {createPortal} from 'react-dom';
@@ -23,8 +25,14 @@ function WorkbenchTab({api:panelApi}:IDockviewPanelHeaderProps){
  return <span className="ovg-workbench-tab">{panelApi.title}<button type="button" hidden={managed||!spec||!!spec.persistent} disabled={locked} aria-label={labels[locale].close+panelApi.title} onClick={e=>{e.stopPropagation();if(!locked&&!managed&&spec&&!spec.persistent)panelApi.close()}}>×</button></span>;
 }
 function RegisteredPanel(props:IDockviewPanelProps){
- const Render=useContext(RegistryContext).get(props.api.id)?.render;
- return Render?<Render {...props}/>:null;
+ const spec=useContext(RegistryContext).get(props.api.id);
+ const {locale}=useContext(HeaderContext);
+ if(!spec)return null;
+ const Render=spec.render;
+ return <WorkbenchPanelBoundary renderFallback={retry=><section className="ovg-panel-failure" role="alert">
+  <p>{locale==='vi'?'Không thể hiển thị bảng':'Unable to display panel'} · {spec.title}</p>
+  <Button onClick={retry}>{locale==='vi'?'Thử lại':'Retry'}</Button>
+ </section>}><Render {...props}/></WorkbenchPanelBoundary>;
 }
 export const workbenchWindowCapabilities=Object.freeze({sameWindowFloating:true,edgeAutoHide:true,browserPopout:false,nativeWindow:false});
 export type Preset='qgis'|'map'|'analysis'|'studio';
@@ -84,6 +92,26 @@ export function portableLayout(raw:string|null,specs:readonly PanelSpec[]):strin
  }catch{return null}
 }
 export function readLayout(storage:StorageLike,key:string,specs:readonly PanelSpec[]){try{return decodeLayout(storage.getItem(key),specs)}catch{return null}}
+// A saved presentation can predate open documents and editors. Dockview only
+// reuses panels listed in the incoming layout. Add current views as inactive
+// tabs before restoring, so its normal restore never disposes a live renderer.
+export function restoreVisibleLayout(api:DockviewApi,saved:SerializedDockview,visible:readonly string[]){
+ const current=api.toJSON();
+ const missing=visible.filter(id=>current.panels[id]&&!saved.panels[id]);
+ if(!missing.length){api.fromJSON(saved,{reuseExistingPanels:true});return}
+ const layout=structuredClone(saved);
+ type Node=typeof layout.grid.root;
+ function findGroup(node:Node):{views:string[]}|undefined{
+  if(!Array.isArray(node.data))return node.data.views.includes('map')?node.data:undefined;
+  for(const child of node.data){const group=findGroup(child);if(group)return group}
+ }
+ const target=findGroup(layout.grid.root)
+  ??layout.floatingGroups?.find(group=>group.data?.views.includes('map'))?.data
+  ??Object.values(layout.edgeGroups??{}).find(edge=>edge?.group.views.includes('map'))?.group;
+ if(!target)throw Error('Cannot locate the active map group');
+ for(const id of missing){layout.panels[id]=current.panels[id]!;target.views.push(id)}
+ api.fromJSON(layout,{reuseExistingPanels:true});
+}
 export function saveLayout(storage:StorageLike,key:string,layout:SerializedDockview,specs:readonly PanelSpec[]){try{const raw=JSON.stringify({version:1,layout});if(!decodeLayout(raw,specs))return false;storage.setItem(key,raw);return true}catch{return false}}
 // Keep tool groups subordinate to the document without destroying panel instances.
 export function constrainWorkbench(api:DockviewApi,width:number,height:number,specs:readonly PanelSpec[]){
@@ -156,6 +184,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const live=useRef({panels,onReady,onPersistence,onWindowBusy,onSettledLayout});live.current={panels,onReady,onPersistence,onWindowBusy,onSettledLayout};
  const reportWindow=(busy:boolean)=>{windowFlight.current=busy;setWindowBusy(busy);live.current.onWindowBusy?.(busy)};
  const effectiveLock=locked||windowBusy||userLocked;
+ const liveLock=useRef(effectiveLock);liveLock.current=effectiveLock;
  const toggleUserLock=()=>{if(locked||windowBusy)return;setUserLocked(v=>{const next=!v;try{localStorage.setItem(storageKey+':locked',next?'1':'0')}catch{/* optional presentation preference */}return next})};
  const registryIds=panels.map(s=>s.id).sort().join('|');
  const registry=useMemo(()=>Object.fromEntries(registryIds.split('|').map(id=>[id,RegisteredPanel])),[registryIds]);
@@ -191,7 +220,7 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  // Dockview's renderer overlays must be laid out when the host shrinks as well as grows.
  useEffect(()=>{const host=bodyRef.current;if(!api||!host)return;let frame=0,lastWidth=-1,lastHeight=-1;
   const resize=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const w=host.clientWidth,h=host.clientHeight;if(!w||!h||(w===lastWidth&&h===lastHeight))return;lastWidth=w;lastHeight=h;api.layout(w,h);settle(api)})};
-  const start=(e:PointerEvent)=>{if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('.dv-sash'))return;dragging.current=true;clearTimeout(timer.current)};
+  const start=(e:PointerEvent)=>{if(e.button!==0||!(e.target instanceof Element)||!e.target.closest('.dv-sash'))return;if(liveLock.current){e.preventDefault();e.stopImmediatePropagation();return}dragging.current=true;clearTimeout(timer.current)};
   const finish=()=>{if(!dragging.current)return;dragging.current=false;settle(api)};
   host.addEventListener('pointerdown',start,true);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);window.addEventListener('blur',finish);
   const observer=new ResizeObserver(resize);observer.observe(host);resize();return()=>{cancelAnimationFrame(frame);observer.disconnect();host.removeEventListener('pointerdown',start,true);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);window.removeEventListener('blur',finish);dragging.current=false}
@@ -245,9 +274,38 @@ function ScopedWorkbench({storageKey,legacyStorageKey,panels,preset,children,onR
  const controls=compact?(controlsHost?createPortal(managed?<Popover label={locale==='vi'?'Bố cục':'Layout'} title={locale==='vi'?'Cấu hình bố cục':'Layout configuration'}>{toolbar}</Popover>:compactMenu,controlsHost):compactMenu):toolbar;
  // Dockview updateOptions() performs a full layout, including restoring stale
  // split proportions. Never change option identity merely because a map renders.
- const tabMenuRef=useRef<NonNullable<ComponentProps<typeof DockviewReact>['getTabContextMenuItems']>>(()=>[]);
- tabMenuRef.current=({panel})=>{if(effectiveLock)return[];const map=api?.getPanel('map'),spec=specs.get(panel.id),items:Array<{label:string;action:()=>void}>=[{label:t.open,action:()=>panel.api.setActive()},{label:t.maximize,action:()=>{panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize()}}];if(map&&panel.id!=='map'){if(panel.group.api.location.type==='edge')items.push({label:t.pin,action:()=>{const edge=panel.group.api.location.type==='edge'?panel.group.api.location.position:'right';panel.api.moveTo({group:map.group,position:edge==='top'?'top':edge==='bottom'?'bottom':edge==='left'?'left':'right'})}});else items.push({label:t.left,action:()=>panel.api.moveTo({group:map.group,position:'left'})},{label:t.right,action:()=>panel.api.moveTo({group:map.group,position:'right'})},{label:t.bottom,action:()=>panel.api.moveTo({group:map.group,position:'bottom'})},{label:t.tab,action:()=>panel.api.moveTo({group:map.group,position:'center'})},{label:t.float,action:()=>api?.addFloatingGroup(panel,{width:300,height:220,x:24,y:24})},{label:t.autoHide,action:()=>{const edge=edgeFor(panel);api?.revealEdgeGroupWithData(edge,{groupId:panel.group.id},{autoHide:false});api?.getEdgeGroup(edge)?.collapse();queuePersist()}})};if(spec&&!spec.persistent)items.push({label:t.close+panel.title,action:()=>panel.api.close()});return items};
- const stableTabMenu=useMemo<NonNullable<ComponentProps<typeof DockviewReact>['getTabContextMenuItems']>>(()=>args=>tabMenuRef.current(args),[]);
+ const tabMenuRef=useRef<NonNullable<IDockviewReactProps['getTabContextMenuItems']>>(()=>[]);
+ tabMenuRef.current=({panel})=>{
+  if(effectiveLock||!api)return [];
+  const map=api.getPanel('map'),spec=specs.get(panel.id);
+  const items:Array<{label:string;action:()=>void}>=[];
+  const add=(label:string,action:()=>void)=>items.push({label,action:()=>{
+   if(!liveLock.current&&api.getPanel(panel.id)===panel)action();
+  }});
+  add(t.open,()=>panel.api.setActive());
+  add(t.maximize,()=>panel.api.isMaximized()?panel.api.exitMaximized():panel.api.maximize());
+  if(map&&panel.id!=='map'){
+   const location=panel.group.api.location;
+   if(location.type==='edge'){
+    add(t.pin,()=>panel.api.moveTo({group:map.group,position:location.position}));
+   }else{
+    add(t.left,()=>panel.api.moveTo({group:map.group,position:'left'}));
+    add(t.right,()=>panel.api.moveTo({group:map.group,position:'right'}));
+    add(t.bottom,()=>panel.api.moveTo({group:map.group,position:'bottom'}));
+    add(t.tab,()=>panel.api.moveTo({group:map.group,position:'center'}));
+    add(t.float,()=>api.addFloatingGroup(panel,{width:300,height:220,x:24,y:24}));
+    if(!panel.group.panels.some(p=>specs.get(p.id)?.persistent))add(t.autoHide,()=>{
+     const edge=edgeFor(panel);
+     api.revealEdgeGroupWithData(edge,{groupId:panel.group.id},{autoHide:false});
+     api.getEdgeGroup(edge)?.collapse();
+     queuePersist();
+    });
+   }
+  }
+  if(!managed&&spec&&!spec.persistent)add(t.close+panel.title,()=>panel.api.close());
+  return items;
+ };
+ const stableTabMenu=useMemo<NonNullable<IDockviewReactProps['getTabContextMenuItems']>>(()=>args=>tabMenuRef.current(args),[]);
  return <RegistryContext.Provider value={specs}><HeaderContext.Provider value={{locked:effectiveLock,managed,locale}}><section className="ovg-workbench">{controls}
  <div ref={bodyRef} className="ovg-workbench-body" data-layout-locked={effectiveLock}><DockviewReact disableAutoResizing components={registry} defaultTabComponent={WorkbenchTab} onReady={ready} theme={workbenchTheme} floatingGroupBounds="boundedWithinViewport" getTabContextMenuItems={stableTabMenu} disableDnd={effectiveLock} /></div></section></HeaderContext.Provider></RegistryContext.Provider>
 }

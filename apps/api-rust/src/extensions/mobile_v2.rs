@@ -2,6 +2,7 @@
 //! Canonical profile: sorted ASCII keys, UTF-8 strings, safe integers only.
 //! Operator approves exact release digest and publisher key. Trust anchors and
 //! persisted epoch/revocations must come from the host, not the package.
+#![allow(dead_code, clippy::too_many_arguments)] // SPEC 073 candidate, not mounted on a route
 use super::validation::{decode_ed25519_public_key, marketplace_canonical};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::Signature;

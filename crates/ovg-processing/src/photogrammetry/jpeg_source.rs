@@ -205,7 +205,7 @@ impl pipeline::Source for Source {
         for (v, im) in self
             .views
             .iter()
-            .filter(|v| !v.footprint.is_some_and(|f| !pipeline::intersects(f, w)))
+            .filter(|v| v.footprint.is_none_or(|f| pipeline::intersects(f, w)))
             .zip(&out)
         {
             self.cache.insert(v.path.clone(), Arc::clone(&im.rgb));

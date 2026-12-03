@@ -1332,6 +1332,31 @@
         "503": "MAP_READ_UNAVAILABLE {code, detail} on SQL failure, the 2000 ms statement timeout or encoded tile larger than 4 MiB"
       },
       "crs": "Native EPSG:4326 rows clipped to the tile area and projected with the fixed analytic Web Mercator pipeline (ST_TransformPipeline), never an implicit ST_Transform."
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/organizations/{organization_id}/projects/{project_id}/layers/{layer_id}/tiles/{z}/{x}/{y}.mlt",
+      "status": "Rust candidate; opt-in mlt-tiles-candidate build feature (Rust 1.100.1 required)",
+      "handler": "apps/api-rust/src/map_render.rs::vector_tile",
+      "auth_tenant_scope": "human project access; same ProjectRead (project.read, LayerAcl policy) and runtime RLS as .mvt",
+      "parameters": {
+        "path": ["organization_id", "project_id", "layer_id", "z (0-22)", "x (< 2^z)", "y (< 2^z, suffix .mlt)"],
+        "query": ["content_revision (^[a-f0-9]{64}$)", "schema_revision (^[a-f0-9]{64}$)"]
+      },
+      "response": {
+        "200": "application/vnd.maplibre-vector-tile; layer 'features', extent 4096, string property feature_id; empty body when there are no tile records",
+        "headers": {
+          "Cache-Control": "private, no-store",
+          "x-openvietgis-tile-complete": "false when the tile candidate prefix is truncated by the same feature and position budgets as .mvt"
+        },
+        "401": "authentication required",
+        "403": "vector tiles require human project access",
+        "404": "foreign organization/project/layer or layer hidden by GIS ACL",
+        "409": "STALE_READ_PIN or SOURCE_NOT_READY {code, detail}",
+        "422": "UNSUPPORTED_TILE_ENCODING when the build lacks the feature; invalid tile address/pins or unsupported source transformation",
+        "503": "MAP_READ_UNAVAILABLE on unavailable tile reads or encoding failures including output over 4 MiB; TILE_CACHE_WAIT_TIMEOUT when the tile cache wait expires"
+      },
+      "crs": "Same approved source transformation and Web Mercator tile grid as .mvt; MLT encodes the clipped and quantized source records directly."
     }
   ]
 }

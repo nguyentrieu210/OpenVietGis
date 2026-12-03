@@ -31,7 +31,21 @@ def test_simple_plugin_preserves_edit_recovery_guards() -> None:
     source = PLUGIN.read_text(encoding="utf-8")
     assert 'if state.get("pending"):' in source
     assert 'self._managed_delta_debounce.start()' in source
-    assert 'local_layer.isModified() or self._managed_is_dirty(local_layer, info)' in source
+    # Check the active callers, not the retired unused duplicate helper.
+    tree = ast.parse(source)
+    guard = "layer.isModified() or self._managed_is_dirty(layer, info)"
+    for name in (
+        "_on_apply_pairing_code",
+        "_on_clear_saved_session",
+        "_on_managed_session_revoked",
+        "_apply_managed_delta",
+    ):
+        methods = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name]
+        assert len(methods) == 1, name
+        assert any(
+            isinstance(n, ast.BoolOp) and ast.unparse(n) == guard
+            for n in ast.walk(methods[0])
+        ), name
     assert 'def _on_recover_workspace(self)' in source
     assert 'if self._managed_layers:' in source
     assert '"Còn chỉnh sửa chưa lưu"' in source

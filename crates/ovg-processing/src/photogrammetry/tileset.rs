@@ -1,6 +1,7 @@
 //! Reference 3D Tiles 1.1 tileset for independently georeferenced GLB leaves.
 //! Each leaf has a host-verified rigid local Z-up metre frame in ECEF.
 //! No projected-CRS transform, nonlinear reprojection, mesh simplification or LOD generation.
+use super::vector::{cross, dot};
 use serde_json::{json, Value};
 #[derive(Debug, Clone, Copy)]
 pub struct Bounds {
@@ -20,16 +21,6 @@ pub enum Error {
     Invalid,
     Limit,
     Duplicate,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 impl Bounds {
     fn valid(self) -> bool {
@@ -152,6 +143,7 @@ pub fn terrain_leaf(
     terrain_leaf_inner(mesh, epsg, max_bytes, None)
 }
 /// Same geographic conversion with a validated, co-registered orthomosaic.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 pub(super) fn terrain_leaf_textured(
     mesh: &super::mesh::Mesh,
     epsg: u16,

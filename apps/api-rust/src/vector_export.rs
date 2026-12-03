@@ -358,7 +358,7 @@ mod tests {
                     .query_row([], |row| {
                         assert_eq!(row.get::<_, String>(3)?, "Mốc A");
                         assert_eq!(row.get::<_, i64>(4)?, 3);
-                        assert_eq!(row.get::<_, f64>(5)?, 9.012345678901234567);
+                        assert_eq!(row.get::<_, f64>(5)?, 9.012_345_678_901_234);
                         assert_eq!(row.get::<_, i64>(6)?, 1);
                         assert_eq!(row.get::<_, String>(7)?, "2026-11-30T00:00:00Z");
                         assert_eq!(row.get::<_, Sql>(8)?, Sql::Null);
