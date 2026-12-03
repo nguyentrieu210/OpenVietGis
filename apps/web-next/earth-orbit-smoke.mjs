@@ -21,7 +21,7 @@ try{
   else if(p.endsWith("/extensions/activations"))body={items:pluginActive?[{id:"activation",manifest_id:"manifest",extension_key:"house_numbering",manifest_version:pluginCompatible?"2.0.0":"1.0.0",runtime_compatible:pluginCompatible,status:"active"}]:[]};
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/layers"))body={items:[layer],next_after_id:null};
-  else if(p.endsWith("/features"))body={context:{source_id:"source1",project_id:pid,response_crs:{code:4326}},items:[feature],next_after_feature_id:null};
+  else if(p.endsWith("/features"))body={context:{organization_id:org,project_id:pid,layer_id:layer.id,source_id:layer.source_id,content_revision:layer.source.content_revision,schema_revision:layer.source.schema_revision,response_crs:{code:4326},geometry_included:true},items:[feature],next_after_feature_id:null};
   else if(p.endsWith("/cad/documents")||p.endsWith("/cad/documents/"+id+"/versions")){
     if(m==="POST"){if(holdSave)await new Promise(resolve=>{releaseSave=resolve});const x=ver();saved.unshift(x);body=x}
     else body={items:p.endsWith("/versions")?saved:saved.slice(0,1)};
@@ -31,17 +31,19 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const work=page.getByRole("group",{name:"Không gian làm việc"}),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
+ const work=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"})),modes=page.getByRole("group",{name:"Chế độ bản đồ"});
  await work.waitFor();await modes.waitFor();
- assert.equal(await page.locator("header.top #ovg-workspace-topbar button").count(),2);
+ assert.equal(await work.getByRole("button",{name:/^(GIS|CAD)$/}).count(),2);
  assert.equal(await page.locator(".qgis-map-region .ovg-map-mode").count(),1);
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached"});
- await page.getByRole("button",{name:"Bảng thuộc tính",exact:true}).click();
+ const tableToggle=page.locator(".ovg-adaptive-panel-actions").getByRole("button",{name:"Bảng",exact:true});
+ await (await tableToggle.isVisible()?tableToggle:page.getByRole("button",{name:"Bảng thuộc tính",exact:true})).click();
  await page.locator(".live-table-row").first().click();
  const tree=page.getByLabel("Cây layer",{exact:true});await tree.waitFor();
  await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
  const globe=page.locator(".qgis-map-region [data-ovg3d-engine=cesium]");await globe.waitFor();
- assert.equal(await work.getByRole("button",{name:"GIS",exact:true}).getAttribute("aria-pressed"),"true");
+ const sceneMode=await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).isVisible()?"3D":"GIS";
+ assert.equal(await work.getByRole("button",{name:sceneMode,exact:true}).getAttribute("aria-pressed"),"true");
  assert.equal(await globe.getAttribute("data-ovg-vector-count"),"1");
  assert.ok(await tree.isVisible());assert.ok(await page.locator(".live-table-row").first().isVisible());
  assert.equal(await page.getByRole("heading",{name:"Không gian 3D"}).count(),0);

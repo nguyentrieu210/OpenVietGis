@@ -40,7 +40,7 @@ try{
  return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const modes=page.getByRole("group",{name:"Không gian làm việc"});
+ const modes=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(page.getByRole("group",{name:"Không gian làm việc"}));
  const workspace=page.locator(".ovg-spatial-workspace");
  await workspace.waitFor();
  if(await workspace.getAttribute("data-workspace-mode")!=="cad"){

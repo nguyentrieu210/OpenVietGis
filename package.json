@@ -10,7 +10,7 @@
     "bootstrap": "pnpm install && docker compose -f infra/dev/compose.yaml up -d postgres postgres-test && pnpm exec playwright install chromium",
     "dev:db": "docker compose -f infra/dev/compose.yaml up -d postgres postgres-test",
     "dev:api": "node tools/native-dev-runtime.mjs api --environment development",
-    "dev:web": "pnpm --filter @openvietgis/web-next dev",
+    "dev:web": "pnpm --filter @openvietgis/frontend-lab dev",
     "db:migrate": "node tools/native-dev-runtime.mjs migrate",
     "dev:reset": "node tools/native-dev-runtime.mjs reset",
     "validate:runtime": "node tools/check_node_runtime.mjs",

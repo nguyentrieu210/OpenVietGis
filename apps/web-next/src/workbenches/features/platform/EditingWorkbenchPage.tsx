@@ -1,3 +1,4 @@
+import type {WorkbenchProject} from "../../../workbench-contract";
 import {
   ApiError, commitChangeset, getEffectivePermissions, getProject, listChangesets, listSpatialLayers,
   loadCsrfToken, readSpatialFeatures, revertChangeset, type Changeset, type SpatialFeature
@@ -347,8 +348,9 @@ function EditingWorkbench({ organizationId, projectId, accountId }: { organizati
   );
 }
 
-export function EditingWorkbenchPage() {
-  const { organizationId, projectId } = useParams();
+export function EditingWorkbenchPage({project}: {project?: WorkbenchProject} = {}) {
+  const route = useParams();
+  const { organizationId, projectId } = project ?? route;
   if (!organizationId || !projectId) return <p role="alert">Thiếu ngữ cảnh dự án.</p>;
   return <FreshAccount key={organizationId + ":" + projectId}>{account =>
     <EditingWorkbench key={account.id + ":" + organizationId + ":" + projectId}

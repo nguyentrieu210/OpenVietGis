@@ -1,5 +1,5 @@
 # OpenVietGIS Studio
-Standalone desktop host under SPEC 074, with the existing web-next Vite/React application as the sole frontend build source. The desktop entry is an additive local workspace panel and empty MapLibre map, not full shared GIS workbench parity. Web entry and HTTP transport are unchanged when VITE_OVG_DESKTOP is unset.
+OpenVietGIS Studio embeds the SPEC 084 React application from `apps/frontend-lab/src/main.tsx`. The compatibility build writes `apps/web-next/dist`, which Tauri loads locally. Studio uses the shared project frame, command palette, rail and Dockview components with the native project and IPC adapters.
 
 Build from repository root with the project Node/pnpm versions:
 - pnpm install --frozen-lockfile

@@ -23,6 +23,9 @@ export function AiCopilotPanel({org,pid,bridge,mode,docked=false,onDismiss}:{org
    let unmount:(()=>void)|undefined;
    void (async()=>{
      try {
+       // A dock mount can be immediately disposed or replayed before it is visible.
+       await Promise.resolve();
+       if(controller.signal.aborted)return;
        const origin=window.location.origin;
        const response=await fetch("/.well-known/oauth-protected-resource/mcp",{
          credentials:"omit",cache:"no-store",redirect:"error",signal:controller.signal,

@@ -1,7 +1,8 @@
 import {chromium,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
 import {preview} from 'vite';
-const server=await preview({build:{outDir:process.env.OVG_STUDIO_DIST??'dist'},preview:{host:'127.0.0.1',port:0,strictPort:true}});
+const server=await preview({build:{outDir:resolve(process.env.OVG_STUDIO_DIST??'dist')},preview:{host:'127.0.0.1',port:0,strictPort:true}});
 const browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -16,8 +17,18 @@ try{
  case 'desktop_project_state':return {version:1,revision:1,view:{lon:106.7,lat:11,zoom:5,bearing:0,pitch:0},active:'root',layers:[{id:'root',visible:true,style:{color:'#1976a3',opacity:.25}}]};
  case 'desktop_attribute_schema':return null;case 'desktop_attributes':return {generation:'0',rows:[],next:null};case 'desktop_viewport':return Array.from(new TextEncoder().encode(JSON.stringify({generation:'0',data:{type:'FeatureCollection',features:[{type:"Feature",id:"snap-fixture",geometry:{type:"Point",coordinates:[106.7,11]},properties:{}}]},truncated:false})));
  case 'desktop_photo_previews':return [];case 'desktop_photo_dataset':return null;case 'desktop_edit':return null;case 'desktop_history':return true;case 'desktop_generation':return '0';default:throw Error('Unexpected mock '+command);}}}}});
- await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/');await page.locator('.studio-recent button').first().waitFor();
+ // Exercise the same bundle as Web with the packaged Windows origin and fixture IPC.
+ const assets='http://127.0.0.1:'+server.httpServer.address().port;
+ await page.route('http://tauri.localhost/**',async route=>{
+   const url=new URL(route.request().url());
+   await route.fulfill({response:await route.fetch({url:assets+url.pathname+url.search})});
+ });
+ await page.goto('http://tauri.localhost/');await page.locator('.studio-recent button').first().waitFor();
  await page.keyboard.press('Control+k');
+ await expect(page.getByRole('combobox',{name:'Tìm lệnh Workbench'})).toBeFocused();
+ await page.keyboard.press('Escape');
+
+ await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
  const homeInput=page.getByRole('textbox',{name:'Dòng lệnh GIS'});
  await homeInput.fill('ATTR');
  await homeInput.press('Enter');
@@ -33,15 +44,20 @@ try{
  await scale.fill(String(Math.round(denominator(original)/2)));await scale.press('Enter');
  assert.ok(Math.abs(denominator(await scale.inputValue())/denominator(original)-.5)<.02);
  await scale.fill(original);await scale.press('Enter');
- await page.getByTestId('gis-ribbon').getByRole('button',{name:/Tìm công cụ/}).click();
- const searchMenu=page.getByRole('region',{name:'Menu Tìm lệnh'});
- const search=searchMenu.getByRole('textbox',{name:'Tìm công cụ'});
- await search.fill('bang thuoc tinh');
- assert.equal(await searchMenu.getByRole('button',{name:/Bảng thuộc tính/}).count(),1);
- await search.press('Enter');
- assert.ok(await searchMenu.isVisible());
- await search.press('Escape');
+ const ribbon=page.getByTestId('gis-ribbon');
+ await expect(ribbon.getByRole('button',{name:/Tìm công cụ/})).toHaveCount(0);
+ await ribbon.getByRole('button',{name:'Lớp',exact:true}).click();
+ const searchMenu=page.getByRole('region',{name:'Menu Lớp'});
+ await expect(searchMenu.getByRole('button',{name:/Bảng thuộc tính/})).toBeVisible();
+ await page.keyboard.press('Escape');
  await page.keyboard.press('Control+k');
+ const search=page.getByRole('combobox',{name:'Tìm lệnh Workbench'});
+ await expect(search).toBeFocused();
+ await search.fill('bang thuoc tinh');
+ await expect(page.getByRole('listbox',{name:'Kết quả tìm lệnh'}).getByRole('option',{name:/Bảng thuộc tính/}).first()).toBeVisible();
+ await search.press('Escape');
+
+ await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
  const commandLine=page.getByRole('textbox',{name:'Dòng lệnh GIS'});
  assert.ok(await commandLine.evaluate(el=>el===document.activeElement));
  await commandLine.fill('ATTR');
@@ -120,14 +136,15 @@ try{
      }
    };
  });
- await page.getByRole('navigation',{name:'Không gian làm việc'}).getByRole('button',{name:'CAD',exact:true}).click();
+ await page.getByRole('navigation',{name:'Phân hệ nghiệp vụ'}).getByRole('button',{name:'CAD',exact:true}).click();
  const sqlitePicker=page.getByRole('dialog',{name:'Mở dự án'});
  const projectSearch=sqlitePicker.getByRole('textbox',{name:'Tìm dự án'});
  const ids=await page.evaluate(()=>window.__switchFixture.ids);
  async function browse(){
-   await page.keyboard.press('Control+k');
-   const input=page.getByRole('textbox',{name:'Dòng lệnh GIS'});
-   await input.fill('OPEN');await input.press('Enter');
+   await page.locator('.ovg-workbench-search-button').click();
+   const palette=page.getByRole('combobox',{name:'Tìm lệnh Workbench'});
+   await expect(palette).toBeFocused();
+   await palette.fill('OPEN');await palette.press('Enter');
    await expect(projectSearch).toBeFocused();
  }
  async function selectProject(id){

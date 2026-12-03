@@ -38,7 +38,7 @@ test("saved CAD opens without initializing a GIS canvas or reading GIS layers; G
  expect(requests).not.toContain(project+"/layers");
  expect(requests).not.toContain(project+"/raster/layers");
  await expect(page.locator(".maplibregl-canvas")).toHaveCount(0);
- await page.getByRole("group",{name:"Không gian làm việc"}).getByRole("button",{name:"GIS",exact:true}).click();
+ await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).getByRole("button",{name:"GIS",exact:true}).click();
  await expect(page.locator(".ovg-spatial-workspace")).toHaveAttribute("data-workspace-mode","gis");
  await expect.poll(()=>requests.includes(project+"/layers")).toBe(true);
 });
@@ -65,7 +65,7 @@ test("default GIS does not eagerly initialize CAD or fetch the optional Cesium e
 });
 
 
-test("session expiry clears the previous actor spatial cache before returning to landing",async({page})=>{
+test("session expiry clears the previous actor spatial cache before returning to sign-in",async({page})=>{
  const state={denyMe:false};
  await setup(page,false,false,state);
  await page.goto("/app");
@@ -88,8 +88,8 @@ test("session expiry clears the previous actor spatial cache before returning to
  });
  state.denyMe=true;
  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
- await expect(page.locator("main").getByRole("heading",{level:1})).toContainText("OpenVietGIS");
- await expect(page.getByRole("button",{name:"Đăng nhập",exact:true})).toBeVisible();
+ await expect(page).toHaveURL(/\/login(?:\?|$)/);
+ await expect(page.getByRole("dialog")).toContainText(/Đăng nhập|Sign in/);
  await expect(page.locator(".ovg-spatial-workspace")).toHaveCount(0);
  await expect.poll(()=>page.evaluate(async()=>await new Promise<number>((resolve,reject)=>{
    const r=indexedDB.open("ovg-spatial-cache-v1");

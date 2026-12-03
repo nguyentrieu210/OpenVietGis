@@ -8,3 +8,5 @@
 .login-visual .brand .brand-mark{width:54px;height:54px;flex-basis:54px}
 .login-visual .brand .brand-wordmark b{font-size:24px}
 @media(max-width:700px){.brand .brand-mark{width:35px;height:35px;flex-basis:35px}.login-visual .brand .brand-mark{width:44px;height:44px;flex-basis:44px}.login-visual .brand .brand-wordmark b{font-size:20px}}
+
+.auth-complete{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;color:#10212a;background:#fff;padding:20px;text-align:center}.auth-complete .brand-wordmark small{color:#168680}.auth-complete a{color:#168680}

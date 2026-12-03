@@ -34,7 +34,8 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- const modes=page.getByRole("group",{name:"Không gian làm việc"});
+ const workspaceModes=tab=>tab.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).or(tab.getByRole("group",{name:"Không gian làm việc"}));
+ const modes=workspaceModes(page);
  await modes.waitFor({timeout:30000});
  await page.locator("#ovg-3d-height option").filter({hasText:"Buildings · height_m"}).waitFor({state:"attached",timeout:20000}).catch(async e=>{console.error("PAGE:",(await page.locator("body").innerText()).slice(0,3000),"ERRORS:",errors);throw e});
  // The compact dock retains all commands in the searchable ribbon.
@@ -45,27 +46,25 @@ try{
  assert.equal(await advanced.isVisible(),true);
  await page.getByRole("button",{name:"Thu gọn",exact:true}).click();
  assert.equal(await advanced.isVisible(),false);
- const find=page.getByRole("button",{name:"Tìm công cụ",exact:true});
+ const find=page.getByRole("button",{name:/^Tìm công cụ/});
  await find.click();
- const search=page.getByRole("textbox",{name:"Tìm công cụ",exact:true});
- await search.waitFor();
- assert.ok(await search.evaluate(e=>e===document.activeElement));
+ const palette=page.getByRole("dialog",{name:"Tìm công cụ và lệnh"});
+ const search=palette.getByRole("combobox",{name:"Tìm lệnh Workbench"});
+ await search.and(page.locator(":focus")).waitFor();
  await search.fill("BUFFER");
- const activeMenu=search.locator("xpath=ancestor::*[@role=\"region\"][1]");
- const searchResults=activeMenu.locator(".core-menu-items button");
- assert.ok(await searchResults.count()>=1);
- assert.ok((await searchResults.locator("code").allTextContents()).some(value=>value.trim().toUpperCase()==="BUFFER"));
+ await palette.getByRole("option").locator("code").filter({hasText:/^BUFFER$/}).waitFor();
  await search.press("Escape");
- await page.locator(".core-ribbon-menu-fixed").waitFor({state:"detached"});
- assert.ok(await find.evaluate(e=>e===document.activeElement));
+ await palette.waitFor({state:"hidden"});
+ await find.and(page.locator(":focus")).waitFor();
  console.log("PASS compact/full toolbar, all-tool search and Escape focus restoration");
  await page.setViewportSize({width:390,height:844});
  await find.click();
  await search.waitFor();
- const menuBox=await page.locator(".core-ribbon-menu-fixed").boundingBox();
+ const menuBox=await palette.boundingBox();
  assert.ok(menuBox.x>=0&&menuBox.x+menuBox.width<=391);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await search.press("Escape");
+ await palette.waitFor({state:"hidden"});
  await page.setViewportSize({width:1280,height:850});
  console.log("PASS mobile ribbon search within viewport");
  // A project with no configured 3D source must still open the workspace.
@@ -94,8 +93,15 @@ try{
  for(let i=0;i<100&&!releaseSave;i++)await new Promise(resolve=>setTimeout(resolve,20));
  assert.ok(releaseSave,"CAD save should be in flight");
  try{
-  await modes.getByRole("button",{name:"GIS",exact:true}).click();
-  await page.getByText("Hãy lưu hoặc hủy chỉnh sửa trước khi chuyển chế độ.").waitFor();
+  const gis=modes.getByRole("button",{name:"GIS",exact:true});
+  if(await gis.isDisabled()){
+   assert.equal(await gis.getAttribute("aria-disabled"),"true");
+   await gis.locator("..").hover();
+   await page.getByText("Hoàn tất thao tác đang thực hiện trước khi chuyển phân hệ.",{exact:true}).waitFor();
+  }else{
+   await gis.click();
+   await page.getByText("Hãy lưu hoặc hủy chỉnh sửa trước khi chuyển chế độ.").waitFor();
+  }
   assert.equal(await modes.getByRole("button",{name:"CAD",exact:true}).getAttribute("aria-pressed"),"true");
  }finally{holdSave=false;releaseSave()}
  await page.getByText("Đã lưu phiên bản 2.").waitFor();
@@ -106,7 +112,7 @@ try{
  await page.locator(".qgis-map-region .maplibregl-canvas").waitFor();
  const peer=await context.newPage();peer.setDefaultTimeout(30000);
  await peer.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
- await peer.getByRole("group",{name:"Không gian làm việc"}).waitFor();
+ await workspaceModes(peer).waitFor();
  await peer.locator(".qgis-map-region .maplibregl-canvas").waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click({noWaitAfter:true});
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
@@ -115,13 +121,13 @@ try{
  await page.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
  assert.equal(await modes.getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
  await peer.getByText("Tài khoản bị giới hạn phạm vi GIS hoặc chưa xác minh được quyền.",{exact:true}).waitFor();
- assert.equal(await peer.getByRole("group",{name:"Không gian làm việc"}).getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
+ assert.equal(await workspaceModes(peer).getByRole("button",{name:/^CAD/}).getAttribute("aria-disabled"),"true");
  console.log("PASS project access revocation invalidates another open tab");
  restricted=false;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await peer.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await modes.getByRole("button",{name:"CAD",exact:true}).waitFor();
  await modes.getByRole("button",{name:"CAD",exact:true}).click();
  await page.getByRole("heading",{name:"Kho bản vẽ CAD của dự án"}).waitFor();
- await peer.getByRole("group",{name:"Không gian làm việc"}).getByRole("button",{name:"CAD",exact:true}).waitFor();
+ await workspaceModes(peer).getByRole("button",{name:"CAD",exact:true}).waitFor();
  await peer.close();
  console.log("PASS permission revocation, explicit restriction and restored access");
  pluginActive=true;await page.goto(process.env.OVG_TEST_URL||"http://127.0.0.1:4187/rewrite/?live=1",{waitUntil:"domcontentloaded"});
@@ -130,7 +136,7 @@ try{
  assert.equal(await page.locator(".maplibregl-canvas").count(),0);
  await modes.getByRole("button",{name:"GIS",exact:true}).click();
  // Open the module workspace through its plugin command before checking its tabs.
- await page.getByRole("button",{name:"Plugin",exact:true}).click();
+ await page.getByTestId("gis-ribbon").getByRole("button",{name:"Plugin",exact:true}).click();
  await page.getByRole("button",{name:/Quản lý.*đánh số nhà/}).click();
  await page.getByRole("menuitemcheckbox",{name:"Mở không gian",exact:true}).click();
  await page.locator(".ovg-plugin-workspace").waitFor({state:"visible"});

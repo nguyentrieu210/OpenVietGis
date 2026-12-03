@@ -68,7 +68,7 @@ async function withStudio(check, {offline = false} = {}) {
 }
 
 async function command(page, value) {
-  await page.keyboard.press("Control+k");
+  await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
   const input = page.getByRole("textbox",{name:"Dòng lệnh GIS"});
   await expect(input).toBeFocused();
   await input.fill(value);
@@ -327,7 +327,7 @@ await withStudio(async page => {
   await expect(create).toHaveCount(0);
   await expect(form.locator("tbody tr")).toHaveCount(2);
   console.log("PASS required attributes on a new point: draft retained across map review, single native create");
-  await page.getByRole("navigation",{name:"Không gian làm việc"}).getByRole("button",{name:"Xử lý ảnh Flycam",exact:true}).click();
+  await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).getByRole("button",{name:"Flycam",exact:true}).click();
   await page.getByRole("button",{name:"Báo cáo kiểm tra độ chính xác"}).click();
   await page.getByText(/Sai số từng điểm.*K02/).click();
   const errors=page.getByRole("table",{name:/Sai số điểm kiểm tra/});
@@ -371,7 +371,7 @@ await withStudio(async page => {
     const occupied=(await invoke("unified_open",{id:second})).handle;
     return {first,second,occupied};
   });
-  const modes=page.getByRole("navigation",{name:"Không gian làm việc"});
+  const modes=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"});
   await modes.getByRole("button",{name:"CAD",exact:true}).click();
   const picker=page.getByRole("dialog",{name:"Mở dự án"});
   const search=picker.getByRole("textbox",{name:"Tìm dự án"});
@@ -416,7 +416,7 @@ await withStudio(async page=>{
       return {id,total:(await invoke("unified_catalog",{handle})).layers.length};
     }finally{await invoke("unified_close",{handle});}
   });
-  await page.getByRole("navigation",{name:"Không gian làm việc"}).getByRole("button",{name:"Plugin",exact:true}).click();
+  await page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"}).getByRole("button",{name:"Plugin",exact:true}).click();
   const market=page.getByRole("region",{name:"Chợ ứng dụng"});
   const catalogSearch=market.getByRole("searchbox",{name:"Tìm ứng dụng"});
   await market.getByRole("tab",{name:"Chưa cài",exact:true}).click();

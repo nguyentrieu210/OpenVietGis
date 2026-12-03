@@ -25,6 +25,7 @@
 .ovg-project-header .studio-workspaces button[aria-pressed="true"] {background:#fff;color:#17384a;border-color:#b9ced8}
 .ovg-project-header .studio-workspaces button:disabled {color:#b0c1cb}
 .ovg-offline-project {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ovg-workspace-navigation {display:flex;flex-wrap:wrap;gap:var(--ovg-ui-toolbar-gap,4px)}
 @media(max-width:900px){
  .ovg-workbench-frame > .top.ovg-project-header {gap:6px}
  .ovg-project-header .brand-wordmark small {display:none}

@@ -105,8 +105,7 @@ const FORBIDDEN_MARKERS: [(&str, &str); 10] = [
     ("customrolebuilder", "custom-role builder"),
     ("publicsharelink", "public/anonymous sharing"),
 ];
-const RENDERER_OWNERS: [&str; 14] = [
-    "apps/frontend-lab/src/App.tsx",
+const RENDERER_OWNERS: [&str; 13] = [
     "apps/web-next/src/desktop/FrameProbePanel.tsx",
     "apps/web-next/src/desktop/LocalWorkbench.tsx",
     "apps/web-next/src/desktop/ManagedCandidateWorkbench.tsx",
@@ -128,8 +127,7 @@ const RENDERER_MANIFESTS: [&str; 5] = [
     "apps/web-next/tsconfig.json",
     "packages/spatial-workspace/package.json",
 ];
-const RENDERER_MENTIONS: [&str; 12] = [
-    "apps/frontend-lab/src/FeatureMap.tsx",
+const RENDERER_MENTIONS: [&str; 11] = [
     "apps/frontend-lab/src/ProtectedPages.tsx",
     "apps/web-next/src/desktop/DesktopCesiumPanel.tsx",
     "apps/web-next/src/desktop/LocalTilesPanel.tsx",
@@ -154,7 +152,6 @@ fn retained_marker_owners(marker: &str) -> &'static [&'static str] {
         "house-number" => &["apps/api-rust/Cargo.toml"],
         "house_number" => &[
             "apps/web-next/src/AppMarket.tsx",
-            "apps/web-next/src/public-site/PluginMarketplace.tsx",
             "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-expected.json",
             "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-request.json",
         ],

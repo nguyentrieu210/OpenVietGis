@@ -1,3 +1,4 @@
+import type {WorkbenchProject} from "../../../workbench-contract";
 import {
   ApiError, getCurrentUser, getEffectivePermissions,
   cancelProcessingJob,
@@ -52,9 +53,12 @@ function algorithmLabel(id: string): string {
 
 export function ProcessingWorkbenchPage() {
   const { organizationId = "", projectId = "" } = useParams();
-  const qc = useQueryClient();
   const [search] = useSearchParams();
-  const requested = search.get("algorithm");
+  return <ProcessingWorkbenchPanel organizationId={organizationId} projectId={projectId} algorithm={search.get("algorithm")}/>;
+}
+
+export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: requested}: WorkbenchProject & {algorithm?: string | null}) {
+  const qc = useQueryClient();
   const [algo, setAlgo] = useState<Algorithm>(supportedAlgorithm(requested)?requested:"buffer");
   const [inputLayerId, setInputLayerId] = useState("");
   const [overlayLayerId, setOverlayLayerId] = useState("");

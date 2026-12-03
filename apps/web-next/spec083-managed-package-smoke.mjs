@@ -51,7 +51,7 @@ async function withStudio(check){
   const page=context.pages().find(p=>/^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(p.url()));
   await page.locator(".studio-home").waitFor();
   // Invoke the real registered command through the shared command palette.
-  await page.keyboard.press("Control+k");
+  await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
   const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
   await input.fill("HELP.DIAGNOSTICS");
   await expect(page.getByRole("listbox",{name:"Lệnh khả dụng"}).getByRole("button",{name:/^HELP\.DIAGNOSTICS /})).toBeEnabled();
@@ -118,7 +118,7 @@ await withStudio(async(page,workbench)=>{
  // Switching the diagnostics drawer must keep the single checkpoint owner.
  await page.locator(".studio-diagnostics").getByRole("button",{name:"Đóng",exact:true}).click();
  await expect(workbench).not.toBeVisible();
- await page.keyboard.press("Control+k");
+ await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
  const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill("HELP.DIAGNOSTICS");await input.press("Enter");
  await expect(props).toHaveValue(partial);
  await expect(camera).toHaveText(savedCaption);

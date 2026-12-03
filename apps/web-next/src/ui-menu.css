@@ -6,7 +6,7 @@
 }
 .core-ribbon-menu.core-ribbon-menu-fixed{display:flex;flex-direction:column;width:min(420px,calc(100vw - 16px));overflow:hidden}
 .core-ribbon-menu.core-ribbon-menu-fixed.is-dropdown{width:min(340px,calc(100vw - 16px))}
-.core-ribbon-menu-fixed>header,.core-ribbon-menu.is-dropdown>.core-menu-search{display:none}
+.core-ribbon-menu-fixed>header{display:none}
 .core-ribbon-menu-fixed .core-menu-search{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--ovg-ui-line)}
 .core-ribbon-menu-fixed .core-menu-search input{min-width:0;flex:1 1 180px;box-sizing:border-box;padding:6px 8px;min-height:30px;border:1px solid var(--ovg-ui-line);border-radius:4px;background:var(--ovg-ui-panel);color:var(--ovg-ui-ink)}
 .core-ribbon-menu-fixed .core-menu-search small{font-size:11px;color:var(--ovg-ui-muted)}

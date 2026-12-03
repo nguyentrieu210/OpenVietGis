@@ -1,3 +1,5 @@
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 import {isDomainStudioRequest} from "./smoke-domain-chunk.mjs";
@@ -76,5 +78,5 @@ try{
  assert.equal(await settings.getByLabel("Dung sai snapping "+layerName,{exact:true}).inputValue(),"15");
  await settings.getByRole("button",{name:"Xong",exact:true}).click();
  console.log("PASS scoped pixel and projected snapping preferences persist independently across reload (synthetic)");
- await page.screenshot({path:"/tmp/ovg-core-toolkit-smoke.png"});assert.equal(errors.length,0,errors.join("\n"));console.log("PASS command, measurement, layer visibility, map save, create feature, edit toggle, layout designer, and 11 workbench commands");
+ await page.screenshot({path:join(tmpdir(), "ovg-core-toolkit-smoke.png")});assert.equal(errors.length,0,errors.join("\n"));console.log("PASS command, measurement, layer visibility, map save, create feature, edit toggle, layout designer, and 11 workbench commands");
 }finally{await browser.close()}
