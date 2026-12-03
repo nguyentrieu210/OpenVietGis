@@ -32,8 +32,8 @@ try{
   else if(p.endsWith("/access/mine"))body={restricted};
   else if(p.endsWith("/sources/source1/changesets")){historyReads++;body={items:[{id:"change1",source_id:"source1",status:"committed",base_content_revision:"a".repeat(64),resulting_content_revision:"c".repeat(64),operation_count:1}]};}
   else if(p.endsWith("/changesets/change1"))body={id:"change1",source_id:"source1",operations:[{op_type:"update",feature_id:"f0"}]};
-  else if(p.endsWith("/layer1/features/f0")){detailReads++;const f=features(1)[0];f.attributes.name="Điểm đã đồng bộ";body={context:{source_id:"source1",project_id:pid,layer_id:"layer1",content_revision:"c".repeat(64),response_crs:{code:4326}},feature:f};}
-  else if(p.endsWith("/features")){fullReads++;const part=p.includes("layer2")?2:1;body={context:{source_id:"source"+part,project_id:pid,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
+  else if(p.endsWith("/layer1/features/f0")){detailReads++;const f=features(1)[0];f.attributes.name="Điểm đã đồng bộ";body={context:{organization_id:org,source_id:"source1",project_id:pid,layer_id:"layer1",content_revision:"c".repeat(64),schema_revision:"b".repeat(64),geometry_included:true,response_crs:{code:4326}},feature:f};}
+  else if(p.endsWith("/features")){fullReads++;const part=p.includes("layer2")?2:1;body={context:{organization_id:org,source_id:"source"+part,layer_id:"layer"+part,project_id:pid,content_revision:layer(part).source.content_revision,schema_revision:layer(part).source.schema_revision,geometry_included:true,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
   else return route.fulfill({status:404,json:{}});
   return route.fulfill({json:body});
  });

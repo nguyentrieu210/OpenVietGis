@@ -7,14 +7,14 @@ const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-a
 try{
  const page=await browser.newPage({viewport:{width:1380,height:900}}),errors=[],external=[],requests=[];
  await page.addInitScript(()=>{localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1")});
- let restricted=false;
+ let restricted=false;const api=[],logs=[];page.on("console",m=>logs.push(m.type()+" "+m.text().slice(0,200)));
  const org="fixture-org",pid="fixture-project",id="tileset-fixture",region=[-.00003,-.00003,.00003,.00003,-1,50],transform=[0,1,0,0,0,0,1,0,1,0,0,0,6378137,0,0,1];
  const record={id,name:"Native Cesium tiles",byte_size:1000,tile_count:2,created_at:"2026-01-01"};
  const manifest={asset:{version:"1.1"},geometricError:20,root:{boundingVolume:{region},geometricError:10,refine:"REPLACE",transform,content:{uri:"coarse.glb"},children:[{boundingVolume:{region},geometricError:0,content:{uri:"detail.glb"}}]}};
  page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="warning"&&m.text().includes("Cesium tile failed"))console.log(m.text().slice(0,400))});
  await page.route("**/*",route=>{const url=new URL(route.request().url());if(url.hostname==="tile.openstreetmap.org"||/^mt[0-3]\.google\.com$/.test(url.hostname))return route.fulfill({status:404,body:""});if(url.hostname!=="127.0.0.1"){external.push(url.hostname);return route.abort()}return route.continue()});
  await page.route("**/api/v1/**",async route=>{
-  const path=new URL(route.request().url()).pathname;let body;
+  const path=new URL(route.request().url()).pathname;api.push(path);let body;
   if(path.endsWith("/me"))body={id:"fixture",display_name:"Tiles Test",status:"active"};
   else if(path.endsWith("/auth/providers"))body=[];
   else if(path.endsWith("/auth/csrf"))body={token:"fixture-csrf"};
@@ -38,7 +38,7 @@ try{
  await page.getByLabel("Bộ dữ liệu").selectOption(id);
  await page.locator(".ovg-map-3d-options").evaluate(e=>e.open=false);await modes.getByRole("button",{name:"Địa cầu",exact:true}).click();
  const canvas=page.locator('[data-ovg3d-engine="cesium-tiles"] canvas');await canvas.waitFor({timeout:60000});
- await page.getByText(/CesiumJS · (3D Tiles sẵn sàng|đã tải nội dung tile)/).waitFor({timeout:30000}).catch(async e=>{console.log("DEBUG",requests,errors,external,await page.locator(".ovg-3d-note").innerText());throw e});
+ await page.getByText(/CesiumJS · (3D Tiles sẵn sàng|đã tải nội dung tile)/).waitFor({timeout:30000}).catch(async e=>{console.log("DEBUG",requests,errors,external,api.filter(p=>p.includes("3d")||p.endsWith(".json")),logs.slice(-15),await page.locator(".ovg-3d-note").innerText());throw e});
  assert.ok(requests.length>0);
  let visible=0;
  for(let i=0;i<10;i++){
