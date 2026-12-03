@@ -58,6 +58,7 @@ jobs:
           cargo test --locked -p ovg-storage --test spec085_identity_migration --test spec085_logout_all -- --ignored
           for suite in spec085_migration_runner spec085_rls_inventory; do
             docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
+            docker compose -f infra/dev/compose.yaml exec -T postgres-test psql -v ON_ERROR_STOP=1 -U openvietgis -d "$suite" -c "CREATE EXTENSION postgis"
             OVG085_TEST_MIGRATION_URL="postgres://openvietgis:openvietgis@127.0.0.1:54330/$suite" \
               cargo test --locked -p ovg-storage --test "$suite" -- --ignored
           done

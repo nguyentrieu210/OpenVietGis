@@ -1733,7 +1733,6 @@ async fn collect_environment_metadata(
                 .and_then(|v| v.parse::<f64>().ok())
         })
         .map(|kib| kib / 1024.0);
-    let (mut pg_version, mut postgis_version) = ("unknown".to_owned(), "unknown".to_owned());
     let probe = async {
         let mut conn = connect(db_url).await?;
         let version = (&mut conn)
@@ -1748,13 +1747,10 @@ async fn collect_environment_metadata(
         let second: String = postgis.try_get(0).map_err(sql_err)?;
         Ok::<(String, String), String>((first, second))
     };
-    match probe.await {
-        Ok((first, second)) => {
-            pg_version = first;
-            postgis_version = second;
-        }
-        Err(error) => pg_version = format!("error: {error}"),
-    }
+    let (pg_version, postgis_version) = match probe.await {
+        Ok(versions) => versions,
+        Err(error) => (format!("error: {error}"), "unknown".to_owned()),
+    };
     let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|text| text.trim().to_owned())
         .or_else(|_| std::env::var("HOSTNAME"))
