@@ -50,6 +50,17 @@ jobs:
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: Migrate legacy accounts to a real Rauthy and roll back
         run: cargo run --locked -q -p ovg-ops -- run-with-test-database node tests/identity/rauthy-trial.mjs
+      - name: Issuer migration, logout, migration runner and RLS tests on real PostGIS
+        env:
+          OVG085_TEST_ISOLATED: "1"
+          OVG085_TEST_RUNTIME_URL: postgres://openvietgis_runtime:openvietgis-runtime-dev@127.0.0.1:54330/openvietgis_test
+        run: |
+          cargo test --locked -p ovg-storage --test spec085_identity_migration --test spec085_logout_all -- --ignored
+          for suite in spec085_migration_runner spec085_rls_inventory; do
+            docker compose -f infra/dev/compose.yaml exec -T postgres-test createdb -U openvietgis "$suite"
+            OVG085_TEST_MIGRATION_URL="postgres://openvietgis:openvietgis@127.0.0.1:54330/$suite" \
+              cargo test --locked -p ovg-storage --test "$suite" -- --ignored
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
