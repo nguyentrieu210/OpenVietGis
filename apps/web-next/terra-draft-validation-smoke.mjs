@@ -6,7 +6,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"Polygon":"Point",dimensions:"XY",fields:[{name:"name",type:"text",nullable:false}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"Polygon":"Point",coordinates:part===2?[[[106.6,10.65],[106.601,10.65],[106.601,10.651],[106.6,10.65]]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
- let active=false,pluginCalls=0,chunkCalls=0,mapSavePayload,commits=[],engineRequests=0;
+ let active=false,pluginCalls=0,chunkCalls=0,mapSavePayload,commits=[],engineRequests=0;const unmocked=[];
  page.on("request",r=>{if(r.url().includes("TerraDraftValidation-"))engineRequests++;if(/\/assets\/studio-[^/]+\.js/.test(r.url()))chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();let body;
@@ -28,11 +28,13 @@ try{
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/areas")||p.endsWith("/routes")||p.endsWith("/rules")||p.endsWith("/buildings")){pluginCalls++;body={items:[]};}
   else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{source_id:"source"+part,project_id:pid,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
-  else return route.fulfill({status:404,json:{}});
+  else{unmocked.push(method+" "+p);return route.fulfill({status:404,json:{}})}
   return route.fulfill({json:body});
  });
  await page.goto(url,{waitUntil:"domcontentloaded"});
- await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000});
+ await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000}).catch(async e=>{console.error("unmocked:",unmocked,"
+page errors:",errors,"
+body:",(await page.locator("body").innerText()).slice(0,1500));throw e});
  assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
  assert.equal(await page.locator(".live-left label.live-layer").count(),2);
