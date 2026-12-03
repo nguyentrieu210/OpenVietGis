@@ -120,7 +120,13 @@ fn native_worker_resumes_after_restart_without_loss_or_duplicates() {
     let sequences: Vec<i64> = sent
         .borrow()
         .iter()
-        .map(|body| parse(body).unwrap().get("sequence").and_then(J::as_i64).unwrap())
+        .map(|body| {
+            parse(body)
+                .unwrap()
+                .get("sequence")
+                .and_then(J::as_i64)
+                .unwrap()
+        })
         .collect();
     assert_eq!(sequences, vec![3, 6, 9]);
     assert_eq!(worker.poll(&mut page).unwrap(), 0);
@@ -251,7 +257,10 @@ fn signature_matches_independent_hmac_and_empty_initial_feed_is_tolerated() {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    assert_eq!(signature(b"key", "123", b"{}"), format!("sha256={expected}"));
+    assert_eq!(
+        signature(b"key", "123", b"{}"),
+        format!("sha256={expected}")
+    );
 
     let relay = Relay::new(Connection::open_in_memory().unwrap(), &uid(999)).unwrap();
     let feed: RefCell<J> = RefCell::new(feed_page(vec![], None));

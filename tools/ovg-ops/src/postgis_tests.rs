@@ -131,7 +131,13 @@ pub const SUITES: &[Suite] = &[
         prefix: P085,
         derived: &[("RUNTIME_URL", Source::Runtime)],
         fixtures: &[
-            "ORG", "PROJECT", "SOURCE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
+            "ORG",
+            "PROJECT",
+            "SOURCE",
+            "SCHEMA",
+            "ACTOR_A",
+            "ACTOR_B",
+            "SESSION_A",
             "SESSION_B",
         ],
     },
@@ -142,8 +148,16 @@ pub const SUITES: &[Suite] = &[
         prefix: P085,
         derived: &[("RUNTIME_URL", Source::Runtime)],
         fixtures: &[
-            "ORG", "PROJECT", "SOURCE", "SCHEMA", "ACTOR_A", "ACTOR_B", "SESSION_A",
-            "SESSION_B", "OUTSIDER", "OUTSIDER_SESSION",
+            "ORG",
+            "PROJECT",
+            "SOURCE",
+            "SCHEMA",
+            "ACTOR_A",
+            "ACTOR_B",
+            "SESSION_A",
+            "SESSION_B",
+            "OUTSIDER",
+            "OUTSIDER_SESSION",
         ],
     },
     Suite {
@@ -183,8 +197,17 @@ pub const SUITES: &[Suite] = &[
         package: API,
         test: "house_numbering_integration",
         prefix: "OVG_HN_TEST_",
-        derived: &[("RUNTIME_URL", Source::Runtime), ("ADMIN_URL", Source::Owner)],
-        fixtures: &["ORG", "PROJECT", "OWNER_COOKIE", "MEMBER_COOKIE", "OUTSIDER_COOKIE"],
+        derived: &[
+            ("RUNTIME_URL", Source::Runtime),
+            ("ADMIN_URL", Source::Owner),
+        ],
+        fixtures: &[
+            "ORG",
+            "PROJECT",
+            "OWNER_COOKIE",
+            "MEMBER_COOKIE",
+            "OUTSIDER_COOKIE",
+        ],
     },
 ];
 
@@ -314,13 +337,24 @@ fn select(only: Option<&str>) -> Result<Vec<&'static Suite>, String> {
         return Ok(SUITES.iter().collect());
     };
     let mut chosen = Vec::new();
-    for name in only.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-        let suite = SUITES.iter().find(|suite| suite.name == name).ok_or_else(|| {
-            format!(
-                "unknown suite {name}; known: {}",
-                SUITES.iter().map(|suite| suite.name).collect::<Vec<_>>().join(", ")
-            )
-        })?;
+    for name in only
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        let suite = SUITES
+            .iter()
+            .find(|suite| suite.name == name)
+            .ok_or_else(|| {
+                format!(
+                    "unknown suite {name}; known: {}",
+                    SUITES
+                        .iter()
+                        .map(|suite| suite.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
         if !chosen.iter().any(|known: &&Suite| known.name == name) {
             chosen.push(suite);
         }
@@ -348,9 +382,12 @@ fn run_inner(rest: &[String]) -> Result<i32, String> {
     let scratch = parsed.opt("scratch-url");
     let mut scratch_url = None;
     if let Some(url) = scratch.filter(|_| {
-        suites
-            .iter()
-            .any(|suite| suite.derived.iter().any(|(_, source)| *source == Source::Scratch))
+        suites.iter().any(|suite| {
+            suite
+                .derived
+                .iter()
+                .any(|(_, source)| *source == Source::Scratch)
+        })
     }) {
         let parsed_url = parse_url(url)?;
         assert_no_libpq_overrides("scratch tests", &parsed_url, &get)?;
@@ -391,9 +428,12 @@ fn run_inner(rest: &[String]) -> Result<i32, String> {
         return Ok(0);
     }
     if let Some(url) = scratch_url.as_ref().filter(|_| {
-        ready
-            .iter()
-            .any(|plan| plan.suite.derived.iter().any(|(_, source)| *source == Source::Scratch))
+        ready.iter().any(|plan| {
+            plan.suite
+                .derived
+                .iter()
+                .any(|(_, source)| *source == Source::Scratch)
+        })
     }) {
         assert_scratch_empty(url)?;
     }
@@ -474,9 +514,10 @@ mod tests {
         for suite in SUITES {
             assert!(suite.prefix == "OVG085_TEST_" || suite.prefix == "OVG_HN_TEST_");
             assert!(suite.test == suite.name || suite.test == format!("spec085_{}", suite.name));
-            assert!(suite.fixtures.iter().all(|name| name
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b == b'_')));
+            assert!(suite
+                .fixtures
+                .iter()
+                .all(|name| name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')));
         }
         // the test files exist (a renamed or deleted suite must be noticed here)
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -495,7 +536,10 @@ mod tests {
     #[test]
     fn isolated_and_urls_are_derived_from_the_validated_database_not_the_caller() {
         let caller = map(&[
-            ("OVG085_TEST_RUNTIME_URL", "postgresql://u:p@live.example.com/customer"),
+            (
+                "OVG085_TEST_RUNTIME_URL",
+                "postgresql://u:p@live.example.com/customer",
+            ),
             ("OVG085_TEST_ISOLATED", "0"),
         ]);
         let plan = plan(suite("logout_all"), &validated(), &caller, None);
@@ -517,7 +561,12 @@ mod tests {
             ("OVG_HN_TEST_OWNER_COOKIE", "ovg_session=secret-cookie"),
             ("OVG085_TEST_ORG", "not-for-this-suite"),
         ]);
-        let plan = plan(suite("house_numbering_integration"), &validated(), &caller, None);
+        let plan = plan(
+            suite("house_numbering_integration"),
+            &validated(),
+            &caller,
+            None,
+        );
         assert_eq!(
             plan.missing,
             [
@@ -526,8 +575,14 @@ mod tests {
                 "OVG_HN_TEST_OUTSIDER_COOKIE"
             ]
         );
-        assert!(plan.missing.iter().all(|entry| !entry.contains("secret-cookie")));
-        assert_eq!(plan.env["OVG_HN_TEST_OWNER_COOKIE"], "ovg_session=secret-cookie");
+        assert!(plan
+            .missing
+            .iter()
+            .all(|entry| !entry.contains("secret-cookie")));
+        assert_eq!(
+            plan.env["OVG_HN_TEST_OWNER_COOKIE"],
+            "ovg_session=secret-cookie"
+        );
         assert!(!plan.env.contains_key("OVG085_TEST_ORG"));
         assert_eq!(
             plan.env["OVG_HN_TEST_ADMIN_URL"],
@@ -537,8 +592,16 @@ mod tests {
 
     #[test]
     fn scratch_suites_need_a_scratch_url_and_get_it_for_both_variables() {
-        let none = plan(suite("migration_runner"), &validated(), &BTreeMap::new(), None);
-        assert_eq!(none.missing, ["--scratch-url (an ovg085_scratch_<name> database)"]);
+        let none = plan(
+            suite("migration_runner"),
+            &validated(),
+            &BTreeMap::new(),
+            None,
+        );
+        assert_eq!(
+            none.missing,
+            ["--scratch-url (an ovg085_scratch_<name> database)"]
+        );
         let url = "postgresql://owner:pw@127.0.0.1:54330/ovg085_scratch_runner";
         let caller = map(&[
             ("OVG085_TEST_ORG", "o"),
@@ -564,10 +627,22 @@ mod tests {
         let mut broken = validated();
         broken.remove("OPENVIETGIS_RUNTIME_DATABASE_URL");
         broken.remove("OPENVIETGIS_MIGRATION_DATABASE_URL");
-        let plan = plan(suite("project_publish"), &broken, &BTreeMap::new(), Some("postgresql://o:p@localhost:54330/ovg085_scratch_x"));
-        assert!(plan.missing.contains(&"runtime URL of the validated test database".to_owned()));
-        assert!(plan.missing.contains(&"owner URL of the validated test database".to_owned()));
-        assert!(!plan.missing.iter().any(|entry| entry.starts_with("--scratch-url")));
+        let plan = plan(
+            suite("project_publish"),
+            &broken,
+            &BTreeMap::new(),
+            Some("postgresql://o:p@localhost:54330/ovg085_scratch_x"),
+        );
+        assert!(plan
+            .missing
+            .contains(&"runtime URL of the validated test database".to_owned()));
+        assert!(plan
+            .missing
+            .contains(&"owner URL of the validated test database".to_owned()));
+        assert!(!plan
+            .missing
+            .iter()
+            .any(|entry| entry.starts_with("--scratch-url")));
     }
 
     #[test]
@@ -598,7 +673,12 @@ mod tests {
             ("PATH", "/usr/bin"),
         ]);
         let removed = removals(&caller);
-        for key in ["PGHOST", "PGPASSWORD", "OVG_ALLOW_DESTRUCTIVE_RESET", "OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI"] {
+        for key in [
+            "PGHOST",
+            "PGPASSWORD",
+            "OVG_ALLOW_DESTRUCTIVE_RESET",
+            "OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI",
+        ] {
             assert!(removed.contains(&key.to_owned()), "{key}");
         }
         assert!(!removed.contains(&"PATH".to_owned()));
@@ -607,7 +687,10 @@ mod tests {
     #[test]
     fn select_validates_suite_names() {
         assert_eq!(select(None).unwrap().len(), SUITES.len());
-        assert_eq!(select(Some("regions, logout_all,regions")).unwrap().len(), 2);
+        assert_eq!(
+            select(Some("regions, logout_all,regions")).unwrap().len(),
+            2
+        );
         assert!(matches!(select(Some("nope")), Err(reason) if reason.contains("known: regions")));
         assert!(select(Some(" , ")).is_err());
     }
@@ -623,9 +706,18 @@ mod tests {
         };
         let ok = parse_url("postgresql://o:p@localhost:54330/ovg085_scratch_runner").unwrap();
         assert!(assert_scratch_destructive_allowed(&ok, &get(None, None)).is_err());
-        assert!(assert_scratch_destructive_allowed(&ok, &get(Some("ovg085_scratch_runner@54329"), None)).is_err());
-        assert_scratch_destructive_allowed(&ok, &get(Some("ovg085_scratch_runner@54330"), None)).unwrap();
-        assert!(assert_scratch_destructive_allowed(&ok, &get(Some("ovg085_scratch_runner@54330"), Some("true"))).is_err());
+        assert!(assert_scratch_destructive_allowed(
+            &ok,
+            &get(Some("ovg085_scratch_runner@54329"), None)
+        )
+        .is_err());
+        assert_scratch_destructive_allowed(&ok, &get(Some("ovg085_scratch_runner@54330"), None))
+            .unwrap();
+        assert!(assert_scratch_destructive_allowed(
+            &ok,
+            &get(Some("ovg085_scratch_runner@54330"), Some("true"))
+        )
+        .is_err());
         for bad in [
             "postgresql://o:p@localhost:5433/ovg085_scratch_runner",
             "postgresql://o:p@localhost:54330/openvietgis_test",
@@ -637,7 +729,10 @@ mod tests {
         ] {
             let url = parse_url(bad).unwrap();
             let confirm = get(Some("ovg085_scratch_runner@54330"), None);
-            assert!(assert_scratch_destructive_allowed(&url, &confirm).is_err(), "{bad}");
+            assert!(
+                assert_scratch_destructive_allowed(&url, &confirm).is_err(),
+                "{bad}"
+            );
         }
     }
 }

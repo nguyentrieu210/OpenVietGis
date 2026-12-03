@@ -58,7 +58,8 @@ impl AdmittedGuest {
 /// its bytes. Only read commands, confirmed by a human, are admissible.
 pub fn admit(a: &GuestAdmission<'_>) -> Result<AdmittedGuest, AppError> {
     let denied = || AppError::forbidden("plugin guest not admitted");
-    let unsupported = || AppError::validation("INVALID_PLUGIN_RUNTIME", "unsupported guest profile");
+    let unsupported =
+        || AppError::validation("INVALID_PLUGIN_RUNTIME", "unsupported guest profile");
     let envelope = a.bundle.envelope;
     let wasm = a.bundle.contribution;
     if wasm.len() > MAX_GUEST_BYTES

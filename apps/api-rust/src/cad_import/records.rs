@@ -1022,7 +1022,10 @@ fn model_block_entities<'a>(
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
         if !REGISTERED.contains(&kind)
-            || matches!(kind, "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND" | "VIEWPORT")
+            || matches!(
+                kind,
+                "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND" | "VIEWPORT"
+            )
             || (kind == "INSERT" && integer(rec, 66, 0)? != 0)
         {
             return Err(CadError::Compatibility);

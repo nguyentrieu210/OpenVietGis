@@ -1215,8 +1215,14 @@ mod tests {
             let spec = load_document(&root.join(format!("contracts/openapi/{name}-api.yaml")))
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
             let paths = spec.get("paths").and_then(J::as_object).map_or(0, Vec::len);
-            assert!(paths >= at_least, "{name}: {paths} paths, expected at least {at_least}");
-            assert_eq!(validate_spec(&spec, &root.join("contracts/openapi")), Vec::<String>::new());
+            assert!(
+                paths >= at_least,
+                "{name}: {paths} paths, expected at least {at_least}"
+            );
+            assert_eq!(
+                validate_spec(&spec, &root.join("contracts/openapi")),
+                Vec::<String>::new()
+            );
         }
     }
 
@@ -1232,7 +1238,10 @@ d: Submits branch-merge-{branch_id}-{draft_revision}. Retrying is safe.
         )
         .unwrap();
         let r = doc.get("r").unwrap();
-        assert_eq!(r.get("description").and_then(J::as_str), Some("Up to 200 branches"));
+        assert_eq!(
+            r.get("description").and_then(J::as_str),
+            Some("Up to 200 branches")
+        );
         assert_eq!(r.get("newest first"), Some(&J::Null));
         assert!(r.get("content").and_then(|c| c.get("a")).is_some());
         assert_eq!(

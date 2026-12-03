@@ -565,7 +565,7 @@ fn step(
                     Err(Error::Unsupported)
                 } else {
                     Err(Error::Failed)
-                }
+                };
             }
             Ok(None) => {}
             Err(e) => break Err(Error::Io(e)),

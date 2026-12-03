@@ -1330,9 +1330,12 @@ mod tests {
         let up = "-- revision: x\n-- down_revision: none\nSELECT 1;\n";
         let down = "-- revision: x\nSELECT 2;\n";
         let lf = Revision::parse("x", up, down).unwrap();
-        let crlf = Revision::parse("x", &up.replace('\n', "\r\n"), &down.replace('\n', "\r\n"))
-            .unwrap();
-        assert_eq!((&lf.up_sha256, &lf.down_sha256), (&crlf.up_sha256, &crlf.down_sha256));
+        let crlf =
+            Revision::parse("x", &up.replace('\n', "\r\n"), &down.replace('\n', "\r\n")).unwrap();
+        assert_eq!(
+            (&lf.up_sha256, &lf.down_sha256),
+            (&crlf.up_sha256, &crlf.down_sha256)
+        );
         assert_eq!(lf.up_sql, crlf.up_sql);
     }
 
@@ -1633,7 +1636,12 @@ mod tests {
     #[test]
     fn dev_test_relaxation_needs_the_local_dev_compose_target() {
         let policy = |environment: Option<&str>, url: &str, allow: Option<&str>| {
-            Policy::new(environment.map(str::to_owned), url, allow.map(str::to_owned)).unwrap()
+            Policy::new(
+                environment.map(str::to_owned),
+                url,
+                allow.map(str::to_owned),
+            )
+            .unwrap()
         };
         // The compose table, on the loopback names, with the exact dev/test environment.
         for url in [
@@ -1670,15 +1678,13 @@ mod tests {
             assert!(refused.authorize_destructive().is_err(), "{url}");
         }
         let name = "openvietgis_test";
-        assert!(
-            policy(
-                Some("test"),
-                "postgresql://o:pw@db.example.com:54330/openvietgis_test",
-                Some(name)
-            )
-            .authorize_destructive()
-            .is_ok()
-        );
+        assert!(policy(
+            Some("test"),
+            "postgresql://o:pw@db.example.com:54330/openvietgis_test",
+            Some(name)
+        )
+        .authorize_destructive()
+        .is_ok());
         // Wrong port, default port, no port, or a database on the other compose port.
         for url in [
             "postgresql://o:pw@localhost:5432/openvietgis_test",
@@ -1688,7 +1694,9 @@ mod tests {
             "postgresql://o:pw@localhost:54330/ovg_live",
         ] {
             assert!(
-                policy(Some("test"), url, None).authorize_destructive().is_err(),
+                policy(Some("test"), url, None)
+                    .authorize_destructive()
+                    .is_err(),
                 "{url}"
             );
         }

@@ -2906,9 +2906,7 @@ const USAGE: &str = "usage: ovg-ops bench-runner [--target-url URL] [--target-la
 
 fn parse_config(rest: &[String]) -> Result<Config, String> {
     // `args::Args` exposes no flag lookup outside tests, so the boolean flags are peeled off here.
-    let is_flag = |item: &String| {
-        matches!(item.as_str(), "--spawn-isolated" | "--skip-seed")
-    };
+    let is_flag = |item: &String| matches!(item.as_str(), "--spawn-isolated" | "--skip-seed");
     let spawn = rest.iter().any(|item| item == "--spawn-isolated");
     let skip_seed = rest.iter().any(|item| item == "--skip-seed");
     let remaining: Vec<String> = rest.iter().filter(|item| !is_flag(item)).cloned().collect();

@@ -23,8 +23,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str =
-    "usage: ovg-ops bench-e16-mcp --baseline SRC --candidate SRC [--count N]";
+const USAGE: &str = "usage: ovg-ops bench-e16-mcp --baseline SRC --candidate SRC [--count N]";
 const FALLBACK_NOTE: &str = "OVG_MCP_BENCH_BASELINE_BIN is not set: both labels measure the current ovg-mcp-bench build, so this is not a baseline comparison";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,16 +65,18 @@ fn baseline_runner(
     environment: &BTreeMap<String, String>,
     candidate: &Runner,
 ) -> Result<(Runner, bool), String> {
-    Ok(match env_executable(environment, "OVG_MCP_BENCH_BASELINE_BIN")? {
-        Some(program) => (
-            Runner {
-                program,
-                prefix: Vec::new(),
-            },
-            false,
-        ),
-        None => (candidate.clone(), true),
-    })
+    Ok(
+        match env_executable(environment, "OVG_MCP_BENCH_BASELINE_BIN")? {
+            Some(program) => (
+                Runner {
+                    program,
+                    prefix: Vec::new(),
+                },
+                false,
+            ),
+            None => (candidate.clone(), true),
+        },
+    )
 }
 
 fn run_worker(runner: &Runner, root: &Path, source: &str, count: u32) -> Result<J, String> {

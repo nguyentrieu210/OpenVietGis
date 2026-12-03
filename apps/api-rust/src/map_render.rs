@@ -215,11 +215,13 @@ async fn vector_tile(
                 }
             }
             TileCacheLookup::Bypass => {
-                let (body, complete) = read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
+                let (body, complete) =
+                    read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
                 return Ok(tile_response(body.into(), complete, encoding));
             }
             TileCacheLookup::Leader(lease) => {
-                let (body, complete) = read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
+                let (body, complete) =
+                    read_tile(read, layer_id, &pins, [z, x, y], encoding).await?;
                 let value = lease.finish(body, complete);
                 return Ok(tile_response(value.body, value.complete, encoding));
             }

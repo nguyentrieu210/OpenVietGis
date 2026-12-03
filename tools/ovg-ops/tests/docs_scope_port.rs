@@ -20,7 +20,10 @@ fn scope(dir: &Path) -> Vec<String> {
         .collect();
     if violations.is_empty() {
         assert_eq!(result.status.code(), Some(0), "{stdout}");
-        assert_eq!(stdout, "Accepted runtime scope and MapEngine boundary: OK\n");
+        assert_eq!(
+            stdout,
+            "Accepted runtime scope and MapEngine boundary: OK\n"
+        );
     } else {
         assert_eq!(result.status.code(), Some(1), "{stdout}");
     }
@@ -37,7 +40,10 @@ fn required_documentation_navigation_is_complete() {
 #[test]
 fn scope_checker_accepts_product_neutral_runtime() {
     let dir = scratch("scope-neutral");
-    write(&dir.join("apps/api/neutral.py"), "class Organization: pass\n");
+    write(
+        &dir.join("apps/api/neutral.py"),
+        "class Organization: pass\n",
+    );
     assert!(scope(&dir).is_empty());
 }
 
@@ -93,7 +99,10 @@ fn business_map_ui_cannot_import_renderer_types_or_dynamic_api() {
 fn studio_renderer_adapter_is_narrowly_scoped() {
     let dir = scratch("scope-studio");
     let src = dir.join("apps/web-next/src");
-    write(&src.join("map-surface.ts"), "export { Map } from \"maplibre-gl\";");
+    write(
+        &src.join("map-surface.ts"),
+        "export { Map } from \"maplibre-gl\";",
+    );
     write(
         &src.join("MapWorkspace.tsx"),
         "import { Map } from \"./map-surface\";",
@@ -165,18 +174,33 @@ fn r031_adapter_allowlist_is_narrow() {
     write(&workspace, "import \"maplibre-gl\";");
     write(&cesium, "import \"maplibre-gl\";");
     assert_eq!(scope(&dir).len(), 2);
-    write(&web.join("src/TerraDraftValidation.ts"), "import \"house-number\";");
+    write(
+        &web.join("src/TerraDraftValidation.ts"),
+        "import \"house-number\";",
+    );
     assert_eq!(scope(&dir).len(), 3);
 }
 
 #[test]
 fn hybrid_retained_marker_allowlist_is_path_specific() {
     let dir = scratch("scope-hybrid");
-    write(&dir.join("apps/api-rust/Cargo.toml"), "house-numbering = []");
+    write(
+        &dir.join("apps/api-rust/Cargo.toml"),
+        "house-numbering = []",
+    );
     let web = dir.join("apps/web-next/src");
-    write(&web.join("AppMarket.tsx"), "const module = \"house_numbering\";");
-    write(&web.join("DsmPanes.tsx"), "const example = \"/geoserver/wfs\";");
-    write(&web.join("LiveApp.tsx"), "import { Map } from \"maplibre-gl\";");
+    write(
+        &web.join("AppMarket.tsx"),
+        "const module = \"house_numbering\";",
+    );
+    write(
+        &web.join("DsmPanes.tsx"),
+        "const example = \"/geoserver/wfs\";",
+    );
+    write(
+        &web.join("LiveApp.tsx"),
+        "import { Map } from \"maplibre-gl\";",
+    );
     assert!(scope(&dir).is_empty());
 
     write(

@@ -515,9 +515,7 @@ impl ProjectRead<'_> {
         let counts = "summary.n,summary.valid,(SELECT count(*) FROM candidate) AS candidates,
           (SELECT count(*) FROM prefix) AS included";
         let projection = if records {
-            format!(
-                "SELECT {counts},{TILE_RECORD_COLUMNS} FROM summary {TILE_RECORD_JOIN}"
-            )
+            format!("SELECT {counts},{TILE_RECORD_COLUMNS} FROM summary {TILE_RECORD_JOIN}")
         } else {
             format!(
                 "SELECT {counts},

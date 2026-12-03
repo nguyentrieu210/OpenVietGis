@@ -2325,11 +2325,20 @@ mod lease_token_tests {
     fn lease_token_is_optional_and_must_be_a_uuid() {
         let base = r#"{"operation_id":"op-1","base_content_revision":"r","operations":[]"#;
         let plain: CommitRequest = serde_json::from_str(&format!("{base}}}")).unwrap();
-        assert!(plain.lease_token.is_none(), "absent keeps the per-actor rule");
+        assert!(
+            plain.lease_token.is_none(),
+            "absent keeps the per-actor rule"
+        );
         let token = "00000000-0000-0000-0000-000000000009";
         let with: CommitRequest =
             serde_json::from_str(&format!(r#"{base},"lease_token":"{token}"}}"#)).unwrap();
-        assert_eq!(with.lease_token.map(|t| t.to_string()).as_deref(), Some(token));
-        assert!(serde_json::from_str::<CommitRequest>(&format!(r#"{base},"lease_token":"x"}}"#)).is_err());
+        assert_eq!(
+            with.lease_token.map(|t| t.to_string()).as_deref(),
+            Some(token)
+        );
+        assert!(
+            serde_json::from_str::<CommitRequest>(&format!(r#"{base},"lease_token":"x"}}"#))
+                .is_err()
+        );
     }
 }

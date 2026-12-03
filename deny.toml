@@ -31,6 +31,15 @@ allow = [
   "Zlib",
 ]
 
+# Permissive licences accepted only for the crates that need them.
+[[licenses.exceptions]]
+crate = "jpeg-encoder"
+allow = ["IJG"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = false
 

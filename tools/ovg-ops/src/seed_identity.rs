@@ -117,7 +117,10 @@ pub fn psql_execute(url: &DbUrl, sql: &str) -> Result<(), String> {
         command.args(["-d", database]);
     }
     // Never let ambient libpq settings (any PG* variable) redirect the write.
-    for key in current.keys().filter(|key| key.to_ascii_uppercase().starts_with("PG")) {
+    for key in current
+        .keys()
+        .filter(|key| key.to_ascii_uppercase().starts_with("PG"))
+    {
         command.env_remove(key);
     }
     if let Some(password) = &url.password {

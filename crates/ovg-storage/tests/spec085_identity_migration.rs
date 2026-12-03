@@ -258,7 +258,8 @@ async fn rollback_rechecks_the_source_link_after_a_concurrent_unlink() {
     assert_eq!(outcome, "unlinked");
 
     let rollback_pool = pool.clone();
-    let task = tokio::spawn(async move { rollback(&rollback_pool, &receipt, operator, &ctx).await });
+    let task =
+        tokio::spawn(async move { rollback(&rollback_pool, &receipt, operator, &ctx).await });
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
@@ -284,7 +285,10 @@ async fn rollback_rechecks_the_source_link_after_a_concurrent_unlink() {
     assert_eq!(report.source_link_missing, [migrated_link]);
     assert!(authenticate_session(&pool, &target_session).await.is_ok());
     assert_eq!(
-        login(&pool, &third, "third-subject", false).await.unwrap().0,
+        login(&pool, &third, "third-subject", false)
+            .await
+            .unwrap()
+            .0,
         original.user_id,
     );
 }

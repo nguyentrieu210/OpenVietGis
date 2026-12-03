@@ -8,6 +8,7 @@ COPY packages/client-sdk/package.json ./packages/client-sdk/package.json
 COPY packages/spatial-workspace/package.json ./packages/spatial-workspace/package.json
 COPY packages/ui-react/package.json ./packages/ui-react/package.json
 COPY apps/web-next/package.json ./apps/web-next/package.json
+COPY apps/frontend-lab/package.json ./apps/frontend-lab/package.json
 COPY modules/house_numbering/frontend/package.json ./modules/house_numbering/frontend/package.json
 RUN pnpm validate:runtime && pnpm install --frozen-lockfile
 COPY packages ./packages

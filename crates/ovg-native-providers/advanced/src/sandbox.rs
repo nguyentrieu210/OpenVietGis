@@ -109,8 +109,7 @@ pub fn run_signed_guest(guest: AdmittedGuest, input: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(feature = "signed-guest-candidate")]
 fn call_guest(store: &mut Store<StoreLimits>, module: &Module, input: &[u8]) -> Result<Vec<u8>> {
-    let instance =
-        Instance::new(&mut *store, module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
+    let instance = Instance::new(&mut *store, module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
     let memory = instance
         .get_memory(&mut *store, "input")
         .ok_or("SANDBOX_ABI")?;

@@ -14,7 +14,9 @@ mod support;
 
 use ovg_pyjson::J;
 use std::collections::BTreeSet;
-use support::{exists, git, json, npm_script_names, read, rel, root, workspace_dirs, yaml, yaml_top, Y};
+use support::{
+    exists, git, json, npm_script_names, read, rel, root, workspace_dirs, yaml, yaml_top, Y,
+};
 
 const WORKFLOWS: &str = ".github/workflows";
 const CONCURRENCY_CANCEL: &str = "${{ github.event_name == 'pull_request' }}";
@@ -56,7 +58,10 @@ fn frontend_dependency_layer_covers_all_workspace_manifests() {
         assert!(before.contains(&format!("COPY {path} ./{path}")), "{path}");
         // An unexpected install hook may require application source.
         for script in npm_script_names(path) {
-            assert!(!install_hooks.contains(&script.as_str()), "{path}: {script}");
+            assert!(
+                !install_hooks.contains(&script.as_str()),
+                "{path}: {script}"
+            );
         }
     }
     assert!(after.contains("COPY apps/web-next ./apps/web-next"));
@@ -76,7 +81,11 @@ fn pr_cancellation_cannot_cancel_main_or_manual_runs() {
         "qgis-connector.yml",
     ] {
         let policy = yaml_top(&workflow(name), "concurrency");
-        assert_eq!(policy["cancel-in-progress"].s(), CONCURRENCY_CANCEL, "{name}");
+        assert_eq!(
+            policy["cancel-in-progress"].s(),
+            CONCURRENCY_CANCEL,
+            "{name}"
+        );
         let group = policy["group"].s();
         assert!(group.contains("github.workflow"), "{name}");
         assert!(group.contains("github.event_name"), "{name}");
@@ -94,7 +103,9 @@ fn mcp_contract_changes_trigger_both_parity_implementations() {
     assert!(triggers["push"]["branches"].strs().contains(&"main"));
     for event in ["push", "pull_request"] {
         assert!(
-            triggers[event]["paths"].strs().contains(&"apps/mcp-rust/contracts/**"),
+            triggers[event]["paths"]
+                .strs()
+                .contains(&"apps/mcp-rust/contracts/**"),
             "{event}"
         );
     }
@@ -124,7 +135,12 @@ fn qgis_sync_contracts_are_part_of_package_ci() {
         "test_managed_sync_cancellation",
     ] {
         let test = format!("tools/tests/{name}.py");
-        assert!(triggers["pull_request"]["paths"].strs().contains(&test.as_str()), "{test}");
+        assert!(
+            triggers["pull_request"]["paths"]
+                .strs()
+                .contains(&test.as_str()),
+            "{test}"
+        );
         assert!(runs.contains(&test), "{test}");
     }
     assert!(jobs.has("native-qgis-smoke"));
@@ -136,7 +152,10 @@ fn ci_builds_native_binary_once_and_verifies_both_consumers() {
     let native_steps = jobs["native-api"]["steps"].seq();
     let builds = native_steps
         .iter()
-        .filter(|step| step.get("run").is_some_and(|run| run.s().contains("cargo build --locked")))
+        .filter(|step| {
+            step.get("run")
+                .is_some_and(|run| run.s().contains("cargo build --locked"))
+        })
         .count();
     assert_eq!(builds, 1);
     let uses = |steps: &[Y], action: &str| {
@@ -180,6 +199,10 @@ fn every_workflow_has_one_pr_only_concurrency_policy() {
     assert!(!names.is_empty());
     for name in names {
         let path = workflow(&name);
+        // A reusable workflow shares its caller's group; the same policy there deadlocks.
+        if yaml_top(&path, "on").has("workflow_call") {
+            continue;
+        }
         let text = read(&path);
         // A duplicate key would be accepted silently by a YAML reader, so count the key.
         assert_eq!(
@@ -189,7 +212,11 @@ fn every_workflow_has_one_pr_only_concurrency_policy() {
         );
         let policy = yaml_top(&path, "concurrency");
         assert_eq!(policy["group"].s(), CONCURRENCY_GROUP, "{name}");
-        assert_eq!(policy["cancel-in-progress"].s(), CONCURRENCY_CANCEL, "{name}");
+        assert_eq!(
+            policy["cancel-in-progress"].s(),
+            CONCURRENCY_CANCEL,
+            "{name}"
+        );
     }
 }
 
@@ -221,7 +248,10 @@ fn native_postgis_qualification_runs_for_rust_source_changes() {
                 assert!(paths.contains(&required), "{name} {event} {required}");
             }
         }
-        assert!(triggers["push"]["branches"].strs().contains(&"main"), "{name}");
+        assert!(
+            triggers["push"]["branches"].strs().contains(&"main"),
+            "{name}"
+        );
     }
 }
 
@@ -270,7 +300,13 @@ fn no_committed_generated_or_vendor_outputs() {
 fn ignore_contract_covers_generated_outputs() {
     let gitignore = read(".gitignore");
     let dockerignore = read(".dockerignore");
-    for token in ["node_modules/", "dist/", "build/", "coverage/", "__pycache__/"] {
+    for token in [
+        "node_modules/",
+        "dist/",
+        "build/",
+        "coverage/",
+        "__pycache__/",
+    ] {
         assert!(gitignore.contains(token), ".gitignore {token}");
         assert!(dockerignore.contains(token), ".dockerignore {token}");
     }
@@ -291,7 +327,10 @@ fn current_architecture_does_not_present_legacy_frontend_as_active() {
 // -------------------------------------------------- test_spec066_dashboard.py
 
 fn titles_and_exprs(dashboard: &J) -> (Vec<String>, Vec<String>) {
-    let panels = dashboard.get("panels").and_then(J::as_array).expect("panels");
+    let panels = dashboard
+        .get("panels")
+        .and_then(J::as_array)
+        .expect("panels");
     let titles = panels
         .iter()
         .filter_map(|panel| panel.get("title").and_then(J::as_str).map(str::to_owned))
@@ -372,9 +411,9 @@ fn dashboard_panels_use_only_aggregate_metrics_and_document_receipts() {
         .get("panels")
         .and_then(J::as_array)
         .and_then(|panels| {
-            panels
-                .iter()
-                .find(|p| p.get("title").and_then(J::as_str) == Some("Build and deployment receipts"))
+            panels.iter().find(|p| {
+                p.get("title").and_then(J::as_str) == Some("Build and deployment receipts")
+            })
         })
         .and_then(|panel| panel.get("options"))
         .and_then(|options| options.get("content"))
