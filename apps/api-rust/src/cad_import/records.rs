@@ -849,7 +849,8 @@ fn graphic<'a>(
         // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
         // reference lists them as unsupported rows. Any other chain defers
         // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-        // REVOLVEDSURFACE and SWEPTSURFACE are not probed and keep deferring.
+        // REVOLVEDSURFACE and SWEPTSURFACE use the DXF reference's chains (no
+        // ezdxf probe): they are reported as loss, never turned into geometry.
         "MULTILEADER" | "MLEADER" => &["AcDbEntity", "AcDbMLeader"],
         "ACAD_TABLE" => &["AcDbEntity", "AcDbBlockReference", "AcDbTable"],
         "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
@@ -860,6 +861,24 @@ fn graphic<'a>(
             "AcDbModelerGeometry",
             "AcDbSurface",
             "AcDbExtrudedSurface",
+        ],
+        "LOFTEDSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbLoftedSurface",
+        ],
+        "REVOLVEDSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbRevolvedSurface",
+        ],
+        "SWEPTSURFACE" => &[
+            "AcDbEntity",
+            "AcDbModelerGeometry",
+            "AcDbSurface",
+            "AcDbSweptSurface",
         ],
         "TOLERANCE" => &["AcDbEntity", "AcDbFcf"],
         "LIGHT" => &["AcDbEntity", "AcDbLight"],
@@ -1509,7 +1528,7 @@ mod tests {
     /// AcDbEntity layer and the exact class chain ezdxf 1.4.5 writes.
     #[test]
     fn more_graphic_kinds_are_unsupported_rows() {
-        let chains: [(&str, &[&str]); 15] = [
+        let chains: [(&str, &[&str]); 18] = [
             ("3DSOLID", &["AcDbModelerGeometry", "AcDb3dSolid"]),
             ("REGION", &["AcDbModelerGeometry"]),
             ("BODY", &["AcDbModelerGeometry"]),
@@ -1518,6 +1537,18 @@ mod tests {
             (
                 "EXTRUDEDSURFACE",
                 &["AcDbModelerGeometry", "AcDbSurface", "AcDbExtrudedSurface"],
+            ),
+            (
+                "LOFTEDSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbLoftedSurface"],
+            ),
+            (
+                "REVOLVEDSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbRevolvedSurface"],
+            ),
+            (
+                "SWEPTSURFACE",
+                &["AcDbModelerGeometry", "AcDbSurface", "AcDbSweptSurface"],
             ),
             ("TOLERANCE", &["AcDbFcf"]),
             ("LIGHT", &["AcDbLight"]),
