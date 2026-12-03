@@ -32,9 +32,7 @@ try{
   return route.fulfill({json:body});
  });
  await page.goto(url,{waitUntil:"domcontentloaded"});
- await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000}).catch(async e=>{console.error("unmocked:",unmocked,"
-page errors:",errors,"
-body:",(await page.locator("body").innerText()).slice(0,1500));throw e});
+ await page.getByText(/200 đang hiển thị/).waitFor({timeout:20000}).catch(async e=>{console.error("unmocked:",unmocked,"page errors:",errors,"body:",(await page.locator("body").innerText()).slice(0,1500));throw e});
  assert.equal(pluginCalls,0);assert.equal(chunkCalls,0);
  assert.equal(await page.getByRole("button",{name:"Địa bàn",exact:true}).count(),0);
  assert.equal(await page.locator(".live-left label.live-layer").count(),2);
