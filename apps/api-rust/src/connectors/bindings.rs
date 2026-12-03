@@ -3,6 +3,8 @@
 
 use std::collections::HashSet;
 use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -12,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use ovg_storage::collaboration::ChangeListener;
-use ovg_storage::editing::{EditError, Guard, Permission};
+use ovg_storage::editing::{EditError, EditScope, Guard, Permission, ServiceAuth};
 use ovg_storage::integration_hub::{
     self, is_valid_binding_field_id, is_valid_dataset_ref, ConflictItemInput, CreateBindingInput,
 };
@@ -35,6 +37,11 @@ const READY: &str = "retry: 3000\nevent: ready\ndata: {}\n\n";
 const HEARTBEAT: &str = ": heartbeat\n\n";
 const SPATIAL_CHANGE: &str = "event: spatial_change\ndata: {}\n\n";
 const UNAVAILABLE: &str = "event: unavailable\ndata: {}\n\n";
+
+enum IntegrationAuthority {
+    Human { actor_id: Uuid, session_id: Uuid },
+    Service(ServiceAuth),
+}
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
@@ -531,10 +538,44 @@ async fn stream_integration_events(
     scope.commit().await?;
 
     let (sender, receiver) = mpsc::channel::<String>(4);
-    tokio::spawn(pump_integration_events(state, sender, org_id, proj_id));
-    let frames = futures_util::stream::unfold(receiver, |mut receiver| async move {
-        let frame = receiver.recv().await?;
-        Some((Ok::<_, Infallible>(frame), receiver))
+    tokio::spawn(pump_integration_events(
+        state.clone(),
+        sender,
+        org_id,
+        proj_id,
+    ));
+    let authority = match actor {
+        Actor::Human(session) => IntegrationAuthority::Human {
+            actor_id: session.actor_id(),
+            session_id: session.session_id(),
+        },
+        Actor::Service(auth) => IntegrationAuthority::Service(auth),
+    };
+    let authorization = Arc::new((state, authority));
+    let frames = integration_frames(receiver, move || {
+        let authorization = Arc::clone(&authorization);
+        async move {
+            let (state, authority) = authorization.as_ref();
+            let Some(pool) = state.db_pool.as_ref() else {
+                return false;
+            };
+            let scope = match authority {
+                IntegrationAuthority::Human {
+                    actor_id,
+                    session_id,
+                } => {
+                    EditScope::begin(pool, org_id, proj_id, *actor_id, *session_id, Guard::Read)
+                        .await
+                }
+                IntegrationAuthority::Service(auth) => {
+                    EditScope::begin_service(pool, org_id, proj_id, auth, Guard::Read).await
+                }
+            };
+            let Ok(mut scope) = scope else {
+                return false;
+            };
+            scope.authorize(Permission::Read).await.is_ok() && scope.commit().await.is_ok()
+        }
     });
     let headers = [
         (
@@ -552,6 +593,21 @@ async fn stream_integration_events(
         (header::CONNECTION, HeaderValue::from_static("keep-alive")),
     ];
     Ok((headers, Body::from_stream(frames)).into_response())
+}
+
+fn integration_frames<F: Future<Output = bool>>(
+    receiver: mpsc::Receiver<String>,
+    authorize: impl FnMut() -> F,
+) -> impl futures_util::Stream<Item = Result<String, Infallible>> {
+    futures_util::stream::unfold(Some((receiver, authorize)), |state| async move {
+        let (mut receiver, mut authorize) = state?;
+        let frame = receiver.recv().await?;
+        // Check at delivery so frames buffered before a revocation cannot be emitted later.
+        if frame == UNAVAILABLE || !authorize().await {
+            return Some((Ok(UNAVAILABLE.to_owned()), None));
+        }
+        Some((Ok(frame), Some((receiver, authorize))))
+    })
 }
 
 async fn pump_integration_events(
@@ -649,5 +705,38 @@ mod server_url_tests {
             "http://gw.example"
         );
         assert_eq!(resolve_server_url(&HeaderMap::new(), "http", ""), "");
+    }
+}
+
+#[cfg(test)]
+mod integration_stream_tests {
+    use super::{integration_frames, HEARTBEAT, READY, SPATIAL_CHANGE, UNAVAILABLE};
+    use futures_util::{pin_mut, StreamExt as _};
+    use std::future::ready;
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn integration_stream_denies_before_ready() {
+        let (sender, receiver) = mpsc::channel(1);
+        sender.send(READY.to_owned()).await.unwrap();
+        let frames = integration_frames(receiver, || ready(false));
+        pin_mut!(frames);
+        assert_eq!(frames.next().await.unwrap().unwrap(), UNAVAILABLE);
+        assert!(frames.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn integration_stream_stops_at_revocation_even_with_buffered_changes() {
+        let (sender, receiver) = mpsc::channel(4);
+        for frame in [READY, HEARTBEAT, SPATIAL_CHANGE, SPATIAL_CHANGE] {
+            sender.send(frame.to_owned()).await.unwrap();
+        }
+        let mut access = [true, true, false].into_iter();
+        let frames = integration_frames(receiver, || ready(access.next().unwrap()));
+        pin_mut!(frames);
+        assert_eq!(frames.next().await.unwrap().unwrap(), READY);
+        assert_eq!(frames.next().await.unwrap().unwrap(), HEARTBEAT);
+        assert_eq!(frames.next().await.unwrap().unwrap(), UNAVAILABLE);
+        assert!(frames.next().await.is_none());
     }
 }

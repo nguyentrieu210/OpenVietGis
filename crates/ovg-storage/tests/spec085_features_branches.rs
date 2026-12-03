@@ -192,6 +192,25 @@ async fn independent_features_profile_rebases_only_provably_independent_edits() 
         )
         .await
         .unwrap();
+
+    // No field map is a geometry-only update. A supplied map must explicitly
+    // include every field, even when the target feature has not changed.
+    let moved_revision = revision(&moved);
+    for (base, attempt) in [(&moved_revision, "fresh"), (&base, "stale")] {
+        let omitted_field = f
+            .commit(
+                1,
+                Some("independent-features-v1"),
+                base,
+                &op(attempt),
+                json!([{"op_type": "update", "feature_id": far2,
+                        "properties": {"code": "replacement", "ward": "W1", "active": true}}]),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(code(&omitted_field), "REBASE_COMPLETE_SNAPSHOT_REQUIRED");
+    }
+
     let strict = f
         .commit(
             1,
@@ -215,6 +234,10 @@ async fn independent_features_profile_rebases_only_provably_independent_edits() 
         .await
         .unwrap();
     assert_eq!(rebased["base_content_revision"], revision(&moved));
+    assert_eq!(
+        rebased["operations"][1]["after_properties"],
+        attrs("base", 1)
+    );
     // Same operation ID and payload: the original receipt, not a second commit.
     let replay = f
         .commit(

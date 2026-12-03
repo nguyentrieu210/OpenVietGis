@@ -609,6 +609,29 @@ async fn fork_replay_and_relation_reuse() {
     );
 }
 
+/// The reader has project.read on both copies and no read on either origin.
+/// The fixture gives the reader full GIS scope on LINEAGE_COPY and restricts
+/// them on LINEAGE_SCOPED_COPY. Both copies contain a mapped layer.
+#[tokio::test]
+#[ignore = "needs an isolated PostGIS lineage fixture with restricted reads"]
+async fn clone_lineage_obeys_origin_and_destination_scope() {
+    let f = fixture().await;
+    let reader = (id("LINEAGE_READER"), id("LINEAGE_READER_SESSION"));
+    let mut tx = f.tx(reader).await;
+    let visible = tx.project_lineage(f.org, id("LINEAGE_COPY")).await.unwrap();
+    assert_eq!(visible["origin_visible"], false);
+    assert!(visible["origin_project_id"].is_null());
+    assert!(visible["origin_ref"].is_null());
+    assert!(visible["origin_revision"].is_null());
+    assert_eq!(visible["layer_map"], serde_json::json!([]));
+    assert_eq!(visible["completeness"], serde_json::json!({}));
+    tx.commit().await.unwrap();
+
+    let mut tx = f.tx(reader).await;
+    let denied = tx.project_lineage(f.org, id("LINEAGE_SCOPED_COPY")).await;
+    assert!(matches!(denied, Err(ovg_core::AppError::Forbidden { .. })));
+}
+
 /// A publication staged before stored_crs existed has no CRS in its stored manifest; commit
 /// answers 422 PUBLICATION_CRS_MISSING (abort and stage again) instead of an internal error.
 /// Needs OVG085_TEST_OWNER_URL (see above).

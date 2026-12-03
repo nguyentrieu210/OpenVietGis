@@ -2,8 +2,10 @@ import {chromium} from "@playwright/test";
 import {createServer} from "vite";
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
+import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
-const origin="http://127.0.0.1:5298",root=new URL("./",import.meta.url).pathname;
+import {blankDxf} from "../../../../apps/web-next/src/cad/native-dxf.ts";
+const origin="http://127.0.0.1:5298",root=fileURLToPath(new URL("./",import.meta.url));
 const server=await createServer({root,server:{host:"127.0.0.1",port:5298,strictPort:true},configFile:false});
 await server.listen();
 let browser;
@@ -77,5 +79,72 @@ try{
  await page.getByText("Phiên bản CAD hoặc dữ liệu GIS đã thay đổi.",{exact:false}).waitFor();
  assert.equal(receipts.length,2);
  assert.equal(importPreviews,4);
- assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);console.log("PASS R048 browser review, consent, checksum, stale revision, abort on revoke;",requests,"requests")
+ await page.route("**/fixture/documents/testdoc/versions/2/download",route=>route.fulfill({body:blankDxf}));
+ await page.goto(origin+"/cad-draft.html?recovery");
+ const edit=page.getByRole("button",{name:"Vẽ đối tượng"});
+ await edit.waitFor();
+ await page.getByText("Đã mở bản vẽ.",{exact:true}).waitFor();
+ assert.equal(await edit.isEnabled(),true);
+
+ // Unmount synchronously after editing, before a delayed effect could write the draft.
+ await edit.evaluate(button=>{
+  button.click();
+  [...document.querySelectorAll("button")].find(button=>button.textContent==="Unmount editor").click();
+ });
+ await page.getByRole("button",{name:"Mount editor"}).click();
+ await page.getByText("Đã phục hồi bản nháp chưa lưu.",{exact:false}).waitFor();
+ assert.equal(await page.locator("[data-dxf-entity=LINE]").count(),1);
+
+ // Corrupt the existing record while preserving its identity and byte metadata.
+ const storedText=await page.evaluate(async()=>{
+  const db=await new Promise(resolve=>{const open=indexedDB.open("ovg-cad-drafts-v1",1);open.onsuccess=()=>resolve(open.result)});
+  const key=JSON.stringify(["fixture","organization","project","testdoc",2]);
+  const contents="malformed DXF";
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction("drafts","readwrite"),store=tx.objectStore("drafts"),get=store.get(key);
+   get.onsuccess=()=>store.put({...get.result,text:contents,bytes:contents.length});
+   tx.oncomplete=resolve;tx.onerror=reject;
+  });
+  db.close();
+  return contents;
+ });
+ await page.getByRole("button",{name:"Unmount editor"}).click();
+ await page.getByRole("button",{name:"Mount editor"}).click();
+ await page.getByRole("alert").getByText("Đã giữ bản nháp",{exact:false}).waitFor();
+ assert.equal(await edit.isDisabled(),true);
+ await page.getByRole("button",{name:"Về kho CAD"}).click();
+ await page.getByRole("button",{name:"Mount editor"}).waitFor();
+ const afterClose=await page.evaluate(()=>new Promise(resolve=>{
+  const open=indexedDB.open("ovg-cad-drafts-v1",1);
+  open.onsuccess=()=>{
+   const db=open.result,request=db.transaction("drafts").objectStore("drafts").get(JSON.stringify(["fixture","organization","project","testdoc",2]));
+   request.onsuccess=()=>{db.close();resolve(request.result?.text)};
+  };
+ }));
+ assert.equal(afterClose,storedText);
+
+ // Older drafts can contain only the verified baseline. Closing that view should not reopen it.
+ await page.evaluate(async text=>{
+  const db=await new Promise(resolve=>{const open=indexedDB.open("ovg-cad-drafts-v1",1);open.onsuccess=()=>resolve(open.result)});
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction("drafts","readwrite"),store=tx.objectStore("drafts");
+   const get=store.get(JSON.stringify(["fixture","organization","project","testdoc",2]));
+   get.onsuccess=()=>store.put({...get.result,text,bytes:new Blob([text]).size});
+   tx.oncomplete=resolve;tx.onerror=reject;
+  });
+  db.close();
+ },blankDxf);
+ await page.getByRole("button",{name:"Mount editor"}).click();
+ await page.getByText("Đã mở bản vẽ.",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Về kho CAD"}).click();
+ await page.getByRole("button",{name:"Mount editor"}).waitFor();
+ const staleRecord=await page.evaluate(()=>new Promise(resolve=>{
+  const open=indexedDB.open("ovg-cad-drafts-v1",1);
+  open.onsuccess=()=>{
+   const db=open.result,request=db.transaction("drafts").objectStore("drafts").get(JSON.stringify(["fixture","organization","project","testdoc",2]));
+   request.onsuccess=()=>{db.close();resolve(request.result)};
+  };
+ }));
+ assert.equal(staleRecord,undefined);
+ assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);console.log("PASS R048 browser review, consent, checksum, stale revision, abort on revoke, and exact-vault draft recovery;",requests,"requests")
 }finally{await browser?.close();await server.close()}

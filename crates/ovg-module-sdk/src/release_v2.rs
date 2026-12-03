@@ -85,7 +85,7 @@ pub fn catalog_membership_bytes(
 ) -> Result<Vec<u8>, AppError> {
     if members.len() > MAX_CATALOG_MEMBERS
         || members.iter().any(|member| {
-            !hash_valid(&member.envelope_digest)
+            !valid_hash(&member.envelope_digest)
                 || member.publisher_signature.len() != 88
                 || member.operator_signature.len() != 88
         })

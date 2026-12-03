@@ -1367,14 +1367,19 @@ async fn run_export(
             expires_at: done_at + Duration::hours(24),
         };
         let job = scope.publish_export_artifact(&artifact, comparison_report).await?;
-        scope.commit().await?;
         Ok::<Value, TransferError>(job.wire)
     }
     .await;
-    if published.is_err() {
-        store.delete(&storage_key).await;
-    }
-    published
+    let job = match published {
+        Ok(job) => job,
+        Err(error) => {
+            store.delete(&storage_key).await;
+            return Err(error);
+        }
+    };
+    // After COMMIT starts, the durable row may already reference the file.
+    scope.commit().await?;
+    Ok(job)
 }
 
 enum ExportTarget<'a> {

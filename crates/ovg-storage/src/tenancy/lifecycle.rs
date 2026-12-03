@@ -378,6 +378,19 @@ impl TenantTx {
         Ok(())
     }
 
+    async fn project_is_gis_scoped(
+        &mut self,
+        organization_id: Uuid,
+        project_id: Uuid,
+    ) -> Result<bool, AppError> {
+        sqlx::query_scalar("SELECT gis_access.scoped($1, $2)")
+            .bind(organization_id)
+            .bind(project_id)
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(db_error)
+    }
+
     async fn insert_project(
         &mut self,
         organization_id: Uuid,
@@ -1095,13 +1108,10 @@ impl TenantTx {
         .fetch_optional(&mut *self.tx)
         .await
         .map_err(db_error)?;
-        let scoped: bool = sqlx::query_scalar("SELECT gis_access.scoped($1, $2)")
-            .bind(organization_id)
-            .bind(source_project)
-            .fetch_one(&mut *self.tx)
-            .await
-            .map_err(db_error)?;
-        if scoped {
+        if self
+            .project_is_gis_scoped(organization_id, source_project)
+            .await?
+        {
             return Err(AppError::forbidden(
                 "Thao tác chưa được cấp quyền trong phạm vi GIS",
             ));
@@ -1407,6 +1417,16 @@ impl TenantTx {
         organization_id: Uuid,
         project_id: Uuid,
     ) -> Result<Value, AppError> {
+        self.require(organization_id, None, Some(project_id), PROJECT_READ)
+            .await?;
+        if self
+            .project_is_gis_scoped(organization_id, project_id)
+            .await?
+        {
+            return Err(AppError::forbidden(
+                "Thao tác chưa được cấp quyền trong phạm vi GIS",
+            ));
+        }
         let row = sqlx::query(
             "SELECT relation, origin_kind, origin_ref, origin_project_id, origin_revision,
                     operation_id, actor_id, feature_id_policy, layer_map, completeness, created_at
@@ -1421,28 +1441,40 @@ impl TenantTx {
             return Ok(Value::Null);
         };
         let origin: Option<Uuid> = row.try_get("origin_project_id").map_err(db_error)?;
-        // The origin is named only to readers who could open it themselves.
+        // Whole-project mappings and counts require unrestricted access to the origin.
         let origin_visible = match origin {
-            Some(origin) => self
-                .permissions(organization_id, None, Some(origin))
-                .await?
-                .contains(PROJECT_READ),
+            Some(origin) => {
+                self.permissions(organization_id, None, Some(origin))
+                    .await?
+                    .contains(PROJECT_READ)
+                    && !self.project_is_gis_scoped(organization_id, origin).await?
+            }
             None => true,
         };
         let text = |key: &str| row.try_get::<Option<String>, _>(key).map_err(db_error);
+        let (origin_ref, origin_revision, layer_map, completeness) = if origin_visible {
+            (
+                text("origin_ref")?,
+                text("origin_revision")?,
+                row.try_get::<Value, _>("layer_map").map_err(db_error)?,
+                row.try_get::<Value, _>("completeness").map_err(db_error)?,
+            )
+        } else {
+            (None, None, json!([]), json!({}))
+        };
         Ok(json!({
             "project_id": project_id,
             "relation": text("relation")?,
             "origin_kind": text("origin_kind")?,
-            "origin_ref": text("origin_ref")?,
+            "origin_ref": origin_ref,
             "origin_project_id": if origin_visible { origin } else { None },
             "origin_visible": origin_visible,
-            "origin_revision": text("origin_revision")?,
+            "origin_revision": origin_revision,
             "operation_id": row.try_get::<Uuid, _>("operation_id").map_err(db_error)?,
             "actor_id": row.try_get::<Uuid, _>("actor_id").map_err(db_error)?,
             "feature_id_policy": text("feature_id_policy")?,
-            "layer_map": row.try_get::<Value, _>("layer_map").map_err(db_error)?,
-            "completeness": row.try_get::<Value, _>("completeness").map_err(db_error)?,
+            "layer_map": layer_map,
+            "completeness": completeness,
             "created_at": python_timestamp(
                 row.try_get::<DateTime<Utc>, _>("created_at").map_err(db_error)?
             ),
@@ -1450,7 +1482,6 @@ impl TenantTx {
     }
 
     /// Lineage of one project; `null` for a project created natively on the Server.
-    /// GIS-scoped members may read it like the project itself.
     pub async fn project_lineage(
         &mut self,
         organization_id: Uuid,
@@ -1463,8 +1494,6 @@ impl TenantTx {
             .await?
             .filter(|project| matches!(project.status.as_str(), "active" | "archived"))
             .ok_or_else(|| AppError::not_found("project not found"))?;
-        self.require(organization_id, None, Some(project_id), PROJECT_READ)
-            .await?;
         self.lineage_row(organization_id, project_id).await
     }
 }
