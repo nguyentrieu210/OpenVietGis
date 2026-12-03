@@ -63,6 +63,51 @@ pub async fn native_point_summary(window:WebviewWindow,u:State<'_,Unified>,handl
  #[cfg(not(feature="native-analytics"))]{let _=(u,handle,layer,expected,spatial,request_id);trusted(&window)?;Err("NATIVE_ANALYTICS_NOT_LINKED".into())}
 }
 
+#[cfg(feature="native-ogr")]
+fn raster_preview_file(path: &std::path::Path, band: usize) -> Result<Value, &'static str> {
+    let raster = ovg_native_providers::ogr::raster_preview(path, band)?;
+    let report = serde_json::to_value(&raster).map_err(|_| "INVALID_RASTER")?;
+    #[cfg(feature="native-cubecl")]
+    let report = {
+        let mut report = report;
+        // Keep the original raster values when display computation is unavailable.
+        if let Ok(display) = ovg_native_accelerator_candidates::raster_compute::stretch_preview(&raster.values) {
+            report["display_samples"] = serde_json::to_value(display.samples).map_err(|_| "INVALID_RASTER")?;
+            report["display_compute"] = serde_json::json!(if display.used_gpu { "cubecl-wgpu" } else { "cpu" });
+        }
+        report
+    };
+    Ok(report)
+}
+
+#[cfg(all(test, windows, feature="native-cubecl"))]
+mod raster_preview_tests {
+    use super::raster_preview_file;
+    use std::path::PathBuf;
+
+    #[test]
+    #[ignore = "requires a Windows GPU and the local QA GeoTIFF"]
+    fn geotiff_preview_preserves_nodata_on_cubecl() {
+        let input = PathBuf::from(std::env::var_os("OVG_TEST_GEOTIFF").expect("absolute QA GeoTIFF"));
+        assert!(input.is_absolute());
+        let report = raster_preview_file(&input, 1).unwrap();
+        assert_eq!(report["epsg"], 4326);
+        assert_eq!(report["display_compute"], "cubecl-wgpu");
+        assert_eq!(report["values"], serde_json::json!([
+            100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0,
+            108.0, 109.0, 110.0, 111.0, 112.0, 113.0, 114.0, null
+        ]));
+        let samples = report["display_samples"].as_array().unwrap();
+        assert_eq!(samples.len(), 16);
+        for (index, sample) in samples[..15].iter().enumerate() {
+            let value = sample.as_f64().unwrap();
+            let expected = index as f64 / 14.0;
+            assert!((value - expected).abs() <= f64::from(f32::EPSILON));
+        }
+        assert!(samples[15].is_null());
+    }
+}
+
 #[tauri::command]
 pub async fn native_raster_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,band:usize)->Reply<Option<Value>>{
  #[cfg(feature="native-ogr")]{
@@ -71,19 +116,7 @@ pub async fn native_raster_preview(window:WebviewWindow,u:State<'_,Unified>,hand
    s.with(handle,|_|Ok(()))?;
    let Some(file)=app.dialog().file().add_filter("Local GeoTIFF",&["tif","tiff"]).blocking_pick_file() else{return Ok(None)};
    let p=file.into_path().map_err(|_|"INVALID_STORAGE")?;
-   let v=ovg_native_providers::ogr::raster_preview(&p,band)?;
-   #[cfg(feature="native-cubecl")]
-   {
-    let mut report=serde_json::to_value(&v).map_err(|_|"INVALID_RASTER")?;
-    // Display acceleration is optional; the original samples are still valid.
-    if let Ok(display)=ovg_native_accelerator_candidates::raster_compute::stretch_preview(&v.values){
-     report["display_samples"]=serde_json::to_value(display.samples).map_err(|_|"INVALID_RASTER")?;
-     report["display_compute"]=serde_json::json!(if display.used_gpu {"cubecl-wgpu"} else {"cpu"});
-    }
-    Ok(Some(report))
-   }
-   #[cfg(not(feature="native-cubecl"))]
-   serde_json::to_value(v).map(Some).map_err(|_|"INVALID_RASTER")
+   raster_preview_file(&p, band).map(Some)
   }).await
  }
  #[cfg(not(feature="native-ogr"))]{let _=(u,handle,band);trusted(&window)?;Err("NATIVE_OGR_NOT_LINKED".into())}
