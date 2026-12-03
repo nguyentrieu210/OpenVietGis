@@ -1,0 +1,11 @@
+.ovg-command-palette .arco-modal-body{padding:12px}
+.ovg-palette-results{display:flex;flex-direction:column;max-height:min(52vh,430px);overflow:auto;gap:2px;margin-top:8px}
+.ovg-command-palette .ovg-palette-result{display:flex;align-items:center;justify-content:flex-start;gap:12px;white-space:normal;text-align:left;min-height:42px;height:auto;padding:7px 10px;border-radius:5px}
+.ovg-palette-result code{width:94px;flex-shrink:0;font-size:11px;color:rgb(var(--primary-6,22,93,255));overflow:hidden;text-overflow:ellipsis}
+.ovg-palette-result>span{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left}
+.ovg-palette-result small,.ovg-palette-foot{font-size:var(--ovg-arco-font-size-caption,12px);color:var(--color-text-2,#4e5969)}
+.ovg-palette-result[data-active=true]{background:rgb(var(--primary-1,232,243,255));outline:1px solid rgb(var(--primary-3,148,191,255));outline-offset:-1px}
+.ovg-palette-foot{margin-top:10px;border-top:1px solid var(--color-border,#e5e6eb);padding-top:8px}
+.ovg-command-palette-search .arco-input:focus-visible{outline:0}
+.ovg-command-palette-search .arco-input-inner-wrapper:focus-within{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:1px}
+[data-ovg-density="touch"] .ovg-command-palette .ovg-palette-result{min-height:var(--ovg-arco-size-12,48px)}

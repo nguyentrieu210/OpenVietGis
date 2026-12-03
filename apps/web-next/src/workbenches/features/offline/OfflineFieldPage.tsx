@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import type {WorkbenchProject} from "../../../workbench-contract";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ApiError, createOfflinePackage, getCurrentUser, getSpatialFeature, getSpatialLayer,
   listOfflinePackages, listSpatialLayers, loadCsrfToken, syncOfflineOutbox,
   type OfflinePackage, type SpatialLayer } from "@openvietgis/client-sdk";
@@ -276,11 +277,12 @@ function OpenPackage({ record, snapshot, online, save, sync, disabled, guard, fl
   </>;
 }
 
-export function OfflineFieldPage({standalone=false}:{standalone?:boolean}={}) {
-  const { organizationId: org = "", projectId: prj = "" } = useParams();
-  return <ScopedOfflinePage key={org+":"+prj} org={org} prj={prj} standalone={standalone}/>;
+export function OfflineFieldPage({standalone=false, project, onReturn}: {standalone?:boolean; project?:WorkbenchProject; onReturn?:()=>void} = {}) {
+  const route = useParams();
+  const {organizationId: org = "", projectId: prj = ""} = project ?? route;
+  return <ScopedOfflinePage key={org+":"+prj} org={org} prj={prj} standalone={standalone} onReturn={onReturn}/>;
 }
-function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalone:boolean}) {
+function ScopedOfflinePage({org,prj,standalone,onReturn}:{org:string;prj:string;standalone:boolean;onReturn?:()=>void}) {
   const [online, setOnline] = useState(navigator.onLine);
   const [shellReady, setShellReady] = useState(Boolean(navigator.serviceWorker?.controller));
   const [actor, setActor] = useState<string | null>(null);
@@ -530,10 +532,10 @@ function ScopedOfflinePage({org,prj,standalone}:{org:string;prj:string;standalon
     <h1>Khảo sát ngoại tuyến</h1>
     <p><strong data-testid="offline-connectivity">{online ? "Trực tuyến" : "Mất kết nối"}</strong> · {actor ? (online ? "Đã xác minh tài khoản" : "Đã mở khóa dữ liệu trên máy") : "Dữ liệu đang khóa"} · Ứng dụng ngoại tuyến <strong data-testid="offline-shell">{shellReady ? "đã sẵn sàng" : "chưa sẵn sàng"}</strong></p>
     <details><summary>Điều kiện lưu trên thiết bị</summary><p>Gói chỉ dành cho dữ liệu được phép lưu cục bộ trên thiết bị tin cậy. Không có mã hóa bổ sung hoặc xóa từ xa; hạn dùng dựa vào đồng hồ thiết bị. Thu hồi trên máy chủ được kiểm tra khi kết nối lại.</p></details>
-    {online && <p><Link reloadDocument to={`/app/organizations/${org}/projects/${prj}/platform-hub`} onClick={event=>{
+    {online && <p>{onReturn ? <button type="button" disabled={busy || checking} onClick={()=>void withBusy(async()=>onReturn())}>Về dự án</button> : <Link reloadDocument to={`/app/organizations/${org}/projects/${prj}/platform-hub`} onClick={(event:MouseEvent<HTMLAnchorElement>)=>{
       if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
       event.preventDefault();const href=event.currentTarget.href;void withBusy(async()=>{location.assign(href);});
-    }}>Về dự án</Link> · <button disabled={busy||checking} onClick={() => void reloadScope(true)}>Kiểm tra lại quyền và gói</button></p>}
+    }}>Về dự án</Link>} · <button disabled={busy||checking} onClick={() => void reloadScope(true)}>Kiểm tra lại quyền và gói</button></p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {record && snapshot && snapshot.package_id===record.id && snapshot.actor_id===actor && actor === record.actorId && !record.locked && Date.parse(record.expiresAt)>now &&
       <OpenPackage key={record.id} record={record} snapshot={snapshot} online={online} disabled={busy||checking}

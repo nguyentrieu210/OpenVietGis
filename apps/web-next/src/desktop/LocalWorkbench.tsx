@@ -1,5 +1,5 @@
 import {AttributeEditAction, AttributeEditorDialog} from "../attributes/AttributeEditor";
-import {AttributeGrid, AttributePager, AttributeTableToolbar} from "../attributes/AttributeTable";
+import {AttributeGrid, AttributePager, AttributeTableToolbar} from "@openvietgis/ui-react/gis";
 import {useLocalAttributePage} from "./useLocalAttributePage";
 import {LocalAttributeForm} from "./LocalAttributeForm";
 import {readLocalDraft,validateLocalAttributes,type LocalAttributeDraft} from "./local-attribute-draft";
@@ -489,7 +489,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         <AttributeEditAction disabledReason={selected&&!busy&&(kind||vertexMode||geometryText!==JSON.stringify(selected.geometry,null,2))?"Hoàn tất bản nháp hình học trước khi mở biểu mẫu thuộc tính.":undefined} open={canEditAttributes?()=>{setAttrError("");setAttrEditor({id:selected.id,revision:selected.revision,original:attributeDraft})}:undefined}/>
       </AttributeTableToolbar>
       {tablePage.error&&<div role="alert">{tablePage.error} <button type="button" onClick={tablePage.refresh}>Thử lại</button></div>}
-      <AttributeGrid rows={tablePage.rows} rowKey={r=>r.id} columnCount={2+columns.length}
+      <AttributeGrid rows={tablePage.rows} rowKey={r=>r.id} columnCount={2+columns.length} identityColumn={1}
         selected={r=>r.id===selected?.id} canOpen={()=>!busy&&!kind}
         open={r=>{if(r.id!==selected?.id&&allowDiscard())void run(()=>select(r.id))}}
         header={<><th>ID đối tượng</th><th>Phiên bản</th>{columns.map(c=><th key={c}>{c}</th>)}</>}

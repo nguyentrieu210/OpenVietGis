@@ -1,5 +1,7 @@
 {
   "category": "Quản lý đô thị",
+  "nameEn": "House Numbering",
+  "searchAliases": ["Số nhà", "House numbering"],
   "summary": "Đánh số nhà theo tuyến, đối chiếu chứng nhận, duyệt phương án và bàn giao dữ liệu.",
   "icon": "🏠",
   "color": "#2b7bd0",

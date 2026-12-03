@@ -1,17 +1,18 @@
 import React,{useEffect,useMemo,useState} from "react";
-import {listProcessingAlgorithms,type ProcessingAlgorithm} from "@openvietgis/client-sdk";
+import {listProcessingAlgorithms,type ApiClient,type ProcessingAlgorithm} from "@openvietgis/client-sdk";
+import {Input} from "@openvietgis/ui-react/arco";
+import {IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {commandDisabledReason,type CoreCommand} from "../CoreCommandBar";
 import {GisIcon} from "../GisIcon";
 import {searchProcessingToolboxEntries,filterProcessingToolboxEntries,processingToolboxEntries,type ProcessingToolboxEntry} from "./processing-toolbox-registry";
 import {readCommandIds,recordRecent} from "../workspace-preferences";
-import {apiClient} from "../workbenches/app/api";
 import "./processing-toolbox.css";
 
 const groups=[["Phân tích","Xử lý không gian"],["CAD","Hình học / CAD"],["Biên tập","Biên tập dữ liệu"],["Đo đạc","Đo đạc"],["Layer","Quản lý dữ liệu"],["Xuất bản","Nhập, xuất và trình bày"]];
 const read=(key:string)=>{try{return readCommandIds(localStorage.getItem(key))}catch{return []}};
 const write=(key:string,ids:string[])=>{try{localStorage.setItem(key,JSON.stringify(ids))}catch{/* storage unavailable */}};
 
-export function ProcessingToolbox({commands,close,storageKey,organizationId,projectId}:{commands:CoreCommand[];close:()=>void;storageKey:string;organizationId:string;projectId:string}){
+export function ProcessingToolbox({client,commands,close,storageKey,organizationId,projectId}:{client:ApiClient;commands:CoreCommand[];close:()=>void;storageKey:string;organizationId:string;projectId:string}){
  const [query,setQuery]=useState(""),[available,setAvailable]=useState(false),[provider,setProvider]=useState(""),[category,setCategory]=useState(""),[capability,setCapability]=useState(""),[view,setView]=useState<"all"|"favorites"|"recent">("all");
  const [favorites,setFavorites]=useState(()=>read(storageKey+":favorites")),[recent,setRecent]=useState(()=>read(storageKey+":recent"));
  const [algorithms,setAlgorithms]=useState<ProcessingAlgorithm[]|null>(null),[catalogError,setCatalogError]=useState(""),[reload,setReload]=useState(0);
@@ -19,9 +20,9 @@ export function ProcessingToolbox({commands,close,storageKey,organizationId,proj
   let active=true;
   setAlgorithms(null);setCatalogError("");
   if(!organizationId||!projectId){setCatalogError("Không xác định được tổ chức hoặc dự án.");return()=>{active=false}}
-  void listProcessingAlgorithms(apiClient,organizationId,projectId).then(result=>{if(active)setAlgorithms(result.items)}).catch(()=>{if(active){setAlgorithms([]);setCatalogError("Không tải được danh mục xử lý.")}});
+  void listProcessingAlgorithms(client,organizationId,projectId).then(result=>{if(active)setAlgorithms(result.items)}).catch(()=>{if(active){setAlgorithms([]);setCatalogError("Không tải được danh mục xử lý.")}});
   return()=>{active=false};
- },[organizationId,projectId,reload]);
+ },[client,organizationId,projectId,reload]);
  const registered=useMemo(()=>algorithms?processingToolboxEntries(commands,algorithms):[],[commands,algorithms]);
  const providers=useMemo(()=>{const names=new Map<string,string>();for(const {algorithm} of registered)names.set(algorithm.provider_id,algorithm.provider_name);return [...names.entries()]},[registered]);
  const categories=useMemo(()=>[...new Set(registered.map(x=>x.algorithm.category))].sort(),[registered]);
@@ -39,7 +40,7 @@ export function ProcessingToolbox({commands,close,storageKey,organizationId,proj
  return <aside className="panel processing-toolbox" aria-label="Hộp công cụ xử lý">
   <header><div><small>GIS CORE · PROCESSING</small><b>Hộp công cụ xử lý</b></div><button aria-label="Đóng hộp công cụ xử lý" onClick={close}><GisIcon name="close"/></button></header>
   <section>
-   <label className="processing-search"><GisIcon name="search" size={16}/><input aria-label="Tìm thuật toán" placeholder="Tìm Buffer, Clip, Dissolve…" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+   <Input size="small" prefix={<IconSearch/>} aria-label="Tìm thuật toán" placeholder="Tìm Buffer, Clip, Dissolve…" value={query} onChange={setQuery}/>
    <div className="processing-views" role="group" aria-label="Danh sách công cụ">{([["all","Tất cả"],["favorites","Yêu thích"],["recent","Đã mở gần đây"]] as const).map(([id,label])=><button type="button" key={id} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}</div>
    <div className="processing-filter processing-filter-registry"><select aria-label="Danh mục thuật toán" value={category} onChange={e=>setCategory(e.target.value)}><option value="">Tất cả danh mục</option>{categories.map(value=><option key={value} value={value}>{value}</option>)}</select><select aria-label="Nhà cung cấp xử lý" value={provider} onChange={e=>setProvider(e.target.value)}><option value="">Tất cả nhà cung cấp</option>{providers.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
    <div className="processing-filter processing-filter-registry"><select aria-label="Khả năng xử lý" value={capability} onChange={e=>setCapability(e.target.value)}><option value="">Tất cả khả năng</option>{capabilities.map(value=><option key={value} value={value}>{value}</option>)}</select><label><input type="checkbox" checked={available} onChange={e=>setAvailable(e.target.checked)}/> Khả dụng</label></div>

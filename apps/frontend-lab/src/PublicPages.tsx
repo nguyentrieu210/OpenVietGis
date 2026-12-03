@@ -1,12 +1,9 @@
-import {useEffect,useState} from "react";
-import {sourceModules} from "./official-module-manifests";
-import {Alert,Button,Card,Empty,Input,Select,Space,Spin,Tag} from "@openvietgis/ui-react/arco";
-import {IconApps,IconArrowRight,IconBook,IconCode,IconDownload,IconGithub,IconHeart,IconLaunch,IconSearch} from "@openvietgis/ui-react/arco-icons";
-import {listMarketplace,listMarketplaceV2,type MarketplaceRelease,type MarketplaceV2Metadata} from "@openvietgis/client-sdk";
+import {lazy,useState} from "react";
+import {Button,Card,Empty,Input,Select,Space,Tag} from "@openvietgis/ui-react/arco";
+import {IconArrowRight,IconBook,IconDownload,IconGithub,IconHeart,IconLaunch,IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {content,platforms,repository,selectReleases,validRelease,type Lang,type Release} from "../../web-next/src/public-site/release";
 import {normalizeCommand} from "@openvietgis/ui-react/commands/discovery";
 import {featurePresentation} from "./LandingHeader";
-import {apiClient} from "./api";
 import {guides} from "../../web-next/src/public-site/guides";
 import "./pages.css";
 
@@ -64,26 +61,6 @@ function Docs({lang}:{lang:Lang}){
  <div className="lab-card-grid">{list.map(([vi,en,p])=><Card key={p} className="lab-doc-card"><IconBook/><h2>{t(vi,en)}</h2><p className="lab-muted">{p}</p><Button type="text" href={doc(lang==="en"&&p==="docs/mobile/README.vi.md"?"docs/mobile/README.en.md":p)}>{t("Đọc tài liệu","Read guide")} <IconLaunch/></Button></Card>)}</div>{!list.length&&<Empty/>}
  </section>;
 }
-type Listing={id:string;name:string;description:string;version:string;kind:"source"|"v1"|"v2";permissions:string[];platforms?:string[]};
-function Plugins({lang}:{lang:Lang}){
- const t=(vi:string,en:string)=>lang==="vi"?vi:en;
- const [v1,setV1]=useState<MarketplaceRelease[]>([]),[v2,setV2]=useState<MarketplaceV2Metadata[]>([]),[loading,setLoading]=useState(true),[errors,setErrors]=useState(0),[rev,retry]=useState(0),[q,setQ]=useState(""),[filter,setFilter]=useState("all");
- useEffect(()=>{let active=true;setLoading(true);setErrors(0);setV1([]);setV2([]);Promise.allSettled([listMarketplace(apiClient),listMarketplaceV2(apiClient,"web","1.0.0")]).then(([a,b])=>{if(!active)return;if(a.status==="fulfilled")setV1(a.value.items);if(b.status==="fulfilled")setV2(b.value.items);setErrors(Number(a.status==="rejected")+Number(b.status==="rejected"));setLoading(false);});return()=>{active=false;};},[rev]);
- const listings:Listing[]=[
-  ...sourceModules.map(m=>({id:"source:"+m.extension_key,name:m.display_name,description:m.description??"",version:m.version,kind:"source" as const,permissions:m.permissions??[]})),
-  ...v1.map(m=>({id:"v1:"+m.publisher_id+":"+m.manifest.extension_key+":"+m.manifest.version,name:m.manifest.display_name,description:m.manifest.description,version:m.manifest.version,kind:"v1" as const,permissions:m.manifest.permissions})),
-  ...v2.map(m=>({id:"v2:"+m.envelope.publisher_id+":"+m.envelope.extension_key+":"+m.envelope.version,name:m.envelope.extension_key,description:m.envelope.publisher_id,version:m.envelope.version,kind:"v2" as const,permissions:m.envelope.permissions,platforms:m.envelope.platforms}))
- ];
- const shown=listings.filter(m=>(filter==="all"||m.kind===filter)&&match(q,[m.id,m.name,m.description,...(m.platforms??[])])).sort((a,b)=>a.name.localeCompare(b.name,lang));
- return <section className="lab-public-page landing-container">
- <Heading kicker="OPEN ECOSYSTEM / SDK" title="Plugin Marketplace" description={t("Khám phá manifest và danh mục plugin đã công bố. Cài đặt thực hiện trong workspace có quyền, không thực thi từ trang công khai.","Discover source manifests and published plugin catalogs. Installation requires an authorized workspace.")}/>
- <div className="lab-filter-row"><Input prefix={<IconSearch/>} allowClear value={q} onChange={setQ} aria-label={t("Tìm plugin","Search plugins")} placeholder={t("Tên plugin…","Plugin name…")}/><Select value={filter} onChange={setFilter} options={[{label:t("Tất cả","All"),value:"all"},{label:t("Manifest mã nguồn","Source manifests"),value:"source"},{label:"SDK v1",value:"v1"},{label:"SDK v2",value:"v2"}]}/></div>
- {loading&&<Spin tip={t("Đang tải danh mục máy chủ…","Loading server catalog…")}/>}
- {!!errors&&<Alert type="warning" title={t("Danh mục máy chủ chưa đầy đủ","Server catalog incomplete")} content={<>{t("Không tải được một hoặc nhiều danh mục từ API. Manifest mã nguồn không phải xác nhận plugin đã cài.","One or more API catalogs are unavailable. Source manifests do not prove installation.")} <Button size="small" onClick={()=>retry(n=>n+1)}>{t("Thử lại","Retry")}</Button></>}/>}
- <div className="lab-card-grid">{shown.map(m=><Card key={m.id} className="lab-plugin-card"><div className="feature-icon"><IconApps/></div><Tag color={m.kind==="source"?"arcoblue":"gray"}>{m.kind==="source"?t("Manifest mã nguồn","Source manifest"):m.kind==="v2"?"V2 · Metadata":"SDK v1"}</Tag><h2>{m.name}</h2><p className="lab-muted">v{m.version}</p><p>{m.description}</p>{m.platforms&&<Space wrap>{m.platforms.map(p=><Tag key={p}>{p}</Tag>)}</Space>}<details><summary>{t("Quyền yêu cầu","Requested permissions")} ({m.permissions.length})</summary>{m.permissions.map(p=><code className="lab-permission" key={p}>{p}</code>)}</details><Button type="outline" href="/app">{t("Mở không gian làm việc","Open workspace")}</Button></Card>)}</div>{!loading&&!shown.length&&<Empty/>}
- <Button href={doc("docs/partner-plugin-sdk.md")}>{t("Tài liệu SDK","SDK documentation")} <IconLaunch/></Button>
- </section>;
-}
 function Community({lang,onDonate}:{lang:Lang;onDonate:()=>void}){
  const t=(vi:string,en:string)=>lang==="vi"?vi:en;
  return <section className="lab-public-page landing-container"><Heading kicker="OPEN SOURCE / VIETNAM" title={t("Cộng đồng OpenVietGIS","OpenVietGIS community")} description={t("Cùng đóng góp mã nguồn, báo lỗi, tài liệu và tiện ích. Dự án độc lập phát triển vì cộng đồng.","Contribute code, issues, documentation and extensions to an independent open-source project.")}/><div className="lab-card-grid">{[[t("Mã nguồn","Source"),repository],[t("Gửi phản hồi","Issues"),repository+"/issues"],[t("Đóng góp","Contributing"),doc("CONTRIBUTING.md")],[t("Bảo mật","Security"),doc("SECURITY.md")]].map(([name,href])=><Card key={href}><IconGithub/><h2>{name}</h2><Button href={href} type="text">{t("Mở trên GitHub","Open on GitHub")} <IconLaunch/></Button></Card>)}</div><Card className="lab-wide-card"><div className="lab-banner-row"><div><h2>{t("Ủng hộ mã nguồn mở","Support open source")}</h2><p>{t("Đóng góp tự nguyện, không tạo quyền sở hữu hoặc truy cập.","Voluntary support grants no ownership or access rights.")}</p></div><Button icon={<IconHeart/>} type="primary" onClick={onDonate}>{t("Ủng hộ dự án","Donate")}</Button></div></Card></section>;
@@ -92,11 +69,13 @@ function Changelog({lang}:{lang:Lang}){
  const t=(vi:string,en:string)=>lang==="vi"?vi:en;
  return <section className="lab-public-page landing-container"><Heading kicker="RELEASE HISTORY" title={t("Lịch sử phiên bản","Changelog")} description={t("Theo dõi lịch sử main và các bản đóng gói có bằng chứng. Không tự gán phiên bản stable.","Follow main history and evidenced builds without inventing a stable release.")}/><Space wrap><Button type="primary" href={repository+"/commits/main"} icon={<IconGithub/>}>{t("Lịch sử mã nguồn","Source history")}</Button><Button href="/download/archive">{t("Lưu trữ phát hành","Release archive")}</Button></Space><div className="lab-release-list">{content.releases.filter(x=>validRelease(x)).map(r=><ReleaseCard key={r.platform+r.arch+r.channel+r.release_version} r={r} lang={lang}/>)}</div></section>;
 }
+const PluginMarketplace=lazy(()=>import("./PluginMarketplace").then(m=>({default:m.PluginMarketplace})));
+
 export default function PublicPages({path,lang,onDonate}:{path:string;lang:Lang;onDonate:()=>void}){
  if(path==="/features")return <Features lang={lang}/>;
  if(path==="/download"||path==="/download/archive")return <Downloads key={path} lang={lang} archive={path.endsWith("/archive")}/>;
  if(path==="/docs")return <Docs lang={lang}/>;
- if(path==="/plugins")return <Plugins lang={lang}/>;
+ if(path==="/plugins")return <PluginMarketplace lang={lang}/>;
  if(path==="/community")return <Community lang={lang} onDonate={onDonate}/>;
  if(path==="/changelog")return <Changelog lang={lang}/>;
  return <section className="lab-public-page landing-container"><Empty description="404 · Page not found"/><Button href="/">{lang==="vi"?"Về trang chủ":"Back to home"}</Button></section>;

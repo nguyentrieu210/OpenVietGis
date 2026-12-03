@@ -4,7 +4,7 @@ export function offlineAssets(manifest) {
   const selected = new Set();
   const visited = new Set();
   const entry = Object.entries(manifest).filter(([,v])=>v?.isEntry);
-  const offline = Object.keys(manifest).filter(k=>k==="src/offline-entry.tsx");
+  const offline = ["../web-next/src/offline-entry.tsx","src/offline-entry.tsx"].filter(k=>Object.hasOwn(manifest,k));
   if (entry.length !== 1 || offline.length !== 1) throw Error("Expected one SPA and one offline entry");
   function add(path) {
     if (typeof path !== "string" || !/^assets\/[a-zA-Z0-9_.@-]+$/.test(path)) throw Error("Invalid offline asset path: "+path);

@@ -11,6 +11,12 @@ const fixture = {
 test("precaches entry + offline static closure, not unrelated GIS/CAD workbenches",()=>{
  assert.deepEqual(offlineAssets(fixture),["/assets/base.css","/assets/icon.svg","/assets/main.js","/assets/offline.css","/assets/offline.js","/assets/react.js","/assets/shared.js"]);
 });
+test("follows the offline chunk when Vite roots the build at the shared frontend",()=>{
+ const {["src/offline-entry.tsx"]:offline,...shared}=fixture;
+ const key="../web-next/src/offline-entry.tsx";
+ shared["index.html"]={...shared["index.html"],dynamicImports:[key,"src/LiveApp.tsx"]};
+ assert.deepEqual(offlineAssets({...shared,[key]:offline}),offlineAssets(fixture));
+});
 test("fails closed if offline dependency is missing or unsafe",()=>{
  assert.throws(()=>offlineAssets({...fixture,"_shared.js":undefined}),/Missing offline dependency/);
  assert.throws(()=>offlineAssets({...fixture,"_shared.js":{file:"../private"}}),/Invalid offline asset/);

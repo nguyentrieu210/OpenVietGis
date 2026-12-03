@@ -1,3 +1,5 @@
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 // Synthetic fixtures exercise the web output flow only; no paired QGIS acceptance is claimed.
 import {preview} from "vite";
 import {fileURLToPath} from "node:url";
@@ -11,7 +13,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.route("**/*",r=>new URL(r.request().url()).hostname==="127.0.0.1"?r.continue():r.abort());
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:i===1?1500:i===3?2:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false},{field_id:"fld_num",name:"Số",type:"integer",nullable:true}]}}});
- const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,fld_num:i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
+ const features=part=>Array.from({length:layer(part).source.feature_count},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,fld_num:i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let staleAtlas=false;let layoutStore=[],modelStore=[],modelJobs=[];let topoCalls=0, geomCalls=0,tileCalls=0,schemaCalls=0,rasterTiles=0,stored=[]; let active=false,pluginCalls=0,chunkCalls=0,manual,commits=[];
  page.on("request",r=>{if(isDomainStudioRequest(r.url()))chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
@@ -62,8 +64,15 @@ try{
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/areas")||p.endsWith("/routes")||p.endsWith("/rules")||p.endsWith("/buildings")){pluginCalls++;body={items:[]};}
   else if(/\/layers\/layer[123]$/.test(p)){const i=Number(p.at(-1));body=layer(i);if(i===3&&staleAtlas)body.source.content_revision="c".repeat(64)}
-  else if(p.endsWith("/layer3/features"))body={context:{organization_id:org,project_id:pid,layer_id:"layer3",source_id:"source3",content_revision:"a".repeat(64),schema_revision:"b".repeat(64),response_crs:{code:4326},geometry_included:true},items:features(3).slice(0,2),next_after_feature_id:null};
-  else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{source_id:"source"+part,project_id:pid,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
+  else if(p.endsWith("/features")){
+    const part=Number(p.match(/\/layer([123])\/features$/)?.[1]);
+    const metadata=layer(part),params=new URL(route.request().url()).searchParams;
+    const rows=features(part),cursor=params.get("after_feature_id");
+    const start=cursor===null?0:rows.findIndex(row=>row.feature_id===cursor)+1;
+    assert.ok(cursor===null||start>0);
+    const items=rows.slice(start,start+Number(params.get("limit")??100));
+    body={context:{organization_id:org,project_id:pid,layer_id:metadata.id,source_id:metadata.source_id,content_revision:metadata.source.content_revision,schema_revision:metadata.source.schema_revision,response_crs:{code:4326},geometry_included:true},items,next_after_feature_id:start+items.length<rows.length?items.at(-1).feature_id:null};
+  }
   else return route.fulfill({status:404,json:{}});
   return route.fulfill({json:body});
  });
@@ -112,16 +121,16 @@ try{
  const {readFile}=await import("node:fs/promises");
 
  const pdf=await keyboardDownload(layout.getByRole("button",{name:"⬇ Xuất PDF",exact:true}));
- await pdf.saveAs("/tmp/ovg-qgis-parity-output.pdf");
+ await pdf.saveAs(join(tmpdir(), "ovg-qgis-parity-output.pdf"));
  await layout.getByText(/Đã tạo PDF/).waitFor({timeout:90000});
- const pdfBytes=await readFile("/tmp/ovg-qgis-parity-output.pdf");
+ const pdfBytes=await readFile(join(tmpdir(), "ovg-qgis-parity-output.pdf"));
  assert.match(pdfBytes.toString("latin1"),/\/MediaBox \[0 0 841\.8898 595\.2756\]/);
 
  await layout.getByLabel("DPI",{exact:true}).selectOption("300");
  const png=await keyboardDownload(layout.getByRole("button",{name:"PNG",exact:true}));
- await png.saveAs("/tmp/ovg-qgis-parity-output.png");
+ await png.saveAs(join(tmpdir(), "ovg-qgis-parity-output.png"));
  await layout.getByText(/Đã tạo PNG/).waitFor({timeout:90000});
- const pngBytes=await readFile("/tmp/ovg-qgis-parity-output.png");
+ const pngBytes=await readFile(join(tmpdir(), "ovg-qgis-parity-output.png"));
  assert.equal(pngBytes.readUInt32BE(16),Math.round(297*300/25.4));
  assert.equal(pngBytes.readUInt32BE(20),Math.round(210*300/25.4));
  const phys=pngBytes.indexOf("pHYs");
@@ -131,9 +140,9 @@ try{
  assert.equal(pngBytes[phys+12],1);
 
  const svgDownload=await keyboardDownload(layout.getByRole("button",{name:"SVG",exact:true}));
- await svgDownload.saveAs("/tmp/ovg-qgis-parity-output.svg");
+ await svgDownload.saveAs(join(tmpdir(), "ovg-qgis-parity-output.svg"));
  await layout.getByText(/Đã tạo SVG/).waitFor({timeout:90000});
- const svg=await readFile("/tmp/ovg-qgis-parity-output.svg","utf8");
+ const svg=await readFile(join(tmpdir(), "ovg-qgis-parity-output.svg"),"utf8");
  assert.match(svg,/width="297mm"/);
  assert.match(svg,/height="210mm"/);
  assert.match(svg,/BẢN ĐỒ HIỆN TRẠNG/);

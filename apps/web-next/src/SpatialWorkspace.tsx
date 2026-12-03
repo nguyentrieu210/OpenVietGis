@@ -1,12 +1,12 @@
+import type {ComponentProps} from "react";
 import {PointCloudLod} from "./point-cloud/point-cloud-lod";
 import {AdaptiveRail,useAdaptiveRailHost,WorkbenchSearchButton} from "./AdaptiveRail";
 import type {MapArea,WorkArea} from "./adaptive-workbench";
 import {cadResumeDocument,makeCadResume,parseCadResume,readPreference,writePreference,validGlobeCamera,readGlobeCamera} from "./spatial-resume";
 import {uiPrompt} from "./ui-dialog";
-import {SurveyTerrain} from "./SurveyTerrain";
 import {createPortal} from "react-dom";
-import {lazy,Suspense,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
-const CadDockview=lazy(()=>import("./cad/CadDockview"));
+import {lazyPanel} from "./workbenches/ui/lazy-panel";
+import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
 import type {Map as MLMap} from "./map-surface";
 import {featureKey,type StudioRow} from "./studio-contract";
@@ -14,26 +14,50 @@ import type {NamedModel,SelectableFootprintEngine} from "@openvietgis/spatial-wo
 import {ModeCoordinator} from "@openvietgis/spatial-workspace/coordinator";
 import {createSession,type ProjectScope,type SpatialMode,type ModeCapability} from "@openvietgis/spatial-workspace/session";
 import type {GeographicCamera} from "@openvietgis/spatial-workspace/maplibre3d";
-import {GlobePlaceSearch} from "./navigation/NavigationPanel";
 import {placeTarget,validPoint,type Place,type Point} from "./navigation/navigation";
 import {footprint3d,type Footprint} from "@openvietgis/spatial-workspace/footprint3d";
 import "./spatial-workspace.css";
-import {CadEditorPanel} from "./cad/CadEditorPanel";
-import {NativeDxfPanel} from "./NativeDxfPanel";
 import {findCadDraftDocument} from "./cad/CadDraftStorage";
 import {blankDxf} from "./cad/native-dxf";
-import {CadGeorefPanel} from "./cad/CadGeorefPanel";
 import {getBasemap} from "./Basemaps";
 import type {StoredRaster} from "./raster/ProjectRaster";
 import {Spatial3DSettings,emptyScene,eligibleDem,anchorOf,geometryPoints,modelNumbers,modelId,checkModels,matchesReference,type LocalModel} from "./Spatial3DSettings";
-import {SavedScenePanel,type SceneProfile,type SceneRecord} from "./SavedScenePanel";
-import {TilesetPanel,type TilesetRecord} from "./TilesetPanel";
+import type {SceneProfile, SceneRecord} from "./SavedScenePanel";
+import type {TilesetRecord} from "./TilesetPanel";
 import {TileFeaturePanel,parseTileFeature,parseLocatedFeature,validLink,type TileFeature,type SourceFeatureRef,type CadLink} from "./TileFeaturePanel";
 import type {TileHit,SelectableTileEngine} from "@openvietgis/spatial-workspace/tiles3d";
 import {validateTerrain,sampleTerrain,geographic3857,project3857,WEB_WORLD,type TerrainGrid} from "@openvietgis/spatial-workspace/terrain";
 type SceneLayer={id:string;label:string;rowKey?:string;visible:boolean};
 import {resumeModeKey,resolveResumeMode} from "./workspace-resume";
 import {cadRelayOrigin} from "@openvietgis/spatial-workspace/cad-editor";
+
+const CadDockview = lazyPanel<ComponentProps<typeof import("./cad/CadDockview").default>>(() => import("./cad/CadDockview"));
+const SurveyTerrain = lazyPanel<NonNullable<ComponentProps<typeof import("./SurveyTerrain").SurveyTerrain>>>(
+  () => import("./SurveyTerrain").then(module => ({default: module.SurveyTerrain})),
+  props => props.onClose(),
+);
+const CadEditorPanel = lazyPanel<NonNullable<ComponentProps<typeof import("./cad/CadEditorPanel").CadEditorPanel>>>(
+  () => import("./cad/CadEditorPanel").then(module => ({default: module.CadEditorPanel})),
+  props => props.close(),
+);
+const NativeDxfPanel = lazyPanel<NonNullable<ComponentProps<typeof import("./NativeDxfPanel").NativeDxfPanel>>>(
+  () => import("./NativeDxfPanel").then(module => ({default: module.NativeDxfPanel})),
+  props => props.close(),
+);
+const CadGeorefPanel = lazyPanel<NonNullable<ComponentProps<typeof import("./cad/CadGeorefPanel").CadGeorefPanel>>>(
+  () => import("./cad/CadGeorefPanel").then(module => ({default: module.CadGeorefPanel})),
+  props => props.close(),
+);
+const GlobePlaceSearch = lazyPanel<NonNullable<ComponentProps<typeof import("./navigation/NavigationPanel").GlobePlaceSearch>>>(
+  () => import("./navigation/NavigationPanel").then(module => ({default: module.GlobePlaceSearch})),
+  props => props.close(),
+);
+const SavedScenePanel = lazyPanel<NonNullable<ComponentProps<typeof import("./SavedScenePanel").SavedScenePanel>>>(
+  () => import("./SavedScenePanel").then(module => ({default: module.SavedScenePanel})),
+);
+const TilesetPanel = lazyPanel<NonNullable<ComponentProps<typeof import("./TilesetPanel").TilesetPanel>>>(
+  () => import("./TilesetPanel").then(module => ({default: module.TilesetPanel})),
+);
 
 type CadVersion={id:string;filename:string;format:"dwg"|"dxf";version:number;byte_size:number;sha256:string;created_at:string};
 type CadList={items:CadVersion[]};
@@ -328,7 +352,7 @@ export function SpatialWorkspace(props:Props){
  {active==="gis"&&props.canRead&&!tileset&&settings&&<Spatial3DSettings options={scene} onChange={setScene} rasters={props.rasters} row={selectedRow} rows={rows} enabled={!session.pending&&!props.blocked&&!catalogBusy} onBusy={setSceneBusy} client={client} modelPath={modelPath} canEdit={props.canEdit} expire={props.expire}/>}{active==="gis"&&sceneError&&<p role="alert" className="ovg-3d-error">{sceneError}</p>}
  <div className="ovg-spatial-body"><div style={{display:!restoringCad&&active!=="cad"?"contents":"none"}} inert={restoringCad||active==="cad"}>{props.children}</div>
  <div className="ovg-alternate-pane" data-ovg-alternate-active={active==="cad"?active:undefined} style={{display:active==="cad"&&props.canRead?undefined:"none"}} ref={host}>
- {active==="cad"&&props.canRead&&(props.dockviewEnabled?<Suspense fallback={<p role="status">Đang mở CAD Workbench…</p>}><CadDockview scope={{account:scope.accountId,project:scope.organizationId+":"+scope.projectId,workspace:"cad"}} drawing={cadDrawing} links={cadLinks} comparisons={cadComparisons.map(d=>({id:compareKey(d),title:(d.filename.slice(0,120)+" · v"+d.version+" (chỉ đọc)"),content:<NativeDxfPanel key={compareKey(d)} client={client} path={path} document={d} scope={scope} writable={false} canEdit={false} snapshot expire={props.expire} close={()=>setCadComparisons(old=>old.filter(x=>compareKey(x)!==compareKey(d)))}/>}))} locked={cadBusy||props.blocked||!!session.pending}/></Suspense>:cadDrawing)}
+ {active==="cad"&&props.canRead&&(props.dockviewEnabled?<CadDockview scope={{account:scope.accountId,project:scope.organizationId+":"+scope.projectId,workspace:"cad"}} drawing={cadDrawing} links={cadLinks} comparisons={cadComparisons.map(d=>({id:compareKey(d),title:(d.filename.slice(0,120)+" · v"+d.version+" (chỉ đọc)"),content:<NativeDxfPanel key={compareKey(d)} client={client} path={path} document={d} scope={scope} writable={false} canEdit={false} snapshot expire={props.expire} close={()=>setCadComparisons(old=>old.filter(x=>compareKey(x)!==compareKey(d)))}/>}))} locked={cadBusy||props.blocked||!!session.pending}/>:cadDrawing)}
  </div>
  {props.mapHost===undefined&&<div ref={setFallbackHost} className="ovg-test-map-host"/>}
  {(props.mapHost??fallbackHost)&&createPortal(<><div className="ovg-map-3d-host" ref={map3dHost} data-ovg-alternate-active={active==="3d"?active:undefined} style={{visibility:active==="3d"&&props.canRead?"visible":"hidden",pointerEvents:active==="3d"&&props.canRead?"auto":"none"}}>

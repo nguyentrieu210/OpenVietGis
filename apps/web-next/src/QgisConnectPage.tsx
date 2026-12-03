@@ -33,7 +33,9 @@ export function QgisConnectPage() {
   useEffect(()=>{
     if(!request){setLoading(false);return;}
     getCurrentUser(client).then(async who=>{setUser(who);setOrgs(await listMyOrganizations(client));}).catch(async e=>{
-      if(e instanceof ApiError && e.status===401){setProviders(await listIdentityProviders(client));}
+      if(e instanceof ApiError && e.status===401){const rows=await listIdentityProviders(client);
+        const enabled=rows.filter(provider=>provider.id==="rauthy");
+        setProviders(enabled);if(!enabled.length)setError("Dịch vụ đăng nhập Rauthy chưa khả dụng.");}
       else setError("Không thể tải tài khoản hoặc tổ chức.");
     }).catch(()=>setError("Không thể tải phương thức đăng nhập.")).finally(()=>setLoading(false));
   },[request]);

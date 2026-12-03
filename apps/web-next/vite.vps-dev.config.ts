@@ -69,7 +69,7 @@ function publicShell():Plugin{
  };
 }
 
-export default defineConfig(mergeConfig(baseConfig,{
+export default defineConfig(env=>mergeConfig(baseConfig(env),{
  root,base:"/",appType:"custom",
  cacheDir,
  plugins:[react(),publicShell()],

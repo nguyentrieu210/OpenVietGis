@@ -5,6 +5,7 @@ import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const here=dirname(fileURLToPath(import.meta.url));
+const {density}=JSON.parse(readFileSync(join(here,"tokens.json"),"utf8"));
 const require=createRequire(join(here,"../ui-react/package.json"));
 const pkg=dirname(require.resolve("@arco-design/web-react/package.json"));
 const manifest=JSON.parse(readFileSync(join(pkg,"package.json"),"utf8"));
@@ -74,6 +75,13 @@ const generated=["/* Generated from "+manifest.name+"@"+manifest.version+"; do n
 "  --ovg-ui-motion-reduced: 0ms;",
 "}",
 "body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }",
+// A nested Arco surface has its own compact defaults. Apply an explicitly
+// selected host density on every such surface, including the public shell.
+...["comfortable","touch"].flatMap(mode=>[
+ ":root[data-ovg-density="+mode+"] .ovg-arco-theme {",
+ ...Object.entries(density[mode]).map(([key,token])=>"  --ovg-ui-"+key+": "+token.$value.value+token.$value.unit+";"),
+ "}",
+]),
 "@media(prefers-reduced-motion:reduce){.ovg-arco-theme{--ovg-ui-motion-fast:0ms;--ovg-ui-motion-normal:0ms;--ovg-ui-motion-slow:0ms;}}",
 ""].join("\n");
 const files={"arco-foundations.json":JSON.stringify(snapshot,null,2)+"\n","arco-foundations.css":generated};

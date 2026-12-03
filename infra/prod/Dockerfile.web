@@ -13,6 +13,7 @@ COPY modules/house_numbering/frontend/package.json ./modules/house_numbering/fro
 RUN pnpm validate:runtime && pnpm install --frozen-lockfile
 COPY packages ./packages
 COPY apps/web-next ./apps/web-next
+COPY apps/frontend-lab ./apps/frontend-lab
 COPY modules ./modules
 RUN pnpm --filter @openvietgis/web-next build
 # Vite copies public files with source modes; the nginx worker must read them.

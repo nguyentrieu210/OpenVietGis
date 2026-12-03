@@ -61,7 +61,7 @@ export function savePartnerContributions(client:ApiClient,org:string,project:str
  return client.request<SavedPartnerContribution>(`/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/extensions/partner-contributions/${encodeURIComponent(manifestId)}`,{method:"PUT",headers:{"x-openvietgis-csrf":csrf},body:JSON.stringify({expected_revision:expectedRevision,document})});
 }
 export type MarketplaceRelease={publisher_id:string;publisher_name:string;signature:string;manifest:Omit<ExtensionManifest,"id"|"enabled">};
-export function listMarketplace(client:ApiClient){return client.request<{items:MarketplaceRelease[]}>("/marketplace/catalog")}
+export function listMarketplace(client:ApiClient,signal?:AbortSignal){return client.request<{items:MarketplaceRelease[]}>("/marketplace/catalog",{signal:signal??null})}
 export function installMarketplaceRelease(client:ApiClient,org:string,release:MarketplaceRelease,csrf:string){
  const m=release.manifest;
  return client.request<ExtensionManifest>(`/organizations/${encodeURIComponent(org)}/marketplace/install/${encodeURIComponent(release.publisher_id)}/${encodeURIComponent(m.extension_key)}/${encodeURIComponent(m.version)}`,{method:"POST",headers:{"x-openvietgis-csrf":csrf}});
@@ -91,8 +91,8 @@ export type MarketplaceV2Metadata = {
   release_digest: string; catalog_epoch: number; runtime_available: false;
   publisher_signature: string; operator_signature: string;
 };
-export function listMarketplaceV2(client: ApiClient, host: "web"|"android"|"ios"|"windows"|"macos"|"linux"|"server", api: string) {
-  return client.request<{items:MarketplaceV2Metadata[];profile:"metadata_only";web_read_only_enabled?:boolean;host_availability?:{platform:string;profile:"web_read_only"|"metadata_only";online_execution:boolean;offline_execution:false;reason:string}}>("/marketplace/v2/catalog?" + new URLSearchParams({host,api}).toString(), {cache:"no-store"});
+export function listMarketplaceV2(client: ApiClient, host: "web"|"android"|"ios"|"windows"|"macos"|"linux"|"server", api: string, signal?: AbortSignal) {
+  return client.request<{items:MarketplaceV2Metadata[];profile:"metadata_only";web_read_only_enabled?:boolean;host_availability?:{platform:string;profile:"web_read_only"|"metadata_only";online_execution:boolean;offline_execution:false;reason:string}}>("/marketplace/v2/catalog?" + new URLSearchParams({host,api}).toString(), {cache:"no-store",signal:signal??null});
 }
 
 export function searchMarketplaceV2(client:ApiClient,host:"web"|"android"|"ios"|"windows"|"macos"|"linux"|"server",api:string,options:{q?:string;offset?:number;limit?:number;snapshot?:string}={}){
