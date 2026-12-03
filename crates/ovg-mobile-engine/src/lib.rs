@@ -96,7 +96,7 @@ impl Engine {
     }
     pub fn start_transform(&self, workspace: Workspace, source: u32, target: u32, xy: Vec<f64>) -> Result<Job, Error> {
         if xy.is_empty() || xy.len() % 2 != 0 || xy.len() / 2 > MAX_ROWS { return Err(Error::InvalidBatch); }
-        self.start(workspace, move |cancel| {
+        self.start_payload(workspace, move |cancel, _| {
             let kernel = PortableTransformKernel::new();
             let mut out = Vec::with_capacity(xy.len());
             for p in xy.chunks_exact(2) {
@@ -105,12 +105,8 @@ impl Engine {
                     .map_err(|e| Error::Spatial(e.to_string()))?;
                 out.extend([v.x, v.y]);
             }
-            Ok(out)
+            Ok(Payload::Coordinates(out))
         })
-    }
-    fn start<F>(&self, workspace: Workspace, f: F) -> Result<Job, Error>
-    where F: FnOnce(&AtomicBool) -> Result<Vec<f64>, Error> + Send + 'static {
-        self.start_payload(workspace,move|cancel,_|f(cancel).map(Payload::Coordinates))
     }
     pub fn start_processing(&self,workspace:Workspace,algorithm:AlgorithmId,epsg:u32,input:Vec<processing::Input>,overlay:Vec<processing::Input>,params:serde_json::Value)->Result<Job,Error>{
         self.start_payload(workspace,move|cancel,progress|processing::run(algorithm,epsg,&input,&overlay,&params,||cancel.load(Ordering::Acquire),|p|progress.store(p,Ordering::Release)).map(Payload::Processing))
@@ -155,15 +151,24 @@ impl Engine {
     }
     /// Ownership of the result transfers exactly once; second take is stale.
     pub fn take_result(&self, job: Job) -> Result<Vec<f64>, Error> {
-        let mut s = self.lock()?;
-        if s.jobs.get(&job).ok_or(Error::Stale)?.result.is_none() { return Err(Error::Pending); }
-        match s.jobs.remove(&job).ok_or(Error::Stale)?.result.ok_or(Error::Pending)??{Payload::Coordinates(v)=>Ok(v),_=>Err(Error::InvalidBatch)}
+        match self.take_payload(job)? {
+            Payload::Coordinates(value) => Ok(value),
+            Payload::Processing(_) => Err(Error::InvalidBatch),
+        }
     }
     pub fn progress(&self,job:Job)->Result<u32,Error>{Ok(self.lock()?.jobs.get(&job).ok_or(Error::Stale)?.progress.load(Ordering::Acquire))}
-    pub fn take_processing(&self,job:Job)->Result<processing::ResultSet,Error>{
-        let mut s=self.lock()?;
-        if s.jobs.get(&job).ok_or(Error::Stale)?.result.is_none(){return Err(Error::Pending);}
-        match s.jobs.remove(&job).ok_or(Error::Stale)?.result.ok_or(Error::Pending)??{Payload::Processing(v)=>Ok(v),_=>Err(Error::InvalidBatch)}
+    pub fn take_processing(&self, job: Job) -> Result<processing::ResultSet, Error> {
+        match self.take_payload(job)? {
+            Payload::Processing(value) => Ok(value),
+            Payload::Coordinates(_) => Err(Error::InvalidBatch),
+        }
+    }
+    fn take_payload(&self, job: Job) -> Result<Payload, Error> {
+        let mut state = self.lock()?;
+        if state.jobs.get(&job).ok_or(Error::Stale)?.result.is_none() {
+            return Err(Error::Pending);
+        }
+        state.jobs.remove(&job).ok_or(Error::Stale)?.result.ok_or(Error::Pending)?
     }
     pub fn cancel(&self, job: Job) -> Result<(), Error> {
         let s = self.lock()?;
@@ -194,6 +199,10 @@ mod tests {
         let j=e.start_transform(w,4326,3857,vec![1.,0.]).unwrap(); wait(&e,j);
         assert!((e.take_result(j).unwrap()[0]-111319.49079327357).abs()<0.001);
         assert_eq!(e.take_result(j),Err(Error::Stale));
+        let j = e.start_transform(w, 4326, 3857, vec![1., 0.]).unwrap();
+        wait(&e, j);
+        assert!(matches!(e.take_processing(j), Err(Error::InvalidBatch)));
+        assert_eq!(e.take_result(j), Err(Error::Stale));
         e.close_workspace(w).unwrap(); e.close_workspace(w).unwrap();
         assert_eq!(e.start_transform(w,4326,3857,vec![1.,0.]),Err(Error::Stale));
     }
@@ -201,16 +210,17 @@ mod tests {
     fn bounded_cancel_and_close_do_not_reuse_handles() {
         let e=Engine::default(); let s=e.open_session().unwrap(); let w=e.open_workspace(s).unwrap();
         assert_eq!(e.start_transform(w,4326,3857,vec![0.;8194]),Err(Error::InvalidBatch));
-        let j=e.start(w, |c| { while !c.load(Ordering::Acquire) { std::thread::yield_now(); } Err(Error::Cancelled) }).unwrap();
+        let j=e.start_payload(w, |c, _| { while !c.load(Ordering::Acquire) { std::thread::yield_now(); } Err(Error::Cancelled) }).unwrap();
+        assert_eq!(e.take_result(j), Err(Error::Pending));
         e.cancel(j).unwrap(); wait(&e,j); assert_eq!(e.take_result(j),Err(Error::Cancelled));
-        let j=e.start(w, |c| { while !c.load(Ordering::Acquire) { std::thread::yield_now(); } Err(Error::Cancelled) }).unwrap();
+        let j=e.start_payload(w, |c, _| { while !c.load(Ordering::Acquire) { std::thread::yield_now(); } Err(Error::Cancelled) }).unwrap();
         e.close_session(s).unwrap(); assert_eq!(e.is_finished(j),Err(Error::Stale));
         assert_eq!(e.open_workspace(s),Err(Error::Stale));
     }
     #[test]
     fn panic_invalidates_only_affected_session() {
         let e=Engine::default(); let a=e.open_session().unwrap(); let b=e.open_session().unwrap();
-        let w=e.open_workspace(a).unwrap(); let j=e.start(w, |_| panic!("test panic")).unwrap();
+        let w=e.open_workspace(a).unwrap(); let j=e.start_payload(w, |_, _| panic!("test panic")).unwrap();
         let start=Instant::now();
         while e.is_finished(j).is_ok() { assert!(start.elapsed()<Duration::from_secs(5)); std::thread::yield_now(); }
         assert_eq!(e.open_workspace(a),Err(Error::Stale));

@@ -1,5 +1,6 @@
 //! Desktop read-only resource adapters. These are deliberately narrow interchange
 //! profiles, not OpenVietCAD/COPC/3D Tiles renderer replacements.
+use ovg_mobile_engine::cad_preview;
 use serde_json::{json,Value};
 use std::{fs::File,io::{Read,Seek,SeekFrom,Write},path::Path};
 type Result<T>=std::result::Result<T,&'static str>;
@@ -75,7 +76,7 @@ impl Cad{
   Ok(self)
  }
  fn open_extended(path:&Path,native:bool)->Result<Self>{
-  let strokes=crate::cad_preview::open_linked(path)?;
+  let strokes=cad_preview::open_linked(path)?;
   let mut out=Vec::new();
   for s in strokes{
    if s.paths.is_empty()||s.paths.iter().any(|p|p.is_empty()||p.iter().any(|v|!valid_xy(v[0],v[1],native))){return Err("INVALID_CRS_COORDINATE")}

@@ -26,6 +26,13 @@ impl From<rusqlite::Error> for Error{fn from(_:rusqlite::Error)->Self{Error::Sto
 type Result<T>=std::result::Result<T,Error>;
 fn json<T:Serialize>(v:&T)->Result<String>{serde_json::to_string(v).map_err(|_|Error::Invalid)}
 fn decode<T:serde::de::DeserializeOwned>(v:&str)->Result<T>{serde_json::from_str(v).map_err(|_|Error::Invalid)}
+fn canonical_uuid(value: &str) -> Result<Uuid> {
+    let id = Uuid::parse_str(value).map_err(|_| Error::Invalid)?;
+    if id.is_nil() || id.to_string() != value {
+        return Err(Error::Invalid);
+    }
+    Ok(id)
+}
 const APP:i64=0x4f564750;
 const VERSION:i64=11;
 const V11_MARKER:&str="-- V11 local 3D Tiles asset profile";

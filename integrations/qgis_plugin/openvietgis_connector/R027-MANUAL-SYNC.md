@@ -83,18 +83,23 @@
 
 ## 6. Dành cho lập trình viên (chạy kiểm thử & đóng gói ZIP)
 
+Chạy từ thư mục gốc của kho mã. Dùng Python 3.13 và các phiên bản pytest, Ruff trong [workflow QGIS Connector](https://github.com/nguyentrieu210/OpenVietGis/blob/main/.github/workflows/qgis-connector.yml).
+
 ```bash
-# Chạy kiểm thử unit workspace & integration hub
-uv run --project apps/api python -m pytest -q \
-  apps/api/tests/unit/integration_hub/test_qgis_workspace.py
-uv run --project apps/api python -m pytest -q \
-  apps/api/tests/unit/integration_hub
+# Kiểm tra mã và chạy bộ kiểm thử connector
+ruff check integrations/qgis_plugin/openvietgis_connector
+python -m pytest -q \
+  tools/tests/test_qgis_connector_simple_ui.py \
+  tools/tests/test_qgis_managed_snapshots.py \
+  tools/tests/test_managed_snapshot_contract.py \
+  tools/tests/test_managed_delta_contract.py \
+  tools/tests/test_managed_sync_cancellation.py \
+  tools/tests/test_qgis_desktop_recovery.py
 
-# Kiểm tra lint plugin QGIS
-uv run --project apps/api ruff check \
-  integrations/qgis_plugin/openvietgis_connector/{client.py,workspace.py,plugin.py}
-
-# Đóng gói tệp ZIP và kiểm tra SHA-256
-cargo run --locked -p qgis-plugin-packager -- --output dist/openvietgis_connector-0.3.0.zip
-cd dist && sha256sum -c openvietgis_connector-0.3.0.zip.sha256
+# Kiểm thử công cụ Rust, đóng gói tệp ZIP và kiểm tra SHA-256
+cargo test --locked -p qgis-plugin-packager
+cargo run --locked -p qgis-plugin-packager -- --output dist/openvietgis_connector-1.0.0.zip
+(cd dist && sha256sum -c openvietgis_connector-1.0.0.zip.sha256)
 ```
+
+Workflow còn chạy kiểm thử giao diện với PyQGIS trên QGIS thật. Bộ kiểm thử connector và kiểm tra tệp ZIP chỉ xác nhận mã và cách đóng gói. Việc nghiệm thu đồng bộ hai chiều vẫn cần QGIS thật và máy chủ kiểm thử.

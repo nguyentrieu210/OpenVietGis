@@ -1,6 +1,7 @@
 //! Bounded conservative vertex clustering. Boundary and feature-edge vertices
 //! are fixed. Optional quadric-guided representatives; no certified Hausdorff/topology guarantee.
 use super::mesh::{Mesh, Vertex};
+use super::vector::{cross, dot, norm, sub};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -29,23 +30,10 @@ pub struct Reduced {
     pub max_vertex_displacement: f64,
     pub collapsed_triangles: usize,
 }
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
-}
 fn normal(a: Vertex, b: Vertex, c: Vertex) -> Option<[f64; 3]> {
     let u = sub(b.xyz.map(f64::from), a.xyz.map(f64::from));
     let v = sub(c.xyz.map(f64::from), a.xyz.map(f64::from));
-    let n = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
+    let n = cross(u, v);
     let d = norm(n);
     (d.is_finite() && d > 0.).then(|| n.map(|v| v / d))
 }

@@ -1,6 +1,7 @@
 //! Optional native OpenVietCAD sidecar. Fixed packaged executable, no shell,
 //! arbitrary command line, renderer-supplied executable or external URL.
 use super::*;
+use ovg_mobile_engine::cad_preview;
 use unified::{Unified,work};
 use std::{fs,io::Read,path::{Path,PathBuf},process::{Command,Stdio},time::{Duration,Instant}};
 use sha2::{Sha256,Digest};
@@ -514,7 +515,7 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
      assert_eq!(serde_json::from_slice::<Value>(&result.stdout).unwrap()["ok"], true);
      let original = at("original.dxf");
      fs::rename(at("result"), &original).unwrap();
-     let mut preview = crate::cad_preview::open_with_units(&original).unwrap();
+     let mut preview = cad_preview::open_with_units(&original).unwrap();
      assert_eq!(preview.unit_code, Some(4));
      let stroke = preview.strokes.remove(0);
      assert_eq!(stroke.layer, "Đường_đo");
@@ -529,9 +530,9 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
          let store = ovg_project_store::Store::create(&database).unwrap();
          store.attach_cad_version(parent, "cad-native-dxf", &original, 0, &hash, None, &cancel).unwrap();
          store.materialize_asset(parent, &at("source.dxf"), &cancel).unwrap();
-         let edit = crate::cad_preview::CadEdit::Vertex { path:0, vertex:1, x:expected[0], y:expected[1] };
+         let edit = cad_preview::CadEdit::Vertex { path:0, vertex:1, x:expected[0], y:expected[1] };
          let edited = at("edited.dxf");
-         crate::cad_preview::edit(&at("source.dxf"), &edited, &stroke.handle, &edit).unwrap();
+         cad_preview::edit(&at("source.dxf"), &edited, &stroke.handle, &edit).unwrap();
          let child_hash = digest(&edited, MAX).unwrap().1;
          store.attach_cad_version(child, "cad-native-dxf", &edited, 1, &child_hash, Some((parent,&hash)), &cancel).unwrap();
      }
@@ -540,7 +541,7 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
      reopened.materialize_asset(child, &output, &cancel).unwrap();
      reopened.materialize_asset(parent, &at("previous.dxf"), &cancel).unwrap();
      assert_eq!(fs::read(at("previous.dxf")).unwrap(), fs::read(original).unwrap());
-     let revised = crate::cad_preview::open(&output).unwrap().remove(0);
+     let revised = cad_preview::open(&output).unwrap().remove(0);
      assert_eq!(revised.handle, stroke.handle);
      assert_eq!(revised.paths[0], vec![stroke.paths[0][0], expected]);
      let json = at("line.geojson");
@@ -612,13 +613,13 @@ pub async fn native_cad_gis_to_dxf(window:WebviewWindow,u:State<'_,Unified>,hand
 }
 
 // The same project/revision/asset authority is used by both render paths.
-fn read_cad_preview(store:&ovg_project_store::Store,asset:Uuid,expected:&str)->R<(String,crate::cad_preview::DrawingPreview)>{
+fn read_cad_preview(store:&ovg_project_store::Store,asset:Uuid,expected:&str)->R<(String,cad_preview::DrawingPreview)>{
  if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=unified::number(expected)?{return Err("REVISION_CONFLICT")}
  let a=store.assets().map_err(|_|"STORE_QUERY_FAILED")?.into_iter().find(|a|a.id==asset).ok_or("STALE_ASSET")?;
  if a.kind!="cad-native-dxf"||a.bytes>4*1024*1024{return Err("DXF_PROFILE_REQUIRED")}
  let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("preview.dxf");
  store.materialize_asset(asset,&p,&AtomicBool::new(false)).map_err(|_|"CAD_ASSET_READ_FAILED")?;
- Ok((a.sha256,crate::cad_preview::open_with_units(&p)?))
+ Ok((a.sha256,cad_preview::open_with_units(&p)?))
 }
 #[tauri::command]
 pub async fn native_cad_preview(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String)->Reply<Value>{
@@ -636,7 +637,7 @@ pub struct CadGpuView{x:f64,y:f64,zoom:f64,selected:String,hidden:Vec<String>,de
 // Must project exactly like that canvas (600x380 logical at 1.6x), otherwise
 // picking no longer matches the frame. Fits in f64 before reaching the GPU.
 #[cfg(feature="native-vello")]
-fn gpu_shapes(strokes:&[crate::cad_preview::Stroke],v:&CadGpuView)->R<Vec<ovg_native_accelerator_candidates::gpu::Shape>>{
+fn gpu_shapes(strokes:&[cad_preview::Stroke],v:&CadGpuView)->R<Vec<ovg_native_accelerator_candidates::gpu::Shape>>{
  if ![v.x,v.y,v.zoom,v.delta[0],v.delta[1]].iter().all(|n|n.is_finite())||v.zoom<=0.{return Err("GPU_PREVIEW_LIMIT")}
  let mut lo=[f64::INFINITY;2];let mut hi=[f64::NEG_INFINITY;2];
  for p in strokes.iter().flat_map(|s|s.paths.iter().flatten()){for i in 0..2{lo[i]=lo[i].min(p[i]);hi[i]=hi[i].max(p[i]);}}
@@ -674,7 +675,7 @@ pub async fn native_cad_gpu_preview(window:WebviewWindow,u:State<'_,Unified>,han
 }
 
 #[tauri::command]
-pub async fn native_cad_reshape(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,sha256:String,entity:String,edit:crate::cad_preview::CadEdit)->Reply<ovg_project_store::asset_store::AssetMeta>{
+pub async fn native_cad_reshape(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,asset:Uuid,expected:String,sha256:String,entity:String,edit:ovg_mobile_engine::cad_preview::CadEdit)->Reply<ovg_project_store::asset_store::AssetMeta>{
  work(window,u.inner().clone(),move|s|s.with(handle,|store|{
   let rev=unified::number(&expected)?;
   if store.revision().map_err(|_|"STORE_QUERY_FAILED")?!=rev{return Err("REVISION_CONFLICT")}
@@ -684,7 +685,7 @@ pub async fn native_cad_reshape(window:WebviewWindow,u:State<'_,Unified>,handle:
   let dir=tempfile::tempdir().map_err(|_|"STORAGE_UNAVAILABLE")?;let p=dir.path().join("source.dxf");let out=dir.path().join("edited.dxf");
   let cancel=AtomicBool::new(false);
   store.materialize_asset(asset,&p,&cancel).map_err(|_|"CAD_ASSET_READ_FAILED")?;
-  crate::cad_preview::edit(&p,&out,&entity,&edit)?;
+  cad_preview::edit(&p,&out,&entity,&edit)?;
   let hash=digest(&out,MAX)?.1;
   store.attach_cad_version(Uuid::new_v4(),"cad-native-dxf",&out,rev,&hash,Some((asset,&a.sha256)),&cancel).map_err(|_|"CAD_ADOPTION_FAILED")
  })).await

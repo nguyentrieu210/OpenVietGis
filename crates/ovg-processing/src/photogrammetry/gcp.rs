@@ -1,6 +1,7 @@
 //! Bounded multi-view GCP triangulation from calibrated undistorted pixel observations.
 //! Robust pair hypotheses and weighted ray intersection; not joint bundle adjustment.
 use super::ortho::Camera;
+use super::vector::{dot, norm, sub};
 use std::collections::BTreeSet;
 #[derive(Debug, Clone, Copy)]
 pub struct Observation {
@@ -30,15 +31,6 @@ pub enum Error {
     Limit,
     Degenerate,
     NoConsensus,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
 }
 fn ray(o: &Observation) -> Option<[f64; 3]> {
     let c = o.camera;

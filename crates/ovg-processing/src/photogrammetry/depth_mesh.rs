@@ -7,6 +7,7 @@ use super::{
     mesh::{Mesh, Vertex},
     ortho::Camera,
     tiles::Window,
+    vector::{cross, norm, sub},
 };
 use std::io::{Read, Seek};
 #[derive(Debug)]
@@ -27,19 +28,6 @@ pub struct Policy {
     pub max_vertices: usize,
     pub max_triangles: usize,
     pub max_work_bytes: u64,
-}
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 pub fn build<R: Read + Seek>(
     reader: &mut DepthReader<R>,

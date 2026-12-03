@@ -172,7 +172,7 @@ pub(crate) fn verify_assets(db:&Connection)->Result<bool>{
  while let Some(r)=rows.next()?{
   count+=1;let id:String=r.get(0)?;let kind:String=r.get(1)?;let epsg:Option<u32>=r.get(2)?;let size:u64=r.get(3)?;let digest:String=r.get(4)?;
   all=all.saturating_add(size);
-  if count>32||all>TOTAL||size==0||size>size_limit(&kind)||!profile(&kind,epsg)||Uuid::parse_str(&id).ok().is_none_or(|u|u.is_nil()||u.to_string()!=id){return Ok(false)}
+  if count>32||all>TOTAL||size==0||size>size_limit(&kind)||!profile(&kind,epsg)||canonical_uuid(&id).is_err(){return Ok(false)}
   let owner:Option<String>=db.query_row("SELECT owner FROM cad_payload_alias WHERE asset=?1",[&id],|r|r.get(0)).optional()?;
   if let Some(owner)=owner{
    if kind!="cad-native-dxf"||!valid_payload_owner(db,&owner,&kind,size,&digest)?||db.query_row("SELECT EXISTS(SELECT 1 FROM project_asset_chunk WHERE asset=?1)",[&id],|r|r.get::<_,bool>(0))?{return Ok(false)}

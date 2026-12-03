@@ -1,5 +1,11 @@
 # SPEC 085 §02/§10 — Retained-Python ledger, round 2 (lane 08)
 
+The round 2 inventory and commands below record candidate `b98c3263`. At baseline `b6b7a5322` (PR #172), the repository uses the [Rust API](../../apps/api-rust), [Rust MCP](../../apps/mcp-rust) and `ovg-migrate` with the retained [SQL migration history](../../apps/api/migrations/sql). The legacy FastAPI application, Alembic runner, Python MCP service and round 2 ledger scanner have left the current source tree.
+
+The baseline tracks 23 Python files. The [QGIS connector](../../integrations/qgis_plugin/openvietgis_connector) uses PyQGIS in its host, and the [MicroStation V8i bridge](../../integrations/microstation-v8i-bridge) uses Python and pywin32 for Windows COM. The [QGIS workflow](../../.github/workflows/qgis-connector.yml) invokes Python for tests and a native-host smoke. Remaining Python files include integration tests, tools and reference oracles. Optional Spec Kit template composition can use Python through [`common.ps1`](../../.specify/scripts/powershell/common.ps1). The [frozen engine inventories](../../contracts/runtime/engines) keep historical `.py` source references for the route parity gate. This inventory records source and execution paths. Real host, parity and release evidence remains subject to SPEC 085.
+
+The [Windows photogrammetry worker](../../crates/ovg-processing/src/photogrammetry/windows_worker.rs) also supplies QGIS's bundled Python and `osgeo` runtime when launching `gdal.exe` to validate COG output.
+
 Scope: every tracked `.py` file and every site that invokes or embeds an interpreter, classified by **why it still exists**. Governing requirements: [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) §02 (convert owned Python by caller, count interpreter paths, do not retire before parity), §09A and §10 (no unclassified Python runtime), and the owner addendum of 2026-12-02 (remove owned Python through reversible commits; no arbitrary "oracle" exception; do not claim zero while exceptions remain). The full pre-retirement source is pinned to commit `3d10cf34087548e6461a20d6cef02722c733d0be`. The baseline inventory used a Node emulation. The Windows Rust scanner run is recorded below.
 
 ## Tool

@@ -1,6 +1,7 @@
 //! Explicit experimental projects, separate from legacy LocalStore projects.
 //! Only app-private files; external migration exports are not silently activated.
 use super::*;
+use ovg_project_store::mvt as project_mvt;
 use ovg_project_store::{Store,Batch,Edit,Image,Link,virtual_query::{Plan,Cursor}};
 use std::{fs,path::PathBuf};
 use serde::{Deserialize,Serialize};
@@ -407,12 +408,12 @@ pub async fn unified_tile(window:WebviewWindow,u:State<'_,Unified>,handle:Uuid,l
    let revision=number(&expected)?;
    #[cfg(feature="native-mlt-candidate")]
    if format=="mlt"{
-    let records=ovg_project_store::mvt::query_tile_records(store,layer,revision,z,x,y,&read.token.flag)?;
+    let records=project_mvt::query_tile_records(store,layer,revision,z,x,y,&read.token.flag)?;
     let bytes=ovg_native_accelerator_candidates::mlt::encode_local_records(records.into_iter().map(|r|(r.id.to_string(),r.geometry)),&read.token.flag)?;
     if store.revision().map_err(|_|"STORAGE_UNAVAILABLE")?!=revision{return Err("STALE_REVISION")}
     return Ok(bytes)
    }
-   crate::mvt::unified_tile(store,layer,revision,z,x,y,&read.token.flag)
+   project_mvt::unified_tile(store,layer,revision,z,x,y,&read.token.flag)
   })?;
   if read.token.flag.load(Ordering::Acquire){return Err("CANCELLED")}Ok(b)
  }).await?;
@@ -428,18 +429,18 @@ mod backup_tests{
   let layer=catalog.layers[0].id;let id=Uuid::new_v4();let op=Uuid::new_v4();
   let input=||Input{operation:op,expected_project:"1".into(),edits:vec![GeometryEdit{layer,feature:id,expected:"0".into(),geometry:Some(serde_json::json!({"type":"Point","coordinates":[106.7,11.]})),attributes:serde_json::json!({"name":"survey"})}],links:vec![]};
   let receipt=u.apply(w.handle,input()).unwrap();
-  let cancel=AtomicBool::new(false);let tile=u.with(w.handle,|s|crate::mvt::unified_tile(s,layer,2,0,0,0,&cancel)).unwrap();
-  assert!(!tile.is_empty());assert!(u.with(w.handle,|s|crate::mvt::unified_tile(s,layer,1,0,0,0,&cancel)).is_err());
+  let cancel=AtomicBool::new(false);let tile=u.with(w.handle,|s|project_mvt::unified_tile(s,layer,2,0,0,0,&cancel)).unwrap();
+  assert!(!tile.is_empty());assert!(u.with(w.handle,|s|project_mvt::unified_tile(s,layer,1,0,0,0,&cancel)).is_err());
   let path=d.path().join("backup.sqlite");u.with(w.handle,|s|s.backup_copy(&path,2,&cancel).map_err(err)).unwrap();
   assert!(u.with(w.handle,|s|s.backup_copy(&path,2,&cancel).map_err(err)).is_err());
   let p2=u.restore(&path).unwrap();assert_ne!(p.id,p2.id);let w2=u.open(p2.id).unwrap();
   assert_eq!(u.apply(w2.handle,input()).unwrap(),receipt);
-  assert_eq!(u.with(w2.handle,|s|crate::mvt::unified_tile(s,layer,2,0,0,0,&cancel)).unwrap(),tile);
+  assert_eq!(u.with(w2.handle,|s|project_mvt::unified_tile(s,layer,2,0,0,0,&cancel)).unwrap(),tile);
   assert_eq!(u.with(w2.handle,|s|s.feature(layer,id,2).map_err(err)).unwrap().1.attributes["name"],"survey");
   u.with(w2.handle,|s|s.compensate_latest(Uuid::new_v4(),2).map_err(err)).unwrap();
   assert!(u.with(w2.handle,|s|s.feature(layer,id,3).map_err(err)).is_err());
   assert!(u.with(w.handle,|s|s.feature(layer,id,2).map_err(err)).is_ok());
-  assert!(u.with(w2.handle,|s|crate::mvt::unified_tile(s,layer,3,0,0,0,&AtomicBool::new(true))).is_err());
+  assert!(u.with(w2.handle,|s|project_mvt::unified_tile(s,layer,3,0,0,0,&AtomicBool::new(true))).is_err());
   u.shutdown().unwrap();
  }
 }

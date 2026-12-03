@@ -15,7 +15,6 @@ on:
       - "infra/rust-platform/e11/**"
       - "apps/api-rust/**"
       - "crates/**"
-      - "crates/**"
       - "crates/ovg-storage/**"
       - "crates/ovg-sync/**"
       - ".github/workflows/e11-outbox.yml"

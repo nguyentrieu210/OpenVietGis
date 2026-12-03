@@ -23,8 +23,6 @@ mod native_providers;
 mod remote_sources;
 #[path="cad/cad_bridge.rs"]
 mod cad_bridge;
-#[path="cad/cad_preview.rs"]
-mod cad_preview;
 #[path="data/mvt.rs"]
 mod mvt;
 #[path="data/gpkg_import.rs"]

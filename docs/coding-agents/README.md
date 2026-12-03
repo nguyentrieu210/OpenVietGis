@@ -4,8 +4,8 @@
 
 ## Installed and loadable
 
-- `.agents/skills/` and `.claude/skills/` contain mirrored SKILL.md entries; Claude detects `.claude/skills`, Codex-style clients read `.agents/skills`. No remote installer, hooks or secrets are required.
-- `.claude/agents/` holds six optional focused reviewer profiles: Rust Native, React Workbench, Flutter, GIS/CAD, security, and general two-axis review. Tools or model availability may differ across hosts; reviewers are never substitutes for actual test execution.
+- Claude reads [`.claude/skills/`](../../.claude/skills), and Codex-compatible clients read [`.agents/skills/`](../../.agents/skills). Both registries contain matching skills and supporting files. Clients load them from the repository.
+- [`.claude/agents/`](../../.claude/agents) holds six optional reviewer profiles for Rust Native, React Workbench, Flutter, GIS/CAD, security and general two-axis review. Use real test execution as acceptance evidence and check reviewer availability in the target client.
 - Imported Superpowers: systematic-debugging (with reference docs), test-driven-development, verification-before-completion, using-git-worktrees.
 - Imported Matt Pocock: codebase-design (and reference docs).
 - Imported ECC: rust-patterns, react-patterns, contract-first, security-review.
@@ -14,7 +14,7 @@
 
 ## Routing
 
-1. Any implementation: read AGENTS.md/CLAUDE.md and run **ovg-spec-convergence preflight** (entire original requirement and full SPEC 084/085 as relevant), then ovg-architecture-gate and codebase-design as needed. Prior to a completion report, run ovg-spec-convergence's full-scope comparison; fix safe in-scope gaps and recheck until fully verified or explicitly blocked.
+1. For every implementation, read [AGENTS.md](../../AGENTS.md), [CLAUDE.md](../../CLAUDE.md), the full original requirements and the applicable [active SPEC](../../specs/README.md). Run [ovg-spec-convergence](../../.agents/skills/ovg-spec-convergence/SKILL.md), [ovg-architecture-gate](../../.agents/skills/ovg-architecture-gate/SKILL.md) and [codebase-design](../../.agents/skills/codebase-design/SKILL.md). Before reporting completion, repeat the whole-scope SPEC comparison, fix safe in-scope gaps and verify again.
 2. Bug: systematic-debugging; change of behavior: test-driven-development if applicable; keep the repo CI/release policy unchanged.
 3. Rust Native/backend: rust-patterns, contract-first, ovg-gis-contracts and rust-native reviewer.
 4. React Web/Desktop: react-patterns, ovg-ui-ux-review and React reviewer.
@@ -33,5 +33,5 @@ These prompt files do not start background agents, automatically install extensi
 - ECC: https://github.com/affaan-m/ECC @ 4adeee6732a12d1540f49a4d50a38ce8c97f9a53
 - UI UX Pro Max (selected data and references): https://github.com/nextlevelbuilder/ui-ux-pro-max-skill @ b9f48bb1bfda323a5fc64a9f0fdcb9870183be88
 - wshobson/agents was reviewed as a reference for specialist reviewer organization: https://github.com/wshobson/agents @ c96b5f6552dba32e4492307493ee613581430715; no upstream agent runtime was imported.
-- License copies for directly imported materials: `docs/coding-agents/licenses/`.
+- [License copies for directly imported materials](licenses).
 - Legacy speckit skills and former `ovg-architecture-review` path were retired. The project architecture gate was preserved and updated as `ovg-architecture-gate`.

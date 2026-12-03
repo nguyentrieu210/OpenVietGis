@@ -3,6 +3,8 @@
 ADRs record consequential technical decisions that are expensive to reverse. They do not replace
 the Constitution or feature specifications.
 
+At source baseline `b6b7a5322` (PR #172), the repository's development and release definitions use the [Rust API](../../apps/api-rust) and `ovg-migrate`, and the [local OIDC profile](../../infra/dev/compose.rauthy.yaml) configures Rauthy. The statuses below record architecture decisions. [SPEC 085](../../specs/085-native-identity-kanidm/spec.md) governs runtime qualification, identity migration and cutover.
+
 ## Status lifecycle
 
 - **Proposed**: under review and not yet binding.

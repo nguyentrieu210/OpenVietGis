@@ -2,6 +2,7 @@
 //! viewpoint is required for sign orientation; multi-view visibility and
 //! globally consistent orientation of closed surfaces are not inferred.
 use super::fused_ply;
+use super::vector::{dot, sub};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
@@ -41,12 +42,6 @@ pub struct Oriented {
     pub point: Point,
     pub normal: [f64; 3],
     pub curvature: f64,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
 }
 fn cell(x: [f64; 3], r: f64) -> Result<[i64; 3], Error> {
     let mut k = [0; 3];
