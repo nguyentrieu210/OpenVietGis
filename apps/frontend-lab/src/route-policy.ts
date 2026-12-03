@@ -25,32 +25,12 @@ export function classifyEntry(path:string,search:string,href:string){
  return "router";
 }
 export function loginPath(destination:string="/app",mode:AuthMode="login"){return "/"+mode+"?return_to="+encodeURIComponent(safeReturnPath(destination));}
-export const authPopupKey="ovg:auth-popup";
-const validPopupId=(value:string|null):value is string=>!!value&&/^[a-f0-9-]{36}$/.test(value);
-export const authPopupChannel=(id:string)=>"ovg-auth:"+id;
-export function loginEndpoint(provider:string,destination:string,popupId?:string){
+export function loginEndpoint(provider:string,destination:string){
  const callback=new URLSearchParams({return_to:safeReturnPath(destination),auth_complete:"1"});
- if(popupId&&validPopupId(popupId))callback.set("auth_popup",popupId);
  const query=new URLSearchParams({return_to:"/auth/callback?"+callback});
- // Google does not accept prompt=login. Let the real provider handle account
- // selection; every other provider gets the explicit-login request.
+ // Google does not accept prompt=login; the canonical provider owns its login ceremony.
  if(provider!=="google")query.set("prompt","login");
  return "/api/v1/auth/login/"+encodeURIComponent(provider)+"?"+query;
-}
-// Only a browsing context explicitly opened for authentication may signal its
-// parent flow. No credentials, tokens, or identity claims travel on this channel.
-export function finishAuthPopup(result:"complete"|"cancelled",callbackId?:string|null):boolean{
- try{
-  const id=sessionStorage.getItem(authPopupKey);
-  if(!validPopupId(id)||(result==="complete"&&callbackId!==id))return false;
-  sessionStorage.removeItem(authPopupKey);
-  if(typeof BroadcastChannel!=="undefined"){
-   const channel=new BroadcastChannel(authPopupChannel(id));
-   channel.postMessage({type:result});channel.close();
-  }
-  window.close();
-  return true;
- }catch{return false;}
 }
 export const publicRoutes=["/",...publicPaths] as const;
 // The VPS DEV host mounts the real feature components inside the new Router.
