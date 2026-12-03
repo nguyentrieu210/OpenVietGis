@@ -21,7 +21,7 @@ jobs:
             bundle: nsis
           - os: ubuntu-22.04
             bundle: deb
-          - os: macos-14
+          - os: macos-15
             bundle: dmg
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
