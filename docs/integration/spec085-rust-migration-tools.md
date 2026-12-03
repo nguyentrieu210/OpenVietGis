@@ -1,9 +1,10 @@
 # SPEC 085 tools, release and SDK glue: Python to Rust (lane 06-tools, round 2)
 
-Status: all code below is UNVERIFIED. Nothing was compiled or run (no cargo, no network,
-no database, no containers). Callers now invoke the Rust binaries; the Python originals of
-every ported script were removed in separate reversible commits and remain in Git history
-and at `backup/085-before-python-retirement-20261202`. Nothing here approves a release.
+The original lane 06 report recorded source ports without compiling or running them. The
+current command names below follow [the Rust dispatcher](../../tools/ovg-ops/src/main.rs).
+The original Python scripts and the previous toolchain are available in Git history,
+including the `checkpoint/pre-legacy-removal-20261203` recovery point. See [SPEC 085](../../specs/085-native-identity-kanidm/spec.md)
+for the Rauthy source decision and runtime qualification requirements.
 
 Invocation everywhere: `cargo run --locked -q -p ovg-ops -- <command> [args]` (or the built
 `ovg-ops` binary). `ovg-ops` with no arguments prints the command table.
@@ -17,12 +18,12 @@ Invocation everywhere: `cargo run --locked -q -p ovg-ops -- <command> [args]` (o
 | `check-docs`, `check-scope`, `check-architecture`, `check-release-gate`, `check-secret-surfaces`, `check-tenant-timing`, `ci-focus` | `tools/check_*.py`, `tools/ci_focus.py` |
 | `check-contracts` | `tools/check_contracts.py` (hand YAML subset + OpenAPI structural validator) |
 | `check-self-host-fixture` | `tools/check_self_host_fixture.py` (reqwest; trusts only `--ca-cert`) |
-| `run-with-test-database`, `reset-dev`, `seed-identity-e2e`, `configure-keycloak-e2e-redirect`, `smoke-org-chat-sse` | `tools/{run_with_test_database,test_database,reset_dev,seed_identity_e2e,configure_keycloak_e2e_redirect,smoke_org_chat_sse}.py` (schema steps call `ovg-migrate`, env `OVG_MIGRATE_BIN`) |
+| `run-with-test-database`, `reset-dev`, `seed-identity-e2e`, `smoke-org-chat-sse` | `tools/{run_with_test_database,test_database,reset_dev,seed_identity_e2e,smoke_org_chat_sse}.py` (schema steps call `ovg-migrate`, env `OVG_MIGRATE_BIN`) |
 | `retention-dry-run`, `generate-community-qa-fixtures` | `tools/retention_dry_run.py`, `tools/generate_community_qa_fixtures.py` |
 | `backup-restore`, `recovery-authority`, `local-candidate-gate`, `release-consolidation` | `tools/{backup_restore,recovery_authority,local_candidate_gate,release_consolidation}.py` |
-| `product-inventory`, `engine-inventory`, `control-kit-audit`, `agent-kit`, `agent-kit-v8i`, `r015-extension-oracle`, `r015-synthetic-drill` | the same-named `tools/*.py` |
-| `bench-runner`, `bench-e13`, `bench-e13-parity`, `bench-e16-mcp`, `bench-mobile-collect-android`, `bench-mobile-screen-formats` | `tools/benchmark/{rust-platform,mobile}/*.py` |
-| `spec066-*` (8), `cad-relay-serve-test`, `cad-relay-stage-test` | `tools/benchmark/spec066/*.py`, `infra/cad-relay/*-test.py` |
+| `control-kit-audit`, `agent-kit`, `agent-kit-v8i`, `r015-extension-oracle`, `r015-synthetic-drill` | the same-named `tools/*.py` |
+| `bench-runner`, `bench-e16-mcp`, `bench-mobile-collect-android`, `bench-mobile-screen-formats` | `tools/benchmark/{rust-platform,mobile}/*.py`. The [E13 fixture and archived reference procedure](../../tools/benchmark/rust-platform/README.md#3-other-tools-in-this-directory) are separate. |
+| `spec066-postgis-viewport`, `spec066-qualification-gate`, `cad-relay-serve-test`, `cad-relay-stage-test` | `tools/benchmark/spec066/*.py`, `infra/cad-relay/*-test.py` |
 
 `packages/plugin-sdk/webhook-rust` (crate `ovg-webhook`): `ovg-webhook-worker` and
 `ovg-webhook-relay` replace `native_webhook_worker.py` and `webhook_relay.py`;
@@ -65,21 +66,27 @@ and ships in the `native-api-<sha>` artifact (listed in its sha256 file).
   `ovg-ops` runs. They must be absolute paths (relative ones are refused, also by `bench-runner` and the r015 drill) and must not be
   exported in CI jobs that run untrusted pull-request code. Seed (`seed-identity-e2e`) only
   accepts the compose test cluster: port 54330, `openvietgis_test`.
-- `configure-keycloak-e2e-redirect` accepts only `http` URLs on `127.0.0.1`, `localhost` (unbracketed)
-  or `[::1]` (bracketed) with a digits-only nonzero port, no userinfo and no wildcard. It also needs
+
+### Historical Keycloak E2E guard
+
+The former Keycloak command and compose profile are historical. Follow the [current Rauthy
+Quickstart](../QUICKSTART.md) for local sign-in.
+
+- `configure-keycloak-e2e-redirect` accepted only `http` URLs on `127.0.0.1`, `localhost` (unbracketed)
+  or `[::1]` (bracketed) with a digits-only nonzero port, no userinfo and no wildcard. It also required
   `OVG_ALLOW_KEYCLOAK_REDIRECT_EDIT=<realm>@<host:port>` naming the target exactly (for the
   compose dev Keycloak: `openvietgis@127.0.0.1:18080`), so an ssh tunnel to a loopback port cannot
-  silently edit a real client. The admin password comes from
-  `OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD` and is never printed; only the compose dev Keycloak
-  (`127.0.0.1:18080` / `localhost:18080`, `infra/dev/compose.identity.yaml`) falls back to its
-  documented bootstrap password. The Playwright launchers call lane 08's
-  `tools/native-dev-runtime.mjs keycloak-redirect`, not this command; that script keeps its own
+  silently edit a real client. The command read the admin password from
+  `OPENVIETGIS_E2E_KEYCLOAK_ADMIN_PASSWORD` without printing it. The compose dev Keycloak
+  (`127.0.0.1:18080` / `localhost:18080`, `infra/dev/compose.identity.yaml`) used its
+  documented bootstrap password as a fallback. The Playwright launchers used lane 08's
+  `tools/native-dev-runtime.mjs keycloak-redirect` with its own
   defaults and is outside this lane.
 
 ## Ignored PostGIS suites: `spec085-postgis-tests`
 
-No job ran the `#[ignore]`d SPEC 085 PostGIS tests. `ovg-ops spec085-postgis-tests` runs them on the
-migrated `openvietgis_test` database (the same validation, `migrate_up` and guards as
+At `50bd64a24c`, `ovg-ops spec085-postgis-tests` is a manual entry point. It runs the
+`#[ignore]`d suites on the migrated `openvietgis_test` database (the same validation, `migrate_up` and guards as
 `run-with-test-database`), one `cargo test` child per suite:
 
 ```
@@ -119,6 +126,19 @@ A CI job (not wired; workflows are outside this lane) would run, on the VPS or A
 `OVG085_TEST_ORG=... cargo run --locked -q -p ovg-ops -- spec085-postgis-tests --scratch-url ...` with the
 confirmation variables above. Heavy build and test work belongs there, not on a workstation.
 
+### E15 and E18 recovery evidence
+
+The current [E18 workflow](../../.github/workflows/e18-ops-safety.yml) rehearses the staging shell
+script against disposable PostGIS. The Rust `backup-restore` v4 manifest has a separate restore
+path. Its database checks capture the core schema revision and selected table checks. The shell
+script also captures the module revision when the module is present.
+
+The opt-in [HN019 recovery drill](../../apps/api-rust/tests/house_numbering_recovery/main.rs) exercises
+the Rust backup and restore on a dedicated synthetic Unix/Docker PostGIS fixture. Its [module
+witness](../../apps/api-rust/tests/house_numbering_recovery/witness.rs) compares both schema revisions,
+scoped row counts, artifact references and file digests across restore. The drill also checks
+authority quarantine. Exact-candidate execution evidence for this drill remains open.
+
 ## Behaviour differences (documented, not hidden)
 
 - Webhook TLS: bundled Mozilla roots plus any bundle in `SSL_CERT_FILE` / `SSL_CERT_DIR`
@@ -141,7 +161,10 @@ confirmation variables above. Heavy build and test work belongs there, not on a 
 - `generate-community-qa-fixtures` regenerates GeoJSON/DXF/manifest/checksums byte-for-byte; the
   committed `.gpkg`/Shapefile ZIP stay pinned (the Python writers embedded the current time).
 
-## Python retained, with reason (lane 06 scope)
+## Historical Python retention and test map (lane 06 scope)
+
+The following records the original port and its dependencies before source retirement. See
+the [current retained-Python inventory](spec085-python-ledger.md) for the surviving interpreter paths.
 
 | Path | Role | Reason | Delete when |
 |---|---|---|---|
@@ -154,12 +177,12 @@ confirmation variables above. Heavy build and test work belongs there, not on a 
 | `tools/migrate_official_modules.py` | module migration | lane 02 owns it | lane 02 |
 | `tools/__init__.py` | package marker | the retained modules above import `tools.*` | the last of them is removed |
 
-The E18 safety job runs the two staging backup command tests in
+The lane 06 E18 safety job was configured to run the two staging backup command tests in
 `infra/rust-platform/tests/staging_backup_restore.rs`. They check the original
 five unsafe input combinations and a database-name collision with synthetic
 `docker` and `df` commands. The Python URL guard test stays with the legacy
-benchmark callers. The job's separate PostGIS rehearsal still exercises the
-real backup and restore path.
+benchmark callers. The job also defined a separate PostGIS rehearsal for the
+staging shell script.
 
 ### Test map for the backup/recovery pair (ready for deletion once `run_recovery.py` retires)
 

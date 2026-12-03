@@ -33,4 +33,46 @@ describe("real LAZ and COPC fixtures",()=>{
   const local=decodeLazWith(bytes,3857,mod);
   expect(full.bounds).toEqual(local.bounds);
  },30000);
+ it("returns a partial preview when metadata leaves fewer requests than chunks",async()=>{
+  const prefix=fixture("ellipsoid.copc.laz"),offset=new DataView(prefix).getUint32(96,true);
+  const nodes=128,evlrs=64,evlr=offset+nodes,firstPage=evlr+60*evlrs,pageStride=96;
+  const bytes=new ArrayBuffer(firstPage+nodes*pageStride),view=new DataView(bytes);
+  new Uint8Array(bytes).set(new Uint8Array(prefix,0,offset));
+  view.setBigUint64(235,BigInt(evlr),true);
+  view.setUint32(243,evlrs,true);
+  view.setBigUint64(247,BigInt(nodes),true);
+  view.setBigUint64(469,BigInt(firstPage),true);
+  view.setBigUint64(477,BigInt(pageStride),true);
+  const hierarchyEvlr=firstPage-60;
+  new Uint8Array(bytes,hierarchyEvlr+2,4).set(new TextEncoder().encode("copc"));
+  view.setUint16(hierarchyEvlr+18,1000,true);
+  view.setBigUint64(hierarchyEvlr+20,BigInt(nodes*pageStride),true);
+
+  // Two children per octree page. Each page owns one chunk and child page references.
+  const children=(node:number)=>[2*node+1,2*node+2].filter(child=>child<nodes);
+  const writeEntry=(at:number,node:number,start:number,length:number,count:number)=>{
+   const depth=Math.floor(Math.log2(node+1));
+   view.setInt32(at,depth,true);
+   view.setInt32(at+4,node+1-2**depth,true);
+   view.setBigUint64(at+16,BigInt(start),true);
+   view.setInt32(at+24,length,true);
+   view.setInt32(at+28,count,true);
+  };
+  for(let node=0;node<nodes;node++){
+   const page=firstPage+node*pageStride;
+   writeEntry(page,node,offset+node,1,1);
+   children(node).forEach((child,i)=>writeEntry(page+32*(i+1),child,firstPage+child*pageStride,32*(1+children(child).length),-1));
+  }
+
+  let requests=0;
+  const fetcher:typeof fetch=async(_,init)=>{
+   const [start,end]=new Headers(init?.headers).get("Range")!.slice(6).split("-").map(Number) as [number,number];
+   requests++;
+   return new Response(bytes.slice(start,end+1),{status:206,headers:{"Content-Range":`bytes ${start}-${end}/${bytes.byteLength}`,ETag:'"copc-request-budget"'}});
+  };
+  const decode=async(_chunk:ArrayBuffer,count:number,_format:number,length:number)=>new ArrayBuffer(count*length);
+  const result=await readRemoteCopc("https://data.example.org/budget.copc.laz",3857,7,new AbortController().signal,fetcher,decode);
+  expect(requests).toBe(320);
+  expect(result).toMatchObject({datasetCount:nodes,nodeCount:126,count:126,complete:false});
+ });
 });

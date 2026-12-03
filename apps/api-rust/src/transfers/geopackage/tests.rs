@@ -54,6 +54,28 @@ fn catalog_and_each_selected_layer_match_reference() {
 }
 
 #[test]
+fn generated_feature_id_collision_is_reported_without_emitting_a_duplicate() {
+    let fixture = Fixture::new();
+    Connection::open(&fixture.0)
+        .unwrap()
+        .execute_batch(
+            r#"UPDATE "Khảo sát A" SET ovg_feature_id = 'feat-000002' WHERE fid = 1;
+               UPDATE "Khảo sát A" SET ovg_feature_id = NULL WHERE fid = 2;"#,
+        )
+        .unwrap();
+
+    let report = fixture.report(Some("Khảo sát A")).unwrap();
+    let parsed = &report["parsed"];
+    let features = parsed["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0]["feature_id"], "feat-000002");
+    let findings = parsed["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["code"], "INVALID_ATTRIBUTE_VALUE");
+    assert_eq!(findings[0]["feature_index"], 1);
+}
+
+#[test]
 fn returns_feature_and_field_locations_for_invalid_rows() {
     let f = Fixture::new();
     let db = Connection::open(&f.0).unwrap();

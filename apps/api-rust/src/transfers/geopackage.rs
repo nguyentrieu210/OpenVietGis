@@ -359,7 +359,13 @@ fn parse(c: &Connection, m: &Member, declared: Option<i64>, out: &mut impl Write
         }
         let raw = values::text(row.get_ref(1)?).filter(|s| is_feature_id(s) && !seen.contains(s));
         let fid = raw.unwrap_or_else(|| format!("feat-{:06}", idx + 1));
-        seen.insert(fid.clone());
+        if !seen.insert(fid.clone()) {
+            finding(
+                "INVALID_ATTRIBUTE_VALUE",
+                "Generated feature ID conflicts with an existing ID.".into(),
+            );
+            continue;
+        }
         let mut attrs = Map::new();
         for (i, f) in m.fields.iter().enumerate() {
             match values::attribute(f.field_type, row.get_ref(i + 2)?) {
