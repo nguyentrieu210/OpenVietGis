@@ -1,0 +1,60 @@
+name: Native performance measurement
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/ovg-storage/src/viewport*"
+      - "crates/ovg-storage/src/viewport/**"
+      - "tools/ovg-ops/src/bench_runner*"
+      - "tools/ovg-ops/src/bench_runner/**"
+      - ".github/workflows/native-performance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Job-local, synthetic credentials; a shared runner gives indicative numbers only.
+      COMPOSE_PROJECT_NAME: openvietgis-perf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgdal-dev gdal-bin
+      - run: |
+          cargo build --locked --release -p openvietgis-api-rust --bin openvietgis-api-rust
+          cargo build --locked --release -p ovg-storage --bin ovg-migrate
+          cargo build --locked --release -p ovg-ops
+      - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
+      - name: HTTP benchmark of the native API on seeded PostGIS
+        env:
+          OVG_API_BIN: target/release/openvietgis-api-rust
+          OVG_MIGRATE_BIN: target/release/ovg-migrate
+        run: >-
+          target/release/ovg-ops bench-runner --spawn-isolated --scale 1k,10k,30k
+          --output-json dist/perf/api.json --output-md dist/perf/api.md
+      - name: Viewport encoder measurement (JSON and Arrow)
+        run: |
+          mkdir -p dist/perf
+          cargo test --locked --release -p ovg-storage --features geoarrow-viewport-candidate --lib viewport_encoder_measurement -- --ignored --nocapture | tee dist/perf/encoders.txt
+      - name: Publish the numbers
+        if: always()
+        run: |
+          { cat dist/perf/api.md 2>/dev/null; echo; echo '```'; grep MEASURE dist/perf/encoders.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-performance-${{ github.sha }}
+          path: dist/perf
+          if-no-files-found: warn
+          retention-days: 30
