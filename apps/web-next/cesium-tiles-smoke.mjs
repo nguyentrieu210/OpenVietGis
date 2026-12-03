@@ -10,7 +10,7 @@ try{
  let restricted=false;const api=[],logs=[];page.on("console",m=>logs.push(m.type()+" "+m.text().slice(0,200)));
  const org="fixture-org",pid="fixture-project",id="tileset-fixture",region=[-.00003,-.00003,.00003,.00003,-1,50],transform=[0,1,0,0,0,0,1,0,1,0,0,0,6378137,0,0,1];
  const record={id,name:"Native Cesium tiles",byte_size:1000,tile_count:2,created_at:"2026-01-01"};
- const manifest={asset:{version:"1.1"},geometricError:20,root:{boundingVolume:{region},geometricError:10,refine:"REPLACE",transform,content:{uri:"coarse.glb"},children:[{boundingVolume:{region},geometricError:0,content:{uri:"detail.glb"}}]}};
+ const manifest={asset:{version:"1.1"},geometricError:200,root:{boundingVolume:{region},geometricError:100,refine:"REPLACE",transform,content:{uri:"coarse.glb"},children:[{boundingVolume:{region},geometricError:0,content:{uri:"detail.glb"}}]}};
  page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="warning"&&m.text().includes("Cesium tile failed"))console.log(m.text().slice(0,400))});
  await page.route("**/*",route=>{const url=new URL(route.request().url());if(url.hostname==="tile.openstreetmap.org"||/^mt[0-3]\.google\.com$/.test(url.hostname))return route.fulfill({status:404,body:""});if(url.hostname!=="127.0.0.1"){external.push(url.hostname);return route.abort()}return route.continue()});
  await page.route("**/api/v1/**",async route=>{

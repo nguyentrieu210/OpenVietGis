@@ -1,3 +1,4 @@
+import {isDomainStudioRequest} from "./smoke-domain-chunk.mjs";
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
@@ -7,7 +8,7 @@ try{
  const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"Polygon":"Point",dimensions:"XY",fields:[{name:"name",type:"text",nullable:false}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"Polygon":"Point",coordinates:part===2?[[[106.6,10.65],[106.601,10.65],[106.601,10.651],[106.6,10.65]]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let active=false,pluginCalls=0,chunkCalls=0,mapSavePayload,commits=[],engineRequests=0;const unmocked=[];
- page.on("request",r=>{if(r.url().includes("TerraDraftValidation-"))engineRequests++;if(/\/assets\/studio-[^/]+\.js/.test(r.url()))chunkCalls++});
+ page.on("request",r=>{if(r.url().includes("TerraDraftValidation-"))engineRequests++;if(isDomainStudioRequest(r.url()))chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Test UI",status:"active"};
