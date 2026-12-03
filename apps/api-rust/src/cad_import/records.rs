@@ -953,8 +953,8 @@ fn graphic<'a>(
             let checked = if identity_only {
                 matches!(code, 8 | 67 | 410)
             } else {
-                !matches!(code, 5 | 100 | 330)
-                    && !(kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91))
+                !(matches!(code, 5 | 100 | 330)
+                    || (kind == "LWPOLYLINE" && matches!(code, 10 | 20 | 40 | 41 | 42 | 91)))
             };
             if !checked {
                 continue;

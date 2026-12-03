@@ -356,6 +356,7 @@ fn python_ipv6(text: &str) -> bool {
     }
     let last = parts.len() - 1;
     let mut skip = None;
+    #[allow(clippy::needless_range_loop)]
     for i in 1..last {
         if parts[i].is_empty() {
             if skip.is_some() {

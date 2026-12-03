@@ -485,6 +485,7 @@ impl Snapshot {
         Ok(())
     }
 }
+#[allow(clippy::type_complexity)]
 #[derive(Clone, Default)]
 pub(crate) struct SnapshotCache(Arc<tokio::sync::Mutex<Option<(SnapshotKey, Arc<Snapshot>)>>>);
 impl SnapshotCache {
@@ -763,6 +764,7 @@ mod tests {
             assert_eq!(row.metadata["runtime_available"], false);
         }
     }
+    #[allow(clippy::field_reassign_with_default)]
     #[tokio::test]
     async fn configured_catalog_requires_trust_and_filters_revoked_release_and_key() {
         let fixture: Value = serde_json::from_str(include_str!(
