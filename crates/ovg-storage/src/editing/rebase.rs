@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use super::{
-    db_error, domain::typed_attributes, CommitRequest, EditError, EditScope, FieldDef, OpType,
+    db_error, domain::typed_attributes, CommitRequest, EditError, EditOperation, EditScope,
+    FieldDef, OpType,
 };
 
 use ovg_core::collaboration::{ATTRIBUTE_REBASE_V1, FEATURE_REBASE_V1};
@@ -139,6 +140,19 @@ fn feature_conflict(
 
 fn complete(raw: &Map<String, Value>, fields: &[FieldDef]) -> bool {
     raw.len() == fields.len() && fields.iter().all(|f| raw.contains_key(&f.field_id))
+}
+
+fn require_complete_snapshot(
+    raw: &Map<String, Value>,
+    fields: &[FieldDef],
+) -> Result<(), EditError> {
+    if !complete(raw, fields) {
+        return Err(EditError::validation(
+            "REBASE_COMPLETE_SNAPSHOT_REQUIRED",
+            "submit every pinned field ID; explicit null is distinct from an omitted field",
+        ));
+    }
+    Ok(())
 }
 
 fn canonical_snapshot(
@@ -278,34 +292,26 @@ impl EditScope<'_> {
         schema: &str,
         fields: &[FieldDef],
     ) -> Result<(), EditError> {
+        // The changeset writer interprets a provided field map as a replacement.
+        for op in &request.operations {
+            if let (OpType::Update, Some(raw)) = (op.op_type, op.properties.as_ref()) {
+                require_complete_snapshot(raw, fields)?;
+            }
+        }
         if request.base_content_revision == current {
             return Ok(());
         }
+        let chain = self
+            .load_proven_journal(
+                source,
+                &request.base_content_revision,
+                current,
+                catalog,
+                schema,
+            )
+            .await?;
         let organization = self.tx.organization_id();
         let project = self.project_id;
-        let history: Vec<HistoryRow> = sqlx::query_as(
-            "SELECT c.id, c.base_content_revision, c.resulting_content_revision,
-                    c.base_catalog_revision, c.resulting_catalog_revision,
-                    a.metadata->>'base_schema_revision'
-             FROM editing.changesets c
-             LEFT JOIN audit.audit_events a
-               ON a.organization_id=c.organization_id AND a.id=c.audit_event_id
-             WHERE c.organization_id=$1 AND c.project_id=$2 AND c.source_id=$3
-             ORDER BY c.resulting_catalog_revision DESC LIMIT 129",
-        )
-        .bind(organization)
-        .bind(project)
-        .bind(source)
-        .fetch_all(&mut **self.tx.tx_mut())
-        .await
-        .map_err(db_error)?;
-        let chain = prove_history(
-            &history,
-            current,
-            &request.base_content_revision,
-            catalog,
-            schema,
-        )?;
         let ids: Vec<String> = request
             .operations
             .iter()
@@ -397,24 +403,23 @@ impl EditScope<'_> {
         if touched_at.is_empty() {
             return Ok(());
         }
-        let mut operations = std::mem::take(&mut request.operations);
-        let mut subset = CommitRequest {
-            operation_id: request.operation_id.clone(),
-            base_content_revision: request.base_content_revision.clone(),
-            base_schema_revision: request.base_schema_revision.clone(),
-            acknowledge_native_crs: None,
-            lease_token: None,
-            summary: String::new(),
-            operations: Vec::with_capacity(touched_at.len()),
-        };
-        for &i in touched_at.iter().rev() {
-            subset.operations.push(operations.remove(i));
+        for &i in &touched_at {
+            let raw = request.operations[i]
+                .properties
+                .as_ref()
+                .ok_or(EditError::InvalidRequest)?;
+            typed_attributes(Some(raw), fields)?;
         }
-        subset.operations.reverse();
+        let mut operations = std::mem::take(&mut request.operations);
+        let mut subset = Vec::with_capacity(touched_at.len());
+        for &i in touched_at.iter().rev() {
+            subset.push(operations.remove(i));
+        }
+        subset.reverse();
         let merged = self
-            .prepare_attribute_rebase(source, &mut subset, current, catalog, schema, fields)
+            .merge_attribute_operations(source, &mut subset, current, fields, &chain)
             .await;
-        for (&i, op) in touched_at.iter().zip(subset.operations) {
+        for (&i, op) in touched_at.iter().zip(subset) {
             operations.insert(i, op);
         }
         request.operations = operations;
@@ -423,7 +428,7 @@ impl EditScope<'_> {
 
     /// Called only after the normal source FOR UPDATE lock, replay lookup,
     /// readiness, CRS, and schema validation. Never writes directly.
-    pub(super) async fn prepare_attribute_rebase(
+    async fn prepare_attribute_rebase(
         &mut self,
         source: Uuid,
         request: &mut CommitRequest,
@@ -434,19 +439,34 @@ impl EditScope<'_> {
     ) -> Result<(), EditError> {
         for op in &request.operations {
             let raw = op.properties.as_ref().ok_or(EditError::InvalidRequest)?;
-            if !complete(raw, fields) {
-                return Err(EditError::validation(
-                    "REBASE_COMPLETE_SNAPSHOT_REQUIRED",
-                    "submit every pinned field ID; explicit null is distinct from an omitted field",
-                ));
-            }
+            require_complete_snapshot(raw, fields)?;
             // Check the client's original intent even if the source is current.
             typed_attributes(Some(raw), fields)?;
         }
         if request.base_content_revision == current {
             return Ok(());
         }
+        let chain = self
+            .load_proven_journal(
+                source,
+                &request.base_content_revision,
+                current,
+                catalog,
+                schema,
+            )
+            .await?;
+        self.merge_attribute_operations(source, &mut request.operations, current, fields, &chain)
+            .await
+    }
 
+    async fn load_proven_journal(
+        &mut self,
+        source: Uuid,
+        base: &str,
+        current: &str,
+        catalog: i64,
+        schema: &str,
+    ) -> Result<Vec<Uuid>, EditError> {
         let organization = self.tx.organization_id();
         let project = self.project_id;
         let history: Vec<HistoryRow> = sqlx::query_as(
@@ -465,13 +485,7 @@ impl EditScope<'_> {
         .fetch_all(&mut **self.tx.tx_mut())
         .await
         .map_err(db_error)?;
-        let chain = prove_history(
-            &history,
-            current,
-            &request.base_content_revision,
-            catalog,
-            schema,
-        )?;
+        let chain = prove_history(&history, current, base, catalog, schema)?;
         // An absent journal row must never masquerade as an untouched
         // feature. Check operation count and ordinal range for each step.
         let complete_journal: bool = sqlx::query_scalar(
@@ -502,9 +516,20 @@ impl EditScope<'_> {
                 "intervening changeset journal is incomplete",
             ));
         }
+        Ok(chain)
+    }
 
-        let ids: Vec<String> = request
-            .operations
+    async fn merge_attribute_operations(
+        &mut self,
+        source: Uuid,
+        operations: &mut [EditOperation],
+        current: &str,
+        fields: &[FieldDef],
+        chain: &[Uuid],
+    ) -> Result<(), EditError> {
+        let organization = self.tx.organization_id();
+        let project = self.project_id;
+        let ids: Vec<String> = operations
             .iter()
             .map(|op| super::domain::validate_feature_id(&op.feature_id))
             .collect::<Result<_, _>>()?;
@@ -524,7 +549,7 @@ impl EditScope<'_> {
                AND o.changeset_id=ANY($4) AND o.feature_id=ANY(CAST($5 AS varchar[]))
              ORDER BY c.resulting_catalog_revision, o.ordinal LIMIT 257",
         )
-        .bind(organization).bind(project).bind(source).bind(&chain).bind(&ids)
+        .bind(organization).bind(project).bind(source).bind(chain).bind(&ids)
         .fetch_all(&mut **self.tx.tx_mut()).await.map_err(db_error)?;
         if snapshots.len() > MAX_SNAPSHOTS {
             return Err(blocked(current, "too many intervening feature snapshots"));
@@ -553,7 +578,7 @@ impl EditScope<'_> {
         .map_err(db_error)?;
         let current_rows: HashMap<_, _> = current_rows.into_iter().collect();
 
-        for (op, id) in request.operations.iter_mut().zip(ids) {
+        for (op, id) in operations.iter_mut().zip(ids) {
             let row = current_rows.get(&id).ok_or_else(|| {
                 feature_conflict(
                     current,
