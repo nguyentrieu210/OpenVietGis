@@ -1,7 +1,7 @@
 //! Bounded uploaded GeoTIFF analysis. Mirrors the existing E09 wire
 //! contract without executing the Python raster worker. All inputs are local
 //! staged TIFFs; CRS/grid validation precedes any calculation or output.
-use super::{open_tiff, preview::percentile, Result};
+use super::{band_is_complex, epsg_reference as reference, open_tiff, preview::percentile, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use gdal::{
     raster::{Buffer, ColorInterpretation, RasterCreationOptions},
@@ -49,12 +49,6 @@ struct Input {
     geo: [f64; 6],
     srs: SpatialRef,
     epsg: i32,
-}
-
-fn reference(epsg: u32) -> Result<SpatialRef> {
-    let mut srs = SpatialRef::from_epsg(epsg)?;
-    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    Ok(srs)
 }
 
 impl Input {
@@ -128,10 +122,7 @@ impl Input {
             return Err("Band index outside raster".into());
         }
         let band = self.ds.rasterband(index)?;
-        if unsafe {
-            gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband()))
-        } != 0
-        {
+        if band_is_complex(&band) {
             return Err(complex_error.into());
         }
         let raw = band.read_as::<f64>(offset, size, size, None)?;

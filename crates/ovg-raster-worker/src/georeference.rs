@@ -1,9 +1,9 @@
 //! Bounded affine GCP fitting and GeoTIFF output, without an interpreter.
 //! GDAL pixel corners, explicit supported CRS, same review/checksum contract.
-use super::{open_tiff, preview, Result, WORLD};
+use super::{epsg_reference, open_tiff, preview, Result, WORLD};
 use gdal::{
     raster::RasterCreationOptions,
-    spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
+    spatial_ref::{CoordTransform, SpatialRef},
     Dataset, DriverManager,
 };
 use serde_json::{json, Value};
@@ -180,15 +180,14 @@ fn fit(points: &Value, width: usize, height: usize, epsg: i64) -> Result<Fit> {
         pixel_residuals,
     })
 }
-fn srs(code: u32) -> Result<SpatialRef> {
-    let mut s = SpatialRef::from_epsg(code)?;
-    s.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    Ok(s)
-}
 fn corners(native: &[Point; 4], reference: &SpatialRef) -> Result<[Point; 4]> {
     let mut xs = native.map(|p| p[0]);
     let mut ys = native.map(|p| p[1]);
-    CoordTransform::new(reference, &srs(4326)?)?.transform_coords(&mut xs, &mut ys, &mut [])?;
+    CoordTransform::new(reference, &epsg_reference(4326)?)?.transform_coords(
+        &mut xs,
+        &mut ys,
+        &mut [],
+    )?;
     let result = std::array::from_fn(|i| [xs[i], ys[i]]);
     if !result.iter().all(|p| inside(*p, [180., 85.05112878]))
         || xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
@@ -392,7 +391,7 @@ pub(super) fn solve(source: &Path, config: &Path, output: &Path) -> Result<Value
         .as_i64()
         .ok_or("Use 3–32 control points and EPSG:4326 or EPSG:3857")?;
     let fitted = fit(&request["points"], w, h, epsg)?;
-    let reference = srs(epsg as u32)?;
+    let reference = epsg_reference(epsg as u32)?;
     let corners = corners(&fitted.native, &reference)?;
     let method = match request.get("warp") {
         None => "none",

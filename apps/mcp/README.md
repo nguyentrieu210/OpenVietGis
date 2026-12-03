@@ -1,5 +1,6 @@
 # OpenVietGIS MCP (experimental)
-Local stdio MCP adapter. No production endpoint, no browser pairing, no write tools.
+
+## Read-only local stdio
 
 Use a dedicated expiring project-read service credential issued by the GIS administrator.
 Set OVG_ORG_ID, OVG_PROJECT_ID, OVG_SERVICE_TOKEN in a protected local environment,
@@ -42,26 +43,29 @@ OVG_BRIDGE_DEV=1 permits loopback HTTP only for this fixture.
 
 ## Remote OAuth candidate
 The first-party panel removes manual pairing keys. It validates the logged-in GIS account,
-linked Keycloak subject and unrestricted project.read via the existing Core API before
+linked Rauthy subject and unrestricted project.read via the existing Core API before
 creating a tab session or acknowledging an operation. The remote Streamable HTTP server
-validates Keycloak RS256 access tokens with a dedicated audience, approved client and scope.
+validates Rauthy access tokens signed with EdDSA (Ed25519) or RS256, with the configured
+issuer, dedicated audience, approved client and `gis:live` scope.
 The token subject can only address its own connected tab. No web session token is exposed to AI.
 Each approved operation rechecks current Core authorization and command expiry. The previous
 local/partner plugin mode remains independent.
 
-The native suite (`cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml`) and a first-party browser fixture cover this path. The HTTP tests use signed
-fixture tokens; they are not evidence of a real Claude OAuth login. See deploy/README.md
-for dedicated Keycloak client/scope, the native service (`openvietgis-mcp-rust`), Nginx locations and first-party UI integration.
-The canonical /mcp route is not enabled yet.
+The native suite (`cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml`) and a first-party browser fixture cover this path. A real Claude OAuth login still requires separate acceptance.
+See the [Rauthy client and service settings](../mcp-rust/deploy/native.env.example),
+[systemd service](../mcp-rust/deploy/openvietgis-mcp.service.example) and
+[Nginx locations](../mcp-rust/deploy/nginx.mcp.locations.example.conf).
+## Public release requirements
 
-## Public release — NOT enabled
+The Rust HTTP service implements `/mcp`, and the Nginx example defines candidate ingress.
+Public routing and tenant plugin registration require separate rollout evidence on the target HTTPS host.
+
 The sample manifest is illustrative: the catalog requires a separately approved external
 HTTPS hostname, not openvietgis.cloud or its subdomains. Pin and review the SDK artifact,
 manifest and hosted assets. A public release additionally needs authenticated session
 issuance, gateway rate limits, per-user quotas, expiry/abuse monitoring, TLS, OAuth for
 compatible remote MCP clients, and secure multi-process storage or an expressly provisioned
 single process. A sandbox Origin:null header is NOT proof of GIS identity.
-No production route or tenant plugin is registered by this candidate.
 
 ## Native runtime (SPEC 085, UNVERIFIED)
 The Python adapter was retired from this tree; the reference source remains in Git at
@@ -69,6 +73,6 @@ The Python adapter was retired from this tree; the reference source remains in G
 `openvietgis-mcp-rust` (Streamable HTTP + browser workspace routes, `notifications/cancelled`, SSE progress),
 `ovg-mcp-readonly` (stdio, fixed project), `ovg-mcp-live` (stdio, paired live tab), `ovg-mcp-relay`
 (partner plugin host and loopback relay, port 9186), and the operator tools `ovg-mcp-probe` (one tool call
-through `ovg-mcp-live`), `ovg-mcp-verify` (`live-contract`, `keycloak-token`) and `ovg-mcp-parity`
-(frozen-contract drift report). This directory keeps only the non-Python assets: `plugin/`, `web/`,
-`deploy/` and the browser smoke scripts. Variable names: `apps/mcp-rust/deploy/native.env.example`. The HTTP service exposes only the three live tools unless `OVG_MCP_FULL_TOOLS=1` (exactly).
+through `ovg-mcp-live`), `ovg-mcp-verify` (`live-contract --rauthy-issuer URL`, `token`) and `ovg-mcp-parity`
+(frozen-contract drift report). This directory contains the partner plugin and browser smoke
+fixtures. The HTTP service exposes only the three live tools unless `OVG_MCP_FULL_TOOLS=1` (exactly).

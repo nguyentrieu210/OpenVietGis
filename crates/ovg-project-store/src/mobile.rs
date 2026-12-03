@@ -10,10 +10,6 @@ fn root(p:&Path)->Result<PathBuf>{
  if !fs::symlink_metadata(p).map_err(|_|Error::Storage)?.is_dir(){return Err(Error::Invalid)}
  p.canonicalize().map_err(|_|Error::Storage)
 }
-fn id(s:&str)->Result<Uuid>{
- let id=Uuid::parse_str(s).map_err(|_|Error::Invalid)?;
- if id.is_nil()||id.to_string()!=s{return Err(Error::Invalid)}Ok(id)
-}
 fn encode<T:Serialize>(v:&T)->Result<String>{
  let s=json(v)?;if s.len()>MAX_JSON{return Err(Error::Limit)}Ok(s)
 }
@@ -26,7 +22,7 @@ pub fn list_projects(path:&Path)->Result<Vec<String>>{
  for ent in fs::read_dir(root(path)?).map_err(|_|Error::Storage)?{
   let ent=ent.map_err(|_|Error::Storage)?;
   let name=ent.file_name().to_string_lossy().into_owned();
-  if id(&name).is_ok()&&ent.file_type().map_err(|_|Error::Storage)?.is_dir()&&
+  if canonical_uuid(&name).is_ok()&&ent.file_type().map_err(|_|Error::Storage)?.is_dir()&&
      fs::symlink_metadata(ent.path().join("project.sqlite")).is_ok_and(|m|m.is_file()){
    out.push(name);if out.len()>MAX_PROJECTS{return Err(Error::Limit)}
   }
@@ -45,7 +41,7 @@ impl NativeProject{
  pub fn close(&self)->Result<()>{let mut s=self.store.lock().map_err(lock_err)?;if let Some(store)=s.as_ref(){store.checkpoint()?;}s.take();self.tiles.lock().map_err(lock_err)?.clear();Ok(())}
  pub fn catalog(&self)->Result<String>{self.with(|s|encode(&s.catalog()?))}
  pub fn add_layer(&self,layer:&str,name:&str,expected:&str)->Result<String>{
-  self.with(|s|Ok(s.add_layer(id(layer)?,name,revision(expected)?)?.to_string()))
+  self.with(|s|Ok(s.add_layer(canonical_uuid(layer)?,name,revision(expected)?)?.to_string()))
  }
  pub fn apply(&self,batch_json:&str)->Result<String>{
   if batch_json.len()>MAX_JSON{return Err(Error::Limit)}
@@ -53,14 +49,14 @@ impl NativeProject{
   self.with(|s|{let r=s.apply(&b)?;encode(&serde_json::json!({"revision":r.revision.to_string(),"features":r.features.into_iter().map(|(l,f,r)|(l,f,r.to_string())).collect::<Vec<_>>() }))})
  }
  pub fn compensate(&self,operation:&str,expected:&str)->Result<String>{
-  self.with(|s|{let r=s.compensate_latest(id(operation)?,revision(expected)?)?;encode(&serde_json::json!({"revision":r.revision.to_string(),"features":r.features.into_iter().map(|(l,f,r)|(l,f,r.to_string())).collect::<Vec<_>>() }))})
+  self.with(|s|{let r=s.compensate_latest(canonical_uuid(operation)?,revision(expected)?)?;encode(&serde_json::json!({"revision":r.revision.to_string(),"features":r.features.into_iter().map(|(l,f,r)|(l,f,r.to_string())).collect::<Vec<_>>() }))})
  }
  pub fn query(&self,layer:&str,bbox:[f64;4],after:&str,limit:u32,expected:&str)->Result<String>{
   let cursor=after.parse::<i64>().map_err(|_|Error::Invalid)?;
   if cursor<0||cursor.to_string()!=after{return Err(Error::Invalid)}
   self.with(|s|{
    // Kernel returns bounded WKB; JSON arrays can expand. Limit wire bytes too.
-   let p=s.query(id(layer)?,bbox,cursor,limit,revision(expected)?)?;
+   let p=s.query(canonical_uuid(layer)?,bbox,cursor,limit,revision(expected)?)?;
    let mut rows=Vec::new();let mut bytes=0usize;let mut next=p.next;
    for r in p.rows{
     let v=serde_json::json!({"fid":r.fid.to_string(),"id":r.id,"revision":r.revision.to_string(),"image":r.image});
@@ -79,7 +75,7 @@ impl NativeProject{
   const MAX:usize=1024*1024;
   if bbox[0]< -180.||bbox[2]>180.||bbox[1]< -90.||bbox[3]>90.{return Err(Error::Invalid)}
   self.with(|s|{
-   let l=id(layer)?;let r=revision(expected)?;let mut cursor=0;let mut features=Vec::new();let mut size=0usize;let mut truncated=false;
+   let l=canonical_uuid(layer)?;let r=revision(expected)?;let mut cursor=0;let mut features=Vec::new();let mut size=0usize;let mut truncated=false;
    'pages:loop{
     let p=s.query(l,bbox,cursor,100,r)?;
     for row in p.rows{
@@ -98,14 +94,14 @@ impl NativeProject{
  /// stays Rust-owned; attribute edits do not roundtrip geometry through UI.
  pub fn feature(&self,layer:&str,feature:&str,expected:&str)->Result<String>{
   self.with(|s|{
-   let (r,img)=s.feature(id(layer)?,id(feature)?,revision(expected)?)?;
+   let (r,img)=s.feature(canonical_uuid(layer)?,canonical_uuid(feature)?,revision(expected)?)?;
    let g=parse_xy_wkb(&img.wkb,&ValidationLimits::default()).map_err(|_|Error::Invalid)?;
    encode(&serde_json::json!({"id":feature,"revision":r.to_string(),"geometry":ovg_spatial::to_geojson(&g.geometry),"attributes":img.attributes}))
   })
  }
  pub fn edit_attributes(&self,layer:&str,feature:&str,operation:&str,expected_project:&str,expected_feature:&str,attributes_json:&str)->Result<String>{
   if attributes_json.len()>256*1024{return Err(Error::Limit)}
-  let (l,f,o,r,fr)=(id(layer)?,id(feature)?,id(operation)?,revision(expected_project)?,revision(expected_feature)?);
+  let (l,f,o,r,fr)=(canonical_uuid(layer)?,canonical_uuid(feature)?,canonical_uuid(operation)?,revision(expected_project)?,revision(expected_feature)?);
   let a:Value=decode(attributes_json)?;
   self.with(|s|{
    let (actual,mut image)=s.feature(l,f,r)?;if actual!=fr{return Err(Error::Conflict)}image.attributes=a;
@@ -120,12 +116,12 @@ impl NativeProject{
   let dx=tolerance_m/(110000.*y.to_radians().cos());let dy=tolerance_m/110000.;
   let bbox=[x-dx,y-dy,x+dx,y+dy];
   if bbox[0]< -180.||bbox[2]>180.{return Err(Error::Unsupported)}
-  let exclude=exclude.map(|(l,f)|Ok::<_,Error>((id(l)?,id(f)?))).transpose()?;
+  let exclude=exclude.map(|(l,f)|Ok::<_,Error>((canonical_uuid(l)?,canonical_uuid(f)?))).transpose()?;
   self.with(|s|{
    let r=revision(expected)?;let mut seen=std::collections::HashSet::new();let mut count=0;
    let mut best:Option<(Uuid,Uuid,u64,ovg_mobile_engine::edit::Snap)>=None;
    for layer in layers{
-    let l=id(layer)?;if !seen.insert(l){return Err(Error::Invalid)}
+    let l=canonical_uuid(layer)?;if !seen.insert(l){return Err(Error::Invalid)}
     let mut cursor=0;
     loop{
      let p=s.query(l,bbox,cursor,100,r)?;
@@ -163,14 +159,14 @@ impl NativeProject{
   let geom=ovg_spatial::parse_geojson(&g,&limits).map_err(|_|Error::Invalid)?;
   validate_geometry(&geom,&limits).map_err(|_|Error::Invalid)?;
   let wkb=ovg_spatial::encode_wkb(&geom,None).map_err(|_|Error::Invalid)?;
-  let b=Batch{operation:id(operation)?,expected_project:revision(expected_project)?,edits:vec![Edit{layer:id(layer)?,feature:id(feature)?,expected:revision(expected_feature)?,image:Some(Image{wkb,attributes:decode(attributes_json)?})}],links:vec![]};
+  let b=Batch{operation:canonical_uuid(operation)?,expected_project:revision(expected_project)?,edits:vec![Edit{layer:canonical_uuid(layer)?,feature:canonical_uuid(feature)?,expected:revision(expected_feature)?,image:Some(Image{wkb,attributes:decode(attributes_json)?})}],links:vec![]};
   self.apply(&json(&b)?)
  }
  pub fn create_survey(&self,layer:&str,track:&str,name:&str,expected:&str)->Result<String>{
-  self.with(|s|encode(&s.create_survey(id(layer)?,id(track)?,name,revision(expected)?)?))
+  self.with(|s|encode(&s.create_survey(canonical_uuid(layer)?,canonical_uuid(track)?,name,revision(expected)?)?))
  }
  pub fn survey_state(&self,layer:&str,track:&str,action:&str,expected:&str)->Result<String>{
-  self.with(|s|encode(&s.survey_state(id(layer)?,id(track)?,action,revision(expected)?)?))
+  self.with(|s|encode(&s.survey_state(canonical_uuid(layer)?,canonical_uuid(track)?,action,revision(expected)?)?))
  }
  pub fn recover_surveys(&self,expected:&str)->Result<String>{
   self.with(|s|Ok(s.recover_surveys(revision(expected)?)?.to_string()))
@@ -178,18 +174,18 @@ impl NativeProject{
  pub fn append_survey(&self,layer:&str,track:&str,fix_json:&str,expected:&str)->Result<String>{
   if fix_json.len()>4096{return Err(Error::Limit)}
   let fix:ovg_mobile_engine::survey::Fix=decode(fix_json)?;
-  self.with(|s|encode(&s.append_survey(id(layer)?,id(track)?,&fix,revision(expected)?)?))
+  self.with(|s|encode(&s.append_survey(canonical_uuid(layer)?,canonical_uuid(track)?,&fix,revision(expected)?)?))
  }
  pub fn survey_tracks(&self,layer:&str,after:&str,expected:&str)->Result<String>{
-  self.with(|s|encode(&s.survey_tracks(id(layer)?,after,100,revision(expected)?)?))
+  self.with(|s|encode(&s.survey_tracks(canonical_uuid(layer)?,after,100,revision(expected)?)?))
  }
  pub fn survey_fixes(&self,layer:&str,track:&str,after:&str,expected:&str)->Result<String>{
-  self.with(|s|encode(&s.survey_fixes(id(layer)?,id(track)?,revision(after)?,100,revision(expected)?)?))
+  self.with(|s|encode(&s.survey_fixes(canonical_uuid(layer)?,canonical_uuid(track)?,revision(after)?,100,revision(expected)?)?))
  }
  /// Build a private revision-bound render archive. At most two leases per
  /// open project so the renderer can replace a source without deleting it early.
  pub fn tile_archive(&self,layers:&[String],bbox:[f64;4],z:u8,expected:&str,cache:&Path)->Result<String>{
-  let ls=layers.iter().map(|l|id(l)).collect::<Result<Vec<_>>>()?;
+  let ls=layers.iter().map(|l|canonical_uuid(l)).collect::<Result<Vec<_>>>()?;
   self.with(|s|{
    let mut leases=self.tiles.lock().map_err(lock_err)?;if leases.len()>=2{return Err(Error::Limit)}
    let arc=tile_archive::TileArchive::build(s,&ls,revision(expected)?,bbox,z,&root(cache)?,&AtomicBool::new(false))?;
@@ -198,16 +194,16 @@ impl NativeProject{
   })
  }
  pub fn release_tile_archive(&self,lease:&str)->Result<()>{
-  self.with(|_|{self.tiles.lock().map_err(lock_err)?.remove(&id(lease)?);Ok(())})
+  self.with(|_|{self.tiles.lock().map_err(lock_err)?.remove(&canonical_uuid(lease)?);Ok(())})
  }
  pub fn vector_tile(&self,layer:&str,z:u8,x:u32,y:u32,expected:&str)->Result<Vec<u8>>{
-  self.with(|s|mvt::unified_tile(s,id(layer)?,revision(expected)?,z,x,y,&AtomicBool::new(false)).map_err(|e|match e{"STALE_REVISION"=>Error::Conflict,"TILE_DENSITY_LIMIT"|"RESOURCE_LIMIT"=>Error::Limit,_=>Error::Invalid}))
+  self.with(|s|mvt::unified_tile(s,canonical_uuid(layer)?,revision(expected)?,z,x,y,&AtomicBool::new(false)).map_err(|e|match e{"STALE_REVISION"=>Error::Conflict,"TILE_DENSITY_LIMIT"|"RESOURCE_LIMIT"=>Error::Limit,_=>Error::Invalid}))
  }
  pub fn capture_jpeg_native(&self,scope:Uuid,layer:Uuid,feature:Uuid,attachment:Uuid,data:&[u8],expected:&str,keys:&impl media::MediaKeys)->Result<String>{
   self.with(|s|{let (r,m)=s.capture_jpeg(scope,layer,feature,attachment,data,revision(expected)?,keys)?;encode(&serde_json::json!({"revision":r.to_string(),"attachment":m.id}))})
  }
  pub fn media_inventory(&self,layer:&str,after:&str,expected:&str)->Result<String>{
-  self.with(|s|encode(&serde_json::json!({"scope":s.media_domain()?,"locked":true,"items":s.media_list(id(layer)?,after,100,revision(expected)?)?})))
+  self.with(|s|encode(&serde_json::json!({"scope":s.media_domain()?,"locked":true,"items":s.media_list(canonical_uuid(layer)?,after,100,revision(expected)?)?})))
  }
  /// Native platform integration only. Never annotate this method for FFI.
  pub fn migrate_media_native(&self,source_root:&Path,source_scope:Uuid,destination_scope:Uuid,refs:&[media::ImportRef],keys:&impl media::MediaKeys,expected:&str,cancel:&AtomicBool)->Result<(u64,Vec<media::MediaMeta>)>{
@@ -224,7 +220,7 @@ impl NativeProject{
  }
 }
 pub fn open_project(path:&Path,project:&str)->Result<NativeProject>{
- let id=id(project)?;let dir=root(path)?.join(project);
+ let id=canonical_uuid(project)?;let dir=root(path)?.join(project);
  if !fs::symlink_metadata(&dir).is_ok_and(|m|m.is_dir()){return Err(Error::Invalid)}
  let store=Store::reopen(&dir.join("project.sqlite"))?;
  Ok(NativeProject{store:Mutex::new(Some(store)),id,tiles:Mutex::new(std::collections::HashMap::new())})
@@ -248,7 +244,7 @@ pub fn create_project(path:&Path)->Result<String>{
 /// Import a checkpointed standalone backup into a new project. A separate
 /// exchange root is supplied by the trusted app; filename must be UUID.sqlite.
 pub fn restore_project(path:&Path,exchange:&Path,name:&str)->Result<String>{
- let stem=name.strip_suffix(".sqlite").ok_or(Error::Invalid)?;id(stem)?;
+ let stem=name.strip_suffix(".sqlite").ok_or(Error::Invalid)?;canonical_uuid(stem)?;
  let source=root(exchange)?.join(name);
  publish(path,|p|{Store::restore_copy(&source,p,&AtomicBool::new(false))?;Ok(())})
 }
@@ -258,7 +254,7 @@ pub fn restore_project(path:&Path,exchange:&Path,name:&str)->Result<String>{
   let d=tempfile::tempdir().unwrap();let root=d.path().join("unified");let ex=d.path().join("exchange");
   let p=create_project(&root).unwrap();let w=open_project(&root,&p).unwrap();assert_eq!(list_projects(&root).unwrap(),vec![p.clone()]);
   let c:Value=decode(&w.catalog().unwrap()).unwrap();let layer=c["layers"][0]["id"].as_str().unwrap();
-  let feature=Uuid::new_v4();let op=Uuid::new_v4();let b=Batch{operation:op,expected_project:1,edits:vec![Edit{layer:id(layer).unwrap(),feature,expected:0,image:Some(Image{wkb:ovg_mobile_engine::edit::draft("point",&[106.,11.]).unwrap(),attributes:serde_json::json!({"name":"mobile"})})}],links:vec![]};
+  let feature=Uuid::new_v4();let op=Uuid::new_v4();let b=Batch{operation:op,expected_project:1,edits:vec![Edit{layer:canonical_uuid(layer).unwrap(),feature,expected:0,image:Some(Image{wkb:ovg_mobile_engine::edit::draft("point",&[106.,11.]).unwrap(),attributes:serde_json::json!({"name":"mobile"})})}],links:vec![]};
   let text=json(&b).unwrap();let receipt=w.apply(&text).unwrap();assert_eq!(w.apply(&text).unwrap(),receipt);
   let copy=w.backup(&ex,"2").unwrap();w.close().unwrap();assert!(w.catalog().is_err());
   let restored=restore_project(&root,&ex,&copy).unwrap();let r=open_project(&root,&restored).unwrap();assert_eq!(r.apply(&text).unwrap(),receipt);

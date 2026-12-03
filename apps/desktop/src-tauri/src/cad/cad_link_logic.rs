@@ -1,6 +1,7 @@
 //! Durable, explicit WGS84 POINT/LINE link. CAD assets are immutable and every
 //! linked publication is one SQLite transaction. No projection by assumption.
 use super::*;
+use ovg_mobile_engine::cad_preview;
 use ovg_project_store::{Store,Batch,Edit,Image,Row,cad_link::{Binding,CadLink,CadPublication}};
 use std::collections::{HashMap,HashSet};
 
@@ -221,7 +222,7 @@ fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value,epsg:u32)->R<()>{
  if old.len()!=new.len()||old.iter().zip(&new).any(|(a,b)|a.is_empty()||a.len()!=b.len()){return Err("CAD_GEOMETRY_TOPOLOGY_CHANGED")}
  // The narrow legacy writer can edit absolute POINT/LINE coordinates,
  // but its parser cannot open a mixed drawing. Use the native record editor.
- use crate::cad_preview::CadEdit;
+ use ovg_mobile_engine::cad_preview::CadEdit;
  let edit=match kind{
   "LWPOLYLINE"|"HATCH"=>{
    if old.len()!=1{return Err("CAD_GEOMETRY_TOPOLOGY_CHANGED")}
@@ -241,7 +242,7 @@ fn patch_linked(src:&Path,out:&Path,before:&Value,g:&Value,epsg:u32)->R<()>{
   },
   _=>return Err("UNSUPPORTED_DXF_ENTITY")
  };
- crate::cad_preview::edit(src,out,h,&edit)
+ cad_preview::edit(src,out,h,&edit)
 }
 /// Validate a single, unbound GIS feature against a converged CAD base.
  /// Read twice (before native process and at publication) under the same CAS.
@@ -527,7 +528,7 @@ pub(super) fn reconcile_all(store:&Store,expected:u64,paused:&[Uuid])->R<Value>{
   let after=crate::resource_files::Cad::open_linked(&path).unwrap();
   for (before,f) in cad.features().iter().zip(after.features()){assert_eq!(before["properties"],f["properties"]);let id=cad_feature_id(a,get_handle(f).unwrap());assert_eq!(s.feature(l,id,5).unwrap().1.wkb,cad_wkb(&f["geometry"]).unwrap())}
   // Native radius edit propagates forward without rewriting the circle as a polyline.
-  let edit=d.path().join("radius.dxf");crate::cad_preview::edit(&path,&edit,"AC",&crate::cad_preview::CadEdit::Radius{radius:0.5}).unwrap();
+  let edit=d.path().join("radius.dxf");cad_preview::edit(&path,&edit,"AC",&cad_preview::CadEdit::Radius{radius:0.5}).unwrap();
   let child=Uuid::new_v4();let sha=digest(&edit,MAX).unwrap().1;let parent_sha=digest(&path,MAX).unwrap().1;
   s.attach_cad_version(child,"cad-native-dxf",&edit,5,&sha,Some((link.asset,&parent_sha)),&AtomicBool::new(false)).unwrap();
   assert_eq!(reconcile(&s,l,6,Uuid::new_v4(),true).unwrap()["direction"],"cad_to_gis");

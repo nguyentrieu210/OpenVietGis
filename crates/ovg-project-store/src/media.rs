@@ -17,7 +17,6 @@ pub trait MediaKeys{fn key_for(&self,scope:Uuid)->Result<Zeroizing<[u8;32]>>;}
 pub struct ImportRef{pub layer:Uuid,pub feature:Uuid,pub blob:BlobRef}
 #[derive(Clone,Debug,Serialize,PartialEq,Eq)]
 pub struct MediaMeta{pub id:Uuid,pub scope:Uuid,pub layer:Uuid,pub feature:Uuid,pub source_scope:Uuid,pub source_id:Uuid,pub source_sha:[u8;32],pub cipher_sha:[u8;32],pub cipher_bytes:u64}
-fn uid(s:&str)->Result<Uuid>{let u=Uuid::parse_str(s).map_err(|_|Error::Invalid)?;if u.is_nil()||u.to_string()!=s{return Err(Error::Invalid)}Ok(u)}
 fn key(keys:&impl MediaKeys,scope:Uuid)->Result<Zeroizing<[u8;32]>>{
  let k=keys.key_for(scope)?;if k.iter().all(|&b|b==0){return Err(Error::Invalid)}Ok(k)
 }
@@ -28,11 +27,11 @@ fn aad(m:&MediaMeta)->Vec<u8>{
 }
 fn domain(db:&Connection)->Result<Option<Uuid>>{
  let d:Option<String>=db.query_row("SELECT scope FROM media_domain WHERE singleton=1",[],|r|r.get(0)).optional()?;
- d.map(|s|uid(&s)).transpose()
+ d.map(|s|canonical_uuid(&s)).transpose()
 }
 fn meta(r:&rusqlite::Row<'_>)->Result<MediaMeta>{
  let sha=|i|->Result<[u8;32]>{r.get::<_,Vec<u8>>(i)?.try_into().map_err(|_|Error::Invalid)};
- Ok(MediaMeta{id:uid(&r.get::<_,String>(0)?)?,scope:uid(&r.get::<_,String>(1)?)?,layer:uid(&r.get::<_,String>(2)?)?,feature:uid(&r.get::<_,String>(3)?)?,source_scope:uid(&r.get::<_,String>(4)?)?,source_id:uid(&r.get::<_,String>(5)?)?,source_sha:sha(6)?,cipher_sha:sha(7)?,cipher_bytes:r.get(8)?})
+ Ok(MediaMeta{id:canonical_uuid(&r.get::<_,String>(0)?)?,scope:canonical_uuid(&r.get::<_,String>(1)?)?,layer:canonical_uuid(&r.get::<_,String>(2)?)?,feature:canonical_uuid(&r.get::<_,String>(3)?)?,source_scope:canonical_uuid(&r.get::<_,String>(4)?)?,source_id:canonical_uuid(&r.get::<_,String>(5)?)?,source_sha:sha(6)?,cipher_sha:sha(7)?,cipher_bytes:r.get(8)?})
 }
 fn valid(m:&MediaMeta,data:&[u8])->bool{
  data.len()>48&&data.len()<=MAX+48&&data.len() as u64==m.cipher_bytes&&data.starts_with(MAGIC)&&<[u8;32]>::from(Sha256::digest(data))==m.cipher_sha
@@ -105,7 +104,7 @@ impl Store{
  /// Metadata remains visible while locked. Tombstoned owners remain archived;
  /// the attachment must not disappear when a feature is deleted or undone.
  pub fn media_list(&self,layer:Uuid,after:&str,limit:u32,expected:u64)->Result<Vec<MediaMeta>>{
-  if !(1..=100).contains(&limit)||!after.is_empty()&&uid(after).is_err(){return Err(Error::Invalid)}
+  if !(1..=100).contains(&limit)||!after.is_empty()&&canonical_uuid(after).is_err(){return Err(Error::Invalid)}
   let db=self.db.lock().map_err(lock_err)?;if rev(&db)?!=expected{return Err(Error::Conflict)}known_layer(&db,layer)?;
   let mut q=db.prepare(&format!("SELECT {COLS} FROM encrypted_media WHERE layer=?1 AND id>?2 ORDER BY id LIMIT ?3"))?;
   let mut rows=q.query(params![layer.to_string(),after,limit])?;let mut out=Vec::new();while let Some(r)=rows.next()?{out.push(meta(r)?)}Ok(out)

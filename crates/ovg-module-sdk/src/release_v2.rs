@@ -1,6 +1,7 @@
 //! SPEC 075 additive release verification and dependency lock primitives.
 //! No v1 manifest changes. The caller must obtain trusted keys and scope from
 //! authenticated persistence, never from the plugin or its request body.
+use crate::entitlement::valid_hash;
 use ed25519_dalek::{Signature, VerifyingKey};
 use ovg_core::AppError;
 use semver::{Version, VersionReq};
@@ -16,11 +17,6 @@ fn invalid(msg: &str) -> AppError {
 }
 fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
-}
-fn hash_valid(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty()
@@ -121,8 +117,8 @@ impl ContributionEnvelope {
             || Version::parse(&self.version).is_err()
             || self.host_api_range.len() > 128
             || VersionReq::parse(&self.host_api_range).is_err()
-            || !hash_valid(&self.manifest_digest)
-            || !hash_valid(&self.contribution_digest)
+            || !valid_hash(&self.manifest_digest)
+            || !valid_hash(&self.contribution_digest)
             || self.issued_at.len() > 64
             || chrono::DateTime::parse_from_rfc3339(&self.issued_at).is_err()
             || self.platforms.is_empty()
@@ -169,7 +165,7 @@ impl ContributionEnvelope {
                 .ok_or_else(|| invalid("asset size overflow"))?;
             if !identifier(&a.id)
                 || !ids.insert(&a.id)
-                || !hash_valid(&a.sha256)
+                || !valid_hash(&a.sha256)
                 || !matches!(
                     a.media_type.as_str(),
                     "application/json" | "image/png" | "image/jpeg" | "image/webp"
@@ -311,7 +307,7 @@ pub fn validate_lock(root: &str, pins: &[Pin]) -> Result<Vec<String>, AppError> 
     let mut map = BTreeMap::new();
     for p in pins {
         if !identifier(&p.key)
-            || !hash_valid(&p.digest)
+            || !valid_hash(&p.digest)
             || p.version.len() > 64
             || Version::parse(&p.version).is_err()
             || p.dependencies.len() > 64
@@ -386,7 +382,7 @@ pub fn resolve_lock(root: &str, root_version: &str, catalog: &[Pin]) -> Result<V
     let mut identities = BTreeSet::new();
     for p in catalog {
         if !identifier(&p.key)
-            || !hash_valid(&p.digest)
+            || !valid_hash(&p.digest)
             || p.version.len() > 64
             || p.dependencies.len() > 64
             || !identities.insert((&p.key, &p.version))

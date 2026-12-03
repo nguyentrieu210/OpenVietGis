@@ -1,7 +1,6 @@
 //! Desktop adapter; encoding and clipping are shared with Mobile.
 use ovg_local_storage::LocalStore;
-pub(crate) use ovg_project_store::mvt::bounds;
-pub use ovg_project_store::mvt::unified_tile;
+use ovg_project_store::mvt::bounds;
 const MAX_FEATURES:u32=512;
 type Result<T>=std::result::Result<T,&'static str>;
 pub fn tile(store:&LocalStore,z:u8,x:u32,y:u32,cancel:&std::sync::atomic::AtomicBool)->Result<Vec<u8>>{

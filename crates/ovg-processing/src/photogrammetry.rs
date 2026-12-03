@@ -106,6 +106,7 @@ pub mod tileset;
 pub mod tsdf;
 pub mod tsdf_blocks;
 pub mod tsdf_source;
+mod vector;
 pub mod vertical_grid;
 pub mod windows_cog;
 pub mod windows_compression;

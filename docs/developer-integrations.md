@@ -23,7 +23,7 @@ curl --fail-with-body \
   "https://openvietgis.cloud/api/v1/organizations/ORG_ID/projects/PROJECT_ID/layers"
 ```
 
-Use the existing GIS Core project APIs for supported metadata, layer and feature reads. The current API routes and schemas can be inspected via FastAPI's OpenAPI document; use the project's UUID and organization's UUID.
+Use the existing GIS Core project APIs for supported metadata, layer and feature reads. The [Rust API](../apps/api-rust) serves these routes. See the [tenant and project contract](../contracts/openapi/tenant-core-api.yaml), the [layer and feature contract](../contracts/openapi/spatial-catalog-api.yaml) and the [service-principal contract](../contracts/openapi/service-admin-api.yaml). Use the project's UUID and organization's UUID.
 
 ### House Numbering approved-address lookup
 
@@ -49,12 +49,12 @@ Illustrative synthetic data. The response never contains household personal reco
 
 Status: 401 invalid/expired/revoked credential; 403 out-of-scope; 404 absent resource or inactive module; 422 invalid request. A valid query with no approved matches returns an empty list.
 
-## Release gates
+## Recorded checks and release gates
 
 - Credential listing and approved address lookup tested with real isolated PostgreSQL/PostGIS, bearer authentication, cross-tenant rejection, restricted private household access, draft exclusion, revoke.
 - Developer portal browser smoke covers creation, viewer grant, issuing expiring credential, connection test, concealment and revoke with synthetic API fixtures.
 - Typecheck, lint and isolated bundle build passed.
-- Deploy only after integrated Core release checks; canonical frontend/API are not changed by this candidate.
+- Deploy only after integrated Core release checks for the exact candidate. The listed checks were recorded for the partner API candidate.
 - Production partner onboarding additionally requires per-application rate limiting, usage monitoring, lifecycle policy, threat model and explicit data-sharing approval. A dedicated address-only grant is not yet available.
 
 ## External plugin SDK
@@ -77,5 +77,5 @@ binding and capability negotiation; enforce project + layer/feature/field rights
 explicit CRS, origin allowlist, revision pins, idempotency and audit on every
 future data execution endpoint. Separate managed device credentials from user
 sessions; default deny writes and deletions. See
-[spec](../specs/026-integration-hub-policy/spec.md) and
-[quickstart](../specs/026-integration-hub-policy/quickstart.md).
+[archived spec](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/026-integration-hub-policy/spec.md) and
+[archived quickstart](https://github.com/nguyentrieu210/OpenVietGis/blob/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/026-integration-hub-policy/quickstart.md).

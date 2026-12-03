@@ -1,3 +1,4 @@
+use gdal::raster::RasterBand;
 use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use serde_json::{json, Value};
@@ -96,6 +97,20 @@ fn open_tiff(path: &Path, limit: u64) -> Result<Dataset> {
     )?)
 }
 
+fn epsg_reference(epsg: u32) -> Result<SpatialRef> {
+    let mut srs = SpatialRef::from_epsg(epsg)?;
+    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+    Ok(srs)
+}
+
+fn band_is_complex(band: &RasterBand<'_>) -> bool {
+    // The safe wrapper maps complex data types to Unknown. Query the original GDAL type.
+    // SAFETY: the band handle is valid for the duration of the call.
+    unsafe {
+        gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband())) != 0
+    }
+}
+
 fn source(path: &Path) -> Result<(Dataset, i32)> {
     let ds = open_tiff(path, 64 * 1024 * 1024)?;
     let (w, h) = ds.raster_size();
@@ -115,16 +130,11 @@ fn source(path: &Path) -> Result<(Dataset, i32)> {
     if !matches!(code,4326|3857|32601..=32660|32701..=32760) {
         return Err("Only WGS84 geographic, Web Mercator and WGS84 UTM are supported".into());
     }
-    let mut expected = SpatialRef::from_epsg(code as u32)?;
-    expected.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    if srs != expected {
+    if srs != epsg_reference(code as u32)? {
         return Err("CRS definition does not match its EPSG code".into());
     }
     let band = ds.rasterband(1)?;
-    // The safe wrapper maps complex data types to Unknown. Query the original GDAL type.
-    let complex = unsafe {
-        gdal_sys::GDALDataTypeIsComplex(gdal_sys::GDALGetRasterDataType(band.c_rasterband())) != 0
-    };
+    let complex = band_is_complex(&band);
     if ds.raster_count() != 1 || complex {
         return Err("DEM must have one real-valued elevation band".into());
     }

@@ -1,6 +1,6 @@
 # Immutable candidate images (Spec 066)
-Status: proposed candidate pipeline; no production authorization, independent
-release certification or actual GHCR build has yet been recorded.
+The release workflow produces candidate images. Production use requires
+independent release certification and explicit authorization.
 
 ## Build once
 Run the "Build immutable release candidates" workflow manually on main at the
@@ -8,10 +8,9 @@ reviewed commit. It builds four linux/amd64 images, publishes them to GHCR with
 unique source/run/attempt tags, attaches BuildKit provenance and SBOM, and emits
 a manifest containing digest references. It does not deploy. Configure registry
 package access separately; a registry write permission failure blocks the run.
-Use the full Rust profile for the Rust-live API; core-only remains the default
-for the historical hybrid staging fixture. The migrate role is built from the same
-Rust Dockerfile and runs the native `ovg-migrate` runner (Core, then official
-modules); the Python/Alembic image is no longer part of the release set. This workflow is not a replacement for existing CI or release gates.
+The workflow builds the `api` and `migrate` roles with the full Rust profile
+from the same Dockerfile. The migrate role runs `ovg-migrate` for Core and the
+official modules. Existing CI and release gates apply to the candidate.
 
 ## Exact candidate / same image for staging and deployment
 Obtain the receipt from the trusted GitHub Actions run for the independently
@@ -38,13 +37,13 @@ cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
   --repository "$repo" --candidate "$SHA" --format verify-local
 ```
 
-The override requires Compose >=2.24.4 (verified with 2.26.1). It is for the
-Rust-live service layout (api/web/migrate/postgres), not the historical
-infra/prod/docker-compose.prod.yml hybrid fixture. The observed VPS live
-Compose is separately managed and is not in Git; do not copy credentials,
-rendered config or deployment files into this repository. An operator must
-review the live profile, port 8000 Rust API, volumes, health checks, networking,
-identity and migration service before adopting the override.
+The override requires Compose >=2.24.4 (verified with 2.26.1) and the
+`api`, `web`, `migrate` and `postgres` service layout. The repository's
+[self-host fixture](../prod/README.md) uses that layout with local builds.
+The VPS live Compose is managed outside this repository. Keep credentials,
+rendered config and deployment files out of Git. An operator must review the
+live profile, port 8000 Rust API, volumes, health checks, networking, identity
+and migration service before adopting the override.
 
 Use the existing approved project name, environment and base Compose arguments
 as appropriate; pipe resolved config directly into the verifier, never log it.
@@ -77,9 +76,9 @@ After the approved rollout and successful app smoke, record the actual operator-
 start and completion Unix seconds using the exact receipt:
 
 ```sh
-cargo run --locked -q -p ovg-ops -- deploy-observation release-images.json \\
-  --repository "$repo" --candidate "$SHA" --project "$PROJECT" \\
-  --started "$ROLLOUT_STARTED" --completed "$ROLLOUT_COMPLETED" \\
+cargo run --locked -q -p ovg-ops -- deploy-observation release-images.json \
+  --repository "$repo" --candidate "$SHA" --project "$PROJECT" \
+  --started "$ROLLOUT_STARTED" --completed "$ROLLOUT_COMPLETED" \
   --output deployment-observation.json
 ```
 
@@ -88,20 +87,19 @@ authenticate operator timestamps, certify release approval, or verify schema/ide
 
 ## Versioned digest-only Rust staging profile
 
-The new `docker-compose.rust.yml` provides exactly the four release-image roles,
+`docker-compose.rust.yml` provides exactly the four release-image roles,
 with no build sections, no public database/API ports, a dedicated migration role,
 and app health checks. Use it first in a new isolated Compose project, with fresh
-volumes and a dedicated unused loopback port; it does not replace the historical
-hybrid fixture or the existing deployment. No production credentials belong in
+volumes and a dedicated unused loopback port. Keep production credentials out of
 the generated pins. Generate the four validated digest environment entries:
 
 ```sh
-cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \\
+cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
   --repository "$repo" --candidate "$SHA" --format env > release-images.env
 set -o pipefail
-docker compose -p "$STAGING_PROJECT" --env-file "$STAGING_ENV" \\
-  --env-file release-images.env -f infra/release/docker-compose.rust.yml \\
-  config --format json | cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \\
+docker compose -p "$STAGING_PROJECT" --env-file "$STAGING_ENV" \
+  --env-file release-images.env -f infra/release/docker-compose.rust.yml \
+  config --format json | cargo run --locked -q -p ovg-ops -- image-manifest release-images.json \
     --repository "$repo" --candidate "$SHA" --format verify-compose
 ```
 

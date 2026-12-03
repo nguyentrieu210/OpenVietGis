@@ -2,6 +2,7 @@
 //! Alternates point and six-DOF pose updates, with robust reprojection loss.
 //! Two distinct fixed camera centers anchor gauge; not a sparse Schur solver.
 use super::ortho::Camera;
+use super::vector::{dot, norm, sub};
 use std::collections::{BTreeSet, VecDeque};
 #[derive(Debug, Clone, Copy)]
 pub struct Prior {
@@ -46,15 +47,6 @@ pub enum Error {
     Unanchored,
     Cancelled,
     NonConverged,
-}
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
-}
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
 }
 fn projection(c: Camera, p: [f64; 3], m: &Mark) -> Option<([f64; 2], [[f64; 3]; 2], [f64; 3])> {
     let v = c.world_to_camera.map(|r| dot(r, sub(p, c.center)));
