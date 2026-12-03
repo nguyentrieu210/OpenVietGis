@@ -4879,18 +4879,27 @@ dependencies = [
 name = "ovg-native-accelerator-candidates"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
  "cubecl",
  "datafusion",
+ "ed25519-dalek",
  "geodatafusion",
+ "libc",
  "mlt-core",
+ "ovg-core",
  "ovg-module-sdk",
  "ovg-native-providers",
  "pollster",
+ "semver",
+ "serde_json",
  "tokio",
+ "uuid",
  "vello",
  "wasmtime",
  "wat",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

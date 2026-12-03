@@ -2,12 +2,13 @@
 //! are opt-in groundwork and the existing declarative plugin runner remains
 //! authoritative.
 use crate::Result;
-#[cfg(feature = "signed-guest-candidate")]
-use ovg_module_sdk::wasm_guest::{AdmittedGuest, GUEST_TIMEOUT_MS};
 use std::sync::OnceLock;
-#[cfg(feature = "signed-guest-candidate")]
-use std::{sync::mpsc, time::Duration};
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
+
+#[cfg(feature = "signed-guest-candidate")]
+mod signed;
+#[cfg(feature = "signed-guest-candidate")]
+pub use signed::{run_signed_guest, signed_worker_stdio};
 
 const MAX_WASM: usize = 64 * 1024;
 const MAX_MEMORY: usize = 16 * 1024 * 1024;
@@ -15,11 +16,6 @@ const FUEL: u64 = 100_000;
 const MAX_WORKSPACE_LAYERS: usize = 4096;
 const SCHEMA_FLAGS_OFFSET: usize = MAX_WORKSPACE_LAYERS * 4;
 const SCHEMA_FUEL: u64 = 160_000;
-#[cfg(feature = "signed-guest-candidate")]
-const MAX_GUEST_IO: usize = 64 * 1024;
-#[cfg(feature = "signed-guest-candidate")]
-const GUEST_FUEL: u64 = 10_000_000;
-
 /// A narrow import-free numeric ABI for qualification only. No WASI, shell,
 /// file, network, host objects or tenant credentials. The caller must provide
 /// approved synthetic or locally qualified bytecode; no UI/plugin IPC exposes
@@ -54,80 +50,6 @@ pub fn evaluate_numeric_candidate(wasm: &[u8], input: i32) -> Result<i32> {
         .get_typed_func::<i32, i32>(&mut store, "run")
         .map_err(|_| "SANDBOX_ABI")?;
     run.call(&mut store, input).map_err(|_| "SANDBOX_TRAP")
-}
-
-/// Runs one admitted third-party guest. ABI: exported memory `input` and
-/// `run(input_len) -> output_len`, both buffers at offset 0. The host builds
-/// `input` from data inside `guest.scope()` and treats the output as untrusted.
-/// No imports, so no host calls, WASI, files or network.
-// shortcut: fuel and the epoch deadline bound execution, not Cranelift
-// compilation (only the 64 KiB module cap does); compile in a killable worker
-// before a product caller accepts third-party modules.
-#[cfg(feature = "signed-guest-candidate")]
-pub fn run_signed_guest(guest: AdmittedGuest, input: &[u8]) -> Result<Vec<u8>> {
-    if input.len() > MAX_GUEST_IO {
-        return Err("SANDBOX_INPUT");
-    }
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    config.epoch_interruption(true);
-    // One engine per run: an expired deadline cannot trap another invocation.
-    let engine = Engine::new(&config).map_err(|_| "SANDBOX_ENGINE")?;
-    let module = Module::from_binary(&engine, guest.wasm()).map_err(|_| "SANDBOX_MODULE")?;
-    if module.imports().next().is_some() {
-        return Err("SANDBOX_IMPORT_DENIED");
-    }
-    let mut store = Store::new(
-        &engine,
-        StoreLimitsBuilder::new()
-            .memory_size(MAX_MEMORY)
-            .instances(1)
-            .memories(1)
-            .tables(1)
-            .table_elements(1024)
-            .trap_on_grow_failure(true)
-            .build(),
-    );
-    store.limiter(|limits: &mut StoreLimits| limits);
-    store.set_fuel(GUEST_FUEL).map_err(|_| "SANDBOX_FUEL")?;
-    store.set_epoch_deadline(1);
-    let (done, expired) = mpsc::channel::<()>();
-    std::thread::scope(|threads| {
-        let engine = &engine;
-        threads.spawn(move || {
-            let limit = Duration::from_millis(GUEST_TIMEOUT_MS.into());
-            if expired.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout) {
-                engine.increment_epoch();
-            }
-        });
-        // Instantiation is inside the limits too: a start function runs there.
-        let output = call_guest(&mut store, &module, input);
-        drop(done);
-        output
-    })
-}
-
-#[cfg(feature = "signed-guest-candidate")]
-fn call_guest(store: &mut Store<StoreLimits>, module: &Module, input: &[u8]) -> Result<Vec<u8>> {
-    let instance =
-        Instance::new(&mut *store, module, &[]).map_err(|_| "SANDBOX_INSTANTIATION")?;
-    let memory = instance
-        .get_memory(&mut *store, "input")
-        .ok_or("SANDBOX_ABI")?;
-    memory
-        .write(&mut *store, 0, input)
-        .map_err(|_| "SANDBOX_INPUT")?;
-    let length = instance
-        .get_typed_func::<i32, i32>(&mut *store, "run")
-        .map_err(|_| "SANDBOX_ABI")?
-        .call(&mut *store, input.len() as i32)
-        .map_err(|_| "SANDBOX_TRAP")?;
-    let length = usize::try_from(length)
-        .ok()
-        .filter(|&length| length <= MAX_GUEST_IO)
-        .ok_or("SANDBOX_OUTPUT")?;
-    let output = memory.data(&*store).get(..length).ok_or("SANDBOX_OUTPUT")?;
-    Ok(output.to_vec())
 }
 
 fn workspace_instance(fuel: u64) -> Result<(Store<StoreLimits>, Instance)> {

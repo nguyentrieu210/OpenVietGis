@@ -15,9 +15,14 @@ columnar-analytics = ["dep:datafusion", "dep:geodatafusion", "dep:tokio"]
 mlt-candidate = ["dep:mlt-core"]
 gpu-candidate = ["dep:wgpu", "dep:vello", "dep:pollster"]
 sandbox-candidate = ["dep:wasmtime"]
-# Signed third-party guests: only SDK-admitted modules run. No product caller yet.
-signed-guest-candidate = ["sandbox-candidate", "dep:ovg-module-sdk"]
+# Signed third-party guests use a separately supervised worker.
+signed-guest-candidate = ["sandbox-candidate", "dep:ovg-module-sdk", "dep:libc", "dep:windows-sys"]
 cubecl-candidate = ["dep:cubecl"]
+
+[[bin]]
+name = "ovg-wasm-worker"
+path = "src/bin/ovg-wasm-worker.rs"
+required-features = ["signed-guest-candidate"]
 
 [dependencies]
 ovg-native-providers = { path = "..", default-features = false, features = ["analytics-contract"] }
@@ -35,5 +40,18 @@ wasmtime = { version = "=51.0.0", optional = true, default-features = false, fea
 
 cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [dev-dependencies]
+base64 = "0.22"
+chrono = "0.4"
+ed25519-dalek = "3"
+ovg-core = { path = "../../ovg-core" }
+semver = "1"
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
 wat = "1"
