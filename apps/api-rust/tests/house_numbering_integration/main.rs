@@ -1,5 +1,6 @@
 //! Ignored PostGIS/HTTP ports of modules/house_numbering/tests/integration/** and
 //! tests/modules/**. UNVERIFIED: written, never run. See support.rs for the fixture contract.
+#![cfg(feature = "house-numbering")]
 mod support;
 
 mod address_lookup;
