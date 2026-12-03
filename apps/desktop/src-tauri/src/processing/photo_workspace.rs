@@ -392,6 +392,7 @@ fn flight_code(
         F::Unsupported
         | F::Worker(cpu::Error::Unsupported)
         | F::Dense(cuda::Error::Unsupported) => "PHOTO_PROVIDER_UNSUPPORTED",
+        F::Cancelled => "CANCELLED",
         F::Worker(cpu::Error::HashMismatch) => "PHOTO_PROVIDER_HASH_MISMATCH",
         F::Worker(cpu::Error::Timeout)
         | F::SparseCuda(cuda::Error::Timeout)
