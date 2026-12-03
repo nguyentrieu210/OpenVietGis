@@ -318,7 +318,8 @@ fn confirm_destructive(
 ) -> Result<(), String> {
     // A confirmation variable exported in a CI job (or inherited from a shared runner
     // environment) must not be enough on its own: CI also needs an explicit opt-in.
-    let in_ci = get("CI").is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"));
+    let in_ci =
+        get("CI").is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"));
     if in_ci && get("OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI").as_deref() != Some("1") {
         return Err(
             "Refusing reset in CI (CI=true): also set OVG_ALLOW_DESTRUCTIVE_RESET_IN_CI=1 if this job really owns the database"
@@ -403,10 +404,7 @@ pub fn build_test_environment(
     Ok(out)
 }
 
-fn migrate_binary(
-    environment: &BTreeMap<String, String>,
-    root: &Path,
-) -> Result<PathBuf, String> {
+fn migrate_binary(environment: &BTreeMap<String, String>, root: &Path) -> Result<PathBuf, String> {
     Ok(env_executable(environment, "OVG_MIGRATE_BIN")?
         .unwrap_or_else(|| root.join("target/debug/ovg-migrate")))
 }
@@ -422,10 +420,7 @@ pub fn run_migrate(
 ) -> Result<(), String> {
     let binary = migrate_binary(environment, root)?;
     let mut destructive_database = None;
-    if args
-        .iter()
-        .any(|arg| matches!(*arg, "downgrade" | "drop"))
-    {
+    if args.iter().any(|arg| matches!(*arg, "downgrade" | "drop")) {
         let get = |key: &str| environment.get(key).cloned();
         let owner = get("OPENVIETGIS_MIGRATION_DATABASE_URL")
             .ok_or_else(|| "Refusing reset without an owner database URL".to_owned())?;
@@ -703,7 +698,10 @@ mod tests {
             (url.port, url.database.as_deref()),
             (Some(5432), Some("db"))
         );
-        assert!(url.has_query, "any query pair counts, even empty-valued ones");
+        assert!(
+            url.has_query,
+            "any query pair counts, even empty-valued ones"
+        );
         assert!(parse_url("localhost/db").is_err());
         assert!(parse_url("postgresql+psycopg://h:notaport/db").is_err());
         assert!(parse_url("postgresql+psycopg://h:70000/db").is_err());
@@ -714,11 +712,15 @@ mod tests {
         // The consumer would connect to `evil.example`; a first-`@` split would see localhost.
         let url = parse_url("postgresql+psycopg://u:p@localhost@evil.example/openvietgis_test");
         assert!(url.is_err(), "raw '@' inside the userinfo is refused");
-        let url = parse_url("postgresql+psycopg://u:p%40x@localhost:54330/openvietgis_test").unwrap();
+        let url =
+            parse_url("postgresql+psycopg://u:p%40x@localhost:54330/openvietgis_test").unwrap();
         assert_eq!(url.password.as_deref(), Some("p@x"));
         assert_eq!(url.host.as_deref(), Some("localhost"));
         // A '@' after the authority is part of the path/query, never of the userinfo.
-        assert!(parse_url("postgresql+psycopg://localhost/db@evil").unwrap().username.is_none());
+        assert!(parse_url("postgresql+psycopg://localhost/db@evil")
+            .unwrap()
+            .username
+            .is_none());
         for odd in [
             "postgresql+psycopg://localhost/db#frag",
             "postgresql+psycopg://localhost\\@evil/db",
@@ -751,7 +753,10 @@ mod tests {
             ("PGSERVICEFILE", "/tmp/pg_service.conf"),
         ] {
             let error = build_test_environment(&env(&[(key, value)])).unwrap_err();
-            assert!(error.starts_with("Refusing tests with libpq"), "{key}: {error}");
+            assert!(
+                error.starts_with("Refusing tests with libpq"),
+                "{key}: {error}"
+            );
         }
         // PGPORT only matters when the URL leaves the port out.
         let portless = "postgresql+psycopg://u:p@localhost/openvietgis_test";
@@ -777,11 +782,14 @@ mod tests {
         // `openvietgis` is also the production database name: a port-forward to a real
         // server on localhost must not be resettable, even with a matching confirmation.
         let url = parse_url("postgresql+psycopg://o:p@localhost:5433/openvietgis").unwrap();
-        let error =
-            assert_destructive_allowed(&url, &destructive_get(Some("openvietgis@5433"))).unwrap_err();
+        let error = assert_destructive_allowed(&url, &destructive_get(Some("openvietgis@5433")))
+            .unwrap_err();
         assert!(error.starts_with("Refusing reset"), "{error}");
         let portless = parse_url("postgresql+psycopg://o:p@localhost/openvietgis").unwrap();
-        assert!(assert_destructive_allowed(&portless, &destructive_get(Some("openvietgis@5432"))).is_err());
+        assert!(
+            assert_destructive_allowed(&portless, &destructive_get(Some("openvietgis@5432")))
+                .is_err()
+        );
     }
 
     #[test]
@@ -836,7 +844,10 @@ mod tests {
             "postgresql+psycopg://o:p@localhost:5433/openvietgis",
         );
         assert_eq!(pinned["OPENVIETGIS_ENVIRONMENT"], "development");
-        for args in [&MIGRATE_DOWN_BASE[..], &["modules", "downgrade", "--apply"][..]] {
+        for args in [
+            &MIGRATE_DOWN_BASE[..],
+            &["modules", "downgrade", "--apply"][..],
+        ] {
             let error = run_migrate(&pinned, root, args).unwrap_err();
             assert!(error.starts_with("Refusing reset"), "{error}");
         }
@@ -850,8 +861,10 @@ mod tests {
             .starts_with("Refusing relative executable path"));
         assert_eq!(env_executable(&env(&[]), "OVG_MIGRATE_BIN").unwrap(), None);
         #[cfg(unix)]
-        assert!(env_executable(&env(&[("OVG_PSQL_BIN", "/usr/bin/psql")]), "OVG_PSQL_BIN")
-            .unwrap()
-            .is_some());
+        assert!(
+            env_executable(&env(&[("OVG_PSQL_BIN", "/usr/bin/psql")]), "OVG_PSQL_BIN")
+                .unwrap()
+                .is_some()
+        );
     }
 }

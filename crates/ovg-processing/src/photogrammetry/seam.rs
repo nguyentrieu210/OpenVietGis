@@ -49,7 +49,7 @@ pub fn median_offset(
         let mut sum = 0usize;
         for (i, &c) in hist[k].iter().enumerate() {
             sum += c as usize;
-            if sum >= (count + 1) / 2 {
+            if sum >= count.div_ceil(2) {
                 out[k] = (i as i16 - 255).clamp(-i16::from(max_abs), i16::from(max_abs));
                 break;
             }
@@ -281,8 +281,8 @@ mod tests {
     }
     #[test]
     fn chooses_low_difference_corridor_and_blends() {
-        let a = vec![100u8, 100, 100, 255].repeat(12);
-        let mut b = vec![200u8, 200, 200, 255].repeat(12);
+        let a = [100u8, 100, 100, 255].repeat(12);
+        let mut b = [200u8, 200, 200, 255].repeat(12);
         for y in 0..3 {
             b[(y * 4 + 2) * 4..(y * 4 + 2) * 4 + 3].fill(100);
         }

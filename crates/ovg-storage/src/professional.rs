@@ -929,6 +929,7 @@ fn topology_components(graph: &Value) -> Result<Value, EditError> {
         "components":groups.into_values().collect::<Vec<_>>(),"isolated_feature_ids":isolated,"edges":edges}),
     )
 }
+#[allow(clippy::too_many_arguments)]
 async fn topology_graph(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: Uuid,
@@ -971,20 +972,6 @@ async fn topology_graph(
       "edge_rule":if family=="POLYGON"{"shared_boundary_segment_without_interior_overlap"}else{"exact_shared_endpoints"},
       "graph":components,"effect":"preview_only"}),
     )
-}
-#[cfg(test)]
-mod plugin_graph_tests {
-    use super::*;
-    #[test]
-    fn components_and_isolates() {
-        let g = json!({"nodes":["a","b","c","d"],"edges":[["a","b"],["b","c"]]});
-        let r = topology_components(&g).unwrap();
-        assert_eq!(r["components"], json!([["a", "b", "c"], ["d"]]));
-        assert_eq!(r["isolated_feature_ids"], json!(["d"]));
-        assert!(
-            topology_components(&json!({"nodes":["a","b"],"edges":[["a","b"],["a","b"]]})).is_err()
-        );
-    }
 }
 async fn topology_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1788,4 +1775,18 @@ pub async fn plugin_repair_feature(
        "crs":4326,"result":result,"apply_eligible":apply_eligible,"effect":"preview_only",
        "original_invalid":true,"restore_invalid_original_supported":false}),
     )
+}
+#[cfg(test)]
+mod plugin_graph_tests {
+    use super::*;
+    #[test]
+    fn components_and_isolates() {
+        let g = json!({"nodes":["a","b","c","d"],"edges":[["a","b"],["b","c"]]});
+        let r = topology_components(&g).unwrap();
+        assert_eq!(r["components"], json!([["a", "b", "c"], ["d"]]));
+        assert_eq!(r["isolated_feature_ids"], json!(["d"]));
+        assert!(
+            topology_components(&json!({"nodes":["a","b"],"edges":[["a","b"],["a","b"]]})).is_err()
+        );
+    }
 }

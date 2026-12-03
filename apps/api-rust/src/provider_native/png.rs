@@ -770,11 +770,11 @@ mod tests {
             let mut out = SIGNATURE.to_vec();
             push_png_chunk(&mut out, b"IHDR", &ihdr);
             for (kind, data) in before {
-                push_png_chunk(&mut out, *kind, data);
+                push_png_chunk(&mut out, kind, data);
             }
             push_png_chunk(&mut out, b"IDAT", &zlib(&body));
             for (kind, data) in after {
-                push_png_chunk(&mut out, *kind, data);
+                push_png_chunk(&mut out, kind, data);
             }
             push_png_chunk(&mut out, b"IEND", &[]);
             out

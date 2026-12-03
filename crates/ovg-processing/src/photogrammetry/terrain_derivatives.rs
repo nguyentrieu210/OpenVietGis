@@ -161,8 +161,7 @@ pub fn profile(
         || line.len() > 100_000
         || !step_m.is_finite()
         || step_m <= 0.
-        || max_samples < 2
-        || max_samples > 1_000_000
+        || !(2..=1_000_000).contains(&max_samples)
         || line.iter().flatten().any(|v| !v.is_finite())
     {
         return Err(Error::Invalid);

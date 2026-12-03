@@ -53,6 +53,23 @@ fn valid(p: &Policy) -> bool {
         && p.timeout <= Duration::from_secs(86400)
         && p.max_input_bytes > 0
 }
+#[cfg(target_os = "linux")]
+fn staged_input_error(error: super::ingest::Error) -> Error {
+    match error {
+        super::ingest::Error::Cancelled => Error::Cancelled,
+        super::ingest::Error::Limit => Error::Limit,
+        _ => Error::Invalid,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn cloud_validation_error(error: fused_ply::Error) -> Error {
+    match error {
+        fused_ply::Error::Cancelled => Error::Cancelled,
+        error => Error::Cloud(error),
+    }
+}
+
 /// Run only in a dedicated, prequalified rootless test account, on a quota-backed
 /// private staging filesystem. Host verifies the local image provenance, CDI
 /// device mapping, dependency versions and source immutability. VRAM is NOT capped.
@@ -75,6 +92,9 @@ pub fn run(
         || u64::from(cache_gib) * (1 << 30) > p.host_bytes / 2
     {
         return Err(Error::Invalid);
+    }
+    if cancelled() {
+        return Err(Error::Cancelled);
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -114,7 +134,7 @@ pub fn run(
         }
         let hash =
             super::ingest::verify_staged(&root, c.image_count, p.max_input_bytes, &mut cancelled)
-                .map_err(|_| Error::Invalid)?;
+                .map_err(staged_input_error)?;
         if hash != approved_manifest {
             return Err(Error::Invalid);
         }
@@ -136,6 +156,9 @@ pub fn run(
         let layout = colmap::Layout::from_host_root("/work".into()).map_err(|_| Error::Invalid)?;
         let plan = colmap::dense_plan(&layout, c, Some(model_index), source_views, cache_gib)
             .map_err(|_| Error::Invalid)?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         fs::create_dir(root.join("dense"))?;
         let started = Instant::now();
         step(&root, &plan[0], p, started, false, &mut cancelled)?;
@@ -178,7 +201,8 @@ pub fn run(
         if !m.file_type().is_file() || m.len() > p.cloud.max_bytes {
             return Err(Error::Invalid);
         }
-        fused_ply::verify(fs::File::open(path)?, p.cloud, &mut cancelled).map_err(Error::Cloud)
+        fused_ply::verify(fs::File::open(path)?, p.cloud, &mut cancelled)
+            .map_err(cloud_validation_error)
     }
 }
 /// CUDA feature extraction/matching and sparse mapping, reusing the existing
@@ -233,11 +257,7 @@ pub fn run_sparse(
         }
         let verify = |cancelled: &mut dyn FnMut() -> bool| {
             super::ingest::verify_staged(&root, c.image_count, p.max_input_bytes, cancelled)
-                .map_err(|error| match error {
-                    super::ingest::Error::Cancelled => Error::Cancelled,
-                    super::ingest::Error::Limit => Error::Limit,
-                    _ => Error::Invalid,
-                })
+                .map_err(staged_input_error)
                 .and_then(|digest| {
                     if digest == approved_manifest {
                         Ok(())
@@ -366,6 +386,9 @@ fn run_prepared_inner(
     {
         return Err(Error::Invalid);
     }
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (source_views, cluster, &mut cancelled, &mut progress);
@@ -437,6 +460,9 @@ fn run_prepared_inner(
             ),
         };
         let stereo = dense.join("stereo");
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         fs::create_dir(&stereo)?;
         for n in ["depth_maps", "normal_maps", "consistency_graphs"] {
             fs::create_dir(stereo.join(n))?;
@@ -464,7 +490,8 @@ fn run_prepared_inner(
         if !m.file_type().is_file() || m.len() > p.cloud.max_bytes {
             return Err(Error::Invalid);
         }
-        fused_ply::verify(fs::File::open(path)?, p.cloud, &mut cancelled).map_err(Error::Cloud)
+        fused_ply::verify(fs::File::open(path)?, p.cloud, &mut cancelled)
+            .map_err(cloud_validation_error)
     }
 }
 #[cfg(target_os = "linux")]
@@ -565,7 +592,7 @@ fn step(
                     Err(Error::Unsupported)
                 } else {
                     Err(Error::Failed)
-                }
+                };
             }
             Ok(None) => {}
             Err(e) => break Err(Error::Io(e)),
@@ -626,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_sparse_job_does_not_touch_the_staging_tree() {
+    fn cancelled_jobs_do_not_touch_the_staging_tree() {
         let root = std::env::temp_dir().join(format!("ovg-cuda-cancel-{}", uuid::Uuid::new_v4()));
         let config = colmap::Config {
             image_count: 2,
@@ -638,6 +665,15 @@ mod tests {
         };
         assert!(matches!(
             run_sparse(&root, &config, &"a".repeat(64), &p(), || true, |_, _| {}),
+            Err(Error::Cancelled)
+        ));
+        assert!(matches!(
+            run(&root, &config, 0, 1, 1, &"a".repeat(64), &p(), || true),
+            Err(Error::Cancelled)
+        ));
+        let names = ["a.jpg".to_owned(), "b.jpg".to_owned()];
+        assert!(matches!(
+            run_prepared(&root, &config, 1, 1, &p(), &names, || true, |_, _| {}),
             Err(Error::Cancelled)
         ));
         assert!(!root.exists());

@@ -64,7 +64,7 @@ fn decimal(value: &Value) -> Result<String, VectorError> {
     // Bound exponent expansion before rounding a fixed-width DBF field.
     let (_, scale) = number.as_bigint_and_exponent();
     let integer_digits = i128::from(number.digits()) - i128::from(scale);
-    let zero = number == BigDecimal::from(0);
+    let zero = number == 0;
     if !zero && integer_digits > 12 {
         return Err(VectorError::DbfOverflow(
             "Decimal exceeds DBF width; export GeoPackage or GeoJSON.",
@@ -75,7 +75,7 @@ fn decimal(value: &Value) -> Result<String, VectorError> {
     } else {
         number.with_scale_round(6, RoundingMode::HalfEven)
     };
-    let mut fixed = if rounded == BigDecimal::from(0) {
+    let mut fixed = if rounded == 0 {
         "0.000000".to_string()
     } else {
         rounded.to_plain_string()

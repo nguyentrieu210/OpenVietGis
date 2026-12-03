@@ -50,17 +50,14 @@ pub fn valid(items: &[Bookmark]) -> bool {
             && item
                 .attribution
                 .as_deref()
-                .map_or(true, |value| text(value, 200))
-            && item.extent.map_or(true, |[west, south, east, north]| {
+                .is_none_or(|value| text(value, 200))
+            && item.extent.is_none_or(|[west, south, east, north]| {
                 point([west, south]) && point([east, north]) && west != east && south < north
             })
             && item
                 .osm_id
-                .map_or(true, |id| (1..=9_007_199_254_740_991).contains(&id))
-            && item
-                .osm_type
-                .as_deref()
-                .map_or(true, |value| text(value, 12))
+                .is_none_or(|id| (1..=9_007_199_254_740_991).contains(&id))
+            && item.osm_type.as_deref().is_none_or(|value| text(value, 12))
     })
 }
 

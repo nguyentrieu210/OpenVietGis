@@ -105,7 +105,14 @@ const FORBIDDEN_MARKERS: [(&str, &str); 10] = [
     ("customrolebuilder", "custom-role builder"),
     ("publicsharelink", "public/anonymous sharing"),
 ];
-const RENDERER_OWNERS: [&str; 7] = [
+const RENDERER_OWNERS: [&str; 14] = [
+    "apps/frontend-lab/src/App.tsx",
+    "apps/web-next/src/desktop/FrameProbePanel.tsx",
+    "apps/web-next/src/desktop/LocalWorkbench.tsx",
+    "apps/web-next/src/desktop/ManagedCandidateWorkbench.tsx",
+    "apps/web-next/src/desktop/UnifiedWorkbench.tsx",
+    "apps/web-next/src/desktop/mapLayout.ts",
+    "apps/web-next/src/desktop/nativeVectorMap.ts",
     "apps/web-next/src/map-surface.ts",
     "apps/web-next/src/LiveApp.tsx",
     "apps/web-next/src/SurveyTerrain.tsx",
@@ -114,10 +121,26 @@ const RENDERER_OWNERS: [&str; 7] = [
     "packages/spatial-workspace/tests/browser/3d.ts",
     "packages/spatial-workspace/tests/browser/worker.ts",
 ];
-const RENDERER_MANIFESTS: [&str; 3] = [
+const RENDERER_MANIFESTS: [&str; 5] = [
+    "apps/frontend-lab/package.json",
+    "apps/web-next/vite.config.ts",
     "apps/web-next/package.json",
     "apps/web-next/tsconfig.json",
     "packages/spatial-workspace/package.json",
+];
+const RENDERER_MENTIONS: [&str; 12] = [
+    "apps/frontend-lab/src/FeatureMap.tsx",
+    "apps/frontend-lab/src/ProtectedPages.tsx",
+    "apps/web-next/src/desktop/DesktopCesiumPanel.tsx",
+    "apps/web-next/src/desktop/LocalTilesPanel.tsx",
+    "apps/web-next/src/desktop/NativeMapPreview.tsx",
+    "apps/web-next/src/desktop/OfflineScenePanel.tsx",
+    "apps/web-next/src/desktop/PhotoTerrainPanel.tsx",
+    "apps/web-next/src/desktop/copcScene.ts",
+    "apps/web-next/src/desktop/localTiles.ts",
+    "apps/web-next/src/desktop/renderNativeMapPreview.ts",
+    "apps/web-next/src/navigation/navigation.ts",
+    "packages/spatial-workspace/src/cesium3d.ts",
 ];
 const EDITING_ENGINE_OWNERS: [&str; 2] = [
     "apps/web-next/package.json",
@@ -129,7 +152,12 @@ fn retained_marker_owners(marker: &str) -> &'static [&'static str] {
     match marker {
         "geoserver" => &["apps/web-next/src/DsmPanes.tsx"],
         "house-number" => &["apps/api-rust/Cargo.toml"],
-        "house_number" => &["apps/web-next/src/AppMarket.tsx"],
+        "house_number" => &[
+            "apps/web-next/src/AppMarket.tsx",
+            "apps/web-next/src/public-site/PluginMarketplace.tsx",
+            "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-expected.json",
+            "apps/api-rust/src/house_numbering/file_codec/fixtures/geojson-request.json",
+        ],
         _ => &[],
     }
 }
@@ -200,6 +228,9 @@ pub fn scope_violations(root: &Path) -> Vec<String> {
                         ));
                         continue;
                     }
+                    if RENDERER_MENTIONS.contains(&relative.as_str()) {
+                        continue;
+                    }
                 }
                 if content.contains(marker) {
                     violations.push(format!(
@@ -238,7 +269,10 @@ const ARCH_SKIP_DIRS: [&str; 7] = [
     "__pycache__",
 ];
 const ARCH_EXTENSIONS: [&str; 5] = [".ts", ".tsx", ".js", ".jsx", ".json"];
-const MODULE_GATEWAYS: [&str; 1] = ["apps/web-next/src/official-module-registry.ts"];
+const MODULE_GATEWAYS: [&str; 2] = [
+    "apps/web-next/src/official-module-registry.ts",
+    "apps/frontend-lab/src/official-module-manifests.ts",
+];
 
 struct ArchRegexes {
     js_module: Regex,

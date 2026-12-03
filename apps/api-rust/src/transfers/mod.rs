@@ -1526,7 +1526,7 @@ async fn list_transfer_jobs(
         Some("dispatchable_imports") => {
             scope.list_dispatchable_imports(limit, now_micros()).await?
         }
-        _ => return Err(invalid().into()),
+        _ => return Err(invalid()),
     };
     Ok(Json(json!({ "items": items })).into_response())
 }
@@ -1745,7 +1745,7 @@ async fn retry_locked(
         .source_asset_id
         .ok_or_else(|| TransferError::internal("import job without asset"))?;
     let (asset, payload) = load_asset(
-        &state,
+        state,
         &mut scope,
         asset_id,
         "Source asset unavailable for retry.",
@@ -1797,8 +1797,8 @@ async fn retry_locked(
     scope.record_attempt(job.id, next, now_micros()).await?;
     scope.commit().await?;
     let job = execute_import(
-        &state,
-        &auth,
+        state,
+        auth,
         ids,
         job.id,
         next,

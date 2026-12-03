@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_BUNDLE: usize = 10 * 1024 * 1024;
 const MAX_ENVELOPE: usize = 256 * 1024;
+const MAX_CATALOG_MEMBERS: usize = 1000;
 fn invalid(msg: &str) -> AppError {
     AppError::validation("INVALID_PLUGIN_RELEASE", msg.to_owned())
 }
@@ -73,6 +74,35 @@ pub fn canonical<T: Serialize>(v: &T) -> Result<Vec<u8>, AppError> {
     let v = serde_json::to_value(v).map_err(|_| invalid("serialization failed"))?;
     serde_json::to_vec(&sort(v)).map_err(|_| invalid("serialization failed"))
 }
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct CatalogMember {
+    pub envelope_digest: String,
+    pub publisher_signature: String,
+    pub operator_signature: String,
+}
+
+/// Canonical membership bytes shared by catalog verification and guest admission.
+pub fn catalog_membership_bytes(
+    epoch: u64,
+    members: &[CatalogMember],
+) -> Result<Vec<u8>, AppError> {
+    if members.len() > MAX_CATALOG_MEMBERS
+        || members.iter().any(|member| {
+            !hash_valid(&member.envelope_digest)
+                || member.publisher_signature.len() != 88
+                || member.operator_signature.len() != 88
+        })
+    {
+        return Err(invalid("invalid catalog membership"));
+    }
+    canonical(&serde_json::json!({
+        "schema": "openvietgis.marketplace.membership.v2",
+        "epoch": epoch,
+        "members": members,
+    }))
+}
+
 impl ContributionEnvelope {
     pub fn parse(bytes: &[u8]) -> Result<Self, AppError> {
         if bytes.len() > MAX_ENVELOPE {

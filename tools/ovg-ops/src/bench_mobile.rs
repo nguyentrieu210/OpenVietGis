@@ -549,7 +549,7 @@ fn screening_worker_directory(directory: &Path) -> Result<PathBuf, String> {
 
 fn remove_screening_directory(temp_root: &Path, directory: &Path) -> Result<(), String> {
     let cleanup_error = |error| format!("cleanup {}: {error}", directory.display());
-    let resolved = directory.canonicalize().map_err(&cleanup_error)?;
+    let resolved = directory.canonicalize().map_err(cleanup_error)?;
     if resolved != directory || resolved.parent() != Some(temp_root) {
         return Err(format!(
             "cleanup refused for unowned directory {}",

@@ -367,21 +367,34 @@ pub async fn verified_provider_subject_for_email(
     .fetch_all(pool.inner())
     .await
     .map_err(db_error)?;
-    Ok(if subjects.len() == 1 { subjects.into_iter().next() } else { None })
+    Ok(if subjects.len() == 1 {
+        subjects.into_iter().next()
+    } else {
+        None
+    })
 }
 
 pub(crate) async fn lock_verified_email(
     tx: &mut Transaction<'_, Postgres>,
     claims: &ExternalIdentityClaims,
 ) -> Result<Option<String>, AppError> {
-    let Some(email) = claims.email.as_deref().filter(|e| claims.email_verified && !e.trim().is_empty()) else {
+    let Some(email) = claims
+        .email
+        .as_deref()
+        .filter(|e| claims.email_verified && !e.trim().is_empty())
+    else {
         return Ok(None);
     };
     let canonical: String = sqlx::query_scalar("SELECT lower(btrim($1::text))")
-        .bind(email).fetch_one(&mut **tx).await.map_err(db_error)?;
+        .bind(email)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!("openvietgis.identity.email:{canonical}"))
-        .execute(&mut **tx).await.map_err(db_error)?;
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
     Ok(Some(canonical))
 }
 
@@ -404,7 +417,11 @@ pub async fn complete_oidc_login(
             let already_exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM identity.identity_links
                  WHERE email_verified AND lower(btrim(email_snapshot)) = $1)",
-            ).bind(email).fetch_one(&mut *tx).await.map_err(db_error)?;
+            )
+            .bind(email)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
             if already_exists {
                 return Err(OidcIdentityError::Conflict("verified email already belongs to an account; sign in to that account and link this provider"));
             }

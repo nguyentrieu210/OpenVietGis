@@ -1,4 +1,8 @@
 name: SPEC 073 W7 independent iOS candidate
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   pull_request:
     branches: ["073-native-mobile-platform"]

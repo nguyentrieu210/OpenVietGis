@@ -62,7 +62,7 @@ pub fn run(
     }
     if job.requested.device_bytes == 0
         || !job.requested.fits(q.max_budget)
-        || u16::from(job.config.threads) > job.requested.threads
+        || job.config.threads > job.requested.threads
         || u64::from(job.cache_gib) * (1 << 30) > job.requested.host_bytes / 2
     {
         return Err(Error::Budget);

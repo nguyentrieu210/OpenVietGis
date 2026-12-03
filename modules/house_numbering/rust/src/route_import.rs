@@ -2235,7 +2235,13 @@ mod tests {
         .as_object()
         .cloned()
         .unwrap();
-        apply_merges(&mut rows, &[], &[item.clone()], &[id.clone()]).unwrap();
+        apply_merges(
+            &mut rows,
+            &[],
+            std::slice::from_ref(&item),
+            std::slice::from_ref(&id),
+        )
+        .unwrap();
         assert_eq!(s(&rows[0], "code"), "A");
         assert_eq!(s(&rows[1], "code"), "B");
         assert!(rows.iter().all(|r| s(r, "logical_code") == id

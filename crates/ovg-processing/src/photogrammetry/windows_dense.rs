@@ -3,6 +3,7 @@
 //! filesystem/network isolation, CUDA device isolation, VRAM or disk quotas.
 //! The trusted host must establish those gates and qualify the entire provider
 //! pack independently. No Desktop IPC or production capability is registered.
+#[cfg_attr(not(windows), allow(unused_imports))]
 use super::{
     colmap,
     dense_job::Qualification,
@@ -141,6 +142,7 @@ pub struct SurfaceReceipt {
 }
 
 /// Canonical identity of a qualified local-to-metric transform.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 pub(super) fn alignment_sha256(aligned: &flight::QualifiedAlignment) -> String {
     use sha2::{Digest, Sha256};
     let transform = aligned.transform();

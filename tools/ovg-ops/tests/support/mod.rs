@@ -74,7 +74,12 @@ pub fn exists(relative: &str) -> bool {
 /// Run a git command in `dir`, panicking on failure; returns trimmed stdout.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
-        .args(["-c", "user.name=ovg-test", "-c", "user.email=ovg-test@localhost"])
+        .args([
+            "-c",
+            "user.name=ovg-test",
+            "-c",
+            "user.email=ovg-test@localhost",
+        ])
         .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
         .args(args)
         .current_dir(dir)
@@ -119,10 +124,9 @@ pub fn b64(text: &str) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in text.as_bytes().chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i as u32)));
+        let n = chunk.iter().enumerate().fold(0u32, |acc, (i, b)| {
+            acc | (u32::from(*b) << (16 - 8 * i as u32))
+        });
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(ALPHABET[((n >> (18 - 6 * i as u32)) & 63) as usize] as char);
@@ -590,7 +594,10 @@ impl YamlParser {
 
 /// Existing directories matching a pnpm workspace pattern (`*` per segment only).
 pub fn workspace_dirs(pattern: &str) -> Vec<PathBuf> {
-    assert!(!pattern.contains("**"), "unsupported workspace glob {pattern}");
+    assert!(
+        !pattern.contains("**"),
+        "unsupported workspace glob {pattern}"
+    );
     let mut current = vec![root()];
     for segment in pattern.split('/') {
         let mut next = Vec::new();

@@ -773,7 +773,11 @@ mod tests {
         let holed = json!({"type":"Polygon","coordinates":[
             [[0,0],[10,0],[10,10],[0,10],[0,0]], [[2,2],[2,4],[4,4],[4,2],[2,2]]]});
         let text = boundary_json(&holed).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), holed, "serialised unchanged");
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            holed,
+            "serialised unchanged"
+        );
         let multi = json!({"type":"MultiPolygon","coordinates":[
             [[[0,0],[1,0],[1,1],[0,0]]], [[[5,5],[6,5],[6,6],[5,5]]]]});
         assert!(boundary_json(&multi).is_ok());
@@ -787,7 +791,9 @@ mod tests {
             assert!(boundary_json(&bad).is_err(), "{bad}");
         }
         // More than 2 MiB of coordinates is refused before any database work.
-        let ring: Vec<Value> = (0..300_000).map(|_| json!([105.1234567, 20.1234567])).collect();
+        let ring: Vec<Value> = (0..300_000)
+            .map(|_| json!([105.1234567, 20.1234567]))
+            .collect();
         let huge = json!({"type":"Polygon","coordinates":[ring]});
         assert!(boundary_json(&huge).is_err());
     }
@@ -800,7 +806,10 @@ mod tests {
         assert_eq!(window_end(a, b, false).unwrap(), b, "value replaces");
         assert_eq!(window_end(a, None, true).unwrap(), None, "flag clears");
         assert_eq!(window_end(None, None, true).unwrap(), None);
-        assert!(window_end(a, b, true).is_err(), "set and clear together is ambiguous");
+        assert!(
+            window_end(a, b, true).is_err(),
+            "set and clear together is ambiguous"
+        );
         let update: RegionUpdate =
             serde_json::from_str(r#"{"expected_boundary_revision":1,"clear_valid_until":true}"#)
                 .unwrap();

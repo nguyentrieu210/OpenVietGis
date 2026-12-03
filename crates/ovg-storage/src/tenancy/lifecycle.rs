@@ -59,7 +59,10 @@ fn manifest_lacks_crs(manifest: &Value) -> bool {
 }
 
 fn is_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_token(value: &str, max: usize) -> bool {
@@ -123,7 +126,10 @@ impl PublishInput {
             .as_deref()
             .is_some_and(|revision| !is_token(revision, 64))
         {
-            return Err(invalid("INVALID_ORIGIN_REVISION", "invalid origin_revision"));
+            return Err(invalid(
+                "INVALID_ORIGIN_REVISION",
+                "invalid origin_revision",
+            ));
         }
         let layers = &self.manifest.layers;
         if layers.is_empty() || layers.len() > MAX_LAYERS {
@@ -144,7 +150,10 @@ impl PublishInput {
             }
         }
         if layers.iter().map(|layer| layer.feature_count).sum::<i64>() > MAX_PUBLISH_FEATURES {
-            return Err(invalid("INVALID_MANIFEST", "manifest exceeds the publish feature limit"));
+            return Err(invalid(
+                "INVALID_MANIFEST",
+                "manifest exceeds the publish feature limit",
+            ));
         }
         Ok(())
     }
@@ -270,7 +279,10 @@ pub async fn require_staged_publisher(
 /// The partial unique slug index is the backstop for two requests racing for one slug.
 fn slug_conflict(error: sqlx::Error) -> AppError {
     if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23505") {
-        AppError::conflict("PROJECT_SLUG_EXISTS", "a project with this slug already exists")
+        AppError::conflict(
+            "PROJECT_SLUG_EXISTS",
+            "a project with this slug already exists",
+        )
     } else {
         db_error(error)
     }
@@ -545,7 +557,9 @@ impl TenantTx {
             }),
         )
         .await?;
-        let row = self.publication_row(organization_id, publication_id).await?;
+        let row = self
+            .publication_row(organization_id, publication_id)
+            .await?;
         Ok((publication_wire(&row)?, true))
     }
 
@@ -606,7 +620,9 @@ impl TenantTx {
         // Serializes this publication only; every bound below is checked after this lock.
         self.advisory(&format!("publication:{organization_id}:{publication_id}"))
             .await?;
-        let row = self.lock_publication(organization_id, publication_id).await?;
+        let row = self
+            .lock_publication(organization_id, publication_id)
+            .await?;
         let status: String = row.try_get("status").map_err(db_error)?;
         let project_id: Uuid = row.try_get("project_id").map_err(db_error)?;
         // Authority is checked on every path, a replay included, before anything recorded
@@ -620,8 +636,13 @@ impl TenantTx {
         .await
         .map_err(db_error)?
         .ok_or_else(|| AppError::not_found("publication not found"))?;
-        self.require(organization_id, recorded_workspace, Some(project_id), PROJECT_MANAGE)
-            .await?;
+        self.require(
+            organization_id,
+            recorded_workspace,
+            Some(project_id),
+            PROJECT_MANAGE,
+        )
+        .await?;
         match status.as_str() {
             "committed" => {
                 let stored = binding_pairs(
@@ -684,10 +705,9 @@ impl TenantTx {
                 "this publication was staged before layer CRS was declared; abort it and stage it again",
             ));
         }
-        let layers: Vec<ManifestLayer> = serde_json::from_value(
-            manifest.get("layers").cloned().unwrap_or(Value::Null),
-        )
-        .map_err(|error| AppError::internal(format!("stored manifest: {error}")))?;
+        let layers: Vec<ManifestLayer> =
+            serde_json::from_value(manifest.get("layers").cloned().unwrap_or(Value::Null))
+                .map_err(|error| AppError::internal(format!("stored manifest: {error}")))?;
         let origin_ref: String = row.try_get("origin_ref").map_err(db_error)?;
         let origin_revision = manifest
             .get("origin_revision")
@@ -787,7 +807,9 @@ impl TenantTx {
             json!({ "publication_id": publication_id, "features": total }),
         )
         .await?;
-        let row = self.publication_row(organization_id, publication_id).await?;
+        let row = self
+            .publication_row(organization_id, publication_id)
+            .await?;
         Ok((publication_wire(&row)?, true))
     }
 
@@ -801,13 +823,16 @@ impl TenantTx {
         manifest: &[ManifestLayer],
         bindings: &[LayerBinding],
     ) -> Result<Vec<Value>, AppError> {
-        let mismatch = |message: &str| AppError::conflict("PUBLICATION_LAYER_MISMATCH", message.to_owned());
+        let mismatch =
+            |message: &str| AppError::conflict("PUBLICATION_LAYER_MISMATCH", message.to_owned());
         let mut wanted: Vec<&str> = manifest.iter().map(|l| l.local_layer_id.as_str()).collect();
         wanted.sort_unstable();
         let bound: Vec<&str> = bindings.iter().map(|b| b.local_layer_id.as_str()).collect();
         let distinct: BTreeSet<Uuid> = bindings.iter().map(|b| b.layer_id).collect();
         if wanted != bound || distinct.len() != bindings.len() {
-            return Err(mismatch("layer bindings must cover the manifest exactly once"));
+            return Err(mismatch(
+                "layer bindings must cover the manifest exactly once",
+            ));
         }
         let active: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT id, source_id FROM spatial.layers
@@ -819,7 +844,9 @@ impl TenantTx {
         .await
         .map_err(db_error)?;
         if active.len() != bindings.len() {
-            return Err(mismatch("the staged project holds layers outside the manifest"));
+            return Err(mismatch(
+                "the staged project holds layers outside the manifest",
+            ));
         }
         let by_layer: BTreeMap<Uuid, Uuid> = active.into_iter().collect();
         let mut sources = BTreeSet::new();
@@ -830,7 +857,9 @@ impl TenantTx {
                 .copied()
                 .ok_or_else(|| mismatch("a bound layer is not in the staged project"))?;
             if !sources.insert(source_id) {
-                return Err(mismatch("two manifest layers share one authoritative source"));
+                return Err(mismatch(
+                    "two manifest layers share one authoritative source",
+                ));
             }
             let declared = manifest
                 .iter()
@@ -930,7 +959,9 @@ impl TenantTx {
         self.member(organization_id, false, false).await?;
         self.advisory(&format!("publication:{organization_id}:{publication_id}"))
             .await?;
-        let row = self.lock_publication(organization_id, publication_id).await?;
+        let row = self
+            .lock_publication(organization_id, publication_id)
+            .await?;
         let status: String = row.try_get("status").map_err(db_error)?;
         // Same authority as staging, also for the recorded (aborted) answer.
         let project_id: Uuid = row.try_get("project_id").map_err(db_error)?;
@@ -943,8 +974,13 @@ impl TenantTx {
         .await
         .map_err(db_error)?
         .ok_or_else(|| AppError::not_found("publication not found"))?;
-        self.require(organization_id, recorded_workspace, Some(project_id), PROJECT_MANAGE)
-            .await?;
+        self.require(
+            organization_id,
+            recorded_workspace,
+            Some(project_id),
+            PROJECT_MANAGE,
+        )
+        .await?;
         match status.as_str() {
             "aborted" => return Ok((publication_wire(&row)?, false)),
             "committed" => {
@@ -957,7 +993,9 @@ impl TenantTx {
         }
         self.abort_staged(organization_id, publication_id, project_id, "requested")
             .await?;
-        let row = self.publication_row(organization_id, publication_id).await?;
+        let row = self
+            .publication_row(organization_id, publication_id)
+            .await?;
         Ok((publication_wire(&row)?, true))
     }
 
@@ -1049,12 +1087,14 @@ impl TenantTx {
         ))
         .await?;
         // Authority first, on every path: a replay must not outlive revoked access.
-        sqlx::query("SELECT id FROM workspace.projects WHERE organization_id = $1 AND id = $2 FOR SHARE")
-            .bind(organization_id)
-            .bind(source_project)
-            .fetch_optional(&mut *self.tx)
-            .await
-            .map_err(db_error)?;
+        sqlx::query(
+            "SELECT id FROM workspace.projects WHERE organization_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(organization_id)
+        .bind(source_project)
+        .fetch_optional(&mut *self.tx)
+        .await
+        .map_err(db_error)?;
         let scoped: bool = sqlx::query_scalar("SELECT gis_access.scoped($1, $2)")
             .bind(organization_id)
             .bind(source_project)
@@ -1098,7 +1138,10 @@ impl TenantTx {
                     "operation id was already used for a different clone",
                 ));
             }
-            return Ok((self.clone_wire(organization_id, project_id, false).await?, false));
+            return Ok((
+                self.clone_wire(organization_id, project_id, false).await?,
+                false,
+            ));
         }
         // Admission, after the replay answer and still before any copying: one clone at a
         // time per organization (a second waits at most `lock_timeout`, then retries), and
@@ -1179,7 +1222,8 @@ impl TenantTx {
         let copy_fields = "INSERT INTO ovg_clone_fields SELECT * FROM spatial.source_fields
              WHERE organization_id = $1 AND project_id = $2
                AND source_id IN (SELECT id FROM ovg_clone_sources)";
-        let copy_features = "INSERT INTO ovg_clone_features SELECT * FROM spatial.reference_features
+        let copy_features =
+            "INSERT INTO ovg_clone_features SELECT * FROM spatial.reference_features
              WHERE organization_id = $1 AND project_id = $2
                AND source_id IN (SELECT id FROM ovg_clone_sources)";
         let copy_layers = "INSERT INTO ovg_clone_layers SELECT * FROM spatial.layers
@@ -1220,8 +1264,10 @@ impl TenantTx {
                 .map_err(db_error)?;
         let source_pairs: Vec<(Uuid, Uuid)> =
             old_sources.iter().map(|id| (*id, Uuid::new_v4())).collect();
-        let layer_pairs: Vec<(Uuid, Uuid)> =
-            old_layers.iter().map(|(id, _)| (*id, Uuid::new_v4())).collect();
+        let layer_pairs: Vec<(Uuid, Uuid)> = old_layers
+            .iter()
+            .map(|(id, _)| (*id, Uuid::new_v4()))
+            .collect();
         for (kind, pairs) in [("source", &source_pairs), ("layer", &layer_pairs)] {
             let (old, new): (Vec<Uuid>, Vec<Uuid>) = pairs.iter().copied().unzip();
             sqlx::query(
@@ -1336,7 +1382,10 @@ impl TenantTx {
             }),
         )
         .await?;
-        Ok((self.clone_wire(organization_id, project_id, true).await?, true))
+        Ok((
+            self.clone_wire(organization_id, project_id, true).await?,
+            true,
+        ))
     }
 
     async fn clone_wire(
@@ -1407,7 +1456,8 @@ impl TenantTx {
         organization_id: Uuid,
         project_id: Uuid,
     ) -> Result<Value, AppError> {
-        self.project_guard(organization_id, project_id, true).await?;
+        self.project_guard(organization_id, project_id, true)
+            .await?;
         self.member(organization_id, false, false).await?;
         self.project(organization_id, project_id)
             .await?
@@ -1451,7 +1501,10 @@ mod tests {
         assets.manifest.assets.push(json!({"name": "a"}));
         assert!(assets.validate().is_err());
         let mut duplicate = input();
-        duplicate.manifest.layers.push(duplicate.manifest.layers[0].clone());
+        duplicate
+            .manifest
+            .layers
+            .push(duplicate.manifest.layers[0].clone());
         assert!(duplicate.validate().is_err());
         let mut digest = input();
         digest.manifest.layers[0].ids_sha256 = "ABC".to_owned();
@@ -1469,12 +1522,20 @@ mod tests {
 
     #[test]
     fn clone_relation_defaults_to_clone_and_only_knows_clone_or_fork() {
-        let base = r#"{"operation_id":"00000000-0000-0000-0000-000000000001","name":"a","slug":"a""#;
+        let base =
+            r#"{"operation_id":"00000000-0000-0000-0000-000000000001","name":"a","slug":"a""#;
         let plain: CloneInput = serde_json::from_str(&format!("{base}}}")).unwrap();
         assert_eq!(plain.relation, CloneRelation::Clone);
-        let fork: CloneInput = serde_json::from_str(&format!(r#"{base},"relation":"fork"}}"#)).unwrap();
-        assert_eq!((fork.relation, fork.relation.as_str()), (CloneRelation::Fork, "fork"));
-        assert!(serde_json::from_str::<CloneInput>(&format!(r#"{base},"relation":"publish"}}"#)).is_err());
+        let fork: CloneInput =
+            serde_json::from_str(&format!(r#"{base},"relation":"fork"}}"#)).unwrap();
+        assert_eq!(
+            (fork.relation, fork.relation.as_str()),
+            (CloneRelation::Fork, "fork")
+        );
+        assert!(
+            serde_json::from_str::<CloneInput>(&format!(r#"{base},"relation":"publish"}}"#))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1487,7 +1548,10 @@ mod tests {
         other.manifest.layers[0].stored_crs = 3857;
         assert_ne!(input().fingerprint().unwrap(), other.fingerprint().unwrap());
         let wire = r#"{"local_layer_id":"a","name":"A","feature_count":0,"ids_sha256":"x"}"#;
-        assert!(serde_json::from_str::<ManifestLayer>(wire).is_err(), "stored_crs is required");
+        assert!(
+            serde_json::from_str::<ManifestLayer>(wire).is_err(),
+            "stored_crs is required"
+        );
     }
 
     #[test]
@@ -1535,7 +1599,10 @@ mod tests {
         ]);
         assert_eq!(
             binding_pairs(Some(&map)),
-            vec![("a".to_owned(), "1".to_owned()), ("b".to_owned(), "2".to_owned())]
+            vec![
+                ("a".to_owned(), "1".to_owned()),
+                ("b".to_owned(), "2".to_owned())
+            ]
         );
         assert!(binding_pairs(None).is_empty());
     }

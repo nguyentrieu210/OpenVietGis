@@ -313,7 +313,7 @@ async fn assignment_prefers_address_over_nearest_and_never_overwrites() {
             json!({"group": "parent_missing", "cluster": cluster, "source_id": points.to_string()}),
         )
         .await;
-    assert_eq!(ids(&clustered["items"]), [b5.clone()]);
+    assert_eq!(ids(&clustered["items"]), std::slice::from_ref(&b5));
     let (_, ready) = env
         .post(
             Who::Owner,
@@ -321,7 +321,7 @@ async fn assignment_prefers_address_over_nearest_and_never_overwrites() {
             json!({"group": "ready", "source_id": points.to_string()}),
         )
         .await;
-    assert_eq!(ids(&ready["items"]), [b6.clone()]);
+    assert_eq!(ids(&ready["items"]), std::slice::from_ref(&b6));
 
     let preview_path = format!("{module}/building-assignment/preview");
     let scoped = post_status(

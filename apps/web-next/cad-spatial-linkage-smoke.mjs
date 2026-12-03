@@ -37,8 +37,8 @@ try{
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/layers"))body={items:[layer],next_after_id:null};
   else if(p.endsWith("/layers/layer1"))body=layer;
-  else if(p.endsWith("/features/building"))body={context:{organization_id:org,project_id:pid,layer_id:"layer1",source_id:"source1",content_revision:"a".repeat(64),schema_revision:"b".repeat(64),response_crs:{code:4326}},feature};
-  else if(p.endsWith("/features"))body={context:{source_id:"source1",project_id:pid,response_crs:{code:4326}},items:[feature],next_after_feature_id:null};
+  else if(p.endsWith("/features/building"))body={context:{organization_id:org,project_id:pid,layer_id:"layer1",source_id:"source1",content_revision:"a".repeat(64),schema_revision:"b".repeat(64),geometry_included:true,response_crs:{code:4326}},feature};
+  else if(p.endsWith("/features"))body={context:{organization_id:org,project_id:pid,layer_id:"layer1",source_id:"source1",content_revision:"a".repeat(64),schema_revision:"b".repeat(64),geometry_included:true,response_crs:{code:4326}},items:[feature],next_after_feature_id:null};
   else if(p.endsWith("/cad/documents")||p.endsWith("/cad/documents/"+id+"/versions")){
     if(m==="POST"){if(saved.length){const multipart=route.request().postDataBuffer().toString();assert.match(multipart,/name="expected_version"\r\n\r\n1/);assert.ok(multipart.includes(revision.toString()))}const x=ver();saved.unshift(x);body=x}
     else body={items:p.endsWith("/versions")?saved:saved.slice(0,1)};

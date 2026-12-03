@@ -214,7 +214,18 @@ async fn staged_etl_delegation_is_human_only() {
                 .oneshot(req.body(Body::empty()).unwrap())
                 .await
                 .unwrap();
-            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            // A bearer cannot be verified without a database, so it fails closed; a verified
+            // service token is refused after the scope check (spec085_machine_actor_inventory).
+            let expected = if bearer {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(
+                response.status(),
+                expected,
+                "{method} {path} bearer={bearer}"
+            );
         }
     }
     let response = app

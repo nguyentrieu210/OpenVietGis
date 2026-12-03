@@ -1,4 +1,8 @@
 name: SPEC 073 Flutter Rust Bridge qualification
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   push:
     branches: ["073-native-mobile-platform"]

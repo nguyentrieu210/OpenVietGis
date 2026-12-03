@@ -257,8 +257,8 @@ pub mod durable {
     use super::*;
     use crate::photogrammetry::disk_store;
     use std::{
-        fs::{self, File, OpenOptions},
-        io::{Read, Write},
+        fs::{self, OpenOptions},
+        io::Write,
         path::{Path, PathBuf},
     };
     const CAP: u64 = 64 * 1024 * 1024;

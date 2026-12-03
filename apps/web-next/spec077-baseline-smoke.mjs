@@ -64,7 +64,7 @@ try{
  console.log("PASS account preferences persistence and shared CRS search");
  const command=async(t)=>{const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill(t);await input.press("Enter")};
  await command("ATTR");
- const table=page.getByRole("region",{name:"Bảng thuộc tính",exact:true});await table.waitFor();
+ const table=page.locator("section[aria-label=\"Bảng thuộc tính\"]");await table.waitFor();
  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
  const tableRows=table.locator("tbody tr.live-table-row");
  await tableRows.first().waitFor();

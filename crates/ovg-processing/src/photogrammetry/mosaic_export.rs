@@ -125,6 +125,7 @@ pub fn stage_vrt(
 /// Windows provider staging must not share writable hardlinks with immutable
 /// originals. Copy one bounded tile at a time, hash while copying, and never
 /// assemble the full raster. All copied bytes are checked before VRT creation.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 pub(super) fn stage_vrt_copy(
     store: &disk_store::Store,
     revision: u64,
@@ -222,7 +223,6 @@ fn stage_vrt_inner(
         append("</VRTRasterBand>\n")?;
     }
     append("</VRTDataset>\n")?;
-    drop(append);
     f.sync_all()?;
     Ok(vrt)
 }

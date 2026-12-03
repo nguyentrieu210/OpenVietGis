@@ -161,8 +161,16 @@ fn cli(root: &Path, artifacts: &[&str]) -> std::process::Output {
 fn cli_scans_only_selected_artifacts_and_never_prints_value_or_path() {
     let dir = scratch("secrets-selected");
     let selected = format!("test-results/{CANARY}.log");
-    artifact(&dir, &selected, format!("1\nAuthorization: Bearer {CANARY}\n"));
-    artifact(&dir, "test-results/not-selected.log", format!("secret={CANARY}"));
+    artifact(
+        &dir,
+        &selected,
+        format!("1\nAuthorization: Bearer {CANARY}\n"),
+    );
+    artifact(
+        &dir,
+        "test-results/not-selected.log",
+        format!("secret={CANARY}"),
+    );
     let result = cli(&dir, &[selected.as_str()]);
     assert_eq!(result.status.code(), Some(1));
     let (stdout, stderr) = (out(&result), err(&result));
@@ -177,7 +185,11 @@ fn clean_explicit_artifact_does_not_scan_unrelated_data() {
     let dir = scratch("secrets-clean");
     artifact(&dir, "test-results/clean.log", "synthetic job succeeded\n");
     artifact(&dir, ".env", format!("secret={CANARY}"));
-    artifact(&dir, "test-results/not-selected.log", format!("secret={CANARY}"));
+    artifact(
+        &dir,
+        "test-results/not-selected.log",
+        format!("secret={CANARY}"),
+    );
     let result = cli(&dir, &["test-results/clean.log"]);
     assert_eq!(result.status.code(), Some(0));
     assert!(out(&result).contains("1 explicitly selected text artifact(s) clean"));
@@ -275,7 +287,11 @@ fn read_error_is_fail_closed_and_never_echoes_exception() {
 fn permission_denied_file_is_fail_closed_and_never_echoes_exception() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("secrets-denied");
-    let path = artifact(&dir, "dist/security-evidence/denied.log", format!("secret={CANARY}"));
+    let path = artifact(
+        &dir,
+        "dist/security-evidence/denied.log",
+        format!("secret={CANARY}"),
+    );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&path).is_ok() {
         // Running as a user that ignores permission bits; nothing to assert.

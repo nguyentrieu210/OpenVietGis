@@ -817,11 +817,11 @@ mod tests {
         assert_eq!(suggested(&[], 20.0, "left", &r).as_deref(), Some("1"));
         assert_eq!(suggested(&[], 20.0, "right", &r).as_deref(), Some("2"));
         assert_eq!(
-            suggested(&[a.clone()], 40.0, "right", &r).as_deref(),
+            suggested(std::slice::from_ref(&a), 40.0, "right", &r).as_deref(),
             Some("102")
         );
         assert_eq!(
-            suggested(&[a.clone()], 0.0, "right", &r).as_deref(),
+            suggested(std::slice::from_ref(&a), 0.0, "right", &r).as_deref(),
             Some("98")
         );
         assert_eq!(
@@ -1077,6 +1077,7 @@ mod tests {
     // Port of tests/modules/test_house_numbering_domain.py::ReconciliationTests (all categories).
     #[test]
     fn reconciliation_all_categories_and_no_guess() {
+        #[allow(clippy::type_complexity)] // table of fixture rows
         let cases: [(Option<&str>, Option<&str>, Option<&str>, bool, bool, &str); 6] = [
             (Some("100"), Some("100"), Some("100"), true, true, "matched"),
             (

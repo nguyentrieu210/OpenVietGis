@@ -676,7 +676,10 @@ fn observability_rules_and_build_workflow_preserve_aggregate_scope() {
         clock.trim_start().starts_with("run: "),
         "clock step has a run command"
     );
-    assert!(workflow.contains("release-qualify"), "qualification evidence step");
+    assert!(
+        workflow.contains("release-qualify"),
+        "qualification evidence step"
+    );
 }
 
 // ------------------------------------------------------- docker-backed (stub on PATH), unix only

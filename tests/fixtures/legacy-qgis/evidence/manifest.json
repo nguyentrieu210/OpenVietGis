@@ -375,11 +375,9 @@
         "apps/web-next/qgis-parity-keyboard-smoke.mjs",
         "apps/api-rust/src/queries.rs",
         "crates/ovg-storage/src/queries/mod.rs",
-        "apps/web-next/src/attributes/table-query.ts",
-        "tests/spec065/attribute_query.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/src/attributes/table-query.ts"
       ],
-      "blocker": "Authenticated Rust/PostGIS query including absent geometry, typed global sorting/filter and last page of 30k records passed. Ready unrestricted sources only, 50k cap, no QGIS pairing or larger-source cursor benchmark."
+      "blocker": "Authenticated Rust/PostGIS query including absent geometry, typed global sorting/filter and last page of 30k records passed. Ready unrestricted sources only, 50k cap, no QGIS pairing or larger-source cursor benchmark. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "TABLE-03",
@@ -425,11 +423,9 @@
         "apps/web-next/src/LiveApp.tsx",
         "apps/web-next/src/ProfessionalTools.tsx",
         "apps/web-next/src/editing/edit-transaction.ts",
-        "apps/web-next/src/editing/edit-transaction.test.ts",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/src/editing/edit-transaction.test.ts"
       ],
-      "blocker": "Actual typed attribute update, conflict, atomic rollback and revert pass; complete widget parity and QGIS pairing remain."
+      "blocker": "Actual typed attribute update, conflict, atomic rollback and revert pass; complete widget parity and QGIS pairing remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "TABLE-06",
@@ -518,11 +514,9 @@
         "apps/web-next/src/ProfessionalTools.tsx",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs",
         "apps/web-next/src/editing/edit-transaction.ts",
-        "apps/web-next/src/editing/edit-transaction.test.ts",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/src/editing/edit-transaction.test.ts"
       ],
-      "blocker": "Actual Rust/PostGIS two distinct authorized editor sessions: one commits, second 409, exact replay and atomic rollback. Browser durable request recovery, complete topology and paired QGIS still missing."
+      "blocker": "Actual Rust/PostGIS two distinct authorized editor sessions: one commits, second 409, exact replay and atomic rollback. Browser durable request recovery, complete topology and paired QGIS still missing. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "EDIT-04",
@@ -549,14 +543,13 @@
         "apps/web-next/src/editing/topology-review.ts",
         "apps/web-next/src/editing/topology-review.test.ts",
         "apps/web-next/src/ProfessionalTools.tsx",
-        "tests/spec065/topology.py",
         "apps/web-next/src/editing/advanced-geometry.ts",
         "apps/web-next/src/editing/advanced-geometry.test.ts",
         "crates/ovg-storage/src/editing/mod.rs",
         "apps/api-rust/src/editing.rs",
         "packages/client-sdk/src/platform.ts"
       ],
-      "blocker": "Rust/PostGIS topology review and exact shared vertex move; opt-in transaction-level polygon interior overlap rejection on final changeset state, source lock, bounded complete geometry scan, replay digest and rollback fixture. Edge touching permitted. Automatic noding, cross-source persistent policy and paired QGIS acceptance remain. New tests not executed. Atomic node insertion on exact matching edges (either direction), validated and bounded across the complete pinned source. No arbitrary intersection noding or cross-source topology; new regression tests not executed."
+      "blocker": "Rust/PostGIS topology review and exact shared vertex move; opt-in transaction-level polygon interior overlap rejection on final changeset state, source lock, bounded complete geometry scan, replay digest and rollback fixture. Edge touching permitted. Automatic noding, cross-source persistent policy and paired QGIS acceptance remain. New tests not executed. Atomic node insertion on exact matching edges (either direction), validated and bounded across the complete pinned source. No arbitrary intersection noding or cross-source topology; new regression tests not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "EDIT-06",
@@ -566,11 +559,10 @@
         "apps/web-next/src/editing/AdvancedEditor.tsx",
         "apps/api-rust/src/professional.rs",
         "apps/api-rust/src/editing.rs",
-        "tests/spec065/topology.py",
         "apps/web-next/src/editing/advanced-geometry.ts",
         "apps/web-next/src/editing/advanced-geometry.test.ts"
       ],
-      "blocker": "Authenticated split/merge; existing vertex editor now supports polygon holes, multipart member add/delete (preserves declared family) and endpoint-preserving forward path reshape, draft undo/redo and authoritative changeset/PostGIS validation. New tests not executed; unrestricted QGIS reshape, topology-aware segment noding and authenticated browser/QGIS acceptance remain. Atomic node insertion on exact matching edges (either direction), validated and bounded across the complete pinned source. No arbitrary intersection noding or cross-source topology; new regression tests not executed."
+      "blocker": "Authenticated split/merge; existing vertex editor now supports polygon holes, multipart member add/delete (preserves declared family) and endpoint-preserving forward path reshape, draft undo/redo and authoritative changeset/PostGIS validation. New tests not executed; unrestricted QGIS reshape, topology-aware segment noding and authenticated browser/QGIS acceptance remain. Atomic node insertion on exact matching edges (either direction), validated and bounded across the complete pinned source. No arbitrary intersection noding or cross-source topology; new regression tests not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "EDIT-07",
@@ -590,11 +582,9 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/src/editing/AdvancedEditor.tsx",
-        "apps/web-next/qgis-parity-keyboard-smoke.mjs",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
-      "blocker": "Authenticated Rust changeset conflict and persisted inverse revert/replay verified; paired QGIS and full persisted redo/history UX still missing."
+      "blocker": "Authenticated Rust changeset conflict and persisted inverse revert/replay verified; paired QGIS and full persisted redo/history UX still missing. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "EDIT-09",
@@ -626,14 +616,12 @@
         "apps/web-next/src/processing/ProcessingModeler.tsx",
         "apps/web-next/src/processing/model-run-journal.ts",
         "apps/web-next/src/workbenches/features/platform/processing-request.test.ts",
-        "apps/api/migrations/versions/0047_processing_overlay.py",
         "crates/ovg-processing/src/registry.rs",
         "crates/ovg-storage/src/processing_jobs.rs",
         "apps/api-rust/src/processing.rs",
-        "apps/api-rust/src/processing_models.rs",
-        "tests/spec065/edit_processing.py"
+        "apps/api-rust/src/processing_models.rs"
       ],
-      "blocker": "Paired QGIS and authenticated Rust/PostGIS acceptance not executed; server registry applied in vector workbench only; provider-aware toolbox remains Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed."
+      "blocker": "Paired QGIS and authenticated Rust/PostGIS acceptance not executed; server registry applied in vector workbench only; provider-aware toolbox remains Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-02",
@@ -643,10 +631,9 @@
         "apps/web-next/src/workbenches/features/platform/processing-request.ts",
         "apps/web-next/src/workbenches/features/platform/processing-request.test.ts",
         "crates/ovg-storage/src/processing_jobs.rs",
-        "apps/api-rust/src/processing.rs",
-        "tests/spec065/edit_processing.py"
+        "apps/api-rust/src/processing.rs"
       ],
-      "blocker": "Vector request validation, registry and explicit expected input/overlay source, content and schema revision checked under existing share locks before enqueue; idempotent receipt pins verified and batch journal retains the exact request. Legacy API requests remain compatible. Stale source rejection fixture written, not executed. No output geometry preview, modeler pin parity or paired QGIS/browser acceptance."
+      "blocker": "Vector request validation, registry and explicit expected input/overlay source, content and schema revision checked under existing share locks before enqueue; idempotent receipt pins verified and batch journal retains the exact request. Legacy API requests remain compatible. Stale source rejection fixture written, not executed. No output geometry preview, modeler pin parity or paired QGIS/browser acceptance. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-03",
@@ -655,10 +642,7 @@
       "candidate_paths": [
         "apps/api-rust/src/processing.rs",
         "crates/ovg-storage/src/processing_jobs.rs",
-        "fixtures/qgis-parity/generate.py",
         "fixtures/qgis-parity/vector-oracle.sql",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh",
         "fixtures/qgis-parity/qgis_oracle.py",
         "packages/client-sdk/src/platform.ts",
         "apps/web-next/src/workbenches/features/platform/processing-request.ts",
@@ -671,11 +655,10 @@
         "apps/web-next/src/processing/ProcessingModeler.tsx",
         "apps/web-next/src/processing/model-run-journal.ts",
         "apps/web-next/src/workbenches/features/platform/processing-request.test.ts",
-        "apps/api/migrations/versions/0047_processing_overlay.py",
         "crates/ovg-processing/src/registry.rs",
         "apps/api-rust/src/processing_models.rs"
       ],
-      "blocker": "Authenticated Rust jobs on EPSG:3857 golden synthetic data: Buffer, Clip, Dissolve output counts and areas verified against analytical oracle. QGIS pairing and other spatial algorithms remain. Independent QGIS 3.44 native clip/dissolve/buffer engine oracle and map reference runner added; not executed. Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed."
+      "blocker": "Authenticated Rust jobs on EPSG:3857 golden synthetic data: Buffer, Clip, Dissolve output counts and areas verified against analytical oracle. QGIS pairing and other spatial algorithms remain. Independent QGIS 3.44 native clip/dissolve/buffer engine oracle and map reference runner added; not executed. Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-04",
@@ -683,11 +666,9 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/src/workbenches/features/platform/ProcessingWorkbenchPage.tsx",
-        "apps/web-next/qgis-parity-keyboard-smoke.mjs",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
-      "blocker": "Authenticated queued/cancel/retry/terminal transitions and replay/conflict passed. In-flight cancellation races, persistent progress and QGIS pairing still missing."
+      "blocker": "Authenticated queued/cancel/retry/terminal transitions and replay/conflict passed. In-flight cancellation races, persistent progress and QGIS pairing still missing. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-05",
@@ -720,13 +701,11 @@
         "apps/web-next/src/workbench-contract.ts",
         "apps/web-next/src/CoreCommandBar.tsx",
         "apps/web-next/src/workbenches/features/platform/processing-request.test.ts",
-        "apps/api/migrations/versions/0047_processing_overlay.py",
         "crates/ovg-processing/src/registry.rs",
         "crates/ovg-storage/src/processing_jobs.rs",
-        "apps/api-rust/src/processing.rs",
-        "tests/spec065/edit_processing.py"
+        "apps/api-rust/src/processing.rs"
       ],
-      "blocker": "Persisted graph definitions and bounded DAG validation. Vector-only runs now have account/project-scoped durable browser journal, cross-tab lock, source pins, stable per-step request before POST, verified server job replay and partial resume, explicit journal export/discard. Mixed/raster graph execution retains legacy non-resumable path; no server-owned graph scheduler or raster idempotency/cancellation; new tests not executed. Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed."
+      "blocker": "Persisted graph definitions and bounded DAG validation. Vector-only runs now have account/project-scoped durable browser journal, cross-tab lock, source pins, stable per-step request before POST, verified server job replay and partial resume, explicit journal export/discard. Mixed/raster graph execution retains legacy non-resumable path; no server-owned graph scheduler or raster idempotency/cancellation; new tests not executed. Difference (subtract union mask) and Intersection (pairwise polygon overlay with input/overlay FID lineage) now have native PostGIS jobs, registry, schema migration, canonical UI and vector modeler integration. XY single-part output, no full attribute join, union, reprojection or arbitrary CRS. New fixtures not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-07",
@@ -736,15 +715,12 @@
         "apps/web-next/src/raster/ProjectRaster.tsx",
         "apps/web-next/src/raster/RasterWorkbench.tsx",
         "apps/api-rust/src/raster_compute.rs",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh",
         "apps/web-next/src/raster/raster-contract.ts",
         "apps/web-next/src/raster/raster-contract.test.ts",
         "apps/web-next/src/raster/RasterReportWorkbench.tsx",
-        "tests/spec065/raster_reports.py",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
-      "blocker": "Raster metadata/band/NoData validation, display opacity/brightness/contrast/saturation/resampling persisted by scope; Chromium fixture passed. Display controls apply to pre-rendered tiles, not native stretch/palette; paired QGIS and provider matrix remain."
+      "blocker": "Raster metadata/band/NoData validation, display opacity/brightness/contrast/saturation/resampling persisted by scope; Chromium fixture passed. Display controls apply to pre-rendered tiles, not native stretch/palette; paired QGIS and provider matrix remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-08",
@@ -754,16 +730,12 @@
         "apps/web-next/src/raster/RasterWorkbench.tsx",
         "apps/web-next/src/raster/RasterReportWorkbench.tsx",
         "apps/api-rust/src/raster_compute.rs",
-        "fixtures/qgis-parity/generate.py",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh",
         "apps/web-next/src/raster/raster-contract.ts",
         "apps/web-next/src/raster/raster-contract.test.ts",
         "apps/web-next/src/raster/ProjectRaster.tsx",
-        "tests/spec065/raster_reports.py",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
-      "blocker": "Authenticated GDAL NDVI/terrain and new zonal/contour tests PASS; validate report shape and lineage receipts, guard ambiguous persistence; no durable idempotency/reconciliation, complete calculator/resample/clip/mosaic matrix or paired QGIS."
+      "blocker": "Authenticated GDAL NDVI/terrain and new zonal/contour tests PASS; validate report shape and lineage receipts, guard ambiguous persistence; no durable idempotency/reconciliation, complete calculator/resample/clip/mosaic matrix or paired QGIS. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-09",
@@ -775,14 +747,12 @@
         "apps/web-next/src/georeference/GeoreferenceWorkbench.tsx",
         "apps/web-next/src/georeference/georeference-contract.ts",
         "apps/web-next/src/georeference/georeference-contract.test.ts",
-        "apps/api/openvietgis_api/adapters/formats/georeference_worker.py",
-        "tests/spec065/georeference_fixture.py",
         "apps/web-next/src/georeference/vector-georeference.ts",
         "apps/web-next/src/georeference/VectorGeoreferencePanel.tsx",
         "apps/web-next/src/georeference/vector-georeference.test.ts",
         "apps/api-rust/src/raster_compute.rs"
       ],
-      "blocker": "TIFF GCP affine preview and verified GeoTIFF; optional GDAL north-up nearest/bilinear for bounded homogeneous bands with common finite NoData and no custom masks/palette; client vector XY GeoJSON affine conversion to WGS84, residuals and reviewed download. New tests not executed; vector topology, broader raster profile, persisted project import and authenticated browser/QGIS acceptance remain."
+      "blocker": "TIFF GCP affine preview and verified GeoTIFF; optional GDAL north-up nearest/bilinear for bounded homogeneous bands with common finite NoData and no custom masks/palette; client vector XY GeoJSON affine conversion to WGS84, residuals and reviewed download. New tests not executed; vector topology, broader raster profile, persisted project import and authenticated browser/QGIS acceptance remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "PROC-10",
@@ -828,10 +798,9 @@
         "apps/web-next/src/raster/load-netcdf.ts",
         "apps/web-next/src/mesh-sms-dat.ts",
         "apps/web-next/src/mesh-sms-dat.test.ts",
-        "apps/web-next/src/fixtures/point-cloud/README.md",
-        "tests/e2e/qgis-parity-proc10-point-cloud.spec.ts"
+        "apps/web-next/src/fixtures/point-cloud/README.md"
       ],
-      "blocker": "Current implementation includes bounded local LAS/LAZ decoding (LAS 1.2–1.4 subset), public HTTPS remote COPC range reads pinned to ETag, local/remote binary EPT LOD, classic CDF-1/2 and NetCDF4/HDF5 mesh-node datasets, plus JSON/SMS DAT mesh datasets. Consumer unit job in E17 run 46178329115 on 1998ce1 passed the provider suites (web-next 88 files/314 tests); these provider files are unchanged through the current candidate. Added tests/e2e/qgis-parity-proc10-point-cloud.spec.ts for authenticated project-scoped real-LAZ preview/render plus anonymous route gating; exact-head browser result is pending. Remaining: authenticated NetCDF/EPT/COPC UI paths and paired QGIS 3.44 fixture comparison have not passed on the exact final SHA; providers remain bounded (public CORS/range access only, capped bytes/nodes/points, limited CRS/codec/schema), and no durable server-side mesh provider or full provider parity is claimed."
+      "blocker": "Current implementation includes bounded local LAS/LAZ decoding (LAS 1.2–1.4 subset), public HTTPS remote COPC range reads pinned to ETag, local/remote binary EPT LOD, classic CDF-1/2 and NetCDF4/HDF5 mesh-node datasets, plus JSON/SMS DAT mesh datasets. Consumer unit job in E17 run 46178329115 on 1998ce1 passed the provider suites (web-next 88 files/314 tests); these provider files are unchanged through the current candidate. Added tests/e2e/qgis-parity-proc10-point-cloud.spec.ts for authenticated project-scoped real-LAZ preview/render plus anonymous route gating; exact-head browser result is pending. Remaining: authenticated NetCDF/EPT/COPC UI paths and paired QGIS 3.44 fixture comparison have not passed on the exact final SHA; providers remain bounded (public CORS/range access only, capped bytes/nodes/points, limited CRS/codec/schema), and no durable server-side mesh provider or full provider parity is claimed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "OUTPUT-01",
@@ -841,11 +810,9 @@
         "apps/web-next/src/cartography/LayoutDesigner.tsx",
         "apps/web-next/src/cartography/PrintDesigner.tsx",
         "apps/api-rust/src/cartography",
-        "apps/web-next/layout-smoke.mjs",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh"
+        "apps/web-next/layout-smoke.mjs"
       ],
-      "blocker": "Authenticated two-frame layout persisted, second editor updates revision, stale write and invalid map link rejected. Browser synthetic export previously passed; paired QGIS still missing."
+      "blocker": "Authenticated two-frame layout persisted, second editor updates revision, stale write and invalid map link rejected. Browser synthetic export previously passed; paired QGIS still missing. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "OUTPUT-02",
@@ -857,11 +824,9 @@
         "apps/web-next/src/cartography/layout-history.ts",
         "apps/web-next/src/cartography/layout-history.test.ts",
         "apps/web-next/layout-smoke.mjs",
-        "apps/api-rust/src/cartography/designer.rs",
-        "apps/api/openvietgis_api/adapters/http/layout_designer.py",
-        "apps/api/tests/integration/spatial/test_layout_designer.py"
+        "apps/api-rust/src/cartography/designer.rs"
       ],
-      "blocker": "Align/distribute, bounded undo/redo, nonprinting guides, persisted per-item direct-edit lock (optional backward-compatible Rust/Python JSON), group drag with common page-bounded delta and pointer cancellation rollback. Lock is layout editing metadata, not access control. New tests unexecuted; authenticated browser/QGIS acceptance pending."
+      "blocker": "Align/distribute, bounded undo/redo, nonprinting guides, persisted per-item direct-edit lock (optional backward-compatible Rust/Python JSON), group drag with common page-bounded delta and pointer cancellation rollback. Lock is layout editing metadata, not access control. New tests unexecuted; authenticated browser/QGIS acceptance pending. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "OUTPUT-03",
@@ -891,10 +856,9 @@
         "apps/api-rust/src/cartography/mod.rs",
         "apps/api-rust/src/cartography/renderer.rs",
         "apps/web-next/src/workbenches/features/platform/CartographyWorkbenchPage.tsx",
-        "packages/client-sdk/src/platform.ts",
-        "tests/spec065/topology.py"
+        "packages/client-sdk/src/platform.ts"
       ],
-      "blocker": "Client Atlas plus new server-side PDF Atlas on existing authorized print preview/export: locked source/style/layout snapshot, coverage layer from layout, optional FID filter, deterministic per-feature extent and page scale, revision fingerprint, artifact storage/checksum, up to 16 pages and 40M total pixels at 150 DPI. Multi-page xref test written, not executed. Large-source streaming, multi-frame designer server parity, authenticated browser/QGIS acceptance remain. Authenticated Atlas integration fixture added for ordered page IDs, invalid coverage, duplicate IDs, stale source revision, PDF page tree, artifact SHA256 and tenant denial; not yet executed."
+      "blocker": "Client Atlas plus new server-side PDF Atlas on existing authorized print preview/export: locked source/style/layout snapshot, coverage layer from layout, optional FID filter, deterministic per-feature extent and page scale, revision fingerprint, artifact storage/checksum, up to 16 pages and 40M total pixels at 150 DPI. Multi-page xref test written, not executed. Large-source streaming, multi-frame designer server parity, authenticated browser/QGIS acceptance remain. Authenticated Atlas integration fixture added for ordered page IDs, invalid coverage, duplicate IDs, stale source revision, PDF page tree, artifact SHA256 and tenant denial; not yet executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "OUTPUT-05",
@@ -933,23 +897,17 @@
         "apps/web-next/src/transfer/ExportDialog.tsx",
         "apps/web-next/export-formats.test.mjs",
         "apps/api-rust/src/transfers",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/run-attribute-query.sh",
         "apps/web-next/src/transfer/transfer-verification.ts",
         "apps/web-next/src/transfer/transfer-verification.test.ts",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs",
         "apps/api-rust/src/transfers/codec.rs",
         "apps/api-rust/src/transfers/mod.rs",
         "apps/api-rust/src/connectors/transfer_worker.rs",
-        "apps/api/openvietgis_api/adapters/formats/geopackage.py",
-        "apps/api/openvietgis_api/adapters/formats/shapefile_zip.py",
-        "tests/spec065/native_import.py",
         "infra/rust-platform/Dockerfile.api-rust",
         "apps/web-next/src/transfer/binary-export.ts",
-        "apps/web-next/src/transfer/binary-export.test.ts",
-        "tests/rust-parity/e07_transfers.py"
+        "apps/web-next/src/transfer/binary-export.test.ts"
       ],
-      "blocker": "Rust Platform CI run 46111207590 at a3f5aae9074b4004fa30ce800a101dc6f4ed1268 passed E07 strict roundtrip for GeoJSON/GPKG/SHP with semantic and revision parity, digest/replay/tenant checks and archive negative cases (zero failures). Earlier native fixtures cover independent GDAL reading and polygon holes. Bounded XY single-part profile, Python codec worker; full lossless/CRS/type matrix, retry-job execution, runtime image and paired desktop acceptance remain."
+      "blocker": "Rust Platform CI run 46111207590 at a3f5aae9074b4004fa30ce800a101dc6f4ed1268 passed E07 strict roundtrip for GeoJSON/GPKG/SHP with semantic and revision parity, digest/replay/tenant checks and archive negative cases (zero failures). Earlier native fixtures cover independent GDAL reading and polygon holes. Bounded XY single-part profile, Python codec worker; full lossless/CRS/type matrix, retry-job execution, runtime image and paired desktop acceptance remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "OUTPUT-08",
@@ -961,14 +919,11 @@
         "apps/api-rust/src/managed_sync.rs",
         "apps/web-next/src/IntegrationCatalog.tsx",
         "apps/web-next/src/transfer/transfer-verification.ts",
-        "tests/spec065/edit_processing.py",
-        "tests/spec065/realtime_collaboration.py",
-        "tests/spec065/run-attribute-query.sh",
         "integrations/qgis_plugin/openvietgis_connector/managed_client.py",
         "integrations/qgis_plugin/openvietgis_connector/plugin.py",
         "tools/tests/test_qgis_managed_snapshots.py"
       ],
-      "blocker": "R029 authenticated two-user managed API verified previously. Native QGIS connector SSE now includes bounded complete-event framing, reconnect catch-up delta and desktop-command wakeup, bounded exponential backoff, stale worker signal fencing, revocation timer shutdown and snapshot count pinning. New pure-Python regression tests not executed; actual QGIS Desktop interactive reconnect/permission reset and broad project/style exchange acceptance remain."
+      "blocker": "R029 authenticated two-user managed API verified previously. Native QGIS connector SSE now includes bounded complete-event framing, reconnect catch-up delta and desktop-command wakeup, bounded exponential backoff, stale worker signal fencing, revocation timer shutdown and snapshot count pinning. New pure-Python regression tests not executed; actual QGIS Desktop interactive reconnect/permission reset and broad project/style exchange acceptance remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "COLLAB-01",
@@ -1029,13 +984,11 @@
         "apps/web-next/src/collaboration/TeamCollaboration.tsx",
         "apps/web-next/src/collaboration/TaskReminder.tsx",
         "apps/api-rust/src/org_chat.rs",
-        "tests/spec065/realtime_collaboration.py",
-        "tests/spec065/run-attribute-query.sh",
         "apps/web-next/src/collaboration/chat-draft-store.ts",
         "apps/web-next/src/collaboration/chat-draft-store.test.ts",
         "apps/web-next/org-chat-smoke.mjs"
       ],
-      "blocker": "Actual authenticated project chat public/private separation, task assignment/notification/revision conflict, org group mentions/reply/reaction/pin/read/member removal; memory-only per-room drafts survive switching and chat panel reopen, 503 keeps draft, single in-flight claim and stale callback guard; Chromium chat fixture passed. Cross-engine draft continuity and live SSE dedup/reconnect still need acceptance."
+      "blocker": "Actual authenticated project chat public/private separation, task assignment/notification/revision conflict, org group mentions/reply/reaction/pin/read/member removal; memory-only per-room drafts survive switching and chat panel reopen, 503 keeps draft, single in-flight claim and stale callback guard; Chromium chat fixture passed. Cross-engine draft continuity and live SSE dedup/reconnect still need acceptance. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
     },
     {
       "id": "COLLAB-06",
