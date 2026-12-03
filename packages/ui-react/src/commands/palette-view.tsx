@@ -33,8 +33,8 @@ export function CommandPaletteView<T extends SearchableCommand>({
   if(open&&selected>=0)document.getElementById(listId+'-'+selected)?.scrollIntoView({block:'nearest'});
  },[open,selected,listId]);
  return <Modal className="ovg-command-palette" title={copy.title} visible={open} footer={null}
-   onCancel={onClose} afterClose={afterClose} unmountOnExit focusLock escToExit={open}
-   wrapStyle={open?undefined:{pointerEvents:'none'}} maskStyle={open?undefined:{pointerEvents:'none'}}
+   onCancel={onClose} {...(afterClose?{afterClose}:{})} unmountOnExit focusLock escToExit={open}
+   {...(open?{}:{wrapStyle:{pointerEvents:'none'},maskStyle:{pointerEvents:'none'}})}
    style={{width:600,maxWidth:'calc(100vw - 24px)'}}>
   <div className="ovg-command-palette-search" id={contentId} ref={inputHost}><Input
     aria-label={copy.search} role="combobox" aria-expanded={open} aria-autocomplete="list" aria-controls={listId}
@@ -50,7 +50,7 @@ export function CommandPaletteView<T extends SearchableCommand>({
   <div id={listId} className="ovg-palette-results" role="listbox" aria-label={copy.results} aria-busy={busy}>
    {items.map((item,i)=><Button key={item.alias} id={listId+'-'+i} type="text" role="option"
      tabIndex={-1} aria-selected={i===selected} data-active={i===selected} className="ovg-palette-result"
-     disabled={busy||item.disabled} onClick={()=>choose(item)}>
+     disabled={busy||item.disabled===true} onClick={()=>choose(item)}>
     <code>{item.alias}</code><span>{item.label}<small>{[item.group,item.shortcut,item.disabled?disabledReason(item):item.hint].filter(Boolean).join(' · ')}</small></span>
    </Button>)}
    {!items.length&&<p>{copy.empty}</p>}
