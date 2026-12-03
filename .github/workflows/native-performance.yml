@@ -38,8 +38,8 @@ jobs:
       - run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
       - name: HTTP benchmark of the native API on seeded PostGIS
         env:
-          OVG_API_BIN: target/release/openvietgis-api-rust
-          OVG_MIGRATE_BIN: target/release/ovg-migrate
+          OVG_API_BIN: ${{ github.workspace }}/target/release/openvietgis-api-rust
+          OVG_MIGRATE_BIN: ${{ github.workspace }}/target/release/ovg-migrate
         run: >-
           target/release/ovg-ops bench-runner --spawn-isolated --scale 1k,10k,30k
           --output-json dist/perf/api.json --output-md dist/perf/api.md

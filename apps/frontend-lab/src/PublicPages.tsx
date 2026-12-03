@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {sourceModules} from "./official-module-manifests";
 import {Alert,Button,Card,Empty,Input,Select,Space,Spin,Tag} from "@openvietgis/ui-react/arco";
 import {IconApps,IconArrowRight,IconBook,IconCode,IconDownload,IconGithub,IconHeart,IconLaunch,IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {listMarketplace,listMarketplaceV2,type MarketplaceRelease,type MarketplaceV2Metadata} from "@openvietgis/client-sdk";
@@ -63,8 +64,6 @@ function Docs({lang}:{lang:Lang}){
  <div className="lab-card-grid">{list.map(([vi,en,p])=><Card key={p} className="lab-doc-card"><IconBook/><h2>{t(vi,en)}</h2><p className="lab-muted">{p}</p><Button type="text" href={doc(lang==="en"&&p==="docs/mobile/README.vi.md"?"docs/mobile/README.en.md":p)}>{t("Đọc tài liệu","Read guide")} <IconLaunch/></Button></Card>)}</div>{!list.length&&<Empty/>}
  </section>;
 }
-type SourceManifest={extension_key:string;display_name:string;description?:string;version:string;api_compatibility:string;permissions?:string[]};
-const sourceModules=Object.values(import.meta.glob<SourceManifest>("../../../modules/*/manifest.json",{eager:true,import:"default"}));
 type Listing={id:string;name:string;description:string;version:string;kind:"source"|"v1"|"v2";permissions:string[];platforms?:string[]};
 function Plugins({lang}:{lang:Lang}){
  const t=(vi:string,en:string)=>lang==="vi"?vi:en;

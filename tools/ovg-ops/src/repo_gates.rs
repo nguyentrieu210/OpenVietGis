@@ -269,7 +269,10 @@ const ARCH_SKIP_DIRS: [&str; 7] = [
     "__pycache__",
 ];
 const ARCH_EXTENSIONS: [&str; 5] = [".ts", ".tsx", ".js", ".jsx", ".json"];
-const MODULE_GATEWAYS: [&str; 1] = ["apps/web-next/src/official-module-registry.ts"];
+const MODULE_GATEWAYS: [&str; 2] = [
+    "apps/web-next/src/official-module-registry.ts",
+    "apps/frontend-lab/src/official-module-manifests.ts",
+];
 
 struct ArchRegexes {
     js_module: Regex,

@@ -535,6 +535,7 @@ impl QualifiedAlignment {
     pub fn vertical_datum(&self) -> &str {
         &self.vertical_datum
     }
+    #[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
     pub(super) fn transform(&self) -> colmap_model::Alignment {
         self.alignment
     }

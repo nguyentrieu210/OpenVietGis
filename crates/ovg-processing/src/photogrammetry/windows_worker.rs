@@ -27,6 +27,7 @@ impl From<std::io::Error> for Error {
     }
 }
 /// Windows CRT-compatible quoting. No command interpreter is invoked.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 fn quote(arg: &[u16]) -> Result<Vec<u16>, Error> {
     if arg.contains(&0) {
         return Err(Error::Invalid);
@@ -50,6 +51,7 @@ fn quote(arg: &[u16]) -> Result<Vec<u16>, Error> {
 /// The shared planner uses a stable `/work` root so Linux containers and Windows
 /// workers consume the same plan. Translate only that reserved root to the
 /// canonical staging directory before creating a Windows process.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 fn localize_work_path(root: &Path, arg: &OsStr) -> Result<OsString, Error> {
     let Some(value) = arg.to_str() else {
         return Ok(arg.to_owned());
