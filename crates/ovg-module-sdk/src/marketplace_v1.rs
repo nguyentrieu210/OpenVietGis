@@ -51,11 +51,14 @@ fn sort_json_keys(value: &Value) -> Value {
     }
 }
 
+// Signature helpers return `()` so no failure detail reaches a caller; callers map it to their error.
+#[allow(clippy::result_unit_err)]
 /// Canonical JSON bytes matching Python `marketplace.canonical`.
 pub fn marketplace_canonical(value: &Value) -> Result<Vec<u8>, ()> {
     serde_json::to_vec(&sort_json_keys(value)).map_err(|_| ())
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn decode_ed25519_public_key(public_b64: &str) -> Result<VerifyingKey, ()> {
     let bytes = STANDARD.decode(public_b64).map_err(|_| ())?;
     if bytes.len() != 32 || STANDARD.encode(&bytes) != public_b64 {
@@ -65,6 +68,7 @@ pub fn decode_ed25519_public_key(public_b64: &str) -> Result<VerifyingKey, ()> {
     VerifyingKey::from_bytes(&arr).map_err(|_| ())
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn verify_ed25519(public_b64: &str, value: &Value, sig_b64: &str) -> Result<(), ()> {
     let vk = decode_ed25519_public_key(public_b64)?;
     let sig_bytes = STANDARD.decode(sig_b64).map_err(|_| ())?;
