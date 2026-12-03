@@ -7,21 +7,12 @@ pub(crate) fn apply(cpu: u64, file_size: usize) -> io::Result<()> {
     if unsafe { libc::geteuid() } == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    unix_limits(cpu, Some(file_size))
-}
-
-// Also used before exec of the CAD adapter, which historically caps address
-// space and CPU and does not set a file-size limit.
-#[cfg(unix)]
-pub(crate) fn unix_limits(cpu: u64, file_size: Option<usize>) -> io::Result<()> {
     let limits = [
         (libc::RLIMIT_AS, MEMORY, MEMORY),
         (libc::RLIMIT_CPU, cpu as usize, (cpu + cpu / 5) as usize),
+        (libc::RLIMIT_FSIZE, file_size, file_size),
     ];
-    for (resource, soft, hard) in limits
-        .into_iter()
-        .chain(file_size.map(|n| (libc::RLIMIT_FSIZE, n, n)))
-    {
+    for (resource, soft, hard) in limits {
         let limit = libc::rlimit {
             rlim_cur: soft as libc::rlim_t,
             rlim_max: hard as libc::rlim_t,
@@ -37,14 +28,6 @@ pub(crate) fn unix_limits(cpu: u64, file_size: Option<usize>) -> io::Result<()> 
 #[cfg(windows)]
 pub(crate) fn apply(cpu: u64, file_size: usize) -> io::Result<std::os::windows::io::OwnedHandle> {
     let _ = file_size;
-    windows_job(cpu, false)
-}
-
-#[cfg(windows)]
-pub(crate) fn windows_job(
-    cpu: u64,
-    descendants: bool,
-) -> io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
     // SAFETY: the owned job outlives decoding. All Win32 pointers reference initialized
@@ -60,13 +43,6 @@ pub(crate) fn windows_job(
             JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
         info.ProcessMemoryLimit = MEMORY;
         info.BasicLimitInformation.PerProcessUserTimeLimit = cpu as i64 * 10_000_000;
-        if descendants {
-            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                | JOB_OBJECT_LIMIT_JOB_MEMORY
-                | JOB_OBJECT_LIMIT_JOB_TIME;
-            info.JobMemoryLimit = MEMORY;
-            info.BasicLimitInformation.PerJobUserTimeLimit = cpu as i64 * 10_000_000;
-        }
         if SetInformationJobObject(
             raw,
             JobObjectExtendedLimitInformation,

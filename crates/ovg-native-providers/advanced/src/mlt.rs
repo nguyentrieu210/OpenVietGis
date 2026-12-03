@@ -1,16 +1,50 @@
-//! Direct MLT codec for revision-pinned, clipped Project Store geometry.
+//! Direct MLT codec for clipped, quantized tile records: revision-pinned Project
+//! Store reads and the server's authorized PostGIS read.
 //! This path never serializes or reparses an MVT tile.
 use crate::Result;
 use mlt_core::{
     encoder::{EncoderConfig, Network, Profile, Tessellation},
-    geo_types::Geometry,
+    geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon},
     PropKind, PropValue, TileLayer,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_TILE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_FEATURES: usize = 512;
+const MAX_LOCAL_FEATURES: usize = 512;
 const EXTENT: u32 = 4096;
+
+fn grid_coord(c: Coord<f64>) -> Coord<i32> {
+    Coord { x: c.x.round() as i32, y: c.y.round() as i32 }
+}
+fn grid_line(line: &LineString<f64>) -> LineString<i32> {
+    LineString(line.0.iter().copied().map(grid_coord).collect())
+}
+fn grid_ring(line: &LineString<f64>, exterior: bool) -> LineString<i32> {
+    let mut ring = grid_line(line);
+    let area: i64 = ring.0.windows(2)
+        .map(|w| i64::from(w[0].x) * i64::from(w[1].y) - i64::from(w[1].x) * i64::from(w[0].y))
+        .sum();
+    if (area > 0) != exterior { ring.0.reverse(); }
+    ring
+}
+fn grid_polygon(p: &Polygon<f64>) -> Polygon<i32> {
+    Polygon::new(grid_ring(p.exterior(), true), p.interiors().iter().map(|h| grid_ring(h, false)).collect())
+}
+
+/// For records already clipped to tile space by their producer (PostGIS
+/// `ST_AsMVTGeom`): moves them to the integer grid with the Project Store ring
+/// winding, which MapLibre uses to tell holes from exteriors.
+pub fn tile_space(geometry: Geometry<f64>) -> Result<Geometry<i32>> {
+    Ok(match geometry {
+        Geometry::Point(p) => Geometry::Point(Point(grid_coord(p.0))),
+        Geometry::MultiPoint(p) => Geometry::MultiPoint(MultiPoint(p.0.iter().map(|p| Point(grid_coord(p.0))).collect())),
+        Geometry::LineString(l) => Geometry::LineString(grid_line(&l)),
+        Geometry::MultiLineString(l) => Geometry::MultiLineString(MultiLineString(l.0.iter().map(grid_line).collect())),
+        Geometry::Polygon(p) => Geometry::Polygon(grid_polygon(&p)),
+        Geometry::MultiPolygon(p) => Geometry::MultiPolygon(MultiPolygon(p.0.iter().map(grid_polygon).collect())),
+        _ => return Err("UNSUPPORTED_GEOMETRY"),
+    })
+}
 
 /// Receives the canonical Project Store render records, not arbitrary external
 /// tiles or source URLs. Stable feature IDs remain string properties.
@@ -18,13 +52,26 @@ pub fn encode_local_records(
     records: impl IntoIterator<Item = (String, Geometry<i32>)>,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>> {
-    let mut builder = TileLayer::builder("local", EXTENT).map_err(|_| "MLT_SCHEMA")?;
-    let key = builder.add_property("stable_id", PropKind::Str).map_err(|_| "MLT_SCHEMA")?;
+    encode_records("local", "stable_id", MAX_LOCAL_FEATURES, records, cancel)
+}
+
+/// One bounded layer with a string identity column; record order is preserved.
+/// The caller owns authorization, clipping and its own feature budget.
+pub fn encode_records(
+    layer: &str,
+    id_property: &str,
+    max_features: usize,
+    records: impl IntoIterator<Item = (String, Geometry<i32>)>,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>> {
+    let mut builder = TileLayer::builder(layer, EXTENT).map_err(|_| "MLT_SCHEMA")?;
+    let key = builder.add_property(id_property, PropKind::Str).map_err(|_| "MLT_SCHEMA")?;
     let mut count = 0;
     for (id, geometry) in records {
         if cancel.load(Ordering::Acquire) { return Err("CANCELLED"); }
         count += 1;
-        if count > MAX_FEATURES || id.len() != 36 || !id.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-') {
+        // The server's `ck_feature_id` alphabet; local UUIDs are a subset.
+        if count > max_features || !(1..=128).contains(&id.len()) || !id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_') {
             return Err("MLT_FEATURE_LIMIT");
         }
         let mut feature = builder.feature(geometry);

@@ -11,7 +11,7 @@ try{
  let nativeEnabled=false,nativeRequests=0,acpRequests=0;
  await page.route("**/.well-known/oauth-protected-resource/mcp",route=>{
    metadataChecks++;
-   return available?route.fulfill({json:{resource:origin+"/mcp",authorization_servers:[origin+"/realms/openvietgis"]}}):route.fulfill({status:404,json:{}});
+   return available?route.fulfill({json:{resource:origin+"/mcp",authorization_servers:["https://identity.example.invalid/auth/v1/"]}}):route.fulfill({status:404,json:{}});
  });
  await page.route("**/ai-copilot/sessions**",route=>{
    const r=route.request(),path=new URL(r.url()).pathname;
@@ -41,7 +41,7 @@ try{
  await page.route("**/api/v1/**",route=>{
    const p=new URL(route.request().url()).pathname;let body;
    if(p.endsWith("/me"))body={id:"fixture",display_name:"Fixture",status:"active"};
-   else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+   else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
    else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",role:"owner",status:"active"}];
    else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Project fixture",status:"active"}];
    else if(p.endsWith("/projects/"+pid))body={id:pid,organization_id:org,name:"Project fixture",status:"active"};

@@ -212,7 +212,7 @@ export const nativeProviders={
  status:()=>host().core.invoke<NativeProviderStatus>("native_provider_status"),
  importOGR:(handle:string,layer:string,index:number,expected:string)=>host().core.invoke<{revision:string}|null>("native_import_ogr",{handle,layer,index,expected}),
  transform:(handle:string,source:number,target:number,xy:[number,number][])=>host().core.invoke<[number,number][]>("native_proj",{handle,source,target,xy}),
- pointSummary:(handle:string,layer:string,expected:string,spatial:boolean)=>host().core.invoke<Record<string,unknown>>("native_point_summary",{handle,layer,expected,spatial}),
+ pointSummary:(handle:string,layer:string,expected:string,spatial:boolean,requestId:string)=>host().core.invoke<Record<string,unknown>>("native_point_summary",{handle,layer,expected,spatial,requestId}),
  rasterPreview:(handle:string,band:number)=>host().core.invoke<{width:number;height:number;bands:number;epsg:number|null;geotransform:number[];sample_width:number;sample_height:number;values:(number|null)[];display_samples?:(number|null)[];display_compute?:string}|null>("native_raster_preview",{handle,band})
 };
 export type ProcessingRef={layer:string;feature:string};
@@ -376,8 +376,8 @@ export const nativeCad={
  syncLayer:(handle:string,layer:string,asset:string,child:string|null,expected:string)=>host().core.invoke<{revision?:string;features?:number;asset?:string;sha256?:string}>("native_cad_sync_layer",{handle,layer,asset,child,expected,operation:crypto.randomUUID(),assertWgs84:true}),
  reshape:(handle:string,asset:string,expected:string,sha256:string,entity:string,edit:CadEdit)=>host().core.invoke<PersistentAsset>("native_cad_reshape",{handle,asset,expected,sha256,entity,edit}),
  preview:(handle:string,asset:string,expected:string)=>host().core.invoke<{sha256:string;strokes:CadStroke[];unit_code?:number|null;coordinate_system:string}>("native_cad_preview",{handle,asset,expected}),
- gpuPreview:async(handle:string,asset:string,expected:string):Promise<Uint8ClampedArray>=>{
-  const raw=await host().core.invoke<ArrayBuffer|number[]>("native_cad_gpu_preview",{handle,asset,expected});
+ gpuPreview:async(handle:string,asset:string,expected:string,view:{x:number;y:number;zoom:number;selected:string;hidden:string[];delta:[number,number]}):Promise<Uint8ClampedArray>=>{
+  const raw=await host().core.invoke<ArrayBuffer|number[]>("native_cad_gpu_preview",{handle,asset,expected,view});
   const bytes=raw instanceof ArrayBuffer?new Uint8ClampedArray(raw):Uint8ClampedArray.from(raw);
   if(bytes.length!==960*608*4)throw Error("INVALID_GPU_FRAME");
   return bytes;

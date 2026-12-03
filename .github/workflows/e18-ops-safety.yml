@@ -9,12 +9,10 @@ on:
     branches: ["064-**", "main", "dev"]
     paths:
       - "infra/rust-platform/**"
-      - "tools/benchmark/rust-platform/**"
       - ".github/workflows/e18-ops-safety.yml"
   pull_request:
     paths:
       - "infra/rust-platform/**"
-      - "tools/benchmark/rust-platform/**"
       - ".github/workflows/e18-ops-safety.yml"
 
 permissions:
@@ -32,10 +30,6 @@ jobs:
         run: |
           rustc --edition=2021 --test infra/rust-platform/tests/staging_backup_restore.rs -o "$RUNNER_TEMP/ovg-e18-safety"
           "$RUNNER_TEMP/ovg-e18-safety"
-      - name: Legacy benchmark guards
-        run: python3 -m unittest discover -s infra/rust-platform/tests -v
-      - name: Python syntax
-        run: python3 -m py_compile tools/benchmark/rust-platform/benchmark_runner.py
 
   postgis-rehearsal:
     runs-on: ubuntu-latest

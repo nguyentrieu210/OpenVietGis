@@ -52,56 +52,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/kanidm/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Begin a same-origin, server-managed native authentication transaction. Returns only supported mechanisms; no provider session tokens. */
-        post: operations["startKanidmAuthentication"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/kanidm/step": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** @description Advance only the current server-bound challenge. Completion issues the canonical OpenVietGIS session cookie after OIDC verification. */
-        post: operations["advanceKanidmAuthentication"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/kanidm/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["cancelKanidmAuthentication"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/auth/csrf": {
         parameters: {
             query?: never;
@@ -199,6 +149,188 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMyAvatar"];
+        put: operations["putMyAvatar"];
+        post?: never;
+        delete: operations["deleteMyAvatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mobile/auth/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Browser half of the native handoff. After sign-in and explicit consent on /mobile/authorize, issues a one-time PKCE-bound code for client openvietgis-mobile. The code returns to /mobile/callback in a URI fragment. */
+        post: operations["grantMobileAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mobile/auth/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Redeem the one-time code with its PKCE verifier. Requests carrying Cookie, Origin or Authorization are rejected. */
+        post: operations["exchangeMobileGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mobile/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Rotate a single-use refresh token. A client that cannot confirm the outcome must reauthenticate and never replay the old token. Requests carrying Cookie, Origin or Authorization are rejected. */
+        post: operations["refreshMobileSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mobile/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMobileSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mobile/auth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revokeMobileSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/auth/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Desktop counterpart of grantMobileAuthorization for client openvietgis-desktop and redirect /desktop/callback. */
+        post: operations["grantDesktopAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/auth/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Redeem the one-time code with its PKCE verifier. Requests carrying Cookie, Origin or Authorization are rejected. */
+        post: operations["exchangeDesktopGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Rotate a single-use refresh token. Requests carrying Cookie, Origin or Authorization are rejected. */
+        post: operations["refreshDesktopSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getDesktopSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop/auth/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revokeDesktopSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -206,75 +338,19 @@ export interface components {
         IdentityProviderSummary: {
             id: string;
             display_name: string;
-            /** @description Native interaction is available for this provider on the current HTTPS host. */
-            headless?: boolean;
-            /** @description Email login for existing uniquely verified provider links is available. */
-            email_login?: boolean;
-            /** @description Browser session persistence can be selected explicitly. */
-            remember_session?: boolean;
             /** @description Sign-in is limited to identities already linked to an OpenVietGIS account (for example during a reviewed identity-provider migration); new accounts are not created through this provider. Present only when true. */
             existing_accounts_only?: boolean;
-        };
-        /** @enum {string} */
-        KanidmAuthMethod: "password" | "passwordmfa" | "passwordbackupcode" | "passwordsecuritykey" | "passkey";
-        /** @enum {string} */
-        KanidmAuthKind: "password" | "totp" | "backupcode" | "passkey" | "securitykey";
-        KanidmAuthStart: {
-            username: string;
-            /** @description Request a generic password challenge; resolve a uniquely verified email only on credential submission. */
-            email_login?: boolean;
-            /** @description Persist the application session cookie up to its existing server expiry if true; omit Max-Age if false. */
-            remember_me?: boolean;
-        };
-        KanidmAuthStep: {
-            /** @constant */
-            step: "select";
-            method: components["schemas"]["KanidmAuthMethod"];
-        } | {
-            /** @constant */
-            step: "credential";
-            kind: components["schemas"]["KanidmAuthKind"];
-            /** @description Only the answer to the provider's current challenge; never persisted or logged. */
-            value: string | {
-                [key: string]: unknown;
-            };
-        } | {
-            /** @constant */
-            step: "consent";
-            allow: boolean;
-        };
-        KanidmAuthChallenge: {
-            kind: components["schemas"]["KanidmAuthKind"];
-            /** @description Public WebAuthn request options, only when the configured RP origin matches. */
-            public_key?: {
-                [key: string]: unknown;
-            };
-        };
-        KanidmAuthReply: {
-            /** @constant */
-            phase: "choose";
-            methods: components["schemas"]["KanidmAuthMethod"][];
-        } | {
-            /** @constant */
-            phase: "challenge";
-            challenges: components["schemas"]["KanidmAuthChallenge"][];
-        } | {
-            /** @constant */
-            phase: "consent";
-            scopes: ("openid" | "email" | "profile")[];
-        } | {
-            /** @enum {string} */
-            phase: "complete" | "cancelled";
         };
         CurrentUser: {
             /** Format: uuid */
             id: string;
             display_name: string;
             /** Format: email */
-            email_snapshot?: string | null;
+            email_snapshot: string | null;
             /** @enum {string} */
             status: "active" | "disabled";
             identity_provider?: string;
+            /** @description Provider-hosted account pages (Rauthy). */
             identity_management?: {
                 /** Format: uri */
                 profile_url: string;
@@ -290,6 +366,8 @@ export interface components {
             name: string;
             slug: string;
             /** @enum {string} */
+            status: "active" | "suspended" | "deleted";
+            /** @enum {string} */
             role: "owner" | "admin" | "member" | "guest";
         };
         IdentityLink: {
@@ -299,13 +377,99 @@ export interface components {
             issuer: string;
             subject: string;
             /** Format: email */
-            email_snapshot?: string | null;
+            email_snapshot: string | null;
             email_verified: boolean;
+        };
+        Avatar: {
+            /** @description JPEG data URL of a 192x192 image. */
+            data_url: string;
+        };
+        /**
+         * @description Must be the client of the route family (mobile or desktop).
+         * @enum {string}
+         */
+        NativeClientId: "openvietgis-mobile" | "openvietgis-desktop";
+        NativeGrantRequest: {
+            client_id: components["schemas"]["NativeClientId"];
+            /**
+             * Format: uri
+             * @description Exactly the API public origin followed by /mobile/callback or /desktop/callback.
+             */
+            redirect_uri: string;
+            code_challenge: string;
+            /** @constant */
+            code_challenge_method: "S256";
+            /** Format: uuid */
+            device_id: string;
+            /** @constant */
+            consent: true;
+        };
+        NativeGrant: {
+            code: string;
+            /**
+             * Format: uri
+             * @description API public origin, not the identity-provider issuer.
+             */
+            iss: string;
+            /** @constant */
+            expires_in: 300;
+        };
+        NativeExchangeRequest: {
+            client_id: components["schemas"]["NativeClientId"];
+            code: string;
+            /** Format: uri */
+            redirect_uri: string;
+            code_verifier: string;
+        };
+        NativeRefreshRequest: {
+            client_id: components["schemas"]["NativeClientId"];
+            refresh_token: string;
+        };
+        NativeTokens: {
+            access_token: string;
+            refresh_token: string;
+            /** @constant */
+            token_type: "Bearer";
+            expires_in: number;
+            /** Format: uri */
+            iss: string;
+            /**
+             * @description Present on Desktop routes only.
+             * @constant
+             */
+            aud?: "openvietgis-desktop";
+            /**
+             * Format: uuid
+             * @description Internal OpenVietGIS user ID.
+             */
+            sub: string;
+            /** Format: uuid */
+            session_id: string;
+            /** Format: uuid */
+            device_id: string;
+        };
+        NativeSession: {
+            /** Format: uri */
+            iss: string;
+            /**
+             * @description Present on Desktop routes only.
+             * @constant
+             */
+            aud?: "openvietgis-desktop";
+            /** Format: uuid */
+            sub: string;
+            /** Format: uuid */
+            session_id: string;
+            /** Format: uuid */
+            device_id: string;
+        };
+        NativeRevocation: {
+            /** @constant */
+            revoked: true;
         };
     };
     responses: never;
     parameters: {
-        HeadlessAuthHeader: "headless-v1";
         CsrfHeader: string;
     };
     requestBodies: never;
@@ -340,9 +504,11 @@ export interface operations {
                 mode?: "login" | "link";
                 return_to?: string;
                 prompt?: "login";
+                remember_me?: boolean;
             };
             header?: never;
             path: {
+                /** @description Configured provider key as returned by listIdentityProviders (for example rauthy). */
                 provider: string;
             };
             cookie?: never;
@@ -356,7 +522,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown provider or invalid return target */
+            /** @description Unknown provider */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -377,11 +543,36 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Invalid query parameter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Identity provider unavailable */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description OIDC session or database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     completeOidcLogin: {
         parameters: {
-            query?: never;
+            query: {
+                state: string;
+                code?: string;
+                error?: string;
+            };
             header?: never;
             path: {
                 provider: string;
@@ -390,7 +581,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Login/link completed; first-party session established or retained */
+            /** @description Login/link completed or cancelled; first-party session established or retained */
             302: {
                 headers: {
                     [name: string]: unknown;
@@ -404,159 +595,8 @@ export interface operations {
                 };
                 content?: never;
             };
-        };
-    };
-    startKanidmAuthentication: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KanidmAuthStart"];
-            };
-        };
-        responses: {
-            /** @description Authentication methods available */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KanidmAuthReply"];
-                };
-            };
-            /** @description Authentication failed */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid origin or request intent */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Another transaction is in progress */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Authentication rate or concurrency limit */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Internal authentication not configured or qualified */
+            /** @description OIDC session or database unavailable */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    advanceKanidmAuthentication: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KanidmAuthStep"];
-            };
-        };
-        responses: {
-            /** @description Next challenge, consent or verified login completion */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KanidmAuthReply"];
-                };
-            };
-            /** @description Authentication denied */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid origin or request intent */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Transaction expired or busy */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Authentication rate or concurrency limit */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Internal authentication unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    cancelKanidmAuthentication: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-OpenVietGIS-Auth": components["parameters"]["HeadlessAuthHeader"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Pending transaction discarded */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KanidmAuthReply"];
-                };
-            };
-            /** @description Invalid origin or request intent */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Transaction busy */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -586,6 +626,13 @@ export interface operations {
             };
             /** @description No valid application session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF session or database unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -625,6 +672,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     logoutAllSessions: {
@@ -659,6 +713,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getCurrentUser: {
@@ -681,6 +742,13 @@ export interface operations {
             };
             /** @description No valid session */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -713,6 +781,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     listMyIdentityLinks: {
@@ -732,6 +807,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IdentityLink"][];
                 };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -767,6 +856,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description CSRF validation failed */
             403: {
                 headers: {
@@ -783,6 +879,617 @@ export interface operations {
             };
             /** @description Invalid identity link request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMyAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Avatar of the current User, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data_url: string | null;
+                    };
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putMyAvatar: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Avatar"];
+            };
+        };
+        responses: {
+            /** @description Stored avatar after server-side re-encoding (client metadata removed) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Avatar"];
+                };
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF validation failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a bounded 192x192 JPEG data URL */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteMyAvatar: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Avatar removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No valid session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF validation failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    grantMobileAuthorization: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description One-time grant code */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeGrant"];
+                };
+            };
+            /** @description No valid session, or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF, consent or client validation failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable on this host */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    exchangeMobileGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeExchangeRequest"];
+            };
+        };
+        responses: {
+            /** @description OpenVietGIS native credentials */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeTokens"];
+                };
+            };
+            /** @description Invalid native credential or request */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refreshMobileSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description Replacement credentials */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeTokens"];
+                };
+            };
+            /** @description Invalid, reused or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMobileSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identity bound to the access token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeSession"];
+                };
+            };
+            /** @description Invalid, expired or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revokeMobileSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Native session revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeRevocation"];
+                };
+            };
+            /** @description Invalid, expired or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    grantDesktopAuthorization: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-OpenVietGIS-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description One-time grant code */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeGrant"];
+                };
+            };
+            /** @description No valid session, or session revoked */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CSRF, consent or client validation failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable on this host */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    exchangeDesktopGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeExchangeRequest"];
+            };
+        };
+        responses: {
+            /** @description OpenVietGIS native credentials */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeTokens"];
+                };
+            };
+            /** @description Invalid native credential or request */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    refreshDesktopSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description Replacement credentials */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeTokens"];
+                };
+            };
+            /** @description Invalid, reused or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getDesktopSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identity bound to the access token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeSession"];
+                };
+            };
+            /** @description Invalid, expired or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revokeDesktopSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Native session revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeRevocation"];
+                };
+            };
+            /** @description Invalid, expired or revoked credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Native identity unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

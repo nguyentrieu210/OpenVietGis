@@ -4,7 +4,7 @@ pub(crate) mod cad_bridge;
 mod cad_dxf;
 mod cad_import;
 mod cad_worker;
-pub use cad_worker::cad_adapter_cli;
+pub use identity::account::identity_account_cli;
 pub use identity::migration::identity_migration_cli;
 pub mod cartography;
 pub(crate) mod catalog;

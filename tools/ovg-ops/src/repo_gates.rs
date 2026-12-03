@@ -1,6 +1,5 @@
-//! Native `tools/check_docs.py`, `tools/check_scope.py` and `tools/check_architecture.py`.
-//! Output text and exit codes match the Python gates. UNVERIFIED until built and
-//! compared with the Python scripts on the same checkout.
+//! Repository gates: documentation navigation, runtime scope and architecture boundaries.
+//! UNVERIFIED until built.
 
 use crate::args;
 use crate::fsutil::{decode_ignore, rel_posix, repo_root, suffix, walk_files};
@@ -238,17 +237,10 @@ const ARCH_SKIP_DIRS: [&str; 7] = [
     "coverage",
     "__pycache__",
 ];
-const ARCH_EXTENSIONS: [&str; 6] = [".py", ".ts", ".tsx", ".js", ".jsx", ".json"];
-const ADAPTER_MARKERS: [&str; 2] = ["openvietgis_api.adapters", "openvietgis_api/adapters"];
-const MODULE_GATEWAYS: [&str; 2] = [
-    "apps/api/openvietgis_api/adapters/http/official_modules.py",
-    "apps/web-next/src/official-module-registry.ts",
-];
-const DOMAIN_FRAMEWORKS: [&str; 5] = ["fastapi", "starlette", "sqlalchemy", "psycopg", "psycopg2"];
-const DOMAIN_PREFIX: &str = "apps/api/openvietgis_api/domains/";
+const ARCH_EXTENSIONS: [&str; 5] = [".ts", ".tsx", ".js", ".jsx", ".json"];
+const MODULE_GATEWAYS: [&str; 1] = ["apps/web-next/src/official-module-registry.ts"];
 
 struct ArchRegexes {
-    python_module: Regex,
     js_module: Regex,
     module_package: Regex,
     module_glob: Regex,
@@ -258,8 +250,6 @@ struct ArchRegexes {
 impl ArchRegexes {
     fn new() -> ArchRegexes {
         ArchRegexes {
-            python_module: Regex::new(r"(?m)^\s*(?:from|import)\s+modules(?:\.|\s|$)")
-                .expect("static regex"),
             js_module: Regex::new(
                 r#"(?m)\b(?:from\s+|import\s*(?:\(\s*)?)["'][^"']*modules/[^"']*["']"#,
             )
@@ -278,8 +268,7 @@ impl ArchRegexes {
     }
 
     fn references_vertical_module_code(&self, content: &str) -> bool {
-        self.python_module.is_match(content)
-            || self.js_module.is_match(content)
+        self.js_module.is_match(content)
             || self.module_package.is_match(content)
             || self.module_glob.is_match(content)
     }
@@ -351,269 +340,6 @@ fn frontend_boundary_violations(
     errors
 }
 
-// Minimal Python import scanner standing in for `ast.parse` + `ast.walk`.
-// shortcut: no full grammar, so a syntax error is only detected for an unterminated
-// string or unbalanced/mismatched brackets; the check applies only to the Python domain
-// sources under apps/api, which are being retired. Upgrade only if such domains persist.
-
-#[derive(Debug, PartialEq)]
-enum Kind {
-    Name(String),
-    Op(char),
-    Newline,
-    Other,
-}
-
-struct Token {
-    kind: Kind,
-    line: usize,
-    depth: usize,
-}
-
-fn tokenize_python(source: &str) -> Result<Vec<Token>, ()> {
-    let bytes = source.as_bytes();
-    let mut tokens = Vec::new();
-    let (mut index, mut line, mut depth) = (0usize, 1usize, 0usize);
-    let mut open: Vec<u8> = Vec::new();
-    while index < bytes.len() {
-        let byte = bytes[index];
-        match byte {
-            b'\n' => {
-                if depth == 0 {
-                    tokens.push(Token {
-                        kind: Kind::Newline,
-                        line,
-                        depth,
-                    });
-                }
-                line += 1;
-                index += 1;
-            }
-            b' ' | b'\t' | b'\r' | 0x0c => index += 1,
-            b'\\' if matches!(bytes.get(index + 1), Some(b'\n')) => {
-                line += 1;
-                index += 2;
-            }
-            b'\\'
-                if matches!(bytes.get(index + 1), Some(b'\r'))
-                    && matches!(bytes.get(index + 2), Some(b'\n')) =>
-            {
-                line += 1;
-                index += 3;
-            }
-            b'#' => {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-            }
-            b'\'' | b'"' => {
-                let triple =
-                    bytes.get(index + 1) == Some(&byte) && bytes.get(index + 2) == Some(&byte);
-                let start_line = line;
-                index += if triple { 3 } else { 1 };
-                loop {
-                    let Some(&current) = bytes.get(index) else {
-                        return Err(());
-                    };
-                    if current == b'\\' {
-                        if bytes.get(index + 1) == Some(&b'\n') {
-                            line += 1;
-                        }
-                        index += 2;
-                    } else if current == byte
-                        && (!triple
-                            || (bytes.get(index + 1) == Some(&byte)
-                                && bytes.get(index + 2) == Some(&byte)))
-                    {
-                        index += if triple { 3 } else { 1 };
-                        break;
-                    } else if current == b'\n' {
-                        if !triple {
-                            return Err(());
-                        }
-                        line += 1;
-                        index += 1;
-                    } else {
-                        index += 1;
-                    }
-                }
-                tokens.push(Token {
-                    kind: Kind::Other,
-                    line: start_line,
-                    depth,
-                });
-            }
-            b'(' | b'[' | b'{' => {
-                tokens.push(Token {
-                    kind: Kind::Op(byte as char),
-                    line,
-                    depth,
-                });
-                depth += 1;
-                open.push(byte);
-                index += 1;
-            }
-            b')' | b']' | b'}' => {
-                let expected = match byte {
-                    b')' => b'(',
-                    b']' => b'[',
-                    _ => b'{',
-                };
-                if open.pop() != Some(expected) {
-                    return Err(());
-                }
-                depth = depth.saturating_sub(1);
-                tokens.push(Token {
-                    kind: Kind::Op(byte as char),
-                    line,
-                    depth,
-                });
-                index += 1;
-            }
-            b'_' | b'a'..=b'z' | b'A'..=b'Z' | 0x80..=0xff => {
-                let start = index;
-                while index < bytes.len()
-                    && (bytes[index].is_ascii_alphanumeric()
-                        || bytes[index] == b'_'
-                        || bytes[index] >= 0x80)
-                {
-                    index += 1;
-                }
-                let word = String::from_utf8_lossy(&bytes[start..index]).into_owned();
-                tokens.push(Token {
-                    kind: Kind::Name(word),
-                    line,
-                    depth,
-                });
-            }
-            b'0'..=b'9' => {
-                while index < bytes.len()
-                    && (bytes[index].is_ascii_alphanumeric()
-                        || bytes[index] == b'_'
-                        || bytes[index] == b'.')
-                {
-                    index += 1;
-                }
-                tokens.push(Token {
-                    kind: Kind::Other,
-                    line,
-                    depth,
-                });
-            }
-            other => {
-                tokens.push(Token {
-                    kind: Kind::Op(other as char),
-                    line,
-                    depth,
-                });
-                index += 1;
-            }
-        }
-    }
-    if !open.is_empty() {
-        return Err(());
-    }
-    Ok(tokens)
-}
-
-fn name_at(tokens: &[Token], index: usize) -> Option<&str> {
-    match tokens.get(index).map(|t| &t.kind) {
-        Some(Kind::Name(name)) => Some(name.as_str()),
-        _ => None,
-    }
-}
-
-fn op_at(tokens: &[Token], index: usize, wanted: char) -> bool {
-    matches!(tokens.get(index).map(|t| &t.kind), Some(Kind::Op(c)) if *c == wanted)
-}
-
-/// Dotted name starting at `index`; returns the name and the next index.
-fn dotted_name(tokens: &[Token], mut index: usize) -> Option<(String, usize)> {
-    let mut name = name_at(tokens, index)?.to_owned();
-    index += 1;
-    while op_at(tokens, index, '.') {
-        let Some(part) = name_at(tokens, index + 1) else {
-            break;
-        };
-        name.push('.');
-        name.push_str(part);
-        index += 2;
-    }
-    Some((name, index))
-}
-
-/// Imported module names with the line of their statement.
-fn python_imports(source: &str) -> Result<Vec<(usize, String)>, ()> {
-    let tokens = tokenize_python(source)?;
-    let mut found = Vec::new();
-    let mut statement_start = true;
-    let mut index = 0;
-    while index < tokens.len() {
-        let token = &tokens[index];
-        match &token.kind {
-            Kind::Newline => statement_start = true,
-            Kind::Op(';' | ':') if token.depth == 0 => statement_start = true,
-            Kind::Name(word) if statement_start && word == "import" => {
-                statement_start = false;
-                let mut cursor = index + 1;
-                while let Some((name, next)) = dotted_name(&tokens, cursor) {
-                    found.push((token.line, name));
-                    cursor = next;
-                    if name_at(&tokens, cursor) == Some("as")
-                        && name_at(&tokens, cursor + 1).is_some()
-                    {
-                        cursor += 2;
-                    }
-                    if op_at(&tokens, cursor, ',') {
-                        cursor += 1;
-                    } else {
-                        break;
-                    }
-                }
-                index = cursor;
-                continue;
-            }
-            Kind::Name(word) if statement_start && word == "from" => {
-                statement_start = false;
-                let mut cursor = index + 1;
-                while op_at(&tokens, cursor, '.') {
-                    cursor += 1;
-                }
-                let module = if name_at(&tokens, cursor) == Some("import") {
-                    String::new()
-                } else {
-                    match dotted_name(&tokens, cursor) {
-                        Some((name, next)) => {
-                            cursor = next;
-                            name
-                        }
-                        None => String::new(),
-                    }
-                };
-                found.push((token.line, module));
-                index = cursor;
-                continue;
-            }
-            _ => statement_start = false,
-        }
-        index += 1;
-    }
-    Ok(found)
-}
-
-fn domain_framework_violations(relative: &str, content: &str) -> Vec<String> {
-    match python_imports(content) {
-        Err(()) => vec![format!(
-            "{relative} cannot be parsed for domain dependency validation"
-        )],
-        Ok(imports) => imports
-            .into_iter()
-            .filter(|(_, name)| DOMAIN_FRAMEWORKS.contains(&name.split('.').next().unwrap_or("")))
-            .map(|(line, name)| format!("{relative}:{line} domain imports framework {name}"))
-            .collect(),
-    }
-}
-
 pub fn architecture_violations(root: &Path) -> Vec<String> {
     let regexes = ArchRegexes::new();
     let mut violations = Vec::new();
@@ -639,23 +365,10 @@ pub fn architecture_violations(root: &Path) -> Vec<String> {
             violations.extend(frontend_boundary_violations(
                 &regexes, &relative, &extension, &content,
             ));
-            let in_domain = relative.starts_with(DOMAIN_PREFIX);
-            if in_domain && extension == ".py" {
-                violations.extend(domain_framework_violations(&relative, &content));
-            }
             if !MODULE_GATEWAYS.contains(&relative.as_str())
                 && regexes.references_vertical_module_code(&content)
             {
                 violations.push(format!("{relative} references vertical module code"));
-            }
-            if in_domain
-                && ADAPTER_MARKERS
-                    .iter()
-                    .any(|marker| content.contains(marker))
-            {
-                violations.push(format!(
-                    "{relative} imports infrastructure adapter code from a domain"
-                ));
             }
         }
     }
@@ -806,42 +519,6 @@ mod tests {
     }
 
     #[test]
-    fn scanner_finds_real_imports_and_ignores_strings_and_comments() {
-        let source = "\"\"\"\nimport fastapi\n\"\"\"\n# import sqlalchemy\nimport os, psycopg.pool as pool\nif x: from starlette.routing import Route\ntext = 'from fastapi import x'\nraise E from err\nyield from items\nfrom . import sibling\nfrom .sqlalchemy import y\n";
-        let found = python_imports(source).unwrap();
-        let names: Vec<&str> = found.iter().map(|(_, n)| n.as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["os", "psycopg.pool", "starlette.routing", "", "sqlalchemy"]
-        );
-        assert_eq!(found[1].0, 5);
-        assert_eq!(found[2].0, 6);
-    }
-
-    #[test]
-    fn unterminated_string_is_a_parse_failure() {
-        assert!(python_imports("x = 'abc\n").is_err());
-        assert!(python_imports("x = '''abc\n").is_err());
-    }
-
-    #[test]
-    fn unbalanced_or_mismatched_brackets_are_a_parse_failure() {
-        assert!(python_imports("x = (1, 2\n").is_err());
-        assert!(python_imports("x = 1)\n").is_err());
-        assert!(python_imports("x = (1, 2]\n").is_err());
-        assert!(python_imports("x = [(1, {2: 3})]\n").is_ok());
-    }
-
-    #[test]
-    fn domain_framework_import_is_reported_with_line() {
-        let issues = domain_framework_violations("d.py", "import json\nimport fastapi.routing\n");
-        assert_eq!(
-            issues,
-            vec!["d.py:2 domain imports framework fastapi.routing".to_owned()]
-        );
-    }
-
-    #[test]
     fn relative_import_resolution_is_lexical_and_root_bound() {
         assert_eq!(
             resolve_relative_import("packages/x/src/a.ts", "../../../apps/web-next/src/b"),
@@ -861,7 +538,6 @@ mod tests {
     #[test]
     fn module_reference_patterns() {
         let regexes = ArchRegexes::new();
-        assert!(regexes.references_vertical_module_code("from modules.house import x"));
         assert!(regexes.references_vertical_module_code("import x from '../../modules/y'"));
         assert!(!regexes.references_vertical_module_code("from other import x"));
     }

@@ -1,4 +1,4 @@
-//! Bounded private MVT cache. A fresh storage authorization proof precedes
+//! Bounded private vector tile cache. A fresh storage authorization proof precedes
 //! every lookup, including the retry after waiting for another request.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -14,6 +14,13 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_FLIGHTS: usize = 64;
 const TTL: Duration = Duration::from_secs(60);
 
+/// Wire encoding of a cached body; each one is cached under its own key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TileEncoding {
+    Mvt,
+    Mlt,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TileCacheKey {
     organization_id: Uuid,
@@ -26,6 +33,7 @@ pub struct TileCacheKey {
     z: u32,
     x: u32,
     y: u32,
+    encoding: TileEncoding,
 }
 
 impl TileCacheKey {
@@ -36,6 +44,7 @@ impl TileCacheKey {
         z: u32,
         x: u32,
         y: u32,
+        encoding: TileEncoding,
     ) -> Self {
         Self {
             organization_id: scope.organization_id(),
@@ -48,6 +57,7 @@ impl TileCacheKey {
             z,
             x,
             y,
+            encoding,
         }
     }
 }
@@ -276,6 +286,7 @@ mod tests {
             z: 4,
             x: n,
             y: 0,
+            encoding: TileEncoding::Mvt,
         }
     }
 

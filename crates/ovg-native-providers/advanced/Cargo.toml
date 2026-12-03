@@ -15,10 +15,13 @@ columnar-analytics = ["dep:datafusion", "dep:geodatafusion", "dep:tokio"]
 mlt-candidate = ["dep:mlt-core"]
 gpu-candidate = ["dep:wgpu", "dep:vello", "dep:pollster"]
 sandbox-candidate = ["dep:wasmtime"]
+# Signed third-party guests: only SDK-admitted modules run. No product caller yet.
+signed-guest-candidate = ["sandbox-candidate", "dep:ovg-module-sdk"]
 cubecl-candidate = ["dep:cubecl"]
 
 [dependencies]
 ovg-native-providers = { path = "..", default-features = false, features = ["analytics-contract"] }
+ovg-module-sdk = { path = "../../ovg-module-sdk", optional = true }
 # GeoDataFusion 0.6 uses DataFusion 55 / Arrow 59.
 datafusion = { version = "=55.3.0", optional = true, default-features = false, features = ["sql"] }
 geodatafusion = { version = "=0.6.0", optional = true, default-features = false }

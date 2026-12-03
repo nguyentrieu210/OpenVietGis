@@ -31,11 +31,12 @@ function NativeConsentPage({target}:{target:NativeConsentTarget}){
   finally{if(alive.current)setBusy(false)}
  }
  const valid=!!request&&window.isSecureContext&&location.protocol==="https:"&&window.top===window.self;
+ const signInWith=providers.find(p=>p.id==="rauthy")??providers[0];
  return <main className="auth-complete" style={{maxWidth:540,margin:"48px auto",padding:24}}>
   <Brand/><h1>Cấp quyền OpenVietGIS {profile.name}</h1>
   {!valid?<p>Yêu cầu không hợp lệ. Mở lại từ ứng dụng {profile.name}.</p>:loading?<p role="status">Đang kiểm tra phiên…</p>:<>
    <p>Chỉ tiếp tục nếu chính bạn vừa bắt đầu đăng nhập trên ứng dụng. Không chia sẻ mã cấp quyền hoặc chuyển tiếp liên kết.</p>
-   {!user&&providers[0]&&<a href={"/api/v1/auth/login/"+encodeURIComponent(providers[0].id)+"?return_to="+encodeURIComponent(location.pathname+location.search)+"&prompt=login"}>Đăng nhập tài khoản OpenVietGIS</a>}
+   {!user&&signInWith&&<a href={"/api/v1/auth/login/"+encodeURIComponent(signInWith.id)+"?return_to="+encodeURIComponent(location.pathname+location.search)+"&prompt=login"}>Đăng nhập tài khoản OpenVietGIS</a>}
    {user&&<><p>Tài khoản: {user.id}</p><p>Thiết bị: {request.device}</p><p>Ứng dụng sẽ nhận một mã dùng một lần, gắn với PKCE của yêu cầu. Quyền tổ chức và dự án vẫn do máy chủ kiểm tra.</p>
     <button disabled={busy||issued.current||user.status!=="active"} onClick={()=>void grant()}>Đồng ý cấp quyền</button></>}
    {callback&&<p><a href={callback} rel="noreferrer" referrerPolicy="no-referrer">Quay về ứng dụng {profile.name}</a></p>}

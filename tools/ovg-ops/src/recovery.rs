@@ -216,12 +216,9 @@ pub fn safe_human_authority(
     };
     // A differing or missing fine-grained policy fingerprint means the historical
     // permission graph cannot be proven safe: quarantine all human authority.
-    let policy_equal = match (restored.get("gis_access"), current.get("gis_access")) {
-        (None, None) => true,
-        (Some(a), Some(b)) => same(a, b),
-        _ => false,
-    };
-    if !policy_equal {
+    // Python `dict.get`: a missing member and an explicit null are the same policy.
+    let policy = |snapshot: &J| snapshot.get("gis_access").cloned().unwrap_or(J::Null);
+    if !same(&policy(restored), &policy(current)) {
         return Ok((vec![], vec![]));
     }
     let unchanged = |old: &J, new: Option<&&J>| new.is_some_and(|n| same(n, old));

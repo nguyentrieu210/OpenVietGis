@@ -115,9 +115,21 @@ pub fn same(a: &J, b: &J) -> bool {
 const MAX_DEPTH: usize = 512;
 
 pub fn parse(text: &str) -> Result<J, String> {
+    parse_with(text, false)
+}
+
+/// [`parse`] for ports whose digests must follow `json.loads` more closely: the `NaN`,
+/// `Infinity` and `-Infinity` literals decode to [`J::Float`] (the caller must reject
+/// them) and a lone surrogate is an error starting `Lone surrogate`, never U+FFFD.
+pub fn parse_cpython(text: &str) -> Result<J, String> {
+    parse_with(text, true)
+}
+
+fn parse_with(text: &str, cpython: bool) -> Result<J, String> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         pos: 0,
+        cpython,
     };
     parser.skip_ws();
     let value = parser.value(0)?;
@@ -131,6 +143,7 @@ pub fn parse(text: &str) -> Result<J, String> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    cpython: bool,
 }
 
 impl Parser<'_> {
@@ -168,6 +181,13 @@ impl Parser<'_> {
             Some(b't') => self.literal("true", J::Bool(true)),
             Some(b'f') => self.literal("false", J::Bool(false)),
             Some(b'n') => self.literal("null", J::Null),
+            Some(b'N') if self.cpython => self.literal("NaN", J::Float("NaN".to_owned())),
+            Some(b'I') if self.cpython => {
+                self.literal("Infinity", J::Float("Infinity".to_owned()))
+            }
+            Some(b'-') if self.cpython && self.bytes[self.pos..].starts_with(b"-I") => {
+                self.literal("-Infinity", J::Float("-Infinity".to_owned()))
+            }
             Some(b'-' | b'0'..=b'9') => self.number(),
             _ => self.err("Expecting value"),
         }
@@ -289,7 +309,11 @@ impl Parser<'_> {
                                     self.pos = saved;
                                 }
                             }
-                            let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
+                            let ch = match char::from_u32(code) {
+                                Some(ch) => ch,
+                                None if self.cpython => return self.err("Lone surrogate"),
+                                None => '\u{FFFD}',
+                            };
                             let mut buffer = [0u8; 4];
                             out.extend_from_slice(ch.encode_utf8(&mut buffer).as_bytes());
                         }

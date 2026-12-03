@@ -140,14 +140,20 @@ struct Raster {
     rgba: Vec<u8>,
 }
 
+/// One gray or RGB pixel as opaque RGBA.
+fn rgba(p: &[u8]) -> [u8; 4] {
+    match p {
+        [l] => [*l, *l, *l, 255],
+        _ => [p[0], p[1], p[2], 255],
+    }
+}
+
 fn to_rgba(pixels: &[u8], channels: usize) -> Vec<u8> {
-    pixels
-        .chunks_exact(channels)
-        .flat_map(|p| match p {
-            [l] => [*l, *l, *l, 255],
-            _ => [p[0], p[1], p[2], 255],
-        })
-        .collect()
+    let mut out = Vec::with_capacity(pixels.len() / channels * 4);
+    for p in pixels.chunks_exact(channels) {
+        out.extend_from_slice(&rgba(p));
+    }
+    out
 }
 
 fn decode_geotiff(raw: &[u8], profile: &Profile) -> Option<(Raster, Map<String, Value>)> {
@@ -301,12 +307,11 @@ fn decode_geotiff(raw: &[u8], profile: &Profile) -> Option<(Raster, Map<String, 
     let Value::Object(sample) = sample else {
         return None;
     };
-    let rgba = to_rgba(&pixels, channels);
     Some((
         Raster {
             width,
             height,
-            rgba,
+            rgba: to_rgba(&pixels, channels),
         },
         sample,
     ))
@@ -666,20 +671,17 @@ fn pyramid(reader: &Reader, profile: &Profile, config: &CogProfile) -> Option<Ve
         }
         todo.extend(sub_ifds);
     }
-    let base = levels.first()?.clone();
+    let base = levels.first()?;
     if scalar(&base.tags, 254, Some(0))? != 0
         || (base.width, base.height) != (config.source_width, config.source_height)
-        || !near_bbox(&georeference(&base, profile.crs)?, &config.source_bbox)
+        || !near_bbox(&georeference(base, profile.crs)?, &config.source_bbox)
+        || levels.iter().any(|l| l.width > base.width)
     {
         return None;
     }
-    // Stable descending-width sort; the base directory must stay first.
-    let mut order: Vec<usize> = (0..levels.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(levels[i].width));
-    if order[0] != 0 {
-        return None;
-    }
-    let levels: Vec<Level> = order.into_iter().map(|i| levels[i].clone()).collect();
+    // Stable descending-width sort in place; the base directory stays first.
+    levels.sort_by_key(|l| std::cmp::Reverse(l.width));
+    let base = &levels[0];
     let mut last_factor = 0;
     let metadata_end = intervals.iter().map(|i| i.1).max()? as u64;
     let mut tiles_so_far = 0;
@@ -727,12 +729,12 @@ fn pyramid(reader: &Reader, profile: &Profile, config: &CogProfile) -> Option<Ve
     Some(levels)
 }
 
-fn decode_tile(data: &[u8], level: &Level) -> Option<Vec<u8>> {
+fn decode_tile(data: Vec<u8>, level: &Level) -> Option<Vec<u8>> {
     let size = (level.tw * level.th * level.channels) as usize;
     let mut pixels = if level.compression == 1 {
-        data.to_vec()
+        data
     } else {
-        inflate_exact(data, size)?
+        inflate_exact(&data, size)?
     };
     if pixels.len() != size {
         return None;
@@ -830,31 +832,41 @@ pub(super) fn cog_preview(
     let ys = indices(y0, y1, d, dy, level.height, height, true);
     let rows: BTreeSet<u64> = ys.iter().map(|y| y / level.th).collect();
     let cols: BTreeSet<u64> = xs.iter().map(|x| x / level.tw).collect();
-    let ids: BTreeSet<u64> = rows
+    let rows: Vec<u64> = rows.into_iter().collect();
+    let cols: Vec<u64> = cols.into_iter().collect();
+    // Ascending tile index, which is also the slot order `row * cols + col`.
+    let ids: Vec<u64> = rows
         .iter()
         .flat_map(|r| cols.iter().map(move |col| r * level.cols() + col))
         .collect();
     if ids.len() > (MAX_RANGES - 1) as usize {
         return Err(unavailable());
     }
-    let mut tiles = BTreeMap::new();
+    let mut tiles = Vec::with_capacity(ids.len());
     for &i in &ids {
         let data = reader.tile(level.offsets[i as usize], level.lengths[i as usize])?;
-        tiles.insert(i, decode_tile(&data, level).ok_or_else(unavailable)?);
+        tiles.push(decode_tile(data, level).ok_or_else(unavailable)?);
     }
     if Instant::now() >= reader.deadline {
         return Err(unavailable());
     }
+    // Resolve each output column's tile once, then sample straight into RGBA.
     let ch = level.channels as usize;
-    let mut pixels = Vec::with_capacity((width * height) as usize * ch);
+    let slot = |sorted: &[u64], v: u64| sorted.binary_search(&v).map_err(|_| unavailable());
+    let columns = xs
+        .iter()
+        .map(|&x| slot(&cols, x / level.tw).map(|column| (column, (x % level.tw) as usize)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pixels = Vec::with_capacity((width * height) as usize * 4);
     for &y in &ys {
-        for &x in &xs {
-            let tile = &tiles[&((y / level.th) * level.cols() + x / level.tw)];
-            let address = (((y % level.th) * level.tw + x % level.tw) as usize) * ch;
-            pixels.extend_from_slice(&tile[address..address + ch]);
+        let first = slot(&rows, y / level.th)? * cols.len();
+        let line = ((y % level.th) * level.tw) as usize;
+        for &(column, x) in &columns {
+            let address = (line + x) * ch;
+            pixels.extend_from_slice(&rgba(&tiles[first + column][address..address + ch]));
         }
     }
-    let mut out = image_fields(width as u32, height as u32, &to_rgba(&pixels, ch));
+    let mut out = image_fields(width as u32, height as u32, &pixels);
     if Instant::now() >= reader.deadline {
         return Err(unavailable());
     }

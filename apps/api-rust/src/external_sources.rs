@@ -10,6 +10,7 @@ use ovg_storage::catalog::ProjectReadPolicy;
 use ovg_storage::external_sources::{self, AllowlistInput, ConnectionInput};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::catalog::{csrf_as, read_as, CatalogError, ReadActor};
@@ -244,10 +245,12 @@ async fn prove(
 ) -> Result<Response, ExternalError> {
     csrf_as(state, auth, headers)?;
     let mut read = read_as(state, auth, org, project, ProjectReadPolicy::Unrestricted).await?;
-    let original = external_sources::provider_context(&mut read, id)
-        .await
-        .map_err(ExternalError::Domain)?;
-    let mut result = crate::provider_worker::prove(&original, viewport)
+    let original = Arc::new(
+        external_sources::provider_context(&mut read, id)
+            .await
+            .map_err(ExternalError::Domain)?,
+    );
+    let mut result = crate::provider_worker::prove(Arc::clone(&original), viewport)
         .await
         .map_err(|(status, body)| ExternalError::Provider(status, body))?;
     read.commit().await.map_err(ExternalError::Domain)?;
@@ -256,7 +259,7 @@ async fn prove(
     let current = external_sources::provider_context(&mut read, id)
         .await
         .map_err(ExternalError::Domain)?;
-    if original != current {
+    if *original != current {
         return Err(ExternalError::Provider(
             StatusCode::FORBIDDEN,
             json!({"code":"PROVIDER_DISABLED","message":"provider profile changed"}),

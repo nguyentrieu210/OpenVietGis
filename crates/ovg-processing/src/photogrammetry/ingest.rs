@@ -208,7 +208,7 @@ pub fn verify_staged(
     let mut total = 0u64;
     for (i, r) in rows.iter().enumerate() {
         if cancelled() {
-            return Err(Error::Changed);
+            return Err(Error::Cancelled);
         }
         if r.name != format!("image_{:06}.jpg", i + 1)
             || !super::digest(&r.sha256)
@@ -234,7 +234,7 @@ pub fn verify_staged(
         let mut n = 0u64;
         loop {
             if cancelled() {
-                return Err(Error::Changed);
+                return Err(Error::Cancelled);
             }
             let k = f.read(&mut buf)?;
             if k == 0 {

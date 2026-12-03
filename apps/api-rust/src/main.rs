@@ -34,12 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode.as_deref() == Some(std::ffi::OsStr::new("--identity-migration")) {
         return openvietgis_api_rust::identity_migration_cli(args);
     }
-    if mode.as_deref() == Some(std::ffi::OsStr::new("--cad-adapter")) {
-        let interpreter = args.next().ok_or("missing CAD interpreter")?;
-        if args.next().is_some() {
-            return Err("unexpected CAD adapter argument".into());
-        }
-        return openvietgis_api_rust::cad_adapter_cli(std::path::Path::new(&interpreter));
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--identity-account")) {
+        return openvietgis_api_rust::identity_account_cli(args);
     }
     if mode.as_deref() == Some(std::ffi::OsStr::new("--connector-transfer")) {
         let dir = args.next().ok_or("missing connector working directory")?;

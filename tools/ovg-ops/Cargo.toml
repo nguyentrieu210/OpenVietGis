@@ -20,7 +20,6 @@ chrono.workspace = true
 getrandom = "0.2"
 hmac.workspace = true
 ovg-pyjson = { path = "../ovg-pyjson" }
-ovg-sync.workspace = true
 regex = "1"
 # Same feature selection as packages/plugin-sdk/webhook-rust so feature unification is unchanged.
 reqwest = { version = "=0.12.12", default-features = false, features = ["json", "rustls-tls"] }

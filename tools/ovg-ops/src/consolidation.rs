@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const LOCKS: [&str; 3] = ["pnpm-lock.yaml", "apps/api/uv.lock", "apps/mcp-rust/Cargo.lock"];
+pub const LOCKS: [&str; 3] = ["pnpm-lock.yaml", "Cargo.lock", "apps/mcp-rust/Cargo.lock"];
 pub const PLUGIN: &str = "downloads/openvietgis_connector-1.0.0.zip";
 
 /// Injectable `git -C <repo> <args>` (CPython tests monkeypatched `rc.git`).
@@ -304,7 +304,7 @@ pub fn candidate_manifest_with(
     Ok(J::obj(vec![
         ("source_sha", J::s(&source)),
         ("frontend", J::s("apps/web-next")),
-        ("backend", J::s("apps/api")),
+        ("backend", J::s("apps/api-rust")),
         ("mcp", J::s("apps/mcp-rust")),
         ("migration_graph_head", J::s(migration_head)),
         ("lockfiles", files_json(&lock_hashes(repo)?)),

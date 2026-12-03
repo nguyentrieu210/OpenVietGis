@@ -1,5 +1,5 @@
-//! Tiny std-only HTTP/1.1 client for the loopback test tools (readiness probes, local
-//! Keycloak admin calls, SSE smoke). Plain `http://` only; every request is sent with
+//! Tiny std-only HTTP/1.1 client for the loopback test tools (readiness probes, oracle
+//! requests, SSE smoke). Plain `http://` only; every request is sent with
 //! `Connection: close`, so the body ends at EOF, at `Content-Length` or at the last chunk.
 //!
 //! shortcut: no TLS, redirects, proxies or keep-alive; the tools only talk to 127.0.0.1,

@@ -1,6 +1,7 @@
 //! Conservative byte-preserving native XY DXF rewrite. Reuse the qualified
-//! decoder/mapping; patch coordinate values or insert a qualified LINE pair.
-//! Unresolved layouts and vertex-count changes retain the compatibility adapter.
+//! decoder/mapping; patch coordinate values, insert a qualified LINE pair or
+//! rewrite one LWPOLYLINE vertex block. Other layouts return `None`, which the
+//! caller refuses as unsupported.
 use super::{delta, placement, records, CadError};
 use crate::{
     connectors::transfer_worker::WorkerError,
@@ -200,11 +201,6 @@ fn plan_entity(
             plan_line(text, ent.tags, [p[0], p[1]], scale, patches)
         }
         ("LWPOLYLINE", Geom::Line(_) | Geom::Polygon(_)) => {
-            // Per-vertex identifiers or extra coordinate semantics are not
-            // silently reassigned; use the retained compatibility path.
-            if ent.tags.iter().any(|p| p.0 == 91) {
-                return Ok(false);
-            }
             let xs: Vec<_> = ent.tags.iter().filter(|p| p.0 == 10).map(|p| p.1).collect();
             let ys: Vec<_> = ent.tags.iter().filter(|p| p.0 == 20).map(|p| p.1).collect();
             if xs.len() != ys.len() || xs.len() < 2 {
@@ -239,8 +235,9 @@ fn plan_entity(
                 _ => unreachable!(),
             };
             // Same cardinality: patch coordinate values only, preserving every
-            // other group. A changed count rewrites the vertex block.
-            if points.len() != xs.len() {
+            // other group. A changed count, or vertex IDs that must not be
+            // reassigned to moved points, rewrites the vertex block.
+            if points.len() != xs.len() || ent.tags.iter().any(|p| p.0 == 91) {
                 return rewrite_vertices(text, ent.tags, points, scale, patches);
             }
             for ((x, y), p) in xs.into_iter().zip(ys).zip(points) {
@@ -253,12 +250,14 @@ fn plan_entity(
     }
 }
 
-/// Vertex-count change on a pure-XY LWPOLYLINE, matching the reference's
+/// LWPOLYLINE vertex-block rewrite, matching the reference's
 /// `set_points(points, "xy")`: a new `90` count and one `10/20` pair per
-/// vertex. Only a contiguous block of plain `10/20` pairs qualifies (no
-/// widths, bulges or vertex IDs, which `set_points` would silently drop);
-/// the file's own code lines and line endings are reused, and every other
-/// group stays byte-identical. Otherwise defer (`Ok(false)`).
+/// vertex. Zero widths/bulges and `91` vertex IDs inside the block are
+/// dropped, as the reference drops them (ezdxf 1.4.5 discards `91` already on
+/// load); a nonzero width or bulge defers. Only a contiguous vertex block
+/// qualifies. The file's own code lines and line endings are reused and every
+/// group outside the block, except `90`, stays byte-identical. Otherwise defer
+/// (`Ok(false)`).
 fn rewrite_vertices(
     text: &str,
     tags: &records::Tags<'_>,
@@ -266,32 +265,39 @@ fn rewrite_vertices(
     scale: f64,
     patches: &mut Vec<Patch>,
 ) -> Result<bool> {
-    if tags.iter().any(|p| matches!(p.0, 40 | 41 | 42 | 91)) {
-        return Ok(false);
-    }
+    let vertex_code = |code: u16| matches!(code, 10 | 20 | 40 | 41 | 42 | 91);
     let Some(first) = tags.iter().position(|p| p.0 == 10) else {
         return Ok(false);
     };
-    let last = tags.iter().rposition(|p| p.0 == 20).unwrap_or(0);
-    let block = &tags[first..=last.max(first)];
-    if block.len() < 4
-        || block.len() % 2 != 0
-        || !block
-            .chunks_exact(2)
-            .all(|pair| pair[0].0 == 10 && pair[1].0 == 20)
-        || tags[last + 1..].iter().any(|p| matches!(p.0, 10 | 20))
+    let len = tags[first..]
+        .iter()
+        .take_while(|p| vertex_code(p.0))
+        .count();
+    let (block, rest) = tags[first..].split_at(len);
+    let starts: Vec<_> = (0..block.len()).filter(|&i| block[i].0 == 10).collect();
+    if starts.len() < 2
+        || block.iter().filter(|p| p.0 == 20).count() != starts.len()
+        || !starts
+            .iter()
+            .all(|&i| block.get(i + 1).is_some_and(|p| p.0 == 20))
+        || block
+            .iter()
+            .any(|p| matches!(p.0, 40..=42) && p.1.trim().parse::<f64>() != Ok(0.))
+        || rest.iter().any(|p| vertex_code(p.0))
     {
         return Ok(false);
     }
     let Some(count) = records::attr(tags, 90) else {
         return Ok(false);
     };
+    let second = starts[1];
     let (x0, x0_end) = raw_span(text, block[0].1)?;
-    let (y0, y0_end) = raw_span(text, block[1].1)?;
-    let (x1, _) = raw_span(text, block[2].1)?;
+    let (y0, _) = raw_span(text, block[1].1)?;
+    let (_, before_x1) = raw_span(text, block[second - 1].1)?;
+    let (x1, _) = raw_span(text, block[second].1)?;
     let (_, end) = raw_span(text, block[block.len() - 1].1)?;
     // Separators between values carry the original code lines verbatim.
-    let (xy, yx) = (&text[x0_end..y0], &text[y0_end..x1]);
+    let (xy, yx) = (&text[x0_end..y0], &text[before_x1..x1]);
     let mut value = String::new();
     for (i, p) in points.iter().enumerate() {
         if !p[0].is_finite() || !p[1].is_finite() {

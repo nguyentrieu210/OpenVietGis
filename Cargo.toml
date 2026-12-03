@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Native providers are their own workspaces; keep optional path use from adopting them.
+exclude = ["crates/ovg-native-providers"]
 members = [
     "apps/api-rust",
     "crates/ovg-core",

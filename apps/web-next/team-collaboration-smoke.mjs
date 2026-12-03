@@ -30,7 +30,7 @@ try{
    const req=route.request(),u=new URL(req.url()),p=u.pathname,method=req.method();let body;
    if(p.endsWith("/collaboration/events"))return route.continue();
    if(p.endsWith("/me"))body={id:actor,display_name:members.find(m=>m.id===actor).display_name,status:"active"};
-   else if(p.endsWith("/auth/providers"))body=[{id:"keycloak",display_name:"Keycloak"}];
+   else if(p.endsWith("/auth/providers"))body=[{id:"rauthy",display_name:"Rauthy"}];
    else if(p.endsWith("/me/organizations"))body=[{id:org,name:"Fixture",role:"owner",status:"active"}];
    else if(p.endsWith("/projects"))body=[{id:pid,organization_id:org,name:"Project fixture",status:"active"}];
    else if(p.endsWith("/projects/"+pid))body={id:pid,organization_id:org,name:"Project fixture",status:"active"};

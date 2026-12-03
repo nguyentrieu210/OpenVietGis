@@ -16,7 +16,7 @@ use ovg_core::crs::{
 use ovg_core::AppError;
 use serde::Serialize;
 use serde_json::{json, Value};
-use sqlx::postgres::PgArguments;
+use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
 use sqlx::{Postgres, Row};
 use uuid::Uuid;
@@ -36,6 +36,18 @@ const TILE_BUFFER: i32 = 64;
 const MAP_STATEMENT_TIMEOUT: &str = "2000ms";
 const WEB_MERCATOR_PIPELINE: &str =
     "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad +step +proj=webmerc +ellps=WGS84";
+// The clipped, quantized `encoded` records `ST_AsMVT` consumes, one per row. The
+// LEFT JOIN keeps one summary row (NULL record) for an empty tile.
+const TILE_RECORD_COLUMNS: &str = "t.feature_id, ST_AsBinary(t.geom, 'NDR') AS wkb";
+const TILE_RECORD_JOIN: &str = "LEFT JOIN (SELECT feature_id, geom FROM encoded
+    WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)) AS t ON true
+    ORDER BY t.feature_id COLLATE \"C\"";
+
+/// One authorized feature in tile coordinates (little-endian WKB).
+pub struct TileRecordRow {
+    pub feature_id: String,
+    pub wkb: Vec<u8>,
+}
 
 /// The pair of catalog read pins every presentation read is bound to.
 pub struct ReadPins<'a> {
@@ -294,6 +306,50 @@ impl ProjectRead<'_> {
         x: u32,
         y: u32,
     ) -> Result<(Vec<u8>, bool), AppError> {
+        let rows = self.tile_rows(layer_id, pins, z, x, y, false).await?;
+        let row = rows.first().ok_or_else(read_unavailable)?;
+        let tile: Option<Vec<u8>> = row.try_get("tile").map_err(unavailable)?;
+        let tile = tile.unwrap_or_default();
+        if tile.len() > MAX_TILE_BYTES {
+            return Err(read_unavailable());
+        }
+        Ok((tile, tile_complete(row)?))
+    }
+
+    /// The same authorized, bounded tile read as `vector_tile`, returning the
+    /// records for a codec outside the database instead of MVT bytes.
+    pub async fn vector_tile_records(
+        &mut self,
+        layer_id: Uuid,
+        pins: &ReadPins<'_>,
+        z: u32,
+        x: u32,
+        y: u32,
+    ) -> Result<(Vec<TileRecordRow>, bool), AppError> {
+        let rows = self.tile_rows(layer_id, pins, z, x, y, true).await?;
+        let complete = tile_complete(rows.first().ok_or_else(read_unavailable)?)?;
+        let mut records = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let feature_id: Option<String> = row.try_get("feature_id").map_err(unavailable)?;
+            if let Some(feature_id) = feature_id {
+                records.push(TileRecordRow {
+                    feature_id,
+                    wkb: row.try_get("wkb").map_err(unavailable)?,
+                });
+            }
+        }
+        Ok((records, complete))
+    }
+
+    async fn tile_rows(
+        &mut self,
+        layer_id: Uuid,
+        pins: &ReadPins<'_>,
+        z: u32,
+        x: u32,
+        y: u32,
+        records: bool,
+    ) -> Result<Vec<PgRow>, AppError> {
         if z > MAX_TILE_ZOOM || x >= 1 << z || y >= 1 << z {
             return Err(AppError::internal("tile address outside bounds"));
         }
@@ -301,7 +357,9 @@ impl ProjectRead<'_> {
             .render_snapshot(layer_id, pins, RenderRead::Tile)
             .await?;
         if snapshot.transformation.is_some() || snapshot.datum_read.is_some() {
-            return self.projected_vector_tile(&snapshot, pins, z, x, y).await;
+            return self
+                .projected_tile_rows(&snapshot, pins, z, x, y, records)
+                .await;
         }
         let (west, south, east, north) = tile_geographic_bounds(z, x, y);
         let covers_world = z == 0
@@ -379,6 +437,21 @@ impl ProjectRead<'_> {
                 )"
             )
         };
+        let counts = "(SELECT count(*) FROM candidate) AS candidates,
+                (SELECT count(*) FROM prefix) AS included";
+        let projection = if records {
+            format!(
+                "SELECT {counts}, {TILE_RECORD_COLUMNS}
+                FROM (SELECT 1) AS one {TILE_RECORD_JOIN}"
+            )
+        } else {
+            format!(
+                "SELECT (
+                    SELECT ST_AsMVT(t, 'features', $8, 'geom' ORDER BY t.feature_id COLLATE \"C\")
+                    FROM (SELECT feature_id, geom FROM encoded WHERE geom IS NOT NULL) AS t
+                ) AS tile, {counts}"
+            )
+        };
         // Bound vertex work before projection and encoding, not only after serialization.
         let sql = format!(
             "WITH bounds AS (
@@ -403,13 +476,9 @@ impl ProjectRead<'_> {
                     ) AS geom
                 FROM prefix CROSS JOIN bounds
             )
-            SELECT (
-                SELECT ST_AsMVT(t, 'features', $8, 'geom' ORDER BY t.feature_id COLLATE \"C\")
-                FROM (SELECT feature_id, geom FROM encoded WHERE geom IS NOT NULL) AS t
-            ) AS tile, (SELECT count(*) FROM candidate) AS candidates,
-                (SELECT count(*) FROM prefix) AS included"
+            {projection}"
         );
-        let row = sqlx::query(&sql)
+        let rows = sqlx::query(&sql)
             .bind(self.tx.organization_id())
             .bind(self.project_id)
             .bind(snapshot.source_id)
@@ -424,31 +493,39 @@ impl ProjectRead<'_> {
             .bind(MAX_TILE_FEATURES + 1)
             .bind(MAX_TILE_FEATURES)
             .bind(MAX_TILE_POSITIONS)
-            .fetch_one(&mut **self.tx.tx_mut())
+            .fetch_all(&mut **self.tx.tx_mut())
             .await
             .map_err(unavailable)?;
-        let tile: Option<Vec<u8>> = row.try_get("tile").map_err(unavailable)?;
-        let candidates: i64 = row.try_get("candidates").map_err(unavailable)?;
-        let included: i64 = row.try_get("included").map_err(unavailable)?;
-        let tile = tile.unwrap_or_default();
-        if tile.len() > MAX_TILE_BYTES {
-            return Err(read_unavailable());
-        }
-        Ok((tile, candidates == included))
+        Ok(rows)
     }
 
     // Projected tiles use the same proven and bounded WGS84 snapshot as viewport.
     // Do not apply a geographic tile envelope to native projected coordinates.
-    async fn projected_vector_tile(
+    async fn projected_tile_rows(
         &mut self,
         snapshot: &Snapshot,
         pins: &ReadPins<'_>,
         z: u32,
         x: u32,
         y: u32,
-    ) -> Result<(Vec<u8>, bool), AppError> {
+        records: bool,
+    ) -> Result<Vec<PgRow>, AppError> {
         let expected = snapshot.expected_count.ok_or_else(read_unavailable)?;
         let display = display_ctes(snapshot.transformation, snapshot.datum_read.as_ref());
+        let counts = "summary.n,summary.valid,(SELECT count(*) FROM candidate) AS candidates,
+          (SELECT count(*) FROM prefix) AS included";
+        let projection = if records {
+            format!(
+                "SELECT {counts},{TILE_RECORD_COLUMNS} FROM summary {TILE_RECORD_JOIN}"
+            )
+        } else {
+            format!(
+                "SELECT {counts},
+          (SELECT ST_AsMVT(t,'features',$15,'geom' ORDER BY t.feature_id COLLATE \"C\")
+            FROM (SELECT feature_id,geom FROM encoded WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)) t) AS tile
+          FROM summary"
+            )
+        };
         let max = WEB_MERCATOR_MAX_COORDINATE_METRE;
         let sql=format!("{display}, summary AS (
           SELECT count(*) AS n,COALESCE(bool_and(valid IS TRUE),true) AS valid FROM display
@@ -468,12 +545,8 @@ impl ProjectRead<'_> {
         ), encoded AS (
           SELECT feature_id,ST_AsMVTGeom(ST_TransformPipeline(ST_ClipByBox2D(geometry,area::box2d),'{WEB_MERCATOR_PIPELINE}',3857),
           tile,$15,$16,true) AS geom FROM prefix CROSS JOIN bounds
-        ) SELECT summary.n,summary.valid,(SELECT count(*) FROM candidate) AS candidates,
-          (SELECT count(*) FROM prefix) AS included,
-          (SELECT ST_AsMVT(t,'features',$15,'geom' ORDER BY t.feature_id COLLATE \"C\")
-            FROM (SELECT feature_id,geom FROM encoded WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)) t) AS tile
-          FROM summary",neg=-max);
-        let row = self
+        ) {projection}",neg=-max);
+        let rows = self
             .bind_snapshot(sqlx::query(&sql), snapshot, pins)
             .bind(z as i32)
             .bind(x as i32)
@@ -484,22 +557,16 @@ impl ProjectRead<'_> {
             .bind(MAX_TILE_POSITIONS)
             .bind(TILE_EXTENT)
             .bind(TILE_BUFFER)
-            .fetch_one(&mut **self.tx.tx_mut())
+            .fetch_all(&mut **self.tx.tx_mut())
             .await
             .map_err(unavailable)?;
+        let row = rows.first().ok_or_else(read_unavailable)?;
         validate_summary(
             expected,
             row.try_get("n").map_err(unavailable)?,
             row.try_get("valid").map_err(unavailable)?,
         )?;
-        let tile: Option<Vec<u8>> = row.try_get("tile").map_err(unavailable)?;
-        let tile = tile.unwrap_or_default();
-        if tile.len() > MAX_TILE_BYTES {
-            return Err(read_unavailable());
-        }
-        let candidates: i64 = row.try_get("candidates").map_err(unavailable)?;
-        let included: i64 = row.try_get("included").map_err(unavailable)?;
-        Ok((tile, candidates == included))
+        Ok(rows)
     }
 
     /// Layer -> source -> pins -> CRS -> render profile, in the Python order.
@@ -765,6 +832,13 @@ fn validate_summary(expected: i64, count: i64, valid: bool) -> Result<(), AppErr
     Ok(())
 }
 
+/// A tile is complete when the bounded prefix kept every candidate.
+fn tile_complete(row: &PgRow) -> Result<bool, AppError> {
+    let candidates: i64 = row.try_get("candidates").map_err(unavailable)?;
+    let included: i64 = row.try_get("included").map_err(unavailable)?;
+    Ok(candidates == included)
+}
+
 fn unavailable(error: sqlx::Error) -> AppError {
     tracing::warn!(%error, "bounded map read failed");
     read_unavailable()
@@ -1020,6 +1094,8 @@ struct WkbReader<'a> {
     bytes: &'a [u8],
     offset: usize,
     remaining: u32,
+    /// `false` only validates: no coordinates are collected or allocated.
+    keep: bool,
 }
 
 impl<'a> WkbReader<'a> {
@@ -1041,7 +1117,8 @@ impl<'a> WkbReader<'a> {
         }
         self.remaining -= count;
         let bytes = self.take(usize::try_from(count).ok()?.checked_mul(16)?)?;
-        let mut positions = Vec::with_capacity(bytes.len() / 16);
+        let mut positions = Vec::with_capacity(if self.keep { bytes.len() / 16 } else { 0 });
+        let mut previous_x: Option<f64> = None;
         for chunk in bytes.chunks_exact(16) {
             let (x, y) = chunk.split_at(8);
             let x = f64::from_le_bytes(x.try_into().ok()?);
@@ -1052,20 +1129,38 @@ impl<'a> WkbReader<'a> {
             if y.abs() > WEB_MERCATOR_MAX_LATITUDE {
                 return None;
             }
-            positions.push([x, y]);
+            if previous_x.is_some_and(|previous| (previous - x).abs() > 180.0) {
+                return None;
+            }
+            previous_x = Some(x);
+            if self.keep {
+                positions.push([x, y]);
+            }
         }
-        let wraps = positions
-            .windows(2)
-            .any(|pair| (pair[0][0] - pair[1][0]).abs() > 180.0);
-        (!wraps).then_some(positions)
+        Some(positions)
     }
 }
 
 fn decode_display_geometry(wkb: &[u8], expected_positions: i64) -> Option<DecodedGeometry> {
+    read_display_geometry(wkb, expected_positions, true)
+}
+
+/// The same strict checks as the decoder, for transports that forward the WKB.
+#[cfg(feature = "geoarrow-viewport-candidate")]
+fn is_display_geometry(wkb: &[u8], expected_positions: i64) -> bool {
+    read_display_geometry(wkb, expected_positions, false).is_some()
+}
+
+fn read_display_geometry(
+    wkb: &[u8],
+    expected_positions: i64,
+    keep: bool,
+) -> Option<DecodedGeometry> {
     let mut reader = WkbReader {
         bytes: wkb,
         offset: 0,
         remaining: 4096,
+        keep,
     };
     if reader.take(1)?[0] != 1 {
         return None;
@@ -1073,32 +1168,38 @@ fn decode_display_geometry(wkb: &[u8], expected_positions: i64) -> Option<Decode
     let (geom, total) = match reader.word()? {
         1 => {
             let part = reader.part(1)?;
-            (DecodedGeometry::Point(part[0]), 1_usize)
+            let point = part.first().copied().unwrap_or_default();
+            (DecodedGeometry::Point(point), 1_u32)
         }
         2 => {
             let count = reader.word()?;
-            let part = reader.part(count)?;
-            let total = part.len();
-            (DecodedGeometry::LineString(part), total)
+            (DecodedGeometry::LineString(reader.part(count)?), count)
         }
         3 => {
             let rings = reader.word()?;
             if !(1..=1024).contains(&rings) {
                 return None;
             }
-            let mut parts = Vec::with_capacity(usize::try_from(rings).ok()?);
-            let mut total = 0_usize;
+            let mut parts = Vec::with_capacity(if keep {
+                usize::try_from(rings).ok()?
+            } else {
+                0
+            });
+            let mut total = 0_u32;
             for _ in 0..rings {
                 let count = reader.word()?;
                 let part = reader.part(count)?;
-                total += part.len();
-                parts.push(part);
+                // `part` bounds the sum of counts by `remaining`, so this cannot overflow.
+                total += count;
+                if keep {
+                    parts.push(part);
+                }
             }
             (DecodedGeometry::Polygon(parts), total)
         }
         _ => return None,
     };
-    if reader.offset != wkb.len() || i64::try_from(total).ok()? != expected_positions {
+    if reader.offset != wkb.len() || i64::from(total) != expected_positions {
         return None;
     }
     Some(geom)

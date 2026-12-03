@@ -6,12 +6,39 @@
 
 use crate::provider_native::Fail;
 use axum::http::StatusCode;
+use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
 static SLOTS: Semaphore = Semaphore::const_new(4);
+const REQUEST_MAX: usize = 128 * 1024;
 type Failure = (StatusCode, Value);
+
+/// The reference driver's input cap on `{"context":..,"viewport":..}`, counted
+/// without cloning the context or building the request text.
+fn within_request_limit(context: &Value, viewport: Option<&Value>) -> bool {
+    struct Budget(usize);
+    impl std::io::Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or(std::io::ErrorKind::WriteZero)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    #[derive(Serialize)]
+    struct Request<'a> {
+        context: &'a Value,
+        viewport: Option<&'a Value>,
+    }
+    serde_json::to_writer(Budget(REQUEST_MAX), &Request { context, viewport }).is_ok()
+}
 
 fn unavailable() -> Failure {
     (
@@ -25,7 +52,7 @@ fn unavailable() -> Failure {
 }
 
 /// Native Rust engine; validation, security and transport failures are final.
-pub(crate) async fn prove(context: &Value, viewport: Option<Value>) -> Result<Value, Failure> {
+pub(crate) async fn prove(context: Arc<Value>, viewport: Option<Value>) -> Result<Value, Failure> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
     let profiles =
@@ -33,21 +60,18 @@ pub(crate) async fn prove(context: &Value, viewport: Option<Value>) -> Result<Va
     if profiles.len() > 64 * 1024 {
         return Err(unavailable());
     }
-    if json!({"context": context, "viewport": viewport})
-        .to_string()
-        .len()
-        > 128 * 1024
-    {
+    if !within_request_limit(&context, viewport.as_ref()) {
         return Err(unavailable());
     }
-    let context = context.clone();
     // The slot stays held by the blocking task until it ends, even after a timeout.
     let task = tokio::task::spawn_blocking(move || {
         use crate::provider_native::{prove_with, transport};
         let _permit = permit;
-        let mut fetch = |url: &str, media, limit| transport::fetch_bytes(url, media, limit);
+        let session = transport::Session::default();
+        let mut fetch =
+            |url: &str, media, limit| transport::fetch_bytes(&session, url, media, limit);
         let mut range = |url: &str, first, last, etag: Option<&str>, total, timeout| {
-            transport::fetch_range(url, first, last, etag, total, timeout)
+            transport::fetch_range(&session, url, first, last, etag, total, timeout)
         };
         prove_with(
             &context,
@@ -98,7 +122,9 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let (status, body) = runtime.block_on(prove(&context, None)).unwrap_err();
+        let (status, body) = runtime
+            .block_on(prove(Arc::new(context), None))
+            .unwrap_err();
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(
             body,

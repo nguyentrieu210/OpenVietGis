@@ -3,8 +3,8 @@
 //! `EntitySection` layout routing, `entity_linker`). UNVERIFIED in Rust: every
 //! rule below was derived from the ezdxf source and Python probes. What this
 //! port cannot reproduce (kinds with bespoke loaders, geometry beyond the five
-//! mapped kinds, `doc.write` serialisation) still defers to the compatibility
-//! decoder; see the `Compatibility` sites.
+//! mapped kinds, `doc.write` serialisation) is unsupported; see the
+//! `Compatibility` sites.
 use super::{CadError, Result};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -467,6 +467,45 @@ fn table_has_name(plain: &[(u16, &str)]) -> bool {
         .any(|&(code, _)| code == 2)
 }
 
+/// The VIEWPORT shape whose ezdxf load cannot fail: the reference resolves
+/// frozen layer handles (`331`) after loading and can raise on a non-layer.
+fn standard_viewport(version: &str, plain: &[(u16, &str)]) -> bool {
+    matches!(version, "AC1024" | "AC1027" | "AC1032")
+        && plain
+            .iter()
+            .filter_map(|&(code, value)| (code == 100).then_some(value))
+            .eq(["AcDbEntity", "AcDbViewport"])
+        && !plain.iter().any(|&(code, _)| code == 331)
+}
+
+/// MULTILEADER context data that `MLeaderContext.load` (ezdxf 1.4.5) cannot
+/// fail on: one `300 CONTEXT_DATA{ ... 301 }` block (or none), with LEADER
+/// (`302`/`303`) only at its top level and LEADER_LINE (`304`/`305`) only
+/// inside a LEADER. Any other nesting trips an assertion or unpack there.
+fn qualified_mleader(plain: &[(u16, &str)]) -> bool {
+    let (mut opened, mut closed, mut depth) = (false, false, 0u8);
+    for &(code, value) in plain.iter().skip_while(|&&p| p != (100, "AcDbMLeader")) {
+        let inside = opened && !closed;
+        match code {
+            300 if !opened && value == "CONTEXT_DATA{" => opened = true,
+            301 if inside && depth == 0 && value == "}" => closed = true,
+            300 | 301 => return false,
+            302 if inside && depth == 0 && value == "LEADER{" => depth = 1,
+            302 if inside => return false,
+            303 if inside && depth == 1 => depth = 0,
+            304 if inside && value == "LEADER_LINE{" => {
+                if depth != 1 {
+                    return false;
+                }
+                depth = 2;
+            }
+            305 if inside && depth == 2 => depth = 1,
+            _ => {}
+        }
+    }
+    opened == closed
+}
+
 pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a>> {
     if let Err(error) = compile_check(tags) {
         // An earlier structure error can take precedence over the bad tag.
@@ -597,13 +636,7 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         if viewport {
             // The reference resolves frozen layer handles for both model and
             // paper space before the latter is excluded from mapping.
-            if !matches!(version, "AC1024" | "AC1027" | "AC1032")
-                || !plain
-                    .iter()
-                    .filter_map(|&(code, value)| (code == 100).then_some(value))
-                    .eq(["AcDbEntity", "AcDbViewport"])
-                || plain.iter().any(|&(code, _)| code == 331)
-            {
+            if !standard_viewport(version, &plain) {
                 return Err(CadError::Compatibility);
             }
             needs_standard_layout = true;
@@ -639,13 +672,11 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
         let handle = db.bind(handle)?;
         // ezdxf's model space yields a compound owner once; its VERTEX/ATTRIB
         // records and the closing SEQEND are not separate entities (entity_linker
-        // in ezdxf/entities/subentity.py). A VERTEX or SEQEND outside a compound
-        // is an ordinary identity-only row; a standalone ATTRIB has a bespoke
-        // loader that is not ported.
+        // in ezdxf/entities/subentity.py). A VERTEX, ATTRIB or SEQEND outside a
+        // compound is an ordinary identity-only row.
         let child = match kind {
             "POLYLINE" => Some("VERTEX"),
             "INSERT" if integer(rec, 66, 0)? != 0 => Some("ATTRIB"),
-            "ATTRIB" => return Err(CadError::Compatibility),
             _ => None,
         };
         if let Some(child) = child {
@@ -701,15 +732,28 @@ pub(super) fn read<'a>(tags: &'a Tags<'a>, limits: &Limits) -> Result<Drawing<'a
     // there (they are not part of the database consulted above).
     let blocks = records(section("BLOCKS").unwrap_or_default());
     let objects = records(section("OBJECTS").unwrap_or_default());
-    for rec in blocks.iter().chain(&objects) {
+    for (in_blocks, rec) in blocks
+        .iter()
+        .map(|r| (true, r))
+        .chain(objects.iter().map(|r| (false, r)))
+    {
         limits.tick(&mut ticks)?;
         limits.guard(rec)?;
+        let kind = rec[0].1;
         // These records can affect document setup and layout membership
         // in BLOCKS or OBJECTS; keep that interpretation with the adapter.
-        if matches!(rec[0].1, "CLASS" | "TABLE" | "VIEWPORT") || is_underlay(rec[0].1) {
+        if matches!(kind, "CLASS" | "TABLE") || is_underlay(kind) {
             return Err(CadError::Compatibility);
         }
         let rec = &rec[..entity_end(rec)];
+        // Inactive paper layouts keep their viewports in BLOCKS; they never
+        // reach model space, so only their load has to succeed.
+        if kind == "VIEWPORT" {
+            if !in_blocks || !standard_viewport(version, &without_annotations(rec)?) {
+                return Err(CadError::Compatibility);
+            }
+            needs_standard_layout = true;
+        }
         if let (Some(handle), _) = base_identity(&strip_groups(rec)?, 5) {
             check_handle(handle)?;
         }
@@ -799,14 +843,15 @@ fn graphic<'a>(
         // Reported by the reference as unsupported rows, never as geometry
         // (each verified by tests/rust-parity/e10_dxf_compat_oracle.py).
         "TEXT" | "MTEXT" | "HATCH" | "SPLINE" | "ELLIPSE" | "3DFACE" | "SOLID" | "DIMENSION"
-        | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH" | "ATTDEF" | "VERTEX"
-        | "SEQEND" => &[],
+        | "POLYLINE" | "INSERT" | "XLINE" | "RAY" | "TRACE" | "MESH" | "ATTDEF" | "ATTRIB"
+        | "VERTEX" | "SEQEND" => &[],
         // UNVERIFIED (not run): model, annotation and tolerance records with the
         // class chains ezdxf 1.4.5 writes (R2010/R2013/R2018 probes); the
         // reference lists them as unsupported rows. Any other chain defers
         // (a missing subclass makes some loaders raise). LOFTEDSURFACE,
-        // REVOLVEDSURFACE, SWEPTSURFACE, MULTILEADER and ACAD_TABLE
-        // are not probed and keep deferring.
+        // REVOLVEDSURFACE and SWEPTSURFACE are not probed and keep deferring.
+        "MULTILEADER" | "MLEADER" => &["AcDbEntity", "AcDbMLeader"],
+        "ACAD_TABLE" => &["AcDbEntity", "AcDbBlockReference", "AcDbTable"],
         "3DSOLID" => &["AcDbEntity", "AcDbModelerGeometry", "AcDb3dSolid"],
         "REGION" | "BODY" => &["AcDbEntity", "AcDbModelerGeometry"],
         "SURFACE" | "PLANESURFACE" => &["AcDbEntity", "AcDbModelerGeometry", "AcDbSurface"],
@@ -845,6 +890,7 @@ fn graphic<'a>(
     let line_before_extended_data = kind == "LINE" && classes == ["AcDbEntity"] && cut;
     if classes.first() != Some(&"AcDbEntity")
         || (!expected.is_empty() && classes != expected && !line_before_extended_data)
+        || (matches!(kind, "MULTILEADER" | "MLEADER") && !qualified_mleader(plain))
     {
         return Err(CadError::Compatibility);
     }
@@ -852,12 +898,20 @@ fn graphic<'a>(
     // recover misplaced graphic attributes in kind-specific ways, so a
     // repeated identity or mapped field defers (vertex fields may repeat
     // only for LWPOLYLINE).
-    let layer = if simple || unknown {
+    let layer = if kind == "ACAD_TABLE" {
+        // Tag storage in ezdxf: AcDbEntity attributes are never loaded, so the
+        // reference reports the default layer whatever the record says.
+        None
+    } else if simple || unknown {
         plain.iter().rev().find(|p| p.0 == 8).map(|p| p.1)
     } else {
-        // These two loaders recover the first layer tag from their own
-        // subclass only when AcDbEntity did not supply one.
-        let recover_layer = matches!(kind, "LWPOLYLINE" | "TOLERANCE");
+        // These loaders recover the first layer tag from their own
+        // subclasses only when AcDbEntity did not supply one.
+        let recover_until = match kind {
+            "LWPOLYLINE" | "TOLERANCE" => 2,
+            "ATTRIB" | "ATTDEF" => 3,
+            _ => 1,
+        };
         let mut subclass = 0;
         let mut entity_layer = None;
         let mut recovered_layer = None;
@@ -870,7 +924,7 @@ fn graphic<'a>(
             if code == 8 {
                 if subclass == 1 {
                     entity_layer = Some(value);
-                } else if recover_layer && subclass == 2 {
+                } else if (2..=recover_until).contains(&subclass) {
                     recovered_layer.get_or_insert(value);
                     continue;
                 } else {
@@ -968,7 +1022,7 @@ fn model_block_entities<'a>(
         let rec = &full[..entity_end(full)];
         let kind = rec[0].1;
         if !REGISTERED.contains(&kind)
-            || matches!(kind, "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND")
+            || matches!(kind, "ATTRIB" | "POLYLINE" | "VERTEX" | "SEQEND" | "VIEWPORT")
             || (kind == "INSERT" && integer(rec, 66, 0)? != 0)
         {
             return Err(CadError::Compatibility);
@@ -1873,8 +1927,6 @@ mod tests {
     #[test]
     fn malformed_structures_stay_with_the_reference_decoder() {
         let cases = [
-            // Orphan ATTRIB is not verified against the reference.
-            "0\nATTRIB\n5\nE1\n100\nAcDbEntity\n8\n0\n",
             // Unknown content inside a group; nested and unclosed groups.
             "0\nLINE\n5\nE1\n102\n{X\n10\n0\n20\n0\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",
             "0\nLINE\n5\nE1\n102\n{X\n102\n{Y\n102\n}\n102\n}\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n10\n0\n20\n0\n11\n1\n21\n1\n",

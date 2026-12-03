@@ -1,7 +1,6 @@
-//! Native `tools/ci_focus.py`: conservative changed-path classification for non-release
-//! development checks, and the targeted `cargo` selection behind `--rust-check`.
-//! Workflow triggers and policies are untouched; this only reproduces the selection.
-//! UNVERIFIED until built and compared with the Python classifier.
+//! Conservative changed-path classification for non-release development checks, and the
+//! targeted `cargo` selection behind `--rust-check`.
+//! UNVERIFIED until built.
 
 use ovg_pyjson::{self as pyjson, J};
 use std::collections::BTreeSet;
@@ -10,17 +9,13 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
-pub const SCOPES: [&str; 5] = ["rust", "web", "python", "mcp", "parity"];
+pub const SCOPES: [&str; 3] = ["rust", "web", "mcp"];
 const ROOT_DOCS: [&str; 5] = [
     "README.md",
     "ROADMAP.md",
     "CLAUDE.md",
     "AGENTS.md",
     "LICENSE",
-];
-const PARITY_FILES: [&str; 2] = [
-    "fixtures/qgis-parity/compare_processing.py",
-    "fixtures/qgis-parity/test_compare_processing.py",
 ];
 
 pub fn classify(paths: &[String]) -> BTreeSet<&'static str> {
@@ -33,19 +28,19 @@ pub fn classify(paths: &[String]) -> BTreeSet<&'static str> {
         if path.starts_with("docs/") || path.starts_with("specs/") || ROOT_DOCS.contains(&path) {
             continue;
         }
-        if PARITY_FILES.contains(&path) {
-            scopes.insert("parity");
-        } else if path.starts_with("tests/e17/") {
+        if path.starts_with("tests/e17/") {
             scopes.insert("web");
         } else if path.starts_with("apps/mcp-rust/") || path.starts_with("apps/mcp/") {
             // apps/mcp/ now holds only deploy docs/smoke scripts for the Rust MCP server.
             scopes.insert("mcp");
-        } else if path.starts_with("crates/") || path.starts_with("apps/api-rust/") {
+        } else if path.starts_with("crates/")
+            || path.starts_with("apps/api-rust/")
+            // Only the SQL migrations remain here; the Rust runner embeds and applies them.
+            || path.starts_with("apps/api/migrations/")
+        {
             scopes.insert("rust");
         } else if path.starts_with("apps/web-next/") || path.starts_with("packages/") {
             scopes.insert("web");
-        } else if path.starts_with("apps/api/") {
-            scopes.insert("python");
         } else {
             // Shared manifests, module changes, infrastructure, CI and new application
             // families are unknown/cross-cutting: fail broad.
@@ -132,7 +127,6 @@ pub fn rust_packages(paths: &[String], root: &Path) -> Vec<String> {
         ]
         .iter()
         .any(|prefix| path.starts_with(prefix))
-            || PARITY_FILES.contains(&path)
             || ROOT_DOCS.contains(&path);
         if skipped {
             continue;
@@ -254,7 +248,7 @@ fn rust_check() -> Result<(), String> {
             "--workspace".to_owned(),
         ]);
     }
-    // Reverse dependencies included; real parity remains a full gate.
+    // Reverse dependencies included.
     let mut command = vec!["test".to_owned(), "--locked".to_owned()];
     for package in packages {
         command.push("-p".to_owned());
@@ -311,8 +305,8 @@ mod tests {
 
     #[test]
     fn empty_and_unknown_paths_fail_broad() {
-        assert_eq!(classify(&[]).len(), 5);
-        assert_eq!(classify(&paths(&["infra/x.yml"])).len(), 5);
+        assert_eq!(classify(&[]).len(), 3);
+        assert_eq!(classify(&paths(&["infra/x.yml"])).len(), 3);
         assert_eq!(classify(&paths(&["docs/a.md", "README.md"])).len(), 0);
     }
 
@@ -328,9 +322,6 @@ mod tests {
             vec!["mcp", "rust", "web"]
         );
         assert!(classify(&paths(&["tests/e17/a.spec.ts"])).contains("web"));
-        assert!(
-            classify(&paths(&["fixtures/qgis-parity/compare_processing.py"])).contains("parity")
-        );
     }
 
     #[test]

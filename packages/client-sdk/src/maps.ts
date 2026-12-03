@@ -1,5 +1,8 @@
 import { ApiClient, ApiError, projectApiPath } from "./http";
+import { decodeMapViewportArrow, MapViewportDecodeError } from "./map-viewport-arrow";
 import type { components, operations } from "./generated/map-workspace";
+
+export * from "./map-viewport-arrow";
 
 export type MapViewpoint = components["schemas"]["MapViewpoint"];
 export type MapStyle = components["schemas"]["MapStyle"];
@@ -34,9 +37,9 @@ export class MapApiError extends ApiError {
   }
 }
 
-async function mapRequest<T>(client: ApiClient, path: string, init?: RequestInit): Promise<T> {
+async function withMapErrors<T>(request: Promise<T>): Promise<T> {
   try {
-    return await client.request<T>(path, init);
+    return await request;
   } catch (error) {
     if (error instanceof ApiError && [409, 422, 503].includes(error.status)) {
       const payload = await error.readPayload();
@@ -46,6 +49,10 @@ async function mapRequest<T>(client: ApiClient, path: string, init?: RequestInit
     }
     throw error;
   }
+}
+
+function mapRequest<T>(client: ApiClient, path: string, init?: RequestInit): Promise<T> {
+  return withMapErrors(client.request<T>(path, init));
 }
 
 function projectRoot(organizationId: string, projectId: string): string {
@@ -113,13 +120,39 @@ function viewportPath(
 /** Bounded display-space snapshot. Incomplete results retain their explicit limitation. */
 export function getMapViewport(
   client: ApiClient, organizationId: string, projectId: string, layerId: string,
-  options: MapViewportOptions
+  options: MapViewportOptions, signal?: AbortSignal
 ): Promise<MapViewport> {
-  return mapRequest(client, viewportPath(organizationId, projectId, layerId, options));
+  return mapRequest(client, viewportPath(organizationId, projectId, layerId, options),
+    { cache: "no-store", signal: signal ?? null });
 }
 
-/** Explicit candidate transport; the caller must validate Arrow schema, CRS,
- * revision and completion metadata with its decoder before using the geometry.
+/** The runtime answered an Arrow request with another representation. */
+export class MapViewportArrowUnsupportedError extends TypeError {}
+
+/** Clients whose server declined or mis-served Arrow; a page reload renegotiates. */
+const jsonViewportOnly = new WeakSet<ApiClient>();
+
+/** Negotiates the Arrow viewport and falls back to the canonical JSON one. Authority,
+ * revision and availability errors propagate and are never retried as JSON. */
+export async function loadMapViewport(
+  client: ApiClient, organizationId: string, projectId: string, layerId: string,
+  options: MapViewportOptions, signal?: AbortSignal
+): Promise<MapViewport> {
+  if (!jsonViewportOnly.has(client)) {
+    try {
+      const bytes = await getMapViewportArrow(client, organizationId, projectId, layerId, options, signal);
+      return decodeMapViewportArrow(bytes, { organizationId, projectId, layerId, options });
+    } catch (error) {
+      if (signal?.aborted || (error instanceof ApiError && error.status !== 406)) throw error;
+      // A refusal or a bad schema belongs to the runtime; a broken connection does not.
+      if (error instanceof ApiError || error instanceof MapViewportArrowUnsupportedError ||
+          error instanceof MapViewportDecodeError) jsonViewportOnly.add(client);
+    }
+  }
+  return getMapViewport(client, organizationId, projectId, layerId, options, signal);
+}
+
+/** Raw candidate transport; geometry must go through `decodeMapViewportArrow`.
  * Never silently interpret the legacy JSON response as Arrow. */
 export async function getMapViewportArrow(
   client: ApiClient, organizationId: string, projectId: string, layerId: string,
@@ -127,13 +160,13 @@ export async function getMapViewportArrow(
 ): Promise<Uint8Array> {
   const mediaType = "application/vnd.apache.arrow.stream";
   const maxBytes = 2 * 1024 * 1024;
-  const response = await client.requestRaw(
+  const response = await withMapErrors(client.requestRaw(
     viewportPath(organizationId, projectId, layerId, options),
     { headers: { Accept: mediaType }, cache: "no-store", signal: signal ?? null }
-  );
+  ));
   if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== mediaType) {
     await response.body?.cancel();
-    throw new TypeError("Expected an Arrow IPC viewport response");
+    throw new MapViewportArrowUnsupportedError("Expected an Arrow IPC viewport response");
   }
   const reader = response.body?.getReader();
   if (!reader) throw new TypeError("Missing Arrow IPC response body");

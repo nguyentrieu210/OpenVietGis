@@ -306,29 +306,111 @@ fn sparse_cuda_selected() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn cuda_provider_configuration() -> Option<(String, String)> {
+fn cuda_provider_configuration() -> Result<(String, String), &'static str> {
     use ovg_processing::photogrammetry::cuda_candidate::valid_device_selection;
-    if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref() != Some("1")
-        || !std::path::Path::new("/usr/bin/podman").is_file()
-    {
-        return None;
+    if std::env::var("OVG_PHOTO_CUDA_QUALIFIED").ok().as_deref() != Some("1") {
+        return Err("PHOTO_CUDA_NOT_QUALIFIED");
     }
-    let image_id = std::env::var("OVG_PHOTO_CUDA_IMAGE").ok()?;
-    let gpu_uuid = std::env::var("OVG_PHOTO_CUDA_GPU").ok()?;
-    valid_device_selection(&image_id, &gpu_uuid).then_some((image_id, gpu_uuid))
+    if !std::path::Path::new("/usr/bin/podman").is_file() {
+        return Err("PHOTO_PODMAN_MISSING");
+    }
+    std::env::var("OVG_PHOTO_CUDA_IMAGE")
+        .ok()
+        .zip(std::env::var("OVG_PHOTO_CUDA_GPU").ok())
+        .filter(|(image_id, gpu_uuid)| valid_device_selection(image_id, gpu_uuid))
+        .ok_or("PHOTO_CUDA_DEVICE_NOT_CONFIGURED")
 }
 
-/// Reports configured providers only. Data and hardware are still verified when a job starts.
-pub(crate) fn reconstruction_providers_configured() -> (bool, bool) {
+/// Why each provider is unavailable (sparse, dense); `None` means configured.
+/// Data and hardware are still verified when a job starts.
+pub(crate) fn reconstruction_unsupported_reasons() -> (Option<&'static str>, Option<&'static str>) {
     #[cfg(target_os = "linux")]
     {
-        let dense = cuda_provider_configuration().is_some();
-        let sparse = sparse_pack().is_some() && (!sparse_cuda_selected() || dense);
+        let installed = |p: &str| std::path::Path::new(p).is_file();
+        let dense = if installed("/usr/bin/df") {
+            cuda_provider_configuration().err()
+        } else {
+            Some("PHOTO_SANDBOX_MISSING")
+        };
+        // CUDA sparse still undistorts through the approved CPU pack and sandbox.
+        let sparse = if !["/usr/bin/bwrap", "/usr/bin/prlimit", "/usr/bin/df"]
+            .into_iter()
+            .all(installed)
+        {
+            Some("PHOTO_SANDBOX_MISSING")
+        } else if sparse_pack().is_none() {
+            Some("PHOTO_PROVIDER_NOT_CONFIGURED")
+        } else if sparse_cuda_selected() {
+            cuda_provider_configuration().err()
+        } else {
+            None
+        };
         (sparse, dense)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        (false, false)
+        (
+            Some("PHOTO_SPARSE_UNSUPPORTED_PLATFORM"),
+            Some("PHOTO_DENSE_UNSUPPORTED_PLATFORM"),
+        )
+    }
+}
+
+/// The flight reports progress only between engine steps, which can run for
+/// hours: poll the workspace so closing the project also stops the engine.
+#[cfg(target_os = "linux")]
+fn while_open<T>(h: &Host, handle: Uuid, cancel: &AtomicBool, f: impl FnOnce() -> T) -> T {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    std::thread::scope(|scope| {
+        let (done, wait) = channel::<()>();
+        scope.spawn(move || {
+            while wait.recv_timeout(std::time::Duration::from_millis(500))
+                == Err(RecvTimeoutError::Timeout)
+            {
+                if h.generation(handle).is_err() {
+                    cancel.store(true, Ordering::Release);
+                }
+            }
+        });
+        let out = f();
+        drop(done);
+        out
+    })
+}
+
+/// Stable codes for failures the operator can act on; anything else keeps `fallback`.
+#[cfg(target_os = "linux")]
+fn flight_code(
+    e: &ovg_processing::photogrammetry::flight::Error,
+    fallback: &'static str,
+) -> &'static str {
+    use ovg_processing::photogrammetry::{
+        autotune, cloud_dsm, cuda_candidate as cuda, flight::Error as F, hardware,
+        local_worker as cpu,
+    };
+    match e {
+        F::Unsupported
+        | F::Worker(cpu::Error::Unsupported)
+        | F::Dense(cuda::Error::Unsupported) => "PHOTO_PROVIDER_UNSUPPORTED",
+        F::Worker(cpu::Error::HashMismatch) => "PHOTO_PROVIDER_HASH_MISMATCH",
+        F::Worker(cpu::Error::Timeout)
+        | F::SparseCuda(cuda::Error::Timeout)
+        | F::Dense(cuda::Error::Timeout) => "PHOTO_TIMEOUT",
+        F::Tune(autotune::Error::Resources(hardware::Error::InsufficientMemory)) => {
+            "PHOTO_INSUFFICIENT_MEMORY"
+        }
+        F::Tune(autotune::Error::Resources(hardware::Error::InsufficientDisk)) => {
+            "PHOTO_INSUFFICIENT_DISK"
+        }
+        F::Limit
+        | F::Tune(autotune::Error::Limit)
+        | F::Worker(cpu::Error::Limit)
+        | F::SparseCuda(cuda::Error::Limit)
+        | F::Dense(cuda::Error::Limit) => "RESOURCE_LIMIT",
+        F::Registration => "PHOTO_REGISTRATION_FAILED",
+        F::AmbiguousModel => "PHOTO_AMBIGUOUS_MODEL",
+        F::Surface(cloud_dsm::Error::Coverage) => "PHOTO_DSM_COVERAGE",
+        _ => fallback,
     }
 }
 
@@ -360,6 +442,7 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  let project=h.photo_project_dir(handle)?;
  let guard=acquire(handle,id,JobKind::Sparse)?;let job=&guard.0;
  let dataset=read_dataset(&project)?.ok_or("PHOTO_DATASET_REQUIRED")?;
+ if dataset.count>250&&!ordered{return Err("PHOTO_ORDERED_FLIGHT_REQUIRED");}
  let(pack,telemetry)=sparse_runtime(&project)?;
  let runs=project.join("photogrammetry-reconstruction");fs::create_dir_all(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
  if !fs::symlink_metadata(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
@@ -368,20 +451,23 @@ pub async fn desktop_photo_sparse(window:WebviewWindow,host:State<'_,Host>,handl
  // The same approved CDI image and exclusive GPU used by dense jobs can
  // execute sparse feature extraction/matching. No implicit device from IPC.
  let cuda=if sparse_cuda_selected(){
-  let(image_id,gpu_uuid)=cuda_provider_configuration().ok_or("PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")?;
+  let(image_id,gpu_uuid)=cuda_provider_configuration().map_err(|_|"PHOTO_CUDA_PROVIDER_NOT_CONFIGURED")?;
   Some(flight::SparseCuda{image_id,gpu_uuid})
  }else{None};
- let q=flight::prepare_staged_with_cuda(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&dest,&pack,telemetry,ordered,
+ // Failed or cancelled staging is removed on drop, so it never consumes the retained-run limit.
+ let temp=tempfile::Builder::new().prefix(".sparse-").tempdir_in(&runs).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let staged=temp.path().join("job");
+ let q=while_open(&h,handle,&job.cancel,||flight::prepare_staged_with_cuda(&project.join("photogrammetry-input"),&dataset.manifest_sha256,dataset.count,dataset.bytes,&staged,&pack,telemetry,ordered,
  std::time::Duration::from_secs(12*3600),&job.cancel,|stage,n,total|{
  if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
  let phase=match stage{Stage::Import=>1,Stage::Sparse=>2,Stage::Undistort=>3,Stage::AwaitAlignment=>4,_=>0};
  job.phase.store(phase,Ordering::Release);job.total_files.store(total,Ordering::Release);job.completed.store(n,Ordering::Release);
- },cuda.as_ref()).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");"PHOTO_SPARSE_FAILED"})?;
+ },cuda.as_ref())).map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo sparse failed: {e:?}");flight_code(&e,"PHOTO_SPARSE_FAILED")})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
  let receipt=SparseReceipt{job_id:id,input_sha256:q.input_sha256,model_sha256:q.model_sha256,registered:q.registered,total:q.total};
- use std::io::Write;
- let mut f=File::options().write(true).create_new(true).open(dest.join("sparse-receipt.json")).map_err(|_|"STORAGE_UNAVAILABLE")?;
- f.write_all(&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?).map_err(|_|"STORAGE_UNAVAILABLE")?;f.sync_all().map_err(|_|"STORAGE_UNAVAILABLE")?;
+ write_new(&staged.join("sparse-receipt.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
+ if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
+ fs::rename(&staged,&dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
  Ok(receipt)
  }
  }).await
@@ -566,7 +652,7 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  use ovg_processing::photogrammetry::{flight::{self,Stage},cuda_candidate,cloud_dsm,fused_ply,ortho};
  // Explicit operator qualification of pinned image, physical device, quota
  // and exclusive GPU allocation is mandatory. Never select a GPU from IPC.
- let(image_id,gpu_uuid)=cuda_provider_configuration().ok_or("PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
+ let(image_id,gpu_uuid)=cuda_provider_configuration().map_err(|_|"PHOTO_DENSE_PROVIDER_NOT_QUALIFIED")?;
  let project=h.photo_project_dir(handle)?;let guard=acquire(handle,id,JobKind::Dense)?;let job=&guard.0;
  let aroot=alignment_path(&project,alignment_id)?;
  let a:AlignmentReceipt=read_json(&aroot.join("receipt.json"),ALIGNMENT_RECEIPT_LIMIT)?;
@@ -580,11 +666,13 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  grid.min_coverage<=0.||grid.min_coverage>1.{return Err("INVALID_GRID");}
  let root=project.join("photogrammetry-reconstruction").join(a.sparse_id.to_string());
  let aligned=qualify_gcp(&root,&sparse,&q,&job.cancel)?;
- let f=flight::reopen_saved_flight(&root,&sparse.input_sha256,&sparse.model_sha256,sparse.registered,dataset.count,dataset.bytes,photo_telemetry(&project)?,pixels,&job.cancel)
- .map_err(|e|{eprintln!("photo resume failed: {e:?}");"PHOTO_MODEL_REOPEN_FAILED"})?;
+ let telemetry=photo_telemetry(&project)?;
+ let f=while_open(&h,handle,&job.cancel,||flight::reopen_saved_flight(&root,&sparse.input_sha256,&sparse.model_sha256,sparse.registered,dataset.count,dataset.bytes,telemetry,pixels,&job.cancel)
+ .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo resume failed: {e:?}");flight_code(&e,"PHOTO_MODEL_REOPEN_FAILED")}))?;
  let budget=flight::resource_budget(&f);
  let cap=budget.scratch_bytes/4;let cache_gib=(budget.host_bytes/(4<<30)).min(2)as u16;
- if cap<dataset.bytes||cache_gib==0{return Err("RESOURCE_LIMIT");}
+ if cap<dataset.bytes{return Err("PHOTO_INSUFFICIENT_DISK");}
+ if cache_gib==0{return Err("PHOTO_INSUFFICIENT_MEMORY");}
  let cloud=fused_ply::Policy{max_points:100_000_000,max_bytes:cap.min(8<<30),max_abs_coordinate:1e7};
  let gpu=cuda_candidate::Policy{image_id,gpu_uuid,host_bytes:budget.host_bytes,threads:budget.threads,timeout:std::time::Duration::from_secs(12*3600),max_input_bytes:cap,cloud};
  let surface=cloud_dsm::Policy{cloud,min_points:1,min_coverage:grid.min_coverage,max_work_bytes:budget.host_bytes/2,min_z:-10000.,max_z:10000.};
@@ -592,15 +680,18 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  let previews=project.join("photogrammetry-preview");let dense=project.join("photogrammetry-dense");
  for p in [&previews,&dense]{fs::create_dir_all(p).map_err(|_|"STORAGE_UNAVAILABLE")?;if !fs::symlink_metadata(p).map_err(|_|"STORAGE_UNAVAILABLE")?.file_type().is_dir(){return Err("INVALID_PHOTO_ROOT");}
  if fs::read_dir(p).map_err(|_|"STORAGE_UNAVAILABLE")?.take(4).count()>=4{return Err("PHOTO_RECONSTRUCTION_LIMIT");}}
- let work=dense.join(id.to_string());fs::create_dir(&work).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let kept=dense.join(id.to_string());if kept.exists(){return Err("PHOTO_JOB_EXISTS");}
+ // shortcut: dropping this also removes the staging of a container that survived `podman rm`; reconcile orphans before retaining it.
+ let temp=tempfile::Builder::new().prefix(".dense-").tempdir_in(&dense).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let work=temp.path().join("job");fs::create_dir(&work).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let stage=tempfile::Builder::new().prefix(".dense-preview-").tempdir_in(&previews).map_err(|_|"STORAGE_UNAVAILABLE")?;
  let output=stage.path().join("result");
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
- let q=flight::reconstruct_dense(&f,&aligned,&work.join("worker"),&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,
+ let q=while_open(&h,handle,&job.cancel,||flight::reconstruct_dense(&f,&aligned,&work.join("worker"),&work.join("dem.raw"),&output,g,&gpu,8,cache_gib,surface,&job.cancel,
  |stage,n,total|{if h.generation(handle).is_err(){job.cancel.store(true,Ordering::Release);}
  job.phase.store(match stage{Stage::Dense=>1,Stage::Surface=>2,Stage::Render=>3,Stage::Complete=>4,_=>0},Ordering::Release);
- job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);})
- .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");"PHOTO_DENSE_FAILED"})?;
+ job.completed.store(n,Ordering::Release);job.total_files.store(total,Ordering::Release);}))
+ .map_err(|e|if job.cancel.load(Ordering::Acquire){"CANCELLED"}else{eprintln!("photo dense failed: {e:?}");flight_code(&e,"PHOTO_DENSE_FAILED")})?;
  if job.cancel.load(Ordering::Acquire)||h.generation(handle).is_err(){return Err("CANCELLED");}
  let cloud_path=work.join("worker/dense/fused.ply");
  let cloud_sha256=flight::cloud_fingerprint(&cloud_path,cloud.max_bytes,&job.cancel).map_err(|_|"INVALID_CLOUD")?;
@@ -609,8 +700,9 @@ pub async fn desktop_photo_dense(window:WebviewWindow,host:State<'_,Host>,handle
  write_new(&work.join("product.json"),&serde_json::to_vec(&product).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
  let receipt=RenderReceipt{job_id:id,result:prepared_render::Receipt{revision:q.mosaic.revision,tiles:q.mosaic.tiles,pixels:q.mosaic.pixels,covered:q.mosaic.covered,written_bytes:q.mosaic.written_bytes,epsg:a.epsg}};
  write_new(&output.join("preview.json"),&serde_json::to_vec(&receipt).map_err(|_|"INVALID_PHOTO_RECEIPT")?)?;
- let dest=previews.join(id.to_string());if dest.exists(){return Err("PHOTO_JOB_EXISTS");}
- fs::rename(output,dest).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ let dest=previews.join(id.to_string());if dest.exists()||kept.exists(){return Err("PHOTO_JOB_EXISTS");}
+ fs::rename(&work,&kept).map_err(|_|"STORAGE_UNAVAILABLE")?;
+ if fs::rename(output,dest).is_err(){let _=fs::remove_dir_all(&kept);return Err("STORAGE_UNAVAILABLE");}
  Ok(receipt)
  }
  }).await

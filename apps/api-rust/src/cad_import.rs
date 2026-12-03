@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub(super) enum CadError {
+    /// A construct outside the native DXF profile; refused with `unsupported_dxf`.
     Compatibility,
     Validation(&'static str, String),
     /// An uncaught reference exception (the worker reports it as HTTP 500).
@@ -26,6 +27,13 @@ impl CadError {
     }
 }
 type Result<T> = std::result::Result<T, CadError>;
+
+fn unsupported(message: &str) -> WorkerError {
+    WorkerError::coded("CAD_NATIVE_UNSUPPORTED", message)
+}
+fn unsupported_dxf() -> WorkerError {
+    unsupported("This DXF uses a construct the native CAD engine does not support")
+}
 
 /// The reference decodes the payload with `bytes.decode("utf-8")` and reports a
 /// failure as INVALID_DXF with CPython's message, which depends only on the
@@ -92,7 +100,7 @@ impl PlacedInspect {
         // kernel reproduces the reference's CPython sum/hypot bit for bit.
         let mut report = match self.inspect.inspect(bytes, true) {
             Ok(value) => value,
-            Err(CadError::Compatibility) => return Ok(json!({"requires_format_adapter":true})),
+            Err(CadError::Compatibility) => return Err(unsupported_dxf()),
             Err(CadError::Validation(code, message)) => {
                 return Err(WorkerError::coded(code, &message))
             }
@@ -158,7 +166,7 @@ impl Inspect {
     pub(crate) fn run(&self, bytes: &[u8]) -> std::result::Result<Value, WorkerError> {
         match self.inspect(bytes, false) {
             Ok(v) => Ok(v),
-            Err(CadError::Compatibility) => Ok(json!({"requires_format_adapter":true})),
+            Err(CadError::Compatibility) => Err(unsupported_dxf()),
             Err(CadError::Validation(code, msg)) => Err(WorkerError::coded(code, &msg)),
             Err(CadError::Internal(msg)) => Err(WorkerError::internal(&msg)),
         }

@@ -46,14 +46,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/infra/mobile/bridge-spike/main.dart" lib/main.dart
           mkdir -p test
           cp "$GITHUB_WORKSPACE/infra/mobile/bridge-spike/bridge_test.dart" test/bridge_test.dart
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          p=Path("rust/Cargo.toml")
-          text=p.read_text()
-          text=text.replace("[dependencies]", '[dependencies]\novg-spatial = { path = "'+os.environ["GITHUB_WORKSPACE"]+'/crates/ovg-spatial" }',1)
-          p.write_text(text)
-          PY
+          sed -i "s|^\[dependencies\]\$|&\novg-spatial = { path = \"$GITHUB_WORKSPACE/crates/ovg-spatial\" }|" rust/Cargo.toml
+          grep -q '^ovg-spatial = ' rust/Cargo.toml
           flutter pub add material_ui:1.11.1
           flutter_rust_bridge_codegen generate
           rustc --edition=2021 "$GITHUB_WORKSPACE/infra/mobile/android_template.rs" -o "$RUNNER_TEMP/android-template"

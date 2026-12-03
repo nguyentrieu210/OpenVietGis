@@ -190,6 +190,7 @@ pub fn run_sparse(
     approved_manifest: &str,
     p: &Policy,
     mut cancelled: impl FnMut() -> bool,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     if !valid(p)
         || !root.is_absolute()
@@ -205,7 +206,7 @@ pub fn run_sparse(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = &mut cancelled;
+        let _ = (&mut cancelled, &mut progress);
         Err(Error::Unsupported)
     }
     #[cfg(target_os = "linux")]
@@ -252,9 +253,12 @@ pub fn run_sparse(
         )
         .map_err(|_| Error::Invalid)?;
         let started = Instant::now();
-        for s in &plan {
+        let total = plan.len() as u64;
+        for (done, s) in (0u64..).zip(&plan) {
+            progress(done, total);
             step(&root, s, p, started, false, &mut cancelled)?;
         }
+        progress(total, total);
         verify(&mut cancelled)?;
         let db = fs::symlink_metadata(root.join("database.db"))?;
         if !db.file_type().is_file() || db.len() == 0 || db.len() > p.cloud.max_bytes {
@@ -303,8 +307,19 @@ pub fn run_prepared(
     p: &Policy,
     names: &[String],
     cancelled: impl FnMut() -> bool,
+    progress: impl FnMut(u64, u64),
 ) -> Result<fused_ply::Summary, Error> {
-    run_prepared_inner(root, c, source_views, cache_gib, p, names, None, cancelled)
+    run_prepared_inner(
+        root,
+        c,
+        source_views,
+        cache_gib,
+        p,
+        names,
+        None,
+        cancelled,
+        progress,
+    )
 }
 /// Local worker executes an explicitly planned cluster in a private snapshot
 /// of the same globally registered model. Output is a candidate cluster cloud.
@@ -327,6 +342,7 @@ pub fn run_prepared_cluster(
         names,
         Some(cluster),
         cancelled,
+        |_, _| {},
     )
 }
 fn run_prepared_inner(
@@ -338,6 +354,7 @@ fn run_prepared_inner(
     names: &[String],
     cluster: Option<&super::dense_partition::Cluster>,
     mut cancelled: impl FnMut() -> bool,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<fused_ply::Summary, Error> {
     if !valid(p)
         || !root.is_absolute()
@@ -351,7 +368,7 @@ fn run_prepared_inner(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (source_views, cluster, &mut cancelled);
+        let _ = (source_views, cluster, &mut cancelled, &mut progress);
         Err(Error::Unsupported)
     }
     #[cfg(target_os = "linux")]
@@ -436,9 +453,12 @@ fn run_prepared_inner(
         let plan = colmap::dense_plan(&layout, c, Some(0), source_views, cache_gib)
             .map_err(|_| Error::Invalid)?;
         let started = Instant::now();
-        for stage in &plan[1..] {
+        let total = plan.len() as u64 - 1;
+        for (done, stage) in (0u64..).zip(&plan[1..]) {
+            progress(done, total);
             step(&root, stage, p, started, true, &mut cancelled)?;
         }
+        progress(total, total);
         let path = dense.join("fused.ply");
         let m = fs::symlink_metadata(&path)?;
         if !m.file_type().is_file() || m.len() > p.cloud.max_bytes {
@@ -489,6 +509,11 @@ fn step(
     .arg(format!("--memory={}", p.host_bytes))
     .arg(format!("--memory-swap={}", p.host_bytes))
     .arg(format!("--cpus={}", p.threads))
+    // Same per-file ceiling as the CPU worker's `prlimit --fsize`.
+    .arg(format!(
+        "--ulimit=fsize={}:{}",
+        p.cloud.max_bytes, p.cloud.max_bytes
+    ))
     .arg(format!("--timeout={}", remaining.as_secs().max(1)))
     .arg(format!("--device=nvidia.com/gpu={}", p.gpu_uuid))
     .arg("--mount")
@@ -535,6 +560,9 @@ fn step(
             Ok(Some(v)) => {
                 break if v.success() {
                     Ok(())
+                } else if matches!(v.code(), Some(125..=127)) {
+                    // Podman itself could not start the container: image, CDI GPU or runtime.
+                    Err(Error::Unsupported)
                 } else {
                     Err(Error::Failed)
                 }
@@ -609,7 +637,7 @@ mod tests {
             pairing: colmap::Pairing::ExhaustiveSmall,
         };
         assert!(matches!(
-            run_sparse(&root, &config, &"a".repeat(64), &p(), || true),
+            run_sparse(&root, &config, &"a".repeat(64), &p(), || true, |_, _| {}),
             Err(Error::Cancelled)
         ));
         assert!(!root.exists());

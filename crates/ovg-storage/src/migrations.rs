@@ -1,8 +1,7 @@
-//! SPEC 085 native SQL migration runner: the Rust replacement candidate for the
-//! Alembic runner in `apps/api/migrations` (UNVERIFIED: not compiled or run yet).
+//! Native SQL migration runner over the history in `apps/api/migrations/sql`.
 //!
-//! Compatibility contract with Alembic (so an existing database continues from
-//! its current revision and `alembic` can still take over):
+//! The history began under Alembic, so that an existing database continues from
+//! its current revision:
 //! - the version table keeps Alembic's layout (`version_num VARCHAR(32)` primary
 //!   key `<table>_pkc`) and the same head-set semantics, including merge and
 //!   branch revisions (several rows while branches are open);
@@ -10,7 +9,7 @@
 //!   `transaction_per_migration = false`); any failing statement rolls back
 //!   every revision and the version rows together;
 //! - revision IDs, `down_revision` ancestry and the upgrade/downgrade pairs are
-//!   preserved one-to-one from the Python history. Each revision is the files
+//!   preserved one-to-one from that history. Each revision is the files
 //!   `<stem>.up.sql` and `<stem>.down.sql`, with a `-- revision:` header
 //!   (`-- down_revision:` on the up file, comma separated for merges).
 //!
@@ -144,7 +143,7 @@ fn validate_id(id: &str) -> Result<()> {
 
 /// A migration must not end the surrounding transaction or use psql meta commands.
 fn check_script(id: &str, sql: &str) -> Result<()> {
-    // An unfinished draft from tools/alembic_to_sql.mjs must never run.
+    // An unfinished conversion draft must never run.
     if sql.contains("TODO(flagged)") || sql.contains("{{TODO:") {
         return Err(MigrationError::new(format!(
             "revision {id}: unfinished converter draft (TODO marker)"
@@ -757,23 +756,15 @@ impl RevisionSet {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LockEntry {
-    /// Alembic source file this pair was converted from, when there is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub python: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub python_sha256: Option<String>,
     pub up_sha256: String,
     pub down_sha256: String,
 }
 
-/// Checksums of the converted history. `default_engine` is the routing decision
-/// for `--engine auto`: `native` on the Rust candidate; `alembic` is the
-/// rollback/reference bridge, selected explicitly with `--engine alembic`.
+/// Pinned checksums of the SQL history.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Lock {
     pub schema: u32,
-    pub default_engine: String,
     pub revisions: BTreeMap<String, LockEntry>,
 }
 
@@ -783,24 +774,21 @@ impl Lock {
             .map_err(|e| MigrationError::new(format!("{}: {e}", path.display())))?;
         let lock: Self = serde_json::from_str(&text)
             .map_err(|e| MigrationError::new(format!("{}: {e}", path.display())))?;
-        if lock.schema != 1 || !matches!(lock.default_engine.as_str(), "alembic" | "native") {
-            return Err(MigrationError::new("unsupported lock schema or engine"));
+        if lock.schema != 1 {
+            return Err(MigrationError::new("unsupported lock schema"));
         }
         Ok(lock)
     }
 
-    /// Re-pin `set`, keeping the Python provenance and engine of `previous`.
-    pub fn from_set(set: &RevisionSet, previous: Option<&Lock>) -> Self {
+    /// Re-pin `set`.
+    pub fn from_set(set: &RevisionSet) -> Self {
         let revisions = set
             .by_id
             .values()
             .map(|r| {
-                let old = previous.and_then(|p| p.revisions.get(&r.id));
                 (
                     r.id.clone(),
                     LockEntry {
-                        python: old.and_then(|e| e.python.clone()),
-                        python_sha256: old.and_then(|e| e.python_sha256.clone()),
                         up_sha256: r.up_sha256.clone(),
                         down_sha256: r.down_sha256.clone(),
                     },
@@ -809,7 +797,6 @@ impl Lock {
             .collect();
         Self {
             schema: 1,
-            default_engine: previous.map_or_else(|| "native".into(), |p| p.default_engine.clone()),
             revisions,
         }
     }
@@ -831,36 +818,6 @@ impl Lock {
         for id in set.ids_in_order() {
             if !self.revisions.contains_key(id) {
                 return Err(MigrationError::new(format!("revision {id} is not pinned")));
-            }
-        }
-        Ok(())
-    }
-
-    /// Drift guard against the historical Python: every converted pair must still
-    /// match the Alembic file it came from, and no Python revision may be unconverted.
-    pub fn verify_python(&self, versions_dir: &Path) -> Result<()> {
-        let mut known = BTreeSet::new();
-        for (id, entry) in &self.revisions {
-            let (Some(file), Some(expected)) = (&entry.python, &entry.python_sha256) else {
-                continue;
-            };
-            let text = std::fs::read_to_string(versions_dir.join(file))
-                .map_err(|e| MigrationError::new(format!("{file}: {e}")))?;
-            if sha256_hex(&text) != *expected {
-                return Err(MigrationError::new(format!(
-                    "{file} changed since {id} was converted; update the SQL pair and re-pin"
-                )));
-            }
-            known.insert(file.clone());
-        }
-        let entries = std::fs::read_dir(versions_dir)
-            .map_err(|e| MigrationError::new(format!("{}: {e}", versions_dir.display())))?;
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".py") && name != "__init__.py" && !known.contains(&name) {
-                return Err(MigrationError::new(format!(
-                    "Alembic revision {name} has no converted SQL pair"
-                )));
             }
         }
         Ok(())
@@ -981,7 +938,7 @@ pub fn database_url_from_env(get: impl Fn(&str) -> Option<String>) -> Result<Str
             true,
         ),
     };
-    // SQLAlchemy URLs carry a driver suffix that libpq style parsers reject.
+    // Existing deployment env files may carry a driver suffix that libpq style parsers reject.
     let url = raw.replacen("postgresql+psycopg://", "postgresql://", 1);
     if fallback && !is_local_dev_target(&url) {
         return Err(MigrationError::new(
@@ -1297,15 +1254,6 @@ pub async fn status(conn: &mut PgConnection, set: &RevisionSet, table: &str) -> 
     .await
 }
 
-/// Argument vector for the Alembic compatibility bridge (no shell involved).
-pub fn alembic_args(ini: &str, direction: Direction, target: &str) -> Vec<String> {
-    let verb = match direction {
-        Direction::Up => "upgrade",
-        Direction::Down => "downgrade",
-    };
-    vec!["-c".into(), ini.into(), verb.into(), target.into()]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1535,8 +1483,7 @@ mod tests {
     #[test]
     fn lock_detects_drift_and_unpinned_revisions() {
         let s = diamond();
-        let lock = Lock::from_set(&s, None);
-        assert_eq!(lock.default_engine, "native");
+        let lock = Lock::from_set(&s);
         assert!(lock.verify(&s).is_ok());
         let mut edited = lock.clone();
         if let Some(entry) = edited.revisions.get_mut("b") {
@@ -1550,8 +1497,6 @@ mod tests {
         extra.revisions.insert(
             "z".into(),
             LockEntry {
-                python: None,
-                python_sha256: None,
                 up_sha256: String::new(),
                 down_sha256: String::new(),
             },
@@ -1851,13 +1796,5 @@ mod tests {
         assert!(validate_table_name("x\"; DROP TABLE y; --").is_err());
         assert!(validate_table_name("1abc").is_err());
         assert!(validate_table_name("").is_err());
-    }
-
-    #[test]
-    fn bridge_arguments_are_a_plain_vector() {
-        assert_eq!(
-            alembic_args("apps/api/alembic.ini", Direction::Up, "head"),
-            ["-c", "apps/api/alembic.ini", "upgrade", "head"]
-        );
     }
 }

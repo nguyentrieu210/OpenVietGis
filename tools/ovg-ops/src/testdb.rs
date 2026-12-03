@@ -462,12 +462,12 @@ pub fn run_migrate(
     }
 }
 
-/// Core migrations to head only (Alembic `upgrade head`).
+/// Core migrations to head only.
 pub fn migrate_up_core(environment: &BTreeMap<String, String>, root: &Path) -> Result<(), String> {
     run_migrate(environment, root, &MIGRATE_UP_CORE)
 }
 
-/// Core migrations to head, then the official module migrations (Alembic + `migrate_official_modules`).
+/// Core migrations to head, then the official module migrations.
 pub fn migrate_up(environment: &BTreeMap<String, String>, root: &Path) -> Result<(), String> {
     run_migrate(environment, root, &MIGRATE_UP_CORE)?;
     run_migrate(environment, root, &MIGRATE_UP_MODULES)

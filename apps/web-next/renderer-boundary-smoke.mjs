@@ -14,7 +14,7 @@ try {
     const p = new URL(route.request().url()).pathname;
     let body;
     if (p.endsWith("/me")) body={id:"fixture",display_name:"Renderer Test",status:"active"};
-    else if (p.endsWith("/auth/providers")) body=[{id:"keycloak",display_name:"Keycloak"}];
+    else if (p.endsWith("/auth/providers")) body=[{id:"rauthy",display_name:"Rauthy"}];
     else if (p.endsWith("/auth/csrf")) body={token:"fixture-csrf"};
     else if (p.endsWith("/me/organizations")) body=[{id:org,name:"Fixture",role:"owner",status:"active"}];
     else if (p.endsWith("/projects")) body=[project];

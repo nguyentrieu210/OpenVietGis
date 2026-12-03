@@ -17,10 +17,6 @@ on:
       - "crates/**"
       - "modules/*/rust/**"
       - ".github/workflows/rust-platform.yml"
-      - "tests/rust-parity/**"
-      - "tests/spec065/**"
-      - "fixtures/qgis-parity/**"
-      - "tools/benchmark/rust-platform/**"
       - "tools/ovg-ops/**"
       - "tools/qgis-parity/**"
       - "contracts/runtime/engines/**"
@@ -39,10 +35,6 @@ on:
       - "crates/**"
       - "modules/*/rust/**"
       - ".github/workflows/rust-platform.yml"
-      - "tests/rust-parity/**"
-      - "tests/spec065/**"
-      - "fixtures/qgis-parity/**"
-      - "tools/benchmark/rust-platform/**"
       - "tools/ovg-ops/**"
       - "tools/qgis-parity/**"
       - "contracts/runtime/engines/**"
@@ -57,16 +49,6 @@ env:
   RUSTFLAGS: "-C debuginfo=0"
 
 jobs:
-  processing-preflight:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Comparator regression before provisioning engines
-        run: python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
   check-and-test:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Format, Clippy, Tests & Architecture Isolation
@@ -86,7 +68,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install SQLite and GDAL format engines
-        run: sudo apt-get update && sudo apt-get install -y sqlite3 python3-gdal python3-numpy python3-pil python3-pyshp
+        run: sudo apt-get update && sudo apt-get install -y sqlite3 gdal-bin libgdal-dev
 
       - name: Verify formatting
         run: cargo fmt --all -- --check
@@ -103,16 +85,13 @@ jobs:
       - name: Verify the core API with no official modules
         run: cargo test --locked -p openvietgis-api-rust --no-default-features
 
-  postgis-parity:
-    needs: processing-preflight
+  raster-worker:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    name: PostGIS Parity (FastAPI oracle vs Rust)
+    name: Native raster worker
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      COMPOSE_PROJECT_NAME: openvietgis-parity
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -124,270 +103,14 @@ jobs:
 
       - name: Cache Cargo registry and target
         uses: Swatinem/rust-cache@v2
-        with:
-          key: parity
 
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-          enable-cache: true
+      - name: Install GDAL engine
+        run: sudo apt-get update && sudo apt-get install -y libgdal-dev
 
-      - name: Install Python dependencies
-        run: uv sync --project apps/api --frozen
-
-      # Same PostGIS image, port 54330, template_postgis and openvietgis_runtime role as the Python CI.
-      - name: Start dedicated PostGIS test database
-        run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
-
-      - name: Install SQLite and GDAL format engines
-        run: sudo apt-get update && sudo apt-get install -y sqlite3 libgdal-dev python3-gdal python3-numpy python3-pil python3-pyshp
-
-      - name: Read the independent DEM oracle from the pre-migration baseline
-        uses: actions/checkout@v4
-        with:
-          ref: b7c44880421a86da2a0650799af61d858e41df8a
-          path: .terrain-reference
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /apps/api/openvietgis_api/adapters/formats/raster_worker.py
-            /apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
-            /apps/api/openvietgis_api/adapters/formats/terrain_worker.py
-            /apps/api/openvietgis_api/adapters/formats/georeference_worker.py
-          persist-credentials: false
-
-      - name: Build native terrain worker next to API and compare projected DEM grids
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-          OVG_TERRAIN_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/terrain_worker.py
-          OVG_GEOREF_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/georeference_worker.py
-          OVG_ANALYZE_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/raster_worker.py
-          OVG_ZONAL_REFERENCE: ${{ github.workspace }}/.terrain-reference/apps/api/openvietgis_api/adapters/formats/persistent_raster_worker.py
+      - name: Build and test the native raster worker
         run: |
           cargo build --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
-          cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml -- --include-ignored
-          echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
-
-      - name: Build Rust API candidate
-        run: |
-          cargo build --locked -p openvietgis-api-rust --bin openvietgis-api-rust
-          cargo build --locked -p ovg-storage --bin ovg-migrate
-
-      - name: Test approved processing overlay CRS expressions
-        run: |
-          cargo test --locked -p ovg-storage --lib overlay_transform_expression_preserves_the_overlay_geometry_alias
-          cargo test --locked -p ovg-storage --lib fixed_native_pipeline_and_no_cross_datum
-
-      - name: Test parity harness
-        run: uv run --project apps/api python -m unittest discover -s tests/rust-parity -p "test_*.py"
-
-      - name: Run differential parity
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/run.py \
-            --candidate target/debug/openvietgis-api-rust --include-features \
-            2>&1 | tee dist/parity/parity.log
-
-      - name: Run isolated E03 comparative benchmark
-        if: ${{ !cancelled() && github.ref_name == '064-e03' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e03_benchmark.py \
-            --candidate target/debug/openvietgis-api-rust \
-            --output dist/parity/e03-benchmark.json \
-            2>&1 | tee dist/parity/e03-benchmark.log
-      # E07 has its own strict gate even if another engine's parity fails.
-      - name: Run E07 transfer parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e07_transfers.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e07-transfers.log
-      - name: Run E18 ops parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e18_ops.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e18-ops.log
-
-      - name: Run E08 Rust-only HTTP and PostGIS regression tests
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          cargo run --locked -q -p ovg-ops -- run-with-test-database \
-            uv run --project apps/api --frozen python -m pytest \
-            apps/api/tests/integration/m2/test_processing_integrity.py \
-            apps/api/tests/integration/spatial/test_processing_models.py \
-            apps/api/tests/integration/spatial/test_professional.py \
-            apps/api/tests/integration/m2/test_crs_consumer_guards.py \
-            apps/api/tests/integration/m2/test_r006_r009_real.py \
-            2>&1 | tee dist/parity/e08-native.log
-
-      - name: Run E02 catalog write parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e02_writes.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e02-writes.log
-
-      - name: Run E14 extension, marketplace & partner parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e14_activations.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e14-activations.log
-          uv run --project apps/api python tests/rust-parity/e14_activation_history.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e14-activation-history.log
-          uv run --project apps/api python tests/rust-parity/e14_activation_writes.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e14-activation-writes.log
-          uv run --project apps/api python tests/rust-parity/e14_full_parity.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e14-full-parity.log
-
-      - name: Run E06 cartography parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e06_cartography.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e06-cartography.log
-          uv run --project apps/api python tests/rust-parity/e06_cartography_writes.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e06-cartography-writes.log
-
-      - name: Run E15 house numbering parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e15_house_numbering_reads.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e15-reads.log
-          uv run --project apps/api python tests/rust-parity/e15_house_numbering_writes.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e15-writes.log
-          uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
-            --candidate target/debug/openvietgis-api-rust --native-imports-only --xlsx-30k --native-exports-only --shapefile-30k \
-            2>&1 | tee dist/parity/e15-native-exports.log
-          uv run --project apps/api python tests/rust-parity/e15_full_parity.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e15-full-parity.log
-
-      - name: Run E05 3D tilesets parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e05_tilesets.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e05-tilesets.log
-
-      - name: Run E01/E10/E12 Mega-Wave parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e01_e10_e12_wave.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e01-e10-e12-wave.log
-
-      - name: Run E13 field offline parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e13_field_offline.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e13-field-offline.log
-
-      - name: Run E01 OIDC parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e01_oidc.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e01-oidc.log
-
-      - name: Run E12 adapter transfer parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e12_adapter_transfer.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e12-adapter-transfer.log
-
-      - name: Run E10 CAD/DXF parity
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          set -o pipefail
-          mkdir -p dist/parity
-          uv run --project apps/api python tests/rust-parity/e10_cad_dxf.py \
-            --candidate target/debug/openvietgis-api-rust \
-            2>&1 | tee dist/parity/e10-cad-dxf.log
-
-      - name: Spec 065 measured Rust processing reference
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist/parity/spec065
-          sudo env OVG_SPEC065_PYTHON="$PWD/apps/api/.venv/bin/python" \
-            OVG_SPEC065_BINARY="$PWD/target/debug/openvietgis-api-rust" \
-            OVG_SPEC065_IMAGE=postgis/postgis@sha256:fe440a27c6567aefa932e988962e5827bb2c29e4b97dac2ca5268f5eafe10262 \
-            OVG_SPEC065_EVIDENCE="$PWD/dist/parity/spec065/processing.json" \
-            bash tests/spec065/run-attribute-query.sh processing 2>&1 | tee dist/parity/spec065/processing.log
-          git rev-parse HEAD > dist/parity/spec065/candidate-sha.txt
-      - name: Verify private tile cache authorization and current revisions
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        run: |
-          uv run --project apps/api python tests/rust-parity/e05_cache_security.py \
-            --candidate target/debug/openvietgis-api-rust \
-            --output dist/parity/e05-cache-security.json
-
-      - name: Run retained raster, CAD catalog, connector and offline differential cases
-        if: ${{ !cancelled() && hashFiles('target/debug/openvietgis-api-rust') != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist/parity
-          failures=0
-          for suite in e09_raster_catalog e09_raster_content e10_3d_reads e10_cad_documents e10_model_download e10_scene_writes e12_catalog e12_profiles e13_packages e13_download; do
-            if ! uv run --project apps/api python "tests/rust-parity/$suite.py" \
-              --candidate target/debug/openvietgis-api-rust 2>&1 | tee "dist/parity/$suite.log"; then
-              failures=$((failures + 1))
-            fi
-          done
-          test "$failures" -eq 0
-
-      - name: Record PostGIS version
-        if: always()
-        run: |
-          mkdir -p dist/parity
-          docker compose -f infra/dev/compose.yaml exec -T postgres-test \
-            psql -U openvietgis -d openvietgis_test -Atc "SELECT version(), PostGIS_Full_Version()" \
-            > dist/parity/postgis-version.txt 2>&1 || true
-
-      - name: Upload parity output
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: postgis-parity
-          path: dist/parity/
-          if-no-files-found: warn
+          cargo test --locked --manifest-path crates/ovg-raster-worker/Cargo.toml
 
   security-audit:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -441,78 +164,3 @@ jobs:
           name: cargo-audit
           path: dist/audit/
           if-no-files-found: warn
-
-  qgis-reference:
-    needs: processing-preflight
-    # Independent engine reference; not an interactive Desktop acceptance.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Generate immutable synthetic fixtures
-        run: |
-          set -euo pipefail
-          mkdir -p dist/qgis-reference
-          python3 fixtures/qgis-parity/generate.py --out dist/qgis-reference/fixtures
-          (cd dist/qgis-reference/fixtures && sha256sum -c SHA256SUMS.txt)
-          git rev-parse HEAD > dist/qgis-reference/candidate-sha.txt
-      - name: Run pinned QGIS 3.44 engine reference
-        run: |
-          set -euo pipefail
-          image=qgis/qgis:3.44.16-noble@sha256:ddb8e114854ddeae75923a10e807aebe6895a144f1c9504416f4cc7bf813e07c
-          docker pull "$image"
-          docker image inspect "$image" --format '{{json .RepoDigests}}' > dist/qgis-reference/image-digests.json
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
-            --env HOME=/tmp --env QT_QPA_PLATFORM=offscreen --env PROJ_NETWORK=OFF \
-            --env PYTHONDONTWRITEBYTECODE=1 --env QGIS_CUSTOM_CONFIG_PATH=/tmp/qgis-profile \
-            --mount "type=bind,source=$PWD/fixtures/qgis-parity,target=/oracle,readonly" \
-            --mount "type=bind,source=$PWD/dist/qgis-reference/fixtures,target=/evidence/fixtures,readonly" \
-            --mount "type=bind,source=$PWD/dist/qgis-reference,target=/evidence" \
-            --entrypoint /usr/bin/python3 "$image" /oracle/qgis_oracle.py \
-              --fixtures /evidence/fixtures --out /evidence/reference
-      - name: QGIS reference artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: spec065-qgis-reference
-          path: dist/qgis-reference/
-          if-no-files-found: error
-          retention-days: 14
-
-  spec065-processing-comparison:
-    needs: [qgis-reference, postgis-parity]
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (startsWith(github.head_ref, '065-') || startsWith(github.ref_name, '065-') || github.head_ref == '066-t039-integrated-qualification' || github.ref_name == '066-t039-integrated-qualification') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: spec065-qgis-reference
-          path: dist/qgis-reference
-      - uses: actions/download-artifact@v4
-        with:
-          name: postgis-parity
-          path: dist/parity
-      - name: Compare the same commit and measured fixture
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s fixtures/qgis-parity -p test_compare_processing.py
-          python3 fixtures/qgis-parity/compare_processing.py \
-            --qgis dist/qgis-reference --rust dist/parity/spec065 \
-            | tee dist/spec065-processing-comparison.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: spec065-processing-comparison
-          path: dist/spec065-processing-comparison.json
-          if-no-files-found: error

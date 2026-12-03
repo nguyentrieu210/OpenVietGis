@@ -1,10 +1,13 @@
 //! Restricted HTTPS transport, port of `external_provider_transport.py`:
 //! HTTPS GET only, every DNS answer public, one pinned IPv4 address, no
 //! redirects/proxies/credentials/retries, absolute deadline, bounded body,
-//! expected media type and exact immutable range semantics.
+//! expected media type and exact immutable range semantics. Unlike the
+//! reference, requests of one proof share the vetted pin and its connection
+//! (`Session`).
 use super::{unavailable, urlsplit, Fail, Media, RangeResponse};
 use crate::connectors::provider_policy::{strong_etag, CogRange, CogResponseHeaders};
 use reqwest::header::{HeaderMap, HeaderName};
+use std::cell::OnceCell;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -306,6 +309,50 @@ async fn resolve(host: &str, deadline: Instant) -> Option<Ipv4Addr> {
     pick_public_ipv4(&addresses)
 }
 
+/// Per-proof transport state: the first request vets the DNS answers and pins
+/// one address; later requests of the same proof to that host (GetMap after
+/// capabilities, COG ranges) reuse that pin and its TLS connection instead of
+/// resolving and handshaking again. Never shared between proofs.
+#[derive(Default)]
+pub(crate) struct Session(OnceCell<Pinned>);
+
+#[derive(Clone)]
+struct Pinned {
+    host: String,
+    address: SocketAddr,
+    client: reqwest::Client,
+}
+
+impl Session {
+    async fn pin(&self, host: &str, deadline: Instant) -> Option<Pinned> {
+        if let Some(pinned) = self.0.get().filter(|p| p.host == host) {
+            return Some(pinned.clone());
+        }
+        let address = SocketAddr::new(IpAddr::V4(resolve(host, deadline).await?), 443);
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            // Never decode bodies: size/identity checks apply to wire bytes, even
+            // if another crate later enables reqwest's compression features.
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .http1_only()
+            .pool_max_idle_per_host(1)
+            .resolve(host, address)
+            .build()
+            .ok()?;
+        let pinned = Pinned {
+            host: host.to_owned(),
+            address,
+            client,
+        };
+        let _ = self.0.set(pinned.clone());
+        Some(pinned)
+    }
+}
+
 /// Would the URL parser change the path or query the reference sends verbatim?
 fn reencoded(parsed: &reqwest::Url, split: &super::Split<'_>) -> bool {
     parsed.path() != split.path
@@ -313,6 +360,7 @@ fn reencoded(parsed: &reqwest::Url, split: &super::Split<'_>) -> bool {
 }
 
 async fn fetch_response(
+    session: &Session,
     url: &str,
     media: Media,
     limit: usize,
@@ -333,8 +381,11 @@ async fn fetch_response(
     }
     let _slot = REQUEST_SLOTS.try_acquire().map_err(|_| unavailable())?;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-    let address = resolve(&host, deadline).await.ok_or_else(unavailable)?;
-    let pinned = SocketAddr::new(IpAddr::V4(address), 443);
+    let Pinned {
+        address: pinned,
+        client,
+        ..
+    } = session.pin(&host, deadline).await.ok_or_else(unavailable)?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(unavailable());
@@ -370,27 +421,11 @@ async fn fetch_response(
         )
         .await;
     }
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        // Never decode bodies: size/identity checks apply to wire bytes, even
-        // if another crate later enables reqwest's compression features.
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        .http1_only()
-        .pool_max_idle_per_host(0)
-        .connect_timeout(remaining)
-        .timeout(remaining)
-        .resolve(&host, pinned)
-        .build()
-        .map_err(|_| unavailable())?;
     let mut request = client
         .get(parsed)
+        .timeout(remaining)
         .header("Accept", media_types(media).join(", "))
         .header("Accept-Encoding", "identity")
-        .header("Connection", "close")
         .header("User-Agent", "OpenVietGIS-restricted-provider/1");
     if media == Media::Tiff {
         request = match advanced {
@@ -419,7 +454,8 @@ async fn fetch_response(
         advanced,
     )
     .map_err(|_| unavailable())?;
-    let mut payload = Vec::new();
+    // `check_headers` already refused a declared length above `limit`.
+    let mut payload = Vec::with_capacity(checked.declared.unwrap_or(0) as usize);
     while let Some(chunk) = timeout_at(deadline, response.chunk())
         .await
         .map_err(|_| unavailable())?
@@ -440,14 +476,27 @@ async fn fetch_response(
 }
 
 /// `fetch_provider_bytes`; called from a blocking worker thread.
-pub(crate) fn fetch_bytes(url: &str, media: Media, limit: usize) -> Result<Vec<u8>, Fail> {
+pub(crate) fn fetch_bytes(
+    session: &Session,
+    url: &str,
+    media: Media,
+    limit: usize,
+) -> Result<Vec<u8>, Fail> {
     tokio::runtime::Handle::current()
-        .block_on(fetch_response(url, media, limit, None, REQUEST_SECONDS))
+        .block_on(fetch_response(
+            session,
+            url,
+            media,
+            limit,
+            None,
+            REQUEST_SECONDS,
+        ))
         .map(|(payload, _)| payload)
 }
 
 /// `fetch_provider_range`; called from a blocking worker thread.
 pub(crate) fn fetch_range(
+    session: &Session,
     url: &str,
     first: u64,
     last: u64,
@@ -464,6 +513,7 @@ pub(crate) fn fetch_range(
         total,
     };
     let (data, range) = tokio::runtime::Handle::current().block_on(fetch_response(
+        session,
         url,
         Media::Tiff,
         limit,
@@ -658,10 +708,12 @@ mod tests {
             .unwrap();
         let (plain, unpinnable, range) = runtime.block_on(async {
             tokio::task::spawn_blocking(|| {
+                let session = Session::default();
                 (
-                    fetch_bytes("http://maps.example.org/a", Media::Png, 10),
-                    fetch_bytes("https://localhost/a", Media::Png, 10),
+                    fetch_bytes(&session, "http://maps.example.org/a", Media::Png, 10),
+                    fetch_bytes(&session, "https://localhost/a", Media::Png, 10),
                     fetch_range(
+                        &session,
                         "https://maps.example.org/a",
                         0,
                         9,

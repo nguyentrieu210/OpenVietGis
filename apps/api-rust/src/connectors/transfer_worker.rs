@@ -112,9 +112,7 @@ fn execute(dir: &Path) -> Result<(), WorkerError> {
         }
         Request::ExportPlacedCad(request) => {
             let (meta, payload) = request.run(&read_cad_input(dir, "upload")?)?;
-            if meta["requires_format_adapter"] != true {
-                std::fs::write(dir.join("draft.dxf"), payload)?;
-            }
+            std::fs::write(dir.join("draft.dxf"), payload)?;
             let mut writer = BufWriter::new(File::create(output)?);
             serde_json::to_writer(&mut writer, &meta)?;
             writer.flush()?;
@@ -275,7 +273,7 @@ async fn invoke(
 pub(crate) async fn run_cad_draft(
     original: &[u8],
     req: Value,
-) -> Result<Option<(Value, Vec<u8>)>, WorkerError> {
+) -> Result<(Value, Vec<u8>), WorkerError> {
     if original.is_empty() || original.len() > 25 * 1024 * 1024 {
         return Err(WorkerError::coded(
             "CAD_FILE_LIMIT",
@@ -284,9 +282,6 @@ pub(crate) async fn run_cad_draft(
     }
     let work = invoke_files(req, Some(original), None).await?;
     let meta: Value = serde_json::from_slice(&read_output(&work, "result", 64 * 1024).await?)?;
-    if meta == serde_json::json!({"requires_format_adapter":true}) {
-        return Ok(None);
-    }
     let payload = read_output(&work, "draft.dxf", 25 * 1024 * 1024).await?;
     let digest = hex::encode(Sha256::digest(&payload));
     if meta["ok"] != true
@@ -299,7 +294,7 @@ pub(crate) async fn run_cad_draft(
     {
         return Err(WorkerError::internal("Invalid CAD draft artifact report"));
     }
-    Ok(Some((meta, payload)))
+    Ok((meta, payload))
 }
 
 pub(crate) struct ExportArtifact {

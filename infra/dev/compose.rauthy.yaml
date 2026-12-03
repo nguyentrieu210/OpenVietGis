@@ -1,21 +1,56 @@
-# Rust-native identity runtime. Do not mount any existing Keycloak/Kanidm data.
-# Generate config.toml with the pinned Rauthy CLI; use trusted TLS and explicit
-# client/callback configuration. No LOCAL_TEST or shared demo credentials.
+# Rauthy 0.38 identity runtime (SPEC 085 C5 replacement for Keycloak; no issuer is switched here).
+# Never mount existing Keycloak/Kanidm data. No LOCAL_TEST or shared demo credentials.
+#
+# First start:
+#   1. Copy rauthy/.env.example to rauthy/.env (gitignored) and fill in the secrets.
+#   2. Set OVG_RAUTHY_TLS_DIR (tls.crt: leaf for localhost plus chain; tls.key) and
+#      OVG_RAUTHY_038_DATA_DIR (empty private directory). Both must be accessible to UID 10001.
+#   3. pnpm dev:identity:rauthy
+#   4. Within 1h of the first start, read the generated API client secret:
+#      docker compose -f infra/dev/compose.yaml -f infra/dev/compose.rauthy.yaml exec rauthy \
+#        /app/rauthy bootstrap get --kind client --id openvietgis --field secret --format raw
+#   Registration and recovery mail: http://127.0.0.1:18025
+#
+# API side (secret from step 4; keep it out of Git). Issuer keeps its final slash:
+#   OPENVIETGIS_OIDC_PROVIDERS={"rauthy":{"issuer":"https://localhost:18443/auth/v1/",
+#     "display_name":"Rauthy","client_id":"openvietgis","client_secret":"...",
+#     "development_loopback_ca_file":"/path/to/ca.pem","require_existing_link":true}}
+#   require_existing_link=true is for copied users; use false only on a disposable database.
+#
+# Upgrade from 0.37: stop every node, back up config, TLS, keys and data, then point
+# OVG_RAUTHY_038_DATA_DIR at a writable COPY and keep the old ENC_KEYS. Startup migrates the copy
+# and the client bootstrap below is applied to it.
+# Rollback: stop 0.38, set OVG_RAUTHY_IMAGE to the previously pinned image and
+# OVG_RAUTHY_CONFIG_FILE to its old config, and use a fresh copy of the untouched backup.
 services:
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.0@sha256:decf4815b13a253221000ad640e80ed2ccdecae6168e1a4a33666f37d0b9f2e5
+    image: ${OVG_RAUTHY_IMAGE:-ghcr.io/sebadob/rauthy:0.38.0@sha256:decf4815b13a253221000ad640e80ed2ccdecae6168e1a4a33666f37d0b9f2e5}
     restart: unless-stopped
+    # Lets Hiqlite close its database cleanly, so a stopped data directory is safe to copy.
+    stop_grace_period: 30s
     user: "10001:10001"
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    depends_on:
+      - rauthy-mail
+    env_file:
+      # Optional so that an operator-owned config.toml with its own secrets keeps working.
+      - path: ${OVG_RAUTHY_ENV_FILE:-./rauthy/.env}
+        required: false
     ports:
       - "127.0.0.1:18443:8443"
     volumes:
       - type: bind
-        source: ${OVG_RAUTHY_CONFIG_FILE:?set path to generated Rauthy config.toml}
+        source: ${OVG_RAUTHY_CONFIG_FILE:-./rauthy/config.toml}
         target: /app/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OVG_RAUTHY_BOOTSTRAP_DIR:-./rauthy/bootstrap}
+        target: /app/bootstrap
         read_only: true
         bind:
           create_host_path: false
@@ -30,3 +65,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+  # Local mail sink for registration, e-mail verification and password recovery. Dev only.
+  rauthy-mail:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:18025:8025"

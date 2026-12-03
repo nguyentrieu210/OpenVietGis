@@ -12,7 +12,7 @@
 
 mod support;
 
-use support::{exists, npm_script, npm_script_names, ops_in, read, root, urlsplit, yaml, yaml_top, Y};
+use support::{exists, npm_script, npm_script_names, ops_in, read, root, yaml_top, Y};
 
 const SUBCOMMAND_SCRIPTS: [(&str, &str); 4] = [
     ("validate:contracts", "check-contracts"),
@@ -57,16 +57,11 @@ fn root_validation_manifest_contains_all_mandatory_categories() {
         "validate:scope",
         "validate:arch",
         "validate:docs",
-        "validate:integration",
         "validate:e2e",
         "validate:e2e:bootstrap",
     ] {
         assert!(scripts.iter().any(|name| name == category), "{category}");
         assert!(validate.contains(category), "{category} not in validate");
-    }
-    // `validate:py` is retired with the Python gates; while it still exists it must stay mandatory.
-    if scripts.iter().any(|name| name == "validate:py") {
-        assert!(validate.contains("validate:py"));
     }
     // Python: "tools/check_tenant_timing.py" in scripts["validate"]; now through ovg-ops.
     assert!(invokes_ovg_ops(&validate.replace(" && ", "\n"), "check-tenant-timing"));
@@ -88,89 +83,6 @@ fn gate_scripts_run_through_ovg_ops_not_python_paths() {
             assert!(!text.contains(retired), "{name} still runs {retired}");
         }
     }
-}
-
-#[test]
-fn ci_uses_the_dedicated_database_and_reference_identity_fixture() {
-    let jobs = yaml_top(".github/workflows/ci.yml", "jobs");
-    let job = &jobs["validate"];
-    let env = &job["env"];
-    let owner = urlsplit(env["OPENVIETGIS_MIGRATION_DATABASE_URL"].s());
-    let runtime = urlsplit(env["OPENVIETGIS_RUNTIME_DATABASE_URL"].s());
-
-    assert_eq!(env["OPENVIETGIS_ENVIRONMENT"].s(), "test");
-    assert_eq!(
-        env["OPENVIETGIS_TEST_DATABASE_URL"].s(),
-        env["OPENVIETGIS_MIGRATION_DATABASE_URL"].s()
-    );
-    assert_eq!(
-        env["OPENVIETGIS_DATABASE_URL"].s(),
-        env["OPENVIETGIS_TEST_DATABASE_URL"].s()
-    );
-    assert_eq!(owner.hostname, "127.0.0.1");
-    assert_eq!(runtime.hostname, "127.0.0.1");
-    assert_eq!((owner.port, runtime.port), (Some(54330), Some(54330)));
-    assert_eq!(owner.path, "/openvietgis_test");
-    assert_eq!(runtime.path, "/openvietgis_test");
-    assert_eq!(owner.username, "openvietgis");
-    assert_eq!(runtime.username, "openvietgis_runtime");
-
-    let compose = yaml("infra/dev/compose.yaml");
-    let database = &compose["services"]["postgres-test"];
-    assert_eq!(database["environment"]["POSTGRES_DB"].s(), "openvietgis_test");
-    assert_eq!(database["ports"].strs(), vec!["127.0.0.1:54330:5432"]);
-    assert!(database["volumes"]
-        .strs()
-        .iter()
-        .any(|volume| volume.contains("001-runtime-role.sql")));
-
-    let identity = &yaml("infra/dev/compose.identity.yaml")["services"]["keycloak"];
-    assert_eq!(identity["ports"].strs(), vec!["127.0.0.1:18080:8080"]);
-    assert_eq!(identity["environment"]["KC_HEALTH_ENABLED"].s(), "true");
-    assert!(identity["command"].strs().contains(&"--import-realm"));
-    assert!(identity["volumes"]
-        .strs()
-        .iter()
-        .any(|volume| volume.contains("realm-openvietgis.json")));
-
-    let commands = job.run_commands();
-    let position = |predicate: &dyn Fn(&str) -> bool, what: &str| {
-        commands
-            .iter()
-            .position(|command| predicate(command))
-            .unwrap_or_else(|| panic!("no validate step: {what}"))
-    };
-    let start = position(&|c| c.contains("up --detach --wait"), "compose up");
-    assert!(commands[start].trim_end().ends_with("postgres-test keycloak"));
-    assert!(commands[start]
-        .contains("-f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml"));
-    let realm = position(
-        &|c| c.contains("/.well-known/openid-configuration"),
-        "realm discovery",
-    );
-    // The migration step is found by its (runtime-neutral) name, not by Python module text.
-    let migration_run = job["steps"]
-        .seq()
-        .iter()
-        .find(|step| step.get("name").is_some_and(|n| n.s().contains("migrations")))
-        .and_then(|step| step.get("run"))
-        .map(|run| run.s().to_owned())
-        .expect("a validate step applying migrations");
-    let migration = position(&|c| c == migration_run, "migrations");
-    let frontend_validation = position(&|c| c.trim() == "pnpm validate", "pnpm validate");
-    assert!(start < realm && realm < migration);
-    assert!(migration < frontend_validation);
-    assert!(commands.iter().any(|c| c.trim() == "pnpm install --frozen-lockfile"));
-    let timing = position(
-        &|c| invokes_ovg_ops(c, "check-tenant-timing"),
-        "ovg-ops check-tenant-timing",
-    );
-    assert!(frontend_validation < timing);
-    let scan = position(
-        &|c| invokes_ovg_ops(c, "check-secret-surfaces"),
-        "ovg-ops check-secret-surfaces",
-    );
-    assert!(frontend_validation < scan);
 }
 
 #[test]
@@ -205,11 +117,6 @@ fn backend_ci_is_independent_of_javascript_dependency_install() {
         );
     }
     assert!(all_commands.contains("up --detach --wait"));
-    assert!(backend["steps"].seq().iter().any(|step| {
-        step.get("env")
-            .and_then(|env| env.get("OPENVIETGIS_LIVE_OIDC"))
-            .is_some_and(|value| value.s() == "1")
-    }));
 
     let workflow = read(".github/workflows/ci.yml");
     for retired in RETIRED_SCRIPT_PATHS {

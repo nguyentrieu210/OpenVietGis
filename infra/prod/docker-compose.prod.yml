@@ -8,9 +8,18 @@ x-app-environment: &app-environment
   OPENVIETGIS_SESSION_COOKIE_SECURE: "true"
   OPENVIETGIS_WEB_BASE_URL: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
   OPENVIETGIS_API_PUBLIC_BASE_URL: ${PUBLIC_HTTPS_ORIGIN:?set PUBLIC_HTTPS_ORIGIN}
-  OPENVIETGIS_OIDC_PROVIDERS: ${OIDC_PROVIDERS_JSON:?configure independent HTTPS OIDC provider}
+  OPENVIETGIS_OIDC_PROVIDERS: ${OIDC_PROVIDERS_JSON:?configure the HTTPS Rauthy provider}
   OPENVIETGIS_ARTIFACT_STORE_DIR: /var/lib/openvietgis/artifacts
   OPENVIETGIS_INVITATION_WEB_PATH: /app
+
+# `full` keeps the house-numbering routes whose schema the migrate job applies.
+# OVG_RUST_FEATURES is empty unless an operator opts into a performance candidate.
+x-api-build: &api-build
+  context: ../..
+  dockerfile: infra/rust-platform/Dockerfile.api-rust
+  args:
+    OVG_RUST_PROFILE: full
+    OVG_RUST_FEATURES: ${OVG_RUST_FEATURES:-}
 
 services:
   postgres:
@@ -33,12 +42,9 @@ services:
       retries: 10
 
   # SPEC 085 native runtime (UNVERIFIED): one Rust image serves the API and runs ovg-migrate.
-  # Only the owner migration URL reaches the migrate job. The pre-085 FastAPI/alembic stack is
-  # recoverable from backup/085-before-python-retirement-20261202.
+  # Only the owner migration URL reaches the migrate job.
   migrate:
-    build:
-      context: ../..
-      dockerfile: infra/rust-platform/Dockerfile.api-rust
+    build: *api-build
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,9 +58,7 @@ services:
     restart: "no"
 
   api:
-    build:
-      context: ../..
-      dockerfile: infra/rust-platform/Dockerfile.api-rust
+    build: *api-build
     restart: unless-stopped
     depends_on:
       postgres:
@@ -63,7 +67,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *app-environment
-      OPENVIETGIS_BIND_ADDR: 0.0.0.0:8080
+      OPENVIETGIS_BIND_ADDR: 0.0.0.0:8000
       # Only the web proxy on the fixed compose subnet may set forwarded-proxy headers.
       OPENVIETGIS_TRUSTED_PROXIES: "127.0.0.1,172.29.86.0/24"
       OPENVIETGIS_DATABASE_URL: ${RUST_RUNTIME_DATABASE_URL:?set RUST_RUNTIME_DATABASE_URL}

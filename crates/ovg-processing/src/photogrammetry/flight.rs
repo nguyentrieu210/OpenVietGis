@@ -285,7 +285,8 @@ fn prepare_with_cuda(
             input_bytes: bytes,
         })
     };
-    progress(Stage::Sparse, 0, 1);
+    // Extraction, matching and mapping; each engine reports finished steps.
+    progress(Stage::Sparse, 0, 3);
     if let Some(cuda) = cuda {
         let budget = plan.admission.budget;
         let l = limits()?;
@@ -305,21 +306,33 @@ fn prepare_with_cuda(
                 max_abs_coordinate: 1e7,
             },
         };
-        super::cuda_candidate::run_sparse(root, &config, &input, &policy, stop)
-            .map_err(|error| match error {
-                super::cuda_candidate::Error::Cancelled => Error::Cancelled,
-                super::cuda_candidate::Error::Unsupported => Error::Unsupported,
-                error => Error::SparseCuda(error),
-            })?;
+        super::cuda_candidate::run_sparse(root, &config, &input, &policy, stop, |n, t| {
+            progress(Stage::Sparse, n, t)
+        })
+        .map_err(|error| match error {
+            super::cuda_candidate::Error::Cancelled => Error::Cancelled,
+            super::cuda_candidate::Error::Unsupported => Error::Unsupported,
+            error => Error::SparseCuda(error),
+        })?;
     } else {
-        local_worker::sparse(root, pack, &plan.sparse, limits()?, &input, stop)
-            .map_err(Error::Worker)?;
+        local_worker::sparse(root, pack, &plan.sparse, limits()?, &input, stop, |n, t| {
+            progress(Stage::Sparse, n, t)
+        })
+        .map_err(Error::Worker)?;
     }
     let index = model_index(root)?;
-    progress(Stage::Undistort, 0, 1);
-    let model =
-        local_worker::prepare_ortho(root, pack, &plan.sparse, limits()?, &input, index, stop)
-            .map_err(Error::Worker)?;
+    progress(Stage::Undistort, 0, 2);
+    let model = local_worker::prepare_ortho(
+        root,
+        pack,
+        &plan.sparse,
+        limits()?,
+        &input,
+        index,
+        stop,
+        |n, t| progress(Stage::Undistort, n, t),
+    )
+    .map_err(Error::Worker)?;
     let registered = model.views.len();
     if registered * 100 < paths.len() * 95 {
         return Err(Error::Registration);
@@ -1012,7 +1025,8 @@ pub fn reconstruct_dense(
         gpu_index: Some(0),
         pairing: flight.plan.sparse.pairing.clone(),
     };
-    progress(Stage::Dense, 0, 1);
+    // Depth maps and fusion; the provider reports finished steps.
+    progress(Stage::Dense, 0, 2);
     let cloud = super::cuda_candidate::run_prepared(
         worker,
         &cfg,
@@ -1021,6 +1035,7 @@ pub fn reconstruct_dense(
         gpu,
         &names,
         || cancel.load(Ordering::Acquire),
+        |n, t| progress(Stage::Dense, n, t),
     )
     .map_err(Error::Dense)?;
     // Recheck the worker input snapshot before trusting its output frame.

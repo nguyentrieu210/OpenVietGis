@@ -85,14 +85,6 @@ jobs:
           toolchain: 1.89.0
       - uses: Swatinem/rust-cache@v2
 
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-          enable-cache: true
-
-      - name: Install Python dependencies
-        run: uv sync --project apps/api --frozen
-
       - uses: actions/download-artifact@v4
         with:
           name: native-api-${{ github.sha }}
@@ -104,55 +96,32 @@ jobs:
           echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
-      - name: Install system GDAL runtime for raster fixtures
+      - name: Install system GDAL runtime for the native binaries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gdal-bin python3-gdal python3-numpy
-          /usr/bin/python3 -c "from osgeo import gdal, osr; import numpy; print(gdal.VersionInfo())"
+          sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
 
-      - name: Validate Python, contracts, scope, architecture and docs
+      - name: Validate contracts, scope, architecture and docs
         run: |
-          uv run --project apps/api ruff check apps/api tools tests
-          uv run --project apps/api mypy apps/api/openvietgis_api
-          uv run --project apps/api pytest apps/api/tests/unit apps/api/tests/contract tools/tests --show-capture=no
           cargo run --locked -q -p ovg-ops -- check-contracts
           cargo run --locked -q -p ovg-ops -- check-scope
           cargo run --locked -q -p ovg-ops -- check-architecture
           cargo run --locked -q -p ovg-ops -- check-docs
 
-      - name: Start dedicated test database and reference identity provider
-        run: >-
-          docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml
-          up --detach --wait --wait-timeout 180 postgres-test keycloak
+      - name: Start dedicated test database
+        run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
 
       - name: Record observed spatial test image
         run: |
-          spatial_test_container="$(docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml ps -q postgres-test)"
+          spatial_test_container="$(docker compose -f infra/dev/compose.yaml ps -q postgres-test)"
           spatial_test_image="$(docker inspect --format '{{.Image}}' "$spatial_test_container")"
           spatial_test_digest="$(docker image inspect --format '{{join .RepoDigests ","}}' "$spatial_test_image")"
           echo "OPENVIETGIS_TEST_DATABASE_IMAGE_DIGEST=$spatial_test_digest" >> "$GITHUB_ENV"
           echo "Observed spatial test image: $spatial_test_image $spatial_test_digest"
 
-      - name: Verify reference realm discovery before browser tests
-        run: >-
-          curl --fail --silent --show-error --output /dev/null --max-time 10
-          http://127.0.0.1:18080/realms/openvietgis/.well-known/openid-configuration
-
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
           cargo run --locked -q -p ovg-ops -- run-with-test-database --probe-runtime
-
-      - name: Validate restricted-runtime integration, migration and performance
-        run: >-
-          cargo run --locked -q -p ovg-ops -- run-with-test-database
-          uv run --project apps/api --frozen python -m pytest apps/api/tests/integration apps/api/tests/performance tests/modules --show-capture=no
-
-      - name: Verify live synthetic Keycloak OIDC code and PKCE
-        env:
-          OPENVIETGIS_LIVE_OIDC: "1"
-        run: >-
-          cargo run --locked -q -p ovg-ops -- run-with-test-database
-          uv run --project apps/api --frozen python -m pytest apps/api/tests/integration/identity/test_live_keycloak_oidc.py --show-capture=no
 
   validate:
     needs: native-api
@@ -186,16 +155,8 @@ jobs:
           node-version: "26"
           cache: pnpm
 
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.13"
-          enable-cache: true
-
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Install Python dependencies
-        run: uv sync --project apps/api --frozen
 
       - uses: actions/download-artifact@v4
         with:
@@ -208,32 +169,24 @@ jobs:
           echo "OVG_RASTER_WORKER=$PWD/target/debug/ovg-raster-worker" >> "$GITHUB_ENV"
           (cd target/debug && sha256sum --check openvietgis-api-rust.sha256)
 
-      - name: Install system GDAL runtime for raster fixtures
+      - name: Install system GDAL runtime for the native binaries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gdal-bin python3-gdal python3-numpy
-          /usr/bin/python3 -c "from osgeo import gdal, osr; import numpy; print(gdal.VersionInfo())"
+          sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
 
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Start dedicated test database and reference identity provider
-        run: >-
-          docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml
-          up --detach --wait --wait-timeout 180 postgres-test keycloak
+      - name: Start dedicated test database
+        run: docker compose -f infra/dev/compose.yaml up --detach --wait --wait-timeout 180 postgres-test
 
       - name: Record observed spatial test image
         run: |
-          spatial_test_container="$(docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml ps -q postgres-test)"
+          spatial_test_container="$(docker compose -f infra/dev/compose.yaml ps -q postgres-test)"
           spatial_test_image="$(docker inspect --format '{{.Image}}' "$spatial_test_container")"
           spatial_test_digest="$(docker image inspect --format '{{join .RepoDigests ","}}' "$spatial_test_image")"
           echo "OPENVIETGIS_TEST_DATABASE_IMAGE_DIGEST=$spatial_test_digest" >> "$GITHUB_ENV"
           echo "Observed spatial test image: $spatial_test_image $spatial_test_digest"
-
-      - name: Verify reference realm discovery before browser tests
-        run: >-
-          curl --fail --silent --show-error --output /dev/null --max-time 10
-          http://127.0.0.1:18080/realms/openvietgis/.well-known/openid-configuration
 
       - name: Apply guarded migrations and verify restricted runtime role
         run: >-
@@ -268,8 +221,7 @@ jobs:
 
       - name: Test MCP contracts and ticket lifecycle
         if: ${{ !inputs.browser_only }}
-        working-directory: apps/mcp
-        run: cargo test --locked --manifest-path ../mcp-rust/Cargo.toml
+        run: cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml
 
       - name: Run focused browser diagnosis
         if: ${{ inputs.browser_only }}
@@ -278,9 +230,7 @@ jobs:
           pnpm validate:e2e:bootstrap
 
       - name: Scan explicit synthetic test evidence
-        run: |
-          docker compose -f infra/dev/compose.yaml -f infra/dev/compose.identity.yaml logs --no-color keycloak > dist/security-evidence/keycloak.log
-          cargo run --locked -q -p ovg-ops -- check-secret-surfaces dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json dist/security-evidence/keycloak.log
+        run: cargo run --locked -q -p ovg-ops -- check-secret-surfaces dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
 
       - name: Verify measured tenant timing evidence
         run: cargo run --locked -q -p ovg-ops -- check-tenant-timing dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
