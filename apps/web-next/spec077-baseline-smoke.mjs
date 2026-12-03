@@ -64,7 +64,7 @@ try{
  console.log("PASS account preferences persistence and shared CRS search");
  const command=async(t)=>{const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill(t);await input.press("Enter")};
  await command("ATTR");
- const table=page.getByRole("region",{name:"Bảng thuộc tính",exact:true});await table.waitFor();
+ const table=page.locator("section[aria-label=\"Bảng thuộc tính\"]");await table.waitFor();
  await table.getByLabel("Layer bảng thuộc tính").selectOption("layer1");
  const tableRows=table.locator("tbody tr.live-table-row");
  await tableRows.first().waitFor();
@@ -93,6 +93,7 @@ try{
   const panel=controls.getByLabel("Khung làm việc",{exact:true});
   const selectPanel=async(id)=>{await openLayout();await panel.selectOption(id)};
   const workspaceSettings=controls.getByText("Không gian làm việc",{exact:true});
+  const savedLayout=controls.locator("label").filter({has:page.getByLabel("Bố cục đã lưu",{exact:true})});
   await selectPanel("layers");await layoutAction("Gom tab");
   await selectPanel("map");await layoutAction("Mở khung");
   await selectPanel("layers");await layoutAction("Gắn phải");
@@ -142,15 +143,15 @@ try{
   await openLayout();await workspaceSettings.click();
   await controls.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục kiểm thử");
   await layoutButton("Nhân bản").click();
-  assert.equal(await controls.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục kiểm thử");
+  await savedLayout.getByText("Bố cục kiểm thử",{exact:true}).waitFor();
   assert.ok(await original.evaluate(el=>el.isConnected&&el===document.querySelector(".maplibregl-canvas")),"Duplicating the workspace must retain its map renderer");
   await page.reload({waitUntil:"domcontentloaded"});
   await page.getByText(/200 đang hiển thị/).waitFor({timeout:30000});
   await openLayout();await workspaceSettings.click();
-  assert.equal(await controls.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục kiểm thử");
+  await savedLayout.getByText("Bố cục kiểm thử",{exact:true}).waitFor();
   await controls.getByRole("textbox",{name:"Tên bố cục",exact:true}).fill("Bố cục đổi tên");
   await layoutButton("Đổi tên").click();
-  assert.equal(await controls.getByLabel("Bố cục đã lưu").locator("option:checked").innerText(),"Bố cục đổi tên");
+  await savedLayout.getByText("Bố cục đổi tên",{exact:true}).waitFor();
   await workspaceSettings.click();
   console.log("PASS named workspace duplicate, reload and rename");
   await layoutAction("Tổng quan");
@@ -174,7 +175,7 @@ try{
   await page.keyboard.press("Escape");
   console.log("PASS portable layout file export");
 
-  const modes=page.getByRole("group",{name:"Không gian làm việc"});
+  const modes=page.getByRole("navigation",{name:"Phân hệ nghiệp vụ"});
   await modes.getByRole("button",{name:"CAD",exact:true}).click();
   const cad=page.getByTestId("cad-dockview");
   await cad.getByTestId("cad-dock-drawing").waitFor();

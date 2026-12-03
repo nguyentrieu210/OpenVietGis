@@ -34,11 +34,7 @@ pub(super) fn read_json<T: DeserializeOwned>(path: &OsString) -> CliResult<(T, S
 }
 
 /// Who ran the tool: the operator user ID alone is self-declared.
-pub(super) fn execution(
-    tool: &str,
-    action: &str,
-    input_sha256: Option<&str>,
-) -> serde_json::Value {
+pub(super) fn execution(tool: &str, action: &str, input_sha256: Option<&str>) -> serde_json::Value {
     let var = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok());
     json!({
         "tool": format!("openvietgis-api-rust {tool}"),

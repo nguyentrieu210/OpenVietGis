@@ -390,8 +390,7 @@ pub fn prepare_staged_with_cuda(
         || !root.is_absolute()
         || root.starts_with(input)
         || !super::digest(expected)
-        || count < 2
-        || count > 4096
+        || !(2..=4096).contains(&count)
         || bytes == 0
         || bytes > 8 * hardware::GIB
     {
@@ -535,6 +534,7 @@ impl QualifiedAlignment {
     pub fn vertical_datum(&self) -> &str {
         &self.vertical_datum
     }
+    #[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
     pub(super) fn transform(&self) -> colmap_model::Alignment {
         self.alignment
     }
@@ -946,6 +946,13 @@ pub struct DenseProduct {
     pub cloud: super::fused_ply::Summary,
     pub mosaic: pipeline::ResultSummary,
 }
+fn dense_error(error: super::cuda_candidate::Error) -> Error {
+    match error {
+        super::cuda_candidate::Error::Cancelled => Error::Cancelled,
+        error => Error::Dense(error),
+    }
+}
+
 /// Experimental host-only end-to-end GPU route after GCP qualification.
 /// All three output paths must be fresh, on host-quota-backed private storage.
 /// The caller owns partial-job cleanup. Successful intermediate DSM is retained
@@ -964,6 +971,9 @@ pub fn reconstruct_dense(
     cancel: &AtomicBool,
     mut progress: impl FnMut(Stage, u64, u64),
 ) -> Result<DenseProduct, Error> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
     if !cfg!(target_os = "linux") {
         return Err(Error::Unsupported);
     }
@@ -988,6 +998,9 @@ pub fn reconstruct_dense(
     }
     if model_digest(&flight.root, &flight.model.views, cancel)? != aligned.model_sha256 {
         return Err(Error::Invalid);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
     }
     fs::create_dir(worker)?;
     for n in ["images", "sparse", "dense", "dense/images", "dense/sparse"] {
@@ -1023,7 +1036,7 @@ pub fn reconstruct_dense(
         threads: gpu.threads,
         device: super::Device::Cuda,
         gpu_index: Some(0),
-        pairing: flight.plan.sparse.pairing.clone(),
+        pairing: flight.plan.sparse.pairing,
     };
     // Depth maps and fusion; the provider reports finished steps.
     progress(Stage::Dense, 0, 2);
@@ -1037,7 +1050,7 @@ pub fn reconstruct_dense(
         || cancel.load(Ordering::Acquire),
         |n, t| progress(Stage::Dense, n, t),
     )
-    .map_err(Error::Dense)?;
+    .map_err(dense_error)?;
     // Recheck the worker input snapshot before trusting its output frame.
     for v in &flight.model.views {
         let rel = PathBuf::from("dense/images").join(&v.name);
@@ -1094,6 +1107,9 @@ pub fn reconstruct_clustered_cloud(
     cancel: &AtomicBool,
     mut progress: impl FnMut(Stage, u64, u64),
 ) -> Result<super::cloud_fusion::Receipt, Error> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
     if aligned.model_sha256 != flight.model_sha256
         || gpus.is_empty()
         || gpus.len() > 8
@@ -1176,6 +1192,9 @@ pub fn reconstruct_clustered_cloud(
     if model_digest(&flight.root, &flight.model.views, cancel)? != aligned.model_sha256 {
         return Err(Error::Invalid);
     }
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
     fs::create_dir(work)?;
     let total = clusters.len() as u64;
     let mut inputs = Vec::new();
@@ -1212,7 +1231,7 @@ pub fn reconstruct_clustered_cloud(
                     threads: gpu.threads,
                     device: super::Device::Cuda,
                     gpu_index: Some(0),
-                    pairing: flight.plan.sparse.pairing.clone(),
+                    pairing: flight.plan.sparse.pairing,
                 };
                 handles.push(scope.spawn(move || {
                     let result = super::cuda_candidate::run_prepared_cluster(
@@ -1225,7 +1244,7 @@ pub fn reconstruct_clustered_cloud(
                         cluster,
                         || cancel.load(Ordering::Acquire) || abort.load(Ordering::Acquire),
                     )
-                    .map_err(Error::Dense);
+                    .map_err(dense_error);
                     if result.is_err() {
                         abort.store(true, Ordering::Release);
                     }
@@ -1233,9 +1252,11 @@ pub fn reconstruct_clustered_cloud(
                 }));
             }
             let mut error = None;
+            let mut cancelled = false;
             for h in handles {
                 match h.join() {
                     Ok(Ok(_)) => {}
+                    Ok(Err(Error::Cancelled)) => cancelled = true,
                     Ok(Err(e)) => {
                         abort.store(true, Ordering::Release);
                         if error.is_none() {
@@ -1248,8 +1269,10 @@ pub fn reconstruct_clustered_cloud(
                     }
                 }
             }
+            // Sibling cancellation can finish before the worker that caused it.
             match error {
                 Some(e) => Err(e),
+                None if cancelled => Err(Error::Cancelled),
                 None => Ok(()),
             }
         });

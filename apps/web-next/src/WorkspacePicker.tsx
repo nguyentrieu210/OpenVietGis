@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {Button} from "@openvietgis/ui-react/arco";
 import {GisIcon} from "./GisIcon";
 import {ProjectSwitcherButton} from "./ProjectWorkbenchFrame";
 import {hue,ProjectOpenDialog,type ProjectItem} from "./ProjectOpenDialog";
@@ -9,6 +10,7 @@ type Props={
   loadProjects:(org:string)=>Promise<ProjectItem[]>;
   select:(org:string,project?:string)=>void;
   createOrg:()=>void; createProject:()=>void; permissions:()=>void;
+  openPage?:(to:string)=>void;
 };
 
 function OrganizationProjects(p:Props){
@@ -37,8 +39,13 @@ function OrganizationProjects(p:Props){
   </nav>;
   const footer=current?<button type="button" disabled={!org} onClick={()=>finish(p.permissions)}><GisIcon name="lock" size={14}/> Phân quyền và thành viên</button>
     :<button type="button" onClick={()=>finish(()=>p.select(org))}>Mở tổ chức {orgName}</button>;
+  const navigation=p.openPage&&<nav className="ovg-workspace-navigation" aria-label="Không gian tài khoản">
+    <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/home"))}>Trang chủ</Button>
+    <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/projects"))}>Tất cả dự án</Button>
+    <Button type="text" onClick={()=>finish(()=>p.openPage?.("/app/settings"))}>Cài đặt</Button>
+  </nav>;
   return <ProjectOpenDialog location={orgName} projects={current?p.projects:other?.projects??[]}
-    activeId={current?p.project:undefined} sidebar={sidebar} footer={footer} loading={!current&&!other} error={!current?other?.error:undefined}
+    activeId={current?p.project:undefined} sidebar={sidebar} footer={<>{navigation}{footer}</>} loading={!current&&!other} error={!current?other?.error:undefined}
     onOpen={id=>finish(()=>p.select(org,id))} onClose={close} create={current&&org?()=>finish(p.createProject):undefined}/>;
 }
 

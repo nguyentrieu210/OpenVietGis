@@ -62,7 +62,7 @@ async function withStudio(check){
   const {page}=connection;await connection.browser.contexts()[0].setOffline(true); // only renderer; native HTTPS remains independent
   page.on("dialog",d=>void d.accept().catch(()=>{}));
   await page.locator(".studio-home").waitFor({timeout:20000});
-  await page.keyboard.press("Control+k");
+  await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
   const input=page.getByRole("textbox",{name:"Dòng lệnh GIS"});await input.fill("HELP.DIAGNOSTICS");
   await expect(page.getByRole("listbox",{name:"Lệnh khả dụng"}).getByRole("button",{name:/^HELP\.DIAGNOSTICS /})).toBeEnabled();
   await input.press("Enter");

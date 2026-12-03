@@ -1,5 +1,4 @@
-import {LayerFilter, LayerName, LayerVisibility, ProjectLayerRow, layerSearchText} from "../ProjectLayerTree";
-import {SymbolEditor,SymbolPreview} from "@openvietgis/ui-react/gis";
+import {LayerFilter, LayerName, LayerVisibility, ProjectLayerRow, ProjectLayerWindow, useProjectLayerWindow, layerSearchText, SymbolEditor, SymbolPreview} from "@openvietgis/ui-react/gis";
 import {symbolFor,storedSymbol,presentationSignature} from "./layer-presentation";
 import {Button,Input} from "@openvietgis/ui-react";
 import {GisIcon} from "../GisIcon";
@@ -147,22 +146,21 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
  useEffect(()=>{onLifecycle?.({save:saveDocument,discard:discardDocument});return()=>onLifecycle?.(null)},[onLifecycle,saveDocument,discardDocument]);
  const overlays=ordered.filter(id=>visible.includes(id)).filter(id=>id!==active&&!!handles[id]).map(id=>({id,handle:handles[id]!,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id,style:styleFor(id)}));
  const query=layerSearchText(layerQuery.trim());
- const treeLayers=ordered.map(id=>({id,name:id==="root"?"Lớp mặc định":layers.find(l=>l.id===id)?.name??id})).filter(layer=>layerSearchText(layer.name).includes(query));
+ const layerNames=new Map(layers.map(layer=>[layer.id,layer.name]));
+ const treeLayers=ordered.map(id=>({key:"layer:"+id,id,name:id==="root"?"Lớp mặc định":layerNames.get(id)??id})).filter(layer=>layerSearchText(layer.name).includes(query));
  const treeOrder=treeLayers.map(layer=>layer.id);
- const layerPanel=<div className="ovg-project-layers" aria-label="Quản lý lớp">
-     <strong>Lớp dự án</strong><LayerFilter value={layerQuery} onChange={setLayerQuery}/>
-     <div role="tree" aria-label="Lớp dự án" className="ovg-local-layer-tree">
-       {treeLayers.map(l=><ProjectLayerRow key={l.id} id={l.id} selected={active===l.id} className={active===l.id?"active":""}>
+ const treeRef=useRef<HTMLDivElement>(null);
+ const layerWindow=useProjectLayerWindow(treeRef,treeLayers);
+ const renderLayer=(l:typeof treeLayers[number])=><ProjectLayerRow key={l.id} id={l.id} selected={active===l.id} className={active===l.id?"active":""}>
          <LayerVisibility label={"Hiển thị "+l.name} checked={visible.includes(l.id)} disabled={busy||active===l.id}
            title={active===l.id?"Chọn lớp khác để ẩn lớp đang làm việc":undefined} onChange={()=>void run(()=>toggle(l.id))}/>
          <SymbolPreview family="polygon" style={symbolFor(styleFor(l.id))}/>
          <LayerName id={l.id} name={l.name} order={treeOrder} title={l.name} aria-pressed={active===l.id} aria-disabled={busy}
            onClick={()=>void run(()=>select(l.id))}
-           onNavigate={(next,event)=>{
-             const tree=event.currentTarget.closest('[role="tree"]');
+           onNavigate={next=>{
              void run(async()=>{
                await select(next);
-               tree?.querySelector<HTMLButtonElement>(`[data-layer-id="${CSS.escape(next)}"] .qgis-layer-name`)?.focus();
+               layerWindow.focusLayer(next);
              });
            }}
            onKeyDown={event=>{
@@ -173,7 +171,13 @@ export default function DesktopProject({rootHandle,projectId,mode,onActivity,onL
            }}/>
          <Button disabled={busy||!presentation||l.id===ordered[0]} aria-label={"Đưa lớp "+l.name+" lên"} onClick={()=>move(l.id,-1)}><GisIcon name="up" size={15}/></Button>
          <Button disabled={busy||!presentation||l.id===ordered.at(-1)} aria-label={"Đưa lớp "+l.name+" xuống"} onClick={()=>move(l.id,1)}><GisIcon name="down" size={15}/></Button>
-       </ProjectLayerRow>)}
+       </ProjectLayerRow>;
+ const layerPanel=<div className="ovg-project-layers" aria-label="Quản lý lớp">
+     <strong>Lớp dự án</strong><LayerFilter value={layerQuery} onChange={setLayerQuery}/>
+     <div role="tree" ref={treeRef} aria-label="Lớp dự án" data-windowed={layerWindow.enabled} className="ovg-local-layer-tree">
+       {layerWindow.enabled
+         ? <ProjectLayerWindow rows={treeLayers} virtual={layerWindow.virtual} renderRow={renderLayer}/>
+         : treeLayers.map(renderLayer)}
      </div>
      {treeLayers.length===0&&<p role="status">Không có lớp phù hợp.</p>}
      <Input aria-label="Tên lớp mới" placeholder="Tên lớp mới" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/><Button disabled={busy||mapActivity.busy||mapActivity.dirty||!name.trim()} onClick={()=>void run(create)} variant="primary">Tạo lớp</Button>

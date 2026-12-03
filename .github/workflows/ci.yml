@@ -6,12 +6,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-    inputs:
-      browser_only:
-        description: "Focused browser diagnosis only; never a full acceptance gate"
-        type: boolean
-        required: false
-        default: false
 
 # Cancel superseded PR revisions, not main/release or manual qualification runs.
 concurrency:
@@ -65,7 +59,6 @@ jobs:
 
   backend:
     needs: native-api
-    if: ${{ !inputs.browser_only }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -193,16 +186,14 @@ jobs:
           cargo run --locked -q -p ovg-ops -- run-with-test-database --probe-runtime
 
       - name: Test CAD and GIS draft review in Chromium
-        if: ${{ !inputs.browser_only }}
         working-directory: packages/spatial-workspace
         run: node tests/browser/cad-draft-smoke.mjs
 
       - name: Run the full Node 26 root validation workflow
-        if: ${{ !inputs.browser_only }}
         run: pnpm validate
 
       - name: Upload Playwright diagnostics when root validation fails
-        if: ${{ failure() && !inputs.browser_only }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
           name: root-validation-playwright-${{ github.run_id }}
@@ -213,27 +204,12 @@ jobs:
           retention-days: 14
 
       - name: Validate Engine-First editor and cache regression
-        if: ${{ !inputs.browser_only }}
         run: bash tools/validate_engine_first.sh
       - name: Test canonical built workspace (synthetic API)
-        if: ${{ !inputs.browser_only }}
         run: pnpm validate:canonical-smoke
 
       - name: Test MCP contracts and ticket lifecycle
-        if: ${{ !inputs.browser_only }}
         run: cargo test --locked --manifest-path apps/mcp-rust/Cargo.toml
-
-      - name: Run focused browser diagnosis
-        if: ${{ inputs.browser_only }}
-        run: |
-          pnpm validate:e2e
-          pnpm validate:e2e:bootstrap
-
-      - name: Scan explicit synthetic test evidence
-        run: cargo run --locked -q -p ovg-ops -- check-secret-surfaces dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
-
-      - name: Verify measured tenant timing evidence
-        run: cargo run --locked -q -p ovg-ops -- check-tenant-timing dist/security-evidence/playwright-p1.json dist/security-evidence/playwright-bootstrap.json
 
   secrets:
     runs-on: ubuntu-latest

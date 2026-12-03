@@ -1025,17 +1025,34 @@ mod tests {
             other => panic!("expected a coded error, got {other:?}"),
         };
         // WGS84 (any non-extended CRS): same CRS and no declaration keeps today's behaviour.
-        assert_eq!(crs_acknowledgement(Some(4326), Some(4326), None).unwrap(), None);
-        assert_eq!(code(crs_acknowledgement(Some(4326), Some(4326), Some(4326))), "UNSUPPORTED_CRS");
+        assert_eq!(
+            crs_acknowledgement(Some(4326), Some(4326), None).unwrap(),
+            None
+        );
+        assert_eq!(
+            code(crs_acknowledgement(Some(4326), Some(4326), Some(4326))),
+            "UNSUPPORTED_CRS"
+        );
         // A changed or unknown CRS on either side fails closed, whatever was declared.
-        for (branch, source) in [(Some(4326), Some(3857)), (None, Some(4326)), (Some(4326), None), (None, None)] {
+        for (branch, source) in [
+            (Some(4326), Some(3857)),
+            (None, Some(4326)),
+            (Some(4326), None),
+            (None, None),
+        ] {
             for declared in [None, branch, source] {
-                assert_eq!(code(crs_acknowledgement(branch, source, declared)), "BRANCH_CRS_CHANGED");
+                assert_eq!(
+                    code(crs_acknowledgement(branch, source, declared)),
+                    "BRANCH_CRS_CHANGED"
+                );
             }
         }
         // Extended native VN-2000: only the client's matching declaration is accepted, so a
         // WGS84 lon/lat draft (declared 4326, or nothing) is never committed as easting/northing.
-        assert_eq!(crs_acknowledgement(Some(9210), Some(9210), Some(9210)).unwrap(), Some(9210));
+        assert_eq!(
+            crs_acknowledgement(Some(9210), Some(9210), Some(9210)).unwrap(),
+            Some(9210)
+        );
         for declared in [None, Some(4326), Some(9211)] {
             assert_eq!(
                 code(crs_acknowledgement(Some(9210), Some(9210), declared)),
@@ -1043,7 +1060,10 @@ mod tests {
             );
         }
         // The branch and the source disagreeing is reported as a changed CRS first.
-        assert_eq!(code(crs_acknowledgement(Some(9210), Some(9211), Some(9210))), "BRANCH_CRS_CHANGED");
+        assert_eq!(
+            code(crs_acknowledgement(Some(9210), Some(9211), Some(9210))),
+            "BRANCH_CRS_CHANGED"
+        );
     }
 
     #[test]

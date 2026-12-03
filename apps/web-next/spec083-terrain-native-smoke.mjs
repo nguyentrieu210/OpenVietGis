@@ -36,7 +36,7 @@ try{
   console.log("PASS Workbench DEM grid through authenticated API, PostGIS and native GDAL",grid.width,grid.height,grid.valid_count,grid.nodata_count);
   if(process.env.OVG_TEST_GEOREF_TIFF){
     await dialog.getByRole("button",{name:"Đóng địa hình kỹ thuật"}).click();
-    await page.keyboard.press("Control+k");
+    await page.getByRole('textbox',{name:'Dòng lệnh GIS'}).focus();
     const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
     await command.fill("GEOREF");await command.press("Enter");
     const editor=page.getByRole("dialog",{name:"Georeferencer"});

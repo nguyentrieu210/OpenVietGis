@@ -5,7 +5,7 @@ export type StudioFeatureCollection=FeatureCollection;
 export type StudioPosition=Position;
 import type {ApiClient,SpatialLayer,SpatialFeature} from "@openvietgis/client-sdk";
 export type StudioRow={key:string;layer:SpatialLayer;feature:SpatialFeature;color:string;geometry:Geometry|null};
-export type StudioData={layers:SpatialLayer[];rows:StudioRow[];warnings:string[];permissions:string[];restricted?:boolean};
+export type StudioData={layers:SpatialLayer[];rows:StudioRow[];warnings:string[];permissions:string[];restricted?:boolean;failedLayerRead?:boolean};
 export type StudioHost={
  client:ApiClient;org:string;pid:string;uiScope?:string;data:StudioData;row:StudioRow|undefined;selected:string;
  loading:boolean;busy:boolean;editing:boolean;revision:number;

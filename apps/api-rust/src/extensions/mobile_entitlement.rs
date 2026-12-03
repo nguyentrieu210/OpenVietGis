@@ -1,6 +1,7 @@
 //! Candidate issuer boundary; not an HTTP endpoint or payment service.
 //! Caller must resolve current entitlement/activation and permissions from the
 //! server-owned registry in a reviewed transaction. Never issue from request JSON.
+#![allow(dead_code)] // SPEC 073 candidate, not mounted on a route
 use super::mobile_v2::canonical;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signer, SigningKey};

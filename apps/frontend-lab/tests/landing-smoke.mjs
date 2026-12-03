@@ -67,13 +67,23 @@ try{
  await page.keyboard.press("Escape");
  await page.locator(".landing-full-capture").waitFor({state:"hidden"});
  console.log("Donation QR and real capture dialogs PASS");
+ const session=await context.request.get(base+"/api/v1/me");
+ const actor=session.ok()?await session.json().catch(()=>null):null;
+ assert(!actor?.id,"This smoke exercises a fresh anonymous browser context.");
  await page.getByRole("button",{name:"Thử giao diện mới"}).click();
- await page.waitForURL("**/preview");
- await page.locator(".lab-shell").waitFor({timeout:30000});
- await page.getByRole("button",{name:"Trang chủ",exact:true}).click();
+ if(session.status()===401){
+   await page.waitForURL(url=>url.pathname==="/login"&&url.searchParams.get("return_to")==="/app");
+   await page.getByRole("dialog").waitFor();
+   await page.keyboard.press("Escape");
+ }else{
+   const title=session.status()===403?"Không có quyền truy cập":"Chưa kết nối dịch vụ";
+   await page.getByRole("heading",{name:title}).waitFor();
+   assert.equal(await page.locator(".ovg-unified-workspace,.lab-shell").count(),0);
+   await page.getByRole("link",{name:"Trang chủ",exact:true}).click();
+ }
  await page.waitForURL(base+"/");
  await page.getByRole("heading",{level:1}).waitFor();
- console.log("Landing ⇄ local Workbench route PASS");
+ console.log("Landing → protected workspace entry → home PASS");
  assert.equal(errors.length,0,"Browser errors: "+errors.join("\n"));
  console.log("Browser page errors: 0");
 }finally{

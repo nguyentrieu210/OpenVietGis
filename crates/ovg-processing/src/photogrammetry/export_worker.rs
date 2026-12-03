@@ -374,7 +374,7 @@ pub(super) fn validate_cloud(
         return Err(Error::Invalid);
     }
     if format == CloudFormat::Copc {
-        if h[25] != 4 || header != 375 || !matches!(h[104] & 0x3f, 6 | 7 | 8) {
+        if h[25] != 4 || header != 375 || !matches!(h[104] & 0x3f, 6..=8) {
             return Err(Error::Invalid);
         }
         let mut vlr = [0u8; 54];

@@ -77,7 +77,7 @@ jobs:
         run: cargo run --locked -q -p ovg-ops -- check-core-isolation
 
       - name: Run Clippy (deny all warnings)
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
 
       - name: Run workspace tests
         run: cargo test --locked --workspace

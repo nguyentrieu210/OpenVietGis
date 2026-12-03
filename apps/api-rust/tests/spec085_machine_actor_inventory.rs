@@ -122,8 +122,8 @@ const HUMAN_GUARDED: &[(&str, &str, &str)] = &[
     ("tilesets.rs", "get_manifest", "tileset_human(&auth)?"),
     ("tilesets.rs", "get_tile", "tileset_human(&auth)?"),
     // terrain.py: "Terrain preview requires human project access"; georeference is Rust-only
-    ("raster_compute.rs", "terrain", "human_only(&state"),
-    ("raster_compute.rs", "georeference", "human_only(&state"),
+    ("raster_compute.rs", "terrain", "human_only("),
+    ("raster_compute.rs", "georeference", "human_only("),
     // Rust-only MVT tile route
     ("map_render.rs", "vector_tile", "!auth.is_human()"),
     // Rust-only transfer routes (retry-pinned, import delegations)

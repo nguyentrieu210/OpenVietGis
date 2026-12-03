@@ -31,7 +31,10 @@ fn fixture(name: &str) -> std::path::PathBuf {
 #[test]
 fn rejects_core_to_vertical_module_dependency() {
     let found = violations(&fixture("invalid_core_to_module"));
-    assert!(found.iter().any(|v| v.contains("apps/core/bad.ts")), "{found:?}");
+    assert!(
+        found.iter().any(|v| v.contains("apps/core/bad.ts")),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -63,14 +66,19 @@ fn rejects_package_to_app_import() {
         &dir.join("packages/spatial-workspace/src/bad.ts"),
         "import {X} from \"../../../apps/web-next/src/X\";",
     );
-    assert!(violations(&dir).iter().any(|v| v.contains("imports app internals")));
+    assert!(violations(&dir)
+        .iter()
+        .any(|v| v.contains("imports app internals")));
 }
 
 #[test]
 fn canonical_frontend_rejects_all_legacy_imports() {
     let dir = scratch("arch-legacy");
     let source = "const X = import(\"../../web/src/features/X\");";
-    write(&dir.join("apps/web-next/src/legacy-workbench-bridge.ts"), source);
+    write(
+        &dir.join("apps/web-next/src/legacy-workbench-bridge.ts"),
+        source,
+    );
     let retired = |dir: &Path| {
         violations(dir)
             .into_iter()
@@ -89,7 +97,9 @@ fn reverse_frontend_dependency_rejected() {
         &dir.join("apps/web/src/bad.ts"),
         "import \"@openvietgis/web-next/src/X\";",
     );
-    assert!(violations(&dir).iter().any(|v| v.contains("canonical app internals")));
+    assert!(violations(&dir)
+        .iter()
+        .any(|v| v.contains("canonical app internals")));
 }
 
 #[test]
@@ -110,7 +120,10 @@ fn public_sdk_and_test_fixture_allowed() {
 fn generic_module_glob_requires_discovery_gateway() {
     let dir = scratch("arch-glob");
     let source = "const x = import.meta.glob<Manifest>(\"../../../modules/*/manifest.json\");";
-    write(&dir.join("apps/web-next/src/official-module-registry.ts"), source);
+    write(
+        &dir.join("apps/web-next/src/official-module-registry.ts"),
+        source,
+    );
     assert!(violations(&dir).is_empty());
     write(&dir.join("apps/web-next/src/bad.ts"), source);
     assert!(violations(&dir)

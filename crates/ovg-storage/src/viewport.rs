@@ -515,9 +515,7 @@ impl ProjectRead<'_> {
         let counts = "summary.n,summary.valid,(SELECT count(*) FROM candidate) AS candidates,
           (SELECT count(*) FROM prefix) AS included";
         let projection = if records {
-            format!(
-                "SELECT {counts},{TILE_RECORD_COLUMNS} FROM summary {TILE_RECORD_JOIN}"
-            )
+            format!("SELECT {counts},{TILE_RECORD_COLUMNS} FROM summary {TILE_RECORD_JOIN}")
         } else {
             format!(
                 "SELECT {counts},
@@ -1339,5 +1337,71 @@ mod tests {
         assert_eq!((w, e), (-180.0, 180.0));
         assert!((n - WEB_MERCATOR_MAX_LATITUDE).abs() < 1e-9);
         assert!((s + WEB_MERCATOR_MAX_LATITUDE).abs() < 1e-9);
+    }
+}
+
+/// Encoder cost and wire size of the two viewport representations over identical rows.
+/// Run with `cargo test --release -p ovg-storage --features geoarrow-viewport-candidate
+/// --lib viewport_encoder_measurement -- --ignored --nocapture`.
+#[cfg(all(test, feature = "geoarrow-viewport-candidate"))]
+mod encoder_measurement {
+    use super::*;
+    use std::time::Instant;
+
+    fn rows(vertices: u32) -> Vec<RenderRow> {
+        (0..MAX_VIEWPORT_FEATURES)
+            .map(|index| {
+                let (x, y) = (105.0 + index as f64 * 1e-4, 10.0 + index as f64 * 1e-4);
+                let mut wkb = vec![1];
+                if vertices == 1 {
+                    wkb.extend_from_slice(&1_u32.to_le_bytes());
+                } else {
+                    wkb.extend_from_slice(&2_u32.to_le_bytes());
+                    wkb.extend_from_slice(&vertices.to_le_bytes());
+                }
+                for vertex in 0..vertices {
+                    wkb.extend_from_slice(&(x + f64::from(vertex) * 1e-6).to_le_bytes());
+                    wkb.extend_from_slice(&y.to_le_bytes());
+                }
+                RenderRow {
+                    feature_id: format!("f{index:06}"),
+                    positions: vertices as i32,
+                    wkb: Some(wkb),
+                }
+            })
+            .collect()
+    }
+
+    fn measure(label: &str, encode: impl Fn() -> Vec<u8>) {
+        let mut micros: Vec<u128> = (0..200)
+            .map(|_| {
+                let start = Instant::now();
+                std::hint::black_box(encode());
+                start.elapsed().as_micros()
+            })
+            .collect();
+        micros.sort_unstable();
+        println!(
+            "MEASURE {label} bytes={} p50_us={} p95_us={} p99_us={}",
+            encode().len(),
+            micros[100],
+            micros[190],
+            micros[198]
+        );
+    }
+
+    #[test]
+    #[ignore = "measurement, not a check"]
+    fn viewport_encoder_measurement() {
+        let context = json!({ "response_crs": reference_coordinate_wire(4326) });
+        for (shape, vertices) in [("points", 1), ("lines19", 19)] {
+            let rows = rows(vertices);
+            measure(&format!("{shape} json"), || {
+                build_viewport_json_bytes(&context, &rows, MAX_VIEWPORT_FEATURES).unwrap()
+            });
+            measure(&format!("{shape} arrow"), || {
+                arrow::build_viewport_arrow(&context, &rows, MAX_VIEWPORT_FEATURES).unwrap()
+            });
+        }
     }
 }

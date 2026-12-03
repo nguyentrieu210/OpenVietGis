@@ -253,7 +253,9 @@ fn all_code_routes() -> BTreeSet<Route> {
     rust_files(&root().join("src"), &mut files);
     let mut found = BTreeSet::new();
     for file in files {
-        found.extend(code_routes(&std::fs::read_to_string(&file).expect("read source")));
+        found.extend(code_routes(
+            &std::fs::read_to_string(&file).expect("read source"),
+        ));
     }
     found
 }
@@ -304,7 +306,10 @@ fn contract_and_routers_register_the_same_collaboration_routes() {
     for route in contract.iter().chain(code.iter()) {
         if let Some(owner) = expected_new(route) {
             let sides = (contract.contains(route), code.contains(route));
-            eprintln!("expected-new {} {} ({owner}): contract={}, code={}", route.0, route.1, sides.0, sides.1);
+            eprintln!(
+                "expected-new {} {} ({owner}): contract={}, code={}",
+                route.0, route.1, sides.0, sides.1
+            );
         }
     }
     assert!(
@@ -333,7 +338,10 @@ fn scope_prefixes_and_expected_new_entries_still_mean_something() {
             *method == "*" || METHODS.contains(&method.to_lowercase().as_str()),
             "EXPECTED_NEW {needle} ({owner}) has an unknown method {method}"
         );
-        assert!(needle.starts_with('/'), "EXPECTED_NEW needle {needle} must be a path fragment");
+        assert!(
+            needle.starts_with('/'),
+            "EXPECTED_NEW needle {needle} must be a path fragment"
+        );
     }
 }
 
@@ -392,12 +400,19 @@ fn expected_new_matches_by_method_and_fragment() {
         ("*", "/widget-set", "lane Y (set)"),
     ];
     let get = |path: &str| ("GET".to_owned(), path.to_owned());
-    assert_eq!(expected_new_in(list, &get("/o/{}/widgets/{}/history")), Some("lane X (history)"));
+    assert_eq!(
+        expected_new_in(list, &get("/o/{}/widgets/{}/history")),
+        Some("lane X (history)")
+    );
     assert_eq!(
         expected_new_in(list, &("POST".to_owned(), "/x/widget-set/{}".to_owned())),
         Some("lane Y (set)")
     );
-    assert!(expected_new_in(list, &("DELETE".to_owned(), "/o/{}/widgets/{}/history".to_owned())).is_none());
+    assert!(expected_new_in(
+        list,
+        &("DELETE".to_owned(), "/o/{}/widgets/{}/history".to_owned())
+    )
+    .is_none());
     assert!(expected_new_in(list, &get("/o/{}/widgets")).is_none());
     assert!(expected_new_in(&[], &get("/anything")).is_none());
 }
@@ -406,12 +421,18 @@ fn expected_new_matches_by_method_and_fragment() {
 fn feature_set_lease_batch_routes_exist_on_both_sides() {
     let contract = contract();
     let code = all_code_routes();
-    for suffix in ["/collaboration/edit-locks/batch", "/collaboration/edit-locks/batch/release"] {
+    for suffix in [
+        "/collaboration/edit-locks/batch",
+        "/collaboration/edit-locks/batch/release",
+    ] {
         let route = (
             "POST".to_owned(),
             format!("/organizations/{{}}/projects/{{}}{suffix}"),
         );
         assert!(contract.contains(&route), "contract is missing {route:?}");
-        assert!(code.contains(&route), "no .route( registration (team.rs) for {route:?}");
+        assert!(
+            code.contains(&route),
+            "no .route( registration (team.rs) for {route:?}"
+        );
     }
 }

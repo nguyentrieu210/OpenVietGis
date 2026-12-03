@@ -13,8 +13,8 @@ use datafusion::datasource::MemTable;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion::prelude::{SessionConfig, SessionContext};
 
-use ovg_native_providers::analytics::{validate_points, Summary};
 use crate::Result;
+use ovg_native_providers::analytics::{validate_points, Summary};
 
 const BATCH_ROWS: usize = 8192;
 const QUERY_MEMORY: usize = 128 * 1024 * 1024;

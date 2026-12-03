@@ -1,15 +1,15 @@
 # SPEC 085 Part A — Issuer/subject migration, link-only sign-in, multi-device logout
 
-Baseline: main 9303412e (PR #165). Governing: SPEC 085 Part A §1–3, AGENTS.md identity migration rules. Source and tooling for a reviewed migration. This is not evidence that any user was migrated, that Kanidm replaced Keycloak, or that cutover is qualified.
+The current Rust API sign-in provider is Rauthy. The migration and rollback tools operate on reviewed issuer and subject mappings. Production cutover follows the acceptance requirements in SPEC 085 Part A.
 
 ## Problem closed
 
-Both login implementations (Rust `complete_oidc_login`, shared by Web, Desktop, Mobile and the Kanidm headless `finalize`; retained Python `IdentityService.login`, which the in-repo production and hybrid gateways route `/auth/*` to) created a new internal user for any unknown issuer/subject. Switching the sign-in issuer would silently duplicate every account and orphan its memberships, grants, audit and ownership.
+Ordinary OIDC registration creates an internal user for an unknown issuer and subject. During a provider migration, link-only sign-in denies unmapped accounts so an issuer change cannot silently duplicate users or detach them from their memberships, grants, audit history and ownership.
 
 ## Behavior
 
-- `OPENVIETGIS_OIDC_PROVIDERS.<key>.require_existing_link` (default `false`: existing behavior unchanged). Enforced identically by the Rust API and the retained Python API. When set on any provider whose issuer equals the verified token issuer, an unlinked issuer/subject gets the existing 400 callback error `external identity is not linked to an existing account`; no user, link or session is created. `/auth/providers` adds `existing_accounts_only: true` for such providers (both implementations; additive contract field). Rolling back to a binary older than this change silently disables the gate.
-- `openvietgis-api-rust --identity-migration plan <mapping.json>`: read-only dry run. Input `{source_issuer, target_issuer, mappings:[{source_subject, target_subject}]}`, 1–10 000 entries, distinct HTTPS issuers. The operator supplies the mapping (for example Keycloak user ID → Kanidm account UUID); the tool never matches by email. Output: counts, planned links (with the source link's display-name/email snapshots as review evidence only), findings, unmapped accounts, and a `plan_digest` bound to the decision and the database state it was computed on.
+- Set `OPENVIETGIS_OIDC_PROVIDERS.rauthy.require_existing_link` to `true` for a migration. With the gate enabled, the Rust API returns a 400 callback error for an unlinked issuer and subject before creating a user, link or session. `/auth/providers` advertises `existing_accounts_only: true`. The default `false` retains ordinary registration.
+- `openvietgis-api-rust --identity-migration plan <mapping.json>`: read-only dry run. Input `{source_issuer, target_issuer, mappings:[{source_subject, target_subject}]}`, 1–10 000 entries, distinct HTTPS issuers. The operator supplies the verified source-to-Rauthy subject mapping. The tool uses issuer and subject as identity. The plan returns counts, planned links with source name and email snapshots for review, findings, unmapped accounts, and a digest bound to the decision and database state.
 - Blocking findings (nothing written): duplicate source or target subject in the file, unknown source subject, target subject already linked to another internal user (would merge accounts), user already holding a target-issuer link, one user mapped to two targets, inactive user (rollback could not remove its link).
 - `apply <mapping.json> <operator-user-id> <plan-digest>`: one transaction. Re-plans with source/target rows `FOR SHARE`, refuses unless ready and equal to the reviewed digest (a mismatch never prints the new digest), inserts only new `identity_links` rows for existing users, aborts on `ON CONFLICT` or if any migrated user ends up with two target-issuer links, and writes one audit event per link plus a batch event attributed to the operator, with execution context (input SHA-256, OS user, host). Prints a receipt. Re-running the same mapping is a no-op.
 - `rollback <receipt.json> <operator-user-id>`: receipt issuers must be valid and distinct. Removes only links whose ID, user, target issuer and subject still match, and only while the user still holds a source-issuer link, through the existing `identity.unlink_identity` function. The FK cascade ends browser sessions issued through those links. Reports `not_found`, `source_link_missing` and `user_inactive` separately, and exits non-zero unless complete. Audited per link.
@@ -18,20 +18,20 @@ Both login implementations (Rust `complete_oidc_login`, shared by Web, Desktop, 
 Limitations:
 - The operator user ID is self-declared. The audit also records OS user, host and input digest, but there is no platform-admin role check because no such role exists.
 - A self-service link committed in the instant between apply's final check and commit can still give one user two target-issuer links. The existing link flow allows this today; the MCP verifier then fails closed for that user.
-- Databases with only the original native candidate schema still reject an unlink or migration rollback when the browser session has a native grant or session. The optional [candidate lifecycle upgrade](../../contracts/mobile/mobile-identity-candidate-lifecycle-upgrade.sql) deletes the ephemeral grants and atomically detaches and revokes existing native sessions, preserving their IDs and managed operation history. Apply the upgrade in a schema-owner transaction. Retain the upgraded schema on a binary rollback after detachment.
+- Apply the lifecycle upgrade in a schema-owner transaction on either the original native candidate schema or the cascading schema from PR #169. Subsequent unlink operations discard ephemeral grants and atomically detach and revoke native sessions, preserving IDs and managed operation history for the sessions present at upgrade. Retain the upgraded schema on a binary rollback after detachment. [Lifecycle upgrade SQL](../../contracts/mobile/mobile-identity-candidate-lifecycle-upgrade.sql)
 - Not yet implemented: comparing the verified email on the first sign-in through a migrated link against the source snapshot (suggested by review). Mapping correctness rests on operator review of the plan.
 
 ## Multi-device logout (Part A §1)
 
-`POST /auth/logout-all` (contract `logoutAllSessions`, SDK `logoutAllSessions`, generated types from openapi-typescript 7.13.0, additive). Same CSRF check and cookie clearing as `/auth/logout`. Revokes every unrevoked browser session of the caller. Desktop/Mobile native sessions are only accepted through an unrevoked parent browser session, so they stop working too. Writes one platform audit event `identity.sessions_revoked`. It does not end the identity-provider SSO session, does not revoke QGIS/connector pairing credentials or service principals, and does not delete Standalone data or encrypted Managed stores. Served by the Rust API only. It is reachable in the Rust release topology (`infra/release/docker-compose.rust.yml`, where the Rust binary is the sole `api` service). The hybrid staging gateway (`infra/rust-platform/hybrid-gateway.conf`) and the legacy `infra/prod/nginx.conf` route `/auth/*` to FastAPI, which has no such route; there it returns 404. Gateway routing is a deployment decision and was not changed.
+`POST /auth/logout-all` (contract and SDK `logoutAllSessions`) uses the same CSRF check and cookie clearing as `/auth/logout`. The Rust API revokes every browser session of the caller and writes an `identity.sessions_revoked` audit event. Desktop and Mobile require an active parent Web session, so their derived credentials also lose access. Rauthy SSO, connector pairings, service principals and protected local stores have separate lifecycles.
 
-## Intended cutover order (owner-controlled; not performed)
+## Rauthy cutover order
 
-1. Provision Kanidm accounts and export the operator mapping.
-2. Set `require_existing_link: true` on the Kanidm provider.
+1. Retain the source identity configuration and the previous application artifact for rollback. Provision the Rauthy accounts and export the verified source and target subjects.
+2. Set `require_existing_link: true` on the Rauthy provider.
 3. Run `plan`, review counts, findings and snapshots, then `apply` with the reviewed digest. Keep the receipt.
-4. Users reauthenticate through Kanidm and resolve to their existing internal user.
-5. Unmapped accounts stay on Keycloak or use the existing self-service link flow.
+4. Users reauthenticate through Rauthy and resolve to their existing internal user. Verify project access and the denial of an unmapped account.
+5. If rollback is required, use the reviewed receipt to revoke access derived from the target links. Restore the previously qualified application artifact and source provider configuration to resume source sign-in.
 
 Native offline leases are bound to the OpenVietGIS server origin and the canonical internal user ID, not the upstream issuer, so they keep that identity and revalidate through the existing fenced recovery.
 

@@ -374,7 +374,7 @@ async fn export_integration_layer(
             headers.insert(name, hv);
         }
     };
-    insert_hdr(&mut headers, header::CONTENT_TYPE, &artifact.media_type);
+    insert_hdr(&mut headers, header::CONTENT_TYPE, artifact.media_type);
     insert_hdr(&mut headers, header::CACHE_CONTROL, "no-store");
     insert_hdr(
         &mut headers,

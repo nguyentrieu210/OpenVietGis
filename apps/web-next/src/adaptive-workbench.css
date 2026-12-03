@@ -1,6 +1,6 @@
 /* SPEC 084 DEV: application chrome only. Existing maps, data and dock engines
    retain their dimensions, state and capability/permission boundaries. */
-.ovg-adaptive-frame.studio{display:flex;flex-direction:row;align-items:stretch;min-width:0;min-height:0;height:100dvh;background:var(--color-bg-1,#fff);color:var(--color-text-1,#1d2129)}
+.ovg-adaptive-frame.studio,.ovg-adaptive-frame.ovg-desktop{display:flex;flex-direction:row;align-items:stretch;min-width:0;min-height:0;height:100dvh;background:var(--color-bg-1,#fff);color:var(--color-text-1,#1d2129)}
 .ovg-adaptive-main{min-width:0;min-height:0;display:flex;flex-direction:column;flex:1;overflow:hidden}
 .ovg-activity-host{width:52px;flex:0 0 52px;min-height:0;border-right:1px solid var(--color-border,#e5e6eb);background:var(--color-fill-1,#f7f8fa);display:flex;flex-direction:column;z-index:32}
 .ovg-rail-host,.ovg-rail-fallback{display:flex;flex-direction:column;flex:1;min-height:0}
@@ -41,15 +41,7 @@
 .ovg-context-toolbar .ovg-context-note{font-size:10px;color:var(--color-text-3,#86909c);max-width:145px;white-space:normal;border-right:1px solid var(--color-border,#e5e6eb);padding:0 8px}
 .ovg-adaptive-contextbar{display:flex;align-items:center;gap:12px;min-height:30px;padding:4px 10px;background:var(--color-fill-1,#f7f8fa);border-bottom:1px solid var(--color-border,#e5e6eb);font-size:12px;color:var(--color-text-2,#4e5969)}
 .ovg-adaptive-contextbar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ovg-command-palette .arco-modal-body{padding:12px}
-.ovg-palette-results{display:flex;flex-direction:column;max-height:min(52vh,430px);overflow:auto;gap:2px;margin-top:8px}
-.ovg-command-palette .ovg-palette-result{display:flex;align-items:center;justify-content:flex-start;gap:12px;white-space:normal;text-align:left;min-height:42px;height:auto;padding:7px 10px;border-radius:5px}
-.ovg-palette-result code{width:94px;flex-shrink:0;font-size:11px;color:rgb(var(--primary-6,22,93,255));overflow:hidden;text-overflow:ellipsis}
-.ovg-palette-result>span{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left}
-.ovg-palette-result small,.ovg-palette-foot{font-size:11px;color:var(--color-text-3,#86909c)}
-.ovg-palette-result[data-active=true]{background:rgb(var(--primary-1,232,243,255));outline:1px solid rgb(var(--primary-3,148,191,255));outline-offset:-1px}
-.ovg-palette-foot{margin-top:10px;border-top:1px solid var(--color-border,#e5e6eb);padding-top:8px}
-@media(max-width:780px){.ovg-activity-host{width:44px;flex-basis:44px}.ovg-adaptive-frame .ovg-adaptive-rail .ovg-rail-item{height:41px;min-height:41px;font-size:9px}.ovg-adaptive-main .ovg-project-header .brand-wordmark{display:none}.ovg-adaptive-main>.top.ovg-project-header{grid-template-columns:auto minmax(0,1fr) auto;gap:4px}.ovg-adaptive-main #ovg-workspace-topbar{grid-column:1/-1;grid-row:2}.ovg-adaptive-main .ovg-project-header .top-right{grid-column:3;grid-row:1}.ovg-adaptive-main .ovg-storage-mode{display:none}}
+@media(max-width:780px){.ovg-activity-host{width:44px;flex-basis:44px}.ovg-adaptive-frame .ovg-adaptive-rail .ovg-rail-item{height:41px;min-height:41px;font-size:9px}.ovg-adaptive-main .ovg-project-header .brand-wordmark{display:none}.ovg-adaptive-main>.top.ovg-project-header{grid-template-columns:auto minmax(0,1fr) auto;gap:4px}.ovg-adaptive-main #ovg-workspace-topbar{grid-column:1/-1;grid-row:2}.ovg-adaptive-main .ovg-project-header .top-right{grid-column:3;grid-row:1}.ovg-adaptive-main .ovg-storage-mode{min-width:0;justify-self:end}}
 /* Compact header, real account menu at the bottom of the activity rail. */
 .ovg-adaptive-frame .ovg-activity-host{z-index:4201;overflow:visible}
 .ovg-rail-account{flex:0 0 auto;padding:5px 4px 7px;border-top:1px solid var(--color-border,#e5e6eb)}
@@ -75,9 +67,12 @@
 .ovg-adaptive-frame .qgis-map-region>.core-command input{background:var(--color-fill-1,#f7f8fa);color:var(--color-text-1,#1d2129);border:1px solid var(--color-border,#e5e6eb)}
 .ovg-adaptive-frame .qgis-map-region>.core-command form>button{color:var(--color-text-2,#4e5969)}
 .ovg-adaptive-frame .qgis-map-region .maplibregl-ctrl-bottom-left,.ovg-adaptive-frame .qgis-map-region .maplibregl-ctrl-bottom-right{bottom:36px}
-.ovg-adaptive-frame .qgis-map-region .ovg-map-mode{bottom:38px}
-.ovg-command-palette-search .arco-input:focus-visible{outline:0!important}
-.ovg-command-palette-search .arco-input-inner-wrapper:focus-within{outline:2px solid rgb(var(--primary-6,22,93,255));outline-offset:1px}
+.ovg-adaptive-frame .qgis-map-region{--ovg-map-mode-bottom:38px}
+.ovg-adaptive-frame .qgis-map-region .ovg-map-mode{bottom:var(--ovg-map-mode-bottom)}
+.ovg-adaptive-frame .qgis-map-region .ovg-survey-terrain{
+  bottom:calc(var(--ovg-map-mode-bottom) + 48px);
+  max-height:calc(100% - var(--ovg-map-mode-bottom) - 56px);
+}
 @media(max-width:780px){.ovg-adaptive-main>.top.ovg-project-header{grid-template-columns:auto minmax(0,1fr) auto}.ovg-adaptive-main .ovg-header-tools{max-width:100%;gap:3px}.ovg-adaptive-frame .qgis-dock .qgis-browser:not(.ovg-browser-collapsed):has(.qgis-browser-list){height:var(--ovg-browser-h,clamp(110px,25vh,210px));max-height:var(--ovg-browser-h,clamp(110px,25vh,210px))}.ovg-adaptive-frame .ovg-rail-account .ovg-account-popover{max-width:calc(100vw - 62px)}}
 @media(prefers-reduced-motion:no-preference){.ovg-adaptive-rail .ovg-rail-item,.ovg-context-toolbar .arco-btn{transition:background-color var(--ovg-ui-motion-fast,100ms),color var(--ovg-ui-motion-fast,100ms)}}
 /* The older dark-header rules use !important. Override them only inside the
@@ -89,4 +84,5 @@
 .ovg-adaptive-frame.qgis-studio .qgis-map-region>.core-command input{background:var(--color-fill-1,#f7f8fa)!important;color:var(--color-text-1,#1d2129)!important;border-color:var(--color-border,#e5e6eb)!important}
 .ovg-adaptive-frame.qgis-studio .qgis-map-region>.core-command :is(.core-command-prompt,.core-command-status){color:var(--color-text-2,#4e5969)!important}
 .ovg-adaptive-frame.qgis-studio .qgis-map-region>.core-command form>button{color:var(--color-text-2,#4e5969)!important}
-.ovg-adaptive-frame.qgis-studio .qgis-map-region .ovg-map-mode{bottom:42px!important}
+.ovg-adaptive-frame.qgis-studio .qgis-map-region{--ovg-map-mode-bottom:42px}
+.ovg-adaptive-frame.qgis-studio .qgis-map-region .ovg-map-mode{bottom:var(--ovg-map-mode-bottom)!important}

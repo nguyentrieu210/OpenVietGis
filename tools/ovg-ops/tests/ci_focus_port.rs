@@ -38,10 +38,7 @@ fn repo_with_change(
         write(&dir.join(path), "changed\n");
     }
     git(&dir, &["add", "-A"]);
-    git(
-        &dir,
-        &["commit", "-q", "--allow-empty", "-m", "head"],
-    );
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "head"]);
     let head = git(&dir, &["rev-parse", "HEAD"]);
     (dir, before, head)
 }
@@ -59,11 +56,7 @@ fn focus(changed: &[&str]) -> BTreeSet<String> {
         ],
         &["ci-focus"],
     );
-    assert!(
-        result.status.success(),
-        "{}",
-        support::err(&result)
-    );
+    assert!(result.status.success(), "{}", support::err(&result));
     let text = std::fs::read_to_string(&output_file).expect("GITHUB_OUTPUT written");
     let lines: Vec<&str> = text.lines().collect();
     // One line per scope, in the fixed order the workflows read.
@@ -104,7 +97,11 @@ fn cross_cutting() {
 #[test]
 fn mixed_and_docs() {
     assert_eq!(
-        focus(&["apps/api/migrations/sql/x.sql", "apps/web-next/x.ts", "docs/x.md"]),
+        focus(&[
+            "apps/api/migrations/sql/x.sql",
+            "apps/web-next/x.ts",
+            "docs/x.md"
+        ]),
         set(&["rust", "web"])
     );
     assert_eq!(focus(&["docs/x.md"]), set(&[]));

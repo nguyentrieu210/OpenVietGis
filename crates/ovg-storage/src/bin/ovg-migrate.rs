@@ -53,7 +53,7 @@ fn parse_args() -> Result<Args, String> {
     let mut raw = std::env::args().skip(1).peekable();
     let command = raw.next().ok_or("missing command")?;
     let action = if command == "modules" {
-        if !raw.peek().is_some_and(|next| !next.starts_with("--")) {
+        if raw.peek().is_none_or(|next| next.starts_with("--")) {
             return Err("modules needs status, upgrade, downgrade, lock or verify".into());
         }
         raw.next()

@@ -4,12 +4,29 @@ import React,{createElement,useLayoutEffect,useRef,type HTMLAttributes} from 're
 // Only the active blocking dialog owns Escape and Tab. Docked tools remain
 // non-modal so users can continue working with the map.
 const modalStack:HTMLElement[]=[];
+export function visibleModal(exclude?:HTMLElement|null){
+ const dialogs=document.querySelectorAll<HTMLElement>('[aria-modal="true"],dialog[open]');
+ for(const el of Array.from(dialogs).reverse()){
+  if(el===exclude||el.closest('[inert],[hidden],[aria-hidden="true"]')||getComputedStyle(el).visibility==='hidden')continue;
+  const rect=el.getBoundingClientRect();
+  if(rect.width>0&&rect.height>0)return el;
+ }
+ return null;
+}
 const focusable='button:not([disabled]),a[href],input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>void,enabled=true,escapeBlocked?:()=>boolean){
  const latest=useRef(close);latest.current=close;const blocked=useRef(escapeBlocked);blocked.current=escapeBlocked;
+ const pendingRestore=useRef<{frame:number;dialog:HTMLElement;opener:HTMLElement|null}|null>(null);
  useLayoutEffect(()=>{
   const el=ref.current;if(!enabled||!el)return;
-  const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  const pending=pendingRestore.current;
+  let previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  if(pending){
+   cancelAnimationFrame(pending.frame);
+   // Strict Mode reattaches the same modal before the scheduled restoration.
+   if(pending.dialog===el)previous=pending.opener;
+   pendingRestore.current=null;
+  }
   modalStack.push(el);
   const items=()=>Array.from(el.querySelectorAll<HTMLElement>(focusable)).filter(x=>x.tabIndex>=0&&!x.matches(":disabled")&&!x.closest('[inert],[hidden],[aria-hidden="true"]')&&x.getClientRects().length>0&&getComputedStyle(x).visibility!=="hidden").sort((a,b)=>(a.tabIndex||Number.MAX_SAFE_INTEGER)-(b.tabIndex||Number.MAX_SAFE_INTEGER));
   const raf=requestAnimationFrame(()=>{if(top()&&!el.contains(document.activeElement))(el.querySelector<HTMLElement>('[autofocus]')??el).focus({preventScroll:true})});
@@ -28,7 +45,13 @@ export function useHostedDialog(ref:React.RefObject<HTMLElement|null>,close:()=>
   const contain=(e:FocusEvent)=>{if(top()&&e.target instanceof Node&&!el.contains(e.target)){(items()[0]??el).focus({preventScroll:true})}};
   window.addEventListener("keydown",key,true);document.addEventListener("focusin",contain);
   return()=>{cancelAnimationFrame(raf);window.removeEventListener("keydown",key,true);document.removeEventListener("focusin",contain);const index=modalStack.lastIndexOf(el);if(index>=0)modalStack.splice(index,1);
-   requestAnimationFrame(()=>{const current=document.activeElement;if(previous?.isConnected&&(!current||current===document.body||el.contains(current))&&!previous.closest("[inert],[hidden]"))previous.focus({preventScroll:true})})};
+   const frame=requestAnimationFrame(()=>{
+    pendingRestore.current=null;
+    const current=document.activeElement;
+    if(previous?.isConnected&&(!current||current===document.body||el.contains(current))&&!previous.closest("[inert],[hidden]"))previous.focus({preventScroll:true});
+   });
+   pendingRestore.current={frame,dialog:el,opener:previous};
+  };
  },[ref,enabled]);
 }
 

@@ -47,7 +47,7 @@ pub struct Volume {
 }
 impl Volume {
     pub fn new(grid: Grid, p: Policy) -> Result<Self, Error> {
-        if grid.nodes.iter().any(|&v| v < 2 || v > 2048)
+        if grid.nodes.iter().any(|&v| !(2..=2048).contains(&v))
             || !grid.origin.iter().all(|v| v.is_finite())
             || !grid.spacing.is_finite()
             || grid.spacing <= 0.

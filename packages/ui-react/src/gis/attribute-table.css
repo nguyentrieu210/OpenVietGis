@@ -1,5 +1,5 @@
 .ovg-attribute-toolbar,.ovg-attribute-pager{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
-.ovg-attribute-toolbar input{min-width:8ch;width:16ch}
+.ovg-attribute-toolbar .arco-input{min-width:8ch;width:16ch}
 .ovg-attribute-scroll{min-width:0;overflow:auto}
 .ovg-attribute-scroll table{width:100%;border-collapse:collapse}
 .ovg-attribute-scroll th,.ovg-attribute-scroll td{text-align:start;padding:3px 6px}
@@ -11,3 +11,11 @@
 .ovg-attribute-scroll th,.ovg-attribute-scroll td{border-bottom:1px solid var(--ovg-ui-line,#d4ddd7)}
 .ovg-attribute-scroll th{background:var(--ovg-ui-panel,#f4f6f5)}
 .ovg-attribute-scroll .live-table-row{cursor:pointer}
+.ovg-attribute-scroll[data-identity-column="1"] :is(th,.live-table-row td):first-child,
+.ovg-attribute-scroll[data-identity-column="2"] :is(th,.live-table-row td):nth-child(2){
+  position:sticky;inset-inline-start:0;z-index:1;background-color:var(--ovg-ui-surface,Canvas)
+}
+.ovg-attribute-scroll[data-identity-column="1"] th:first-child,
+.ovg-attribute-scroll[data-identity-column="2"] th:nth-child(2){z-index:2;background-color:var(--ovg-ui-panel,Canvas)}
+.ovg-attribute-scroll[data-identity-column="1"] .selected td:first-child,
+.ovg-attribute-scroll[data-identity-column="2"] .selected td:nth-child(2){background-color:var(--ovg-ui-selected,var(--color-primary-light-1,Highlight))}

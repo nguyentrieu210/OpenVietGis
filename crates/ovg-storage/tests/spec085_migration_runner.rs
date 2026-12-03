@@ -120,16 +120,28 @@ fn dev_database_table_matches_compose_and_the_other_tooling() {
     let ops = read("tools/ovg-ops/src/testdb.rs");
     let compose = read("infra/dev/compose.yaml");
     for (name, port) in DEV_DATABASE_PORTS {
-        assert!(mjs.contains(&format!("[\"{name}\", \"{port}\"]")), "{name} in native-dev-runtime.mjs");
-        assert!(ops.contains(&format!("(\"{name}\", {port})")), "{name} in testdb.rs");
-        assert!(compose.contains(&format!("{port}:5432")), "port {port} in compose.yaml");
+        assert!(
+            mjs.contains(&format!("[\"{name}\", \"{port}\"]")),
+            "{name} in native-dev-runtime.mjs"
+        );
+        assert!(
+            ops.contains(&format!("(\"{name}\", {port})")),
+            "{name} in testdb.rs"
+        );
+        assert!(
+            compose.contains(&format!("{port}:5432")),
+            "port {port} in compose.yaml"
+        );
         assert!(
             is_local_dev_target(&format!("postgresql://o:pw@localhost:{port}/{name}")),
             "{name}:{port} is local dev"
         );
     }
     // The compose databases the table names are the ones the compose file creates.
-    assert!(compose.contains("POSTGRES_DB: openvietgis\n") || compose.contains("POSTGRES_DB: openvietgis\r\n"));
+    assert!(
+        compose.contains("POSTGRES_DB: openvietgis\n")
+            || compose.contains("POSTGRES_DB: openvietgis\r\n")
+    );
     assert!(compose.contains("POSTGRES_DB: openvietgis_test"));
     assert_eq!(DEV_DATABASE_PORTS.len(), 3);
 }

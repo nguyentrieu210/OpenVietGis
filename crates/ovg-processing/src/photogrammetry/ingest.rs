@@ -186,7 +186,7 @@ pub fn verify_staged(
     max_total_bytes: u64,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<String, Error> {
-    if expected_count < 2 || expected_count > 100_000 || max_total_bytes == 0 {
+    if !(2..=100_000).contains(&expected_count) || max_total_bytes == 0 {
         return Err(Error::Invalid);
     }
     let p = root.join("input-manifest.json");

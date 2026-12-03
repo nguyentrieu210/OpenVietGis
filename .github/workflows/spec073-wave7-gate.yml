@@ -1,4 +1,8 @@
 name: SPEC 073 W7 gate audit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   push:
     branches: ["073-native-mobile-platform"]

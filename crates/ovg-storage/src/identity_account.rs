@@ -49,7 +49,8 @@ async fn begin_as_operator(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db_error)?;
-    let display = display.ok_or_else(|| AppError::bad_request("operator must be an active user"))?;
+    let display =
+        display.ok_or_else(|| AppError::bad_request("operator must be an active user"))?;
     Ok((tx, display))
 }
 

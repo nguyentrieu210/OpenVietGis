@@ -1,3 +1,4 @@
+import type {WorkbenchProject} from "../../../workbench-contract";
 import {
   activateProjectExtension,
   cogoTraverse,
@@ -87,12 +88,18 @@ function cadDirectionLabel(direction: string): string {
 export function PlatformHubPage({ embeddedTab }: { embeddedTab?: HubTab } = {}) {
   const { organizationId = "", projectId = "" } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  return <PlatformHubPanel organizationId={organizationId} projectId={projectId} embeddedTab={embeddedTab}
+    requestedTab={searchParams.get("tab") as HubTab | null} onTabChange={tab => setSearchParams({tab})}/>;
+}
+
+export function PlatformHubPanel({organizationId, projectId, embeddedTab, requestedTab, onTabChange}: WorkbenchProject & {
+  embeddedTab?: HubTab; requestedTab?: HubTab | null; onTabChange?: (tab: HubTab) => void;
+}) {
   const qc = useQueryClient();
   const [localTab, setLocalTab] = useState<HubTab>(embeddedTab ?? "cad");
   useEffect(() => {
     if (embeddedTab) setLocalTab(embeddedTab);
   }, [embeddedTab]);
-  const requestedTab = searchParams.get("tab") as HubTab | null;
   const validTabs: HubTab[] = ["cad", "external", "field", "collab", "extensions", "ops"];
   const tab: HubTab = embeddedTab
     ? localTab
@@ -103,7 +110,7 @@ export function PlatformHubPage({ embeddedTab }: { embeddedTab?: HubTab } = {}) 
     if (embeddedTab) {
       setLocalTab(next);
     } else {
-      setSearchParams({ tab: next });
+      onTabChange?.(next);
     }
   }
   const [notice, setNotice] = useState<string | null>(null);

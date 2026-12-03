@@ -169,6 +169,7 @@ pub async fn switch_history(read: &mut ProjectRead<'_>, request: Uuid) -> Result
 }
 /// Only reviewed stateless partners and same-major, data-contract-preserving
 /// transitions. A rollback is an explicit previous graph, never an arbitrary downgrade.
+#[allow(clippy::too_many_arguments)]
 pub async fn switch_graph(
     edit: &mut ProjectRead<'_>,
     request: Uuid,
@@ -326,7 +327,7 @@ mod tests {
             manifest: m,
             release_digest: "a".repeat(64),
         };
-        assert!(check_graph(&[good.clone()]).is_ok());
+        assert!(check_graph(std::slice::from_ref(&good)).is_ok());
         assert!(check_graph(&[good.clone(), good.clone()]).is_err());
         let mut bad = good.clone();
         bad.manifest["extension_key"] = json!("house_numbering");

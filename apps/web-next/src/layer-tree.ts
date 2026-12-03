@@ -49,8 +49,33 @@ export function renameGroup(groups: Readonly<Record<string, string>>, from: stri
 export const parentPath = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null);
 
 /** Shift selection and keyboard navigation operate on visible rows, never collapsed/filtered rows. */
+export type VisibleTreeRow = {key: string; depth: number; node: LayerTreeNode};
+
+export function visibleTreeRows(
+  nodes: readonly LayerTreeNode[], expanded: (path: string) => boolean,
+  included: (id: string) => boolean, hideEmptyGroups: boolean,
+): VisibleTreeRow[] {
+  const rows: VisibleTreeRow[] = [];
+  function visit(node: LayerTreeNode, depth: number) {
+    if (node.kind === 'layer') {
+      if (included(node.id)) rows.push({key: `layer:${node.id}`, depth, node});
+      return;
+    }
+    const start = rows.length;
+    rows.push({key: `group:${node.path}`, depth, node});
+    if (expanded(node.path)) {
+      for (const child of node.children) visit(child, depth + 1);
+      if (hideEmptyGroups && rows.length === start + 1) rows.pop();
+    } else if (hideEmptyGroups && !layerIds(node).some(included)) {
+      rows.pop();
+    }
+  }
+  for (const node of nodes) visit(node, 0);
+  return rows;
+}
+
 export function visibleLayerIds(nodes:readonly LayerTreeNode[], expanded:(path:string)=>boolean, included:(id:string)=>boolean):string[]{
- return nodes.flatMap(node=>node.kind==="layer"?(included(node.id)?[node.id]:[]):expanded(node.path)?visibleLayerIds(node.children,expanded,included):[]);
+ return visibleTreeRows(nodes, expanded, included, false).flatMap(({node}) => node.kind === 'layer' ? [node.id] : []);
 }
 export function layerRange(ids:readonly string[],anchor:string,target:string):string[]{
  const a=ids.indexOf(anchor),b=ids.indexOf(target);

@@ -629,10 +629,18 @@ fn format_cookie(name: &str, value: &str, max_age: i64, secure: bool) -> String 
 
 // No persistent cookie when the user explicitly opts out. Server expiry and
 // all HttpOnly/Secure/SameSite requirements are unchanged.
-fn format_session_cookie(name: &str, value: &str, ttl: i64, secure: bool, remember: Option<bool>) -> String {
+fn format_session_cookie(
+    name: &str,
+    value: &str,
+    ttl: i64,
+    secure: bool,
+    remember: Option<bool>,
+) -> String {
     if remember == Some(false) {
         let mut cookie = format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax");
-        if secure { cookie.push_str("; Secure"); }
+        if secure {
+            cookie.push_str("; Secure");
+        }
         cookie
     } else {
         format_cookie(name, value, ttl, secure)
@@ -724,9 +732,13 @@ async fn begin_login(
                     "account action unsupported; use the identity provider account page",
                 ))
             }
-            "remember_me" => remember_me = Some(match v.as_ref() {
-                "true" => true, "false" => false, _ => return Err(IdentityError::InvalidPayload),
-            }),
+            "remember_me" => {
+                remember_me = Some(match v.as_ref() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(IdentityError::InvalidPayload),
+                })
+            }
             _ => {}
         }
     }
@@ -1116,8 +1128,13 @@ mod tests {
         let transient = format_session_cookie("session", "fixture", 3600, true, Some(false));
         assert!(!transient.contains("Max-Age"));
         assert!(transient.contains("HttpOnly; SameSite=Lax; Secure"));
-        assert!(format_session_cookie("session", "fixture", 3600, true, Some(true)).contains("Max-Age=3600"));
-        assert!(format_session_cookie("session", "fixture", 3600, true, None).contains("Max-Age=3600"));
+        assert!(
+            format_session_cookie("session", "fixture", 3600, true, Some(true))
+                .contains("Max-Age=3600")
+        );
+        assert!(
+            format_session_cookie("session", "fixture", 3600, true, None).contains("Max-Age=3600")
+        );
     }
 
     #[test]

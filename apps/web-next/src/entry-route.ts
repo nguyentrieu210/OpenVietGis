@@ -31,3 +31,15 @@ export function desktopEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"us
 export function detachedEntry(location: Pick<URL,"protocol"|"hostname"|"port"|"username"|"password">,nativeMarker:boolean):boolean {
   return nativeMarker&&desktopEntry(location);
 }
+
+export function registerOfflineShell(route: EntryRoute): void {
+  if (!import.meta.env.PROD || import.meta.env.BASE_URL !== "/" ||
+      desktopEntry(new URL(window.location.href), import.meta.env.VITE_OVG_DESKTOP === "1") ||
+      !window.isSecureContext || !("serviceWorker" in navigator) ||
+      route === "mobileConsent" || route === "mobileCallback" ||
+      route === "desktopConsent" || route === "desktopCallback") return;
+  const register = () => void navigator.serviceWorker.register("/offline-shell-sw.js")
+    .catch(error => console.warn("Offline shell unavailable", error));
+  if (route === "offline" || document.readyState === "complete") register();
+  else window.addEventListener("load", register, {once:true});
+}

@@ -127,7 +127,13 @@ fn scoped_permissive_handlers_match_the_reviewed_fastapi_allow_list() {
 #[test]
 fn declared_function_reads_plain_and_visibility_qualified_declarations() {
     assert_eq!(declared_function("async fn list(a: u8) {"), Some("list"));
-    assert_eq!(declared_function("    pub(crate) async fn tile<'a>("), Some("tile"));
-    assert_eq!(declared_function("pub fn router() -> Router {"), Some("router"));
+    assert_eq!(
+        declared_function("    pub(crate) async fn tile<'a>("),
+        Some("tile")
+    );
+    assert_eq!(
+        declared_function("pub fn router() -> Router {"),
+        Some("router")
+    );
     assert_eq!(declared_function("let fn_value = 1;"), None);
 }

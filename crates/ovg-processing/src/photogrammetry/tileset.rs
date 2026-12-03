@@ -143,6 +143,7 @@ pub fn terrain_leaf(
     terrain_leaf_inner(mesh, epsg, max_bytes, None)
 }
 /// Same geographic conversion with a validated, co-registered orthomosaic.
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 pub(super) fn terrain_leaf_textured(
     mesh: &super::mesh::Mesh,
     epsg: u16,

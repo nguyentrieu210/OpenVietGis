@@ -1,4 +1,34 @@
 import {test,expect} from '@playwright/test';
+
+test('restoring a layout created before an inspector opened retains its draft',async({page})=>{
+ await page.goto('/?workbench&captureLayout');
+ const map=page.getByTestId('map-panel');
+ const mount=await map.getAttribute('data-mount');
+ await page.getByRole('button',{name:'Close Inspector'}).click();
+ await page.getByRole('button',{name:'Capture layout'}).click();
+ await page.getByLabel('Panel',{exact:true}).selectOption('inspector');
+ await page.getByRole('button',{name:'Open panel'}).click();
+ const draft=page.getByRole('textbox',{name:'Inspector draft'});
+ await draft.fill('pending edit');
+ await page.getByRole('button',{name:'Restore captured layout'}).click();
+ await page.getByRole('button',{name:'Open panel'}).click();
+ await expect(draft).toHaveValue('pending edit');
+ await expect(map).toHaveAttribute('data-mount',mount!);
+});
+
+test('a failed inspector can retry without remounting the edited map',async({page})=>{
+ await page.goto('/?workbench');
+ const map=page.getByTestId('map-panel');
+ const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ await page.getByRole('button',{name:'Fail inspector'}).click();
+ const failure=page.getByRole('alert').filter({hasText:'Unable to display panel'});
+ await expect(failure).toContainText('Inspector');
+ await failure.getByRole('button',{name:'Retry'}).click();
+ await expect(page.getByRole('button',{name:'Fail inspector'})).toBeVisible();
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+});
 const layoutKey=(s:{account:string;organization?:string;project:string;workspace:string;device?:string})=>'ovg:workbench:v2:'+JSON.stringify([s.account,s.organization??'',s.project,s.workspace,s.device??'']);
 const legacyLayoutKey=(s:{account:string;project:string;workspace:string})=>'ovg:workbench:v1:'+JSON.stringify([s.account,s.project,s.workspace]);
 test('tab split float and restore retain canvas state while moving panels',async({page})=>{

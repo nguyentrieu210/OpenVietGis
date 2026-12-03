@@ -118,6 +118,7 @@ fn raw_len(g: Grid) -> Result<u64, Error> {
     }
     Ok(n * 4)
 }
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 fn source_kind(s: Source<'_>) -> Kind {
     match s {
         Source::Raster { kind, .. } => kind,
@@ -188,6 +189,7 @@ pub fn convert(r: Request<'_>, cancel: &AtomicBool) -> Result<Receipt, Error> {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // callers are Windows-only
 fn validate_info(
     v: &serde_json::Value,
     g: Grid,
