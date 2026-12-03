@@ -1,11 +1,12 @@
--- Optional forward upgrade for the original mobile identity candidate. Apply
--- once as the schema owner, with psql --single-transaction and ON_ERROR_STOP=1.
+-- Optional forward upgrade for the native identity candidate. Apply once as
+-- the schema owner, with psql --single-transaction and ON_ERROR_STOP=1.
+-- Accept the original NO ACTION constraints and PR #169's CASCADE constraints.
 -- Older authentication code fails closed on a detached parent via its inner
 -- joins. Keep this schema when reverting binaries after any parent is detached.
 DO $lifecycle$
 BEGIN
-    IF (
-        SELECT count(*)
+    IF NOT (
+        SELECT count(*) = 2 AND count(DISTINCT c.confdeltype) = 1
         FROM (VALUES
             ('identity.mobile_grants'::regclass, 'mobile_grants_web_session_id_fkey'),
             ('identity.mobile_sessions'::regclass, 'mobile_sessions_web_session_id_fkey')
@@ -18,10 +19,10 @@ BEGIN
           ON parent.attrelid = c.confrelid AND parent.attname = 'id'
         WHERE c.contype = 'f' AND c.convalidated
           AND c.confrelid = 'identity.web_sessions'::regclass
-          AND c.confdeltype = 'a' AND c.confupdtype = 'a'
+          AND c.confdeltype IN ('a', 'c') AND c.confupdtype = 'a'
           AND c.conkey = ARRAY[child.attnum] AND c.confkey = ARRAY[parent.attnum]
-    ) <> 2 THEN
-        RAISE EXCEPTION 'expected original candidate native parent foreign keys';
+    ) THEN
+        RAISE EXCEPTION 'expected original or cascading candidate native parent foreign keys';
     END IF;
 END;
 $lifecycle$;
@@ -64,5 +65,5 @@ ALTER TABLE identity.mobile_sessions
     ADD CONSTRAINT mobile_sessions_detached_revoked
         CHECK (web_session_id IS NOT NULL OR revoked_at IS NOT NULL);
 
-CREATE INDEX mobile_grants_web_session_idx ON identity.mobile_grants(web_session_id);
-CREATE INDEX mobile_sessions_web_session_idx ON identity.mobile_sessions(web_session_id);
+CREATE INDEX IF NOT EXISTS mobile_grants_web_session_idx ON identity.mobile_grants(web_session_id);
+CREATE INDEX IF NOT EXISTS mobile_sessions_web_session_idx ON identity.mobile_sessions(web_session_id);
