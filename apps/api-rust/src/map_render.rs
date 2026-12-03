@@ -1,5 +1,5 @@
-//! E05 revision-pinned map presentation routes: the FastAPI viewport and
-//! display extent wire, plus native vector tiles (MVT; MLT by explicit opt-in).
+//! Revision-pinned map presentation routes for viewport, display extent and
+//! vector tiles. MLT is opt-in.
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -141,7 +141,7 @@ async fn display_extent(
     Ok(no_store(body))
 }
 
-/// `GET .../layers/{layer_id}/tiles/{z}/{x}/{y}.mvt` (new in Rust, not parity).
+/// `GET .../layers/{layer_id}/tiles/{z}/{x}/{y}.mvt`.
 /// `.mlt` negotiates MapLibre Tiles in builds with `mlt-tiles-candidate`.
 async fn vector_tile(
     auth: ReadActor,
@@ -243,44 +243,108 @@ async fn read_tile(
     if encoding == TileEncoding::Mlt {
         let (records, complete) = read.vector_tile_records(layer_id, pins, z, x, y).await?;
         read.commit().await?;
-        return Ok((encode_mlt(records).await?, complete));
+        return Ok((mlt_encoder::encode(records).await?, complete));
     }
     let tile = read.vector_tile(layer_id, pins, z, x, y).await?;
     read.commit().await?;
     Ok(tile)
 }
 
-/// Direct MLT from the records PostGIS clipped and quantized; no MVT in between.
 #[cfg(feature = "mlt-tiles-candidate")]
-async fn encode_mlt(
-    records: Vec<ovg_storage::viewport::TileRecordRow>,
-) -> Result<Vec<u8>, AppError> {
+mod mlt_encoder {
+    use ovg_core::AppError;
     use ovg_native_accelerator_candidates::mlt;
-    // shortcut: a disconnected request does not stop an encode already running (its
-    // input is bounded by the tile budgets); pass a real cancel flag if that shows up.
-    tokio::task::spawn_blocking(move || -> Result<Vec<u8>, &'static str> {
-        let records = records
-            .into_iter()
-            .map(|record| -> Result<_, &'static str> {
-                let parsed = ovg_spatial::parse_xy_wkb(&record.wkb, &Default::default())
-                    .map_err(|_| "INVALID_GEOMETRY")?;
-                Ok((record.feature_id, mlt::tile_space(parsed.geometry)?))
+    use ovg_storage::viewport::{TileRecordRow, MAX_TILE_FEATURES};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use tokio::task::JoinHandle;
+
+    struct Encoding {
+        cancelled: Arc<AtomicBool>,
+        worker: JoinHandle<Result<Vec<u8>, &'static str>>,
+    }
+
+    impl Drop for Encoding {
+        fn drop(&mut self) {
+            self.cancelled.store(true, Ordering::Release);
+            // This also removes work that has not started. Active encoders
+            // observe the flag at their next cancellation point.
+            self.worker.abort();
+        }
+    }
+
+    /// Encode the clipped and quantized records directly from PostGIS.
+    pub(super) async fn encode(records: Vec<TileRecordRow>) -> Result<Vec<u8>, AppError> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let worker = tokio::task::spawn_blocking(move || encode_records(records, &flag));
+        let mut encoding = Encoding { cancelled, worker };
+        (&mut encoding.worker)
+            .await
+            .map_err(|_| AppError::internal("MLT encoder task failed"))?
+            .map_err(|code| {
+                tracing::warn!(code, "MLT tile encoding failed");
+                AppError::service_unavailable(
+                    "MAP_READ_UNAVAILABLE",
+                    "Map read unavailable; retry.",
+                )
             })
-            .collect::<Result<Vec<_>, _>>()?;
+    }
+
+    fn encode_records(
+        records: Vec<TileRecordRow>,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<u8>, &'static str> {
+        let mut geometry = Vec::with_capacity(records.len());
+        for record in records {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("CANCELLED");
+            }
+            let parsed = ovg_spatial::parse_xy_wkb(&record.wkb, &Default::default())
+                .map_err(|_| "INVALID_GEOMETRY")?;
+            geometry.push((record.feature_id, mlt::tile_space(parsed.geometry)?));
+        }
         mlt::encode_records(
             "features",
             "feature_id",
-            ovg_storage::viewport::MAX_TILE_FEATURES as usize,
-            records,
-            &std::sync::atomic::AtomicBool::new(false),
+            MAX_TILE_FEATURES as usize,
+            geometry,
+            cancelled,
         )
-    })
-    .await
-    .map_err(|_| AppError::internal("MLT encoder task failed"))?
-    .map_err(|code| {
-        tracing::warn!(code, "MLT tile encoding failed");
-        AppError::service_unavailable("MAP_READ_UNAVAILABLE", "Map read unavailable; retry.")
-    })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[tokio::test]
+        async fn dropping_encoding_notifies_a_running_worker() {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&cancelled);
+            let (started, running) = tokio::sync::oneshot::channel();
+            let (release, wait) = tokio::sync::oneshot::channel();
+            let (finished, result) = tokio::sync::oneshot::channel();
+            let worker = tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                wait.blocking_recv().unwrap();
+                let records = vec![TileRecordRow {
+                    feature_id: "point".to_owned(),
+                    wkb: Vec::new(),
+                }];
+                let outcome = encode_records(records, &flag);
+                let observed = outcome.as_ref().map(|_| ()).map_err(|code| *code);
+                finished.send(observed).unwrap();
+                outcome
+            });
+            running.await.unwrap();
+            let encoding = Encoding { cancelled, worker };
+            drop(encoding);
+            release.send(()).unwrap();
+            assert_eq!(result.await.unwrap(), Err("CANCELLED"));
+        }
+    }
 }
 
 fn tile_response(body: axum::body::Bytes, complete: bool, encoding: TileEncoding) -> Response {

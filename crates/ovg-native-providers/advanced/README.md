@@ -24,9 +24,14 @@ cargo +stable test --locked --manifest-path crates/ovg-native-providers/advanced
   `1.100.1`. The separate Vulkan probe faulted during device creation on
   that adapter. Hardware preview remains opt-in, and packaged UI and frame
   pacing qualification are pending.
-- Wasmtime 51.0.0: import-free numeric ABI test only, memory and fuel limits.
-  No marketplace, signed plugin, tenant, host, or UI access. Fuel bounds
-  execution, not compilation time.
+- Wasmtime 51.0.0: bundled workspace inspection and an opt-in signed guest worker.
+  The host verifies the release signatures, catalog membership, active grant,
+  tenant scope and human consent. It passes only the module and scoped input
+  bytes to the installed `ovg-wasm-worker`. The supervisor applies the same
+  one-second deadline to startup, compilation and execution. The worker keeps
+  its own deadline if the supervising host exits. It uses a Windows Job Object
+  or Linux address-space cap, limits Wasm memory and fuel, and rejects imports.
+  Marketplace installation and product invocation remain pending.
 
 The previous combined run passed eight portable tests. The parent native
 provider retains its dependency set with the shared analytics contract

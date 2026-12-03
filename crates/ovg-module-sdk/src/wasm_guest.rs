@@ -3,8 +3,11 @@
 use crate::declarative::{
     authorize, Action, ActiveGrant, CommandPolicy, Consent, Document, Invocation, Slot,
 };
-use crate::release_v2::{verify_bundle, Bundle, ReleaseTrust};
+use crate::release_v2::{
+    catalog_membership_bytes, verify_bundle, Bundle, CatalogMember, ReleaseTrust,
+};
 use crate::trust::{fingerprint, VerifiedTrust};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{DateTime, Utc};
 use ovg_core::{ActorType, AppError, TenantScope};
 use semver::Version;
@@ -20,6 +23,7 @@ pub struct GuestAdmission<'a> {
     pub bundle: &'a Bundle<'a>,
     pub release: &'a ReleaseTrust<'a>,
     pub trust: &'a VerifiedTrust,
+    pub catalog_members: &'a [CatalogMember],
     pub platform: &'a str,
     pub api: &'a Version,
     pub scope: &'a TenantScope,
@@ -84,6 +88,17 @@ pub fn admit(a: &GuestAdmission<'_>) -> Result<AdmittedGuest, AppError> {
             .commercial
             .as_ref()
             .is_some_and(|c| c.requires(&digest))
+    {
+        return Err(denied());
+    }
+    let membership = catalog_membership_bytes(a.bundle.epoch, a.catalog_members)?;
+    let member = CatalogMember {
+        envelope_digest: digest.clone(),
+        publisher_signature: STANDARD.encode(a.bundle.publisher_signature.to_bytes()),
+        operator_signature: STANDARD.encode(a.bundle.operator_signature.to_bytes()),
+    };
+    if fingerprint(&membership) != policy.catalog_membership_digest
+        || !a.catalog_members.contains(&member)
     {
         return Err(denied());
     }

@@ -17,7 +17,8 @@ use ed25519_dalek::Signature;
 use ovg_core::AppError;
 use ovg_module_sdk::entitlement::CommercialPolicy;
 use ovg_module_sdk::release_v2::{
-    verify_bundle_integrity, Bundle, ContributionEnvelope, ReleaseTrust,
+    catalog_membership_bytes, verify_bundle_integrity, Bundle, CatalogMember, ContributionEnvelope,
+    ReleaseTrust,
 };
 use ovg_module_sdk::trust::{verify_policy, TrustPolicy, VerifiedTrust};
 use semver::{Version, VersionReq};
@@ -91,12 +92,13 @@ fn catalog_membership(c: &Catalog) -> Result<Vec<u8>, AppError> {
     use ovg_module_sdk::release_v2::canonical;
     let mut members = Vec::new();
     for r in &c.releases {
-        members.push(json!({"envelope_digest":hash(&canonical(&r.envelope)?),
-            "publisher_signature":r.publisher_signature,"operator_signature":r.operator_signature}));
+        members.push(CatalogMember {
+            envelope_digest: hash(&canonical(&r.envelope)?),
+            publisher_signature: r.publisher_signature.clone(),
+            operator_signature: r.operator_signature.clone(),
+        });
     }
-    canonical(
-        &json!({"schema":"openvietgis.marketplace.membership.v2","epoch":c.epoch,"members":members}),
-    )
+    catalog_membership_bytes(c.epoch, &members)
 }
 fn verified_all(
     c: Catalog,
