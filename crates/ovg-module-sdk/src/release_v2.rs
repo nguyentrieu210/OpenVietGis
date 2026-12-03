@@ -490,6 +490,25 @@ mod tests {
         }
     }
     #[test]
+    fn catalog_membership_rejects_invalid_digest_and_signature_lengths() {
+        let mut member = CatalogMember {
+            envelope_digest: "a".repeat(64),
+            publisher_signature: "a".repeat(88),
+            operator_signature: "b".repeat(88),
+        };
+        assert!(catalog_membership_bytes(1, std::slice::from_ref(&member)).is_ok());
+        for invalid in ["a".repeat(63), "A".repeat(64), "g".repeat(64)] {
+            member.envelope_digest = invalid;
+            assert!(catalog_membership_bytes(1, std::slice::from_ref(&member)).is_err());
+        }
+        member.envelope_digest = "a".repeat(64);
+        member.publisher_signature.pop();
+        assert!(catalog_membership_bytes(1, std::slice::from_ref(&member)).is_err());
+        member.publisher_signature.push('a');
+        member.operator_signature.pop();
+        assert!(catalog_membership_bytes(1, &[member]).is_err());
+    }
+    #[test]
     fn dependency_solver_backtracks_and_is_deterministic() {
         let root = pin("a", &["b", "c"]);
         let mut b_new = pin("b", &["d"]);
