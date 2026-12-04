@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>OpenVietGIS</title>
+  <path fill="#165DFF" d="M5 17 22 7v40L5 57z"/>
+  <path fill="#4080FF" d="m22 7 20 10v40L22 47z"/>
+  <path fill="#0DA5AA" d="M42 17 59 7v40L42 57z"/>
+  <path d="m12 39 12-15 12 11 15-16" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="24" cy="24" r="4" fill="#fff"/>
+  <circle cx="51" cy="19" r="4" fill="#fff"/>
+</svg>

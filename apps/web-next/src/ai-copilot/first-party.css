@@ -1,18 +1,18 @@
 .ovg-ai-copilot{position:relative;display:inline-block;z-index:1300}
 .ovg-ai-copilot [hidden]{display:none!important}
-.ovg-ai-copilot [data-ai=toggle]{display:inline-flex;align-items:center;gap:7px;background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border:1px solid #489d8a;border-radius:9px;font-weight:700;padding:7px 12px;white-space:nowrap;box-shadow:0 2px 8px #07695333}
-.ovg-ai-copilot [data-ai=toggle] span{color:#c7ffe6;font-size:18px}
-.ovg-ai-copilot [data-ai=panel]{position:fixed;isolation:isolate;z-index:2147483000;right:18px;top:clamp(72px,14vh,145px);width:440px;max-width:calc(100vw - 36px);max-height:calc(100dvh - 160px);overflow:auto;box-sizing:border-box;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-lg);box-shadow:0 20px 70px #102b4355;font:var(--ovg-ui-type-body)/1.45 var(--ovg-ui-type-font-family);color:var(--ovg-ui-ink);text-align:left}
+.ovg-ai-copilot [data-ai=toggle]{display:inline-flex;align-items:center;gap:7px;background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border:1px solid var(--ovg-ui-line);border-radius:9px;font-weight:700;padding:7px 12px;white-space:nowrap;box-shadow:0 2px 8px var(--ovg-wb-shadow-ink)}
+.ovg-ai-copilot [data-ai=toggle] span{color:var(--ovg-ui-ink);font-size:18px}
+.ovg-ai-copilot [data-ai=panel]{position:fixed;isolation:isolate;z-index:2147483000;right:18px;top:clamp(72px,14vh,145px);width:440px;max-width:calc(100vw - 36px);max-height:calc(100dvh - 160px);overflow:auto;box-sizing:border-box;background:var(--ovg-ui-surface);border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius-lg);box-shadow:0 20px 70px var(--ovg-wb-shadow-ink);font:var(--ovg-ui-type-body)/1.45 var(--ovg-ui-type-font-family);color:var(--ovg-ui-ink);text-align:left}
 .ovg-ai-copilot [data-ai=header]{display:flex;justify-content:space-between;gap:8px;padding:18px 20px;background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary)}
-.ovg-ai-copilot [data-ai=header] h2{margin:6px 0;font-size:22px;line-height:1.2;color:inherit}.ovg-ai-copilot [data-ai=header] p{margin:0;color:#d5e9eb;font-size:13px}
-.ovg-ai-copilot [data-ai=eyebrow]{font-size:10px;font-weight:800;letter-spacing:.12em;color:#a0f1d2}
+.ovg-ai-copilot [data-ai=header] h2{margin:6px 0;font-size:22px;line-height:1.2;color:inherit}.ovg-ai-copilot [data-ai=header] p{margin:0;color:var(--ovg-ui-ink);font-size:13px}
+.ovg-ai-copilot [data-ai=eyebrow]{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--ovg-ui-muted)}
 .ovg-ai-copilot [data-ai=dismiss]{align-self:start;background:transparent;border:0;color:var(--ovg-ui-on-primary);font-size:24px;padding:0 6px;cursor:pointer}
 .ovg-ai-copilot [data-ai=connection]{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:14px 18px;border-bottom:1px solid var(--ovg-ui-line)}
 .ovg-ai-copilot [data-ai=status]{margin:0;font-weight:650;font-size:13px;color:var(--ovg-ui-success);flex:1;min-width:140px}
 .ovg-ai-copilot [data-ai=consent]{margin:14px 18px;padding:12px;background:var(--ovg-ui-panel);border:1px solid var(--ovg-ui-line);border-radius:10px}
 .ovg-ai-copilot [data-ai=consent] label{display:flex;align-items:center;gap:8px;cursor:pointer}.ovg-ai-copilot [data-ai=consent] input{width:18px;height:18px;margin:0;accent-color:var(--ovg-ui-primary);flex-shrink:0}.ovg-ai-copilot [data-ai=consent] p{margin:6px 0 0;font-size:12px;color:var(--ovg-ui-muted)}
 .ovg-ai-copilot [data-ai=review]{background:var(--ovg-ui-panel);border:1px solid var(--ovg-ui-line);border-radius:12px;margin:14px 18px;padding:14px}
-.ovg-ai-copilot [data-ai=risk]{font-size:10px;font-weight:800;letter-spacing:.06em;color:#965210;background:#fff0ce;padding:4px 7px;border-radius:5px}.ovg-ai-copilot [data-ai=risk][data-safe=true]{color:#086246;background:#dff4e8}
+.ovg-ai-copilot [data-ai=risk]{font-size:10px;font-weight:800;letter-spacing:.06em;color:var(--ovg-ui-ink);background:var(--ovg-wb-chrome);padding:4px 7px;border-radius:5px}.ovg-ai-copilot [data-ai=risk][data-safe=true]{color:var(--ovg-ui-ink);background:var(--ovg-wb-chrome)}
 .ovg-ai-copilot [data-ai=review] h3{font-size:17px;line-height:1.3;margin:10px 0 4px;color:var(--ovg-ui-ink)}.ovg-ai-copilot [data-ai=explain]{margin:0 0 10px;color:var(--ovg-ui-muted);font-size:13px}
 .ovg-ai-copilot [data-ai=detailbox]{margin:10px 0;color:var(--ovg-ui-muted);font-size:12px}.ovg-ai-copilot [data-ai=detailbox] summary{cursor:pointer;font-weight:650}
 .ovg-ai-copilot [data-ai=details]{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;background:var(--ovg-ui-surface);padding:8px;border:1px solid var(--ovg-ui-line);border-radius:6px}

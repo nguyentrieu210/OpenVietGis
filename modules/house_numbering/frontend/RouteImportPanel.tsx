@@ -47,7 +47,7 @@ export function RouteImportPanel({organizationId,projectId,routes,onDone,onGoto,
    setPreview(p);setStale(false);setSelected(new Set());setPage(0);
   }catch(e){setError(await uiError(e));}finally{setBusy(false)}
  }
- function amend(r:Row,patch:Partial<Override>){setOverrides(old=>({...old,[r.key]:{parent_code:r.parent_code,prefix:r.prefix,name:r.name,route_type:r.route_type,...old[r.key],...patch,reviewed:patch.reviewed??false}}));setStale(true);setSelected(new Set())}
+ function amend(r:Row,patch:Partial<Override>){setOverrides(old=>{const prior=old[r.key];return {...old,[r.key]:{parent_code:prior?.parent_code??r.parent_code,prefix:prior?.prefix??r.prefix,name:prior?.name??r.name,route_type:prior?.route_type??r.route_type,...patch,reviewed:patch.reviewed??false}}});setStale(true);setSelected(new Set())}
  function toggleMerge(g:MergeOption,checked:boolean){
   setMergeGroups(old=>checked?[...new Set([...old,g.id])]:old.filter(id=>id!==g.id));
   setOverrides(old=>{const next={...old};for(const m of g.members)delete next[m.key];return next});setStale(true);setSelected(new Set());

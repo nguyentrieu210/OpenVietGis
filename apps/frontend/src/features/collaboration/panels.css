@@ -1,0 +1,18 @@
+.ovg-collaboration-panel {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px;
+  box-sizing: border-box;
+  color: var(--color-text-1);
+  background: var(--color-bg-2);
+  font-size: 13px;
+}
+.ovg-collaboration-panel :is(input, select, textarea) { max-width: 100%; }
+.ovg-field form, .ovg-field label, .ovg-handoff { display: grid; gap: 6px; }
+.ovg-field fieldset { min-width: 0; border: 1px solid var(--color-border-2); }
+.ovg-field .ovg-field-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ovg-field :is(input, select) { box-sizing: border-box; min-width: 0; }
+.ovg-field li { overflow-wrap: anywhere; margin-block: 6px; }
+.ovg-handoff { margin: 8vh auto; width: min(92vw, 38rem); color: var(--color-text-1); overflow-wrap: anywhere; }
+.ovg-handoff h1 { font-size: 1.35rem; }

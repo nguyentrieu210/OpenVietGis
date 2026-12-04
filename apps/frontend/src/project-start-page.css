@@ -1,0 +1,75 @@
+.ovg-project-start {
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: clamp(16px, 3cqw, 32px);
+  background: var(--ovg-ui-panel);
+}
+
+.ovg-project-start-dock {
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ovg-project-start-content {
+  max-width: 68rem;
+  margin-inline: auto;
+}
+
+.ovg-project-start-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.ovg-project-start h1,
+.ovg-project-start h2,
+.ovg-project-start h3 {
+  color: var(--ovg-ui-ink);
+}
+
+.ovg-project-start h1 { margin: 0; font-size: clamp(20px, 4cqw, 28px); }
+.ovg-project-start h2 { margin: 0; font: inherit; }
+.ovg-project-start-dock h2 { margin-bottom: 4px; font-weight: 600; }
+.ovg-project-start h3 { margin: 0 0 4px; font-size: var(--ovg-ui-type-sm); font-weight: 600; }
+.ovg-project-start p { margin: 0; color: var(--ovg-ui-muted); }
+
+.ovg-project-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ovg-project-start-recent .arco-card-body {
+  display: grid;
+  gap: 12px;
+}
+
+.ovg-project-start-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ovg-project-start .ovg-project-start-row {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+  text-align: start;
+}
+
+.ovg-project-start-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ovg-project-start .ovg-project-start-inline { margin-top: 8px; padding-inline: 0; }
+
+@media (pointer: coarse) {
+  .ovg-project-start .arco-btn { min-height: var(--ovg-ui-touch-target, 44px); }
+}

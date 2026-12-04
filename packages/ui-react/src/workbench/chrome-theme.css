@@ -1,0 +1,185 @@
+/*
+ * SPEC 084 — one Arco color profile for Workbench chrome.
+ * Only color/border/shadow declarations; no renderer, geometry, layout or events.
+ * The pre-Arco rules remain as compatibility for hosts without the Arco profile.
+ * Explicit scoped priority resolves older legacy rules that use !important.
+ * Domain symbol fills, map tiles, raster palettes, CAD entities, print documents,
+ * color pickers and collaborator identities are deliberately not selected.
+ */
+.ovg-arco-theme .ovg-workbench-frame{
+ background:var(--color-bg-1);color:var(--ovg-ui-ink);
+}
+/* Identical chrome tone and edge across header, menu, toolbar, rail and status. */
+.ovg-arco-theme .ovg-workbench-frame :is(header.top.ovg-project-header,.core-ribbon,.qgis-toolstrip,.qgis-toolrow,.qgis-plugin-toolbar,.qgis-layer-toolbar,.qgis-dock-title,.qgis-dock-tabs,.qgis-legend-title,.qgis-layer-status,.qgis-status,.studio-status,.studio-menubar,.studio-workspaces,.ovg-context-toolbar,.ovg-adaptive-contextbar,.ovg-activity-host,.ovg-rail-account,.ovg-workbench-tools){
+ background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.brand,.brand-wordmark,.ovg-ws-trigger,.ovg-storage-mode,.top-right){color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.brand-wordmark small,.ovg-ws-trigger .org,.ovg-workspace-divider){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-ws-trigger,.ovg-workbench-search-button){background:var(--ovg-wb-surface)!important;border-color:var(--ovg-ui-line)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-header-icon-action,.ovg-access-shortcut,.top-integration-hub-btn,.ovg-header-tools .plugin-tool,.ovg-header-tools .dock-menu>button,.ovg-cad-inline-toolbar button,.ovg-shared-tools .plugin-tool){
+ background:transparent!important;background-image:none!important;border-color:transparent!important;color:var(--ovg-ui-muted)!important;box-shadow:none!important;
+}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-header-icon-action,.ovg-access-shortcut,.top-integration-hub-btn,.ovg-header-tools .plugin-tool,.ovg-header-tools .dock-menu>button,.ovg-cad-inline-toolbar button,.ovg-shared-tools .plugin-tool):not(:disabled):hover{
+ background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-ink)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-header-icon-action,.plugin-tool)[aria-pressed=true],
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-header-icon-action,.plugin-tool)[aria-expanded=true]{
+ background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame header.ovg-project-header :is(.ovg-header-icon-action,.ovg-access-shortcut,.plugin-tool):disabled{color:var(--color-text-4)!important}
+.ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle{color:var(--ovg-ui-success)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .ovg-presence-toggle[aria-pressed=false]{color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item{color:var(--ovg-ui-muted)}
+.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item:not(:disabled):hover{background:var(--ovg-wb-hover);color:var(--ovg-ui-ink)}
+.ovg-arco-theme .ovg-workbench-frame .ovg-adaptive-rail .ovg-rail-item.active{background:var(--ovg-wb-selected);color:var(--ovg-ui-primary)}
+.ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button{background:transparent!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-ribbon-group>button:is(:hover,.active,[aria-expanded=true]){background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-ribbon-search-trigger>button{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-muted)!important;border-color:var(--ovg-ui-line)!important}
+/* GIS toolbar: same inactive foreground for every group, blue only when active.
+   Do not style SVG fills/strokes: geometry symbols retain their own colors. */
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolgroup,.qgis-layer-toolbar>i,.ovg-adaptive-panel-actions,.ovg-shared-tools){border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolgroup,.qgis-layer-toolbar,.qgis-dock-title,.qgis-table) .qgis-icon-button{
+ color:var(--ovg-ui-muted)!important;background:transparent!important;border-color:transparent!important;
+}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolgroup,.qgis-layer-toolbar,.qgis-dock-title,.qgis-table) .qgis-icon-button:not(:disabled):hover{
+ background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolgroup,.qgis-layer-toolbar,.qgis-dock-title,.qgis-table) .qgis-icon-button:is(.active,[aria-pressed=true]){
+ background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-icon-button:disabled{color:var(--color-text-4)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolstrip-grip,.qgis-tool-grip,.qgis-tools-reset,.qgis-tools-actions button,.qgis-tools-detail){
+ background:transparent!important;color:var(--ovg-ui-muted)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-tools-detail[aria-pressed=true]{background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-plugin-toolbar .plugin-tool{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-muted)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-plugin-toolbar .plugin-tool[aria-pressed=true]{background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-primary)!important;border-color:var(--ovg-wb-selected-line)!important}
+/* Dockview panel surfaces and tab strip use the same color profile. */
+.ovg-arco-theme .ovg-workbench-frame .dockview-theme-ovg{
+ --dv-group-view-background-color:var(--ovg-wb-surface);
+ --dv-tabs-and-actions-container-background-color:var(--ovg-wb-chrome);
+ --dv-activegroup-visiblepanel-tab-background-color:var(--ovg-wb-surface);
+ --dv-inactivegroup-visiblepanel-tab-background-color:var(--ovg-wb-surface);
+ --dv-activegroup-hiddenpanel-tab-background-color:var(--ovg-wb-chrome);
+ --dv-inactivegroup-hiddenpanel-tab-background-color:var(--ovg-wb-chrome);
+ --dv-tab-divider-color:var(--ovg-ui-line);--dv-separator-border:var(--ovg-ui-line-strong);
+}
+.ovg-arco-theme .ovg-workbench-frame .dockview-theme-ovg .dv-tabs-and-actions-container{background:var(--ovg-wb-chrome)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .dockview-theme-ovg .dv-active-group>.dv-tabs-and-actions-container .dv-tab.dv-active-tab{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-block-start-color:var(--ovg-ui-primary)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-dock,.qgis-browser,.qgis-browser-list,.qgis-layers,.qgis-tree,.qgis-basemaps,.qgis-legend,.qgis-table,.live-inspector,.ovg-studio-dock-slot>.processing-toolbox,.ovg-studio-dock-slot>.modeler,.ovg-docked-scene-host){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-title-toggle,.qgis-browser-list button,.qgis-filter button,.qgis-tree-toggle,.qgis-source-items>small){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-browser-list button{background:transparent!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-browser-list button:not(:disabled):hover{background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-badge,.qgis-layer-row.group){background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row{color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:hover{background:var(--ovg-wb-hover)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row:is(.active,.picked,.selected){background:var(--ovg-wb-selected)!important;border-color:var(--ovg-wb-selected-line)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-check input,.qgis-basemaps input[type=checkbox],.qgis-table input[type=checkbox],.qgis-basemaps input[type=radio]){accent-color:var(--ovg-ui-primary)}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-filter,.qgis-table header select,.qgis-table header input:not([type=checkbox]),.qgis-table .attribute-form-nav button){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-filter input{color:var(--ovg-ui-ink)!important;background:transparent!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-table header,.qgis-table footer,.qgis-table th,.ovg-attribute-toolbar,.ovg-attribute-pager){
+ background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-table .live-table-row{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-table .live-table-row:nth-child(even){background:var(--ovg-wb-chrome)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-table .live-table-row:hover{background:var(--ovg-wb-hover)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-table .live-table-row.selected,
+.ovg-arco-theme .ovg-workbench-frame .qgis-table .live-table-row.selected td{background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-table td{border-color:var(--ovg-ui-line)!important;color:var(--ovg-ui-ink)}
+/* Console, status controls and popups are chrome, not map content. */
+.ovg-arco-theme .ovg-workbench-frame .core-command{background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command input{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command input:focus{border-color:var(--ovg-ui-focus)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command input::placeholder{color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.core-command-prompt,.core-command-status small,.core-command-status>span,.qgis-status,.qgis-coordinates,.qgis-coordinates b,.qgis-crs){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command form>button{background:transparent!important;color:var(--ovg-ui-muted)!important;border-color:transparent!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command form>button:is(:hover,[aria-expanded=true]){background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-primary)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.core-command-list,.core-command-history,.ovg-storage-mode>div,.ovg-hotkey-menu,.ovg-workspace-presets-body,.qgis-context,.ovg-layer-quick,.qgis-opacity-pop){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;box-shadow:var(--ovg-wb-shadow);
+}
+.ovg-arco-theme :is(.core-ribbon-menu-fixed,.ovg-plugin-submenu,.qgis-tool-drag-preview,.qgis-dock-virtual-row){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;box-shadow:var(--ovg-wb-shadow);
+}
+.ovg-arco-theme .ovg-workbench-frame :is(.core-command-list button,.qgis-context button,.ovg-hotkey-menu button){background:transparent!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.core-command-list button,.qgis-context button,.ovg-hotkey-menu button):not(:disabled):hover,
+.ovg-arco-theme .ovg-workbench-frame .core-command-list button[data-highlight=true]{background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command-list button>span{color:inherit!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.core-command-list small,.core-command-list code,.qgis-context>strong){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame .core-command-list button:disabled{color:var(--color-text-4)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-context button.danger{color:var(--ovg-ui-danger)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-floating-palette,.qgis-floating-palette .qgis-toolgroup){background:var(--ovg-wb-surface)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-floating-header,.qgis-floating-footer){background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-floating-header .qgis-palette-grip,.qgis-palette-grip span,.qgis-tool-empty,.qgis-tool-drop){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-toolrow.dock-target,.qgis-floating-palette.dock-target,.qgis-toolgroup.drop-target){
+ background:var(--ovg-wb-selected)!important;border-color:var(--ovg-ui-primary)!important;outline-color:var(--ovg-ui-primary)!important;
+}
+.ovg-arco-theme .qgis-dock-virtual-row.active{background:var(--ovg-wb-selected)!important;border-color:var(--ovg-ui-primary)!important;color:var(--ovg-ui-primary)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-icon-button,.qgis-tools-detail,.qgis-tool-grip,.qgis-palette-grip,.core-ribbon button,.ovg-header-icon-action):focus-visible{
+ outline-color:var(--ovg-ui-focus)!important;
+}
+
+/* Coordinate/scale fields and layer-state controls are part of the chrome. */
+.ovg-arco-theme .ovg-workbench-frame .qgis-status-controls :is(label,span){color:var(--ovg-ui-muted)}
+.ovg-arco-theme .ovg-workbench-frame .qgis-status-controls :is(input:not([type=checkbox]),select,button){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-status-controls input[type=checkbox]{accent-color:var(--ovg-ui-primary)}
+.ovg-arco-theme .ovg-workbench-frame .qgis-status-controls button:not(:disabled):hover{background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-primary)!important}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row :is(.ovg-select-control:not(.on),.ovg-edit-control:not(.on),.ovg-row-lock.unlocked,.ovg-row-lock.readonly){
+ background:var(--ovg-wb-chrome)!important;border-color:var(--ovg-ui-line)!important;color:var(--ovg-ui-muted)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row .ovg-select-control.on{
+ background:var(--ovg-wb-selected)!important;border-color:var(--ovg-wb-selected-line)!important;color:var(--ovg-ui-primary)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row .ovg-edit-control.on{
+ background:var(--color-success-light-1)!important;border-color:var(--ovg-ui-success)!important;color:var(--ovg-ui-success)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row .ovg-row-lock.locked{
+ background:var(--color-warning-light-1)!important;border-color:var(--ovg-ui-warning)!important;color:var(--ovg-ui-warning)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row .ovg-row-lock.editing{
+ background:var(--color-success-light-1)!important;border-color:var(--ovg-ui-success)!important;color:var(--ovg-ui-success)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame .qgis-layer-row :is(.ovg-edit-control,.ovg-select-control):disabled{color:var(--color-text-4)!important}
+
+/* Workbench windows may be siblings of the frame, or mounted in a portal.
+ * Apply the same theme to the existing window and catalog owners, not only
+ * descendants of .ovg-workbench-frame. No forced docking of modal tools. */
+.ovg-arco-theme .ovg-workbench-window{
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;box-shadow:var(--ovg-wb-shadow)!important;
+}
+.ovg-arco-theme .ovg-workbench-window>header,.ovg-arco-theme .ovg-workbench-window>.ovg-dialog-footer{
+ background:var(--ovg-wb-chrome)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-workbench-window>.live-modal-body{background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-window>header :is(h2,button){color:var(--ovg-ui-ink)!important}
+.ovg-arco-theme .ovg-workbench-window>header button:not(:disabled):hover{background:var(--ovg-wb-hover)!important}
+.ovg-arco-theme .ovg-market{color:var(--ovg-ui-ink)}
+.ovg-arco-theme .ovg-market :is(.ovg-plugin-manager,.ovg-plugin-list,.ovg-plugin-details,.ovg-app){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-market :where(.ovg-market-view button,.ovg-market-cats button,.ovg-plugin-list button,.ovg-market-search input,.ovg-plugin-manager-actions button:not(.primary),.ovg-app footer button:not(.primary)){
+ background:var(--ovg-wb-surface)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-ui-line)!important;
+}
+.ovg-arco-theme .ovg-market :where(.ovg-market-view button,.ovg-market-cats button,.ovg-plugin-list button,.ovg-plugin-manager-actions button:not(.primary),.ovg-app footer button:not(.primary)):where(:not(:disabled):hover){
+ background:var(--ovg-wb-hover)!important;color:var(--ovg-ui-ink)!important;
+}
+.ovg-arco-theme .ovg-market :is(.ovg-market-view button[aria-pressed=true],.ovg-plugin-list button[aria-pressed=true],.ovg-market-cats button[aria-selected=true]){
+ background:var(--ovg-wb-selected)!important;color:var(--ovg-ui-ink)!important;border-color:var(--ovg-wb-selected-line)!important;
+}
+.ovg-arco-theme .ovg-market :is(.ovg-plugin-manager-actions,.ovg-app footer) button.primary{
+ background:var(--ovg-ui-primary)!important;border-color:var(--ovg-ui-primary)!important;color:var(--ovg-ui-on-primary)!important;
+}
+.ovg-arco-theme .ovg-market :is(.ovg-plugin-list small,.ovg-plugin-details dt,.ovg-app small,.ovg-market-note){color:var(--ovg-ui-muted)!important}
+.ovg-arco-theme .ovg-market .ovg-plugin-list-status[data-status=active]{color:var(--ovg-ui-success)!important}
+.ovg-arco-theme .ovg-market .ovg-plugin-list-status[data-status=error]{color:var(--ovg-ui-danger)!important}
+.ovg-arco-theme .ovg-market :is(button,input):focus-visible,.ovg-arco-theme .ovg-workbench-window :is(button,input,select,textarea):focus-visible{outline-color:var(--ovg-ui-focus)!important}
+.ovg-arco-theme :is(.ovg-workbench-frame,.ovg-workbench-window) .ovg-splitter:not([aria-disabled=true]):is(:hover,:focus-visible){
+ background:var(--ovg-wb-selected)!important;outline-color:var(--ovg-ui-focus)!important;
+}
+.ovg-arco-theme .ovg-workbench-frame :is(.qgis-browser,.qgis-basemaps,.qgis-legend){border-color:var(--ovg-ui-line)!important}
+.ovg-arco-theme .ovg-workbench-frame :is(.ovg-splitter-x,.qgis-resizer)::after{background:var(--ovg-ui-line-strong)}

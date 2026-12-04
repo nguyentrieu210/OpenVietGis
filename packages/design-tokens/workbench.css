@@ -1,0 +1,93 @@
+/* Workbench semantic aliases. Arco foundations are generated from the pinned
+   dependency; no feature owns a private palette. Legacy names are aliases only.
+   Domain data, brand art and print colors do not use this chrome profile. */
+:root,.ovg-arco-theme{
+ --ovg-wb-chrome:light-dark(var(--ovg-ui-panel),var(--color-bg-3,var(--ovg-ui-panel)));
+ --ovg-wb-surface:var(--ovg-ui-surface);
+ --ovg-wb-hover:var(--color-fill-2,var(--ovg-ui-panel));
+ --ovg-wb-selected:light-dark(var(--color-primary-light-1),color-mix(in srgb,var(--ovg-ui-primary) 20%,var(--ovg-ui-surface)));
+ --ovg-wb-selected-line:color-mix(in srgb,var(--ovg-ui-primary) 60%,var(--ovg-ui-line));
+ --ovg-wb-shadow:var(--ovg-arco-shadow2-down,0 4px 10px rgb(0 0 0 / 10%));
+ --ovg-wb-shadow-ink:rgb(0 0 0 / 12%);
+ --ovg-wb-overlay:rgb(0 0 0 / 36%);
+ --ovg-wb-overlay-strong:rgb(0 0 0 / 56%);
+ --ovg-wb-disabled:var(--color-text-4,var(--ovg-ui-muted));
+ --ovg-wb-subtle:var(--color-text-3,var(--ovg-ui-muted));
+ --ovg-wb-success-bg:var(--color-success-light-1);
+ --ovg-wb-warning-bg:var(--color-warning-light-1);
+ --ovg-wb-danger-bg:var(--color-danger-light-1);
+ --ovg-wb-primary-hover:rgb(var(--primary-5));
+ --ovg-wb-primary-active:rgb(var(--primary-7));
+ --ovg-primary:var(--ovg-ui-primary);
+ --ovg-primary-strong:var(--ovg-wb-primary-active);
+ --ovg-primary-hover:var(--ovg-wb-primary-hover);
+ --ovg-primary-fg:var(--ovg-ui-on-primary);
+ --ovg-primary-soft:var(--ovg-wb-selected);
+ --ovg-primary-border:var(--ovg-wb-selected-line);
+ --ovg-primary-ring:var(--ovg-wb-selected);
+ --ovg-blue:var(--ovg-ui-primary);
+ --ovg-blue-soft:var(--ovg-wb-selected);
+ --ovg-accent:var(--ovg-ui-primary);
+ --ovg-accent-soft:var(--ovg-wb-selected);
+ --ovg-ui-accent:var(--ovg-ui-primary);
+ --ovg-sidebar-bg:var(--ovg-wb-chrome);
+ --ovg-sidebar-bg-2:var(--ovg-wb-surface);
+ --ovg-sidebar-hover:var(--ovg-wb-hover);
+ --ovg-sidebar-border:var(--ovg-ui-line);
+ --ovg-bg:var(--color-bg-1,var(--ovg-ui-surface));
+ --ovg-surface:var(--ovg-ui-surface);
+ --ovg-surface-elevated:var(--color-bg-3,var(--ovg-ui-surface));
+ --ovg-surface-muted:var(--ovg-wb-chrome);
+ --ovg-glass:var(--ovg-wb-surface);
+ --ovg-text:var(--ovg-ui-ink);
+ --ovg-text-secondary:var(--ovg-ui-muted);
+ --ovg-text-muted:var(--ovg-ui-muted);
+ --ovg-ink:var(--ovg-ui-ink);
+ --ovg-muted:var(--ovg-ui-muted);
+ --ovg-border:var(--ovg-ui-line);
+ --ovg-border-strong:var(--ovg-ui-line-strong);
+ --ovg-line:var(--ovg-ui-line);
+ --ovg-line-soft:var(--ovg-ui-line);
+ --ovg-panel:var(--ovg-wb-chrome);
+ --ovg-header:var(--ovg-wb-chrome);
+ --ovg-danger:var(--ovg-ui-danger);
+ --ovg-danger-soft:var(--ovg-wb-danger-bg);
+ --ovg-warning:var(--ovg-ui-warning);
+ --ovg-warning-soft:var(--ovg-wb-warning-bg);
+ --ovg-success:var(--ovg-ui-success);
+ --ovg-success-soft:var(--ovg-wb-success-bg);
+ --ovg-warn:var(--ovg-ui-warning);
+ --ovg-ok:var(--ovg-ui-success);
+ --ovg-focus:var(--ovg-ui-focus);
+ --ovg-shadow-xs:var(--ovg-arco-shadow1-down,var(--ovg-wb-shadow));
+ --ovg-shadow-sm:var(--ovg-arco-shadow1-down,var(--ovg-wb-shadow));
+ --ovg-shadow-md:var(--ovg-wb-shadow);
+ --ovg-shadow-lg:var(--ovg-arco-shadow3-down,var(--ovg-wb-shadow));
+ --ovg-radius-sm:var(--ovg-ui-radius-sm);
+ --ovg-radius-md:var(--ovg-ui-radius-md);
+ --ovg-radius-lg:var(--ovg-ui-radius-lg);
+ --ovg-radius-xl:var(--ovg-ui-radius-lg);
+ --ovg-radius-pill:999px;
+ --ovg-font-sans:var(--ovg-ui-type-font-family);
+ --ovg-font-mono:var(--ovg-ui-type-mono-family);
+ --q-line:var(--ovg-ui-line);
+ --q-bg:var(--ovg-wb-chrome);
+ --q-ink:var(--ovg-ui-ink);
+ --q-green:var(--ovg-ui-primary);
+ --q-select:var(--ovg-wb-selected);
+ --q-select-border:var(--ovg-wb-selected-line);
+ --ovg-ui-selected:var(--ovg-wb-selected);
+ --blue:var(--ovg-ui-primary);
+ --navy:var(--ovg-ui-ink);
+ --line:var(--ovg-ui-line);
+ --muted:var(--ovg-ui-muted);
+ --surface:var(--ovg-ui-surface);
+ --shadow:var(--ovg-wb-shadow);
+}
+/* Contrast and motion choices apply in the real Arco scope, including portals. */
+:root[data-ovg-contrast=high] .ovg-arco-theme{
+ --ovg-ui-line:var(--ovg-ui-ink);--ovg-ui-line-strong:var(--ovg-ui-ink);--ovg-ui-muted:var(--ovg-ui-ink);
+}
+:root[data-ovg-motion=reduce] .ovg-arco-theme{
+ --ovg-ui-motion-fast:var(--ovg-ui-motion-reduced);--ovg-ui-motion-normal:var(--ovg-ui-motion-reduced);--ovg-ui-motion-slow:var(--ovg-ui-motion-reduced);
+}

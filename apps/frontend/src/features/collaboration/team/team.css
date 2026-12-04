@@ -1,0 +1,37 @@
+.ovg-team-panel {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px;
+  color: var(--color-text-1);
+  background: var(--color-bg-2);
+  font-size: var(--ovg-arco-font-size-caption, 12px);
+  overflow-wrap: anywhere;
+}
+.ovg-team-panel header, .ovg-team-panel li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ovg-team-panel header {justify-content: space-between}
+.ovg-team-panel details {border-bottom: 1px solid var(--color-border-2); padding: 5px 0}
+.ovg-team-panel summary {cursor: pointer; font-weight: 600}
+.ovg-team-panel form {display: grid; gap: 6px; margin-block: 6px; justify-items: start}
+.ovg-team-panel label {display: grid; gap: 2px; width: 100%}
+.ovg-team-panel :is(input,select) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-fill-2);
+  color: var(--color-text-1);
+  border: 1px solid var(--color-border-2);
+  font: inherit;
+  padding: 4px;
+}
+.ovg-team-panel ul,.ovg-team-panel ol {padding-inline-start: 4px; margin-block: 4px}
+.ovg-team-panel li {padding-block: 3px}
+.ovg-team-panel dt {font-weight: 600}
+.ovg-team-panel dd {margin-inline-start: 8px}
+.ovg-team-panel pre {white-space: pre-wrap; overflow-wrap: anywhere}
+.ovg-team-panel [role=alert] {color: var(--color-danger-light-4, var(--color-text-1))}

@@ -17,5 +17,5 @@ export function AdaptiveRail({active,onChoose,unavailable,locked=false,settings,
  </nav>;
 }
 export function WorkbenchSearchButton({onClick,disabled}:{onClick:()=>void;disabled?:boolean}){
- return <Button type="text" className="ovg-workbench-search-button" icon={<IconSearch/>} disabled={disabled} onClick={onClick} aria-keyshortcuts="Control+K Meta+K">Tìm công cụ <kbd>Ctrl K</kbd></Button>;
+ return <Button type="text" className="ovg-workbench-search-button" icon={<IconSearch/>} disabled={disabled} onClick={onClick} aria-label="Tìm công cụ" title="Tìm công cụ · Ctrl+K" aria-keyshortcuts="Control+K Meta+K"><span className="ovg-header-search-label">Tìm công cụ</span><kbd>Ctrl K</kbd></Button>;
 }

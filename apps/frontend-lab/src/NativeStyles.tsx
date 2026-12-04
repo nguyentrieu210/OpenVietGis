@@ -1,10 +1,9 @@
 import {useInsertionEffect} from "react";
 import base from "../../web-next/src/style.css?url";
 import design from "../../web-next/src/design-system.css?url";
-import tokens from "../../web-next/src/workbenches/ui/tokens.css?url";
 import platform from "../../web-next/src/workbenches/features/platform/platform.css?url";
 
-const styles=[base,design,tokens,platform];
+const styles=[base,design,platform];
 
 export default function NativeStyles(){
  useInsertionEffect(()=>{

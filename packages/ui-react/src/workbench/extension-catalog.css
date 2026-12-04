@@ -1,0 +1,45 @@
+/* App market */
+.ovg-market{display:grid;gap:10px;min-width:0;width:100%;max-width:100%}
+.ovg-market-top{display:grid;gap:10px}
+.ovg-market-search{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ovg-market-search input{flex:1 1 12rem}
+.ovg-market-top input{height:36px;padding:0 12px;border:1px solid var(--ovg-ui-line);border-radius:8px;font-size:13.5px}
+.ovg-market-top input:focus{outline:0;border-color:var(--ovg-ui-primary);box-shadow:0 0 0 3px var(--color-primary-light-1)}
+.ovg-market-cats{display:flex;flex-wrap:wrap;gap:6px}
+.ovg-market-cats button{padding:4px 12px;border:1px solid var(--ovg-ui-line);border-radius:16px;background:var(--ovg-ui-surface);font-size:12.5px;cursor:pointer}
+.ovg-market-cats button[aria-selected=true]{background:var(--ovg-ui-primary);border-color:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary)}
+.ovg-market h4{margin:4px 0 0;font-size:13px;color:var(--ovg-ui-muted);text-transform:uppercase;letter-spacing:.04em}
+.ovg-market-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px}
+.ovg-app{display:grid;grid-template-columns:48px 1fr;grid-template-rows:1fr auto;gap:10px 12px;padding:14px;border:1px solid var(--ovg-ui-line);border-radius:12px;background:var(--ovg-ui-surface);transition:box-shadow .15s,border-color .15s}
+.ovg-app:hover{border-color:var(--ovg-ui-primary);box-shadow:0 8px 20px var(--ovg-wb-shadow-ink)}
+.ovg-app-icon{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;font-size:24px;color:var(--ovg-ui-on-primary);box-shadow:inset 0 -2px 0 var(--ovg-wb-shadow-ink)}
+.ovg-app b{display:block;font-size:14px}
+.ovg-app small{display:block;color:var(--ovg-ui-muted);font-size:11.5px;margin-top:1px}
+.ovg-app p{margin:6px 0 0;font-size:12.5px;line-height:1.45;color:var(--ovg-ui-ink)}
+.ovg-app footer{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.ovg-app footer button{padding:5px 12px;border:1px solid var(--ovg-ui-line);border-radius:7px;background:var(--ovg-ui-surface);font-size:12.5px;cursor:pointer}
+.ovg-app footer button.primary{background:var(--ovg-ui-primary);border-color:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary)}
+.ovg-app-badge{margin-right:auto;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.ovg-app-badge.on{background:var(--color-success-light-1);color:var(--ovg-ui-success)}.ovg-app-badge.bad{background:var(--color-danger-light-1);color:var(--ovg-ui-danger)}
+.ovg-market-empty,.ovg-market-note{margin:0;color:var(--ovg-ui-muted);font-size:12.5px}
+
+.ovg-market-view{display:flex;align-items:center;gap:5px}.ovg-market-view b{flex:1;font-size:13px}.ovg-market-view button{border:1px solid var(--ovg-ui-line);background:var(--ovg-ui-surface);border-radius:3px;padding:4px 9px;font-size:12px}.ovg-market-view button[aria-pressed=true]{background:var(--ovg-wb-selected,var(--color-primary-light-1));color:var(--ovg-ui-primary)}.ovg-plugin-manager{display:grid;grid-template-columns:minmax(180px,40%) minmax(0,1fr);border:1px solid var(--ovg-ui-line);min-height:245px}.ovg-plugin-list{border-right:1px solid var(--ovg-ui-line);max-height:300px;overflow:auto;padding:3px}.ovg-plugin-list button{display:flex;gap:9px;align-items:center;text-align:left;width:100%;padding:8px 6px;background:var(--ovg-ui-surface);border:0;color:var(--ovg-ui-ink);font-size:12px}.ovg-plugin-list button[aria-pressed=true]{background:var(--ovg-wb-selected,var(--color-primary-light-1))}.ovg-plugin-list small{display:block;font-size:10px;color:var(--ovg-ui-muted);margin-top:3px}.ovg-plugin-list-status{flex:0 0 18px;color:var(--ovg-ui-muted);text-align:center}.ovg-plugin-details{padding:14px;min-width:0;font-size:12px;color:var(--ovg-ui-ink)}.ovg-plugin-details h3{font-size:16px;margin:0 0 8px}.ovg-plugin-details dl{display:grid;grid-template-columns:100px minmax(0,1fr);gap:5px}.ovg-plugin-details dd{margin:0}.ovg-plugin-details dt{color:var(--ovg-ui-muted)}.ovg-plugin-manager-actions{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.ovg-plugin-manager-actions button{padding:5px 9px;border-radius:3px}.ovg-plugin-details>small{display:block;color:var(--ovg-ui-muted);line-height:1.4}@media(max-width:600px){.ovg-plugin-manager{grid-template-columns:1fr}.ovg-plugin-list{border-right:0;border-bottom:1px solid var(--ovg-ui-line);max-height:140px}}
+
+/* App manager uses available container size, not viewport-based minimums. */
+.ovg-market{container-type:inline-size}
+.ovg-market .ovg-app footer{flex-wrap:wrap}
+.ovg-market-disclosures{min-width:0;overflow-wrap:anywhere}
+.ovg-market-disclosures summary{cursor:pointer}
+.ovg-market-disclosures ul{padding-inline-start:1.25rem}
+.ovg-market-top,.ovg-market-view,.ovg-market-cats,.ovg-plugin-manager,.ovg-plugin-list,.ovg-plugin-details{min-width:0;max-width:100%}
+.ovg-market-view{flex-wrap:wrap}.ovg-market-view b{flex:1 1 180px}
+.ovg-market-top input{width:100%;min-width:0}
+.ovg-plugin-manager{grid-template-columns:minmax(0,38%) minmax(0,1fr)}
+.ovg-plugin-list button>span:last-child{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.ovg-plugin-details dl{grid-template-columns:minmax(65px,100px) minmax(0,1fr)}
+.ovg-plugin-details :is(p,dd,small,h3){overflow-wrap:anywhere}
+.qgis-studio .live-modal-body .ovg-plugin-manager-actions button{margin-left:0;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@container(max-width:560px){.ovg-plugin-manager{grid-template-columns:minmax(0,1fr)}.ovg-plugin-list{border-right:0;border-bottom:1px solid var(--ovg-ui-line);max-height:150px}.ovg-plugin-details{padding:10px}}
+
+.ovg-plugin-list-status[data-status="active"]{color:var(--ovg-ui-success)}
+.ovg-plugin-list-status[data-status="error"]{color:var(--ovg-ui-danger)}

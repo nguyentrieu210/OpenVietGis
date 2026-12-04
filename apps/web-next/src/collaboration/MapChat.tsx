@@ -1,3 +1,4 @@
+import {IconMessage} from "@openvietgis/ui-react/arco-icons";
 import React,{useEffect,useRef,useState,type RefObject} from "react";
 import {createPortal} from "react-dom";
 import {ApiClient,loadCsrfToken} from "@openvietgis/client-sdk";
@@ -98,7 +99,7 @@ export function MapChat({compactDefault=false,projectName,client,org,pid,map,pee
  </aside>;
  void lastOf;
  return <>
-  <button type="button" className="plugin-tool ovg-chat" aria-pressed={open||orgChat} title="Chat · phím / để nhắn cạnh con trỏ" onClick={()=>{if(orgChat)setOrgChat(false);else{setOrgChat(true);setPeople(false);foldRail(false)}}}>💬{total&&!open?<b className="ovg-chat-badge">{total}</b>:null}</button>
+  <button type="button" className="plugin-tool ovg-chat ovg-header-icon-action" aria-label="Chat" aria-pressed={open||orgChat} title="Chat · phím / để nhắn cạnh con trỏ" onClick={()=>{if(orgChat)setOrgChat(false);else{setOrgChat(true);setPeople(false);foldRail(false)}}}><IconMessage/>{total&&!open?<b className="ovg-chat-badge">{total}</b>:null}</button>
   {createPortal(<div className="qgis-studio ovg-chat-root">{rail}</div>,document.body)}
   {typing&&<form className="ovg-cursor-chat" style={{left:typing.x+14,top:typing.y+14}} onSubmit={e=>{e.preventDefault();const t=text;void send(t,"").then(ok=>{if(ok){setTyping(null);setText("")}else if(t.trim()){setDraft(old=>(old?old+"\n"+t:t).slice(0,4000));setText("");setTyping(null)}})}}><input autoFocus value={text} maxLength={300} placeholder="Nhắn cả dự án… (Enter gửi, Esc hủy)" onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();setTyping(null)}}} onBlur={()=>setTyping(null)}/></form>}
   {host&&bubbles.length>0&&createPortal(<div className="ovg-danmaku" aria-hidden="true" style={(r=>({left:r.left,top:r.top+4,width:r.width}))(host.getBoundingClientRect())}>{bubbles.map((m,i)=><div key={m.id} className="ovg-danmaku-line" style={{top:8+(i%3)*34,"--peer-color":color(m.author_id)} as React.CSSProperties}>{av(m.author_id,m.author_name)}<b>{m.author_name}</b>{m.body.length>140?m.body.slice(0,140)+"…":m.body}</div>)}</div>,document.body)}

@@ -1,0 +1,69 @@
+.ovg-raster-panel .ovg-raster-toolbar,
+.ovg-raster-panel .raster-workbench > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block-end: 8px;
+}
+
+.ovg-raster-panel label,
+.ovg-raster-panel .pro-dock-body,
+.ovg-raster-panel .raster-workbench fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ovg-raster-panel input:not([type="checkbox"]),
+.ovg-raster-panel textarea,
+.ovg-raster-panel select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: var(--ovg-ui-ink);
+  background: var(--ovg-ui-surface);
+  border: 1px solid var(--ovg-ui-line);
+  border-radius: var(--ovg-ui-radius);
+  padding: 3px 5px;
+  font: inherit;
+}
+
+.ovg-raster-panel .raster-workbench,
+.ovg-raster-panel .pro-dock-body {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  color: var(--ovg-ui-ink);
+  background: var(--ovg-ui-surface);
+}
+
+.ovg-raster-panel fieldset {
+  margin: 0;
+  border: 1px solid var(--ovg-ui-line);
+  padding: 6px;
+}
+
+.ovg-raster-panel .raster-workbench button {
+  min-height: 26px;
+  padding: 3px 6px;
+  font: inherit;
+  color: var(--ovg-ui-ink);
+  background: var(--color-fill-2);
+  border: 1px solid var(--ovg-ui-line);
+  border-radius: var(--ovg-ui-radius);
+}
+
+.ovg-raster-panel .raster-workbench button:disabled { opacity: .55; }
+.ovg-raster-panel :focus-visible { outline: 2px solid var(--ovg-ui-focus); }
+.ovg-raster-panel .raster-save-box { background: var(--color-fill-1); border-color: var(--ovg-ui-line); }
+.ovg-raster-panel p { margin-block: 5px; }
+
+.ovg-raster-panel .raster-workbench > header small,
+.ovg-raster-panel .raster-workbench > header > button,
+.desk-survey-panel .ovg-terrain-summary > button {
+  display: none;
+}
+.desk-survey-panel .ovg-survey-terrain { position: static; width: auto; }

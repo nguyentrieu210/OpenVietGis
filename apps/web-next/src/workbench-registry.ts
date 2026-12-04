@@ -2,7 +2,6 @@ import type {ComponentProps} from "react";
 // Lazy registry for native workbench feature modules.
 // All runtime source modules live in the canonical frontend.
 import {lazyPanel} from "./workbenches/ui/lazy-panel";
-import "./workbenches/ui/tokens.css";
 import "./workbenches/features/platform/platform.css";
 export const Edit=lazyPanel<NonNullable<ComponentProps<typeof import("./workbenches/features/platform/EditingWorkbenchPage").EditingWorkbenchPage>>>(()=>import("./workbenches/features/platform/EditingWorkbenchPage").then(m=>({default:m.EditingWorkbenchPage})));
 export const Query=lazyPanel<NonNullable<ComponentProps<typeof import("./workbenches/features/platform/QueryWorkbenchPage").QueryWorkbenchPage>>>(()=>import("./workbenches/features/platform/QueryWorkbenchPage").then(m=>({default:m.QueryWorkbenchPage})));

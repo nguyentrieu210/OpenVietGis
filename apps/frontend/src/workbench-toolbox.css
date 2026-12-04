@@ -1,0 +1,101 @@
+.desk-toolbox,
+.desk-toolbox-runner {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px 10px;
+  color: var(--ovg-ui-ink);
+  background: var(--ovg-ui-surface);
+  font-size: var(--ovg-ui-type-sm);
+}
+
+.desk-toolbox-search { display: block; margin-block-end: 8px; }
+.desk-toolbox-category + .desk-toolbox-category { border-top: 1px solid var(--ovg-ui-line); }
+
+.desk-toolbox-group,
+.desk-toolbox-choice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--ovg-ui-radius);
+  background: transparent;
+  text-align: start;
+}
+
+.desk-toolbox-group { padding-inline: 3px; font-weight: 600; }
+.desk-toolbox-group:disabled { opacity: 1; }
+.desk-toolbox-choice { padding-inline: 17px 4px; }
+.desk-toolbox-list { list-style: none; margin: 0 0 5px; padding: 0; }
+.desk-toolbox-choice:hover,
+.desk-toolbox-group:not(:disabled):hover { background: var(--color-fill-2); }
+.desk-toolbox-choice[aria-pressed="true"] {
+  background: var(--color-primary-light-1);
+  color: var(--ovg-ui-primary);
+}
+
+.desk-toolbox-group:focus-visible,
+.desk-toolbox-choice:focus-visible,
+.desk-toolbox-form select:focus-visible {
+  outline: 2px solid var(--ovg-ui-focus);
+  outline-offset: -2px;
+}
+
+.desk-toolbox-runner h3 { margin: 0; font-size: var(--ovg-ui-type-body); }
+.desk-toolbox-note { margin: 3px 0 8px; color: var(--ovg-ui-muted); }
+.desk-toolbox-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
+.desk-toolbox-form label { display: grid; flex: 1 1 130px; gap: 4px; min-width: 0; }
+.desk-toolbox-form select {
+  width: 100%;
+  min-height: 27px;
+  border: 1px solid var(--ovg-ui-line);
+  border-radius: var(--ovg-ui-radius);
+  padding-inline: 4px;
+  color: var(--ovg-ui-ink);
+  background: var(--ovg-ui-surface);
+  font: inherit;
+}
+
+.desk-toolbox-result {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 10px 0 0;
+  border-top: 1px solid var(--ovg-ui-line);
+  padding-block-start: 6px;
+}
+
+.desk-toolbox-result dt { color: var(--ovg-ui-muted); }
+.desk-toolbox-result > div { display: contents; }
+.desk-toolbox-result dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.desk-toolbox-category h3 { margin: 7px 0 3px; font-size: inherit; }
+.desk-toolbox-choice small { margin-inline-start: auto; color: var(--ovg-ui-muted); }
+.desk-job-row { padding-block: 5px; border-bottom: 1px solid var(--ovg-ui-line); }
+.desk-job-row summary { cursor: pointer; overflow-wrap: anywhere; }
+.desk-job-row[open] .desk-toolbox-result { margin: 4px 0 6px; }
+.desk-processing-message { margin: 0; padding: 6px 10px; color: var(--ovg-ui-muted); }
+.desk-model-host {
+  display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto;
+  container-type: inline-size; background: var(--ovg-ui-surface); color: var(--ovg-ui-ink);
+}
+.desk-model-host .modeler {
+  position: relative; inset: auto; z-index: auto; flex: 1; min-height: 280px;
+  border: 0; box-shadow: none; border-radius: 0; color: inherit; background: var(--ovg-ui-surface);
+}
+.desk-model-host :is(.modeler-header, .modeler-toolbar, .modeler-inspector, .modeler-palette, .modeler-footer) {
+  color: var(--ovg-ui-ink); border-color: var(--ovg-ui-line); background: var(--ovg-ui-surface);
+}
+@container (max-width: 640px) {
+  .desk-model-host .modeler-body { display: grid; overflow: auto; }
+  .desk-model-host .modeler-board { min-height: 260px; }
+  .desk-model-host :is(.modeler-inspector, .modeler-palette) { max-height: 180px; overflow: auto; }
+}
+
+@media (pointer: coarse) {
+  .desk-toolbox-group,
+  .desk-toolbox-choice,
+  .desk-toolbox-form select { min-height: var(--ovg-ui-touch-target); }
+}

@@ -1,6 +1,7 @@
 // Load once, at the application entry, before rendering Arco components.
 import "@arco-design/web-react/es/_util/react-19-adapter";
 import "@arco-design/web-react/dist/css/arco.css";
+import "../../design-tokens/workbench.css";
 import upstreamViVN from "@arco-design/web-react/es/locale/vi-VN";
 import enUS from "@arco-design/web-react/es/locale/en-US";
 

@@ -1,0 +1,227 @@
+.desk,.desk-modal{--desk-shell:var(--ovg-ui-panel);--desk-paper:var(--ovg-ui-surface);--desk-ink:var(--ovg-ui-ink);--desk-mid:var(--ovg-ui-muted);--desk-dim:var(--color-text-3);--desk-line:var(--ovg-ui-line);--desk-hover:var(--color-fill-2);color:var(--desk-ink);font:14px/1.5 var(--ovg-ui-type-font-family,system-ui,sans-serif)}
+.desk{height:100dvh;overflow:hidden;display:grid;grid-template:"top top" 36px "tools tools" 32px "rail page" minmax(0,1fr) "bottom bottom" auto / 52px minmax(0,1fr);background:var(--desk-shell)}
+
+.desk button:not(.arco-btn),.desk-modal button:not(.arco-btn){font:inherit;color:inherit;cursor:pointer}
+.desk button:not(.arco-btn):disabled,.desk-modal button:not(.arco-btn):disabled{opacity:.5;cursor:default}
+.desk-top{grid-area:top;display:flex;align-items:center;gap:3px;padding:0 11px}
+.desk-top a{width:24px;height:26px;display:grid;place-items:center}.desk-top img{width:19px;height:19px}
+.desk-top button,.desk-tool,.desk-row,.desk-text{border:0;background:transparent}
+.desk-top button{color:var(--desk-mid);border-radius:5px;padding:2px 9px;font-size:13px}
+.desk-top button:hover,.desk-tool:hover,.desk-row:hover,.desk-tool[aria-pressed=true],.desk-row.selected{background:var(--desk-hover)}
+.desk-divider{height:14px;border-left:1px solid var(--desk-line);margin:0 6px}
+.desk-rail{grid-area:rail;display:flex;align-items:center;flex-direction:column;gap:9px;padding:11px 0;border-right:1px solid var(--desk-line)}
+.desk-rail-end{margin-top:auto}.desk-tool{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;border-radius:8px;color:var(--desk-mid)}
+.desk-tool svg{font-size:17px}.desk-rail .desk-tool{width:36px;height:36px;border-radius:50%}.desk-rail .desk-tool svg{font-size:19px}
+.desk-side{height:100%;box-sizing:border-box;background:var(--desk-shell);min-width:0;overflow:auto;padding:10px 15px;color:var(--desk-mid)}
+.desk-side-head,.desk-group,.desk-popover-head{display:flex;align-items:center;gap:10px}
+.desk-side-head{justify-content:space-between;margin:4px 0 10px}.desk-side-head b{color:var(--desk-ink);font-size:19px;letter-spacing:-.65px}
+.desk-row{display:flex;align-items:center;gap:11px;border-radius:8px;width:100%;text-align:left;padding:7px 9px;line-height:20px}
+.desk-row svg,.desk-details dd svg{font-size:16px;flex:none}.desk-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk-group{color:var(--desk-dim);font-weight:600;justify-content:space-between;margin:23px 0 0;padding:0 4px;font-size:13px}
+.desk-group-toggle{background:transparent;border:0;padding:5px 0;text-align:left}.desk-group-toggle:hover{color:var(--ovg-ui-ink)}.desk-group-toggle:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:2px}
+.desk-org{padding:5px 6px;color:var(--desk-mid);overflow-wrap:anywhere}.desk-org select{width:100%;border:1px solid var(--desk-line);border-radius:6px;padding:5px;background:var(--desk-paper);color:inherit}
+.desk-filter{border:1px solid var(--desk-line);display:flex;align-items:center;gap:8px;background:var(--desk-paper);border-radius:8px;margin:8px 0;padding:6px 9px;color:var(--desk-mid)}
+.desk-filter input{min-width:0;width:100%;font:inherit;border:0;background:transparent;color:var(--desk-ink)}.desk-filter:focus-within{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}.desk-filter input:focus{outline:none}
+.desk-list p,.desk-modal form>p{color:var(--desk-mid);font-size:13px;margin:12px 8px}.desk-text{text-decoration:underline}
+.desk-main{grid-area:page;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:var(--desk-paper);border:1px solid var(--desk-line);border-radius:13px 0 0 13px;overflow:hidden;margin-bottom:5px}
+
+.desk-empty{box-sizing:border-box;height:100%;overflow:auto;flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px 24px clamp(30px,10vh,100px)}
+.desk-empty-icon{display:grid;place-items:center;height:52px;width:52px;border-radius:16px;color:var(--desk-mid);background:var(--desk-shell);border:1px solid var(--desk-line);font-size:27px}
+.desk-empty h2{font-size:clamp(23px,2vw,31px);font-weight:600;letter-spacing:-.8px;margin:15px 0 5px;color:var(--desk-ink)}.desk-empty p{max-width:400px;color:var(--desk-mid);margin:0}
+.desk-actions{display:flex;gap:9px;margin:20px 0 0;align-items:center;justify-content:center;flex-wrap:wrap}
+.desk-actions button:not(.arco-btn),.desk-modal .desk-actions button:not(.arco-btn){display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 15px;min-height:37px;border:1px solid var(--desk-line);border-radius:9px;background:var(--desk-paper);font-weight:500}
+.desk-actions .desk-primary,.desk-modal .desk-actions .desk-primary{background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border-color:var(--ovg-ui-primary)}
+.desk-actions button:not(.arco-btn):hover{filter:brightness(.92)}
+/* The rail owns its flyouts so their position follows the triggering button. */
+.desk-rail{position:relative;z-index:8}
+.desk-home-anchor,.desk-rail-end,.desk-menu-anchor{position:relative}
+.desk-home-anchor,.desk-rail-end{display:flex}
+.desk-rail .desk-side,.desk-account-menu,.desk-header-menu{position:absolute;box-sizing:border-box;background:var(--desk-paper);border:1px solid var(--desk-line);border-radius:var(--ovg-ui-radius-lg);box-shadow:var(--shadow2-down,0 4px 16px var(--color-fill-3));z-index:1}
+.desk-rail .desk-side{inset-block-start:0;inset-inline-start:calc(100% + 6px);width:min(300px,calc(100vw - 62px));height:auto;max-height:calc(100dvh - 58px);overscroll-behavior:contain}
+.desk-account-menu{inset-block-end:0;inset-inline-start:calc(100% + 6px);width:min(280px,calc(100vw - 62px));max-height:calc(100dvh - 56px);overflow:auto;padding:12px 14px}
+.desk-top{position:relative;z-index:9}
+.desk-header-menu{inset-inline-start:0;top:calc(100% + 3px);padding:5px;min-width:160px}
+.desk-header-menu label,.desk-top .desk-header-menu button{display:flex;align-items:center;gap:8px;padding:6px;cursor:pointer}
+.desk-top .desk-header-menu button{width:100%;color:var(--desk-ink);text-align:start;white-space:nowrap}
+.desk-header-menu label:hover,.desk-tool[aria-expanded=true]{background:var(--desk-hover)}
+.desk-project-name{font-size:var(--ovg-ui-type-sm);margin:0;padding-inline:8px;text-align:center;flex:1;min-width:0;color:var(--desk-mid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.desk-popover-head{justify-content:space-between;font-size:13px}.desk-details dl{margin:4px 0 7px;font-size:13px}.desk-details dt{color:var(--desk-dim);margin:14px 0 4px}.desk-details dd{display:flex;align-items:center;gap:9px;margin:0;color:var(--desk-mid);overflow-wrap:anywhere}
+.desk-details{height:100%;overflow:auto;padding:8px 14px;background:var(--ovg-ui-surface)}.desk-details-actions{display:flex;justify-content:flex-end}
+.desk-profile{overflow-wrap:anywhere}.desk-account-menu>.desk-row{margin-top:8px}.desk-modal{width:min(420px,calc(100vw - 28px))}
+.desk-modal form label{display:grid;gap:5px;margin-bottom:14px;color:var(--desk-mid)}.desk-modal form input:not(.arco-input){font:inherit;padding:8px 10px;background:var(--desk-paper);color:var(--desk-ink);border:1px solid var(--desk-line);border-radius:7px}.desk-modal .desk-list{max-height:45vh;overflow:auto}
+.desk-wait{padding:16px;color:var(--desk-mid)}.desk-map-wrap{min-height:0;flex:1;display:flex;flex-direction:column}.desk-map-wrap>.ovg-workbench{flex:1}
+.desk-mapbox{width:100%;height:100%;position:relative}.desk-map-host{position:absolute;inset:0}.desk-map-notice{position:absolute;bottom:26px;left:8px;max-width:90%;padding:4px 8px;font-size:12px;border-radius:5px;background:var(--desk-paper);color:var(--desk-ink);z-index:1}
+.desk-layers{padding:12px;overflow:auto;height:100%}.desk-layers p{font-size:13px;color:var(--desk-mid)}.desk-layers label{display:flex;gap:7px;align-items:center;margin-bottom:6px;overflow-wrap:anywhere}
+.desk-mapbox>.desk-map-host{position:absolute;inset:0;width:100%;height:100%}
+body:has(.desk) .ovg-v2-popover:has(.ovg-workbench-tools){width:min(360px,calc(100vw - 16px))}
+@media(max-width:759px){.desk{grid-template-columns:44px minmax(0,1fr)}.desk-side{padding:6px 10px}.desk-main{border-radius:12px 0 0 12px}.desk-empty{padding:20px 16px 58px}.desk-empty p{font-size:13px}.desk-top button,.desk-rail .desk-tool{min-height:34px}}
+@media(max-height:480px){.desk-empty{overflow:auto;justify-content:flex-start;padding:10px}.desk-empty-icon{display:none}.desk-empty h2{margin-top:6px}}
+.desk-shortcut-title{margin:12px 8px 4px;color:var(--ovg-ui-muted);font-size:var(--ovg-ui-type-xs);font-weight:600}
+.desk-project-entry{display:flex;align-items:center;gap:2px}
+.desk-project-entry .desk-row{flex:1;min-width:0}
+.desk .desk-pin{flex:none;display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:var(--ovg-ui-radius);background:transparent;color:var(--ovg-ui-muted)}
+.desk .desk-pin[aria-pressed=true]{color:var(--ovg-ui-primary)}
+.desk .desk-pin:hover{background:var(--desk-hover)}
+.desk .desk-pin:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
+.desk-layer-facts{margin:12px 0 0;border-top:1px solid var(--ovg-ui-line);padding-top:12px}.desk-layer-facts h3{margin:0;color:var(--ovg-ui-ink);font-size:var(--ovg-ui-type-body);overflow-wrap:anywhere}
+@media(pointer:coarse){.desk .desk-pin{min-height:var(--ovg-ui-touch-target)}.desk .desk-pin{width:var(--ovg-ui-touch-target)}}
+
+.desk-layers details>summary{cursor:pointer;color:var(--ovg-ui-ink);font-weight:600;padding:5px 0}
+.desk-project-layers{margin-bottom:8px}
+.desk-basemaps{border-top:1px solid var(--ovg-ui-line);padding-top:5px}
+.desk-basemaps summary span{display:block;margin-inline-start:15px;color:var(--ovg-ui-muted);font-size:var(--ovg-ui-type-xs);font-weight:400}
+.desk-basemaps[open] summary span{display:none}
+.desk-basemaps [role=radiogroup]{padding-block:3px}
+.desk-basemaps label{margin:0;padding:5px 2px;cursor:pointer}.desk-basemaps label:hover{background:var(--desk-hover)}
+.desk-basemaps input{margin:0;accent-color:var(--ovg-ui-primary)}
+.desk .desk-basemap-info{display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:5px 2px;color:var(--ovg-ui-muted);font-size:var(--ovg-ui-type-xs)}
+.desk-basemap-error{font-size:var(--ovg-ui-type-sm);color:var(--ovg-ui-warning)}
+.desk-layers summary:focus-visible,.desk-basemap-info:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:1px}
+
+.desk-layer-filter{margin:4px 0 6px}
+.desk-project-tree{max-height:calc(100dvh - 185px);overflow:auto}
+.desk-project-tree .qgis-layer-row,.desk-tree-group{display:flex;align-items:center;min-height:30px;gap:5px;border-radius:var(--ovg-ui-radius);color:var(--ovg-ui-ink)}
+.desk-project-tree .qgis-layer-row:hover,.desk-tree-group:hover{background:var(--desk-hover)}
+.desk-project-tree .qgis-layer-row[aria-selected=true]{background:var(--color-primary-light-1)}
+.desk-tree-group>span:last-child,.desk-project-tree .qgis-layer-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.desk-project-tree .qgis-check{margin:0;flex:none;align-items:center;cursor:pointer}
+.desk-project-tree .qgis-check input{margin:0;accent-color:var(--ovg-ui-primary)}
+.desk-tree-indent,.desk .desk-tree-toggle{width:16px;flex:none}
+.desk .desk-tree-toggle{display:grid;place-items:center;border:0;background:transparent;color:var(--ovg-ui-muted);padding:0;height:26px}
+.desk .qgis-layer-name{min-width:0;flex:1;display:flex;align-items:center;text-align:start;border:0;background:transparent;padding:4px 0}
+.desk .qgis-layer-name:focus-visible,.desk .desk-tree-toggle:focus-visible{outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
+.desk .qgis-layer-name[draggable=true]{cursor:grab}
+.desk-tree-symbol{width:12px;height:12px;flex:none;border-radius:2px;border:1px dashed var(--ovg-ui-line-strong)}
+.desk-tree-symbol.point{width:9px;height:9px;margin-inline:1.5px;background:var(--layer-symbol);border:0;border-radius:50%}
+.desk-tree-symbol.line{height:3px;background:var(--layer-symbol);border:0}
+.desk-tree-symbol.polygon{background:var(--layer-symbol);border:1px solid var(--layer-symbol)}
+.desk-project-tree .desk-tree-drop{box-shadow:inset 0 -2px var(--ovg-ui-focus)}
+
+.desk-browser{height:100%;overflow:auto;padding:9px 12px;color:var(--ovg-ui-ink)}
+.desk-browser h2{font-size:var(--ovg-ui-type-sm);margin:0 0 6px;font-weight:600}
+.desk-browser summary{cursor:pointer;font-weight:600;padding:6px 0}
+.desk-browser .desk-row{gap:7px;padding-block:4px}
+
+
+.desk-top .desk-header-menu>a{display:block;width:auto;height:auto;padding:6px;text-decoration:none;color:var(--ovg-ui-ink);white-space:nowrap}
+.desk-top .desk-header-menu>a:hover{background:var(--desk-hover)}
+.desk-bottom{grid-area:bottom;min-width:0;z-index:10;display:flex;align-items:center;border-top:1px solid var(--ovg-ui-line);background:var(--ovg-ui-surface)}
+.desk-dev-badge{flex:none;margin-inline:6px;padding:0 4px;border-radius:var(--ovg-ui-radius);color:var(--ovg-ui-primary);font-size:var(--ovg-ui-type-xs);font-weight:600}
+.desk-tool-dock{height:100%;box-sizing:border-box;overflow:auto;padding:8px 12px}
+.desk-tool-dock h2{font-size:var(--ovg-ui-type-sm);margin:0 0 6px}
+.desk-tool-dock-actions{display:flex;justify-content:flex-end;margin-bottom:5px}
+.desk-tool-dock-actions .desk-text{color:var(--ovg-ui-muted);font-size:var(--ovg-ui-type-xs)}
+@media(max-width:950px){.desk-top .desk-pending-menu{display:none}}
+@media(max-width:530px){.desk-top{padding-inline:4px;gap:1px}.desk-top button{padding-inline:4px}.desk-project-name{display:none}}
+
+.desk-gis-form fieldset{border:0;padding:0;margin:0;display:grid;gap:9px}
+.desk-gis-form label{display:grid;gap:3px;color:var(--ovg-ui-ink)}
+.desk-gis-form input,.desk-gis-form select{font:inherit;padding:6px;border:1px solid var(--ovg-ui-line);border-radius:var(--ovg-ui-radius);background:var(--ovg-ui-surface);color:var(--ovg-ui-ink)}
+.desk-gis-form>.arco-btn{margin-block-start:12px}
+.desk-gis-results article{margin-block:6px;padding:6px;border-block-end:1px solid var(--ovg-ui-line)}
+.desk-gis-results p{margin:3px 0}
+.desk-gis-tools summary{cursor:pointer}
+
+.platform-pane {
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  font-size: var(--ovg-ui-type-sm);
+  overflow-wrap: anywhere;
+}
+.platform-pane h3,.platform-pane h4 {margin: 6px 0}
+.platform-pane ul {list-style: none; padding: 0; margin: 4px 0}
+.platform-pane li {padding: 5px 0; border-bottom: 1px solid var(--desk-line)}
+.platform-pane small {color: var(--desk-mid)}
+.platform-pane table {width: 100%; border-collapse: collapse}
+.platform-pane th,.platform-pane td {padding: 3px 5px; text-align: start; border-bottom: 1px solid var(--desk-line)}
+.platform-pane fieldset {min-width: 0; margin: 6px 0; padding: 7px; border: 1px solid var(--desk-line)}
+.platform-pane input:not([type=checkbox]),.platform-pane select,.platform-pane textarea {
+  box-sizing: border-box; max-width: 100%; font: inherit; color: inherit; background: var(--desk-paper);
+  padding: 3px 5px; border: 1px solid var(--desk-line); border-radius: var(--ovg-ui-radius);
+}
+.platform-pane label {display: block; margin: 4px 0}
+.platform-pane button {padding: 3px 7px; border: 1px solid var(--desk-line); border-radius: var(--ovg-ui-radius); background: var(--desk-shell)}
+.platform-pane button:hover:enabled {background: var(--desk-hover)}
+.platform-pane :focus-visible {outline: 2px solid rgb(var(--primary-6)); outline-offset: 1px}
+.platform-actions {display: flex; flex-wrap: wrap; gap: 4px; align-items: center}
+.platform-pane pre {white-space: pre-wrap; overflow-wrap: anywhere}
+.platform-pane .hn-card,.platform-pane .studio-module-card {border-radius: 0; box-shadow: none; padding: 6px; background: var(--desk-paper); color: inherit}
+.desk-header-menu {max-height: min(65dvh, 34rem); overflow: auto}
+@media(max-width:759px) {
+  .desk {grid-template-rows: auto 34px minmax(0,1fr) auto}
+  .desk-top {flex-wrap: wrap}
+  .desk-top .desk-header-menu {position: fixed; inset: auto 5px auto auto; min-width: min(240px,95vw)}
+}
+
+.desk-modal .desk-actions{justify-content:flex-end}.desk-modal .desk-actions .arco-btn{min-height:36px;min-width:128px}.desk-modal .desk-actions .arco-btn-primary:not(:disabled){background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border-color:var(--ovg-ui-primary)}.desk-modal .desk-form-error{color:rgb(var(--danger-6));overflow-wrap:anywhere}
+
+/* The same compact GIS chrome in base-map and project mode. Layout controls
+   live in the existing toolbar instead of consuming a second row. */
+.desk-layout-host{display:flex;align-items:center;flex:none;margin-inline-start:4px}
+.desk-layout-host>button{height:24px;min-height:24px;padding:0 8px;font-size:12px;white-space:nowrap}
+.desk-map-workspace .dockview-theme-ovg{--dv-tabs-and-actions-container-height:24px}
+.desk-map-workspace .ovg-workbench-body{overflow:hidden}
+
+
+/* Clear hierarchy: neutral shell, light canvas docks, blue only for active
+   tools and commands. Use the same Arco theme tokens in both map modes. */
+.desk{background:var(--color-fill-2)}
+.desk-top{background:var(--color-bg-2);border-bottom:1px solid var(--ovg-ui-line)}
+.desk-top button[aria-expanded=true]{background:var(--color-primary-light-1);color:var(--ovg-ui-primary)}
+.desk-rail{background:var(--color-fill-2)}
+.desk .desk-tool[aria-pressed=true],.desk .desk-tool[aria-expanded=true]{background:var(--color-primary-light-1);color:var(--ovg-ui-primary);box-shadow:inset 0 -2px var(--ovg-ui-primary)}
+.desk .desk-tool:hover:enabled{background:var(--color-fill-3)}
+.desk-main{border-radius:2px;margin-bottom:0;border-color:var(--ovg-ui-line)}
+.desk-bottom{background:var(--color-fill-1)}
+.desk-map-workspace .dockview-theme-ovg{--dv-tabs-and-actions-container-height:28px}
+.desk-map-workspace .desk-browser,.desk-map-workspace .desk-layers,.desk-map-workspace .desk-details{background:var(--ovg-ui-surface);padding:8px 10px;box-sizing:border-box}
+.desk-map-workspace .ovg-workbench-tab-close{font-size:17px;line-height:1}
+.desk-map-workspace .gis-contribution{background:var(--ovg-ui-surface)}
+.desk-map-workspace .gis-contribution [role=alert],.desk-map-workspace .gis-panel [role=alert]{padding:7px 9px;border-inline-start:3px solid var(--ovg-ui-danger);background:var(--color-danger-light-1);color:var(--ovg-ui-danger);overflow-wrap:anywhere}
+.desk-map-workspace .gis-contribution [role=status],.desk-map-workspace .gis-panel [role=status]{color:var(--ovg-ui-muted)}
+
+.desk{grid-template-rows:36px auto minmax(0,1fr) auto}
+.desk-tools{grid-area:tools;min-width:0;display:flex;flex-direction:column}
+
+/* Shell grid placement stays product-specific; toolbar, menu and status visuals live in ui-react. */
+.desk{grid-template-rows:auto auto minmax(0,1fr) auto}
+.desk-tools{grid-area:tools;min-width:0}
+.desk-top{min-height:32px;padding-inline:5px}
+.desk-top>.ovg-menubar-items{flex:0 1 auto}
+.desk-top .ovg-menu-anchor>button{padding:3px 7px;font-size:12px}
+.desk-top .ovg-menu-popover>a{display:flex;width:100%;height:auto;padding:5px 8px;color:var(--ovg-ui-ink)}
+.desk-bottom{grid-area:bottom;z-index:10}
+
+/* QGIS layer dock: a single compact icon row directly below its native title. */
+.desk-map-workspace .desk-layers,.desk-map-workspace .desk-browser{padding:0;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:auto}
+.desk-project-layers{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+.qgis-layer-tools{flex:none;display:flex;align-items:center;gap:1px;min-height:32px;padding:2px 4px;border-bottom:1px solid var(--ovg-ui-line);background:var(--color-fill-2);overflow-x:auto;overflow-y:hidden}
+.qgis-layer-tools .arco-btn{flex:none;min-width:27px;width:auto;height:26px;padding:2px 4px;border:0;border-radius:2px;display:inline-flex;align-items:center;justify-content:center;gap:1px;font-size:17px}
+.qgis-layer-tools .arco-btn:enabled:hover{background:var(--color-fill-3)}
+.qgis-layer-tools .arco-btn:enabled[aria-pressed=true]{background:var(--color-primary-light-1)}
+.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-style{color:var(--ovg-ui-ink)}
+.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-group{color:var(--ovg-ui-ink)}
+.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-eye,.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-filter,.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-expand,.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-collapse{color:var(--ovg-ui-ink)}
+.qgis-layer-tools .arco-btn:not(:disabled).qgis-tool-remove{color:var(--ovg-ui-ink)}
+.qgis-layer-tools .arco-btn:disabled{color:var(--ovg-ui-muted);opacity:.4}
+.qgis-layer-tools .qgis-tool-caret{font-size:9px;margin-left:1px}
+.qgis-layer-group-form{padding:4px;display:flex;align-items:center;gap:4px;flex:none}
+.qgis-layer-group-form .arco-input-inner-wrapper{min-width:0;flex:1}
+.desk-layers .desk-layer-filter{margin:3px 4px}
+.desk-layers .desk-project-tree{flex:1;min-height:48px;max-height:none;overflow:auto;border:1px solid var(--ovg-ui-line);margin:3px 3px 0;padding:2px}
+.desk-layers .desk-project-tree .qgis-layer-row,.desk-layers .desk-tree-group{min-height:24px;gap:4px;border-radius:0;font-size:12px}
+.desk-layers .desk-tree-toggle{height:22px}
+.desk-layers>label,.desk-layers>.desk-basemaps,.desk-layers>.desk-basemap-loading,.desk-layers>.desk-basemap-error{flex:none;margin:3px 6px}
+.desk-browser>button,.desk-browser>details,.desk-browser>.desk-source-catalog,.desk-browser>h2{margin-inline:5px}
+.desk-browser .desk-row{min-height:24px;padding:2px 4px;font-size:12px;gap:5px}
+.desk-browser summary{font-size:12px;padding:3px 2px;font-weight:500}
+.desk-map-workspace .dockview-theme-ovg{--dv-tabs-and-actions-container-height:25px}
+.desk-map-workspace .dockview-theme-ovg .dv-tabs-and-actions-container:has(.dv-tab:only-child .ovg-workbench-tab-title:is([title="Lớp dữ liệu"],[title="Layers"],[title="Trình duyệt nguồn"],[title="Data browser"])) .dv-tabs-container{flex:1;min-width:0}
+.desk-map-workspace .dockview-theme-ovg .dv-tab:only-child:has(.ovg-workbench-tab-title:is([title="Lớp dữ liệu"],[title="Layers"],[title="Trình duyệt nguồn"],[title="Data browser"])){flex:1;min-width:0;width:100%;border-block-start:0;background:var(--color-fill-2)}
+.desk-map-workspace .dockview-theme-ovg .dv-tab:only-child:has(.ovg-workbench-tab-title:is([title="Lớp dữ liệu"],[title="Layers"],[title="Trình duyệt nguồn"],[title="Data browser"])) .ovg-workbench-tab{width:100%;justify-content:space-between;font-weight:500}

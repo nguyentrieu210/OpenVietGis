@@ -10,7 +10,8 @@ interface Filter {
   placeholder?: string;
 }
 
-export function AttributeTableToolbar({scope, beforeSearch, filter, summary, children}: {
+export function AttributeTableToolbar({scope, beforeSearch, filter, summary, children, showTitle=true}: {
+  showTitle?: boolean;
   scope?: ReactNode;
   beforeSearch?: ReactNode;
   filter?: Filter;
@@ -18,7 +19,7 @@ export function AttributeTableToolbar({scope, beforeSearch, filter, summary, chi
   children?: ReactNode;
 }) {
   return <header className="ovg-attribute-toolbar">
-    <IconApps aria-hidden="true"/><b>Bảng thuộc tính</b>{scope}{beforeSearch}
+    {showTitle && <><IconApps aria-hidden="true"/><b>Bảng thuộc tính</b></>}{scope}{beforeSearch}
     {filter && <Input size="small" aria-label="Lọc bảng thuộc tính" placeholder={filter.placeholder ?? "Tìm thuộc tính…"}
       value={filter.value} onChange={filter.onChange}/>}
     <small>{summary}</small>{children}
