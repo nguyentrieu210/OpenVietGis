@@ -33,7 +33,7 @@ import {renameSpatialLayer,ApiError,projectApiPath,loadCsrfToken,listMyOrganizat
 import "./live.css";
 import {CoreCommandBar,CoreRibbon} from "./CoreCommandBar";
 import {semanticByAlias} from "./workbench-command-aliases";
-import {bindCatalogCommands} from "@openvietgis/ui-react/commands/host";
+import {bindCatalogCommands,useHostCommands} from "@openvietgis/ui-react/commands/host";
 import {commandSpec} from "@openvietgis/ui-react/commands";
 import {SpatialWorkspace} from "./SpatialWorkspace";
 import type {SourceFeatureRef} from "./TileFeaturePanel";
@@ -55,7 +55,8 @@ import "./qgis-workspace.css";
 import "./qgis-theme.css";
 import {COMMENT_LAYER,LEASE_SOURCE,syncPointLabels,removePointLabels} from "./collaboration/gpu-collaboration";
 import {taskPinData, TASK_PIN_LAYER, syncTaskPins} from "./collaboration/gpu-task-pins";
-import {LayerLabels,categoryColor,categoryKey,matchesLayerView,readWorkspace,storeWorkspace,snapCoordinate,snapLabel,categoriesFor,gradColor,gradClassIndex,gradLegend,type WorkspacePrefs} from "./LayerProperties";
+import {LayerLabels,categoryColor,categoryKey,matchesLayerView,snapCoordinate,snapLabel,categoriesFor,gradColor,gradClassIndex,gradLegend,type WorkspacePrefs} from "./LayerProperties";
+import {useWorkspacePresentation} from "./workspace-presentation";
 import "./layer-properties.css";
 import "./studio-shell.css";
 import {Brand} from "./Brand";
@@ -263,7 +264,7 @@ function LiveStudio({org,project,expire,extension,openProject,leaveProject,openM
   const next=enforceExclusive(desired,visibilityPolicy.current,prefer);
   return equalVisibility(prev,next)?prev:next;
  }),[]);
- const workspaceKey="ovg-workspace:v1:"+accountId+":"+org+":"+pid,[workspace,setWorkspace]=useState(()=>readWorkspace(workspaceKey));const updatePrefs=(patch:Partial<WorkspacePrefs>)=>setWorkspace(p=>({...p,...patch}));useEffect(()=>storeWorkspace(workspaceKey,workspace),[workspaceKey,workspace]);const resumedCamera=useRef(false);const snapPrefsRef=useRef(workspace.snap);snapPrefsRef.current=workspace.snap;const geometryLookup=useMemo(()=>new Map(data.rows.filter(r=>r.geometry).map(r=>[r.key,r.geometry!])),[data.rows]),geometryLookupRef=useRef(geometryLookup);geometryLookupRef.current=geometryLookup;
+ const {workspaceKey,workspace,setWorkspace,updatePrefs}=useWorkspacePresentation(accountId,org,pid);const resumedCamera=useRef(false);const snapPrefsRef=useRef(workspace.snap);snapPrefsRef.current=workspace.snap;const geometryLookup=useMemo(()=>new Map(data.rows.filter(r=>r.geometry).map(r=>[r.key,r.geometry!])),[data.rows]),geometryLookupRef=useRef(geometryLookup);geometryLookupRef.current=geometryLookup;
   const map=useRef<ml.Map|null>(null),container=useRef<HTMLDivElement>(null),marker=useRef<ml.Marker|null>(null),fit=useRef<"none"|"partial"|"full">("none"),alive=useRef(true),running=useRef(false),draftRef=useRef(draft),renderLayers=useRef<string[]>([]),mouseModeRef=useRef(mouseMode);draftRef.current=draft;mouseModeRef.current=mouseMode;
   const fail=(e:unknown)=>{if(e instanceof ApiError&&e.status===401){publishProjectAccessInvalidation(cacheScope);setData(fresh());expire()}else if(e instanceof ApiError&&e.status===403){invalidateProjectAccess(client);publishProjectAccessInvalidation(cacheScope);void clearSpatialCache(accountId,cacheScope);setData(fresh());setError(msg(e))}else setError(msg(e))};
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
@@ -672,7 +673,8 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
  // change until ProjectStudio remounts the workspace with a different plugin key.
  const useContribution=extension?.useStudio??useEmptyStudio;
  const contribution=useContribution({client,org,pid,uiScope:uiKey("plugin:"+ (extension?.id??"core")),data,row,selected,loading,busy,editing:!!draft||toolkit.editingTool||!!advanced.mode||!!pro.panel,revision:reload,action,refresh,fail,select:setSelected,goto,fit:()=>{fit.current="none"},resetLayers:()=>setHidden(new Set()),notify:setNotice});
- const commands=bindCatalogCommands([...baseCommands,...pluginUICommands(extension?.id??"",contribution.actions??[],baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy,moduleName??extension?.id??"Plugin"),...partnerCommands(partnerTools,baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy)],semanticByAlias);
+ const commandDefinitions=bindCatalogCommands([...baseCommands,...pluginUICommands(extension?.id??"",contribution.actions??[],baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy,moduleName??extension?.id??"Plugin"),...partnerCommands(partnerTools,baseCommands,!spatialRead||workspaceMode!=="gis"||specialDisabled||rasterBusy)],semanticByAlias);
+ const commands=useHostCommands(workspaceKey,commandDefinitions,setNotice);
  // QGIS display name: a meaningful attribute, else a short ordinal; never the internal UUID-like feature id.
  const label=(r:Row)=>contribution.label?.(r)??displayName(r,data.rows);
  const previewViews=useMemo(()=>toolkit.displayPreview?{...workspace.layerViews,[toolkit.displayPreview.id]:{...toolkit.displayPreview.view,selectable:workspace.layerViews[toolkit.displayPreview.id]?.selectable??true,locked:workspace.layerViews[toolkit.displayPreview.id]?.locked??false}}:workspace.layerViews,[workspace.layerViews,toolkit.displayPreview]);
@@ -1019,7 +1021,7 @@ for(let page=0;page<pageLimit&&live;page++){ measurement.counters.pages++;const 
    {d.area!==undefined&&<tr><td>Diện tích</td><td>{fmtArea(d.area)}</td></tr>}{d.perimeter!==undefined&&<tr><td>Chu vi</td><td>{fmtLength(d.perimeter)}</td></tr>}{d.length!==undefined&&<tr><td>Chiều dài</td><td>{fmtLength(d.length)}</td></tr>}
    {d.centroid&&<tr><td>{d.kind==="Điểm"?"Tọa độ":"Tâm"} (X, Y)</td><td>{d.centroid[0].toFixed(6)}, {d.centroid[1].toFixed(6)}</td></tr>}
    <tr className="insp-id"><td>Mã hệ thống</td><td title={row.feature.feature_id}><button type="button" title="Sao chép mã hệ thống" onClick={()=>{void navigator.clipboard?.writeText(row.feature.feature_id);setNotice("Đã sao chép mã hệ thống")}}>⧉</button> {row.feature.feature_id}</td></tr></tbody></table><small className="insp-note">Diện tích, chiều dài tính trên mặt cầu WGS 84 (sai số khoảng 0,3%).</small></details>})()}</div></aside>;
- const attributeEditorCommand=advanced.commands.find(command=>command.alias==="ATTR_FORM");
+ const attributeEditorCommand=commands.find(command=>command.alias==="ATTR_FORM");
  const attributePanel=table&&<QgisAttributeTable editSelected={spatialEdit&&attributeEditorCommand&&!attributeEditorCommand.disabled?()=>void attributeEditorCommand.run(""):undefined} formScope={workspaceKey} preferenceScope={uiKey("table")} exportGeometry={(l,selected,isCurrent,progress)=>{
  const current=()=>{const t=tableContext.current;return isCurrent()&&alive.current&&t.open&&t.scope===l.id&&t.data.restricted===false&&t.data.permissions.includes("project.read")&&selectionLayerCurrent(t.data.layers.find(x=>x.id===l.id),l)};
  return exportSelectedGeoJSON(l,org,pid,selected,cursor=>readSpatialFeatures(client,org,pid,l.id,{content_revision:l.source.content_revision,schema_revision:l.source.schema_revision,include_geometry:true,response_crs:4326,limit:GEOJSON_PAGE_LIMIT,...(cursor?{after_feature_id:cursor}:{})}),current,progress)

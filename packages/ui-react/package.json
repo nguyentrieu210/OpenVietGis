@@ -34,6 +34,8 @@
     "./workbench/frame": "./src/workbench/frame.tsx",
     "./workbench/frame.css": "./src/workbench/frame.css",
     "./workbench/project-panels": "./src/workbench/project-panels.ts",
+    "./workbench/panel-slots": "./src/workbench/panel-slots.tsx",
+    "./workbench/preferences": "./src/workbench/preferences.ts",
     "./workbench/catalog": "./src/workbench/catalog.ts",
     "./workbench/splitter": "./src/workbench/splitter.tsx",
     "./workbench/window": "./src/workbench/window.tsx",

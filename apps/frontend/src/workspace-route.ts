@@ -61,11 +61,14 @@ export function readWorkspace(path: string | null) {
   return catalog?{path,org:catalog[1],project:""}:null;
 }
 
+let navigation:((path:string,replace:boolean)=>void)|undefined;
+export function bindApplicationNavigation(run:(path:string,replace:boolean)=>void){navigation=run;}
 export function openPath(path: string, replace = false) {
   if (location.pathname + location.search === path) return;
-  if (replace) history.replaceState(null, "", path);
-  else history.pushState(null, "", path);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  if(navigation){navigation(path,replace);return;}
+  if (replace) history.replaceState(history.state, "", path);
+  else history.pushState({...history.state,idx:(history.state?.idx??0)+1}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate",{state:history.state}));
 }
 
 export function projectPath(org: string, project: string) {

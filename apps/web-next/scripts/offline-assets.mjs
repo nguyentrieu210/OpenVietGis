@@ -20,5 +20,10 @@ export function offlineAssets(manifest) {
     for (const imported of item.imports??[]) visit(imported);
   }
   visit(entry[0][0]); visit(offline[0]);
+  // The canonical application selects FieldEntry at the offline route. Its
+  // wrapper is intentionally lazy; the heavy field page is already part of
+  // the legacy offline entry's static closure.
+  const field="src/features/collaboration/field-entry.tsx";
+  if (Object.hasOwn(manifest,field)) visit(field);
   return [...selected].sort();
 }

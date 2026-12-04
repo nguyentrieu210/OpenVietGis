@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type MouseEvent as ReactMouseEvent} from "react";
+import {useLocation,useNavigate} from "react-router-dom";
 import {Modal} from "@openvietgis/ui-react/arco";
 import {AccountForm} from "./AccountForm";
 import type {SignedInProfile} from "./account-api";
@@ -7,44 +8,18 @@ import "./account-dialog.css";
 
 export type AccountMode = "login" | "register";
 
-function routeMode(): AccountMode | null {
-  if (location.pathname === "/login") return "login";
-  if (location.pathname === "/register") return "register";
-  return null;
-}
-
 export function useAccountDialog() {
-  const [mode, setMode] = useState(routeMode);
-  const trigger = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const sync = () => setMode(routeMode());
-    window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
-  }, []);
-
-  function open(next: AccountMode, event: Event | ReactMouseEvent<HTMLElement>) {
-    const click = "nativeEvent" in event ? event.nativeEvent : event;
-    if (!(click instanceof MouseEvent) || click.defaultPrevented || click.button !== 0 ||
-        click.ctrlKey || click.metaKey || click.shiftKey || click.altKey) return;
+  const route=useLocation(),navigate=useNavigate();
+  const mode:AccountMode|null=route.pathname==="/login"?"login":route.pathname==="/register"?"register":null;
+  const trigger=useRef<HTMLElement|null>(null);
+  function open(next:AccountMode,event:Event|ReactMouseEvent<HTMLElement>){
+    const click="nativeEvent" in event?event.nativeEvent:event;
+    if(!(click instanceof MouseEvent)||click.defaultPrevented||click.button!==0||click.ctrlKey||click.metaKey||click.shiftKey||click.altKey)return;
     event.preventDefault();
-    if (mode) {
-      history.replaceState(history.state, "", "/" + next + location.search);
-    } else {
-      trigger.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-      history.pushState({landingAccountDialog: true}, "", "/" + next);
-    }
-    setMode(next);
+    if(mode){void navigate("/"+next+route.search,{replace:true,state:route.state});}
+    else{trigger.current=event.currentTarget instanceof HTMLElement?event.currentTarget:null;void navigate("/"+next,{state:{landingAccountDialog:true}});}
   }
-
-  function close() {
-    if (history.state?.landingAccountDialog) {
-      history.back();
-    } else {
-      history.replaceState(null, "", "/");
-      setMode(null);
-    }
-  }
+  function close(){if(route.state?.landingAccountDialog)void navigate(-1);else void navigate("/",{replace:true});}
 
   function restoreFocus() {
     const prior = trigger.current;

@@ -1,10 +1,10 @@
-import {createContext,useContext,useEffect,useState,type ComponentProps,type ReactNode} from "react";
+import {useEffect,useState,type ComponentProps,type ReactNode} from "react";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
+import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds} from "@openvietgis/ui-react/workbench/panel-slots";
 import DesktopDisplayControl from "./DesktopDisplayControl";
 type PanelId="map"|"controls"|"tools"|"data"|"processing"|"cad"|"scene"|"attributes";
 type Slots=Record<PanelId,ReactNode>;
-const Content=createContext<Slots|null>(null);
-const Slot=({api}:Parameters<PanelSpec["render"]>[0])=><div className={api.id==="map"?"ovg-unified-dock-map":"ovg-unified-dock-panel"} data-testid={"unified-dock-"+api.id}>{useContext(Content)?.[api.id as PanelId]}</div>;
+const Slot=({api}:Parameters<PanelSpec["render"]>[0])=><div className={api.id==="map"?"ovg-unified-dock-map":"ovg-unified-dock-panel"} data-testid={"unified-dock-"+api.id}>{useWorkbenchSlot(api.id)}</div>;
 const panels:PanelSpec[]=[
  {id:"map",title:"Bản đồ ACID",render:Slot,persistent:true},
  {id:"controls",title:"Dự án và lớp",render:Slot,placement:"left",initialWidth:260},
@@ -20,6 +20,6 @@ export default function UnifiedDockview({locked,focusPanel,...slots}:Slots&{lock
  // mounted while the parent opens and closes project handles.
  const [api,setApi]=useState<Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0]>();
  useEffect(()=>{if(!api||!focusPanel)return;api.getPanel(focusPanel)?.api.setActive();const added=api.onDidAddPanel(p=>{if(p.id===focusPanel)p.api.setActive()});return ()=>added.dispose()},[api,focusPanel]);
- const visible=panels.filter(p=>p.persistent||!!slots[p.id as PanelId]).map(p=>p.id);
- return <Content.Provider value={slots}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed onReady={setApi} locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></Content.Provider>
+ const content=new Map<string,ReactNode>(Object.entries(slots)),visible=visiblePanelIds(panels,content);
+ return <WorkbenchSlots content={content}><div className="ovg-desktop-dockview" data-testid="unified-dockview"><Workbench scope={{account:"local-device",project:"unified",workspace:"desktop-acid"}} panels={panels} preset="map" locale="vi" managed onReady={setApi} locked={locked} visiblePanels={visible}><DesktopDisplayControl locked={locked}/></Workbench></div></WorkbenchSlots>
 }

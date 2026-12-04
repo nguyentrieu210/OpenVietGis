@@ -109,7 +109,7 @@ export function useProfessionalTools(h:Host){
  const commands:CoreCommand[]=[
  {alias:"DELSEL",label:"Xóa các đối tượng đang chọn (một lớp)",group:"Biên tập",disabled:disabled||!h.selection.size,run:deleteSelection},
  ...Object.entries(cad).map(([op,label])=>({alias:op==="move_batch"?"MOVESET":op.toUpperCase(),label,group:"CAD",disabled:disabled||!write||(op==="move_batch"?h.data.restricted||!canEdit(h.layer)||h.selection.size<2||h.selection.size>100||h.data.rows.filter(r=>h.selection.has(r.key)&&r.layer.id===h.layer?.id&&r.geometry).length!==h.selection.size:!canEdit(h.row?.layer)||!h.row?.geometry),run:()=>start("geometry",op)})),
- ...Object.entries(analysis).map(([op,label])=>({alias:op==="spatial_join"?"SPJOIN":op.toUpperCase(),label,group:"Phân tích",disabled:disabled||!h.layer||!(h.row||h.selection.size),run:()=>start("geometry",op)})),
+ ...Object.entries(analysis).map(([op,label])=>({alias:op==="spatial_join"?"SPJOIN":["intersection","union","difference"].includes(op)?"FEATURE_"+op.toUpperCase():op.toUpperCase(),label:["intersection","union","difference"].includes(op)?label+" (đối tượng)":label,group:"Phân tích",disabled:disabled||!h.layer||!(h.row||h.selection.size),run:()=>start("geometry",op)})),
  {alias:"TOPOLOGY",label:"Kiểm tra topology",group:"Phân tích",disabled:disabled||h.data.restricted!==false||!topologyReadable(h.layer),run:()=>start("topology","duplicate")},
  {alias:"SCHEMA",label:"Thêm / đổi tên trường",group:"Layer",disabled:disabled||!write||!canEdit(h.layer),run:()=>start("schema")},
  {alias:"CALC",label:"Field Calculator",group:"Layer",disabled:disabled||!write||!canEdit(h.layer),run:()=>start("calc")},

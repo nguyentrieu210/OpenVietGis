@@ -22,3 +22,10 @@ test("fails closed if offline dependency is missing or unsafe",()=>{
  assert.throws(()=>offlineAssets({...fixture,"_shared.js":{file:"../private"}}),/Invalid offline asset/);
  assert.throws(()=>offlineAssets({"index.html":fixture["index.html"]}),/offline entry/);
 });
+
+test("canonical field route is cached without following unrelated lazy imports",()=>{
+ const field="src/features/collaboration/field-entry.tsx";
+ const canonical={...fixture,[field]:{file:"assets/field.js",imports:["_shared.js"],dynamicImports:["src/LiveApp.tsx"]}};
+ assert.ok(offlineAssets(canonical).includes("/assets/field.js"));
+ assert.ok(!offlineAssets(canonical).includes("/assets/gis.js"));
+});

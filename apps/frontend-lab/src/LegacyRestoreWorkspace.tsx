@@ -1,10 +1,10 @@
 // The verified old GIS workbench owns every authenticated normal workspace.
 // New public landing/auth pages are loaded on a document boundary, so their
 // session hook and CSS never compete with this existing protected router.
-import {createContext,lazy,Suspense,useContext,useEffect} from "react";
-import {createBrowserRouter,RouterProvider,Routes,Route,Navigate,useLocation,useMatch} from "react-router-dom";
+import {lazy,Suspense,useEffect} from "react";
+import {Routes,Route,Navigate,useLocation,useMatch} from "react-router-dom";
 import {Alert,Button,Spin,Space} from "@openvietgis/ui-react/arco";
-import {SessionProvider,useSession} from "./session";
+import {useSession} from "./session";
 import {readWorkspace,handoffReturn} from "../../frontend/src/workspace-route";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 
@@ -17,9 +17,7 @@ function PublicReturn({path}:{path:string}){
 }
 
 type WorkspacePreferences={preferences:Preferences;onPreferences:(p:Preferences)=>void};
-const Prefs=createContext<WorkspacePreferences|null>(null);
-function LegacyRoute(){
- const {preferences,onPreferences}=useContext(Prefs)!;
+export default function LegacyWorkspace({preferences,onPreferences}:WorkspacePreferences){
  const {state,refresh}=useSession(),location=useLocation();
  const orgCatalog=useMatch("/app/organizations/:org/projects");
  const fullPath=location.pathname+location.search;
@@ -41,9 +39,4 @@ function LegacyRoute(){
    <Route path="*" element={<PublicReturn path="/"/>}/>
   </Routes>
  </Suspense></div>;
-}
-
-const router=createBrowserRouter([{path:"*",element:<SessionProvider><LegacyRoute/></SessionProvider>}]);
-export default function LegacyWorkspace(props:WorkspacePreferences){
- return <Prefs.Provider value={props}><RouterProvider router={router}/></Prefs.Provider>;
 }

@@ -1,4 +1,7 @@
-import {lazy, StrictMode, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode} from "react";
+import {lazy, StrictMode, Suspense, useEffect, useState, type ReactNode} from "react";
+import {createBrowserRouter,RouterProvider,useLocation} from "react-router-dom";
+import {SessionProvider} from "../../frontend-lab/src/session";
+import {desktopEntry,detachedEntry,entryRoute,registerOfflineShell} from "../../web-next/src/entry-route";
 import {createRoot} from "react-dom/client";
 import {ConfigProvider} from "@openvietgis/ui-react/arco";
 import {WorkbenchPanelBoundary} from "@openvietgis/ui-react/panel-boundary";
@@ -11,11 +14,12 @@ import "../../../packages/design-tokens/generated/arco-foundations.css";
 import "./styles.css";
 import LandingPage from "./LandingPage";
 import {useAccountSession} from "./AccountActions";
-import {handoffReturn, handoffRoute, isInvitationFragment, openPath, readWorkspace} from "./workspace-route";
+import {bindApplicationNavigation, handoffReturn, handoffRoute, isInvitationFragment, openPath, readWorkspace} from "./workspace-route";
 import {captureQgisRequest} from "./features/collaboration/connectors/handoff-protocol";
-import {observeOnlineActor} from "../../web-next/src/workbenches/features/offline/offline-store";
 import type {Preferences} from "@openvietgis/ui-react/preferences/model";
 
+const Compat=lazy(()=>import("../../frontend-lab/src/CompatibilityRoutes").then(m=>({default:m.CompatibilityWebApplication})));
+const NativeApp=lazy(()=>import("../../frontend-lab/src/CompatibilityRoutes").then(m=>({default:m.NativeApplication})));
 const LegacyWorkspace=lazy(()=>import("../../frontend-lab/src/LegacyRestoreWorkspace"));
 const Invitation = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.InvitationEntry})));
 const Native = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.NativeEntry})));
@@ -32,14 +36,10 @@ function HandoffFrame({lang, children, waiting}: {lang: "vi" | "en"; children: R
   </main>}><Suspense fallback={waiting}>{children}</Suspense></WorkbenchPanelBoundary>;
 }
 const currentUrl = () => location.pathname + location.search;
-function subscribe(listener: () => void) {
-  window.addEventListener("popstate", listener);
-  return () => window.removeEventListener("popstate", listener);
-}
-
 function WebEntry({settings, changeSettings}: {settings: Preferences; changeSettings: (patch: Partial<Preferences>) => void}) {
   const account = useAccountSession();
-  const url = useSyncExternalStore(subscribe, currentUrl);
+  const route=useLocation();
+  const url=route.pathname+route.search;
   const path = url.split("?", 1)[0];
   const handoff = handoffRoute(url);
   const workspace = readWorkspace(path);
@@ -49,9 +49,6 @@ function WebEntry({settings, changeSettings}: {settings: Preferences; changeSett
   const activeId = account.session.kind === "signed-in" ? account.session.id : null;
   const secure = location.protocol === "https:" && window.isSecureContext && window.top === window.self;
   const protectedPath = workspace?.path ?? (secure && handoff?.kind !== "field" ? handoffReturn(url) : null);
-  useEffect(() => {
-    if (activeId || kind === "guest") observeOnlineActor(activeId);
-  }, [activeId, kind]);
   useEffect(() => {
     if (protectedPath && kind === "guest") openPath("/login?next=" + encodeURIComponent(protectedPath), true);
     else if (kind === "signed-in" && (location.pathname === "/login" || location.pathname === "/register")) {
@@ -83,14 +80,16 @@ function WebEntry({settings, changeSettings}: {settings: Preferences; changeSett
   return <LandingPage account={account} preferences={settings} onPreferences={changeSettings} />;
 }
 
-function Home() {
+function Home({workspace,compat,native,detached}:{workspace:boolean;compat:boolean;native:boolean;detached:boolean}) {
   const {settings, changeSettings} = useUITheme("landing", true);
-  const pathname = window.location.pathname;
+  const pathname = useLocation().pathname;
   return (
     <ConfigProvider locale={settings.locale === "vi" ? viVN : enUS}>
-      {pathname === googleReturnPath ? <GoogleReturn lang={settings.locale} /> :
+      {native?<Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><NativeApp detached={detached}/></Suspense>:
+        compat?<Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><Compat/></Suspense>:
+        pathname === googleReturnPath ? <GoogleReturn lang={settings.locale} /> :
         isRecoveryPath(pathname) ? <RecoveryPage lang={settings.locale} /> :
-        readWorkspace(pathname) && !handoffRoute(currentUrl()) ?
+        workspace ?
           <Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><LegacyWorkspace preferences={settings} onPreferences={changeSettings}/></Suspense> :
         <WebEntry settings={settings} changeSettings={changeSettings} />}
     </ConfigProvider>
@@ -116,6 +115,16 @@ async function start() {
     } catch { /* Missing storage or UI chunk: discard the secret and show a terminal error. */ }
     history.replaceState(null, "", valid ? "/app?invitation=1" : "/app?invitation=invalid");
   }
-  createRoot(document.getElementById("root")!).render(<StrictMode><Home /></StrictMode>);
+  const url=new URL(window.location.href);
+  const marker=(window as Window & {__OVG_NATIVE_DETACHED__?:boolean}).__OVG_NATIVE_DETACHED__===true;
+  const detached=detachedEntry(url,marker),native=detached||desktopEntry(url,import.meta.env.VITE_OVG_DESKTOP==="1");
+  const route=entryRoute(url.pathname,url.search);
+  const workspace=!!readWorkspace(url.pathname)&&!handoffRoute(currentUrl());
+  const compat=!native&&!handoffRoute(currentUrl())&&(url.pathname==="/auth/callback"||route==="auth"||route==="developer"||route==="marketplace"||/^\/(?:devui|rewrite|organizations)(?:\/|$)/.test(url.pathname)||url.pathname==="/identity"||/^\/app\/projects\/[^/]+$/.test(url.pathname));
+  if(native)document.body.classList.add("ovg-arco-theme");
+  else if(import.meta.env.VITE_OVG_PREVIEW!=="1")registerOfflineShell(route);
+  const router=createBrowserRouter([{path:"*",element:<StrictMode><SessionProvider><Home workspace={workspace&&!compat} compat={compat} native={native} detached={detached}/></SessionProvider></StrictMode>}]);
+  bindApplicationNavigation((path,replace)=>{void router.navigate(path,{replace});});
+  createRoot(document.getElementById("root")!).render(<RouterProvider router={router}/>);
 }
 void start();

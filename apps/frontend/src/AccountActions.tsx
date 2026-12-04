@@ -1,6 +1,7 @@
-import {useCallback, useEffect, useRef, useState} from "react";
+import {useEffect, useState} from "react";
 import {Button} from "@openvietgis/ui-react/arco";
 import type {useAccountDialog} from "./AccountDialog";
+import {useSession} from "../../frontend-lab/src/session";
 import {GoogleLink} from "./GoogleLink";
 import {signedInProfile, type SignedInProfile} from "./account-api";
 
@@ -35,37 +36,14 @@ async function endIdentitySession(token: string | undefined) {
 }
 
 export function useAccountSession() {
-  const [session, setSession] = useState<Session>({kind: "loading"});
-  const [busy, setBusy] = useState(false);
-  const [logoutFailed, setLogoutFailed] = useState(false);
-  const sequence = useRef(0);
-  const refresh = useCallback(async () => {
-    const id = ++sequence.current;
-    let next: Session;
-    try {
-      const response = await fetch("/api/v1/me", {cache: "no-store"});
-      if (response.status === 401) {
-        next = {kind: "guest"};
-      } else {
-        if (!response.ok) throw new Error("session");
-        next = {kind: "signed-in", ...signedInProfile(await response.json())};
-      }
-    } catch {
-      next = {kind: "unavailable"};
-    }
-    if (id === sequence.current) setSession(next);
-  }, []);
-  useEffect(() => {
-    void refresh();
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) void refresh(); };
-    window.addEventListener("pageshow", restored);
-    window.addEventListener("focus", refresh);
-    return () => {
-      ++sequence.current;
-      window.removeEventListener("pageshow", restored);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [refresh]);
+  const {state,refresh:refreshSession,expire}=useSession();
+  const [busy,setBusy]=useState(false);
+  const [logoutFailed,setLogoutFailed]=useState(false);
+  const session:Session=state.status==="active"&&state.account
+    ? {kind:"signed-in",...signedInProfile(state.account)}
+    : {kind:state.status==="anonymous"?"guest":state.status==="idle"||state.status==="checking"?"loading":"unavailable"};
+  const refresh=async()=>{await refreshSession();};
+  useEffect(()=>{void refreshSession();const restored=(event:PageTransitionEvent)=>{if(event.persisted)void refreshSession();};const focus=()=>{void refreshSession()};window.addEventListener("pageshow",restored);window.addEventListener("focus",focus);return()=>{window.removeEventListener("pageshow",restored);window.removeEventListener("focus",focus);};},[refreshSession]);
   async function signOut() {
     if (busy) return;
     setBusy(true);
@@ -84,8 +62,7 @@ export function useAccountSession() {
         });
         if (!done.ok && done.status !== 401) throw new Error("logout");
       }
-      ++sequence.current;
-      setSession({kind: "guest"});
+      expire();
       return true;
     } catch {
       setLogoutFailed(true);
@@ -94,9 +71,9 @@ export function useAccountSession() {
     }
   }
   async function onSignedIn(profile?: SignedInProfile) {
-    if (!profile) return refresh();
-    ++sequence.current;
-    setSession({kind: "signed-in", ...profile});
+    let confirmed=await refreshSession();
+    if(confirmed.status==="anonymous"&&profile)confirmed=await refreshSession();
+    if(confirmed.status!=="active"||!confirmed.account||(profile&&confirmed.account.id!==profile.id))throw Error("session");
   }
   return {session, busy, logoutFailed, refresh, onSignedIn, signOut};
 }

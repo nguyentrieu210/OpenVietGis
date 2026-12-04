@@ -200,8 +200,9 @@ export default function DesktopEntry(){
     command("command.palette",true,()=>window.dispatchEvent(new Event("ovg:open-command-palette"))),
   ];
   const commandContext=():CommandContext=>({scope:opened?.id??"desktop-home",locale:"vi",platform:"desktop",documentType:unifiedMode?advancedMode:mode,capabilities:new Set(Object.entries(caps??{}).filter(([,v])=>v===true).map(([k])=>k))});
-  const registry=new CommandRegistry();
-  for(const c of commands)registry.register(c);
+  const registryRef=useRef<CommandRegistry|null>(null);
+  if(!registryRef.current)registryRef.current=new CommandRegistry();
+  const registry=registryRef.current;registry.replaceAll(commands);
   const reportDenied=(err:unknown)=>setMessage(err instanceof Error?err.message:String(err));
   nativeCommandRef.current=(id:string)=>{void registry.execute(id,commandContext).catch(reportDenied)};
   const ribbonCommands:CoreCommand[]=commands.map(c=>{
