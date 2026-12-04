@@ -1,14 +1,12 @@
-import {ApiClient, ApiError} from "../../../packages/client-sdk/src/http";
+import {ApiError} from "../../../packages/client-sdk/src/http";
 export {loadCsrfToken} from "../../../packages/client-sdk/src/auth";
 export {listMyOrganizations, createOrganization, type MyOrganization} from "../../../packages/client-sdk/src/organizations";
 export {listProjects, createProject, type Project} from "../../../packages/client-sdk/src/projects";
 export {listSpatialLayers, type SpatialLayer} from "../../../packages/client-sdk/src/spatial";
 export {getMap, type ProjectMap} from "../../../packages/client-sdk/src/maps";
 
-export function workspaceClient() {
-  return new ApiClient({baseUrl: "/api/v1", credentials: "same-origin",
-    fetchImpl: (url, options) => fetch(url, {...options, cache: "no-store"})});
-}
+import {apiClient} from "./platform/web";
+export function workspaceClient() {return apiClient;}
 
 export function projectSlug(value: string) {
   const stem = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()

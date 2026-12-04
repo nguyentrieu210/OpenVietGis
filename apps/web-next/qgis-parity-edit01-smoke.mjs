@@ -70,9 +70,16 @@ try{
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","Point digitizing tool should be active before Space");
  const panTool=page.getByRole("button",{name:/Di chuyển bản đồ/}).first();
  assert.equal(await panTool.getAttribute("aria-pressed"),"false","persistent Pan should be inactive before Space");
- await canvas.hover({position:{x:120,y:120}});await canvas.focus();await page.keyboard.down("Space");
+ // Use an actually mounted map and its persisted camera, not a mock pan.
+ const camera=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.endsWith(":camera")).map(k=>localStorage.getItem(k)).join("|"));
+ const r=await canvas.boundingBox();assert.ok(r);
+ const initial=await camera();
+ await page.mouse.move(r.x+r.width*.4,r.y+r.height*.4);await canvas.focus();await page.keyboard.down("Space");
  await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==="1");
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","temporary pan must not replace the active tool");
+ await page.mouse.move(r.x+r.width*.4+60,r.y+r.height*.4+30,{steps:8});
+ await page.waitForFunction(()=>document.body.dataset.ovgSpaceDragging==="1");
+ await page.waitForFunction(initial=>Object.keys(localStorage).filter(k=>k.endsWith(":camera")).map(k=>localStorage.getItem(k)).join("|")!==initial,initial);
  await page.keyboard.up("Space");
  await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==null);
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","releasing Space must preserve the active digitizing tool");

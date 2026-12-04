@@ -34,3 +34,7 @@ textarea.ovg-v2-input{min-height:calc(var(--ovg-ui-control-height)*2);resize:ver
 .ovg-v2-menu-item{display:flex;align-items:center;min-height:var(--ovg-ui-control-height);padding:4px var(--ovg-ui-gap);cursor:pointer;overflow-wrap:anywhere}
 .ovg-v2-menu-item[data-highlighted]{background:var(--ovg-ui-panel);outline:2px solid var(--ovg-ui-focus);outline-offset:-2px}
 .ovg-v2-popover,.ovg-v2-tooltip{padding:var(--ovg-ui-gap);overflow-wrap:anywhere}
+
+/* Arco's zero-size native checkbox is enlarged to the shared accessible target;
+   retain the upstream visual mask, native focus, checked and disabled semantics. */
+.ovg-v2-check-label.arco-checkbox>input[type=checkbox]{inset:0;width:100%;height:100%;margin:0;z-index:1;cursor:inherit}

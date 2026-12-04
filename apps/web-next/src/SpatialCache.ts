@@ -5,25 +5,8 @@ import {featureKey} from "./studio-contract";
 import type {CacheScope,CacheEntry,CachedRow} from "./SpatialCacheStorage";
 export type {CacheScope,CacheEntry} from "./SpatialCacheStorage";
 
-export function cacheAuthorized(restricted:boolean,permissions:readonly string[],layer:SpatialLayer){
-  return layer.lifecycle==="active"&&restricted===false&&permissions.includes("project.read")&&layer.capabilities.some(c=>c.name==="feature_read"&&c.available&&c.actor_authorized);
-}
-// Permissions and capabilities are freshly fetched, never inferred from cache.
-export function permissionFingerprint(permissions:readonly string[]):string{
- return JSON.stringify([...new Set(permissions)].sort());
-}
-export function cacheScopeMatches(e:CacheEntry,l:SpatialLayer,scope:CacheScope,permissions:readonly string[]){
- return e.scope.account===scope.account&&e.scope.org===scope.org&&e.scope.project===scope.project&&
- e.key===JSON.stringify([scope.account,scope.org,scope.project,l.id])&&
- l.organization_id===scope.org&&l.project_id===scope.project&&
- e.layer.organization_id===scope.org&&e.layer.project_id===scope.project&&
- e.layer.id===l.id&&e.layer.source_id===l.source_id&&
- e.permissionKey===permissionFingerprint(permissions)&&
- JSON.stringify(e.layer.capabilities)===JSON.stringify(l.capabilities);
-}
-export function cacheMatches(e:CacheEntry,l:SpatialLayer,scope:CacheScope,permissions:readonly string[]){
- return cacheScopeMatches(e,l,scope,permissions)&&e.layer.layer_revision===l.layer_revision&&e.layer.source.schema_revision===l.source.schema_revision&&e.layer.source.content_revision===l.source.content_revision&&completeSnapshot(e.rows,l.source.feature_count);
-}
+export {cacheAuthorized,cacheMatches,cacheScopeMatches,permissionFingerprint} from "../../frontend/src/platform/snapshot-policy";
+import {permissionFingerprint,cacheAuthorized,cacheScopeMatches} from "../../frontend/src/platform/snapshot-policy";
 export function restoreRows(entry:CacheEntry,l:SpatialLayer,color:string):StudioRow[]{
   return entry.rows.map(r=>({key:featureKey(l.source_id,r.feature.feature_id),layer:l,feature:r.feature as SpatialFeature,geometry:r.geometry,color}));
 }
@@ -57,6 +40,12 @@ function execute(command:Command):Promise<unknown>{
 }
 export async function readCache(scope:CacheScope,layerId:string):Promise<CacheEntry|null>{
   return await execute({kind:"read",scope,layerId}) as CacheEntry|null;
+}
+/** Call only with freshly fetched authority; cache misses never grant access. */
+export async function readAuthorizedCache(scope:CacheScope,layer:SpatialLayer,restricted:boolean,permissions:readonly string[],current:()=>boolean){
+ if(!current()||!cacheAuthorized(restricted,permissions,layer))return null;
+ const entry=await readCache(scope,layer.id);
+ return current()&&entry&&cacheScopeMatches(entry,layer,scope,permissions)?entry:null;
 }
 export async function writeCache(scope:CacheScope,layer:SpatialLayer,rows:StudioRow[],permissions:readonly string[]){
   if(rows.length>20000||!completeSnapshot(rows,layer.source.feature_count)||rows.some(r=>r.layer.id!==layer.id||r.layer.source_id!==layer.source_id||r.layer.source.content_revision!==layer.source.content_revision||r.layer.source.schema_revision!==layer.source.schema_revision))return;

@@ -194,13 +194,13 @@ function featureReadParams(options: GetSpatialFeatureOptions): URLSearchParams {
 
 export function readSpatialFeatures(
   client: ApiClient, organizationId: string, projectId: string, layerId: string,
-  options: ReadSpatialFeaturesOptions
+  options: ReadSpatialFeaturesOptions, signal?: AbortSignal
 ): Promise<SpatialFeaturePage> {
   const params = featureReadParams(options);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.after_feature_id !== undefined) params.set("after_feature_id", options.after_feature_id);
   return spatialRequest(client, layerPath(organizationId, projectId, layerId) +
-    "/features?" + params.toString());
+    "/features?" + params.toString(), signal ? {signal, cache: "no-store"} : undefined);
 }
 
 export function getSpatialFeature(

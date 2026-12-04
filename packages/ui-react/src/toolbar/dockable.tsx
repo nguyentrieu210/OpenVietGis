@@ -22,7 +22,7 @@ function readTools(key:string,ids:readonly string[]):ToolLayout{
 }
 
 /** Shared toolbar layout; hosts retain group content and domain commands. */
-export function DockableWorkbenchToolbar({storageKey,mapHost,groupIds,groupNames,groups,replacement}:{storageKey:string;mapHost:HTMLElement|null;groupIds:readonly string[];groupNames:Readonly<Record<string,string>>;groups:Readonly<Record<string,React.ReactNode>>;replacement?:React.ReactNode}){
+export function DockableWorkbenchToolbar({storageKey,mapHost,groupIds,groupNames,groups,replacement,extra,showDetail=true,labelText="Thanh công cụ GIS"}:{storageKey:string;mapHost:HTMLElement|null;groupIds:readonly string[];groupNames:Readonly<Record<string,string>>;groups:Readonly<Record<string,React.ReactNode>>;replacement?:React.ReactNode;extra?:React.ReactNode;showDetail?:boolean;labelText?:string}){
  const [layout,setLayout]=useState<ToolLayout>(()=>readTools(storageKey,groupIds));
  const [full,setFull]=useState(()=>{try{return localStorage.getItem(storageKey+":detail")==="full"}catch{return false}});
  useEffect(()=>{try{localStorage.setItem(storageKey+":detail",full?"full":"compact")}catch{}},[storageKey,full]);
@@ -129,12 +129,12 @@ export function DockableWorkbenchToolbar({storageKey,mapHost,groupIds,groupNames
  const hasDock=rows.some(r=>r.length);
  const dockHover=preview?.target?.kind==="dock",dockRect=dockHover?strip.current?.getBoundingClientRect():null;
  return <>
- <div className={"qgis-toolstrip "+(full?"qgis-tools-full":"qgis-tools-compact")} ref={strip} aria-label="Thanh công cụ GIS">
+ <div className={"qgis-toolstrip "+(full?"qgis-tools-full":"qgis-tools-compact")} ref={strip} aria-label={labelText}>
  {rows.map((row,ri)=>(ri===0||row.length>0)&&<div data-tool-slot={"dock:"+ri} className={"qgis-toolrow "+(dockHover?"dragging ":"")+(isTarget("dock",ri)?"dock-target":"")} key={ri}>
  {ri===0&&<button className="qgis-toolstrip-grip" type="button" aria-label="Di chuyển cả thanh công cụ" title="Kéo cả thanh công cụ xuống bản đồ · Enter để tách nổi" disabled={!hasDock||!mapHost} {...grip({kind:"dock"})} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();float({kind:"dock"})}}} onDoubleClick={()=>float({kind:"dock"})}>⠿</button>}
- {ri===0&&<button type="button" className="qgis-tools-detail" aria-pressed={full} onClick={()=>setFull(v=>!v)} title="Hiện/ẩn các nút nâng cao; mọi lệnh vẫn có trong Tìm công cụ">{full?"Thu gọn":"Tất cả công cụ"}</button>}{row.map(id=>renderGroup(id,ri))}
+ {ri===0&&showDetail&&<button type="button" className="qgis-tools-detail" aria-pressed={full} onClick={()=>setFull(v=>!v)} title="Hiện/ẩn các nút nâng cao; mọi lệnh vẫn có trong Tìm công cụ">{full?"Thu gọn":"Tất cả công cụ"}</button>}{row.map(id=>renderGroup(id,ri))}
  {!row.length&&!dockHover&&<span className="qgis-tool-empty">Công cụ đang nổi</span>}{dockHover&&isTarget("dock",ri)&&preview?.target?.kind==="dock"&&!preview.target.before&&<span className="qgis-tool-drop">Thả vào cuối hàng</span>}
- {ri===0&&<div className="qgis-tools-actions"><button type="button" disabled={!hasDock||!mapHost} title="Tách cả thanh công cụ nổi trên bản đồ" aria-label="Tách cả thanh công cụ" onClick={()=>float({kind:"dock"})}>↘</button><button type="button" className="qgis-tools-reset" title="Khôi phục bố cục thanh công cụ" aria-label="Khôi phục thanh công cụ" onClick={()=>setLayout(resetTools(groupIds))}>↺</button></div>}
+ {ri===0&&<div className="qgis-tools-actions">{extra}<button type="button" disabled={!hasDock||!mapHost} title="Tách cả thanh công cụ nổi trên bản đồ" aria-label="Tách cả thanh công cụ" onClick={()=>float({kind:"dock"})}>↘</button><button type="button" className="qgis-tools-reset" title="Khôi phục bố cục thanh công cụ" aria-label="Khôi phục thanh công cụ" onClick={()=>setLayout(resetTools(groupIds))}>↺</button></div>}
  </div>)}
  </div>
  {mapHost&&createPortal(<div className="qgis-floating-tools-layer" aria-label="Thanh công cụ nổi">{palettes.map(p=><section key={p.id} data-tool-palette={p.id} data-tool-slot={"palette:"+p.id} className={"qgis-floating-palette "+(p.vertical?"vertical ":"horizontal ")+(isTarget("palette",p.id)?"dock-target":"")} style={paletteStyle(p)} data-sizing={sizeDraft?.id===p.id?"resizing":p.width||p.height?"custom":"auto"}>
