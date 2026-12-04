@@ -1,4 +1,4 @@
-import type {LayerStyle,FeatureRow} from './transport';
+import type {LayerStyle,FeatureRow} from '../../../frontend/src/platform/desktop';
 import {validSymbol,type SymbolStyle} from '@openvietgis/ui-react/gis/model';
 export function symbolFor(style:LayerStyle):SymbolStyle{return {color:style.color,opacity:style.opacity,size:style.size??5,stroke:style.stroke??style.color}}
 export function storedSymbol(symbol:SymbolStyle):LayerStyle{if(!validSymbol(symbol))throw Error('Ký hiệu không hợp lệ');return {...symbol}}

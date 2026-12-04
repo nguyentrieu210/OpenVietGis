@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
-import {desktop,type PhotoCloudPreview} from "./transport";
+import {desktop,type PhotoCloudPreview} from "../../../frontend/src/platform/desktop";
 import {cloudBounds,cloudCanvasSize,cloudColor,clipCloudRange,DEFAULT_CLOUD_CAMERA,normalizeCloudCamera,pickCloudPoint,projectCloud,sampleDistance,validateCloudPreview,type CloudCamera,type CloudClip,type ProjectedCloudPoint} from "./photo-cloud-view";
 import "./photo-cloud-view.css";
 

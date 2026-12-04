@@ -1,4 +1,4 @@
-import {observeMapSize,isLayoutResize} from "./map-resize";
+import {observeMapSize,isLayoutResize} from "@openvietgis/spatial-workspace/map-resize";
 import {useEffect,useMemo,useRef,useState} from "react";
 import type {RefObject,ReactNode} from "react";
 import type {FeatureCollection} from "geojson";

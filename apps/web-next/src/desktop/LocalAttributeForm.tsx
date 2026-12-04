@@ -1,7 +1,7 @@
 import {useId,useState} from "react";
 import {AttributeFieldControl} from "../attributes/AttributeEditor";
 import "../attributes/attribute-form-layout.css";
-import type {AttributeField,FeatureRecord} from "./transport";
+import type {AttributeField,FeatureRecord} from "../../../frontend/src/platform/desktop";
 import {localField,type FieldDraft,type LocalAttributeDraft,type readLocalDraft} from "./local-attribute-draft";
 
 type Props={

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type KeyboardEvent} from "react";
-import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer,type NativeHistoryNavigation} from "./transport";
+import {nativeCad,type EngineEdit,type EngineStep,type GisCreate,type NativeFrame,type CaptureRenderer,type NativeHistoryNavigation} from "../../../frontend/src/platform/desktop";
 import {cadHandle,validateCadEdit,validateCadCreation,parseCadCommand,cadHistoryAfter,cadViewBounds,cadWorldPoint,cadPixelPoint,cadDistance,type CadXY} from "./cad-engine-tools";
 type Entity={handle:string;type:string;layer:string};
 const fmt=(v:number)=>v.toLocaleString("vi-VN",{maximumFractionDigits:6});

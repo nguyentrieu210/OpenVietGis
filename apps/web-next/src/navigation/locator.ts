@@ -1,4 +1,4 @@
-import {normalizeCommand} from "../command-search";
+import {normalizeCommand} from "@openvietgis/ui-react/commands/discovery";
 import type {ProjectLocatorHit,SpatialLayer} from "@openvietgis/client-sdk";
 export type LocatorQuery={kind:"layer"|"feature"|"all";term:string}|{kind:"coordinate";point:[number,number]}|{kind:"invalid";reason:string};
 const decimal="[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";

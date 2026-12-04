@@ -1,8 +1,8 @@
 import "./photo-ui.css";
 import {useEffect,useRef,useState,useId} from "react";
 import PhotoPipeline from "./PhotoPipeline";
-import {Button} from "../ui/primitives";
-import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "./transport";
+import {Button} from "@openvietgis/ui-react/compat";
+import {desktop,type PhotoInventory,type PhotoDataset,type PhotoProgress,type PhotoRenderProgress,type PhotoRenderReceipt} from "../../../frontend/src/platform/desktop";
 import type {StudioDocumentActivity,StudioDocumentLifecycle} from "./StudioShell";
 
 export default function PhotoWorkspacePanel({handle,selected,onSelect,expanded=false,onActivity,onLifecycle}:{handle:string;onActivity?:(state:StudioDocumentActivity)=>void;onLifecycle?:(api:StudioDocumentLifecycle|null)=>void;selected?:string;onSelect:(id:string|undefined)=>void;expanded?:boolean}){

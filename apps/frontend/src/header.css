@@ -1,0 +1,87 @@
+/* SPEC 084: Arco public navigation composition; upstream components own controls. */
+.ovg-header .landing-nav{width:calc(100% - 32px);max-width:1920px;min-height:60px;gap:16px}
+.ovg-header-brand{display:flex;align-items:center;gap:12px;flex:none}
+.ovg-header-divider{height:24px;width:1px;background:var(--color-border)}
+.ovg-header .landing-brand{font-size:20px;gap:7px;letter-spacing:-.55px}
+.ovg-header .landing-brand img{width:30px;height:30px;border-radius:0}
+.ovg-header .landing-main-nav{justify-content:flex-end;gap:2px}
+.ovg-header .ovg-nav-trigger{color:var(--color-text-1);font-weight:400;font-size:14px;padding-inline:12px;white-space:nowrap}
+.ovg-header .ovg-nav-trigger[aria-expanded=true],.ovg-header .ovg-app-switcher[aria-expanded=true]{background:var(--color-fill-2);color:rgb(var(--primary-6))}
+.ovg-header .ovg-nav-chevron{font-size:11px;margin-left:4px;transition:transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1)}
+.ovg-header .ovg-nav-trigger[aria-expanded=true] .ovg-nav-chevron{transform:rotate(180deg)}
+.ovg-header .ovg-app-switcher{color:var(--color-text-1);width:32px;padding:0;font-size:19px}
+.ovg-header .landing-actions{gap:2px}
+.ovg-header .landing-actions .arco-btn-text{color:var(--color-text-1)}
+.ovg-header .landing-actions .arco-btn-text:hover{color:rgb(var(--primary-6))}
+.ovg-header .landing-actions .landing-sign-in{margin-left:4px}
+.ovg-header .ovg-header-search{display:inline-flex;align-items:center;gap:7px;min-width:172px;justify-content:flex-start;padding-inline:8px;height:32px;color:var(--color-text-2);background:var(--color-fill-1);border:1px solid transparent;flex:none}
+.ovg-header .ovg-header-search:hover{background:var(--color-fill-2);border-color:var(--color-border-2)}
+.ovg-header-search>.arco-icon{margin:0!important}
+.ovg-search-label{font-size:13px;white-space:nowrap}
+.ovg-keycaps{display:flex;gap:3px;margin-left:auto}
+.ovg-keycaps kbd,.ovg-search-footer kbd{font:11px/1.3 var(--ovg-ui-type-font-family);display:inline-flex;min-width:17px;height:19px;padding-inline:4px;align-items:center;justify-content:center;border:1px solid var(--color-border-3);border-radius:2px;color:var(--color-text-2);background:var(--color-bg-2);box-shadow:0 1px 0 var(--color-border)}
+.ovg-mega-popup{z-index:1000!important}
+.ovg-mega-panel{width:min(540px,calc(100vw - 24px));background:var(--color-bg-2);border:1px solid var(--color-border);border-radius:var(--border-radius-large);box-shadow:var(--ovg-arco-shadow3-down);padding:12px;max-height:min(70dvh,620px);overflow:auto;transform-origin:top center}
+.ovg-app-panel{width:min(440px,calc(100vw - 24px));transform-origin:top left}
+.ovg-mega-heading{display:flex;flex-direction:column;gap:2px;padding:6px 10px 12px;border-bottom:1px solid var(--color-border-1);margin-bottom:8px}
+.ovg-mega-heading strong{font-size:15px;color:var(--color-text-1);font-weight:600}
+.ovg-mega-heading span{font-size:12px;color:var(--color-text-2)}
+.ovg-mega-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.ovg-mega-item,.ovg-search-result{display:flex;align-items:center;gap:10px;border:0;border-radius:var(--border-radius-medium);background:transparent;color:var(--color-text-1);font-family:inherit;text-align:left;cursor:pointer;min-width:0;transition:background var(--ovg-ui-motion-fast),color var(--ovg-ui-motion-fast)}
+.ovg-mega-item{padding:12px 8px;min-height:68px;width:100%;animation:ovg-item-in var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1) both;animation-delay:calc(var(--entry-index,0) * 20ms)}
+.ovg-mega-item:hover,.ovg-mega-item:focus-visible,.ovg-search-result:hover,.ovg-search-result[aria-selected=true]{background:var(--color-fill-2)}
+.ovg-accent{--feature-rgb:var(--arcoblue-6);--feature-bg:var(--arcoblue-1)}
+.ovg-accent[data-accent=cyan]{--feature-rgb:var(--cyan-6);--feature-bg:var(--cyan-1)}
+.ovg-accent[data-accent=purple]{--feature-rgb:var(--purple-6);--feature-bg:var(--purple-1)}
+.ovg-accent[data-accent=orange]{--feature-rgb:var(--orange-6);--feature-bg:var(--orange-1)}
+.ovg-accent[data-accent=green]{--feature-rgb:var(--green-6);--feature-bg:var(--green-1)}
+.ovg-accent[data-accent=magenta]{--feature-rgb:var(--magenta-6);--feature-bg:var(--magenta-1)}
+.ovg-accent[data-accent=blue]{--feature-rgb:var(--blue-6);--feature-bg:var(--blue-1)}
+.ovg-entry-icon{width:36px;height:36px;display:grid;place-items:center;flex:none;color:rgb(var(--feature-rgb));background:rgb(var(--feature-bg));border-radius:var(--border-radius-medium);font-size:20px;transition:transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1)}
+.ovg-entry-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px}
+.ovg-entry-copy strong{font-size:14px;line-height:1.35;font-weight:600;overflow-wrap:anywhere}
+.ovg-entry-copy small{font-size:11px;line-height:1.45;color:var(--color-text-2);overflow-wrap:anywhere}
+.ovg-entry-arrow{color:rgb(var(--primary-6));opacity:0;transform:translateX(-4px);flex:none;font-size:13px;transition:opacity var(--ovg-ui-motion-fast),transform var(--ovg-ui-motion-normal)}
+.ovg-mega-item:hover .ovg-entry-arrow,.ovg-mega-item:focus-visible .ovg-entry-arrow,.ovg-search-result[aria-selected=true] .ovg-entry-arrow{opacity:1;transform:none}
+.ovg-mega-item:hover .ovg-entry-icon{transform:translateY(-2px)}
+/* Animate Arco's actual popup element. Keep the hover bridge usable during entry. */
+.ovg-mega-motion-enter,.ovg-mega-motion-appear{opacity:0;transform:translateY(-14px) scale(.965);transform-origin:top center}
+.ovg-mega-motion-enter-active,.ovg-mega-motion-appear-active{opacity:1;transform:translateY(0) scale(1);transform-origin:top center;transition:opacity var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1),transform var(--ovg-ui-motion-slow) cubic-bezier(.34,.69,.1,1);pointer-events:auto!important}
+.ovg-mega-motion-exit{opacity:1;transform:translateY(0) scale(1);transform-origin:top center}
+.ovg-mega-motion-exit-active{opacity:0;transform:translateY(-10px) scale(.98);transform-origin:top center;transition:opacity var(--ovg-ui-motion-normal),transform var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1);pointer-events:none!important}
+@keyframes ovg-item-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+.ovg-public-search-modal .arco-modal-content{padding:0!important}
+.ovg-public-search-modal{border-radius:var(--border-radius-large);overflow:hidden}
+.ovg-search-top{padding:16px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--color-border);background:var(--color-bg-2)}
+.ovg-search-top .arco-input-inner-wrapper{flex:1;min-width:0;background:var(--color-fill-1)}
+.ovg-search-top .arco-input{font-size:15px}
+.ovg-search-top .arco-input-prefix .arco-icon{font-size:19px;color:rgb(var(--primary-6))}
+.ovg-search-caption{font-size:12px;color:var(--color-text-2);font-weight:500;padding:12px 16px 5px}
+.ovg-search-results{padding:4px 8px 8px;max-height:min(53vh,460px);overflow:auto}
+.ovg-search-result{width:100%;min-height:60px;padding:8px 10px}
+.ovg-result-group{font-size:11px;color:var(--color-text-2);white-space:nowrap}
+.ovg-search-footer{display:flex;align-items:center;flex-wrap:wrap;gap:16px;padding:12px 16px;border-top:1px solid var(--color-border);color:var(--color-text-2);font-size:12px;background:var(--color-fill-1)}
+.ovg-search-footer span{display:flex;gap:4px;align-items:center}
+.ovg-header .landing-mobile-nav{animation:ovg-item-in var(--ovg-ui-motion-normal) cubic-bezier(.34,.69,.1,1) both}
+@media(max-width:1360px){.ovg-header .landing-nav{gap:10px}.ovg-header .ovg-nav-trigger{padding-inline:8px;font-size:13px}.ovg-header .ovg-header-search{min-width:152px}.ovg-header .landing-donate-button{font-size:12px;padding-inline:6px}}
+@media(max-width:1210px){.ovg-header .landing-main-nav{display:none}.ovg-header .landing-actions{margin-left:auto}.ovg-header .landing-menu-toggle{display:inline-flex}}
+@media(max-width:700px){.ovg-header .landing-nav{gap:8px;width:calc(100% - 24px)}.ovg-header-brand{gap:6px}.ovg-header .ovg-header-divider{height:20px}.ovg-header .landing-brand{font-size:17px;gap:5px}.ovg-header .landing-brand img{width:26px;height:26px}.ovg-header .ovg-header-search{min-width:32px;width:32px;padding:0;justify-content:center}.ovg-header-search .ovg-search-label,.ovg-keycaps{display:none}.ovg-header .landing-sign-in,.ovg-header .landing-donate-button,.ovg-header .landing-github-button{display:none}.ovg-header .landing-actions{gap:0}.ovg-header .landing-actions .arco-btn{padding-inline:6px}.ovg-header .landing-actions .landing-language{font-size:12px}}
+@media(max-width:365px){.ovg-header .landing-nav{gap:4px}.ovg-header-brand{gap:3px}.ovg-header-divider{display:none}.ovg-header .landing-brand{font-size:15px}.ovg-header .landing-brand img{width:24px;height:24px}.ovg-header .landing-language{display:none}.ovg-mega-panel{padding:8px}.ovg-mega-grid{grid-template-columns:1fr}.ovg-result-group{display:none}.ovg-search-footer{gap:7px;font-size:10px}}
+@media(prefers-reduced-motion:reduce){.ovg-mega-popup,.ovg-mega-popup *,.ovg-header *,.ovg-public-search-modal *{animation:none!important;transition:none!important}}
+html[data-ovg-motion=reduce] .ovg-mega-popup,html[data-ovg-motion=reduce] .ovg-mega-popup *,html[data-ovg-motion=reduce] .ovg-header *,html[data-ovg-motion=reduce] .ovg-public-search-modal *{animation:none!important;transition:none!important}
+@media(max-width:1210px){.ovg-header .landing-actions .landing-menu-toggle{display:inline-flex}.ovg-header .landing-mobile-nav{display:flex;flex-direction:column;gap:4px;padding:12px 20px 18px;border-top:1px solid var(--color-border);background:var(--color-bg-2);max-height:calc(100dvh - 60px);overflow:auto}.ovg-header .landing-mobile-nav>a{padding:8px;font-weight:500;border-bottom:1px solid var(--color-border-1)}}
+/* The Modal retains its accessible title, while the search field is the visible header. */
+.ovg-public-search-modal .arco-modal-header{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.ovg-search-top .arco-input:focus-visible{outline:0}
+.ovg-search-top .arco-input-inner-wrapper:focus-within{outline:2px solid rgb(var(--primary-6));outline-offset:1px}
+.ovg-search-results .ovg-search-result{animation:ovg-item-in var(--ovg-ui-motion-fast) cubic-bezier(.34,.69,.1,1) both}
+@media(prefers-reduced-motion:reduce){.ovg-public-search-modal,.ovg-public-search-wrap,.ovg-public-search-wrap *{animation:none!important;transition:none!important}}
+html[data-ovg-motion=reduce] .ovg-public-search-modal,html[data-ovg-motion=reduce] .ovg-public-search-wrap,html[data-ovg-motion=reduce] .ovg-public-search-wrap *{animation:none!important;transition:none!important}
+@media (max-width: 1200px) {
+  .ovg-header .landing-register { display: none; }
+}
+
+.landing-account-action { max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  .landing-actions .landing-account-action { display: none; }
+}

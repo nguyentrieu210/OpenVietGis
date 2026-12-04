@@ -636,6 +636,22 @@ try{
   const cameraKey="ovg-workspace:v1:fixture:fixture-org:fixture-project:camera";
   const canvas=page.locator(".maplibregl-canvas").first();
   await canvas.waitFor();await page.waitForTimeout(400);
+  // The map fills its document group; no extra global navigation toolbar.
+  await expect(page.getByRole("button",{name:"Tìm địa chỉ / Chỉ đường",exact:true})).toHaveCount(0);
+  await expect(page.locator('.ovg-gis-tools > .qgis-plugin-toolbar')).toHaveCount(0);
+  const mapSlot=page.locator('[data-slot="map"]');
+  await expect(mapSlot).toBeVisible();
+  const mapGroup=page.getByRole('region',{name:'Bản đồ',exact:true});
+  await expect(mapGroup).toBeVisible();
+  await expect(mapGroup.getByRole('tablist')).toBeHidden();
+  const layerSlot=page.locator('[data-slot="layers"]');
+  await expect(layerSlot).toBeVisible();
+  const layerGroup=page.getByRole('region',{name:'Lớp',exact:true});
+  await expect(layerGroup.getByRole('tab',{name:'Lớp',exact:true})).toBeVisible();
+  const mapBounds=await mapSlot.boundingBox(),groupBounds=await mapGroup.boundingBox();
+  console.log("MAP_TOP",JSON.stringify({mapBounds,groupBounds}));
+  assert.ok(Math.abs(mapBounds.y-groupBounds.y)<=2,"Map should fill the group from the top");
+  console.log('PASS no redundant navigation row or single-map tab; Layers title remains');
   const camera=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),cameraKey);
   assert.equal((await camera()).zoom,14);assert.equal((await camera()).bearing,20);assert.equal((await camera()).pitch,30);
   const command=page.getByRole("textbox",{name:"Dòng lệnh GIS"});
@@ -649,6 +665,136 @@ try{
   await locator.waitFor({state:"detached"});
   assert.ok(await second.evaluate(e=>e.closest("[data-layer-id]").classList.contains("active")));
   console.log("PASS SHELL-CMD-001 synthetic command search selects the matching layer");
+  const compactHeader=page.locator('.ovg-project-header[data-header-layout="compact"]');
+  await expect(compactHeader).toBeVisible();
+  const headerSearch=compactHeader.getByRole("button",{name:"Tìm công cụ",exact:true});
+  const headerActions=["Kết nối phần mềm","Công việc","Nhắc việc","Chat","AI Copilot","Browser / Layers","Bảng","Toolbox","Tập trung bản đồ","Chợ ứng dụng"];
+  for(const name of headerActions)await expect(compactHeader.getByRole("button",{name,exact:true})).toBeVisible();
+  await expect(headerSearch).toBeVisible();
+  const headerGeometry=async()=>compactHeader.evaluate(el=>{const rect=el.getBoundingClientRect(),top=el.querySelector('#ovg-workspace-topbar'),picker=el.querySelector('.ovg-workspace-picker'),search=el.querySelector('.ovg-workbench-search-button');const nodes=[...top.querySelectorAll('.ovg-header-icon-action')].filter(n=>n.getClientRects().length);return {height:rect.height,width:rect.width,pickerY:picker.getBoundingClientRect().y,searchY:search.getBoundingClientRect().y,overflow:nodes.filter(n=>{const r=n.getBoundingClientRect();return r.left<rect.left-1||r.right>rect.right+1}).length,rows:[...new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().y)))],topWidth:top.getBoundingClientRect().width};});
+  const headerDesktop=await headerGeometry();console.log("COMPACT_HEADER",JSON.stringify(headerDesktop));
+  assert.equal(headerDesktop.overflow,0);assert.ok(Math.abs(headerDesktop.pickerY-headerDesktop.searchY)<12,"desktop header should use one row");
+  assert.ok(headerDesktop.height<=48,"desktop header must leave space for map");
+  if(process.env.OVG_COMPACT_HEADER_SCREENSHOT)await compactHeader.screenshot({path:process.env.OVG_COMPACT_HEADER_SCREENSHOT,type:"jpeg",quality:84});
+  const attrs=compactHeader.getByRole("button",{name:"Bảng",exact:true});
+  const beforeTable=await attrs.getAttribute("aria-pressed");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable==="true"?"false":"true");await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable);
+  console.log("PASS compact header controls and one-row desktop layout");
+  // Workbench chrome must resolve the same semantic tokens across every
+  // region, without changing the cartographic data colors or map renderer.
+  const paletteProbe=async()=>page.evaluate(()=>{
+    const root=document.querySelector('.ovg-workbench-frame');
+    const probe=document.createElement('i');root.appendChild(probe);
+    const resolve=token=>{probe.style.backgroundColor='var('+token+')';return getComputedStyle(probe).backgroundColor};
+    const chrome=resolve('--ovg-wb-chrome'),surface=resolve('--ovg-wb-surface'),selected=resolve('--ovg-wb-selected'),ink=resolve('--ovg-ui-ink');
+    probe.remove();
+    const targets={header:'.ovg-project-header',ribbon:'.core-ribbon',toolbar:'.qgis-toolstrip',layerToolbar:'.qgis-layer-toolbar',dockTitle:'.qgis-dock-title',dockTabs:'.dv-tabs-and-actions-container',status:'.qgis-status',tree:'.qgis-tree',browser:'.qgis-browser',activeLayer:'.qgis-layer-row.active'};
+    const actual=Object.fromEntries(Object.entries(targets).map(([id,selector])=>{const el=root.querySelector(selector);return [id,el?{bg:getComputedStyle(el).backgroundColor,fg:getComputedStyle(el).color}:null]}));
+    const symbols=[...root.querySelectorAll('.qgis-symbol')].map(el=>getComputedStyle(el).getPropertyValue('--sym').trim());
+    return {chrome,surface,selected,ink,actual,symbols,scheme:getComputedStyle(root).colorScheme};
+  });
+  const mapBefore=await canvas.elementHandle();
+  const setMode=async(mode)=>page.evaluate(mode=>{document.documentElement.dataset.ovgTheme=mode;document.documentElement.style.colorScheme=mode;document.body.setAttribute('arco-theme',mode)},mode);
+  const initialTheme=await page.evaluate(()=>document.body.getAttribute('arco-theme')||'light');
+  const colors=[];
+  const accountAction=page.getByRole('button',{name:'Menu tài khoản',exact:true});
+  for(const mode of ['light','dark']){
+    await accountAction.click();
+    const account=page.getByRole('region',{name:'Tài khoản',exact:true});
+    await expect(account).toBeVisible();
+    await account.getByLabel('Giao diện sáng tối').selectOption(mode);
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.dataset.ovgTheme)).toBe(mode);
+    const accountPalette=await paletteProbe();
+    const accountActual=await account.evaluate(el=>{
+      const bg=s=>getComputedStyle(s?el.querySelector(s):el).backgroundColor;
+      const selects=[...el.querySelectorAll('.ovg-account-preferences select')].map(e=>({bg:getComputedStyle(e).backgroundColor,fg:getComputedStyle(e).color,height:e.getBoundingClientRect().height,shared:e.classList.contains('ovg-v2-input')}));
+      return {bg:bg(),context:bg('.ovg-account-context'),selects};
+    });
+    assert.equal(accountActual.bg,accountPalette.surface,mode+' account surface');
+    assert.equal(accountActual.context,accountPalette.chrome,mode+' account organization');
+    assert.equal(accountActual.selects.length,4);
+    for(const x of accountActual.selects){assert.equal(x.bg,accountPalette.surface);assert.equal(x.fg,accountPalette.ink);assert.ok(x.shared&&x.height>=28);}
+    assert.equal(new Set(accountActual.selects.map(x=>x.height)).size,1);
+    if(process.env.OVG_THEME_SCREENSHOT_DIR)await account.screenshot({path:process.env.OVG_THEME_SCREENSHOT_DIR+'/account-'+mode+'.jpg',type:'jpeg',quality:85});
+    if(mode==='light'){
+      await account.getByLabel('Tương phản giao diện').selectOption('high');
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.dataset.ovgContrast)).toBe('high');
+      const contrast=await account.evaluate(el=>{const p=document.createElement('i');el.appendChild(p);p.style.color='var(--ovg-ui-ink)';p.style.borderColor='var(--ovg-ui-line)';const s=getComputedStyle(p);const x=[s.color,s.borderTopColor];p.remove();return x});
+      assert.equal(contrast[0],contrast[1]);
+      await account.getByLabel('Tương phản giao diện').selectOption('normal');
+      await account.getByLabel('Chuyển động giao diện').selectOption('reduce');
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.dataset.ovgMotion)).toBe('reduce');
+      await account.getByLabel('Chuyển động giao diện').selectOption('system');
+    }
+    await accountAction.click();await expect(account).toHaveCount(0);
+    console.log('ACCOUNT_PALETTE',mode,JSON.stringify(accountActual));
+    await expect.poll(async()=>{const c=await paletteProbe();return c.scheme}).toBe(mode);
+    const c=await paletteProbe();colors.push(c);console.log('WORKBENCH_PALETTE',mode,JSON.stringify(c));
+    for(const key of ['header','ribbon','toolbar','layerToolbar','dockTitle','dockTabs','status'])assert.equal(c.actual[key]?.bg,c.chrome,mode+' chrome mismatch: '+key);
+    for(const key of ['tree','browser'])assert.equal(c.actual[key]?.bg,c.surface,mode+' surface mismatch: '+key);
+    assert.equal(c.actual.activeLayer?.bg,c.selected,mode+' layer selection mismatch');
+    const browserDock=page.locator('.qgis-dock .qgis-browser').first();
+    const browserEdge=await browserDock.evaluate(el=>{const s=getComputedStyle(el);const p=document.createElement('i');el.appendChild(p);p.style.backgroundColor='var(--ovg-ui-line)';const line=getComputedStyle(p).backgroundColor;p.remove();return {border:s.borderBottomColor,line};});
+    assert.equal(browserEdge.border,browserEdge.line,mode+' Browser/Layers divider must be neutral');
+    const splitter=browserDock.getByRole('separator',{name:'Chiều cao Trình duyệt'});
+    // Keyboard modality is required for :focus-visible; programmatic focus
+    // after a pointer click is intentionally not a keyboard focus indicator.
+    await page.keyboard.press('Tab');await splitter.focus();
+    await expect(splitter).toBeFocused();
+    assert.ok(await splitter.evaluate(e=>e.matches(':focus-visible')));
+    assert.equal(await splitter.evaluate(e=>getComputedStyle(e).backgroundColor),c.selected,mode+' splitter focus color');
+    await canvas.focus();
+    const marketButton=compactHeader.getByRole('button',{name:'Chợ ứng dụng',exact:true});
+    await marketButton.click();
+    const market=page.getByRole('dialog',{name:'Chợ ứng dụng',exact:true});
+    await expect(market).toBeVisible();
+    await expect(market).toHaveClass(/ovg-workbench-window/);
+    await expect(market.locator('.ovg-plugin-list button[aria-pressed=true]')).toBeVisible();
+    const marketColors=await market.evaluate(el=>{
+      const bg=s=>getComputedStyle(el.querySelector(s)).backgroundColor;
+      return {surface:getComputedStyle(el).backgroundColor,title:bg('header'),body:bg('.live-modal-body'),mode:bg('.ovg-market-view button[aria-pressed=true]'),category:bg('.ovg-market-cats button[aria-selected=true]'),app:bg('.ovg-plugin-list button[aria-pressed=true]'),detail:bg('.ovg-plugin-details')};
+    });
+    console.log('WORKBENCH_MARKET',mode,JSON.stringify(marketColors));
+    for(const k of ['surface','body','detail'])assert.equal(marketColors[k],c.surface,mode+' marketplace '+k);
+    assert.equal(marketColors.title,c.chrome,mode+' window header');
+    for(const k of ['mode','category','app'])assert.equal(marketColors[k],c.selected,mode+' marketplace selected '+k);
+    await market.getByRole('button',{name:'Thẻ',exact:true}).click();
+    await expect(market.locator('.ovg-market-grid .ovg-app').first()).toBeVisible();
+    await market.getByRole('button',{name:'Danh sách',exact:true}).click();
+    await expect(market.getByRole('group',{name:'Danh sách plugin'})).toBeVisible();
+    await market.getByRole('button',{name:'Đóng',exact:true}).click();
+    await expect(market).toHaveCount(0);
+
+    const statusColors=await page.locator('.qgis-status-controls').evaluate(el=>[...el.querySelectorAll('input:not([type=checkbox]),button')].filter(e=>e.getClientRects().length).map(e=>({bg:getComputedStyle(e).backgroundColor,tag:e.tagName})));
+    assert.ok(statusColors.length>0);
+    for(const x of statusColors)assert.equal(x.bg,c.surface,mode+' status control '+x.tag);
+
+    assert.equal(await mapBefore.evaluate(el=>el===document.querySelector('.maplibregl-canvas')),true,'Theme must not recreate map');
+    await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable==="true"?"false":"true");
+    if(beforeTable!=="true"){
+      await expect(page.locator('.qgis-table')).toBeVisible();
+      const tableColors=await page.locator('.qgis-table').evaluate(el=>({panel:getComputedStyle(el).backgroundColor,header:getComputedStyle(el.querySelector('th')).backgroundColor}));
+      assert.equal(tableColors.panel,c.surface,mode+' table panel');assert.equal(tableColors.header,c.chrome,mode+' table header');
+    }
+    await attrs.click();await expect(attrs).toHaveAttribute("aria-pressed",beforeTable);
+    if(process.env.OVG_THEME_SCREENSHOT_DIR)await page.screenshot({path:process.env.OVG_THEME_SCREENSHOT_DIR+'/workbench-'+mode+'.jpg',type:'jpeg',quality:85});
+  }
+  assert.notEqual(colors[0].chrome,colors[1].chrome);assert.notEqual(colors[0].surface,colors[1].surface);
+  assert.deepEqual(colors[0].symbols,colors[1].symbols);
+  await accountAction.click();await page.getByRole('region',{name:'Tài khoản',exact:true}).getByLabel('Giao diện sáng tối').selectOption(initialTheme);await accountAction.click();
+  console.log('PASS semantic light/dark Workbench chrome, tables and unchanged map symbols/renderer');
+
+
+  // Refactoring Workbench ownership must not replace actual GIS tools with
+  // panel launchers, remove arguments, or lose the old layer creation form.
+  await focusCommandLine();await command.fill("DIST 106.7,10.8 106.701,10.8");await command.press("Enter");
+  await page.locator(".core-sketch").waitFor();
+  await page.keyboard.press("Escape");await page.locator(".core-sketch").waitFor({state:"detached"});
+  await focusCommandLine();await command.fill("NEWLAYER");await command.press("Enter");
+  const createLayer=page.getByRole("dialog",{name:"Tạo layer rỗng",exact:true});await createLayer.waitFor();
+  await createLayer.getByLabel("Tên layer").fill("Không lưu");await page.keyboard.press("Escape");
+  await createLayer.waitFor({state:"detached"});
+  console.log("PASS old measurement command with arguments and layer creation form");
+
   const menuTrigger=page.locator(".core-ribbon").getByRole("button",{name:"Lớp",exact:true});await menuTrigger.click();
   const menu=page.getByRole("region",{name:"Menu Lớp",exact:true});await menu.waitFor();
   await page.waitForFunction(()=>!!document.activeElement?.closest(".core-ribbon-menu-fixed"));

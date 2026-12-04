@@ -1,7 +1,7 @@
 import type {ReactNode} from "react";
 import type {ExtensionActivation} from "@openvietgis/client-sdk";
-import {Actions, Button} from "./ui/primitives";
-import {PluginCatalog, type CatalogFilter} from "./plugins/PluginCatalog";
+import {Actions, Button} from "@openvietgis/ui-react/compat";
+import {PluginCatalog, type CatalogFilter} from "@openvietgis/ui-react/workbench/extension-catalog";
 import {compatibleActivation, type Manifest} from "./official-module-registry";
 
 type Props = {

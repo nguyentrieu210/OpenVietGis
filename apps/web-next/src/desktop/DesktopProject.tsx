@@ -1,15 +1,15 @@
 import {LayerFilter, LayerName, LayerVisibility, ProjectLayerRow, ProjectLayerWindow, useProjectLayerWindow, layerSearchText, SymbolEditor, SymbolPreview} from "@openvietgis/ui-react/gis";
 import {symbolFor,storedSymbol,presentationSignature} from "./layer-presentation";
 import {Button,Input} from "@openvietgis/ui-react";
-import {GisIcon} from "../GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {createContext,useContext,useCallback,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import LocalWorkbench from "./LocalWorkbench";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import PhotoWorkspacePanel from "./PhotoWorkspacePanel";
 import {Workbench,type PanelSpec} from "@openvietgis/ui-react/workbench";
-import {projectMapPanels} from "../project-map-panels";
+import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioMode,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
-import {desktop,type LayerInfo,type ProjectState,type ViewState,type LayerStyle} from "./transport";
+import {desktop,type LayerInfo,type ProjectState,type ViewState,type LayerStyle} from "../../../frontend/src/platform/desktop";
 const StudioPanels=createContext<{layers:ReactNode;map:ReactNode;photo:ReactNode;attributeRef:(el:HTMLDivElement|null)=>void}>({layers:null,map:null,photo:null,attributeRef:()=>{}});
 function LayersDock(){return <div className="studio-dock-panel">{useContext(StudioPanels).layers}</div>}
 function MapDock(){return <div className="studio-dock-panel studio-dock-map">{useContext(StudioPanels).map}</div>}

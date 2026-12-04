@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Select} from "@openvietgis/ui-react";
-import {canonicalSnap} from "./canonicalSnap";
-import {nativeCad,type CadCanvasFeature,type PersistentAsset} from "./transport";
+import {canonicalSnap} from "@openvietgis/spatial-workspace/canonicalSnap";
+import {nativeCad,type CadCanvasFeature,type PersistentAsset} from "../../../frontend/src/platform/desktop";
 
 type XY=[number,number];
 const snapLabels = {

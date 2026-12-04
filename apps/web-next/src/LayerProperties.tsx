@@ -1,5 +1,5 @@
 import {snapCandidateLimits} from "./snap-candidate-scope";
-import {Splitter} from "./Splitter";
+import {Splitter} from "@openvietgis/ui-react/workbench/splitter";
 import {cleanLabelOverrides,changeLabelOverride,overrideFor,type LabelOverrides} from "./symbology/label-overrides";
 import {cleanLabelRules,labelRulesError,type LabelRule} from "./symbology/label-rules";
 import {cleanDataDefined,hasDataDefined,type DataDefinedStyle} from "./symbology/data-defined-style";
@@ -7,7 +7,7 @@ import {cleanDiagram,diagramValues,type DiagramSettings} from "./symbology/featu
 import {FormLayoutDesigner} from "./attributes/AttributeFormFields";
 import {cleanExclusivePaths} from "./layer-visibility";
 import {cleanRules,ruleError,ruleLegend,ruleKey,ruleFor,fallbackRuleKey,RULE_LIMIT,ruleOps,type StyleRule} from "./symbology/rule-style";
-import {snapLayerAllowed,cleanSnapTolerances,snapToleranceFor,toSnapMercator,fromSnapMercator,cleanSnapMeters,cleanSnapLayerMeters,snapMetersFor,mercatorSnapBox,validXY,type SnapUnit,type SnapScope} from "./editing/digitizing";
+import {snapLayerAllowed,cleanSnapTolerances,snapToleranceFor,toSnapMercator,fromSnapMercator,cleanSnapMeters,cleanSnapLayerMeters,snapMetersFor,mercatorSnapBox,validXY,type SnapUnit,type SnapScope} from "@openvietgis/spatial-workspace/digitizing";
 import {uiConfirm,uiPrompt} from "./ui-dialog";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import type {SpatialLayer,MapStyle} from "@openvietgis/client-sdk";

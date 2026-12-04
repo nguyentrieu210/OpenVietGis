@@ -1,13 +1,21 @@
 import {chromium} from "@playwright/test";
 import assert from "node:assert/strict";
 const browser=await chromium.launch({headless:true,args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
-const url=process.env.OVG_TEST_URL||"http://127.0.0.1:4176/rewrite/?live=1";
+const url=process.env.OVG_TEST_URL||"http://127.0.0.1:4176/app";
+if(new URL(url).hostname!=="127.0.0.1")throw Error("Use loopback fixture only");
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on("pageerror",e=>errors.push(e.message));
- const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{feature_count:i===1?1500:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false},{field_id:"fld_num",name:"Số",type:"integer",nullable:true}]}}});
+ const org="fixture-org",pid="fixture-project",layer=(i)=>({id:"layer"+i,source_id:"source"+i,organization_id:org,project_id:pid,name:"Khảo sát số nhà · Phần 0"+i,lifecycle:"active",layer_revision:1,capabilities:[{name:"feature_read",available:true,actor_authorized:true},{name:"edit",available:true,actor_authorized:true,technical_supported:true}],source:{lifecycle:"active",validation_state:"ready",feature_count:100,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),stored_crs:{code:4326},schema:{geometry_family:i===2?"LineString":"Point",dimensions:"XY",fields:[{field_id:"fld_name",name:"Tên hiển thị",type:"text",nullable:false},{field_id:"fld_num",name:"Số",type:"integer",nullable:true}]}}});
  const features=part=>Array.from({length:100},(_,i)=>({feature_id:"f"+i,geometry_state:"present",attributes:{fld_name:"Điểm "+i,fld_num:i,name:"Điểm "+i,ap:"Ấp "+part,ten_duong:i<50?"Đường A":"Đường B",hem:i%2===0?"12":"",so_nha:String(1000+i),hien_trang:"Nhà ở",trang_thai:"khop"},geometry:{type:part===2?"LineString":"Point",coordinates:part===2?[[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],[106.60+(i%10)*.006+.002,10.58+part*.03+Math.floor(i/10)*.006+.002]]:[106.60+(i%10)*.006,10.58+part*.03+Math.floor(i/10)*.006],coordinate_reference:{code:4326}}}));
  let layoutStore=[],modelStore=[],modelJobs=[];let topoCalls=0, geomCalls=0,tileCalls=0,schemaCalls=0,rasterTiles=0,stored=[]; let active=false,pluginCalls=0,chunkCalls=0,manual,commits=[];
- page.on("request",r=>{if(/\/assets\/studio-[^/]+\.js/.test(r.url()))chunkCalls++});
+ // Verify the exact plugin module, not an ambiguous studio-* basename shared
+ // by ordinary GIS/Workbench chunks.
+ const {readFile}=await import("node:fs/promises");
+ const manifest=JSON.parse(await readFile(process.env.OVG_TEST_MANIFEST??new URL("../frontend/dist/.vite/manifest.json",import.meta.url),"utf8"));
+ const pluginEntry=Object.entries(manifest).find(([key,value])=>key.endsWith("modules/house_numbering/frontend/studio.tsx")&&value.isDynamicEntry);
+ assert.ok(pluginEntry,"House numbering must remain a lazy entry");
+ const pluginPath="/"+pluginEntry[1].file;
+ page.on("request",r=>{if(new URL(r.url()).pathname===pluginPath)chunkCalls++});
  await page.route("**/api/v1/**",async route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();let body;
   if(p.endsWith("/me"))body={id:"fixture",display_name:"Test UI",status:"active"};
@@ -55,7 +63,7 @@ try{
   else if(p.endsWith("/extensions/house_numbering/disable")){active=false;body={id:"activation",extension_key:"house_numbering",status:"disabled"}}
   else if(p.endsWith("/effective-permissions"))body={permissions:["project.read","project.edit","project.manage"]};
   else if(p.endsWith("/areas")||p.endsWith("/routes")||p.endsWith("/rules")||p.endsWith("/buildings")){pluginCalls++;body={items:[]};}
-  else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{source_id:"source"+part,project_id:pid,response_crs:{code:4326}},items:features(part),next_after_feature_id:null};}
+  else if(p.endsWith("/features")){const part=p.includes("layer2")?2:1;body={context:{organization_id:org,project_id:pid,layer_id:"layer"+part,source_id:"source"+part,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),response_crs:{code:4326},geometry_included:true},items:features(part),next_after_feature_id:null};}
   else return route.fulfill({status:404,json:{}});
   return route.fulfill({json:body});
  });
@@ -81,6 +89,7 @@ try{
  const pan=async()=>{
    const r=await canvas.boundingBox();assert.ok(r);
    await page.mouse.move(r.x+r.width*.44,r.y+r.height*.48);
+   await canvas.focus();
    const initial=await camera();
    await page.keyboard.down("Space");await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==="1");
    // No mouse down/up: the camera must move while Space is still held.
@@ -107,7 +116,7 @@ try{
  await page.mouse.move(rect.x+rect.width*.42,rect.y+rect.height*.44);
  await pan();
  assert.equal(await cmd.inputValue(),"PAN");
- console.log("PASS selection mode, command contains PAN and still focused: Space pans without executing command");
+ console.log("PASS selection mode, command contains PAN, map focused: Space pans without executing command");
  // Simulate a map decoration rendered as a sibling above the actual canvas.
  await page.evaluate(()=>{const region=document.querySelector(".qgis-map-region");const el=document.createElement("div");el.id="pan-test-map-decoration";el.style.cssText="position:absolute;left:35%;top:35%;width:30%;height:35%;z-index:25;pointer-events:auto";region.append(el)});
  await page.mouse.move(rect.x+rect.width*.42,rect.y+rect.height*.44);
@@ -115,10 +124,10 @@ try{
  await page.evaluate(()=>document.getElementById("pan-test-map-decoration")?.remove());
  console.log("PASS Space-only pan over map decoration");
 
- await cmd.fill("ABC");await cmd.hover();
+ await cmd.fill("ABC");await cmd.hover();await cmd.focus();
  await page.keyboard.press("Space");assert.equal(await page.getByRole("textbox",{name:"Dòng lệnh GIS"}).inputValue(),"ABC ");
  assert.equal(await page.evaluate(()=>document.body.dataset.ovgSpacePan),undefined);
- await page.getByRole("textbox",{name:"Dòng lệnh GIS"}).fill("");
+ await page.getByRole("textbox",{name:"Dòng lệnh GIS"}).fill("");await canvas.focus();
  await page.keyboard.down("Space");await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==="1");
  await page.evaluate(()=>window.dispatchEvent(new Event("blur")));await page.waitForFunction(()=>!document.body.dataset.ovgSpacePan);await page.keyboard.up("Space");
  console.log("PASS typing is preserved; blur releases temporary pan");
@@ -127,7 +136,7 @@ try{
  const layout=page.getByRole("dialog",{name:"Layout Designer",exact:true});await layout.waitFor({timeout:10000});
  try{await page.waitForFunction(()=>document.querySelector(".layout-print-sheet image")?.getAttribute("href")?.startsWith("data:image/png"),{},{timeout:40000})}catch(e){console.error(await layout.locator("footer").innerText());throw e}
  const [pdf]=await Promise.all([page.waitForEvent("download",{timeout:45000}),layout.getByRole("button",{name:"⬇ Xuất PDF"}).click()]);
- const {readFile}=await import("node:fs/promises");const bytes=await readFile(await pdf.path());assert.ok(bytes.subarray(0,5).toString()==="%PDF-");
+ const bytes=await readFile(await pdf.path());assert.ok(bytes.subarray(0,5).toString()==="%PDF-");
  const [png]=await Promise.all([page.waitForEvent("download",{timeout:45000}),layout.getByRole("button",{name:"PNG",exact:true}).click()]);const data=await readFile(await png.path());assert.equal(data.readUInt32BE(16),Math.round(297*150/25.4));assert.equal(data.readUInt32BE(20),Math.round(210*150/25.4));
  assert.deepEqual(errors,[]);console.log("PASS PLOT opens Layout Designer; actual PDF and PNG downloads");
 }finally{await browser.close()}

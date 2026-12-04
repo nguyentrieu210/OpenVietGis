@@ -6,7 +6,7 @@ import {ApiClient,ApiError,commitChangeset,loadCsrfToken} from "@openvietgis/cli
 import type {StudioFeatureCollection as FeatureCollection,StudioPosition as Position} from "../../../apps/web-next/src/studio-contract";
 import {featureKey,type StudioHost,type StudioPlugin,type StudioRow as Row,type StudioData,type StudioContribution} from "../../../apps/web-next/src/studio-contract";
 import {Modal,SimpleForm} from "../../../apps/web-next/src/studio-ui";
-import {Splitter} from "../../../apps/web-next/src/Splitter";
+import {Splitter} from "../../../packages/ui-react/src/workbench/splitter";
 import {listHouseNumberingAreas,listHouseNumberingRoutes,listHouseNumberingBuildings,listHouseNumberingRules,createHouseNumberingArea,createHouseNumberingRoute,createHouseNumberingBuilding,createHouseNumberingRule,inspectHouseNumberingLocation,previewHouseNumbering,applyHouseNumberingPreview,searchHouseNumbers,listSurveySignoffs,signSurveyScope,revokeSurveySignoff,type SurveySignoff,type HouseNumberingArea,type HouseNumberingRoute,type HouseNumberingBuilding,type HouseNumberingRule,type HouseNumberingPreview,type HouseNumberingInspection} from "./api";
 import {StudioWorkbench} from "./StudioWorkbench";
 import {ProposalPanel} from "./ProposalPanel";

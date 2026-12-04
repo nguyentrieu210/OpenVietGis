@@ -73,13 +73,14 @@ const port=process.env.OPENVIETGIS_API_PROXY_PORT??"8000";
  const proxy={"/api":{target:"http://127.0.0.1:"+Number(port),changeOrigin:false}};
 const canonical=(relative:string)=>normalizePath(realpathSync(fileURLToPath(new URL(relative,import.meta.url))));
 const featureRoot=fileURLToPath(new URL(".",import.meta.url));
-const appRoot=fileURLToPath(new URL("../frontend-lab/",import.meta.url));
+const appRoot=fileURLToPath(new URL("../frontend/",import.meta.url));
+const brandRoot=fileURLToPath(new URL("../frontend-lab/",import.meta.url));
 
 // The landing's generated icons take precedence at the established /brand URLs.
 // Keep the feature asset tree (including reviewed Cesium and plug-in downloads)
 // in its existing location so both hosts ship the same public resources.
 function landingBrand():Plugin {
- const dir=join(appRoot,"public","brand");
+ const dir=join(brandRoot,"public","brand");
  const types:Record<string,string>={ico:"image/x-icon",png:"image/png",svg:"image/svg+xml",webmanifest:"application/manifest+json"};
  const files=new Map(readdirSync(dir,{withFileTypes:true})
   .filter(entry=>entry.isFile()&&Object.hasOwn(types,entry.name.split(".").at(-1)!))

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingResult} from "./transport";
+import {unified,nativeProviders,type ProcessingRef,type ProcessingOp,type ProcessingCapability,type ProcessingResult} from "../../../frontend/src/platform/desktop";
 import {processingRequest,processingSignature,validateProcessingRequest} from "./processing-form";
 
 const knownOperations: ProcessingOp[]=["buffer","clip","union","intersect","dissolve","spatial_join"];

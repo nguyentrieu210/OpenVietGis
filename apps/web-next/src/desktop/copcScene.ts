@@ -1,6 +1,6 @@
 import type {CloudPoint} from "@openvietgis/spatial-workspace/maplibre3d";
 import {cameraRegion,type CameraRegion} from "./pointStream";
-import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "./transport";
+import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "../../../frontend/src/platform/desktop";
 
 const HEADER=56, RECORD=32, MAX_POINTS=16_384, MAX_CACHE=8*1024*1024, MAX_READ=16*1024*1024;
 export type CopcFrame={points:CloudPoint[];limited:boolean;hasRgb:boolean;level:number;nodes:number;examined:number;decoded:number;cacheHits:number;readBytes:number;cacheBytes:number};

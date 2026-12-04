@@ -1,0 +1,192 @@
+{
+  "capabilities": [
+    {
+      "id": "gis",
+      "title": {
+        "vi": "GIS Core",
+        "en": "GIS Core"
+      },
+      "summary": {
+        "vi": "Biên tập, thuộc tính, CRS rõ ràng và phân tích dữ liệu.",
+        "en": "Edit geometry, inspect attributes, use explicit CRS and analyze spatial data."
+      },
+      "platforms": [
+        "web",
+        "desktop"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/064-rust-platform/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "cad",
+      "title": {
+        "vi": "CAD & precision",
+        "en": "CAD & precision"
+      },
+      "summary": {
+        "vi": "Trao đổi DXF và thao tác chính xác theo phạm vi hỗ trợ.",
+        "en": "DXF interoperability and precision workflows within supported scope."
+      },
+      "platforms": [
+        "web",
+        "desktop"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/074-cross-platform-native-desktop/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "3d",
+      "title": {
+        "vi": "3D, địa hình & Point Cloud",
+        "en": "3D, terrain & point clouds"
+      },
+      "summary": {
+        "vi": "Khám phá mô hình, LAS/LAZ/COPC và dữ liệu địa hình.",
+        "en": "Explore models, LAS/LAZ/COPC and terrain data."
+      },
+      "platforms": [
+        "web",
+        "desktop"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "photo",
+      "title": {
+        "vi": "Ảnh Flycam",
+        "en": "Photogrammetry"
+      },
+      "summary": {
+        "vi": "Quy trình ảnh UAV, GCP, DSM/DTM và orthomosaic đang nghiệm thu.",
+        "en": "UAV, GCP, DSM/DTM and orthomosaic workflows under qualification."
+      },
+      "platforms": [
+        "desktop"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/076-tile-native-photogrammetry/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "field",
+      "title": {
+        "vi": "Khảo sát & offline",
+        "en": "Field & offline"
+      },
+      "summary": {
+        "vi": "Thu thập hiện trường, dữ liệu cục bộ và đồng bộ theo quyền.",
+        "en": "Field collection, local data and authorized synchronization."
+      },
+      "platforms": [
+        "web",
+        "mobile"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/073-native-mobile-platform/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "ai",
+      "title": {
+        "vi": "AI & MCP",
+        "en": "AI & MCP"
+      },
+      "summary": {
+        "vi": "Copilot và công cụ hỗ trợ quy trình, giới hạn bởi quyền của người dùng.",
+        "en": "Copilot and tools bounded by user permissions."
+      },
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/021-ai-copilot/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    },
+    {
+      "id": "plugins",
+      "title": {
+        "vi": "Plugin & SDK",
+        "en": "Plugins & SDK"
+      },
+      "summary": {
+        "vi": "Mở rộng nghiệp vụ bằng hợp đồng và SDK của nền tảng.",
+        "en": "Extend workflows through platform contracts and SDKs."
+      },
+      "platforms": [
+        "web",
+        "desktop",
+        "mobile"
+      ],
+      "maturity": "implemented",
+      "evidence": "https://github.com/nguyentrieu210/OpenVietGis/tree/e58dc615d81dc967cc2416e16531cc0b98fd5ddb/specs/075-universal-plugin-ecosystem/",
+      "limitations": {
+        "vi": "Mức hỗ trợ tùy bản build, quyền và nghiệm thu.",
+        "en": "Support depends on the build, permissions and qualification."
+      }
+    }
+  ],
+  "releases": [
+    {
+      "platform": "windows",
+      "arch": "x64",
+      "format": "ZIP · NSIS EXE",
+      "channel": "preview",
+      "release_version": "a52ff34c",
+      "source_sha": "a52ff34c7f429855bd835d22bbf47da1ce738306",
+      "published_at": "2026-11-29T15:54:03Z",
+      "expires_at": "2027-02-27T15:30:08Z",
+      "archive_size_bytes": 13250272,
+      "archive_sha256": "39aa180df2c5f2c575c4144962628c012a445041805571f22c94668edc53ed67",
+      "size_bytes": null,
+      "sha256": null,
+      "signature_status": "unsigned",
+      "verification_status": "packaged",
+      "download_url": "https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730/artifacts/15318291056",
+      "release_notes_url": "https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730",
+      "requirements_url": "https://github.com/nguyentrieu210/OpenVietGis/blob/main/docs/DOWNLOADS.md"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "format": "ZIP · DEB",
+      "channel": "preview",
+      "release_version": "a52ff34c",
+      "source_sha": "a52ff34c7f429855bd835d22bbf47da1ce738306",
+      "published_at": "2026-11-29T15:48:31Z",
+      "expires_at": "2027-02-27T15:30:08Z",
+      "archive_size_bytes": 48551583,
+      "archive_sha256": "26303f978b29a2c82af834f0b4e78e3c56b87c84479bc4e37de186a6879e8e9c",
+      "size_bytes": null,
+      "sha256": null,
+      "signature_status": "unsigned",
+      "verification_status": "packaged",
+      "download_url": "https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730/artifacts/15318350639",
+      "release_notes_url": "https://github.com/nguyentrieu210/OpenVietGis/actions/runs/46278749730",
+      "requirements_url": "https://github.com/nguyentrieu210/OpenVietGis/blob/main/docs/DOWNLOADS.md"
+    }
+  ]
+}

@@ -180,7 +180,7 @@
   --ovg-ui-motion-slow: var(--ovg-arco-transition-duration-3);
   --ovg-ui-motion-reduced: 0ms;
 }
-body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }
+body.ovg-arco-theme[arco-theme='dark'],body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }
 :root[data-ovg-density=comfortable] .ovg-arco-theme {
   --ovg-ui-gap: 12px;
   --ovg-ui-inset: 20px;

@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import type {Command as SemanticCommand} from "@openvietgis/ui-react/commands";
-import type {Project} from "./transport";
+import type {Project} from "../../../frontend/src/platform/desktop";
 export const STUDIO_COMMAND_EVENT="ovg:studio-command" as const;
 export function studioCommandFor(event:Event,projectId:string):string|null{const detail=(event as CustomEvent<unknown>).detail;if(!detail||typeof detail!=="object")return null;const command=detail as {id?:unknown;projectId?:unknown};return command.projectId===projectId&&typeof command.id==="string"?command.id:null;}
 export type StudioMode="gis"|"photo";

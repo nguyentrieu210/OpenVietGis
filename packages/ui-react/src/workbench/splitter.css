@@ -1,0 +1,6 @@
+.ovg-splitter{position:absolute;z-index:6;touch-action:none;background:transparent}
+.ovg-splitter:hover,.ovg-splitter:focus-visible{background:var(--color-primary-light-1);outline:1px solid var(--ovg-ui-focus);outline-offset:-1px}
+.ovg-splitter-x{top:0;bottom:0;width:6px;cursor:col-resize}.ovg-splitter-x.ovg-splitter-start{left:0}.ovg-splitter-x.ovg-splitter-end{right:0}
+.ovg-splitter-y{left:0;right:0;height:6px;cursor:row-resize}.ovg-splitter-y.ovg-splitter-start{top:-4px}.ovg-splitter-y.ovg-splitter-end{bottom:-3px}
+.ovg-split-ghost{position:fixed;z-index:3000;background:var(--ovg-ui-primary);pointer-events:none}.ovg-split-ghost-x{width:2px}.ovg-split-ghost-y{height:2px}
+.ovg-splitter[aria-disabled=true]{display:none}

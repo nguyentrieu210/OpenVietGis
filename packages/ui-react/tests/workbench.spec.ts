@@ -215,3 +215,30 @@ test('holding a sash does not persist or snap the layout until release',async({p
  expect(await page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBe(0);const held=(await map.boundingBox())!.width;await page.waitForTimeout(250);expect((await map.boundingBox())!.width).toBe(held);
  await page.mouse.up();await page.waitForTimeout(500);expect(Math.abs((await map.boundingBox())!.width-held)).toBeLessThanOrEqual(2);await expect.poll(()=>page.evaluate(()=>((window as any).__layoutWrites as string[]).length)).toBeGreaterThan(0);
 });
+
+
+test('preferred tool tabs keep the map usable without remounting the renderer',async({page})=>{
+ await page.setViewportSize({width:1280,height:800});
+ await page.goto('/?workbench&groupedTools');
+ const map=page.getByTestId('map-panel');
+ await expect(map).toBeVisible();
+ const mount=await map.getAttribute('data-mount');
+ await map.getByRole('button',{name:'Edit 0'}).click();
+ const initialGroups=await page.locator('.dv-groupview').count();
+ for(const id of ['tool-0','tool-1','tool-2','tool-3','tool-4','tool-5','result-1','result-2']){
+  await page.getByLabel('Panel',{exact:true}).selectOption(id);
+  await page.getByRole('button',{name:'Open panel'}).click();
+  await expect(page.getByTestId(id+'-panel')).toBeVisible();
+ }
+ await expect.poll(()=>page.locator('.dv-groupview').count()).toBeLessThanOrEqual(initialGroups+1);
+ const bounds=(await map.boundingBox())!;
+ expect(bounds.width).toBeGreaterThanOrEqual(359);
+ expect(bounds.height).toBeGreaterThanOrEqual(239);
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ await expect(map.getByRole('button',{name:'Edit 1'})).toBeVisible();
+ await page.getByLabel('Panel',{exact:true}).selectOption('tool-0');
+ await page.getByRole('button',{name:'Open panel'}).click();
+ await expect(page.getByTestId('tool-0-panel')).toBeVisible();
+ await expect(map).toHaveAttribute('data-mount',mount!);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});

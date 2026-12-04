@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {remoteTiff,type RemoteTiffInfo} from "./transport";
+import {remoteTiff,type RemoteTiffInfo} from "../../../frontend/src/platform/desktop";
 export default function RemoteTiffPanel({handle}:{handle:string}){
  const [enabled,setEnabled]=useState(false),[url,setUrl]=useState(""),[source,setSource]=useState<{url:string;meta:RemoteTiffInfo}>(),[level,setLevel]=useState(0),[col,setCol]=useState("0"),[row,setRow]=useState("0"),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[image,setImage]=useState("");
  const current=useRef<string|null>(null),alive=useRef(true);

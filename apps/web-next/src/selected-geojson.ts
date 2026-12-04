@@ -1,6 +1,6 @@
 import type {SpatialFeaturePage,SpatialLayer} from "@openvietgis/client-sdk";
 import type {Geometry} from "geojson";
-import {verifyFeaturePage} from "./spatial-snapshot-guard";
+import {verifyFeaturePage} from "../../frontend/src/platform/snapshot-guard";
 import {QUERY_SELECTION_LIMIT,SELECTED_EXPORT_MAX_SOURCE} from "./query-selection";
 export const GEOJSON_PAGE_LIMIT=100;
 export const GEOJSON_EXPORT_LIMIT=32*1024*1024;

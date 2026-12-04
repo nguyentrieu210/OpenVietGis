@@ -1,4 +1,4 @@
-import {attachGestureCancellation} from "./gesture-cancellation";
+import {attachGestureCancellation} from "@openvietgis/spatial-workspace/gesture-cancellation";
 import type {FeatureCollection,Point,Geometry} from "geojson";
 import type {Map,GeoJSONSource,MapMouseEvent} from "./map-surface";
 type XY=[number,number];

@@ -6,7 +6,7 @@ import {CatalogManager} from "./CatalogManager";
 import {CadTool} from "./cad/CadTool";
 import {TransferTool,ExternalTool} from "./transfer/TransferTool";
 import {Edit,Query,Process,Cartography,Hub,Field} from "./workbench-registry";
-import "./desktop-dialog.css";
+import "@openvietgis/ui-react/workbench/styles/desktop-dialog.css";
 import {workbenchTitles,type WorkbenchId} from "./workbench-contract";
 export function CoreWorkbench({tool,org,pid,close}:{tool:WorkbenchId;org:string;pid:string;close:()=>void}){
  const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}}));

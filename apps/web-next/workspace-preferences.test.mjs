@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {preferenceKey,readCommandIds,recordRecent,fitFloatingPanel} from "./src/workspace-preferences.ts";
+import {preferenceKey,readCommandIds,recordRecent,fitFloatingPanel} from "../../packages/ui-react/src/workbench/preferences.ts";
 test("preferences are isolated by account, organization, project and section",()=>{
  const key=preferenceKey("a","o","p","dock");
  for(const args of [["b","o","p","dock"],["a","o2","p","dock"],["a","o","p2","dock"],["a","o","p","tools"]])assert.notEqual(preferenceKey(...args),key);

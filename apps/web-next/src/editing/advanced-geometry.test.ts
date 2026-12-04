@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import type {Geometry} from "geojson";
-import {geometryPartCount,geometryRingCount,geometryVertices,segmentEditable,vertexEditable,withGeometryVertices,addPolygonHole,removePolygonHole,sharedVertexChanges,sharedEdgeNodeChanges,addGeometryPart,removeGeometryPart,reshapeGeometryPath} from "./advanced-geometry";
+import {geometryPartCount,geometryRingCount,geometryVertices,segmentEditable,vertexEditable,withGeometryVertices,addPolygonHole,removePolygonHole,sharedVertexChanges,sharedEdgeNodeChanges,addGeometryPart,removeGeometryPart,reshapeGeometryPath} from "@openvietgis/spatial-workspace/advanced-geometry";
 
 describe("multipart vertex editing",()=>{
  it("exposes editable multipart lines while keeping split and merge capability scoped",()=>{

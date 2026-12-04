@@ -75,7 +75,7 @@
   @apply absolute top-3 left-3 z-35 flex flex-col overflow-hidden rounded-xl p-2;
   width: min(340px, calc(100% - 64px));
   max-height: calc(100% - 72px);
-  box-shadow: 0 3px 18px #0003;
+  box-shadow: 0 3px 18px var(--ovg-wb-shadow-ink);
 }
 
 .ovg-map-navigation > header {
@@ -97,14 +97,14 @@
 
 .ovg-map-navigation [aria-pressed="true"] {
   @apply font-bold;
-  background: #176b43;
-  color: white;
+  background: var(--ovg-wb-selected);
+  color: var(--ovg-ui-primary);
 }
 
 .ovg-navigation-pin {
   --spacing: 4px;
   @apply pointer-events-none grid size-7 place-items-center rounded-full border-2 border-white font-bold text-white;
-  box-shadow: 0 2px 6px #0005;
+  box-shadow: 0 2px 6px var(--ovg-wb-shadow-ink);
 }
 
 @container (max-width: 720px) {

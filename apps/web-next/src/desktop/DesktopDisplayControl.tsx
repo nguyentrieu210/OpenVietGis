@@ -1,5 +1,5 @@
 import {useRef,useState} from "react";
-import {desktop,type WorkspaceDisplay} from "./transport";
+import {desktop,type WorkspaceDisplay} from "../../../frontend/src/platform/desktop";
 export default function DesktopDisplayControl({locked}:{locked:boolean}){
  const [items,setItems]=useState<WorkspaceDisplay[]>([]),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const flight=useRef(false),guard=useRef(locked);guard.current=locked;

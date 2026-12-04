@@ -10,9 +10,9 @@ const BatchExport=lazyPanel<React.ComponentProps<typeof import("../IntegrationCa
 );
 
 // Spec 058: QGIS-style tools replacing the legacy Import/Export and External sources pages.
-import {apiClient as client} from "../workbenches/app/api";
+import {apiClient as client} from "../../../frontend/src/platform/web";
 const reloadMap=()=>window.dispatchEvent(new CustomEvent("ovg:menu-command",{detail:"RELOAD"}));
-import {Tabs as SharedTabs} from "../ui/primitives";
+import {Tabs as SharedTabs} from "@openvietgis/ui-react/compat";
 function Tabs<T extends string>(props:{tabs:[T,string][];tab:T;set:(t:T)=>void}){return <SharedTabs {...props} className="tool-tabs"/>}
 
 export function TransferTool({org,pid}:{org:string;pid:string}){

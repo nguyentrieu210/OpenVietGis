@@ -74,7 +74,7 @@ test("map-only pan and selected feature resume without creating a pending form",
   await persisted(page);
   await page.close();
   const next=await context.newPage();
-  await next.goto("/offline-field/org1/prj1");
+  await next.goto("/offline-field/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001");
   await expect(next.getByLabel("Chọn đối tượng")).toHaveValue("pole2");
   await expect(next.getByTestId("offline-map")).toHaveAttribute("viewBox",view!);
   await expect(next.getByRole("heading",{name:/Biểu mẫu đang sửa/})).toHaveCount(0);
@@ -84,7 +84,7 @@ test("Web edit hands raw invalid values and view to Offline, then survives an of
   await configure(request,{workbench:true});
   await context.addInitScript(()=>{
     localStorage.setItem("ovg:chat-open","0");localStorage.setItem("ovg:chat-rail-min","1");
-    localStorage.setItem("ovg-workspace:v1:actor1:org1:prj1:camera",JSON.stringify({center:[105.6,20.6],zoom:12,bearing:0,pitch:0}));
+    localStorage.setItem("ovg-workspace:v1:actor1:10000000-0000-4000-8000-000000000001:20000000-0000-4000-8000-000000000001:camera",JSON.stringify({center:[105.6,20.6],zoom:12,bearing:0,pitch:0}));
   });
   await downloadPackage(page);
   await page.getByLabel("Chế độ dự án: Offline").click();
@@ -106,7 +106,7 @@ test("Web edit hands raw invalid values and view to Offline, then survives an of
   await editor.getByRole("textbox",{name:"Rank",exact:true}).fill("-");
   await expect(editor.getByRole("button",{name:"Lưu toàn bộ thuộc tính"})).toBeDisabled();
   await editor.getByRole("button",{name:"Lưu trên thiết bị và mở Offline",exact:true}).click();
-  await expect(page).toHaveURL(/\/offline-field\/org1\/prj1#package=p1$/);
+  await expect(page).toHaveURL(/\/offline-field\/10000000-0000-4000-8000-000000000001\/20000000-0000-4000-8000-000000000001#package=p1$/);
   await expect(page.getByLabel("Chọn đối tượng")).toHaveValue("pole1");
   await expect(page.getByLabel("Status (text)")).toHaveValue("unfinished Web entry");
   await expect(page.getByLabel("Rank (integer)")).toHaveValue("-");

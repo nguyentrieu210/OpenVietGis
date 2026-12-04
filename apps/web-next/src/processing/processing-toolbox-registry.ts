@@ -1,6 +1,6 @@
 import type { ProcessingAlgorithm } from "@openvietgis/client-sdk";
 import type { CoreCommand } from "../CoreCommandBar";
-import { searchCommands } from "../command-search";
+import { searchCommands } from "@openvietgis/ui-react/commands/discovery";
 
 export interface ProcessingToolboxEntry {
   command: CoreCommand;

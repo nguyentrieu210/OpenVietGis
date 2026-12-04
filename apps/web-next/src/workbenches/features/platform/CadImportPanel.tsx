@@ -7,7 +7,7 @@ import {
   loadCsrfToken
 } from "@openvietgis/client-sdk";
 import { useState } from "react";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 
 interface Props {
   organizationId: string;

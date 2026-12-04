@@ -1,9 +1,11 @@
 // Isolated static + synthetic API fixture server. Never proxies to a live API.
-import { createServer } from "node:http";
+import { createServer } from "node:https";
+import {readFileSync,unlinkSync,rmdirSync} from "node:fs";
+import {tmpdir} from "node:os";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { join, extname } from "node:path";
+import { join, extname, resolve, dirname, basename } from "node:path";
 const root = fileURLToPath(new URL("../../apps/web-next/dist/", import.meta.url));
 const files = new Map([["/index.html","index.html"],["/offline-shell-sw.js","offline-shell-sw.js"]]);
 files.set("/brand/ovg-mark.png","brand/ovg-mark.png");
@@ -16,14 +18,14 @@ const defaults = () => ({actor:"actor1",meStatus:200,packageStatus:200,revoked:f
 let config=defaults();
 const submissions = [];
 let published=0;
-const project = "/api/v1/organizations/org1/projects/prj1";
+const project = "/api/v1/organizations/10000000-0000-4000-8000-000000000001/projects/20000000-0000-4000-8000-000000000001";
 function bundle(packageId="p1") {
   const fields=[{field_id:"status",name:"Status",type:"text",nullable:false},
     ...(config.typed?[{field_id:"rank",name:"Rank",type:"integer",nullable:false}]:[])];
   const features=[{feature_id:"pole1",properties:{status:"baseline",...(config.typed?{rank:3}:{})},geometry:{type:"Point",coordinates:[105.5,20.5]}},
     ...(config.typed?[{feature_id:"pole2",properties:{status:"second",rank:7},geometry:{type:"Point",coordinates:[105.6,20.6]}}]:[])];
   const snapshot = {
-    version:1,package_id:packageId,actor_id:"actor1",organization_id:"org1",project_id:"prj1",
+    version:1,package_id:packageId,actor_id:"actor1",organization_id:"10000000-0000-4000-8000-000000000001",project_id:"20000000-0000-4000-8000-000000000001",
     layer_id:"layer1",layer_name:"Poles",source_id:"src1",content_revision:"a".repeat(64),schema_revision:"b".repeat(64),
     crs_code:4326,geometry_family:"Point",aoi_bbox:{min_x:105,min_y:20,max_x:106,max_y:21},
     created_at:"2026-12-01T00:00:00Z",expires_at:expires,fields,features
@@ -32,12 +34,12 @@ function bundle(packageId="p1") {
   const metadata={id:packageId,name:packageId==="p1"?"Synthetic bundle":"Another synthetic bundle",profile:"standard_pwa",crs_code:4326,
     feature_count:features.length,sha256:digest(gpkg),byte_size:gpkg.length,revoked_at:config.revoked?new Date().toISOString():null,expires_at:expires,
     layer_pins:[{layer_id:"layer1",source_id:"src1",content_revision:snapshot.content_revision,schema_revision:snapshot.schema_revision,snapshot_sha256:digest(projection)}]};
-  const layer={id:"layer1",organization_id:"org1",project_id:"prj1",source_id:"src1",name:"Poles",lifecycle:"active",layer_revision:1,
+  const layer={id:"layer1",organization_id:"10000000-0000-4000-8000-000000000001",project_id:"20000000-0000-4000-8000-000000000001",source_id:"src1",name:"Poles",lifecycle:"active",layer_revision:1,
     capabilities:["export","feature_read","query","edit"].map(name=>({name,available:true,technical_supported:true,actor_authorized:true})),
     source:{kind:"uploaded",lifecycle:"active",validation_state:"ready",feature_count:features.length,
       content_revision:snapshot.content_revision,schema_revision:snapshot.schema_revision,stored_crs:{code:4326},extent:snapshot.aoi_bbox,
       schema:{geometry_family:"Point",fields}}};
-  const context={organization_id:"org1",project_id:"prj1",layer_id:"layer1",source_id:"src1",
+  const context={organization_id:"10000000-0000-4000-8000-000000000001",project_id:"20000000-0000-4000-8000-000000000001",layer_id:"layer1",source_id:"src1",
     content_revision:snapshot.content_revision,schema_revision:snapshot.schema_revision,response_crs:{code:4326},geometry_included:true};
   const apiFeatures=features.map(f=>({feature_id:f.feature_id,geometry_state:"present",attributes:f.properties,geometry:{...f.geometry,coordinate_reference:{code:4326}}}));
   return {snapshot,projection,metadata,layer,context,apiFeatures};
@@ -50,8 +52,12 @@ async function readJson(req) {
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
   return JSON.parse(Buffer.concat(chunks).toString("utf8")||"{}");
 }
-const server = createServer(async (req,res)=>{
-  const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+const tls=process.env.OVG_OFFLINE_TEST_TLS;
+if(!tls||dirname(resolve(tls))!==resolve(tmpdir())||!basename(tls).startsWith("ovg-offline-tls-")||!process.env.OVG_OFFLINE_TEST_SPKI)throw Error("Isolated TLS fixture required");
+const key=readFileSync(join(tls,"key.pem")),cert=readFileSync(join(tls,"cert.pem"));
+unlinkSync(join(tls,"key.pem"));unlinkSync(join(tls,"cert.pem"));rmdirSync(tls);
+const server = createServer({key,cert},async (req,res)=>{
+  const path = new URL(req.url ?? "/", "https://127.0.0.1").pathname;
   try {
     if(req.method==="POST"&&path==="/__fixture/reset"){
       config={...defaults(),...await readJson(req)};submissions.length=0;published=0;
@@ -79,8 +85,8 @@ const server = createServer(async (req,res)=>{
         return send(res,feature?200:404,{context,feature});
       }
       if(config.workbench&&path.startsWith("/api/v1/")){
-        if(path==="/api/v1/me/organizations")return send(res,200,[{id:"org1",name:"Fixture",status:"active",role:"owner"}]);
-        if(path==="/api/v1/organizations/org1/projects")return send(res,200,[{id:"prj1",organization_id:"org1",name:"Survey project",status:"active"}]);
+        if(path==="/api/v1/me/organizations")return send(res,200,[{id:"10000000-0000-4000-8000-000000000001",name:"Fixture",status:"active",role:"owner"}]);
+        if(path==="/api/v1/organizations/10000000-0000-4000-8000-000000000001/projects")return send(res,200,[{id:"20000000-0000-4000-8000-000000000001",organization_id:"10000000-0000-4000-8000-000000000001",name:"Survey project",status:"active"}]);
         if(path.endsWith("/access/mine"))return send(res,200,{restricted:false});
         if(path.endsWith("/effective-permissions"))return send(res,200,{permissions:["project.read","project.edit","project.manage"]});
         if(path.endsWith("/map"))return send(res,200,{configuration_revision:1,configuration:{layers:[],basemap:"grid",default_viewpoint:{longitude:105.5,latitude:20.5,zoom:10,bearing:0,pitch:0,crs:4326}}});
@@ -105,7 +111,7 @@ const server = createServer(async (req,res)=>{
         }))
       });
     }
-    const name=files.get(path)??((path==="/"||/^\/app(?:\/|$)/.test(path)||/^\/offline-field\/[^/]+\/[^/]+\/?$/.test(path))?"index.html":null);
+    const name=files.get(path)??((path==="/"||path==="/login"||path==="/register"||/^\/app(?:\/|$)/.test(path)||/^\/offline-field\/[^/]+\/[^/]+\/?$/.test(path))?"index.html":null);
     if(!name||req.method!=="GET")return send(res,path.startsWith("/api/")?503:404,{fixture:"No API forwarding"});
     try{return send(res,200,await readFile(join(root,name)),mime[extname(name)]??"application/octet-stream");}
     catch{return send(res,404,{fixture:"static missing"});}

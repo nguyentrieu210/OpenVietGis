@@ -1,7 +1,7 @@
 import {useRef,useState} from "react";
 import {Alert,Input,Modal} from "@openvietgis/ui-react/arco";
 import {loadCsrfToken} from "@openvietgis/client-sdk";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {failStatus} from "./read";
 import {useSession} from "./session";
 

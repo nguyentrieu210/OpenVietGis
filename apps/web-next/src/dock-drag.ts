@@ -1,4 +1,4 @@
-import type { DockLayout } from "./DockLayout";
+import type { DockLayout } from "@openvietgis/ui-react/workbench/chrome-preferences";
 
 export type DockPanelId = "layers" | "inspector" | "table";
 export type DockTarget = "left" | "right" | "bottom" | "float";

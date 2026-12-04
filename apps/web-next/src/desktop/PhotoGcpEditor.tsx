@@ -2,7 +2,7 @@ import {ImageMarker} from "../georeference/ImageMarker";
 import PhotoReferenceTable from "./PhotoReferenceTable";
 import {reference,validPhotoFrame} from "./photoSurveyBook";
 import {useEffect,useImperativeHandle,useMemo,useRef,useState,type Ref} from "react";
-import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "./transport";
+import {desktop,type PhotoCamera,type PhotoSparseReceipt,type PhotoGcpDraft} from "../../../frontend/src/platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 type Mark={id:string;role:"control"|"checkpoint";target:[number,number,number];sigma_m:number;images:{view_id:number;pixel:[number,number];sigma_px:number}[]};
 export type PhotoMarkReview={openMark:(id:string,role:Mark["role"])=>string};

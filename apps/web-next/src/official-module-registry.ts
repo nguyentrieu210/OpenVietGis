@@ -1,7 +1,7 @@
 // Generic discovery only; never name a business module in Core.
 import type {ExtensionActivation,ExtensionManifest} from "@openvietgis/client-sdk";
 import type {StudioPlugin} from "./studio-contract";
-import {sourceModules, type SourceManifest} from "./official-module-manifests";
+import {sourceModules, type SourceManifest} from "../../frontend-lab/src/official-module-manifests";
 type MarketListing = {category:string;summary:string;icon:string;color:string;nameEn?:string;searchAliases?:string[];permissionLabels?:Record<string,string>};
 export type Manifest=SourceManifest & {listing?:MarketListing};
 const loaders=import.meta.glob<StudioPlugin>("../../../modules/*/frontend/studio.tsx",{import:"default"});

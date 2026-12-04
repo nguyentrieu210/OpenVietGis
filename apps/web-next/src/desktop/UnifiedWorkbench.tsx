@@ -1,4 +1,6 @@
-import {observeMapSize} from "../map-resize";
+import {useGeometryEditController} from "@openvietgis/spatial-workspace/use-geometry-edit-controller";
+import {useNativeWriteFence} from "../../../frontend/src/platform/use-native-write-fence";
+import {observeMapSize} from "@openvietgis/spatial-workspace/map-resize";
 import {ProjectOpenDialog} from "../ProjectOpenDialog";
 import {RenderScheduler,parseTile} from "./resourceScheduler";
 import FrameProbePanel from "./FrameProbePanel";
@@ -9,16 +11,16 @@ import {exportMapLayout} from "./mapLayout";
 import LocalPluginPanel from "./LocalPluginPanel";
 import LocalTilesPanel from "./LocalTilesPanel";
 import OfflineScenePanel from "./OfflineScenePanel";
-import {vertices,moveVertex} from "./vertices";
+import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
 import ProcessingPanel from "./ProcessingPanel";
-import {canonicalSnap} from "./canonicalSnap";
+import {canonicalSnap} from "@openvietgis/spatial-workspace/canonicalSnap";
 import DesktopCesiumPanel from "./DesktopCesiumPanel";
 import NativeCadBridgePanel from "./NativeCadBridgePanel";
 import RemoteCopcPanel from "./RemoteCopcPanel";
 import RemoteTiffPanel from "./RemoteTiffPanel";
 import {useEffect,useRef,useState,lazy,Suspense} from "react";
 const UnifiedDockview=lazy(()=>import("./UnifiedDockview"));
-import {desktop,unified,nativeProviders,unifiedAssets,nativeCad,type UnifiedAsset,type UnifiedAssetKind,type AssetRead,type PersistentAsset,type NativeProviderStatus,type Opened,type Project,type UnifiedCatalog,type UnifiedPlan,type UnifiedCursor,type UnifiedBatch,type AttributeField,type WorkspaceDisplay} from "./transport";
+import {desktop,unified,nativeProviders,unifiedAssets,nativeCad,type UnifiedAsset,type UnifiedAssetKind,type AssetRead,type PersistentAsset,type NativeProviderStatus,type Opened,type Project,type UnifiedCatalog,type UnifiedPlan,type UnifiedCursor,type UnifiedBatch,type AttributeField,type WorkspaceDisplay} from "../../../frontend/src/platform/desktop";
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -92,7 +94,18 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  const [catalog,setCatalog]=useState(session?.catalog);
  const [projects,setProjects]=useState<Project[]>([]),[listing,setListing]=useState(false),[pickerError,setPickerError]=useState("");
  const [layer,setLayer]=useState(session?.catalog.layers[0]?.id??""),[name,setName]=useState(""),[source,setSource]=useState(""),[target,setTarget]=useState(""),[kind,setKind]=useState("one_many");
- const [batch,setBatch]=useState('{"edits":[],"links":[]}'),[filter,setFilter]=useState("[]"),[relation,setRelation]=useState(""),[sourceId,setSourceId]=useState("");
+ const emptyBatch='{"edits":[],"links":[]}';
+ type VertexGeometry=Exclude<GeoJSON.Geometry,GeoJSON.GeometryCollection>;
+ type EditDraft={batch:string;geometry:VertexGeometry|null;base:string|null};
+ const {controller:editor,state:editState}=useGeometryEditController<"vertex",EditDraft>({batch:emptyBatch,geometry:null,base:null},Object.is,16);
+ const {fence,write}=useNativeWriteFence<UnifiedBatch>();
+ const batch=editState.history.present.batch;
+ const setBatch=(value:string)=>{
+  if(fence.getSnapshot().phase!=="idle"||editor.getSnapshot().mode==="vertex")return;
+  const d=editor.valueRef.current;
+  if(value!==d.batch)editor.record({batch:value,geometry:null,base:d.base??catalog?.revision??null});
+ };
+ const [filter,setFilter]=useState("[]"),[relation,setRelation]=useState(""),[sourceId,setSourceId]=useState("");
  const queryLayer=useRef("");
  const [schema,setSchema]=useState("[]"),[cursor,setCursor]=useState<UnifiedCursor|null>(null),[rows,setRows]=useState<GeoJSON.Feature[]>([]);
  const [tileMode,setTileMode]=useState(true),[visibleLayers,setVisibleLayers]=useState<string[]>(()=>session?.catalog.layers.slice(0,1).map(l=>l.id)??[]);
@@ -105,7 +118,7 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  const [persisted,setPersisted]=useState<PersistentAsset[]>(session?.assets??[]),[bulkName,setBulkName]=useState("Import NDJSON");
  const [asset,setAsset]=useState<UnifiedAsset>(),[assetKind,setAssetKind]=useState<UnifiedAssetKind>("cad"),[assetEpsg,setAssetEpsg]=useState("4326"),[assetChunk,setAssetChunk]=useState("0"),[assetWindow,setAssetWindow]=useState("0,0,256,256"),[assetBounds,setAssetBounds]=useState(""),[assetLod,setAssetLod]=useState("0"),[assetPreview,setAssetPreview]=useState(""),[rasterImage,setRasterImage]=useState("");
  const [displays,setDisplays]=useState<WorkspaceDisplay[]>([]);
- const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[ready,setReady]=useState(false);
+ const [message,setMessage]=useState(""),[executing,setBusy]=useState(false),[ready,setReady]=useState(false);const busy=executing||write.phase!=="idle";
  useEffect(()=>{onBusy(busy);return ()=>onBusy(false)},[busy,onBusy]);
  useEffect(()=>{if(mode==="cad")setAssetKind("cad");else if(mode==="scene")setAssetKind("glb")},[mode]);
  const active=useRef(opened),locked=useRef(false),alive=useRef(true),map=useRef<maplibregl.Map|undefined>(undefined);
@@ -113,7 +126,15 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  const scheduler=useRef(new RenderScheduler()).current;
  const renderScope=useRef("");const allowed=useRef<{handle:string;revision:string;layers:Set<string>;asset?:UnifiedAsset;style:typeof tiffStyle;encoding:"mvt"|"mlt"}|undefined>(undefined);
  const nativeVector=useRef<ReturnType<typeof createNativeVectorMap>|undefined>(undefined);
- const [picked,setPicked]=useState<GeoJSON.Feature>();const [snap,setSnap]=useState<ReturnType<typeof canonicalSnap>>();const [pickedLayer,setPickedLayer]=useState("");const [vertexEdit,setVertexEdit]=useState(false);const draftGeometry=useRef<Exclude<GeoJSON.Geometry,GeoJSON.GeometryCollection>|undefined>(undefined);const [globe,setGlobe]=useState(false);const [layoutTitle,setLayoutTitle]=useState("Bản đồ OpenVietGIS"),[portrait,setPortrait]=useState(false);
+ const [picked,setPicked]=useState<GeoJSON.Feature>();const [snap,setSnap]=useState<ReturnType<typeof canonicalSnap>>();const [pickedLayer,setPickedLayer]=useState("");const vertexEdit=editState.mode==="vertex";
+ const setVertexEdit=(value:boolean|((previous:boolean)=>boolean))=>{
+  if(fence.getSnapshot().phase!=="idle")return;
+  const next=typeof value==="function"?value(editor.getSnapshot().mode==="vertex"):value;
+  if(!next){editor.setMode(null);return}
+  if(!picked||picked.geometry.type==="GeometryCollection")return;
+  if(editor.valueRef.current.batch!==emptyBatch&&editor.valueRef.current.batch.trim()!==""&&!window.confirm("Thay bản nháp hiện tại bằng bản nháp chỉnh đỉnh?"))return;
+  editor.reset({batch:emptyBatch,geometry:structuredClone(picked.geometry),base:catalog?.revision??null},"vertex");
+ };const [globe,setGlobe]=useState(false);const [layoutTitle,setLayoutTitle]=useState("Bản đồ OpenVietGIS"),[portrait,setPortrait]=useState(false);
  useEffect(()=>{const scope=opened&&catalog?opened.handle+":"+catalog.revision+":"+visibleLayers.join(",")+":"+asset?.id+":"+JSON.stringify(tiffStyle)+":"+tiffMap+":"+tileEncoding:"";renderScope.current=scope;scheduler.activate(scope);
  allowed.current=opened&&catalog?{handle:opened.handle,revision:catalog.revision,layers:new Set(tileMode?visibleLayers:[]),asset:asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined,style:tiffStyle,encoding:tileEncoding}:undefined;
  return()=>{scheduler.activate("");allowed.current=undefined;renderScope.current=""}},[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode,tileEncoding]);
@@ -122,10 +143,10 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
   setPicked(undefined);setSnap(undefined);setVertexEdit(false);
  },[opened,catalog,visibleLayers,asset,tiffStyle,tiffMap,tileMode]);
 
- const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;scheduler.activate("");allowed.current=undefined;renderScope.current="";const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>{const a=v.filter(id=>c.layers.some(l=>l.id===id));return a.length?a:c.layers.slice(0,1).map(l=>l.id)});setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);queryLayer.current="";setBatch('{"edits":[],"links":[]}');for(const id of ["edit-preview","processing-preview"])(map.current?.getSource(id) as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
- const run=async(f:()=>Promise<void>)=>{if(locked.current)return;locked.current=true;setBusy(true);setMessage("");try{await f()}catch(e){if(alive.current)setMessage(String(e))}finally{locked.current=false;if(alive.current)setBusy(false)}};
+ const refresh=async(h:string)=>{const epoch=++refreshEpoch.current;scheduler.activate("");allowed.current=undefined;renderScope.current="";const c=await unified.catalog(h);const a=await unifiedAssets.list(h);if(alive.current&&active.current?.handle===h&&epoch===refreshEpoch.current){setPersisted(a);setCatalog(c);setVisibleLayers(v=>{const a=v.filter(id=>c.layers.some(l=>l.id===id));return a.length?a:c.layers.slice(0,1).map(l=>l.id)});setLayer(l=>c.layers.some(x=>x.id===l)?l:c.layers[0]?.id??"");setCursor(null);setRows([]);queryLayer.current="";for(const id of ["edit-preview","processing-preview"])(map.current?.getSource(id) as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]});(map.current?.getSource("features") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}};
+ const run=async(f:()=>Promise<void>,reconcile=false)=>{if(locked.current||(!reconcile&&fence.getSnapshot().phase!=="idle"))return;locked.current=true;setBusy(true);setMessage("");try{await f()}catch(e){if(alive.current)setMessage(String(e))}finally{locked.current=false;if(alive.current)setBusy(false)}};
  const open=async(id:string)=>{
-   if(opened?.id===id){onPick(false);return;}
+   if(fence.getSnapshot().phase!=="idle")throw Error("Phải xác minh giao dịch trước khi đổi dự án.");if(opened?.id===id){onPick(false);return;}
    if(opened&&(vertexEdit||batch.trim()!==''&&batch!=='{"edits":[],"links":[]}')&&!window.confirm("Chuyển dự án và bỏ nháp chưa ghi?"))return;
    await activate(id);
  };
@@ -221,7 +242,7 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
   const m=map.current;if(!m||!ready||!opened||!catalog)return;
   let current=true,serial=0;
   const click=async(e:maplibregl.MapMouseEvent)=>{
-   if(document.querySelector(".ovg-vertex-handle"))return;const n=++serial;
+   if(fence.getSnapshot().phase!=="idle"||editor.getSnapshot().mode==="vertex")return;const n=++serial;
    try{
     const renderer=nativeVector.current;
     let hit=renderer?await renderer.pick(e.point):undefined;
@@ -249,31 +270,34 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  },[ready,opened,catalog]);
  useEffect(()=>{
   const m=map.current;if(!m||!picked||!opened||!catalog||!vertexEdit||picked.geometry.type==="GeometryCollection")return;
-  let live=true;let markers:maplibregl.Marker[]=[];const row=picked,geometry=picked.geometry;draftGeometry.current=structuredClone(geometry);
+  let live=true;let markers:maplibregl.Marker[]=[];const row=picked,geometry=editor.valueRef.current.geometry;if(!geometry)return;
+  (m.getSource("edit-preview") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[{...row,geometry}]});
   try{for(const v of vertices(geometry)){
    const node=document.createElement("button");node.className="ovg-vertex-handle";node.type="button";node.style.cssText="width:12px;height:12px;background:white;border:2px solid #1976a3;border-radius:50%";node.title="Kéo đỉnh";
    const marker=new maplibregl.Marker({element:node,draggable:true}).setLngLat(v.xy).addTo(m);markers.push(marker);
    marker.on("dragend",async()=>{
-    if(!live||!draftGeometry.current)return;const q=marker.getLngLat();let point:[number,number]=[q.lng,q.lat];
-    const old=vertices(draftGeometry.current).find(x=>JSON.stringify(x.path)===JSON.stringify(v.path))?.xy??v.xy;marker.setDraggable(false);
+    if(!live||fence.getSnapshot().phase!=="idle"||!editor.valueRef.current.geometry)return;const q=marker.getLngLat();let point:[number,number]=[q.lng,q.lat];
+    const old=vertices(editor.valueRef.current.geometry!).find(x=>JSON.stringify(x.path)===JSON.stringify(v.path))?.xy??v.xy;marker.setDraggable(false);
     try{
      const pixel=m.project(point),corners=[[-10,-10],[-10,10],[10,-10],[10,10]].map(([dx,dy])=>m.unproject([pixel.x+dx!,pixel.y+dy!]));
      const bbox:[number,number,number,number]=[Math.min(...corners.map(p=>p.lng)),Math.min(...corners.map(p=>p.lat)),Math.max(...corners.map(p=>p.lng)),Math.max(...corners.map(p=>p.lat))];
      const layers=[...(allowed.current?.layers??[])];
      if(layers.length){const r=await unified.snapCandidates(opened.handle,catalog.revision,layers,bbox,{layer:pickedLayer,feature:String(row.id)});
-      if(!live||!draftGeometry.current)return;
+      if(!live||fence.getSnapshot().phase!=="idle"||!editor.valueRef.current.geometry)return;
       const hit=canonicalSnap(r.rows.map(r=>r.geometry),[pixel.x,pixel.y],p=>{const v=m.project(p);return [v.x,v.y]},p=>{const v=m.unproject(p);return [v.lng,v.lat]});if(hit){point=hit.point;setSnap(hit)}
      }
-     if(!live||!draftGeometry.current)return;
-     draftGeometry.current=moveVertex(draftGeometry.current,v,point);marker.setLngLat(point);
-     const draft={...row,geometry:draftGeometry.current};(m.getSource("edit-preview") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[draft]});
-     setBatch(JSON.stringify({edits:[{layer:pickedLayer,feature:String(row.id),expected:row.properties?.revision,geometry:draftGeometry.current,attributes:row.properties?.attributes}],links:[]},null,2))
+     if(!live||fence.getSnapshot().phase!=="idle"||!editor.valueRef.current.geometry)return;
+     const next=moveVertex(editor.valueRef.current.geometry!,v,point);
+     const text=JSON.stringify({edits:[{layer:pickedLayer,feature:String(row.id),expected:row.properties?.revision,geometry:next,attributes:row.properties?.attributes}],links:[]},null,2);
+     if(!editor.record({batch:text,geometry:next,base:editor.valueRef.current.base}))return;
+     marker.setLngLat(point);
+     const draft={...row,geometry:next};(m.getSource("edit-preview") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[draft]});
     }catch(e){if(live){setMessage(String(e));marker.setLngLat(old)}}finally{if(live)marker.setDraggable(true)}
 
    });
   }}catch(e){setMessage(String(e));markers.forEach(v=>v.remove());markers=[]}
-  return()=>{live=false;markers.forEach(v=>v.remove());draftGeometry.current=undefined}
- },[vertexEdit,picked,pickedLayer,opened,catalog]);
+  return()=>{live=false;markers.forEach(v=>v.remove())}
+ },[vertexEdit,picked,pickedLayer,opened,catalog,editState.history.present.geometry]);
  const fitTiff=()=>{
   if(asset?.kind!=="tiff"||!asset.metadata||!map.current)return;
   const a=asset.metadata;const [x,dx,rx,y,ry,dy]=a.geotransform;
@@ -351,7 +375,30 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
   const r=await unified.query(opened.handle,plan,next?cursor:null,catalog.revision);
   queryLayer.current=layer;setRows(r.data.features);setCursor(r.next);(map.current.getSource("features") as GeoJSONSource).setData(r.data);setMessage("Trang: "+r.data.features.length+" đối tượng; quét "+r.scanned+(r.next?" · còn trang":""));
  };
- const apply=async()=>{if(!opened||!catalog)return;const b=JSON.parse(batch) as Pick<UnifiedBatch,"edits"|"links">;const r=await unified.apply(opened.handle,{...b,operation:crypto.randomUUID(),expected_project:catalog.revision});await refresh(opened.handle);setMessage("Đã commit revision "+r.revision)};
+ const apply=async()=>{
+  if(!opened||!catalog)return;
+  // The native store checks a hash of the complete batch before its revision
+  // precondition, and returns the stored receipt for an exact replay.
+  editor.setLocked(true);
+  try{
+   const r=await fence.send(opened.id,()=>{
+    const draft=editor.valueRef.current;
+    if(!draft.base||draft.base!==catalog.revision)throw Error("Revision bản nháp đã thay đổi. Giữ bản nháp để đối chiếu, hoặc hủy rõ ràng trước khi tạo giao dịch mới.");
+    const parsed=JSON.parse(draft.batch) as Pick<UnifiedBatch,"edits"|"links">;
+    if(!Array.isArray(parsed.edits)||!Array.isArray(parsed.links)||!parsed.edits.length&&!parsed.links.length)throw Error("Chưa có giao dịch hợp lệ.");
+    return {edits:parsed.edits,links:parsed.links,operation:crypto.randomUUID(),expected_project:draft.base};
+   },input=>unified.apply(opened.handle,input),"exact-replay",(reply,input)=>{
+    if(!/^\d+$/.test(reply.revision)||BigInt(reply.revision)!==BigInt(input.expected_project)+1n||!Array.isArray(reply.features)||reply.features.length!==input.edits.length)throw Error("Biên nhận native không khớp.");
+    const expected=new Map(input.edits.map(e=>[e.layer+":"+e.feature,e.expected]));
+    const seen=new Set<string>();
+    for(const [layer,feature,rev] of reply.features){const key=layer+":"+feature,prior=expected.get(key);if(prior===undefined||seen.has(key)||!/^\d+$/.test(rev)||BigInt(rev)!==BigInt(prior)+1n)throw Error("Biên nhận feature không khớp.");seen.add(key)}
+   });
+   editor.setLocked(false);editor.reset({batch:emptyBatch,geometry:null,base:null},null);
+   // Receipt is known even if reloading the map subsequently fails.
+   setMessage("Đã commit revision "+r.revision);
+   try{await refresh(opened.handle)}catch(e){setMessage("Đã commit revision "+r.revision+"; chưa tải lại dữ liệu: "+String(e))}
+  }finally{editor.setLocked(fence.getSnapshot().phase!=="idle")}
+ };
  const option=(id:string)=>catalog?.layers.find(l=>l.id===id)?.name??id;
  const controls=<div className="ovg-local-tools"><strong>Kho thống nhất · thử nghiệm (dự án mới)</strong>
  <button disabled={busy} onClick={()=>void run(async()=>setDisplays(await desktop.displays()))}>Màn hình</button>{displays.map(d=><button key={JSON.stringify(d.key)} disabled={busy||d.current} onClick={()=>void run(async()=>{await desktop.moveDisplay(d.key);setDisplays(await desktop.displays())})}>{d.name} · {d.key.width}×{d.key.height}{d.current?" (hiện tại)":""}</button>)}
@@ -371,14 +418,14 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  <details><summary>Print layout A4 · PNG / PDF</summary><label>Tiêu đề <input value={layoutTitle} maxLength={100} onChange={e=>setLayoutTitle(e.target.value)}/></label><label><input type="checkbox" checked={portrait} onChange={e=>setPortrait(e.target.checked)}/> A4 dọc</label>
  <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current)return;if(!window.confirm("Xuất khung nhìn hiện tại, gồm các lớp và bản nháp đang hiển thị, vào tệp PNG A4?"))return;const png=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait,"png",undefined,exportBase);if(await unified.exportLayout(opened.handle,catalog.revision,png))setMessage("Đã xuất khung A4 PNG")})}>Xuất PNG A4</button>
  <button disabled={busy||!ready} onClick={()=>void run(async()=>{if(!map.current||!window.confirm("Xuất khung nhìn hiện tại thành PDF A4 raster để in?"))return;const jpg=await exportMapLayout(map.current,layoutTitle,catalog.revision,layoutLegend(),portrait,"jpeg",undefined,exportBase);if(await unified.exportLayoutPdf(opened.handle,catalog.revision,jpg))setMessage("Đã xuất PDF A4; mở bằng trình đọc PDF để in")})}>Xuất PDF A4</button></details>
- {!picked&&snap&&<p>Snap {snap.kind}: {snap.point.join(", ")} <button disabled={busy||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm</button></p>}{picked&&<details open><summary>Đối tượng đã chọn · {String(picked.id)}</summary><pre>{JSON.stringify(picked.properties,null,2)}</pre>{snap&&<><output>Snap {snap.kind} (≤10 px): {snap.point.join(", ")}</output><button disabled={busy||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm tại snap</button></>}<button disabled={busy} onClick={()=>setBatch(JSON.stringify({edits:[{layer:pickedLayer,feature:String(picked.id),expected:picked.properties?.revision,geometry:picked.geometry,attributes:picked.properties?.attributes}],links:[]},null,2))}>Sửa hình học/thuộc tính gốc trong nháp</button><button disabled={busy} aria-pressed={vertexEdit} onClick={()=>setVertexEdit(v=>!v)}>{vertexEdit?"Kết thúc kéo đỉnh":"Kéo đỉnh trực tiếp"}</button><button onClick={()=>{setPicked(undefined);setSnap(undefined);setVertexEdit(false)}}>Bỏ chọn</button></details>}
+ {!picked&&snap&&<p>Snap {snap.kind}: {snap.point.join(", ")} <button disabled={busy||vertexEdit||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm</button></p>}{picked&&<details open><summary>Đối tượng đã chọn · {String(picked.id)}</summary><pre>{JSON.stringify(picked.properties,null,2)}</pre>{snap&&<><output>Snap {snap.kind} (≤10 px): {snap.point.join(", ")}</output><button disabled={busy||vertexEdit||!layer} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:snap.point},attributes:{}}],links:[]},null,2))}>Tạo nháp điểm tại snap</button></>}<button disabled={busy||vertexEdit} onClick={()=>setBatch(JSON.stringify({edits:[{layer:pickedLayer,feature:String(picked.id),expected:picked.properties?.revision,geometry:picked.geometry,attributes:picked.properties?.attributes}],links:[]},null,2))}>Sửa hình học/thuộc tính gốc trong nháp</button><button disabled={busy} aria-pressed={vertexEdit} onClick={()=>setVertexEdit(v=>!v)}>{vertexEdit?"Kết thúc kéo đỉnh":"Kéo đỉnh trực tiếp"}</button><button onClick={()=>{if(fence.getSnapshot().phase!=="idle")return;setPicked(undefined);setSnap(undefined);setVertexEdit(false)}}>Bỏ chọn</button></details>}
  </>;
  const scene=opened&&catalog&&globe&&<DesktopCesiumPanel key={opened.handle+":"+catalog.revision+":"+asset?.id+":"+tiffMap+":"+JSON.stringify(tiffStyle)} handle={opened.handle} revision={catalog.revision} asset={asset?.kind==="mbtiles"||asset?.kind==="tiff"&&tiffMap?asset:undefined} style={tiffStyle} center={map.current?[map.current.getCenter().lng,map.current.getCenter().lat]:[106.7,11]}/>;
  const dataPanel=opened&&catalog&&<div className="ovg-local-table">
 
 
  <details><summary>Nhập dữ liệu lớn NDJSON</summary><p>Mỗi dòng một GeoJSON Feature WGS84 XY; tối đa 100.000 đối tượng, tạo lớp mới nguyên tử. Không dùng Undo cho thao tác nhập lớp.</p><input aria-label="Tên lớp nhập lớn" value={bulkName} onChange={e=>setBulkName(e.target.value)} maxLength={256}/><button disabled={busy||!bulkName.trim()} onClick={()=>void run(async()=>{const r=await unifiedAssets.importNDJSON(opened.handle,bulkName,catalog.revision);if(r){await refresh(opened.handle);setLayer(r.layer);setMessage("Đã nhập "+r.count+" đối tượng, revision "+r.revision)}})}>Chọn NDJSON</button></details>
- <details><summary>Giao dịch nhiều lớp</summary><p>Layer ID: {catalog.layers.map(l=>l.name+": "+l.id).join(" · ")}</p><textarea aria-label="Batch edits links" rows={5} value={batch} onChange={e=>setBatch(e.target.value)}/><button disabled={busy} onClick={()=>void run(apply)}>Commit nguyên tử</button><button disabled={!layer||busy} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:[106.7,11]},attributes:{}}],links:[]},null,2))}>Mẫu thêm điểm</button></details>
+ <details><summary>Giao dịch nhiều lớp</summary><p>Layer ID: {catalog.layers.map(l=>l.name+": "+l.id).join(" · ")}</p><textarea aria-label="Batch edits links" rows={5} value={batch} disabled={busy||vertexEdit} onChange={e=>setBatch(e.target.value)}/><button disabled={busy||!editState.history.past.length} onClick={()=>editor.undo()}>Hoàn tác nháp</button><button disabled={busy||!editState.history.future.length} onClick={()=>editor.redo()}>Làm lại nháp</button><button disabled={busy} onClick={()=>{if(window.confirm("Hủy bản nháp chưa gửi?")){editor.reset({batch:emptyBatch,geometry:null,base:null},null);(map.current?.getSource("edit-preview") as GeoJSONSource|undefined)?.setData({type:"FeatureCollection",features:[]})}}}>Hủy nháp</button><button disabled={executing} onClick={()=>void run(apply,true)}>{write.phase==="unknown"?"Đối soát đúng giao dịch":"Commit nguyên tử"}</button>{write.phase==="unknown"&&<p role="alert">Chưa nhận được biên nhận. Bản nháp và operation ID được khóa; chỉ đối soát đúng yêu cầu ban đầu.</p>}<button disabled={!layer||busy||vertexEdit} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:crypto.randomUUID(),expected:"0",geometry:{type:"Point",coordinates:[106.7,11]},attributes:{}}],links:[]},null,2))}>Mẫu thêm điểm</button></details>
  <details><summary>Quan hệ và Virtual Layer</summary><select aria-label="Lớp nguồn" value={source} onChange={e=>setSource(e.target.value)}><option value="">Nguồn</option>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select><select aria-label="Lớp đích" value={target} onChange={e=>setTarget(e.target.value)}><option value="">Đích</option>{catalog.layers.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select><select aria-label="Cardinality" value={kind} onChange={e=>setKind(e.target.value)}><option value="one_one">1–1</option><option value="one_many">1–N</option><option value="many_many">N–N</option></select><button disabled={busy||!source||!target} onClick={()=>void run(async()=>{await unified.addRelation(opened.handle,source,target,kind,catalog.revision);await refresh(opened.handle)})}>Tạo quan hệ</button>
  <select aria-label="Lọc theo quan hệ" value={relation} onChange={e=>{setRelation(e.target.value);setCursor(null)}}><option value="">Không lọc quan hệ</option>{catalog.relations.map(r=><option key={r.id} value={r.id}>{option(r.source)} → {option(r.target)} · {r.id}</option>)}</select><input aria-label="Feature ID nguồn" value={sourceId} onChange={e=>{setSourceId(e.target.value);setCursor(null)}}/><textarea aria-label="Bộ lọc JSON" rows={3} value={filter} onChange={e=>{setFilter(e.target.value);setCursor(null)}}/></details>
  <details><summary>Tài nguyên CAD / Point Cloud / Raster</summary>
@@ -422,7 +469,7 @@ function UnifiedProject({docked=true,mode="cad",pickingProject,onPick,onBusy,ses
  </div>;
  const processingPanel=(mode==="plugins"||opened&&catalog)&&<>{mode!=="plugins"&&opened&&catalog&&<ProcessingPanel key={opened.handle+":"+catalog.revision} handle={opened.handle} revision={catalog.revision} picked={picked?{layer:pickedLayer,feature:String(picked.id)}:undefined} onPreview={data=>{(map.current?.getSource("processing-preview") as GeoJSONSource|undefined)?.setData(data)}} onCommit={async id=>{await refresh(opened.handle);setLayer(id);setVisibleLayers([id])}}/>}<LocalPluginPanel expanded={mode==="plugins"} key={"plugin:"+(opened?.handle??"browse")} handle={opened?.handle} revision={catalog?.revision} onPick={()=>onPick(true)}/></>;
  const cadPanel=opened&&catalog&&<NativeCadBridgePanel key={"cad-"+opened.handle} handle={opened.handle} revision={catalog.revision} assets={persisted} layer={layer} onChanged={()=>refresh(opened.handle)}/>;
- const attributesPanel=opened&&catalog&&<><NativeMapPreview key={opened.handle+":"+catalog.revision+":"+queryLayer.current} features={rows} camera={()=>{const m=map.current;if(!m)return null;const c=m.getCenter();return {longitude:c.lng,latitude:c.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()}}}/><table><thead><tr><th>Feature ID</th><th>Revision / thuộc tính</th><th>Chỉnh sửa</th></tr></thead><tbody>{rows.map(r=><tr key={String(r.id)}><td>{String(r.id)}</td><td>{JSON.stringify(r.properties)}</td><td><button onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:r.id,expected:r.properties?.revision,geometry:r.geometry,attributes:r.properties?.attributes}],links:[]},null,2))}>Đưa vào batch</button>{r.properties?.attributes?.cad_asset&&<button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Tạo phiên bản DXF từ hình học GIS hiện tại? Chỉ POINT/LINE WGS84, không sửa bản cha."))return;await nativeCad.gisToDxf(opened.handle,layer,String(r.id),catalog.revision);await refresh(opened.handle)})}>GIS → CAD phiên bản mới</button>}</td></tr>)}</tbody></table></>;
+ const attributesPanel=opened&&catalog&&<><NativeMapPreview key={opened.handle+":"+catalog.revision+":"+queryLayer.current} features={rows} camera={()=>{const m=map.current;if(!m)return null;const c=m.getCenter();return {longitude:c.lng,latitude:c.lat,zoom:m.getZoom(),bearing:m.getBearing(),pitch:m.getPitch()}}}/><table><thead><tr><th>Feature ID</th><th>Revision / thuộc tính</th><th>Chỉnh sửa</th></tr></thead><tbody>{rows.map(r=><tr key={String(r.id)}><td>{String(r.id)}</td><td>{JSON.stringify(r.properties)}</td><td><button disabled={busy||vertexEdit} onClick={()=>setBatch(JSON.stringify({edits:[{layer,feature:r.id,expected:r.properties?.revision,geometry:r.geometry,attributes:r.properties?.attributes}],links:[]},null,2))}>Đưa vào batch</button>{r.properties?.attributes?.cad_asset&&<button disabled={busy} onClick={()=>void run(async()=>{if(!window.confirm("Tạo phiên bản DXF từ hình học GIS hiện tại? Chỉ POINT/LINE WGS84, không sửa bản cha."))return;await nativeCad.gisToDxf(opened.handle,layer,String(r.id),catalog.revision);await refresh(opened.handle)})}>GIS → CAD phiên bản mới</button>}</td></tr>)}</tbody></table></>;
  return <section className="ovg-local-workbench">
  {pickingProject&&<ProjectOpenDialog location="Dự án SQLite trên máy" activeId={opened?.id}
    projects={projects.map(p=>({id:p.id,name:"Dự án "+p.id.slice(0,8)}))}

@@ -1,3 +1,9 @@
+import {useNativeWriteFence} from "../../../frontend/src/platform/use-native-write-fence";
+import type {EditInput,Attributes} from "../../../frontend/src/platform/desktop";
+import {useGeometryEditController} from "@openvietgis/spatial-workspace/use-geometry-edit-controller";
+import {DockableWorkbenchToolbar} from "@openvietgis/ui-react/toolbar";
+import {attachSpacePanController} from "../../../../packages/spatial-workspace/src/space-pan";
+import {visibleModal} from "@openvietgis/ui-react";
 import {AttributeEditAction, AttributeEditorDialog} from "../attributes/AttributeEditor";
 import {AttributeGrid, AttributePager, AttributeTableToolbar} from "@openvietgis/ui-react/gis";
 import {useLocalAttributePage} from "./useLocalAttributePage";
@@ -7,20 +13,20 @@ import {Modal} from "../studio-ui";
 import {MapScaleControl} from "../MapScaleControl";
 import {ImportLayerSelect, localImportOptions, singleLocalImportLayer} from "../transfer/ImportLayerSelect";
 import {attributeColumns,attributeText} from "./layer-presentation";
-import {previewGeometry,validateDrawing,snapLocalPoint,hasUnsavedFields,type SnapSettings} from "./edit-session";
-import {snapLabel} from "../SnapMath";
-import {observeMapSize,isLayoutResize} from "../map-resize";
+import {previewGeometry,validateDrawing,snapLocalPoint,hasUnsavedFields,type SnapSettings} from "@openvietgis/spatial-workspace/edit-session";
+import {snapLabel} from "@openvietgis/spatial-workspace/snap-math";
+import {observeMapSize,isLayoutResize} from "@openvietgis/spatial-workspace/map-resize";
 import {Button,Input,Textarea,Select} from "@openvietgis/ui-react";
-import {GisIcon,type IconName} from "../GisIcon";
+import {GisIcon,type IconName} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import * as maplibregl from "maplibre-gl";
 import type {GeoJSONSource} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import {desktop,type FeatureRecord,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "./transport";
+import {desktop,type FeatureRecord,type AssetInfo,type ViewState,type LayerStyle,type AttributeField} from "../../../frontend/src/platform/desktop";
 import {STUDIO_COMMAND_EVENT,studioCommandFor,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus} from "./StudioShell";
 
-import {vertices,moveVertex} from "./vertices";
+import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
 import {exportMapLayout,type LayoutLayer} from "./mapLayout";
 type Kind="point"|"line"|"polygon";
 const empty=():GeoJSON.FeatureCollection=>({type:"FeatureCollection",features:[]});
@@ -57,16 +63,27 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [schemaText,setSchemaText]=useState("[]"),[schemaOpen,setSchemaOpen]=useState(false);
   const canvas=useRef<HTMLDivElement>(null);
   const map=useRef<maplibregl.Map|undefined>(undefined);
-  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  type LocalWrite={kind:"edit";input:EditInput}|{kind:"reshape";id:string;revision:string;geometry:unknown;attributes?:Attributes}|{kind:"attributes";id:string;revision:string;attributes:Attributes};
+  const {fence,write}=useNativeWriteFence<LocalWrite>();
+  const [ready,setReady]=useState(false),[executing,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const busy=executing||write.phase!=="idle";
+  const sendLocal=(create:()=>LocalWrite)=>fence.send(projectId+":"+handle,create,p=>{
+   if(p.kind==="edit")return desktop.edit(handle,p.input);
+   if(p.kind==="attributes")return desktop.updateAttributes(handle,p.id,p.revision,p.attributes);
+   return p.attributes===undefined?desktop.reshape(handle,p.id,p.revision,p.geometry):desktop.updateFeature(handle,p.id,p.revision,p.geometry,p.attributes);
+  },"no-replay");
   const tablePage=useLocalAttributePage(handle);
-  const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"}),[geometryText,setGeometryText]=useState("");
+  const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"});
+  const {controller:vertexEdit,state:vertexState}=useGeometryEditController<"vertex",string>("");
+  const geometryText=vertexState.history.present,setGeometryText=vertexEdit.record;
+  const vertexMode=vertexState.mode==="vertex",setVertexMode=(value:boolean)=>vertexEdit.setMode(value?"vertex":null);
+  const resetGeometryText=(text:string)=>vertexEdit.reset(text,null);
   const [attrEditor,setAttrEditor]=useState<{id:string;revision:string;original:LocalAttributeDraft}>();
   const [attrError,setAttrError]=useState("");
   const newFeatureId=useRef<string|undefined>(undefined);
   const [createFields,setCreateFields]=useState<AttributeField[]|null>();
   const [createError,setCreateError]=useState("");
   const [catalog,setCatalog]=useState<Awaited<ReturnType<typeof desktop.inspectGPKG>>>(null),[table,setTable]=useState("");
-  const [vertexMode,setVertexMode]=useState(false);
   const vertexMarkers=useRef<maplibregl.Marker[]>([]);
   const vertexGeometry=useRef<Exclude<GeoJSON.Geometry,GeoJSON.GeometryCollection>|undefined>(undefined);
   const [tiles,setTiles]=useState(false);const tileMode=useRef(false);
@@ -76,20 +93,20 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const attrs=parsedAttributes.text;
   const createIssues=useMemo(()=>createFields&&!parsedAttributes.problem
     ?validateLocalAttributes(createFields,JSON.parse(attrs)):new Map<string,string>(),[createFields,parsedAttributes.problem,attrs]);
-  const setAttrs=(text:string)=>setAttributeDraft({text});
+  const setAttrs=(text:string)=>{if(fence.getSnapshot().phase==="idle")setAttributeDraft({text})};
   const [asset,setAsset]=useState<AssetInfo>(),[assetPreview,setAssetPreview]=useState("");
   const cad=useRef<AssetInfo|undefined>(undefined);
   const [lasEpsg,setLasEpsg]=useState("4326");
   const [copcBounds,setCopcBounds]=useState("0,0,0,1,1,1"),[copcLevel,setCopcLevel]=useState("0"),[pointPage,setPointPage]=useState(0);
-  const [kind,setKind]=useState<Kind>(),[count,setCount]=useState(0);
+  const {controller:drawingEdit,state:drawingState}=useGeometryEditController<Kind,number[]>([]);const kind=drawingState.mode??undefined,count=drawingState.history.present.length/2;
   const [snap,setSnap]=useState<SnapSettings>({enabled:false,mode:"smart",tolerance:10});const snapRef=useRef(snap);snapRef.current=snap;
   const snapFeatures=useRef<GeoJSON.Feature[]>([]);const [snapAvailable,setSnapAvailable]=useState(false);
   const draftGuard=useRef(false),selectedRef=useRef(selected);selectedRef.current=selected;
   draftGuard.current=!!kind||vertexMode||!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
-  const allowDiscard=()=>!draftGuard.current||window.confirm("Bỏ bản nháp chưa ghi?");
+  const allowDiscard=()=>fence.getSnapshot().phase==="idle"&&(!draftGuard.current||window.confirm("Bỏ bản nháp chưa ghi?"));
   const snapPoint=(m:maplibregl.Map,raw:[number,number],exclude?:string):[number,number]=>{if(tileMode.current||!snapRef.current.enabled)return raw;try{const hit=snapLocalPoint(snapFeatures.current,raw,snapRef.current,p=>{const q=m.project(p);return [q.x,q.y]},p=>{const q=m.unproject(p);return [q.lng,q.lat]},exclude);if(hit){emitStatus({snap:snapLabel[hit.kind]});return hit.point}emitStatus({snap:snapFeatures.current.length?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm"})}catch{emitStatus({snap:"Vượt giới hạn bắt điểm"})}return raw};
   useEffect(()=>{emitStatus({selection:selected?1:0,snap:!snap.enabled?"Tắt":snapAvailable?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm",job:busy?"Đang xử lý":undefined})},[selected,snap.enabled,snapAvailable,busy]);
-  const draft=useRef<number[]>([]),mode=useRef<Kind|undefined>(undefined),alive=useRef(true);
+  const draft=drawingEdit.valueRef,mode=drawingEdit.modeRef,alive=useRef(true);
   const sequence=useRef(0),pending=useRef(false),dirty=useRef(false),working=useRef(false);
   const dataSource=()=>map.current?.getSource("local") as GeoJSONSource|undefined;
   const draftSource=()=>map.current?.getSource("draft") as GeoJSONSource|undefined;
@@ -135,16 +152,16 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const invalidate=useCallback(()=>{loadedBounds.current="";if(!tileMode.current)displayedGenerations.current.delete(handle);snapFeatures.current=[];setSnapAvailable(false);sequence.current++;void refreshMap()},[refreshMap,handle]);
   const select=useCallback(async(id:string)=>{
     const f=await desktop.feature(handle,id);
-    if(alive.current){setAttrEditor(undefined);setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));setGeometryText(JSON.stringify(f.geometry,null,2))}
+    if(alive.current){setAttrEditor(undefined);setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));resetGeometryText(JSON.stringify(f.geometry,null,2))}
   },[handle]);
   const run=useCallback(async(f:()=>Promise<void>)=>{
-    if(working.current)return;
+    if(working.current||fence.getSnapshot().phase!=="idle")return;
     working.current=true;setBusy(true);
     try{await f()}catch(e){if(alive.current)setNotice(String(e))}
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[]);
-  const clearDraft=()=>{if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");draft.current=[];mode.current=undefined;setKind(undefined);setCount(0);draftSource()?.setData(empty())};
-  const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");setGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();mode.current=k;setKind(k)};
+  const clearDraft=()=>{if(fence.getSnapshot().phase!=="idle")return;if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");drawingEdit.reset([],null);draftSource()?.setData(empty())};
+  const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");resetGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();drawingEdit.reset([],k)};
   const setVectorTiles=async(on:boolean)=>{
     const m=map.current;if(!m||!styleReady.current)return;
     for(const suffix of ["fill","line","point"])if(m.getLayer("mvt-"+suffix))m.removeLayer("mvt-"+suffix);
@@ -163,7 +180,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     displayedGenerations.current.set(handle,rev);
     applyLayerOrder(m);setNotice("MVT · Tile theo revision "+rev);
   };
-  const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");setGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
+  const afterMutation=async()=>{setAttrEditor(undefined);snapFeatures.current=[];setSnapAvailable(false);clearDraft();setVertexMode(false);setSelected(undefined);setAttrs("{}");resetGeometryText("");tablePage.refresh();if(tileMode.current)await setVectorTiles(true);else invalidate()};
   useEffect(()=>{
     alive.current=true;styleReady.current=false;
     if(!canvas.current)return;
@@ -186,11 +203,11 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       m.on("moveend",e=>{if(isLayoutResize(e))return;invalidate();if(m){const p=m.getCenter(),zoom=m.getZoom(),lon=((p.lng+180)%360+360)%360-180;viewCallback.current?.({lon,lat:p.lat,zoom,bearing:m.getBearing(),pitch:m.getPitch()});const scale=156543.03392*Math.cos(p.lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon,lat:p.lat,zoom,scale})}});
       let statusStamp=0;const statusMap=m;if(statusMap)statusMap.on("mousemove",e=>{const now=performance.now();if(now-statusStamp<80)return;statusStamp=now;const zoom=statusMap.getZoom(),lat=e.lngLat.lat,scale=156543.03392*Math.cos(lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon:((e.lngLat.lng+180)%360+360)%360-180,lat,zoom,scale})});
       m.on("click",e=>{
-        if(!m||!styleReady.current||working.current)return;
+        if(!m||!styleReady.current||working.current||fence.getSnapshot().phase!=="idle"||document.body.dataset.ovgSpacePan)return;
         const k=mode.current;
         if(k){
           if(draft.current.length>=8190||(k==="point"&&draft.current.length))return;
-          const point=snapPoint(m,[e.lngLat.lng,e.lngLat.lat]);const next=[...draft.current,...point];const geometry=previewGeometry(k,next);if(!geometry){setNotice("Tọa độ ngoài phạm vi bản đồ");return}draft.current=next;setCount(next.length/2);
+          const point=snapPoint(m,[e.lngLat.lng,e.lngLat.lat]);const next=[...draft.current,...point];const geometry=previewGeometry(k,next);if(!geometry){setNotice("Tọa độ ngoài phạm vi bản đồ");return}if(!drawingEdit.record(next))return;
           draftSource()?.setData({type:"FeatureCollection",features:[{type:"Feature",geometry,properties:{}}]});
           return;
         }
@@ -202,7 +219,13 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       m.on("error",e=>{if(alive.current)setNotice(String(e.error))});
     }catch(e){setNotice(String(e))}
     const stopResize=canvas.current&&m?observeMapSize(canvas.current,m,()=>{if(map.current===m)invalidate()}):undefined;
-    return()=>{stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
+    let beforePan="";
+    const visible=()=>!!m?.getCanvas().checkVisibility()&&!m?.getContainer().closest("[inert],[hidden]");
+    const stopPan=m&&attachSpacePanController({map:()=>m,enabled:visible,modalOpen:()=>!!visibleModal(),
+      target:(surface,t)=>surface.getCanvas().contains(t),
+      canStart:(surface,target,pointer)=>{const c=surface.getCanvas();if(!visible()||target!==c&&!(target===document.body&&pointer&&c.contains(document.elementFromPoint(pointer.x,pointer.y))))return false;beforePan=c.style.cursor;return true;},
+      preserveView:()=>{},cursor:()=>beforePan});
+    return()=>{stopPan?.();stopResize?.();alive.current=false;sequence.current++;dirty.current=false;styleReady.current=false;map.current=undefined;m?.remove();releaseProtocol()};
   },[handle,invalidate,run,select]);
   useEffect(()=>{
     const m=map.current;
@@ -215,8 +238,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         const element=document.createElement("button");element.type="button";element.className="ovg-vertex";element.title="Kéo đỉnh";element.setAttribute("aria-label","Kéo đỉnh "+v.path.join("."));
         element.addEventListener("click",e=>e.stopPropagation());
         const marker=new maplibregl.Marker({element,draggable:true}).setLngLat(v.xy).addTo(m);
-        marker.on("drag",()=>{try{const p=marker.getLngLat();if(vertexGeometry.current){vertexGeometry.current=moveVertex(vertexGeometry.current,v,[p.lng,p.lat]);draw()}}catch(e){setNotice(String(e))}});
-        marker.on("dragend",()=>{if(vertexGeometry.current){try{const p=marker.getLngLat();const q=snapPoint(m,[p.lng,p.lat],selected.id);vertexGeometry.current=moveVertex(vertexGeometry.current,v,q);marker.setLngLat(q);setGeometryText(JSON.stringify(vertexGeometry.current,null,2))}catch(e){setNotice(String(e))}}});
+        marker.on("drag",()=>{if(working.current||fence.getSnapshot().phase!=="idle"||vertexEdit.getSnapshot().locked)return;try{const p=marker.getLngLat();if(vertexGeometry.current){vertexGeometry.current=moveVertex(vertexGeometry.current,v,[p.lng,p.lat]);draw()}}catch(e){setNotice(String(e))}});
+        marker.on("dragend",()=>{if(working.current||fence.getSnapshot().phase!=="idle"||vertexEdit.getSnapshot().locked)return;if(vertexGeometry.current){try{const p=marker.getLngLat();const q=snapPoint(m,[p.lng,p.lat],selected.id);vertexGeometry.current=moveVertex(vertexGeometry.current,v,q);marker.setLngLat(q);setGeometryText(JSON.stringify(vertexGeometry.current,null,2))}catch(e){setNotice(String(e))}}});
         vertexMarkers.current.push(marker);
       }
       draw();
@@ -422,7 +445,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     const attributes=JSON.parse(attrs);
     const issue=validateLocalAttributes(fields,attributes).entries().next().value;
     if(issue)throw Error(issue.join(" · "));
-    await desktop.edit(handle,{command:crypto.randomUUID(),id,revision:"0",kind:k,xy:[...draft.current],attributes});
+    drawingEdit.setLocked(true);
+    try{await sendLocal(()=>({kind:"edit",input:{command:crypto.randomUUID(),id,revision:"0",kind:k,xy:[...draft.current],attributes}}))}finally{drawingEdit.setLocked(fence.getSnapshot().phase!=="idle")}
     await afterMutation();
   };
   const saveSelected=async()=>{
@@ -440,23 +464,25 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     if(geometryChanged){
       const geometry:unknown=JSON.parse(geometryText);
       if(!geometry||typeof geometry!=="object")throw Error("Hình học không hợp lệ");
-      if(attributes)await desktop.updateFeature(handle,selected.id,selected.revision,geometry,attributes);
-      else await desktop.reshape(handle,selected.id,selected.revision,geometry);
+      vertexEdit.setLocked(true);
+      try{await sendLocal(()=>({kind:"reshape",id:selected.id,revision:selected.revision,geometry,attributes}))}
+      finally{vertexEdit.setLocked(fence.getSnapshot().phase!=="idle")}
     }else if(attributes){
-      await desktop.updateAttributes(handle,selected.id,selected.revision,attributes);
+      const values=attributes;
+      await sendLocal(()=>({kind:"attributes",id:selected.id,revision:selected.revision,attributes:values}));
     }
     await afterMutation();
   };
   const remove=()=>run(async()=>{
     if(!selected||!allowDiscard()||!window.confirm("Xóa đối tượng đã chọn? Có thể hoàn tác."))return;
-    await desktop.edit(handle,{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}});
+    await sendLocal(()=>({kind:"edit",input:{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}}}));
     await afterMutation();
   });
   const [toolsExpanded,setToolsExpanded]=useState(false);
   const dirtyFields=!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
   const draftDirty=!!kind||vertexMode||dirtyFields;
   const saveLifecycle=useCallback(async()=>{
-    if(working.current)return false;
+    if(working.current||fence.getSnapshot().phase!=="idle")return false;
     working.current=true;setBusy(true);
     try{
       if(mode.current){
@@ -474,10 +500,24 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     }catch(e){if(alive.current)setNotice(String(e));return false}
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[handle,selected,dirtyFields,attrs,parsedAttributes.problem,geometryText,vertexMode,createFields]);
-  const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
+  const discardLifecycle=useCallback(async()=>{if(fence.getSnapshot().phase!=="idle")return false;clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}return true},[selected]);
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
-  useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);if(id==="workspace.layout")setLayoutOpen(true);else if(id==="edit.undo"&&allowDiscard())void run(async()=>{await desktop.history(handle,false);await afterMutation()});else if(id==="edit.redo"&&allowDiscard())void run(async()=>{await desktop.history(handle,true);await afterMutation()});else if(id==="layer.import_geojson"&&allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()});else if(id==="layer.export_geojson")void run(async()=>{await desktop.exportFile(handle,"geojson")})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,handle,run,afterMutation]);
+  const runHistory=(redo:boolean)=>{
+    if(working.current||fence.getSnapshot().phase!=="idle")return;
+    if(drawingEdit.getSnapshot().mode){
+      const changed=redo?drawingEdit.redo():drawingEdit.undo();
+      if(changed){const k=drawingEdit.getSnapshot().mode!,geometry=previewGeometry(k,draft.current);draftSource()?.setData(geometry?{type:"FeatureCollection",features:[{type:"Feature",geometry,properties:{}}]}:empty());setNotice(redo?"Đã làm lại đỉnh":"Đã hoàn tác đỉnh")}
+      else setNotice(redo?"Không có đỉnh để làm lại":"Không có đỉnh để hoàn tác");
+      return;
+    }
+    if(vertexEdit.getSnapshot().mode==="vertex"){
+      const changed=redo?vertexEdit.redo():vertexEdit.undo();
+      setNotice(changed?(redo?"Đã làm lại chỉnh đỉnh":"Đã hoàn tác chỉnh đỉnh"):(redo?"Không có thay đổi để làm lại":"Không có thay đổi để hoàn tác"));return;
+    }
+    if(allowDiscard())void run(async()=>{await desktop.history(handle,redo);await afterMutation()});
+  };
+  useEffect(()=>{const onCommand=(event:Event)=>{const id=studioCommandFor(event,projectId);if(id==="workspace.layout")setLayoutOpen(true);else if(id==="edit.undo")runHistory(false);else if(id==="edit.redo")runHistory(true);else if(id==="layer.import_geojson"&&allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()});else if(id==="layer.export_geojson")void run(async()=>{await desktop.exportFile(handle,"geojson")})};window.addEventListener(STUDIO_COMMAND_EVENT,onCommand);return()=>window.removeEventListener(STUDIO_COMMAND_EVENT,onCommand)},[projectId,handle,run,afterMutation]);
   const editingAttributes=!!attrEditor&&selected?.id===attrEditor.id&&selected.revision===attrEditor.revision;
   const formIssues=editingAttributes&&parsedAttributes.base&&selected?.fields?validateLocalAttributes(selected.fields,JSON.parse(parsedAttributes.text)):undefined;
   const canEditAttributes=selected&&!busy&&!kind&&!vertexMode&&geometryText===JSON.stringify(selected.geometry,null,2)&&tablePage.rows.some(r=>r.id===selected.id);
@@ -509,7 +549,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         {Array.from(formIssues??[]).filter(([name])=>!selected.fields?.some(f=>f.name===name)).map(([name,error])=><p key={name} role="alert">{name} · {error}</p>)}
         {attrError&&<p role="alert">{attrError}</p>}
       </AttributeEditorDialog>}
-      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));setGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
+      {selected&&<details className="ovg-feature-inspector" hidden={editingAttributes}><summary>Thuộc tính và hình học</summary><LocalAttributeForm key={selected.id} record={selected} draft={attributeDraft} parsed={parsedAttributes} disabled={busy} change={setAttributeDraft}/><label>Tọa độ hình học GeoJSON<Textarea disabled={busy} rows={4} value={geometryText} onChange={e=>setGeometryText(e.target.value)}/></label><Button disabled={busy||!!kind} aria-pressed={vertexMode} onClick={()=>setVertexMode(!vertexMode)}>Kéo đỉnh trên bản đồ</Button><Button disabled={busy||!dirtyFields||!!parsedAttributes.problem} onClick={()=>void run(saveSelected)}>Ghi thay đổi đối tượng</Button><Button disabled={busy} onClick={()=>{setVertexMode(false);setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}}>Hủy bản nháp</Button><Button disabled={busy} onClick={()=>void remove()}>Xóa đối tượng</Button></details>}
     </section>;
   const printMap=()=>run(async()=>{
     const m=map.current;
@@ -543,17 +583,18 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     if(!alive.current||captured!==sequence.current||pins.some(([id,gen])=>displayedGenerations.current.get(id)!==gen))throw Error("Khung nhìn đã đổi. Hãy xuất lại.");
     if(await desktop.exportLayoutPdf(handle,pins,jpeg))setNotice("Đã xuất PDF A4");
   });
-  const ribbon=    <div className="studio-ribbon" role="toolbar" aria-label="Công cụ bản đồ">
-      <div className="studio-ribbon-group"><span>Tệp</span><Button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã lưu dữ liệu")})} title="Lưu dữ liệu" aria-label="Lưu dữ liệu"><StudioToolIcon name="save"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})}} title="Nhập GeoJSON" aria-label="Nhập GeoJSON"><StudioToolIcon name="import"/></Button></div>
-      <div className="studio-ribbon-group"><span>Điều hướng</span><Button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></Button><Button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></Button><Button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></Button></div>
-      <div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><Button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></Button>)}<Button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void reviewDrawing()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></Button><Button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></Button></div>
-      <div className="studio-ribbon-group"><span>Bắt điểm</span><Button disabled={!ready||tiles} aria-pressed={snap.enabled&&!tiles} className="studio-snap-toggle" title="Bắt điểm lớp đang sửa (hình học gốc)" onClick={()=>setSnap(s=>({...s,enabled:!s.enabled}))}>Snap</Button>{snap.enabled&&!tiles&&<><Select aria-label="Chế độ snapping" value={snap.mode} onChange={e=>setSnap(s=>({...s,mode:e.target.value as SnapSettings["mode"]}))}><option value="smart">Thông minh</option><option value="both">Đỉnh và cạnh</option><option value="vertex">Đỉnh</option><option value="edge">Cạnh</option><option value="midpoint">Trung điểm</option><option value="intersection">Giao điểm</option></Select><Select aria-label="Dung sai snapping" value={snap.tolerance} onChange={e=>setSnap(s=>({...s,tolerance:Number(e.target.value)}))}>{[4,6,10,15,20,25].map(n=><option key={n} value={n}>{n}px</option>)}</Select></>}</div>
-      <div className="studio-ribbon-group"><span>Lịch sử</span><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{await desktop.history(handle,false);await afterMutation()})}} title="Hoàn tác" aria-label="Hoàn tác"><StudioToolIcon name="undo"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{await desktop.history(handle,true);await afterMutation()})}} title="Làm lại" aria-label="Làm lại"><StudioToolIcon name="redo"/></Button></div>
-      <Button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</Button>
-    </div>;
+  const nativeGroups={file:<div className="studio-ribbon-group"><span>Tệp</span><Button disabled={busy} onClick={()=>void run(async()=>{await desktop.checkpoint(handle);setNotice("Đã lưu dữ liệu")})} title="Lưu dữ liệu" aria-label="Lưu dữ liệu"><StudioToolIcon name="save"/></Button><Button disabled={busy} onClick={()=>{if(allowDiscard())void run(async()=>{const n=await desktop.importGeoJSON(handle);if(n!==null)await afterMutation()})}} title="Nhập GeoJSON" aria-label="Nhập GeoJSON"><StudioToolIcon name="import"/></Button></div>,
+navigation:<div className="studio-ribbon-group"><span>Điều hướng</span><Button aria-label="Phóng to bản đồ" disabled={!ready} onClick={()=>map.current?.zoomIn()} title="Phóng to"><StudioToolIcon name="zoomIn"/></Button><Button aria-label="Thu nhỏ bản đồ" disabled={!ready} onClick={()=>map.current?.zoomOut()} title="Thu nhỏ"><StudioToolIcon name="zoomOut"/></Button><Button disabled={!ready} onClick={()=>map.current?.resetNorth()} title="Hướng Bắc" aria-label="Hướng Bắc"><StudioToolIcon name="north"/></Button></div>,
+editing:<div className="studio-ribbon-group"><span>Biên tập</span>{(["point","line","polygon"] as const).map(k=><Button key={k} aria-pressed={kind===k} disabled={!ready||busy} onClick={()=>begin(k)} title={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]} aria-label={{point:"Vẽ điểm",line:"Vẽ đường",polygon:"Vẽ vùng"}[k]}><StudioToolIcon name={k}/></Button>)}<Button disabled={busy||!kind||count<(kind==="polygon"?3:kind==="line"?2:1)} onClick={()=>void reviewDrawing()} title="Ghi đối tượng" aria-label="Ghi đối tượng"><StudioToolIcon name="check"/></Button><Button disabled={busy||!kind} onClick={clearDraft} title="Hủy bản nháp" aria-label="Hủy bản nháp"><StudioToolIcon name="cancel"/></Button></div>,
+snapping:<div className="studio-ribbon-group"><span>Bắt điểm</span><Button disabled={!ready||tiles} aria-pressed={snap.enabled&&!tiles} className="studio-snap-toggle" title="Bắt điểm lớp đang sửa (hình học gốc)" onClick={()=>setSnap(s=>({...s,enabled:!s.enabled}))}>Snap</Button>{snap.enabled&&!tiles&&<><Select aria-label="Chế độ snapping" value={snap.mode} onChange={e=>setSnap(s=>({...s,mode:e.target.value as SnapSettings["mode"]}))}><option value="smart">Thông minh</option><option value="both">Đỉnh và cạnh</option><option value="vertex">Đỉnh</option><option value="edge">Cạnh</option><option value="midpoint">Trung điểm</option><option value="intersection">Giao điểm</option></Select><Select aria-label="Dung sai snapping" value={snap.tolerance} onChange={e=>setSnap(s=>({...s,tolerance:Number(e.target.value)}))}>{[4,6,10,15,20,25].map(n=><option key={n} value={n}>{n}px</option>)}</Select></>}</div>,
+history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button disabled={busy} onClick={()=>runHistory(false)} title="Hoàn tác" aria-label="Hoàn tác"><StudioToolIcon name="undo"/></Button><Button disabled={busy} onClick={()=>runHistory(true)} title="Làm lại" aria-label="Làm lại"><StudioToolIcon name="redo"/></Button></div>};
+  const ribbon=<div className="studio-ribbon" role="toolbar" aria-label="Công cụ bản đồ">
+   <DockableWorkbenchToolbar key={projectId} storageKey={"ovg:desktop:toolbar:"+projectId} mapHost={ready?canvas.current:null} groupIds={["file","navigation","editing","snapping","history"]} groupNames={{"file": "Tệp", "navigation": "Điều hướng", "editing": "Biên tập", "snapping": "Bắt điểm", "history": "Lịch sử"}} groups={nativeGroups} showDetail={false} labelText="Công cụ GIS native" extra={<Button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</Button>}/>
+  </div>;
   return <section className="ovg-local-workbench studio-gis-workbench">
+    {write.phase==="unknown"&&<p role="alert">Chưa xác định kết quả giao dịch GeoPackage. Yêu cầu ban đầu đang được giữ nguyên; kho hiện tại chưa có API biên nhận theo payload. Không gửi lại, đổi lớp hoặc bỏ nháp trước khi xác minh dữ liệu.</p>}
     {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current)setCreateFields(undefined)}} footer={<>
+      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

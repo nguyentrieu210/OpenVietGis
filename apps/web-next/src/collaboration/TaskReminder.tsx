@@ -1,3 +1,4 @@
+import {IconNotification} from "@openvietgis/ui-react/arco-icons";
 import React,{useEffect,useState} from "react";
 import {ApiClient} from "@openvietgis/client-sdk";
 
@@ -17,7 +18,7 @@ export function TaskReminder({client,org,pid,open}:{client:ApiClient;org:string;
    if("Notification" in window&&Notification.permission==="granted")for(const t of fresh.slice(0,3))new Notification("Nhắc việc: "+t.title,{body:dueLabel(t.due_date!)+" · giao bởi "+t.creator_name,tag:"ovg-task-"+t.id})}catch{/* offline: try again later */}};
   void check();const timer=setInterval(()=>void check(),300000);return()=>{alive=false;clearInterval(timer)}},[org,pid]);
  return <>
-  <button type="button" className="plugin-tool ovg-reminder" title={due.length?due.length+" việc sắp/đã đến hạn":"Không có việc đến hạn"} onClick={()=>{if("Notification" in window&&Notification.permission==="default")void Notification.requestPermission();open()}}>⏰{due.length?<b className="ovg-chat-badge">{due.length}</b>:null}</button>
+  <button type="button" className="plugin-tool ovg-reminder ovg-header-icon-action" aria-label="Nhắc việc" title={due.length?due.length+" việc sắp/đã đến hạn":"Không có việc đến hạn"} onClick={()=>{if("Notification" in window&&Notification.permission==="default")void Notification.requestPermission();open()}}><IconNotification/>{due.length?<b className="ovg-chat-badge">{due.length}</b>:null}</button>
   {toast.length>0&&<div className="ovg-reminder-toast" role="status"><b>⏰ Nhắc việc</b>{toast.slice(0,4).map(t=><p key={t.id}><span>{t.title}</span><small className={Date.parse(t.due_date!)<Date.parse(today())?"late":""}>{dueLabel(t.due_date!)}</small></p>)}<div><button type="button" onClick={()=>{setToast([]);open()}}>Xem việc</button><button type="button" onClick={()=>setToast([])}>Để sau</button></div></div>}
  </>;
 }

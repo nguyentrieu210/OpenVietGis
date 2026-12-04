@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {parseXY,parseSketchPoints,draftError,orthoPoint,snapLayerAllowed,cleanSnapTolerances,snapToleranceFor} from "./digitizing";
+import {parseXY,parseSketchPoints,draftError,orthoPoint,snapLayerAllowed,cleanSnapTolerances,snapToleranceFor} from "@openvietgis/spatial-workspace/digitizing";
 describe("digitizing safeguards",()=>{
  it("strict coordinates do not interpret missing fields as zero",()=>{
   expect(parseXY("106.5, 10.5")).toEqual([106.5,10.5]);expect(parseXY("0 0")).toEqual([0,0]);expect(parseSketchPoints("1,2 3,4")).toEqual([[1,2],[3,4]]);expect(parseSketchPoints("1,,2 3,4")).toBeNull();
@@ -25,7 +25,7 @@ describe("digitizing safeguards",()=>{
  });
 });
 
-import {lockedSegment,sphericalInverse,hasSegmentLock} from "./digitizing";
+import {lockedSegment,sphericalInverse,hasSegmentLock} from "@openvietgis/spatial-workspace/digitizing";
 describe("spherical digitizing constraints",()=>{
  it("locks distance and north-based bearing",()=>{
   const a:[number,number]=[106.5,10.5],b=lockedSegment(a,a,{distance:"100",bearing:"90"}),r=sphericalInverse(a,b);
@@ -41,7 +41,7 @@ describe("spherical digitizing constraints",()=>{
  });
 });
 
-import {findScreenSnap} from "../SnapMath";
+import {findScreenSnap} from "@openvietgis/spatial-workspace/snap-math";
 describe("layer-specific screen snap tolerances",()=>{
  it("keeps the global default and rejects corrupt or inherited overrides",()=>{
   const clean=cleanSnapTolerances(JSON.parse('{"a":4,"b":25,"bad":26,"string":"8","__proto__":12,"constructor":10}'));
@@ -63,7 +63,7 @@ describe("layer-specific screen snap tolerances",()=>{
  });
 });
 
-import {toSnapMercator,fromSnapMercator,mercatorSnapBox,cleanSnapLayerMeters,snapMetersFor} from "./digitizing";
+import {toSnapMercator,fromSnapMercator,mercatorSnapBox,cleanSnapLayerMeters,snapMetersFor} from "@openvietgis/spatial-workspace/digitizing";
 describe("projected snapping",()=>{
  it("uses EPSG:3857 units and roundtrips Vietnam coordinates",()=>{
   const p:[number,number]=[106.7,10.8],m=toSnapMercator(p)!;

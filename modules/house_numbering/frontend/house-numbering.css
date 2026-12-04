@@ -1,14 +1,14 @@
 .hn-shell {
   min-height: calc(100dvh - 52px);
-  background: var(--ovg-bg, #f1f5f9);
-  color: var(--ovg-text, #0f172a);
+  background: var(--ovg-bg);
+  color: var(--ovg-text);
   font-family: var(--ovg-font-sans, "Be Vietnam Pro", system-ui, sans-serif);
 }
 
 .hn-head {
-  background: var(--ovg-surface, #ffffff);
-  color: var(--ovg-text, #0f172a);
-  border-bottom: 1px solid var(--ovg-border, #e2e8f0);
+  background: var(--ovg-surface);
+  color: var(--ovg-text);
+  border-bottom: 1px solid var(--ovg-border);
   padding: 16px 26px;
   display: flex;
   gap: 16px;
@@ -21,10 +21,10 @@
   font-size: clamp(1.15rem, 1rem + 0.6vw, 1.45rem);
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: var(--ovg-text, #0f172a);
+  color: var(--ovg-text);
 }
 .hn-head .hn-muted {
-  color: var(--ovg-text-muted, #64748b) !important;
+  color: var(--ovg-text-muted) !important;
   font-size: 12.5px;
   margin-top: 2px;
 }
@@ -34,18 +34,18 @@
   gap: 6px;
   padding: 7px 13px;
   border-radius: 8px;
-  border: 1px solid var(--ovg-border-strong, #cbd5e1);
-  background: var(--ovg-surface, #ffffff);
-  color: var(--ovg-text-secondary, #334155);
+  border: 1px solid var(--ovg-border-strong);
+  background: var(--ovg-surface);
+  color: var(--ovg-text-secondary);
   text-decoration: none;
   font-size: 12.5px;
   font-weight: 600;
   transition: all 0.14s ease;
 }
 .hn-head a:hover {
-  border-color: var(--ovg-primary, #1565a9);
-  background: var(--ovg-primary-soft, #ecfdf5);
-  color: var(--ovg-primary, #1565a9);
+  border-color: var(--ovg-primary);
+  background: var(--ovg-primary-soft);
+  color: var(--ovg-primary);
 }
 
 .hn-main {
@@ -66,8 +66,8 @@
   .hn-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .hn-kpi-card {
-  background: var(--ovg-surface, #ffffff);
-  border: 1px solid var(--ovg-border, #e2e8f0);
+  background: var(--ovg-surface);
+  border: 1px solid var(--ovg-border);
   border-radius: 14px;
   padding: 14px 16px;
   box-shadow: var(--ovg-shadow-xs);
@@ -76,14 +76,14 @@
   display: block;
   font-size: 12px;
   font-weight: 600;
-  color: var(--ovg-text-muted, #64748b);
+  color: var(--ovg-text-muted);
 }
 .hn-kpi-card strong {
   display: block;
   margin-top: 4px;
   font-size: 26px;
   font-weight: 800;
-  color: var(--ovg-text, #0f172a);
+  color: var(--ovg-text);
   line-height: 1.1;
 }
 
@@ -96,8 +96,8 @@
   gap: 4px;
   margin-bottom: 18px;
   padding: 0 4px;
-  background: var(--ovg-surface, #ffffff);
-  border: 1px solid var(--ovg-border, #e2e8f0);
+  background: var(--ovg-surface);
+  border: 1px solid var(--ovg-border);
   border-radius: 12px;
   box-shadow: var(--ovg-shadow-xs);
   scrollbar-width: none;
@@ -109,7 +109,7 @@
   scroll-snap-align: start;
   border: 0;
   background: transparent;
-  color: var(--ovg-text-muted, #64748b);
+  color: var(--ovg-text-muted);
   padding: 12px 14px;
   cursor: pointer;
   font-size: 13px;
@@ -117,23 +117,23 @@
   white-space: nowrap;
   transition: color 0.14s ease, background 0.14s ease;
 }
-.hn-tab:hover { background: var(--ovg-surface-muted, #f8fafc); color: var(--ovg-text, #0f172a); }
+.hn-tab:hover { background: var(--ovg-surface-muted); color: var(--ovg-text); }
 .hn-tab.active,
 .hn-tab[aria-selected="true"] {
-  color: var(--ovg-primary, #1565a9);
+  color: var(--ovg-primary);
 }
 .hn-tab.active::after,
 .hn-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 10px 0 10px;
-  border-block-end: 3px solid var(--ovg-primary, #1565a9);
+  border-block-end: 3px solid var(--ovg-primary);
   border-radius: 3px 3px 0 0;
 }
 
 .hn-card {
-  background: var(--ovg-surface, #ffffff);
-  border: 1px solid var(--ovg-border, #e2e8f0);
+  background: var(--ovg-surface);
+  border: 1px solid var(--ovg-border);
   border-radius: 16px;
   padding: 20px 22px;
   margin-bottom: 18px;
@@ -144,7 +144,7 @@
   font-size: 16.5px;
   font-weight: 700;
   letter-spacing: -0.015em;
-  color: var(--ovg-text, #0f172a);
+  color: var(--ovg-text);
 }
 
 .hn-grid {
@@ -159,8 +159,8 @@
   flex-wrap: wrap;
   align-items: flex-end;
   padding: 14px 16px;
-  background: var(--ovg-surface-muted, #f8fafc);
-  border: 1px solid var(--ovg-border, #e2e8f0);
+  background: var(--ovg-surface-muted);
+  border: 1px solid var(--ovg-border);
   border-radius: 12px;
   margin-bottom: 16px;
 }
@@ -170,18 +170,18 @@
   gap: 5px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ovg-text-secondary, #334155);
+  color: var(--ovg-text-secondary);
 }
 .hn-form input,
 .hn-form select,
 .hn-form textarea {
-  border: 1px solid var(--ovg-border-strong, #cbd5e1);
+  border: 1px solid var(--ovg-border-strong);
   border-radius: 8px;
   padding: 8px 11px;
   min-width: 160px;
-  background: var(--ovg-surface, #ffffff);
+  background: var(--ovg-surface);
   font-size: 13.5px;
-  color: var(--ovg-text, #0f172a);
+  color: var(--ovg-text);
 }
 .hn-form textarea { min-width: 320px; min-height: 76px; }
 
@@ -207,9 +207,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid var(--ovg-primary, #1565a9);
-  background: var(--ovg-primary, #1565a9);
-  color: var(--ovg-primary-fg, #ffffff);
+  border: 1px solid var(--ovg-primary);
+  background: var(--ovg-primary);
+  color: var(--ovg-primary-fg);
   border-radius: 8px;
   padding: 8px 14px;
   font-size: 13px;
@@ -218,11 +218,11 @@
   text-decoration: none;
   transition: all 0.14s ease;
 }
-.hn-btn:hover:enabled { background: var(--ovg-primary-strong, #0d5e58); border-color: var(--ovg-primary-strong, #0d5e58); }
-.hn-btn.secondary { background: var(--ovg-surface, #ffffff); color: var(--ovg-text-secondary, #334155); border-color: var(--ovg-border-strong, #cbd5e1); }
-.hn-btn.secondary:hover:enabled { background: var(--ovg-surface-muted, #f8fafc); border-color: var(--ovg-primary, #1565a9); color: var(--ovg-primary, #1565a9); }
-.hn-btn.danger { background: var(--ovg-surface, #ffffff); color: var(--ovg-danger, #dc2626); border-color: var(--ovg-danger, #dc2626); }
-.hn-btn.danger:hover:enabled { background: var(--ovg-danger-soft, #fef2f2); }
+.hn-btn:hover:enabled { background: var(--ovg-primary-strong); border-color: var(--ovg-primary-strong); }
+.hn-btn.secondary { background: var(--ovg-surface); color: var(--ovg-text-secondary); border-color: var(--ovg-border-strong); }
+.hn-btn.secondary:hover:enabled { background: var(--ovg-surface-muted); border-color: var(--ovg-primary); color: var(--ovg-primary); }
+.hn-btn.danger { background: var(--ovg-surface); color: var(--ovg-danger); border-color: var(--ovg-danger); }
+.hn-btn.danger:hover:enabled { background: var(--ovg-danger-soft); }
 .hn-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
 .hn-table {
@@ -230,32 +230,32 @@
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
-  border: 1px solid var(--ovg-border, #e2e8f0);
+  border: 1px solid var(--ovg-border);
   border-radius: 12px;
   overflow: hidden;
 }
 .hn-table thead th {
-  background: var(--ovg-surface-muted, #f8fafc);
-  color: var(--ovg-text-muted, #64748b);
+  background: var(--ovg-surface-muted);
+  color: var(--ovg-text-muted);
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 10px 14px;
   text-align: left;
-  border-bottom: 1px solid var(--ovg-border, #e2e8f0);
+  border-bottom: 1px solid var(--ovg-border);
 }
 .hn-table td {
   padding: 10px 14px;
-  border-bottom: 1px solid var(--ovg-border, #e2e8f0);
+  border-bottom: 1px solid var(--ovg-border);
   text-align: left;
   vertical-align: middle;
-  color: var(--ovg-text-secondary, #334155);
+  color: var(--ovg-text-secondary);
 }
 .hn-table tbody tr:last-child td { border-bottom: 0; }
-.hn-table tbody tr:hover td { background: var(--ovg-surface-muted, #f8fafc); }
+.hn-table tbody tr:hover td { background: var(--ovg-surface-muted); }
 
-.hn-muted { color: var(--ovg-text-muted, #64748b); font-size: 13px; }
+.hn-muted { color: var(--ovg-text-muted); font-size: 13px; }
 .hn-ok { background: var(--ovg-primary-soft); border: 1px solid var(--ovg-primary-border); color: var(--ovg-primary); padding: 11px 14px; border-radius: 10px; margin: 10px 0; font-size: 13.5px; font-weight: 500; }
 .hn-error { background: var(--ovg-danger-soft); border: 1px solid var(--ovg-danger); color: var(--ovg-danger); padding: 11px 14px; border-radius: 10px; margin: 10px 0; font-size: 13.5px; font-weight: 500; }
 .hn-warning { background: var(--ovg-warning-soft); border: 1px solid var(--ovg-warning); color: var(--ovg-warning); padding: 11px 14px; border-radius: 10px; margin: 10px 0; font-size: 13.5px; }

@@ -136,14 +136,14 @@ test("switching accounts cannot expose another actor's in-progress form",async({
 test("a different organization or project cannot reopen the same cached package",async({page,context})=>{
   await downloadPackage(page);
   await page.getByLabel("Chọn đối tượng").selectOption("pole1");
-  await page.getByLabel("Status (text)").fill("only org1 prj1");
+  await page.getByLabel("Status (text)").fill("only 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000001");
   await persisted(page);
   await context.setOffline(true);
-  for(const path of ["/offline-field/org2/prj1#package=p1","/offline-field/org1/prj2#package=p1"]){
+  for(const path of ["/offline-field/10000000-0000-4000-8000-000000000002/20000000-0000-4000-8000-000000000001#package=p1","/offline-field/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000002#package=p1"]){
     await page.goto(path);
     await expect(page.getByTestId("offline-field-page")).toBeVisible();
     await expect(page.getByTestId("offline-map")).toHaveCount(0);
-    await expect(page.locator("body")).not.toContainText("only org1 prj1");
+    await expect(page.locator("body")).not.toContainText("only 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000001");
     await expect(page.getByRole("button",{name:"Mở gói",exact:true})).toHaveCount(0);
   }
 });

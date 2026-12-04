@@ -1,3 +1,4 @@
+import {WorkbenchStatusRegion} from "@openvietgis/ui-react/statusbar";
 import {ProjectStorageMode,ProjectSwitcherButton,ProjectWorkbenchFrame} from "../ProjectWorkbenchFrame";
 import {AdaptiveRail,WorkbenchSearchButton} from "../AdaptiveRail";
 import {visibleModal} from "@openvietgis/ui-react";
@@ -11,7 +12,7 @@ import {configureMapSurface} from "../map-surface";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
-import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "../../../frontend/src/platform/desktop";
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";
@@ -199,8 +200,9 @@ export default function DesktopEntry(){
     command("command.palette",true,()=>window.dispatchEvent(new Event("ovg:open-command-palette"))),
   ];
   const commandContext=():CommandContext=>({scope:opened?.id??"desktop-home",locale:"vi",platform:"desktop",documentType:unifiedMode?advancedMode:mode,capabilities:new Set(Object.entries(caps??{}).filter(([,v])=>v===true).map(([k])=>k))});
-  const registry=new CommandRegistry();
-  for(const c of commands)registry.register(c);
+  const registryRef=useRef<CommandRegistry|null>(null);
+  if(!registryRef.current)registryRef.current=new CommandRegistry();
+  const registry=registryRef.current;registry.replaceAll(commands);
   const reportDenied=(err:unknown)=>setMessage(err instanceof Error?err.message:String(err));
   nativeCommandRef.current=(id:string)=>{void registry.execute(id,commandContext).catch(reportDenied)};
   const ribbonCommands:CoreCommand[]=commands.map(c=>{
@@ -261,7 +263,7 @@ export default function DesktopEntry(){
     <section className="studio-diagnostics" hidden={!diagnostics}><strong>Chẩn đoán hệ thống</strong><button onClick={()=>setDiagnostics(false)}>Đóng</button><p>AI native, cloud và đồng bộ chỉ khả dụng nếu host hỗ trợ. Không tự động tải dữ liệu lên mạng.</p><p>Host: {caps?.protocol_version??"—"} · MVT: {caps?.local_tiles?"Có":"Không"}</p><button disabled={!opened||busy||!caps?.transform} onClick={()=>void transform()}>Kiểm tra CRS</button><button disabled={!jobActive} onClick={()=>void cancel()}>Hủy tác vụ</button>{result&&<output>{result}</output>}<button disabled={!opened||busy} onClick={()=>void execute(async()=>{if(opened&&window.confirm("Xuất bản sao SQLite, giữ nguyên nguồn?")){const r=await desktop.exportUnifiedCandidate(opened.handle);if(r)setMessage("Đã xuất "+r.length+" lớp")}})}>Xuất bản sao SQLite</button><ManagedCandidateWorkbench/></section>
     <CoreCommandBar key={unifiedMode?"advanced-"+advancedMode:home?"home":activeId} commands={ribbonCommands}
       adaptivePalette keyboardScope="command-line" placeholder="Ctrl+K · Nhập mã lệnh hoặc tìm công cụ…"/>
-    <footer className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></footer>
+    <WorkbenchStatusRegion className="studio-status" role="status"><span>{message||(busy||projectBusy?"Đang xử lý hoặc biên tập…":opened?"Dự án đang mở":"Sẵn sàng · Không cần tài khoản")}</span><span className="studio-spacer"/>{!unifiedMode&&activeId&&mapStatus[activeId]&&<><span>{mapStatus[activeId]!.crs}</span>{mapStatus[activeId]!.lon!==undefined&&<span>{mapStatus[activeId]!.lon!.toFixed(6)}, {mapStatus[activeId]!.lat!.toFixed(6)}</span>}{mapStatus[activeId]!.zoom!==undefined&&<span>Z {mapStatus[activeId]!.zoom!.toFixed(1)}</span>}<span>Chọn {mapStatus[activeId]!.selection}</span><span>Snap {mapStatus[activeId]!.snap}</span>{mapStatus[activeId]!.job&&<span>{mapStatus[activeId]!.job}</span>}</>}<span>{unifiedMode?"Kho nâng cao":"GeoPackage"}</span></WorkbenchStatusRegion>
   </ProjectWorkbenchFrame>;
 }
 

@@ -1,4 +1,4 @@
-import type {ProcessingCapability, ProcessingRef, ProcessingRequest, ProcessingOp} from "./transport";
+import type {ProcessingCapability, ProcessingRef, ProcessingRequest, ProcessingOp} from "../../../frontend/src/platform/desktop";
 
 const requiresRight = new Set<ProcessingOp>(["clip", "intersect", "union", "spatial_join"]);
 const forbidsRight = new Set<ProcessingOp>(["buffer", "dissolve"]);

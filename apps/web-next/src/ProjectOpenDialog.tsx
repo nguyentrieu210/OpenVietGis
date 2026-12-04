@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type CSSProperties,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {HostedDialog} from "@openvietgis/ui-react";
-import {GisIcon} from "./GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import "./project-open.css";
 
 export type ProjectItem = {id:string; name:string};

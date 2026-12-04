@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
-import {AppearanceFields} from "../ui/AppearanceFields";
+import {AppearanceFields} from "@openvietgis/ui-react/preferences/appearance";
 import {cleanPreferences, type Preferences} from "@openvietgis/ui-react/preferences/model";
-import {resolveTheme} from "../ui/theme";
+import {resolveTheme} from "@openvietgis/ui-react/preferences/theme";
 type Appearance = Pick<Preferences, "theme" | "density">;
 const key="ovg:desktop:appearance:v1";
 export function cleanDesktopAppearance(value:unknown):Appearance{

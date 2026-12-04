@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {isLayoutResize,observeMapSize} from './map-resize';
+import {isLayoutResize,observeMapSize} from '@openvietgis/spatial-workspace/map-resize';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()});
 describe('single map resize scheduler',()=>{
  it('distinguishes resize events from camera movement',()=>{expect(isLayoutResize({ovgLayoutResize:true})).toBe(true);expect(isLayoutResize({type:'moveend'})).toBe(false);expect(isLayoutResize(null)).toBe(false)});

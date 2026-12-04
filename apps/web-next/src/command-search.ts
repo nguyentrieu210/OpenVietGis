@@ -1,1 +1,0 @@
-export * from "@openvietgis/ui-react/commands/discovery";

@@ -1,5 +1,6 @@
+import {ReadLifetime} from "../../../frontend/src/platform/read-lifecycle";
 import {useEffect, useState} from "react";
-import {desktop} from "./transport";
+import {desktop} from "../../../frontend/src/platform/desktop";
 
 // Each entry is the last FID returned before that page. Keep the cursors bound
 // to the filter and storage generation that produced them.
@@ -18,25 +19,25 @@ export function useLocalAttributePage(handle: string) {
     setRequest({after: ["0"], generation: ""});
   }
   useEffect(() => {
-    let cancelled = false;
+    const lifetime=new ReadLifetime();
     async function load() {
       try {
         if (new TextEncoder().encode(query).length > 128) throw Error("Từ khóa vượt quá 128 byte UTF-8.");
-        const result = await desktop.attributes(handle, request.after.at(-1)!, 100, query);
-        if (cancelled) return;
+        const result = await lifetime.read(()=>desktop.attributes(handle, request.after.at(-1)!, 100, query));
+        if (!lifetime.active) return;
         if (request.after.length > 1 && result.generation !== request.generation) {
           firstPage();
         } else {
           setReceipt({handle, request, page: result});
         }
       } catch (error) {
-        if (cancelled) return;
+        if (!lifetime.active) return;
         if (request.after.length > 1 && String(error) === "STALE_REVISION") firstPage();
         else setReceipt({handle, request, error: String(error)});
       }
     }
     const timer = window.setTimeout(() => void load(), query && request.after.length === 1 ? 150 : 0);
-    return () => {cancelled = true; window.clearTimeout(timer)};
+    return () => {lifetime.close(); window.clearTimeout(timer)};
   }, [handle, request, query]);
   return {
     query,

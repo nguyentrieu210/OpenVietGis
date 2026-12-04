@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { offlineAssets } from "./offline-assets.mjs";
 
-const dist = resolve("dist");
+const dist = resolve(process.argv[2]??"dist");
 const manifest = JSON.parse(await readFile(resolve(dist, ".vite/manifest.json"), "utf8"));
 const assetNames = [...offlineAssets(manifest),"/brand/ovg-mark.png"];
 for (const asset of assetNames) if (!(await stat(resolve(dist, asset.slice(1)))).isFile()) throw Error("Missing offline asset: "+asset);

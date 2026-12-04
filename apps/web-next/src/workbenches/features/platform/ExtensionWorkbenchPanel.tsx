@@ -8,9 +8,9 @@ import {
 } from "@openvietgis/client-sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { currentProtectedData, protectedQueryOptions } from "../../app/protected-query";
-import { FreshAccount } from "../auth/FreshAccount";
+import {SessionBoundary as FreshAccount} from "../../app/session/SessionBoundary";
 
 type Scope = { organizationId: string; projectId: string };
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Thao tác không thành công.";

@@ -2,7 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from "react";
 import * as ml from "../map-surface";
 import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
 import {Modal} from "../studio-ui";
-import {GisIcon} from "../GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import "./raster-workbench.css";
 import {validRaster,rasterDisplay,rasterPaint,defaultRasterDisplay,type RasterDisplay} from "./raster-contract";
 

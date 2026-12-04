@@ -4,7 +4,7 @@ import {getSpatialFeature,type ApiClient,type SpatialLayer} from "@openvietgis/c
 import type {Geometry} from "geojson";
 import {COMMENT_LAYER} from "./collaboration/gpu-collaboration";
 import {TASK_PIN_LAYER} from "./collaboration/gpu-task-pins";
-import {verifyReadContext,validFeatureIdentity} from "./spatial-snapshot-guard";
+import {verifyReadContext,validFeatureIdentity} from "../../frontend/src/platform/snapshot-guard";
 import type {LayerView} from "./LayerProperties";
 import {tileLayerPolicy} from "./tile-layer-policy";
 import {featureKey,type StudioRow} from "./studio-contract";

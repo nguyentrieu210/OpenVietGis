@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import type {PhotoGcpDraft} from "./transport";
+import type {PhotoGcpDraft} from "../../../frontend/src/platform/desktop";
 import {exampleReferenceTable as example,readMobileSurveyBook,readReferenceTable,validPhotoFrame,type PhotoReference} from "./photoSurveyBook";
 
 export default function PhotoReferenceTable({marks,epsg,datum,apply}:{marks:PhotoGcpDraft["marks"];epsg:string;datum:string;apply:(rows:PhotoReference[])=>void}){

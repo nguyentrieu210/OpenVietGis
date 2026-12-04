@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {sourceModules} from "../official-module-manifests";
+import {sourceModules} from "../../../frontend-lab/src/official-module-manifests";
 import {installed, loadPlugin} from "../official-module-registry";
 
 describe("official module discovery", () => {

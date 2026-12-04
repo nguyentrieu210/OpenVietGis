@@ -1,4 +1,4 @@
-import type {EditBody} from "../editing/edit-transaction";
+import type {EditBody} from "../../../frontend/src/platform/edit-transaction";
 import type {PluginV2Runtime} from "@openvietgis/client-sdk";
 type Obj=Record<string,unknown>;
 const record=(v:unknown):Obj|null=>v!==null&&typeof v==="object"&&!Array.isArray(v)?v as Obj:null;

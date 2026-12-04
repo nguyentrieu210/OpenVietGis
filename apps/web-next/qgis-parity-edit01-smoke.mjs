@@ -63,6 +63,9 @@ try{
  await page.keyboard.press("Control+k");
  await input.fill("POINT");await input.press("Enter");
  const pointTool=page.getByRole("button",{name:/POINT/}).first();await pointTool.waitFor();
+ // Wait for any closing command palette to relinquish modal focus.
+ // Space is intentionally denied while a blocking dialog is visible.
+ await page.waitForFunction(()=>![...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>!el.closest('[inert],[hidden],[aria-hidden="true"]')&&getComputedStyle(el).visibility!=="hidden"&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0));
  // Move keyboard focus from the command control to the map without cancelling the active tool.
  await canvas.focus();
  assert.equal(await canvas.evaluate(node=>node===document.activeElement),true,"map canvas should receive Space-pan input");
@@ -70,9 +73,16 @@ try{
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","Point digitizing tool should be active before Space");
  const panTool=page.getByRole("button",{name:/Di chuyển bản đồ/}).first();
  assert.equal(await panTool.getAttribute("aria-pressed"),"false","persistent Pan should be inactive before Space");
- await canvas.hover({position:{x:120,y:120}});await canvas.focus();await page.keyboard.down("Space");
+ // Use an actually mounted map and its persisted camera, not a mock pan.
+ const camera=()=>page.evaluate(()=>Object.keys(localStorage).filter(k=>k.endsWith(":camera")).map(k=>localStorage.getItem(k)).join("|"));
+ const r=await canvas.boundingBox();assert.ok(r);
+ const initial=await camera();
+ await page.mouse.move(r.x+r.width*.4,r.y+r.height*.4);await canvas.focus();await page.keyboard.down("Space");
  await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==="1");
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","temporary pan must not replace the active tool");
+ await page.mouse.move(r.x+r.width*.4+60,r.y+r.height*.4+30,{steps:8});
+ await page.waitForFunction(()=>document.body.dataset.ovgSpaceDragging==="1");
+ await page.waitForFunction(initial=>Object.keys(localStorage).filter(k=>k.endsWith(":camera")).map(k=>localStorage.getItem(k)).join("|")!==initial,initial);
  await page.keyboard.up("Space");
  await page.waitForFunction(()=>document.body.dataset.ovgSpacePan==null);
  assert.equal(await pointTool.getAttribute("aria-pressed"),"true","releasing Space must preserve the active digitizing tool");

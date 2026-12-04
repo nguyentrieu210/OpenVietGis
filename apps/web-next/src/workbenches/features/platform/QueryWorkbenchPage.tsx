@@ -6,9 +6,9 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { currentProtectedData, protectedQueryOptions } from "../../app/protected-query";
-import { FreshAccount } from "../auth/FreshAccount";
+import {SessionBoundary as FreshAccount} from "../../app/session/SessionBoundary";
 import { ProjectToolbar } from "./ProjectToolbar";
 import { availableOperators, buildQueryDefinition, type FilterRow, type QueryDefinition, type QueryOperator } from "./query-filters";
 

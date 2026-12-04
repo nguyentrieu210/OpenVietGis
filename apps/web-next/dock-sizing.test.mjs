@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {clampSize,separatorKeySize} from "./src/dock-sizing.ts";
+import {clampSize,separatorKeySize} from "../../packages/ui-react/src/workbench/dock-sizing.ts";
 test("dock respects narrow viewport even if configured minimum is larger",()=>{
  assert.equal(clampSize(400,220,156),156);
  assert.equal(clampSize(120,220,720),220);

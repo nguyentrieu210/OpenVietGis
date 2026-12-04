@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {vertices,moveVertex} from "./vertices";
+import {vertices,moveVertex} from "@openvietgis/spatial-workspace/vertices";
 describe("desktop XY vertex editor",()=>{
  it("moves both copies of closed ring start without mutating source",()=>{
   const g:GeoJSON.Polygon={type:"Polygon",coordinates:[[[0,0],[2,0],[2,2],[0,0]]]};

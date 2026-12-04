@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {nativeCad,type CadEditorStatus,type CadVersion,type PersistentAsset,type CadLink,type CadNavigation} from "./transport";
+import {nativeCad,type CadEditorStatus,type CadVersion,type PersistentAsset,type CadLink,type CadNavigation} from "../../../frontend/src/platform/desktop";
 import CadCanvasPanel from "./CadCanvasPanel";
 import CadPreviewPanel from "./CadPreviewPanel";
 import CadEnginePanel from "./CadEnginePanel";

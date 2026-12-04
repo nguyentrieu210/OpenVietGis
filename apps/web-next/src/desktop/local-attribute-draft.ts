@@ -1,4 +1,4 @@
-import type {AttributeField,Attributes} from "./transport";
+import type {AttributeField,Attributes} from "../../../frontend/src/platform/desktop";
 
 export type FieldDraft = {field:AttributeField;raw:string;nil:boolean};
 export type LocalAttributeDraft = {text:string;edits?:Map<string,FieldDraft>};

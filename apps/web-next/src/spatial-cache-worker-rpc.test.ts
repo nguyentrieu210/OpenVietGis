@@ -38,7 +38,7 @@ describe("spatial cache worker RPC bounds",()=>{
   vi.useFakeTimers();
   vi.stubGlobal("Worker",FakeWorker);
   vi.stubGlobal("window",{setTimeout,clearTimeout,indexedDB:undefined});
-  const storage=await import("./SpatialCacheStorage");
+  const storage=await import("../../frontend/src/platform/snapshot-storage");
   const clear=vi.spyOn(storage,"clearSpatialCache").mockResolvedValue(undefined);
   const {readCache,clearSpatialCache}=await import("./SpatialCache");
   const scope={account:"a",org:"o",project:"p"};

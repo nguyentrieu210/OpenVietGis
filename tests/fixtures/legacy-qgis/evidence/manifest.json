@@ -21,7 +21,7 @@
       "candidate_paths": [
         "apps/web-next/src/QgisWorkspace.tsx",
         "apps/web-next/spatial-mode-smoke.mjs",
-        "apps/web-next/src/qgis-workspace.css",
+        "packages/ui-react/src/workbench/styles/qgis-workspace.css",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
       "blocker": "Keyboard move to another row, float, redock, focus retention and reset tested in Chromium. Pointer drag, profile restore on every viewport and paired QGIS still need evidence."
@@ -71,9 +71,9 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/src/LiveApp.tsx",
-        "apps/web-next/src/DockLayout.tsx",
+        "packages/ui-react/src/workbench/chrome-preferences.ts",
         "apps/web-next/dock-sizing.test.mjs",
-        "apps/web-next/src/qgis-workspace.css"
+        "packages/ui-react/src/workbench/styles/qgis-workspace.css"
       ],
       "blocker": "Temporary map focus hides dock panels without unmounting them or mutating saved layout; auto exits for active editing and other blocked states. Existing fullscreen button. Floating bounds skip hidden zero-size geometry. Browser and QGIS layout/keyboard/selection restoration tests remain."
     },
@@ -110,10 +110,10 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/dock-sizing.test.mjs",
-        "apps/web-next/src/DockLayout.tsx",
+        "packages/ui-react/src/workbench/chrome-preferences.ts",
         "apps/web-next/workspace-preferences.test.mjs",
-        "apps/web-next/src/Splitter.tsx",
-        "apps/web-next/src/dock-sizing.ts"
+        "packages/ui-react/src/workbench/splitter.tsx",
+        "packages/ui-react/src/workbench/dock-sizing.ts"
       ],
       "blocker": "Pointer-ID scoped resize, cancel/blur/Escape/unmount cleanup, keyboard Home/End/fine step and ARIA values implemented; new tests written but not executed. Authenticated browser dock dragging, viewport and paired QGIS acceptance remain."
     },
@@ -122,7 +122,7 @@
       "task": "T020",
       "status": "partial",
       "candidate_paths": [
-        "apps/web-next/src/DockLayout.tsx",
+        "packages/ui-react/src/workbench/chrome-preferences.ts",
         "apps/web-next/workspace-preferences.test.mjs"
       ],
       "blocker": "Paired QGIS and authenticated browser acceptance not executed"
@@ -422,7 +422,7 @@
         "apps/web-next/src/QgisWorkspace.tsx",
         "apps/web-next/src/LiveApp.tsx",
         "apps/web-next/src/ProfessionalTools.tsx",
-        "apps/web-next/src/editing/edit-transaction.ts",
+        "apps/frontend/src/platform/edit-transaction.ts",
         "apps/web-next/src/editing/edit-transaction.test.ts"
       ],
       "blocker": "Actual typed attribute update, conflict, atomic rollback and revert pass; complete widget parity and QGIS pairing remain. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
@@ -496,7 +496,7 @@
       "task": "T053",
       "status": "partial",
       "candidate_paths": [
-        "apps/web-next/src/editing/digitizing.ts",
+        "packages/spatial-workspace/src/digitizing.ts",
         "apps/web-next/src/CoreMapTools.tsx",
         "apps/web-next/src/editing/digitizing.test.ts",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
@@ -513,7 +513,7 @@
         "apps/web-next/src/QgisWorkspace.tsx",
         "apps/web-next/src/ProfessionalTools.tsx",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs",
-        "apps/web-next/src/editing/edit-transaction.ts",
+        "apps/frontend/src/platform/edit-transaction.ts",
         "apps/web-next/src/editing/edit-transaction.test.ts"
       ],
       "blocker": "Actual Rust/PostGIS two distinct authorized editor sessions: one commits, second 409, exact replay and atomic rollback. Browser durable request recovery, complete topology and paired QGIS still missing. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
@@ -524,7 +524,7 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/src/LayerProperties.tsx",
-        "apps/web-next/src/editing/digitizing.ts",
+        "packages/spatial-workspace/src/digitizing.ts",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs",
         "packages/spatial-workspace/src/snap-math.ts",
         "apps/web-next/src/editing/digitizing.test.ts",
@@ -537,13 +537,13 @@
       "task": "T056",
       "status": "partial",
       "candidate_paths": [
-        "apps/web-next/src/editing/digitizing.ts",
+        "packages/spatial-workspace/src/digitizing.ts",
         "apps/web-next/src/editing/AdvancedEditor.tsx",
         "crates/ovg-storage/src/professional.rs",
         "apps/web-next/src/editing/topology-review.ts",
         "apps/web-next/src/editing/topology-review.test.ts",
         "apps/web-next/src/ProfessionalTools.tsx",
-        "apps/web-next/src/editing/advanced-geometry.ts",
+        "packages/spatial-workspace/src/advanced-geometry.ts",
         "apps/web-next/src/editing/advanced-geometry.test.ts",
         "crates/ovg-storage/src/editing/mod.rs",
         "apps/api-rust/src/editing.rs",
@@ -559,7 +559,7 @@
         "apps/web-next/src/editing/AdvancedEditor.tsx",
         "apps/api-rust/src/professional.rs",
         "apps/api-rust/src/editing.rs",
-        "apps/web-next/src/editing/advanced-geometry.ts",
+        "packages/spatial-workspace/src/advanced-geometry.ts",
         "apps/web-next/src/editing/advanced-geometry.test.ts"
       ],
       "blocker": "Authenticated split/merge; existing vertex editor now supports polygon holes, multipart member add/delete (preserves declared family) and endpoint-preserving forward path reshape, draft undo/redo and authoritative changeset/PostGIS validation. New tests not executed; unrestricted QGIS reshape, topology-aware segment noding and authenticated browser/QGIS acceptance remain. Atomic node insertion on exact matching edges (either direction), validated and bounded across the complete pinned source. No arbitrary intersection noding or cross-source topology; new regression tests not executed. 2026-12-03: this row's Python/browser evidence files were deleted with the legacy stack; earlier results quoted here cannot be rerun and no native replacement exists yet."
@@ -570,7 +570,7 @@
       "status": "partial",
       "candidate_paths": [
         "apps/web-next/src/CoreMapTools.tsx",
-        "apps/web-next/src/editing/digitizing.ts",
+        "packages/spatial-workspace/src/digitizing.ts",
         "apps/web-next/src/editing/digitizing.test.ts",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
@@ -591,7 +591,7 @@
       "task": "T060",
       "status": "partial",
       "candidate_paths": [
-        "apps/web-next/src/editing/digitizing.ts",
+        "packages/spatial-workspace/src/digitizing.ts",
         "apps/web-next/src/CoreMapTools.tsx",
         "apps/web-next/qgis-parity-keyboard-smoke.mjs"
       ],
@@ -1013,7 +1013,7 @@
         "apps/web-next/src/QgisWorkspace.tsx",
         "apps/web-next/src/studio-ui.tsx",
         "apps/web-next/src/CoreCommandBar.tsx",
-        "apps/web-next/src/qgis-workspace.css"
+        "packages/ui-react/src/workbench/styles/qgis-workspace.css"
       ],
       "blocker": "Modal focus containment, Shift+Tab wrap and Escape restore, keyboard toolbar/ribbon, visible focus and reduced-motion adjustments tested. No complete WCAG contrast/screen-reader/keyboard audit or paired QGIS acceptance."
     },

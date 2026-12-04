@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import type {Changeset,SpatialLayer} from "@openvietgis/client-sdk";
-import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./edit-transaction";
+import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "../../../frontend/src/platform/edit-transaction";
 const l={id:"l",source_id:"s",lifecycle:"active",source:{content_revision:"c",schema_revision:"s"},capabilities:[{name:"edit",available:true,actor_authorized:true}]} as unknown as SpatialLayer;
 const body:EditBody={base_content_revision:"c",base_schema_revision:"s",operation_id:"op",summary:"create",operations:[{op_type:"create",feature_id:"f"}]};
 const r={id:"r",source_id:"s",operation_id:"op",base_content_revision:"c",status:"committed",operation_count:1,resulting_content_revision:"d"} as Changeset;

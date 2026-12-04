@@ -1,8 +1,8 @@
-import {TableScroll} from "../ui/primitives";
+import {TableScroll} from "@openvietgis/ui-react/compat";
 import React,{useEffect,useState} from "react";
 import {ApiClient,ApiError,listResourceGrants,createResourceGrant,revokeResourceGrant,loadCsrfToken,updateOrganizationMembership,type CurrentUser,type MyOrganization,type Project,type ResourceGrant,type OrganizationMembership} from "@openvietgis/client-sdk";
 import {InviteTeam} from "../InviteFlow";
-import {GisIcon} from "../GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {AccessRules,MyAccess,type ScopeDraft} from "../AccessRules";
 import "../access-rules.css";
 const orgRoles:Record<string,string>={owner:"Chủ sở hữu",admin:"Quản trị viên",member:"Thành viên",guest:"Khách"};

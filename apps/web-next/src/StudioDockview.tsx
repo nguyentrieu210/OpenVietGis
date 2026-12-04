@@ -1,21 +1,23 @@
-import {createContext,useContext,useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
+import {Checkbox} from "@openvietgis/ui-react/arco";
+import type {DockLayout} from "@openvietgis/ui-react/workbench/chrome-preferences";
+import {useEffect,useRef,useState,type ReactNode,type ComponentProps} from "react";
 import {Workbench,layoutKey,saveLayout,readLayout,restoreVisibleLayout,portableLayout,resetPresetInPlace,type PanelSpec,type Scope} from "@openvietgis/ui-react/workbench";
+import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds,registerPanelContributions} from "@openvietgis/ui-react/workbench/panel-slots";
 import {Button,Input,Select} from "@openvietgis/ui-react/arco";
 import {PluginDockHost} from "./plugins/PluginWorkspace";
 import {ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
-import {apiClient} from "./workbenches/app/api";
-import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
+import {apiClient} from "../../frontend/src/platform/web";
+import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "@openvietgis/ui-react/workbench/catalog";
 import type {StudioDockContribution} from "./studio-contract";
-import "./studio-dockview.css";
+import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
-import {projectMapPanels} from "./project-map-panels";
+import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
 type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];
 type Slots=Record<Exclude<PanelId,'overview'>,ReactNode>;
 type Contribution={pluginId:string;panels:readonly StudioDockContribution[]};
-const SlotsContext=createContext<ReadonlyMap<string,ReactNode>>(new Map());
-const Slot=({api}:PanelProps)=>{const slots=useContext(SlotsContext);const content=slots.get(api.id);return <div className="ovg-studio-dock-slot" data-slot={api.id}>{api.id.startsWith("plugin:")?<PluginDockHost>{content}</PluginDockHost>:content}</div>};
+const Slot=({api}:PanelProps)=>{const content=useWorkbenchSlot(api.id);return <div className="ovg-studio-dock-slot" data-slot={api.id}>{api.id.startsWith("plugin:")?<PluginDockHost>{content}</PluginDockHost>:content}</div>};
 const corePanels:PanelSpec[]=[
  ...projectMapPanels(Slot,Slot,Slot),
  {id:"inspector",title:"Thông tin",render:Slot,placement:"right",initialWidth:300},
@@ -29,21 +31,10 @@ const corePanels:PanelSpec[]=[
  {id:"scene",title:"Các lớp 3D",render:Slot,placement:"right",initialWidth:300},
  {id:"overview",title:"Tổng quan không gian",render:Slot,placement:"right",initialWidth:280,readOnlyPopout:true}
 ];
-const validPart=/^[a-z][a-z0-9_-]{0,39}$/;
-const size=(n:number|undefined)=>typeof n==="number"&&Number.isFinite(n)&&n>=120&&n<=2000?n:undefined;
 export function studioDockPanels(contribution?:Contribution){
- const result:{spec:PanelSpec;content:ReactNode}[]=[];
- if(!contribution||!validPart.test(contribution.pluginId))return result;
- const seen=new Set<string>();
- for(const p of contribution.panels.slice(0,32)){
-  if(!validPart.test(p.id)||seen.has(p.id)||typeof p.title!=="string"||!p.title.trim()||p.title.length>160||!p.content)continue;
-  seen.add(p.id);
-  const placement=p.placement&&["left","right","below","within"].includes(p.placement)?p.placement:"right";
-  result.push({spec:{id:"plugin:"+contribution.pluginId+":"+p.id,title:p.title,render:Slot,placement,initialWidth:size(p.initialWidth)??380,initialHeight:size(p.initialHeight)},content:p.content});
- }
- return result;
+ return contribution?registerPanelContributions(contribution.pluginId,contribution.panels,Slot):[];
 }
-export default function StudioDockview({scope,slots,contribution,blocked,focus,mode="gis",serverScope,onAddComparison,canAddComparison=false,controlsHost,area}:{area?:MapArea;scope:Scope;slots:Slots;contribution?:Contribution;blocked:boolean;focus:boolean;mode?:"gis"|"cad"|"3d";serverScope?:{org:string;project:string};onAddComparison?:()=>void;canAddComparison?:boolean;controlsHost?:HTMLElement|null}){
+export default function StudioDockview({scope,slots,contribution,blocked,focus,mode="gis",serverScope,onAddComparison,canAddComparison=false,controlsHost,area,chromePreferences}:{chromePreferences?:{value:DockLayout;change:(patch:Partial<DockLayout>|null)=>void};area?:MapArea;scope:Scope;slots:Slots;contribution?:Contribution;blocked:boolean;focus:boolean;mode?:"gis"|"cad"|"3d";serverScope?:{org:string;project:string};onAddComparison?:()=>void;canAddComparison?:boolean;controlsHost?:HTMLElement|null}){
  const [api,setApi]=useState<Api|null>(null);
  const [catalog,setCatalog]=useState(()=>{try{return loadWorkspaceCatalog(localStorage,scope)}catch{return defaultWorkspaceCatalog(scope)}});
  const [name,setName]=useState(""),[notice,setNotice]=useState("");
@@ -57,7 +48,7 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
  const content=new Map<string,ReactNode>(Object.entries(slots));
  for(const p of dynamic)content.set(p.spec.id,p.content);
  if(overview)content.set("overview",<section className="ovg-dock-overview"><h3>Không gian làm việc</h3><p>{mode.toUpperCase()} · {catalog.entries.find(e=>e.id===catalog.active)?.name}</p><h4>Khung đang mở</h4><ul>{panels.filter(p=>p.id!=="overview"&&!!content.get(p.id)).map(p=><li key={p.id}>{p.title}</li>)}</ul><small>Chỉ đọc · không chứa dữ liệu đối tượng.</small></section>);
- const visible=panels.filter(p=>p.persistent||!!content.get(p.id)).map(p=>p.id);
+ const visible=visiblePanelIds(panels,content);
  useEffect(()=>{const map=api?.getPanel("map");if(!map)return;if(focus&&!map.api.isMaximized())map.api.maximize();else if(!focus&&map.api.isMaximized())map.api.exitMaximized()},[api,focus]);
  const locked=blocked||mode!=="gis"||focus||!api||windowBusy;
  guard.current=locked;
@@ -156,5 +147,5 @@ export default function StudioDockview({scope,slots,contribution,blocked,focus,m
   finally{cloudFlight.current=false;setCloudBusy(false)}
  };
 
- return <SlotsContext.Provider value={content}><div className="ovg-studio-dockview" data-testid="studio-dockview" data-context-area={area}><Workbench scope={scope} panels={panels} preset="map" locale="vi" compact controlsHost={controlsHost} onReady={readyApi} onSettledLayout={saveSettledLayout} persistLayout={false} managed locked={blocked||focus||mode==="cad"} browserPopoutUrl={("__TAURI__" in window||"__TAURI_INTERNALS__" in window||mode!=="gis")?undefined:new URL(import.meta.env.BASE_URL+"popout.html",location.origin).href} onWindowBusy={setWindowBusy} canReset={()=>!blocked&&mode==="gis"&&!focus&&window.confirm("Khôi phục bố cục mặc định? Dữ liệu và trạng thái tài liệu được giữ nguyên.")} visiblePanels={visible}>{onAddComparison&&<Button disabled={locked||!canAddComparison} onClick={onAddComparison}>Thêm bản đồ</Button>}<Button disabled={locked} aria-pressed={overview} onClick={()=>setOverview(v=>!v)}>Tổng quan</Button><details className="ovg-workspace-presets"><summary>Không gian làm việc</summary><div className="ovg-workspace-presets-body"><label>Bố cục<Select aria-label="Bố cục đã lưu" disabled={locked} value={catalog.active} onChange={change} options={catalog.entries.map(e=>({value:e.id,label:e.name}))}/></label><label>Tên bố cục<Input aria-label="Tên bố cục" disabled={locked} value={name} maxLength={80} onChange={setName}/></label><div><Button disabled={locked||!name.trim()} onClick={()=>create(false)}>Tạo mới</Button><Button disabled={locked||!name.trim()} onClick={()=>create(true)}>Nhân bản</Button><Button disabled={locked||!name.trim()} onClick={rename}>Đổi tên</Button><Button disabled={locked||catalog.active===scope.workspace} onClick={remove}>Xóa bố cục</Button><Button disabled={locked} onClick={exportFile}>Xuất JSON</Button><Button disabled={locked} onClick={()=>importInput.current?.click()}>Nhập JSON</Button>{serverScope&&<><Button disabled={locked||cloudBusy} onClick={()=>void sync(true)}>Lưu máy chủ</Button><Button disabled={locked||cloudBusy} onClick={()=>void sync(false)}>Tải từ máy chủ</Button></>}<input hidden ref={importInput} type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void importFile(file)}}/></div>{notice&&<small role="status">{notice}</small>}<small>Bố cục lưu cục bộ. Có thể đồng bộ thủ công một bản Core lên máy chủ. Chuyển bố cục giữ nguyên renderer, camera, selection và bản nháp của tài liệu đang mở.</small></div></details></Workbench></div></SlotsContext.Provider>;
+ return <WorkbenchSlots content={content}><div className="ovg-studio-dockview" data-testid="studio-dockview" data-context-area={area}><Workbench scope={scope} panels={panels} preset="map" locale="vi" compact controlsHost={controlsHost} onReady={readyApi} onSettledLayout={saveSettledLayout} persistLayout={false} managed locked={blocked||focus||mode==="cad"} browserPopoutUrl={("__TAURI__" in window||"__TAURI_INTERNALS__" in window||mode!=="gis")?undefined:new URL(import.meta.env.BASE_URL+"popout.html",location.origin).href} onWindowBusy={setWindowBusy} canReset={()=>!blocked&&mode==="gis"&&!focus&&window.confirm("Khôi phục bố cục mặc định? Dữ liệu và trạng thái tài liệu được giữ nguyên.")} visiblePanels={visible}>{onAddComparison&&<Button disabled={locked||!canAddComparison} onClick={onAddComparison}>Thêm bản đồ</Button>}<Button disabled={locked} aria-pressed={overview} onClick={()=>setOverview(v=>!v)}>Tổng quan</Button>{chromePreferences&&<details className="ovg-workspace-presets"><summary>Thanh công cụ</summary><div className="ovg-workspace-presets-body"><Checkbox checked={chromePreferences.value.ribbon} onChange={ribbon=>chromePreferences.change({ribbon})}>Thanh menu</Checkbox><Checkbox checked={chromePreferences.value.tools} onChange={tools=>chromePreferences.change({tools})}>Thanh công cụ</Checkbox><label>Cỡ biểu tượng<Select aria-label="Cỡ biểu tượng" value={chromePreferences.value.icons} onChange={icons=>chromePreferences.change({icons})} options={[{value:"small",label:"Nhỏ"},{value:"medium",label:"Vừa"},{value:"large",label:"Lớn"}]}/></label><Button onClick={()=>chromePreferences.change({ribbon:true,tools:true,icons:"medium"})}>Khôi phục thanh công cụ</Button></div></details>}<details className="ovg-workspace-presets"><summary>Không gian làm việc</summary><div className="ovg-workspace-presets-body"><label>Bố cục<Select aria-label="Bố cục đã lưu" disabled={locked} value={catalog.active} onChange={change} options={catalog.entries.map(e=>({value:e.id,label:e.name}))}/></label><label>Tên bố cục<Input aria-label="Tên bố cục" disabled={locked} value={name} maxLength={80} onChange={setName}/></label><div><Button disabled={locked||!name.trim()} onClick={()=>create(false)}>Tạo mới</Button><Button disabled={locked||!name.trim()} onClick={()=>create(true)}>Nhân bản</Button><Button disabled={locked||!name.trim()} onClick={rename}>Đổi tên</Button><Button disabled={locked||catalog.active===scope.workspace} onClick={remove}>Xóa bố cục</Button><Button disabled={locked} onClick={exportFile}>Xuất JSON</Button><Button disabled={locked} onClick={()=>importInput.current?.click()}>Nhập JSON</Button>{serverScope&&<><Button disabled={locked||cloudBusy} onClick={()=>void sync(true)}>Lưu máy chủ</Button><Button disabled={locked||cloudBusy} onClick={()=>void sync(false)}>Tải từ máy chủ</Button></>}<input hidden ref={importInput} type="file" accept=".json,application/json" onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)void importFile(file)}}/></div>{notice&&<small role="status">{notice}</small>}<small>Bố cục lưu cục bộ. Có thể đồng bộ thủ công một bản Core lên máy chủ. Chuyển bố cục giữ nguyên renderer, camera, selection và bản nháp của tài liệu đang mở.</small></div></details></Workbench></div></WorkbenchSlots>;
 }

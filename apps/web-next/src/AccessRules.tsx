@@ -1,8 +1,8 @@
-import {TableScroll} from "./ui/primitives";
+import {TableScroll} from "@openvietgis/ui-react/compat";
 import {uiConfirm} from "./ui-dialog";
 import React,{useEffect,useState} from "react";
 import {ApiClient,ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
-import {GisIcon} from "./GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 export type ScopeDraft={layerId?:string;ids?:string[];bounds?:[number,number,number,number]};
 type Action="read"|"create"|"geometry"|"attributes"|"delete"|"export"|"approve";
 const actions:Record<Action,string>={read:"Xem dữ liệu",create:"Tạo đối tượng",geometry:"Sửa hình học",attributes:"Sửa thuộc tính",delete:"Xóa đối tượng",export:"Xuất dữ liệu",approve:"Duyệt thay đổi"};

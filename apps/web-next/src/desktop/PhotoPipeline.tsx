@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState,useId} from "react";
-import {Button} from "../ui/primitives";
+import {Button} from "@openvietgis/ui-react/compat";
 import PhotoGcpEditor,{type PhotoMarkReview} from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoAccuracyReport from "./PhotoAccuracyReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
-import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "./transport";
+import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../../../frontend/src/platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
 const defaultGrid={origin_x:"",origin_y:"",gsd:"0.05",width:"1000",height:"1000",min_coverage:"0.5"};
 type PhotoCapabilities=Capabilities&{photo_sparse_reason?:string|null;photo_dense_reason?:string|null};

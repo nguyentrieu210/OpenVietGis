@@ -1,6 +1,6 @@
 import {useRef,useState,type ReactNode} from "react";
-import {Button} from "../ui/primitives";
-import type {PhotoAlignmentReceipt,PhotoSparseReceipt} from "./transport";
+import {Button} from "@openvietgis/ui-react/compat";
+import type {PhotoAlignmentReceipt,PhotoSparseReceipt} from "../../../frontend/src/platform/desktop";
 
 function exportQualityReport(model:PhotoSparseReceipt,alignment:PhotoAlignmentReceipt) {
  const {job_id,sparse_id,model_sha256,epsg,vertical_datum,control_count,check_count,
