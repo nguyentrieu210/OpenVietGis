@@ -1,11 +1,1 @@
-/** Small session-only checkpoint for an unsent point draft. No credentials or attributes. */
-export type PointCheckpoint={account:string;org:string;project:string;layer:string;source:string;feature:string;content:string;schema:string;point:[number,number];operation:string;saved:number};
-const PREFIX='ovg:point-draft:v1:',MAX_AGE=8*60*60*1000;
-const key=(a:string,o:string,p:string)=>PREFIX+JSON.stringify([a,o,p]);
-const string=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=512;
-export function validPointCheckpoint(x:unknown,a:string,o:string,p:string,now=Date.now()):x is PointCheckpoint{if(!x||typeof x!=='object')return false;const d=x as PointCheckpoint;return d.account===a&&d.org===o&&d.project===p&&[d.layer,d.source,d.feature,d.content,d.schema,d.operation].every(string)&&Number.isFinite(d.saved)&&d.saved<=now&&now-d.saved<=MAX_AGE&&Array.isArray(d.point)&&d.point.length===2&&d.point.every(Number.isFinite)&&Math.abs(d.point[0])<=180&&Math.abs(d.point[1])<=85.05112878}
-export function readPointCheckpoint(storage:Storage,a:string,o:string,p:string){try{const raw=storage.getItem(key(a,o,p));if(!raw)return null;const d:unknown=JSON.parse(raw);if(validPointCheckpoint(d,a,o,p))return d;storage.removeItem(key(a,o,p));return null}catch{return null}}
-export function writePointCheckpoint(storage:Storage,d:PointCheckpoint){try{if(!validPointCheckpoint(d,d.account,d.org,d.project))return false;storage.setItem(key(d.account,d.org,d.project),JSON.stringify(d));return true}catch{return false}}
-export function clearPointCheckpoint(storage:Storage,a:string,o:string,p:string){try{storage.removeItem(key(a,o,p))}catch{/* storage unavailable */}}
-export function clearAccountPointCheckpoints(storage:Storage,a:string){try{for(let i=storage.length-1;i>=0;i--){const k=storage.key(i);if(k?.startsWith(PREFIX)){try{if(JSON.parse(k.slice(PREFIX.length))[0]===a)storage.removeItem(k)}catch{/* ignore foreign key */}}}}catch{/* storage unavailable */}}
-export function checkpointMatches(d:PointCheckpoint,layer:{id:string;source_id:string;source:{content_revision:string;schema_revision:string}},feature:string){return d.layer===layer.id&&d.source===layer.source_id&&d.feature===feature&&d.content===layer.source.content_revision&&d.schema===layer.source.schema_revision}
+export * from "../../../frontend/src/platform/edit-recovery";

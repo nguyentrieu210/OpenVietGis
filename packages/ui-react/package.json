@@ -48,7 +48,9 @@
     "./preferences/theme": "./src/preferences/theme.ts",
     "./preferences/appearance": "./src/preferences/appearance.tsx",
     "./workbench/account": "./src/workbench/account.tsx",
-    "./workbench/chrome-preferences": "./src/workbench/chrome-preferences.ts"
+    "./workbench/chrome-preferences": "./src/workbench/chrome-preferences.ts",
+    "./experimental/toolbar": "./src/experimental/toolbar.tsx",
+    "./experimental/menubar": "./src/experimental/menubar.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

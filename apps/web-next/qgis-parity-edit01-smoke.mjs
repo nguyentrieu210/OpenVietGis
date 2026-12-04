@@ -63,6 +63,9 @@ try{
  await page.keyboard.press("Control+k");
  await input.fill("POINT");await input.press("Enter");
  const pointTool=page.getByRole("button",{name:/POINT/}).first();await pointTool.waitFor();
+ // Wait for any closing command palette to relinquish modal focus.
+ // Space is intentionally denied while a blocking dialog is visible.
+ await page.waitForFunction(()=>![...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>!el.closest('[inert],[hidden],[aria-hidden="true"]')&&getComputedStyle(el).visibility!=="hidden"&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0));
  // Move keyboard focus from the command control to the map without cancelling the active tool.
  await canvas.focus();
  assert.equal(await canvas.evaluate(node=>node===document.activeElement),true,"map canvas should receive Space-pan input");

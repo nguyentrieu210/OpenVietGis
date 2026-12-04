@@ -2,8 +2,8 @@ import {acquireFeatureSetLease,releaseFeatureSetLease,getFeatureVersions,getEdit
 import {getSpatialLayer,type SpatialLayer} from "../../../../../packages/client-sdk/src/spatial";
 import {ApiError,type ApiClient} from "../../../../../packages/client-sdk/src/http";
 import {loadCsrfToken} from "../../../../../packages/client-sdk/src/auth";
-import {commitChangeset,listChangesets} from "../../../../../packages/client-sdk/src/platform";
-import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "../../../../web-next/src/editing/edit-transaction";
+import {listChangesets} from "../../../../../packages/client-sdk/src/platform";
+import {sameEditPin,commitVerifiedEdit,definitiveFirstRejection,type EditBody} from "../../../../web-next/src/editing/edit-transaction";
 import {beginJournal,finishJournal,journalEntries,matchJournalReceipt,type JournalScope} from "../../../../web-next/src/editing/transaction-journal";
 import {loadProcessingAccess} from "../processing/processing-access";
 import {versionOperations,type EditOperation} from "./edit-set";
@@ -53,7 +53,7 @@ export async function commitEditSet(client:ApiClient,scope:JournalScope,layer:Sp
     const intent={...scope,source,base:body.base_content_revision,operation:body.operation_id,count:ops.length,saved:Date.now()};
     beginJournal(localStorage,intent);
     try {
-      const receipt=verifyEditReceipt(await commitChangeset(client,org,project,source,body,token),source,body);
+      const receipt=await commitVerifiedEdit(client,org,project,source,body,token);
       if(!matchJournalReceipt(intent,receipt))throw Error("Biên nhận không khớp tài khoản.");
       finishJournal(localStorage,intent);
       return receipt;

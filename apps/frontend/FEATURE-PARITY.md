@@ -2,7 +2,9 @@
 
 Mốc frontend `d0ddac0a76d7157788025dca64d8f246527b6b56`, base `3705b439e21eb343d359c77934f950d10ca8de5c`. Cây [frontend cũ](../web-next/src) có 538 tệp ở Git tree `26fed759af3984a814d09a3eec1d6ead6cd54a04`. Các dòng dưới đối chiếu đường gọi từ giao diện cho từng nhóm nghiệp vụ. Tệp test, demo và trang có trong cây nguồn nhưng chưa nối vào entry không được tính là tính năng đang chạy.
 
-[Entry DEV](src/main.tsx) mở [ProjectDesk](src/ProjectDesk.tsx), sau đó [ProjectCanvas](src/ProjectCanvas.tsx). Có 6 panel GIS tích hợp, 8 panel processing, 6 panel collaboration và 5 panel platform. Các tab cơ sở như map, browser và layers thuộc shell. [UnifiedWorkspace của frontend-lab](../frontend-lab/src/UnifiedWorkspace.tsx) từng nạp `LiveApp.Tenant`.
+**Lưu ý hiện trạng:** tài liệu bên dưới ghi nhận thử nghiệm lịch sử, không phải runtime đang phát hành. Entry chính thức dùng LiveApp.Tenant và Workbench chung; ProjectDesk và các adapter experimental không được nạp vào production bundle.
+
+Entry DEV tại snapshot lịch sử mở [ProjectDesk](src/ProjectDesk.tsx), sau đó [ProjectCanvas](src/ProjectCanvas.tsx). Có 6 panel GIS tích hợp, 8 panel processing, 6 panel collaboration và 5 panel platform. Các tab cơ sở như map, browser và layers thuộc shell. [UnifiedWorkspace của frontend-lab](../frontend-lab/src/UnifiedWorkspace.tsx) từng nạp `LiveApp.Tenant`.
 
 ## Đợt chức năng tiếp theo trên checkpoint ccd7cd8b
 

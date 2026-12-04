@@ -3,7 +3,7 @@ import type {WorkbenchLayer} from "../../WorkbenchLayerTree";
 import {projectApiPath} from "../../../../../packages/client-sdk/src/http";
 import {loadCsrfToken} from "../../project-data";
 import {getSpatialFeature} from "../../../../../packages/client-sdk/src/spatial";
-import {draftError,parseSketchPoints,validXY} from "../../../../web-next/src/editing/digitizing";
+import {sketchGeometry,draftError,parseSketchPoints,validXY} from "../../../../web-next/src/editing/digitizing";
 import {freshHistory,recordDraft,redoDraft,undoDraft} from "../../../../web-next/src/editing/sketch-history";
 import {validateForm,formValues} from "../../../../web-next/src/attributes/attribute-form-layout";
 import {AttributeFormFields} from "../../../../web-next/src/attributes/AttributeFormFields";
@@ -109,12 +109,9 @@ export function GeometryOperations({entry,compact=false}:{entry:WorkbenchLayer;c
     if(action==="create") {
       const points=parseSketchPoints(coords);
       if(!points?.length || points.length>2000 || (family==="Point" && points.length!==1))throw Error("Kiểm tra tọa độ XY EPSG:4326 (tối đa 2.000 đỉnh).");
-      if(family==="Point")geometry={type:"Point",coordinates:points[0]!};
-      else if(family==="LineString")geometry={type:"LineString",coordinates:points};
-      else {
-        const a=points[0]!,b=points[points.length-1]!;
-        geometry={type:"Polygon",coordinates:[a[0]===b[0] && a[1]===b[1]?points:[...points,a]]};
-      }
+      const shape=sketchGeometry(family==="Point"?"point":family==="LineString"?"line":"polygon",points);
+      if(!shape||shape.type==="GeometryCollection")throw Error("Chưa đủ điểm để hoàn tất.");
+      geometry=shape;
       geometries([geometry]);
       const {properties,errors}=validateForm(layer.source.schema.fields,values);
       if(Object.keys(errors).length)throw Error(Object.values(errors).join(" · "));

@@ -20,7 +20,16 @@
     "./tiles3d": "./src/tiles3d.ts",
     "./snap-math": "./src/snap-math.ts",
     "./survey-math": "./src/survey-math.ts",
-    "./terrain-analysis": "./src/terrain-analysis.ts"
+    "./terrain-analysis": "./src/terrain-analysis.ts",
+    "./digitizing": "./src/digitizing.ts",
+    "./advanced-geometry": "./src/advanced-geometry.ts",
+    "./sketch-history": "./src/sketch-history.ts",
+    "./canonicalSnap": "./src/canonicalSnap.ts",
+    "./edit-session": "./src/edit-session.ts",
+    "./map-selection": "./src/map-selection.ts",
+    "./map-resize": "./src/map-resize.ts",
+    "./space-pan": "./src/space-pan.ts",
+    "./gesture-cancellation": "./src/gesture-cancellation.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

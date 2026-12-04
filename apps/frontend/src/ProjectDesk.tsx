@@ -1,8 +1,9 @@
+// Retired experimental shell: canonical entry uses LiveApp.Tenant.
 import {lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
 import {Button, Input, Modal} from "@openvietgis/ui-react/arco";
 import {CommandPalette, commandSpec, type CatalogCommandId, type CommandContext} from "@openvietgis/ui-react/commands";
-import {WorkbenchToolbar, type ToolbarGroup} from "@openvietgis/ui-react/toolbar";
-import {WorkbenchMenuBar, type WorkbenchMenuEntry} from "@openvietgis/ui-react/menubar";
+import {WorkbenchToolbar, type ToolbarGroup} from "@openvietgis/ui-react/experimental/toolbar";
+import {WorkbenchMenuBar, type WorkbenchMenuEntry} from "@openvietgis/ui-react/experimental/menubar";
 import {WorkbenchStatusBar} from "@openvietgis/ui-react/statusbar";
 import type {WorkbenchFeaturePanel, WorkbenchPanelRequest} from "./feature-panels";
 import {useDeskCommands} from "./features/platform/desk-commands";

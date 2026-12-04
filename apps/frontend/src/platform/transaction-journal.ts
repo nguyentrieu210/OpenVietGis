@@ -1,0 +1,12 @@
+/** Store only request identity, not geometry, attributes, or credentials. */
+export type JournalScope={account:string;org:string;project:string};
+export type JournalEntry=JournalScope&{source:string;operation:string;base:string;count:number;target?:string;saved:number};
+export type JournalCallbacks={begin:(source:string,operation:string,base:string,count:number,target?:string)=>void;finish:(source:string,operation:string)=>void};
+const PREFIX='ovg:edit-journal:v1:';
+const key=(e:JournalEntry)=>PREFIX+JSON.stringify([e.account,e.org,e.project,e.source,e.operation]);
+const text=(s:unknown):s is string=>typeof s==='string'&&s.length>0&&s.length<=512;
+export function validJournal(e:unknown):e is JournalEntry{if(!e||typeof e!=='object')return false;const j=e as JournalEntry;return [j.account,j.org,j.project,j.source,j.operation,j.base].every(text)&&Number.isSafeInteger(j.count)&&j.count>0&&Number.isFinite(j.saved)&&(j.target===undefined||text(j.target))}
+export function journalEntries(storage:Storage,scope:JournalScope){const out:JournalEntry[]=[];for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(PREFIX))continue;try{const e:unknown=JSON.parse(storage.getItem(k)??'null');if(validJournal(e)&&key(e)===k&&e.account===scope.account&&e.org===scope.org&&e.project===scope.project)out.push(e)}catch{/* ignore corrupt entry */}}return out.sort((a,b)=>a.saved-b.saved)}
+export function beginJournal(storage:Storage,e:JournalEntry){if(!validJournal(e))throw Error('Nhật ký giao dịch không hợp lệ.');const k=key(e),raw=storage.getItem(k);if(raw){const old:unknown=JSON.parse(raw);if(!validJournal(old)||old.base!==e.base||old.count!==e.count||old.target!==e.target)throw Error('Mã giao dịch đã có nhật ký khác.');return}storage.setItem(k,JSON.stringify(e));if(storage.getItem(k)===null)throw Error('Không thể xác nhận lưu nhật ký giao dịch.');}
+export function finishJournal(storage:Storage,e:JournalEntry){storage.removeItem(key(e))}
+export function matchJournalReceipt(e:JournalEntry,r:{id?:string;actor_id?:string;source_id?:string;operation_id?:string;base_content_revision?:string;resulting_content_revision?:string;status?:string;operation_count?:number;reverted_from_changeset_id?:string|null}){return !!r.id&&r.actor_id===e.account&&r.source_id===e.source&&r.operation_id===e.operation&&r.base_content_revision===e.base&&!!r.resulting_content_revision&&r.status==='committed'&&r.operation_count===e.count&&(r.reverted_from_changeset_id??undefined)===e.target}

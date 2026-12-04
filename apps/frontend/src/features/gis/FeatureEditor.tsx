@@ -2,11 +2,11 @@ import {useContext, useEffect, useRef, useState} from "react";
 import {getCurrentUser, loadCsrfToken} from "../../../../../packages/client-sdk/src/auth";
 import {ApiError} from "../../../../../packages/client-sdk/src/http";
 import {acquireFeatureLease, releaseFeatureLease, getFeatureVersions, getEditingCapabilities} from "../../../../../packages/client-sdk/src/collaboration-lifecycle";
-import {commitChangeset, listChangesets} from "../../../../../packages/client-sdk/src/platform";
+import { listChangesets} from "../../../../../packages/client-sdk/src/platform";
 import {getSpatialFeature, type SpatialFeature} from "../../../../../packages/client-sdk/src/spatial";
 import {validFeatureIdentity, verifyReadContext} from "../../../../web-next/src/spatial-snapshot-guard";
 import {beginJournal, finishJournal, journalEntries, matchJournalReceipt, type JournalEntry} from "../../../../web-next/src/editing/transaction-journal";
-import {definitiveFirstRejection, verifyEditReceipt, type EditBody} from "../../../../web-next/src/editing/edit-transaction";
+import {definitiveFirstRejection, commitVerifiedEdit, type EditBody} from "../../../../web-next/src/editing/edit-transaction";
 import {draftError, parseXY} from "../../../../web-next/src/editing/digitizing";
 import {freshHistory} from "../../../../web-next/src/editing/sketch-history";
 import type {StudioRow} from "../../../../web-next/src/studio-contract";
@@ -133,7 +133,7 @@ function FeatureDetail({entry, fid,compact}: {entry: WorkbenchLayer; fid: string
           ...(shapeChanged && "coordinates" in shape && {geometry:{type:shape.type,coordinates:shape.coordinates}})}]};
       const intent={...scope,source:source.id,operation:body.operation_id,base:d.content,count:1,saved:Date.now()};
       beginJournal(localStorage,intent);journal=intent;
-      const receipt=verifyEditReceipt(await commitChangeset(client,org,pid,source.id,body,token),source.id,body);
+      const receipt=await commitVerifiedEdit(client,org,pid,source.id,body,token);
       if(!matchJournalReceipt(intent,receipt))throw Error("Biên nhận không khớp tài khoản.");
       finishJournal(localStorage,intent);setEditDraft(null);setMessage("Đã ghi changeset "+receipt.id);refreshLayers();
     }catch(e){

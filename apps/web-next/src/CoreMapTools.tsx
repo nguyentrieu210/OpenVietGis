@@ -4,28 +4,28 @@ import {attachGestureCancellation} from "./gesture-cancellation";
 import React,{useEffect,useMemo,useRef,useState,type RefObject} from "react";
 import * as ml from "./map-surface";
 import type {Feature,FeatureCollection,Geometry} from "geojson";
-import {ApiClient,ApiError,getMap,saveMap,listMapHistory,getMapDisplayExtent,renameSpatialLayer,retireSpatialLayer,commitChangeset,loadCsrfToken,listChangesets,revertChangeset,type Changeset,type ProjectMap,type MapHistoryPage,type SaveMapInput,type MapStyle,type SpatialLayer} from "@openvietgis/client-sdk";
+import {ApiClient,ApiError,getMap,saveMap,listMapHistory,getMapDisplayExtent,renameSpatialLayer,retireSpatialLayer,loadCsrfToken,listChangesets,revertChangeset,type Changeset,type ProjectMap,type MapHistoryPage,type SaveMapInput,type MapStyle,type SpatialLayer} from "@openvietgis/client-sdk";
 import type {StudioData,StudioRow} from "./studio-contract";
 import type {CoreCommand} from "./CoreCommandBar";
 import {Modal} from "./studio-ui";
 import {EditHistoryDetails} from "./editing/EditHistoryDetails";
 import {LayerProperties,WorkspaceSettings,emptyLayerView,cleanLayerView,snapCoordinate,snapLabel,type WorkspacePrefs,type LayerView} from "./LayerProperties";
 import type {WorkbenchId} from "./workbench-contract";
-import {sameEditPin,verifyEditReceipt,definitiveFirstRejection,type EditBody} from "./editing/edit-transaction";
+import {sameEditPin,commitVerifiedEdit,definitiveFirstRejection,type EditBody} from "./editing/edit-transaction";
 import {attributeValue,fieldKey} from "./editing/AdvancedEditor";
 import {useRelationRules} from "./attributes/RelationValuePicker";
 import {AttributeFormFields} from "./attributes/AttributeFormFields";
 type XY=[number,number];
-type SketchMode="distance"|"area"|"point"|"line"|"polygon";
+
 const defaultStyle=(color:string):MapStyle=>({color,opacity:.24,width:2,radius:5});
-import {validXY,parseXY,parseSketchPoints,orthoPoint,draftError,lockedSegment,hasSegmentLock,sphericalInverse,type SegmentLock} from "./editing/digitizing";
+import {sketchGeometry,type SketchMode,validXY,parseXY,parseSketchPoints,orthoPoint,draftError,lockedSegment,hasSegmentLock,sphericalInverse,type SegmentLock} from "./editing/digitizing";
 const geometryKind=(mode:SketchMode)=>mode==="point"?"Point":mode==="line"?"LineString":"Polygon";
 const isDrawing=(m:SketchMode|null)=>m==="point"||m==="line"||m==="polygon";
 function length(points:XY[]){return points.slice(1).reduce((sum,p,i)=>sum+new ml.LngLat(...points[i]).distanceTo(new ml.LngLat(...p)),0)}
 function area(points:XY[]){if(points.length<3)return 0;const rad=Math.PI/180,R=6371008.8;let total=0;for(let i=0;i<points.length;i++){const a=points[i],b=points[(i+1)%points.length];let d=(b[0]-a[0])*rad;if(d>Math.PI)d-=2*Math.PI;if(d< -Math.PI)d+=2*Math.PI;total+=d*(Math.sin(a[1]*rad)+Math.sin(b[1]*rad))}return Math.abs(total)*R*R/2}
 function formatDistance(n:number){return n>=1000?(n/1000).toFixed(3)+" km":n.toFixed(2)+" m"}
 function formatArea(n:number){return n>=10000?(n/10000).toFixed(3)+" ha":n.toFixed(2)+" m²"}
-function sketchGeometry(mode:SketchMode,points:XY[]):Geometry|null{if(mode==="point")return points[0]?{type:"Point",coordinates:points[0]}:null;if(mode==="line"||mode==="distance")return points.length>=2?{type:"LineString",coordinates:points}:null;return points.length>=3?{type:"Polygon",coordinates:[points[0]![0]===points.at(-1)![0]&&points[0]![1]===points.at(-1)![1]?points:[...points,points[0]!]]}:null}
+
 type Host={journal?:JournalCallbacks;formScope?:string;client:ApiClient;org:string;pid:string;data:StudioData;row:StudioRow|undefined;map:RefObject<ml.Map|null>;ready:boolean;enabled?:boolean;busy:boolean;editing:boolean;hidden:Set<string>;setHidden:React.Dispatch<React.SetStateAction<Set<string>>>;select:(k:string)=>void;goto:(k:string)=>void;action:(f:()=>Promise<void>)=>Promise<void>;fail:(e:unknown)=>void;notify:(s:string)=>void;refresh:()=>void;openLayer:()=>void;toggleTable:()=>void;openManager:()=>void;fallbackColor:(l:SpatialLayer)=>string;startMove:()=>void;preserveView:()=>void;hasLocalCamera?:()=>boolean;geometryLookup:(key:string)=>Geometry|undefined;workspace:WorkspacePrefs;ortho?:boolean;updatePrefs:(patch:Partial<WorkspacePrefs>)=>void};
 export function useCoreMapTools(h:Host){
  const {client,org,pid,data,row,map,ready,busy,editing,hidden,setHidden,action,fail,refresh,notify}=h;
@@ -136,11 +136,11 @@ export function useCoreMapTools(h:Host){
   if(!d.locked&&import.meta.env.VITE_OVG_TERRA_DRAFT_VALIDATION==="1"&&(d.geometry.type==="LineString"||d.geometry.type==="Polygon")){const {validateTerraDraft}=await import("./TerraDraftValidation");validateTerraDraft(d.geometry)}
   const pending:EditBody=d.pending??{base_content_revision:d.layer.source.content_revision,base_schema_revision:d.layer.source.schema_revision,operation_id:d.operationId,summary:"Tạo đối tượng từ bản đồ",operations:[{op_type:"create",feature_id:d.featureId,geometry:d.geometry as unknown as Record<string,unknown>,properties:drawValues()}]};
   h.journal?.begin(d.layer.source_id,pending.operation_id,pending.base_content_revision,pending.operations.length);setDraw({...d,locked:true,pending});
-  try{const csrf=await loadCsrfToken(client);verifyEditReceipt(await commitChangeset(client,org,pid,d.layer.source_id,pending,csrf),d.layer.source_id,pending);h.journal?.finish(d.layer.source_id,pending.operation_id);setDraw(null);notify("Đã tạo đối tượng mới trong lớp "+d.layer.name);refresh()}
+  try{const csrf=await loadCsrfToken(client);await commitVerifiedEdit(client,org,pid,d.layer.source_id,pending,csrf);h.journal?.finish(d.layer.source_id,pending.operation_id);setDraw(null);notify("Đã tạo đối tượng mới trong lớp "+d.layer.name);refresh()}
   catch(e){if(e instanceof ApiError&&definitiveFirstRejection(e.status,d.locked)){h.journal?.finish(d.layer.source_id,pending.operation_id);setDraw({...d,locked:false,pending:undefined,operationId:crypto.randomUUID()})}throw e}
  })}
  const eraseSelected=()=>{if(!row||!authorized(row.layer))return;setErase({row,operationId:crypto.randomUUID(),locked:false})};
- function saveErase(){if(!erase||busy)return;const d=erase;void action(async()=>{if(!d.locked&&!authorized(d.row.layer))throw Error("Layer đã đổi phiên bản hoặc quyền; hủy và mở lại.");const s=d.row.layer.source,pending:EditBody={base_content_revision:s.content_revision,base_schema_revision:s.schema_revision,operation_id:d.operationId,summary:"Xóa đối tượng từ bản đồ",operations:[{op_type:"delete",feature_id:d.row.feature.feature_id}]};h.journal?.begin(d.row.layer.source_id,pending.operation_id,pending.base_content_revision,pending.operations.length);setErase({...d,locked:true});try{const csrf=await loadCsrfToken(client);verifyEditReceipt(await commitChangeset(client,org,pid,d.row.layer.source_id,pending,csrf),d.row.layer.source_id,pending);h.journal?.finish(d.row.layer.source_id,pending.operation_id);setErase(null);h.select("");refresh()}catch(e){if(e instanceof ApiError&&definitiveFirstRejection(e.status,d.locked)){h.journal?.finish(d.row.layer.source_id,pending.operation_id);setErase({...d,locked:false,operationId:crypto.randomUUID()})}throw e}})}
+ function saveErase(){if(!erase||busy)return;const d=erase;void action(async()=>{if(!d.locked&&!authorized(d.row.layer))throw Error("Layer đã đổi phiên bản hoặc quyền; hủy và mở lại.");const s=d.row.layer.source,pending:EditBody={base_content_revision:s.content_revision,base_schema_revision:s.schema_revision,operation_id:d.operationId,summary:"Xóa đối tượng từ bản đồ",operations:[{op_type:"delete",feature_id:d.row.feature.feature_id}]};h.journal?.begin(d.row.layer.source_id,pending.operation_id,pending.base_content_revision,pending.operations.length);setErase({...d,locked:true});try{const csrf=await loadCsrfToken(client);await commitVerifiedEdit(client,org,pid,d.row.layer.source_id,pending,csrf);h.journal?.finish(d.row.layer.source_id,pending.operation_id);setErase(null);h.select("");refresh()}catch(e){if(e instanceof ApiError&&definitiveFirstRejection(e.status,d.locked)){h.journal?.finish(d.row.layer.source_id,pending.operation_id);setErase({...d,locked:false,operationId:crypto.randomUUID()})}throw e}})}
  async function openEditHistory(kind:"undo"|"redo"|"history"){if(!activeLayer||data.restricted||disabled||!canWrite)return;const layer=activeLayer,operationId=crypto.randomUUID();setEditHistory({layer,kind,items:null,error:"",operationId,locked:false});try{const result=await listChangesets(client,org,pid,layer.source_id);setEditHistory(v=>v?.operationId===operationId?{...v,items:result.items}:v)}catch(e){setEditHistory(v=>v?.operationId===operationId?{...v,error:e instanceof Error?e.message:String(e)}:v)}}
  // History can open before the asynchronous post-commit layer refresh finishes.
  // Match against the live layer pin, never the captured pre-refresh object.
