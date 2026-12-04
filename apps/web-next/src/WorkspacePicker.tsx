@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {Button} from "@openvietgis/ui-react/arco";
-import {GisIcon} from "./GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {ProjectSwitcherButton} from "./ProjectWorkbenchFrame";
 import {hue,ProjectOpenDialog,type ProjectItem} from "./ProjectOpenDialog";
 

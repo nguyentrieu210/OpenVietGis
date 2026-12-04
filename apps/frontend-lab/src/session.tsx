@@ -1,6 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useRef,useState,type ReactNode} from "react";
 import {ApiError,getCurrentUser,loadCsrfToken,logout,logoutAllSessions,type CurrentUser} from "@openvietgis/client-sdk";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {reconcileSessionActor} from "../../web-next/src/session-actor";
 import {sessionTransition} from "./session-transition";
 type SessionState={status:"idle"|"checking"|"anonymous"|"active"|"unavailable"|"disabled";account:CurrentUser|null};

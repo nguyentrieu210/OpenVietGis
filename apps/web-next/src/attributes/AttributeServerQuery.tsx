@@ -1,7 +1,7 @@
-import {TableScroll} from "../ui/primitives";
+import {TableScroll} from "@openvietgis/ui-react/compat";
 import {collectQuerySelection,collectExpressionSelection,exportSelectedAttributes,collectSpatialSelection,combineQuerySelection,sameKeys,selectionLayerCurrent,QUERY_SELECTION_LIMIT,type QuerySelectionMode,type SpatialSelectionPredicate,type SpatialSelectionInput} from "../query-selection";
 import {parseExpression} from "../symbology/label-expr";
-import {parseSketchPoints,type XY} from "../editing/digitizing";
+import {parseSketchPoints,type XY} from "@openvietgis/spatial-workspace/digitizing";
 import {selectionPolygon} from "../query-selection";
 import React,{useEffect,useRef,useState} from "react";
 import type {LayerQueryResponse,SpatialLayer} from "@openvietgis/client-sdk";

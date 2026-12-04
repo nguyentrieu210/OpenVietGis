@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {validateDrawing,snapLocalPoint,hasUnsavedFields,previewGeometry} from './edit-session';
+import {validateDrawing,snapLocalPoint,hasUnsavedFields,previewGeometry} from '@openvietgis/spatial-workspace/edit-session';
 const project=(p:[number,number]):[number,number]=>[p[0]*100,p[1]*100];
 const unproject=(p:[number,number]):[number,number]=>[p[0]/100,p[1]/100];
 const f:GeoJSON.Feature={type:'Feature',id:'a',geometry:{type:'LineString',coordinates:[[0,0],[2,0]]},properties:{}};

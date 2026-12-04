@@ -1,4 +1,4 @@
-import {mapSelectionMode} from "./map-selection.ts";
+import {mapSelectionMode} from "@openvietgis/spatial-workspace/map-selection";
 /** One owner for the transient selection rectangle; never owns persisted selection. */
 export type ScreenPoint={x:number;y:number};
 export type SelectionGesture={start:ScreenPoint;end:ScreenPoint;add:boolean;remove:boolean};

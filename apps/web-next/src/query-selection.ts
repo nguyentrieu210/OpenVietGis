@@ -1,4 +1,4 @@
-import {draftError,validXY,type XY} from "./editing/digitizing";
+import {draftError,validXY,type XY} from "@openvietgis/spatial-workspace/digitizing";
 import {parseExpression,evaluateExpression} from "./symbology/label-expr";
 import {tableTsv,tsvCell} from "./attributes/table-columns";
 import type {LayerQueryResponse,SpatialLayer} from "@openvietgis/client-sdk";

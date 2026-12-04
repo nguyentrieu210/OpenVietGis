@@ -3,7 +3,7 @@ import {ApiError,cogoTraverse,listCadConversions,loadCsrfToken} from "@openvietg
 import {CadImport} from "../workbench-registry";
 
 // Spec 058: CAD tool as three QGIS-style tabs instead of one long page.
-import {apiClient as client} from "../workbenches/app/api";
+import {apiClient as client} from "../../../frontend/src/platform/web";
 type Tab="import"|"cogo"|"history";
 const DIRECTION:Record<string,string>={import:"Nhập",export:"Xuất"};
 const STATUS:Record<string,string>={completed:"Hoàn tất",succeeded:"Hoàn tất",failed:"Lỗi",pending:"Đang xử lý",running:"Đang xử lý"};

@@ -12,7 +12,7 @@ import {configureMapSurface} from "../map-surface";
 import {useCallback,useEffect,useRef,useState} from "react";
 import DesktopProject from "./DesktopProject";
 import UnifiedWorkbench,{type AdvancedMode} from "./UnifiedWorkbench";
-import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "./transport";
+import {desktop,localPlugins,type ConnectedStatus,type Capabilities,type Project,type Opened,type WorkspaceDisplay,type DetachedPayload} from "../../../frontend/src/platform/desktop";
 import "./desktop.css";
 import "./studio.css";
 import {StudioHome,STUDIO_COMMAND_EVENT,type StudioMode,type Command,type StudioDocumentActivity,type StudioDocumentLifecycle,type StudioMapStatus,readRecent,saveRecent} from "./StudioShell";

@@ -3,9 +3,9 @@ import {listProcessingAlgorithms,type ApiClient,type ProcessingAlgorithm} from "
 import {Input} from "@openvietgis/ui-react/arco";
 import {IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {commandDisabledReason,type CoreCommand} from "../CoreCommandBar";
-import {GisIcon} from "../GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {searchProcessingToolboxEntries,filterProcessingToolboxEntries,processingToolboxEntries,type ProcessingToolboxEntry} from "./processing-toolbox-registry";
-import {readCommandIds,recordRecent} from "../workspace-preferences";
+import {readCommandIds,recordRecent} from "@openvietgis/ui-react/workbench/preferences";
 import "./processing-toolbox.css";
 
 const groups=[["Phân tích","Xử lý không gian"],["CAD","Hình học / CAD"],["Biên tập","Biên tập dữ liệu"],["Đo đạc","Đo đạc"],["Layer","Quản lý dữ liệu"],["Xuất bản","Nhập, xuất và trình bày"]];

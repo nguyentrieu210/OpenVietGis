@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {prepareCesium3d} from "@openvietgis/spatial-workspace/cesium3d";
 import {footprint3d} from "@openvietgis/spatial-workspace/footprint3d";
 import type {SelectableFootprintEngine} from "@openvietgis/spatial-workspace/maplibre3d";
-import {unifiedAssets,type UnifiedAsset} from "./transport";
+import {unifiedAssets,type UnifiedAsset} from "../../../frontend/src/platform/desktop";
 import {localManifest,selectLocalTiles,loadLocalTiles} from "./localTiles";
 import {RenderScheduler} from "./resourceScheduler";
 export default function LocalTilesPanel({handle,revision,asset}:{handle:string;revision:string;asset:UnifiedAsset}){

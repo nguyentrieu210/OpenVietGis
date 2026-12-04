@@ -13,7 +13,7 @@ import "./styles.css";
 import "./pages.css";
 
 import {entryRoute} from "../../web-next/src/entry-route";
-import {useUITheme} from "../../web-next/src/ui/theme";
+import {useUITheme} from "@openvietgis/ui-react/preferences/theme";
 const LandingPage=lazy(()=>import("./LandingPage"));
 const Desktop=lazy(()=>import("../../web-next/src/desktop/DesktopEntry"));
 const Detached=lazy(()=>import("../../web-next/src/desktop/DesktopDetachedEntry"));

@@ -1,3 +1,4 @@
+import type * as GeoJSON from "geojson";
 // Coordinate editor for GeoJSON XY. Rings expose the closing coordinate once.
 export type Path=number[];
 export type Vertex={path:Path;xy:[number,number];closing?:Path};

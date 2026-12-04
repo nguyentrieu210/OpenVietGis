@@ -6,12 +6,12 @@ import {WorkbenchSlots,useWorkbenchSlot,visiblePanelIds,registerPanelContributio
 import {Button,Input,Select} from "@openvietgis/ui-react/arco";
 import {PluginDockHost} from "./plugins/PluginWorkspace";
 import {ApiError,loadCsrfToken} from "@openvietgis/client-sdk";
-import {apiClient} from "./workbenches/app/api";
-import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "./dock-workspaces";
+import {apiClient} from "../../frontend/src/platform/web";
+import {addWorkspace,renameWorkspace,selectWorkspace,deleteWorkspace,loadWorkspaceCatalog,saveWorkspaceCatalog,defaultWorkspaceCatalog,type WorkspaceCatalog} from "@openvietgis/ui-react/workbench/catalog";
 import type {StudioDockContribution} from "./studio-contract";
-import "./studio-dockview.css";
+import "@openvietgis/ui-react/workbench/styles/studio-dockview.css";
 import type {MapArea} from "./adaptive-workbench";
-import {projectMapPanels} from "./project-map-panels";
+import {projectMapPanels} from "@openvietgis/ui-react/workbench/project-panels";
 type PanelId="map"|"layers"|"inspector"|"attributes"|"comparison"|"comparison2"|"comparison3"|"temporal"|"processing"|"modeler"|"ai"|"scene"|"overview";
 type Api=Parameters<NonNullable<ComponentProps<typeof Workbench>["onReady"]>>[0];
 type PanelProps=Parameters<PanelSpec["render"]>[0];

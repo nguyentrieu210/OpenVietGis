@@ -6,7 +6,7 @@ import {createRoot} from "react-dom/client";
 import {ConfigProvider} from "@openvietgis/ui-react/arco";
 import {WorkbenchPanelBoundary} from "@openvietgis/ui-react/panel-boundary";
 import {enUS, viVN} from "@openvietgis/ui-react/arco-theme";
-import {useUITheme} from "./theme";
+import {useUITheme} from "@openvietgis/ui-react/preferences/theme";
 import {googleReturnPath} from "./account-api";
 import {GoogleReturn} from "./GoogleReturn";
 import {isRecoveryPath, RecoveryPage} from "./RecoveryPage";

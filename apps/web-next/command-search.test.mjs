@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {searchCommands,resolveCommand,normalizeCommand} from "./src/command-search.ts";
+import {searchCommands,resolveCommand,normalizeCommand} from "../../packages/ui-react/src/commands/discovery.ts";
 const commands=[{alias:"SAVE",label:"Lưu bản đồ",group:"Dự án"},{alias:"ERASE",label:"Xóa đối tượng",group:"Biên tập",disabled:true},{alias:"DIST",label:"Đo khoảng cách",group:"Hiển thị",hint:"distance"}];
 const aliases={DI:"DIST"};
 test("Vietnamese accents including capital Đ, English aliases and multiword discovery",()=>{

@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {attachSplitterPointerLifecycle} from './splitter-lifecycle';
+import {attachSplitterPointerLifecycle} from '@openvietgis/ui-react/workbench/splitter-lifecycle';
 const event=(type:string,props:Record<string,unknown>={})=>Object.assign(new Event(type,{cancelable:true}),props);
 function fixture(){const win=new EventTarget(),element=new EventTarget(),move=vi.fn(),finish=vi.fn();const session=attachSplitterPointerLifecycle(win as unknown as Window,element as unknown as HTMLElement,7,{move,finish});return {win,element,move,finish,session}}
 describe('splitter pointer lifecycle',()=>{

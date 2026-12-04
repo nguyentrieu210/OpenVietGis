@@ -1,4 +1,4 @@
-import {completeSnapshot,verifyReadContext,validFeatureIdentity} from "./spatial-snapshot-guard";
+import {completeSnapshot,verifyReadContext,validFeatureIdentity} from "../../frontend/src/platform/snapshot-guard";
 import {ApiError,getChangeset,getSpatialFeature,listChangesets,type ApiClient,type SpatialLayer} from "@openvietgis/client-sdk";
 import {featureKey,type StudioRow} from "./studio-contract";
 

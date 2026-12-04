@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
-import {PluginCatalog} from "../plugins/PluginCatalog";
-import {Actions,Button} from "../ui/primitives";
-import {localPlugins,type LocalPluginManifest} from "./transport";
+import {PluginCatalog} from "@openvietgis/ui-react/workbench/extension-catalog";
+import {Actions,Button} from "@openvietgis/ui-react/compat";
+import {localPlugins,type LocalPluginManifest} from "../../../frontend/src/platform/desktop";
 
 type Props={handle?:string;revision?:string;expanded?:boolean;onPick:()=>void};
 type Result={plugin:string;label:string;revision:string;data:unknown};

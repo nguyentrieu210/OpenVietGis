@@ -1,2 +1,0 @@
-/* Compatibility path. Shared WorkbenchFrame owns the application chrome. */
-@import "@openvietgis/ui-react/workbench/frame.css";

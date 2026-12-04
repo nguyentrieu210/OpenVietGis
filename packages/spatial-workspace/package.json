@@ -29,7 +29,10 @@
     "./map-selection": "./src/map-selection.ts",
     "./map-resize": "./src/map-resize.ts",
     "./space-pan": "./src/space-pan.ts",
-    "./gesture-cancellation": "./src/gesture-cancellation.ts"
+    "./gesture-cancellation": "./src/gesture-cancellation.ts",
+    "./geometry-edit-controller": "./src/geometry-edit-controller.ts",
+    "./use-geometry-edit-controller": "./src/use-geometry-edit-controller.ts",
+    "./vertices": "./src/vertices.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

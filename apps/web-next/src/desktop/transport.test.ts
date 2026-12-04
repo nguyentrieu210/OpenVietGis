@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {desktop} from "./transport";
+import {desktop} from "../../../frontend/src/platform/desktop";
 describe("desktop transport",()=>{
   afterEach(()=>vi.unstubAllGlobals());
   it("uses the allowlisted command and typed argument names",async()=>{

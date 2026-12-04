@@ -1,4 +1,4 @@
-import type {EngineEdit,EngineStep,GisCreate,NativeFrame,NativeHistoryNavigation} from "./transport";
+import type {EngineEdit,EngineStep,GisCreate,NativeFrame,NativeHistoryNavigation} from "../../../frontend/src/platform/desktop";
 
 export type CadXY=[number,number];
 export type CadBounds=[number,number,number,number];

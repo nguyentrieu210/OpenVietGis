@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {prepareCesium3d} from "@openvietgis/spatial-workspace/cesium3d";
 import {footprint3d} from "@openvietgis/spatial-workspace/footprint3d";
 import {parseStaticModel} from "@openvietgis/spatial-workspace/gltf";
-import {desktop} from "./transport";
+import {desktop} from "../../../frontend/src/platform/desktop";
 import type {SelectableFootprintEngine} from "@openvietgis/spatial-workspace/maplibre3d";
 
 export default function PhotoTerrainPanel({handle,productId}:{handle:string;productId:string}){

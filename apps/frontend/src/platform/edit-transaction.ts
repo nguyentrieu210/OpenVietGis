@@ -1,4 +1,4 @@
-import {commitChangeset,type Changeset} from "../../../../packages/client-sdk/src/platform";
+import type {commitChangeset,Changeset} from "../../../../packages/client-sdk/src/platform";
 import type {SpatialLayer} from "../../../../packages/client-sdk/src/spatial";
 export type EditBody=Parameters<typeof commitChangeset>[4];
 export function sameEditPin(current:SpatialLayer|undefined,base:SpatialLayer){
@@ -9,9 +9,3 @@ export function verifyEditReceipt(result:Changeset,source:string,body:EditBody){
  return result;
 }
 export function definitiveFirstRejection(status:number,alreadyUncertain:boolean){return !alreadyUncertain&&[400,403,404,409,422].includes(status)}
-
-/** One authoritative receipt check for online GIS edits. The caller retains
- * its own ACL/lease, journal, operation ID and unknown-outcome recovery. */
-export async function commitVerifiedEdit(...args:Parameters<typeof commitChangeset>){
- return verifyEditReceipt(await commitChangeset(...args),args[3],args[4]);
-}

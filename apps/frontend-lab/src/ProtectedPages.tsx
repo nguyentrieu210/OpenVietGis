@@ -5,7 +5,7 @@ import {IconApps,IconArrowRight,IconBook,IconCompass,IconHome,IconSettings,IconU
 import {createOrganization,createProject,listMyOrganizations,listProjects,listOrganizationMembers,getEffectivePermissions,type CurrentUser,type MyOrganization,type Project} from "@openvietgis/client-sdk";
 import {normalizeCommand} from "@openvietgis/ui-react/commands/discovery";
 import {defaults,type Preferences} from "@openvietgis/ui-react/preferences/model";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {Brand} from "./Brand";
 import {useSession} from "./session";
 import {CreateDialog} from "./CreateDialog";

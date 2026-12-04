@@ -1,6 +1,6 @@
-import {ScrollArea} from "../ui/primitives";
+import {ScrollArea} from "@openvietgis/ui-react/compat";
 import React,{createContext,useContext,useEffect,useRef,useState,type ReactNode} from "react";
-import {Splitter} from "../Splitter";
+import {Splitter} from "@openvietgis/ui-react/workbench/splitter";
 import type {PluginAction} from "./plugin-ui-registry";
 import "./plugin-workspace.css";
 type Side="right"|"left"|"float";

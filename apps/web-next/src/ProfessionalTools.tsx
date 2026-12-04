@@ -1,7 +1,8 @@
 import {calculateExact,summarizeAttributes,type AttributeRecord} from "./editing/precise-calculation";
 import {loadAttributePopulation} from "./attributes/attribute-population";
 import {topologyReadable,sameReadPin,verifyTopology,reviewGeometry,type TopologyPopulation} from "./editing/topology-review";
-import {sameEditPin,commitVerifiedEdit,definitiveFirstRejection,type EditBody} from "./editing/edit-transaction";
+import {sameEditPin,definitiveFirstRejection,type EditBody} from "../../frontend/src/platform/edit-transaction";
+import {commitVerifiedEdit} from "../../frontend/src/platform/web";
 import {uiConfirm} from "./ui-dialog";
 import React,{useEffect,useRef,useState,useMemo} from "react";
 import * as ml from "./map-surface";

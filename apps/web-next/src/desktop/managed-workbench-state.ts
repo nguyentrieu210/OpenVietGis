@@ -1,4 +1,4 @@
-import type {ManagedWorkspaceState} from "./transport";
+import type {ManagedWorkspaceState} from "../../../frontend/src/platform/desktop";
 
 // One coalescing writer. No browser storage, no automatic replay after an
 // uncertain native response. All revisions are native CAS receipts.

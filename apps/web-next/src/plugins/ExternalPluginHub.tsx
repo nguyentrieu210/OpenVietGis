@@ -1,5 +1,5 @@
-import type {CatalogFilter} from "./PluginCatalog";
-import {matchesPlugin} from "./catalog-search";
+import type {CatalogFilter} from "@openvietgis/ui-react/workbench/extension-catalog";
+import {matchesPlugin} from "@openvietgis/ui-react/workbench/catalog-search";
 import {PluginAuditPanel} from "./PluginAuditPanel";
 import {PluginLicensePanel} from "./PluginLicensePanel";
 import {PluginGraphPanel} from "./PluginGraphPanel";

@@ -1,7 +1,7 @@
 import type {ApiClient} from "@openvietgis/client-sdk";
 import {invalidateProjectAccess} from "./project-access-flight";
 import {observeOnlineActor} from "./workbenches/features/offline/offline-store";
-import {clearAccountPointCheckpoints} from "./editing/edit-recovery";
+import {clearAccountPointCheckpoints} from "../../frontend/src/platform/edit-recovery";
 
 // Shared actor-transition cleanup. Never reuse project grants or drafts across actors.
 export async function reconcileSessionActor(client:ApiClient,previous:string|null,next:string|null){

@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {cadNumber,cadHandle,validateCadEdit,parseCadCommand,validateCadCreation,cadHistoryAfter,cadWorldPoint,cadPixelPoint,cadDistance,cadViewBounds} from "./cad-engine-tools";
-import type {NativeHistoryNavigation} from "./transport";
+import type {NativeHistoryNavigation} from "../../../frontend/src/platform/desktop";
 const base:NativeHistoryNavigation={position:0,length:1,commands:0,limit:64,undo:false,redo:false};
 const frame={width:100,height:50,pixel_to_world:[2,0,0,-2,100,200] as [number,number,number,number,number,number]};
 describe("SPEC 081 native CAD typed command tools",()=>{

@@ -1,6 +1,6 @@
 import {ReadLifetime} from "../../../frontend/src/platform/read-lifecycle";
 import {useEffect, useState} from "react";
-import {desktop} from "./transport";
+import {desktop} from "../../../frontend/src/platform/desktop";
 
 // Each entry is the last FID returned before that page. Keep the cursors bound
 // to the filter and storage generation that produced them.

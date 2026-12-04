@@ -1,9 +1,9 @@
-import {completeSnapshot} from "./spatial-snapshot-guard";
+import {completeSnapshot} from "../../frontend/src/platform/snapshot-guard";
 import type {SpatialLayer,SpatialFeature} from "@openvietgis/client-sdk";
 import type {StudioRow} from "./studio-contract";
 import {featureKey} from "./studio-contract";
-import type {CacheScope,CacheEntry,CachedRow} from "./SpatialCacheStorage";
-export type {CacheScope,CacheEntry} from "./SpatialCacheStorage";
+import type {CacheScope,CacheEntry,CachedRow} from "../../frontend/src/platform/snapshot-storage";
+export type {CacheScope,CacheEntry} from "../../frontend/src/platform/snapshot-storage";
 
 export {cacheAuthorized,cacheMatches,cacheScopeMatches,permissionFingerprint} from "../../frontend/src/platform/snapshot-policy";
 import {permissionFingerprint,cacheAuthorized,cacheScopeMatches} from "../../frontend/src/platform/snapshot-policy";
@@ -24,7 +24,7 @@ function execute(command:Command):Promise<unknown>{
   if(disabled||typeof Worker==="undefined")return Promise.resolve(null);
   try{
     if(!worker){
-      worker=new Worker(new URL("./SpatialCacheWorker.ts",import.meta.url),{type:"module"});
+      worker=new Worker(new URL("../../frontend/src/platform/snapshot-worker.ts",import.meta.url),{type:"module"});
       worker.onmessage=e=>{const j=jobs.get(e.data.id);if(j){jobs.delete(e.data.id);window.clearTimeout(j.timer);j.resolve(e.data.value)}};
       worker.onerror=()=>stopWorker(true);
       worker.onmessageerror=()=>stopWorker(true);
@@ -56,6 +56,6 @@ export async function clearSpatialCache(account:string,scope?:CacheScope){
   // Terminating the generation first prevents queued work from repopulating
   // a cache after the security-critical clear has completed.
   stopWorker(false);
-  const storage=await import("./SpatialCacheStorage");
+  const storage=await import("../../frontend/src/platform/snapshot-storage");
   await storage.clearSpatialCache(account,scope);
 }

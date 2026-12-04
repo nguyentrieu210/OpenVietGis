@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {remoteCopc,type RemoteCopcInfo} from "./transport";
+import {remoteCopc,type RemoteCopcInfo} from "../../../frontend/src/platform/desktop";
 export default function RemoteCopcPanel({handle}:{handle:string}){
  const [enabled,setEnabled]=useState(false),[url,setUrl]=useState(""),[meta,setMeta]=useState<RemoteCopcInfo>(),[bbox,setBbox]=useState(""),[level,setLevel]=useState("0"),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[points,setPoints]=useState<number[][]>([]);
  const request=useRef<string|null>(null),alive=useRef(true);

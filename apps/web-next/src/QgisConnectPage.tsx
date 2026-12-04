@@ -2,7 +2,7 @@ import {useEffect, useState} from "react";
 import {ApiError, getCurrentUser, listIdentityProviders, listMyOrganizations, listProjects, listQgisBindingCandidates, listIntegrationBindingDrafts, createQgisBindingDraft, activateQgisBinding, issueBindingPairingToken, loadCsrfToken, type CurrentUser, type IdentityProviderSummary, type MyOrganization, type Project} from "@openvietgis/client-sdk";
 import {Brand} from "./Brand";
 
-import {apiClient as client} from "./workbenches/app/api";
+import {apiClient as client} from "../../frontend/src/platform/web";
 const key = "ovg-qgis-browser-login-v1";
 type Request = {port:number;state:string;expires:number};
 function capture(): Request | null {

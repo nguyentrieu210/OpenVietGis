@@ -8,7 +8,7 @@ import {
   previewExternalProviderViewport
 } from "@openvietgis/client-sdk";
 import { useState } from "react";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { externalAvailabilityLabel } from "./platform-release-state";
 
 interface Props {

@@ -3,7 +3,7 @@ import {Alert,Button,Modal,Spin,Space} from "@openvietgis/ui-react/arco";
 import {IconSafe,IconArrowRight,IconLaunch} from "@openvietgis/ui-react/arco-icons";
 import {useLocation,useNavigate} from "react-router-dom";
 import {listIdentityProviders,type IdentityProviderSummary} from "@openvietgis/client-sdk";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {Brand} from "./Brand";
 import {authPopupChannel,authPopupKey,finishAuthPopup,isProtectedPath,loginEndpoint,loginPath,safeReturnPath,type AuthMode} from "./route-policy";
 import {useSession} from "./session";

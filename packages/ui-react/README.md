@@ -1,8 +1,16 @@
-# React UI foundation — SPEC077 W2
-Owned components use shadcn-style composition and semantic design tokens, with actual @base-ui/react 1.9.0 for interactive headless controls. No shadcn CLI or copied external source. React/ReactDOM 19.3.1 matches Web declaration. Package is deliberately isolated from root pnpm workspace pending W0/W1 integration gates; npm lock and tests qualify this isolated candidate, not app activation.
-Exports: Button/Input/Select/Textarea/Field/Actions/ScrollArea/TableScroll/Checkbox/Switch/Tabs/Dialog/Menu/Popover/Tooltip. Import generated tokens CSS once and styles.css once. Portal styling uses root token variables. Native controls retain native semantics. No preflight, global reset or arbitrary plugin runtime. Existing studio-ui handles docked/resizable panels until W3; this dialog is modal only.
-Compatibility entry copies the existing first-party SPEC072 primitives API, including class names and tabs behavior; active app import is unchanged until integration qualification. The migration is replacing the old file with re-exports, not keeping two permanent implementations. Avoid simultaneous modal focus managers.
-Run npm ci, npm run typecheck, npm run build, npm test (OVG_CHROMIUM_PATH may point to installed Chromium). License: project AGPL-3.0, Base UI MIT metadata; preserve dependency notices and review transitive licenses before activation. No full upstream shadcn source adopted.
+# Shared React UI and Workbench — SPEC 084
+
+The root pnpm workspace is the dependency authority. Use official Arco React
+2.66.18, Dockview 8.10.0 and TanStack Table/Virtual; the retired Base UI
+candidate and its isolated npm lockfile are no longer used.
+Use `pnpm install --frozen-lockfile` at the repository root, then
+`pnpm --filter @openvietgis/ui-react typecheck`, `build` and `test`.
+React and ReactDOM are shared with the canonical application. Preserve native
+control semantics where required and use the shared HostedDialog focus owner.
+
+Web and Desktop use the shared Workbench frame, command menu, dockable toolbar,
+panel registry and semantic tokens. The following historical milestones are
+retained as implementation notes, not current release qualification.
 
 ## W3 workbench candidate
 Import Workbench from the package or dedicated source boundary. Dockview React 8.10.0 (MIT) wraps registered trusted host panels. Same-window floating only; no browser or native popout capability. Layout is local, account/project/workspace scoped, versioned and bounded. Unknown renderers and malformed/popout layouts fall back to a preset. Renderer `always` preserves tested synthetic canvas state across moves. Explicit reset may remount panels; host must provide canReset and veto with unsaved edits. Scope change intentionally remounts. No real map integration yet. Production host should lazy-load the workbench; isolated combined demo bundle is not a production benchmark.
@@ -12,4 +20,4 @@ Import from `@openvietgis/ui-react/gis`. Includes LayerTree, Legend, CrsSelector
 
 ## W5–W11
 Exports `./data`, `./commands`, `./plugin`, `./preferences` and `./preferences.css`. TanStack grid consumes host-provided data/query, virtualizes rows and emits revision-bound edits. VirtualTree consumes flattened visible host nodes. SPEC075 presentation adapter accepts trusted parsed session only (host owns authority and revocation); does not implement signed envelope parsing. Commands expose CoreCommand-compatible views; do not activate a second global listener next to legacy CoreCommandBar. Preferences are opt-in host-owned. Demo supports `?platform`, `?gis`, `?workbench` with lazy imports. Native components are in packages/ui-flutter; no Flutter SDK qualification yet.
-Root pnpm workspace includes ui-react; existing Web imports only `./compat` plus generated token CSS. Production Web remains legacy for other components. Use root frozen install and pnpm filter for integrated qualification; standalone npm lock remains useful for isolated package tests. Do not claim full migration or release from these gates.
+Use the root frozen pnpm install for integrated qualification. No separate npm lockfile. Do not claim full migration or release from isolated demo gates.

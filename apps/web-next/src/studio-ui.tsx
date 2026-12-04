@@ -1,6 +1,6 @@
-import {Button,Input,Select,Field} from "./ui/primitives";
+import {Button,Input,Select,Field} from "@openvietgis/ui-react/compat";
 import {useState} from "react";
-import "./desktop-dialog.css";
+import "@openvietgis/ui-react/workbench/styles/desktop-dialog.css";
 
 export type {DialogSize} from "@openvietgis/ui-react";
 export {WorkbenchWindow as Modal} from "@openvietgis/ui-react/workbench/window";

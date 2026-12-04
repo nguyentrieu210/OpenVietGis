@@ -49,8 +49,16 @@
     "./preferences/appearance": "./src/preferences/appearance.tsx",
     "./workbench/account": "./src/workbench/account.tsx",
     "./workbench/chrome-preferences": "./src/workbench/chrome-preferences.ts",
-    "./experimental/toolbar": "./src/experimental/toolbar.tsx",
-    "./experimental/menubar": "./src/experimental/menubar.tsx"
+    "./workbench/styles/ui-density.css": "./src/workbench/styles/ui-density.css",
+    "./workbench/styles/studio-dockview.css": "./src/workbench/styles/studio-dockview.css",
+    "./workbench/styles/core-toolkit.css": "./src/workbench/styles/core-toolkit.css",
+    "./workbench/styles/desktop-dialog.css": "./src/workbench/styles/desktop-dialog.css",
+    "./workbench/styles/studio-shell.css": "./src/workbench/styles/studio-shell.css",
+    "./workbench/styles/workspace-picker.css": "./src/workbench/styles/workspace-picker.css",
+    "./workbench/styles/qgis-workspace.css": "./src/workbench/styles/qgis-workspace.css",
+    "./workbench/styles/qgis-theme.css": "./src/workbench/styles/qgis-theme.css",
+    "./workbench/styles/header-status.css": "./src/workbench/styles/header-status.css",
+    "./workbench/styles/adaptive-workbench.css": "./src/workbench/styles/adaptive-workbench.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -4,7 +4,7 @@ import { ApiError, createOfflinePackage, getCurrentUser, getSpatialFeature, getS
   listOfflinePackages, listSpatialLayers, loadCsrfToken, syncOfflineOutbox,
   type OfflinePackage, type SpatialLayer } from "@openvietgis/client-sdk";
 import { Link, useParams } from "react-router-dom";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { OfflineMap } from "./OfflineMap";
 import { AttributeFieldControl } from "../../../attributes/AttributeEditor";
 import { ProjectStorageMode, ProjectWorkbenchFrame, projectModePath } from "../../../ProjectWorkbenchFrame";

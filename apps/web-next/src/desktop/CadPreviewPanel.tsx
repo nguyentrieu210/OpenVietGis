@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent,type WheelEvent} from "react";
 import {dxfUnitsLabel} from "../cad/native-dxf";
-import {nativeCad,nativeProviders,type CadStroke,type CadEdit} from "./transport";
+import {nativeCad,nativeProviders,type CadStroke,type CadEdit} from "../../../frontend/src/platform/desktop";
 export default function CadPreviewPanel({handle,asset,revision,onChanged}:{handle:string;asset:string;revision:string;onChanged:()=>Promise<void>}){
  const [data,setData]=useState<CadStroke[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[selected,setSelected]=useState(""),[hidden,setHidden]=useState<Set<string>>(new Set());
  const [unitCode,setUnitCode]=useState<number|null>(null);

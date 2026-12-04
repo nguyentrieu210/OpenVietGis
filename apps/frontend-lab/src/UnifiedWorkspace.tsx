@@ -2,7 +2,7 @@ import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {useBlocker,useLocation,useNavigate} from "react-router-dom";
 import {Spin} from "@openvietgis/ui-react/arco";
 import {useSession} from "./session";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {readWorkspaceRoute} from "../../web-next/src/route-compat";
 import {captureHouseQrFocus} from "../../web-next/src/HouseQrLink";
 import {InviteAccept,readInvitation} from "../../web-next/src/InviteFlow";

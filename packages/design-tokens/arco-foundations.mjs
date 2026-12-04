@@ -74,7 +74,7 @@ const generated=["/* Generated from "+manifest.name+"@"+manifest.version+"; do n
 "  --ovg-ui-motion-slow: var(--ovg-arco-transition-duration-3);",
 "  --ovg-ui-motion-reduced: 0ms;",
 "}",
-"body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }",
+"body.ovg-arco-theme[arco-theme='dark'],body[arco-theme='dark'] .ovg-arco-theme { --ovg-ui-on-primary: rgb(var(--gray-1)); }",
 // A nested Arco surface has its own compact defaults. Apply an explicitly
 // selected host density on every such surface, including the public shell.
 ...["comfortable","touch"].flatMap(mode=>[

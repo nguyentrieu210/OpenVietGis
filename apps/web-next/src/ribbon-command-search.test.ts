@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {searchRibbonCommands} from "./command-search";
+import {searchRibbonCommands} from "@openvietgis/ui-react/commands/discovery";
 const commands=[
  {alias:"BUFFER",label:"Vùng đệm",group:"Vector",disabled:true},
  {alias:"RASTERCLIP",label:"Cắt raster",group:"Raster",hint:"Buffer bounds"},
@@ -18,7 +18,7 @@ describe("ribbon command search",()=>{
  });
 });
 
-import {executeHostCommand} from "./command-search";
+import {executeHostCommand} from "@openvietgis/ui-react/commands/discovery";
 describe("shared host command execution",()=>{
  it("preserves CAD arguments and rechecks live permissions",async()=>{
   const args:string[]=[];let current=[{alias:"LINE",label:"Vẽ đường",group:"CAD",disabled:false,run:(v:string)=>{args.push(v)}}];

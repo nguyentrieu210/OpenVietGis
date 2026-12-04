@@ -1,7 +1,7 @@
 import {useState,useSyncExternalStore,type ReactNode} from "react";
 import {AdaptiveRail,AdaptiveRailHost} from "./AdaptiveRail";
 import {Brand} from "./Brand";
-import {GisIcon} from "./GisIcon";
+import {GisIcon} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {WorkbenchFrame} from "@openvietgis/ui-react/workbench/frame";
 
 export function projectModePath(mode:"online"|"offline",org:string,project:string){

@@ -14,7 +14,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { ProjectToolbar } from "./ProjectToolbar";
 
 export function CartographyWorkbenchPage({project}: {project?: WorkbenchProject} = {}) {

@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {addWorkspace,renameWorkspace,deleteWorkspace,selectWorkspace,defaultWorkspaceCatalog,decodeWorkspaceCatalog,workspaceCatalogKey,saveWorkspaceCatalog,loadWorkspaceCatalog,legacyWorkspaceCatalogKey} from "./dock-workspaces";
+import {addWorkspace,renameWorkspace,deleteWorkspace,selectWorkspace,defaultWorkspaceCatalog,decodeWorkspaceCatalog,workspaceCatalogKey,saveWorkspaceCatalog,loadWorkspaceCatalog,legacyWorkspaceCatalogKey} from "@openvietgis/ui-react/workbench/catalog";
 const scope={account:"a",project:"org:project",workspace:"studio"};
 const id="ws-"+"a".repeat(32);
 describe("named workbench layouts",()=>{

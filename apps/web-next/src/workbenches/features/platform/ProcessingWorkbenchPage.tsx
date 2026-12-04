@@ -12,7 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect,useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { apiClient } from "../../app/api";
+import { apiClient } from "../../../../../frontend/src/platform/web";
 import { ProjectToolbar } from "./ProjectToolbar";
 import {NativeVn2000Editor} from "../../../NativeVn2000Editor";
 import {extendedNativeCrs,reprojectTargets,processingLayer,processingRequest,readPendingProcessing,supportedAlgorithm,verifyProcessingReceipt,overlayAlgorithm,type Algorithm,type ProcessingRequest} from "./processing-request";

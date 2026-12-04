@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {canonicalSnap} from "./canonicalSnap";
+import {canonicalSnap} from "@openvietgis/spatial-workspace/canonicalSnap";
 const project=(p:[number,number]):[number,number]=>[p[0]*100,p[1]*100];
 const unproject=(p:[number,number]):[number,number]=>[p[0]/100,p[1]/100];
 describe("canonical snap",()=>{

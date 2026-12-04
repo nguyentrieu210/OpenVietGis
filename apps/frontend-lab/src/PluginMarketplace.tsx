@@ -2,11 +2,11 @@ import {useEffect,useState} from "react";
 import {Alert,Button,Card,Empty,Input,Select,Space,Spin,Tag} from "@openvietgis/ui-react/arco";
 import {IconSearch} from "@openvietgis/ui-react/arco-icons";
 import {listMarketplace,listMarketplaceV2,type MarketplaceRelease,type MarketplaceV2Metadata} from "@openvietgis/client-sdk";
-import {matchesPlugin} from "../../web-next/src/plugins/catalog-search";
+import {matchesPlugin} from "@openvietgis/ui-react/workbench/catalog-search";
 import {installed} from "../../web-next/src/official-module-registry";
 import {repository,type Lang} from "../../web-next/src/public-site/release";
 import {sourceModules} from "./official-module-manifests";
-import {apiClient} from "./api";
+import {apiClient} from "../../frontend/src/platform/web";
 
 type Kind="official"|"source"|"v1"|"v2";
 type Status="loading"|"ready"|"error";

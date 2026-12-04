@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {defaultDockLayout,dockLayoutPresets,getDockLayoutPreset,cleanDockLayout} from "./DockLayout";
+import {defaultDockLayout,dockLayoutPresets,getDockLayoutPreset,cleanDockLayout} from "@openvietgis/ui-react/workbench/chrome-preferences";
 
 describe("dock layout presets",()=>{
  it("identifies every built-in preset",()=>{

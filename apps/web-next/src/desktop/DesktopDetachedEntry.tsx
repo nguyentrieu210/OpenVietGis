@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {desktop,type DetachedPayload} from "./transport";
+import {desktop,type DetachedPayload} from "../../../frontend/src/platform/desktop";
 import "./desktop.css";
 import "./studio.css";
 

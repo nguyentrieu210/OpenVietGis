@@ -1,7 +1,9 @@
-/* Owned shadcn-style composition; Base UI interaction primitives. No global reset. */
+/* Shared Arco-backed primitives and native control compatibility. No global reset. */
 .ovg-v2-button,.ovg-v2-input,.ovg-v2-checkbox,.ovg-v2-switch,.ovg-v2-tab,.ovg-v2-menu-item{box-sizing:border-box;font:inherit;color:var(--ovg-ui-ink);min-width:0}
 .ovg-v2-button,.ovg-v2-tab{display:inline-flex;align-items:center;justify-content:center;min-height:var(--ovg-ui-control-height);max-width:100%;padding:4px var(--ovg-ui-gap);gap:var(--ovg-ui-field-gap);border:1px solid var(--ovg-ui-line-strong);border-radius:var(--ovg-ui-radius);background:var(--ovg-ui-surface);white-space:normal;overflow-wrap:anywhere;cursor:pointer}
 .ovg-v2-button-primary,.ovg-v2-tab[data-active]{background:var(--ovg-ui-primary);color:var(--ovg-ui-on-primary);border-color:var(--ovg-ui-primary)}
+/* Shared primary foreground, including Arco states and dark-mode portals. */
+.ovg-arco-theme .ovg-v2-button.ovg-v2-button-primary.arco-btn-primary:not(.arco-btn-disabled){color:var(--ovg-ui-on-primary)}
 .ovg-v2-button-danger{border-color:var(--ovg-ui-danger);color:var(--ovg-ui-danger)}
 .ovg-v2-button-ghost{border-color:transparent;background:transparent}
 .ovg-v2-button:disabled,.ovg-v2-input:disabled,.ovg-v2-tab:disabled,.ovg-v2-menu-item[data-disabled],.ovg-v2-checkbox[data-disabled],.ovg-v2-switch[data-disabled]{opacity:.5;cursor:not-allowed}

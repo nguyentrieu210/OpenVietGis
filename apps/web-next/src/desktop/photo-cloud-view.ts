@@ -1,4 +1,4 @@
-import type {PhotoCloudPreview} from "./transport";
+import type {PhotoCloudPreview} from "../../../frontend/src/platform/desktop";
 
 export type CloudPoint = PhotoCloudPreview["points"][number];
 export type CloudVec = [number, number, number];

@@ -16,7 +16,7 @@ import {createPortal} from "react-dom";
 import type {SpatialLayer,SpatialSource,MapStyle,LayerQueryResponse} from "@openvietgis/client-sdk";
 import type {StudioLayerGroup,StudioRow} from "./studio-contract";
 import {commandDisabledReason,type CoreCommand} from "./CoreCommandBar";
-import {GisIcon,type IconName} from "./GisIcon";
+import {GisIcon,type IconName} from "@openvietgis/ui-react/toolbar/gis-icons";
 import {tileLayerPolicy} from "./tile-layer-policy";
 import {tileEligible} from "./ProfessionalTiles";
 import {copyLabelStyle,patchLayerViews,soloVisibility,batchLabelVisibility,mixedState,layerLockState,type LabelStyle} from "./layer-actions";
@@ -24,7 +24,7 @@ import {emptyLayerView,type WorkspacePrefs,type LayerView} from "./LayerProperti
 import {basemaps} from "./Basemaps";
 import {Modal} from "./studio-ui";
 import {RasterLayerList,type RasterCatalog} from "./raster/ProjectRaster";
-import {Splitter} from "./Splitter";
+import {Splitter} from "@openvietgis/ui-react/workbench/splitter";
 import {AttributeServerQuery} from "./attributes/AttributeServerQuery";
 import {localTablePage} from "./attributes/table-query";
 import {formatDms} from "./navigation/locator";
@@ -180,7 +180,7 @@ export function QgisLayerDock(p:DockProps){
  </aside>
 }
 type TablePage={rows:StudioRow[];next:string|null};
-export function QgisAttributeTable({editSelected,formScope="",preferenceScope,executeServerQuery,openServerFeature,applyQuerySelection,drawPolygon,exportGeometry,floatBar,dockSide="bottom",rows,layers,active,selected,close,goto,label,scope,setScope,selection,setSelection,remoteLayers,loadPage,openRemoteRow}:{editSelected?:()=>void;formScope?:string;preferenceScope:string;exportGeometry?:(layer:SpatialLayer,selected:ReadonlySet<string>,current:()=>boolean,progress:(n:number,total:number)=>void)=>Promise<{json:string;count:number;missing:number}>;drawPolygon?:(layer:SpatialLayer,accept:(points:import("./editing/digitizing").XY[])=>void)=>void;executeServerQuery?:(layer:SpatialLayer,body:Record<string,unknown>)=>Promise<LayerQueryResponse>;openServerFeature?:(layer:SpatialLayer,id:string,isCurrent:()=>boolean)=>Promise<void>;applyQuerySelection?:(layer:SpatialLayer,before:ReadonlySet<string>,next:Set<string>)=>void;dockSide?:"bottom"|"right"|"float";floatBar?:React.ReactNode;rows:StudioRow[];layers:SpatialLayer[];active:SpatialLayer|undefined;selected:string;close:()=>void;goto:(key:string)=>void;label:(r:StudioRow)=>string;scope:string;setScope:(id:string)=>void;selection?:Set<string>;setSelection?:(v:Set<string>)=>void;remoteLayers?:Set<string>;loadPage?:(layer:SpatialLayer,cursor:string|null)=>Promise<TablePage>;openRemoteRow?:(r:StudioRow)=>void}){
+export function QgisAttributeTable({editSelected,formScope="",preferenceScope,executeServerQuery,openServerFeature,applyQuerySelection,drawPolygon,exportGeometry,floatBar,dockSide="bottom",rows,layers,active,selected,close,goto,label,scope,setScope,selection,setSelection,remoteLayers,loadPage,openRemoteRow}:{editSelected?:()=>void;formScope?:string;preferenceScope:string;exportGeometry?:(layer:SpatialLayer,selected:ReadonlySet<string>,current:()=>boolean,progress:(n:number,total:number)=>void)=>Promise<{json:string;count:number;missing:number}>;drawPolygon?:(layer:SpatialLayer,accept:(points:import("@openvietgis/spatial-workspace/digitizing").XY[])=>void)=>void;executeServerQuery?:(layer:SpatialLayer,body:Record<string,unknown>)=>Promise<LayerQueryResponse>;openServerFeature?:(layer:SpatialLayer,id:string,isCurrent:()=>boolean)=>Promise<void>;applyQuerySelection?:(layer:SpatialLayer,before:ReadonlySet<string>,next:Set<string>)=>void;dockSide?:"bottom"|"right"|"float";floatBar?:React.ReactNode;rows:StudioRow[];layers:SpatialLayer[];active:SpatialLayer|undefined;selected:string;close:()=>void;goto:(key:string)=>void;label:(r:StudioRow)=>string;scope:string;setScope:(id:string)=>void;selection?:Set<string>;setSelection?:(v:Set<string>)=>void;remoteLayers?:Set<string>;loadPage?:(layer:SpatialLayer,cursor:string|null)=>Promise<TablePage>;openRemoteRow?:(r:StudioRow)=>void}){
  const [serverMode,setServerMode]=useState(false);
  const queryLayer=layers.find(l=>l.id===scope&&l.lifecycle==="active"&&["query","feature_read"].every(name=>l.capabilities.some(c=>c.name===name&&c.available&&c.technical_supported&&c.actor_authorized)));
  const useServer=serverMode&&!!queryLayer&&!!executeServerQuery&&!!openServerFeature;

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {loadCesium} from "@openvietgis/spatial-workspace/cesium3d";
-import {unifiedAssets,type UnifiedAsset} from "./transport";
+import {unifiedAssets,type UnifiedAsset} from "../../../frontend/src/platform/desktop";
 import {RenderScheduler} from "./resourceScheduler";
 // The shared self-hosted runtime only; no ion, network imagery, terrain or
 // external tileset. Raster bytes use the same revision-bound IPC as MapLibre.

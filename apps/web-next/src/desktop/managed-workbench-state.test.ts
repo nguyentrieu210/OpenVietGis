@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 import {ManagedCheckpointWriter} from "./managed-workbench-state";
-import type {ManagedWorkspaceState} from "./transport";
+import type {ManagedWorkspaceState} from "../../../frontend/src/platform/desktop";
 const state=(attributes:string):ManagedWorkspaceState=>({version:1,layer:"layer",source:"source",selected_feature:"f1",base_content_revision:"a".repeat(64),base_schema_revision:"b".repeat(64),viewport:{longitude:106.7,latitude:11,zoom:7,bearing:0,pitch:0},form:{operation:"operation",attributes,longitude:"-",latitude:"10."}});
 function pending<T>(){let resolve!:(v:T)=>void,reject!:(reason:unknown)=>void;const promise=new Promise<T>((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};}
 describe("managed native checkpoint writer",()=>{

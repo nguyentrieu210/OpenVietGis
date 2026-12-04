@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 import {getCurrentUser,listIdentityProviders,type CurrentUser,type IdentityProviderSummary} from "@openvietgis/client-sdk";
-import {apiClient} from "./workbenches/app/api";
+import {apiClient} from "../../frontend/src/platform/web";
 import {Brand} from "./Brand";
 import {desktopAppCallback,grantNativeConsent,nativeConsentProfiles,parseNativeConsent,type NativeConsent,type NativeConsentTarget} from "./native-consent";
 

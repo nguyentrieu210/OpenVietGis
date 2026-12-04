@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 import {copcMetadata,copcRequestRegion,decodeCopcFrame,CopcSceneSession} from "./copcScene";
-import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "./transport";
+import type {CopcSceneMetadata,CopcSceneRequest,UnifiedAsset} from "../../../frontend/src/platform/desktop";
 const meta:CopcSceneMetadata={version:1,center:[105,10],zoom:18,has_rgb:true,source_epsg:32648,max_points:16384};
 const asset={id:"cloud",kind:"copc",count:262145,epsg:32648,metadata:{copc_scene:meta}} as unknown as UnifiedAsset;
 function frame(points:number[][],rgb=true,flags=0){

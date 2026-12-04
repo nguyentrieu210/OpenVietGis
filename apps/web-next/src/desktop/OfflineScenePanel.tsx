@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {prepareCesium3d} from "@openvietgis/spatial-workspace/cesium3d";
 import {parseStaticModel} from "@openvietgis/spatial-workspace/gltf";
 import {footprint3d} from "@openvietgis/spatial-workspace/footprint3d";
-import {unifiedAssets,type UnifiedAsset} from "./transport";
+import {unifiedAssets,type UnifiedAsset} from "../../../frontend/src/platform/desktop";
 import {streamPointWindow,cameraRegion,readCameraPoints,decodePointChunk} from "./pointStream";
 import {RenderScheduler} from "./resourceScheduler";
 import {CopcSceneSession,copcMetadata} from "./copcScene";
