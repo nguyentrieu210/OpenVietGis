@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build && node scripts/build-offline-shell.mjs",
+    "build": "tsc --noEmit && vite build && node ../frontend/scripts/finalize-build.mjs dist",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src && node --test ./*.test.mjs"
   },

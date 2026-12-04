@@ -45,4 +45,3 @@
  .ovg-dialog-shell :is(.acl-panel-head,.acl-matrix-tools,.dev-row,.ovg-form-row)>*{min-width:0;max-width:100%}
  .ovg-dialog-shell .dev-row>label{flex:1 1 100%}
 }
-

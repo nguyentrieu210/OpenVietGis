@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 8080 --strictPort",
-    "build": "tsc --noEmit && vite build && node ../web-next/scripts/build-offline-shell.mjs",
+    "build": "tsc --noEmit && vite build && node ../frontend/scripts/finalize-build.mjs dist",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

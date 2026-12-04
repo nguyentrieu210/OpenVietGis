@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test("expired survey session provides a working return to the project", async ({page}) => {
   await page.route("**/api/v1/me", route => route.fulfill({status:401, json:{detail:"unauthorized"}}));
-  await page.goto("/offline-field/org1/prj1");
+  await page.goto("/offline-field/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001");
   await expect(page.getByRole("alert")).toContainText("đăng nhập lại từ trang dự án");
   const navigation = page.waitForRequest(request =>
-    request.isNavigationRequest() && new URL(request.url()).pathname === "/app/organizations/org1/projects/prj1/platform-hub");
+    request.isNavigationRequest() && new URL(request.url()).pathname === "/app/organizations/10000000-0000-4000-8000-000000000001/projects/20000000-0000-4000-8000-000000000001/platform-hub");
   await page.getByRole("link",{name:"Về dự án"}).click();
   await navigation;
   await expect(page.getByTestId("offline-field-page")).toHaveCount(0);
@@ -15,7 +15,7 @@ test("verified package remains readable and draft survives real browser disconne
   // A local static/synthetic server supplies the exact response bytes.
   // No request is forwarded to any live backend, even if SW bypasses routing.
   page.on("dialog",dialog=>void dialog.accept());
-  await page.goto("/offline-field/org1/prj1");
+  await page.goto("/offline-field/10000000-0000-4000-8000-000000000001/20000000-0000-4000-8000-000000000001");
   await expect(page.getByTestId("offline-shell")).toHaveText("đã sẵn sàng", {timeout:15_000});
   await expect(page.getByText("Synthetic bundle",{exact:false})).toBeVisible();
   await page.getByRole("checkbox",{name:/Tôi xác nhận/}).check();

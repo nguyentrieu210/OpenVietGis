@@ -1,5 +1,5 @@
 import {lazy, StrictMode, Suspense, useEffect, useState, type ReactNode} from "react";
-import {createBrowserRouter,RouterProvider,useLocation} from "react-router-dom";
+import {createBrowserRouter,RouterProvider,useLocation,Routes,Route} from "react-router-dom";
 import {SessionProvider} from "../../frontend-lab/src/session";
 import {desktopEntry,detachedEntry,entryRoute,registerOfflineShell} from "../../web-next/src/entry-route";
 import {createRoot} from "react-dom/client";
@@ -12,7 +12,7 @@ import {GoogleReturn} from "./GoogleReturn";
 import {isRecoveryPath, RecoveryPage} from "./RecoveryPage";
 import "../../../packages/design-tokens/generated/arco-foundations.css";
 import "./styles.css";
-import LandingPage from "./LandingPage";
+const LandingPage=lazy(()=>import("./LandingPage"));
 import {useAccountSession} from "./AccountActions";
 import {bindApplicationNavigation, handoffReturn, handoffRoute, isInvitationFragment, openPath, readWorkspace} from "./workspace-route";
 import {captureQgisRequest} from "./features/collaboration/connectors/handoff-protocol";
@@ -24,7 +24,7 @@ const LegacyWorkspace=lazy(()=>import("../../frontend-lab/src/LegacyRestoreWorks
 const Invitation = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.InvitationEntry})));
 const Native = lazy(() => import("./features/collaboration/handoffs").then(m => ({default: m.NativeEntry})));
 const Qgis = lazy(() => import("./features/collaboration/connectors").then(m => ({default: m.QgisHandoff})));
-const Field = lazy(() => import("./features/collaboration/field-entry").then(m => ({default: m.FieldEntry})));
+const Offline = lazy(() => import("../../web-next/src/offline-entry"));
 
 function QgisEntry({accountId, lang}: {accountId: string; lang: "vi" | "en"}) {
   const [request] = useState(captureQgisRequest);
@@ -64,7 +64,7 @@ function WebEntry({settings, changeSettings}: {settings: Preferences; changeSett
   if (handoff && (!secure || handoff.kind === "invalid")) return <main className="lab-loading" role="alert">
     {lang === "vi" ? "Liên kết bàn giao không hợp lệ. Mở lại từ ứng dụng qua HTTPS." : "Invalid handoff. Reopen the HTTPS link from the application."}
   </main>;
-  if (handoff?.kind === "field") return <HandoffFrame key={url} lang={lang} waiting={waiting}><Field {...handoff} lang={lang}/></HandoffFrame>;
+
   if (activeId && handoff) {
     const key = activeId + ":" + url;
     return <HandoffFrame key={key} lang={lang} waiting={waiting}>
@@ -77,18 +77,23 @@ function WebEntry({settings, changeSettings}: {settings: Preferences; changeSett
   if (protectedPath || (authPage && activeId)) return kind === "unavailable"
     ? <main className="lab-loading"><button onClick={() => void account.refresh()}>{lang === "vi" ? "Thử lại kết nối" : "Retry connection"}</button></main>
     : waiting;
-  return <LandingPage account={account} preferences={settings} onPreferences={changeSettings} />;
+  return <Suspense fallback={waiting}><LandingPage account={account} preferences={settings} onPreferences={changeSettings}/></Suspense>;
 }
 
 function Home({workspace,compat,native,detached}:{workspace:boolean;compat:boolean;native:boolean;detached:boolean}) {
   const {settings, changeSettings} = useUITheme("landing", true);
-  const pathname = useLocation().pathname;
+  const route=useLocation(),pathname=route.pathname;
+  const handoff=handoffRoute(pathname+route.search);
+  const field=handoff?.kind==="field";
+  const secureField=field&&window.top===window.self&&window.isSecureContext&&location.protocol==="https:";
+  const waiting=<main className="lab-loading" role="status">OpenVietGIS…</main>;
   return (
     <ConfigProvider locale={settings.locale === "vi" ? viVN : enUS}>
       {native?<Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><NativeApp detached={detached}/></Suspense>:
         compat?<Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><Compat/></Suspense>:
         pathname === googleReturnPath ? <GoogleReturn lang={settings.locale} /> :
         isRecoveryPath(pathname) ? <RecoveryPage lang={settings.locale} /> :
+        field ? (secureField?<HandoffFrame key={pathname} lang={settings.locale} waiting={waiting}><Routes><Route path="/offline-field/:organizationId/:projectId" element={<Offline/>}/></Routes></HandoffFrame>:<main className="lab-loading" role="alert">Liên kết ngoại tuyến yêu cầu HTTPS trong cửa sổ chính.</main>) :
         workspace ?
           <Suspense fallback={<main className="lab-loading" role="status">OpenVietGIS…</main>}><LegacyWorkspace preferences={settings} onPreferences={changeSettings}/></Suspense> :
         <WebEntry settings={settings} changeSettings={changeSettings} />}

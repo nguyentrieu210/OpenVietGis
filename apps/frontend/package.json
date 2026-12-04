@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 8080 --strictPort",
     "typecheck": "tsc --noEmit",
-    "build": "pnpm prepare:runtime && tsc --noEmit && vite build",
+    "build": "pnpm prepare:runtime && tsc --noEmit && vite build && node scripts/finalize-build.mjs dist",
     "prepare:runtime": "node scripts/prepare-runtime-assets.mjs"
   },
   "dependencies": {

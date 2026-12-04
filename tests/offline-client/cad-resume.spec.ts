@@ -1,25 +1,25 @@
 import {test,expect} from "@playwright/test";
 import {readFileSync} from "node:fs";
 const buildManifest=JSON.parse(readFileSync("apps/web-next/dist/.vite/manifest.json","utf8")) as Record<string,{file:string}>;
-const prefix="/api/v1", project=prefix+"/organizations/org1/projects/prj1";
+const prefix="/api/v1", project=prefix+"/organizations/10000000-0000-4000-8000-000000000001/projects/20000000-0000-4000-8000-000000000001";
 async function setup(page:import("@playwright/test").Page,restricted=false,resumeCad=true,state?:{denyMe:boolean}){
  const requests:string[]=[];
- if(resumeCad)await page.addInitScript(()=>localStorage.setItem("ovg:resume-mode:v1:actor1:org1:prj1","cad"));
+ if(resumeCad)await page.addInitScript(()=>localStorage.setItem("ovg:resume-mode:v1:actor1:10000000-0000-4000-8000-000000000001:20000000-0000-4000-8000-000000000001","cad"));
+ await page.route("**/*",r=>new URL(r.request().url()).origin==="https://127.0.0.1:5184"?r.fallback():r.abort());
  await page.route("**/api/v1/**",async route=>{
   const path=new URL(route.request().url()).pathname;requests.push(path);
   let data:unknown={items:[]};
   if(path===prefix+"/me"){if(state?.denyMe)return route.fulfill({status:401,json:{code:"UNAUTHENTICATED"}});data={id:"actor1",status:"active",display_name:"Fixture",email_snapshot:null};}
   else if(path===prefix+"/auth/providers")data=[];
-  else if(path===prefix+"/me/organizations")data=[{id:"org1",name:"Org",slug:"org",role:"viewer",status:"active"}];
-  else if(path===prefix+"/organizations/org1/projects")data=[{id:"prj1",organization_id:"org1",workspace_id:null,name:"Project",slug:"project",status:"active"}];
-  else if(path===prefix+"/organizations/org1/effective-permissions")data={permissions:["project.read"]};
+  else if(path===prefix+"/me/organizations")data=[{id:"10000000-0000-4000-8000-000000000001",name:"Org",slug:"org",role:"viewer",status:"active"}];
+  else if(path===prefix+"/organizations/10000000-0000-4000-8000-000000000001/projects")data=[{id:"20000000-0000-4000-8000-000000000001",organization_id:"10000000-0000-4000-8000-000000000001",workspace_id:null,name:"Project",slug:"project",status:"active"}];
+  else if(path===prefix+"/organizations/10000000-0000-4000-8000-000000000001/effective-permissions")data={permissions:["project.read"]};
   else if(path===project+"/access/mine")data={restricted};
   else if(path===project+"/cad/documents")data={items:[]};
   else if(path===project+"/layers")data={items:[]};
   else if(path===project+"/map")data={configuration_revision:1,configuration:{layers:[]}};
   await route.fulfill({json:data,headers:{"Cache-Control":"no-store"}});
  });
- await page.route("https://**",r=>r.abort());
  return requests;
 }
 test("saved CAD opens without initializing a GIS canvas or reading GIS layers; GIS starts on demand",async({page})=>{
@@ -74,7 +74,7 @@ test("session expiry clears the previous actor spatial cache before returning to
    await new Promise<void>((resolve,reject)=>{
      const r=indexedDB.open("ovg-spatial-cache-v1",1);
      r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains("layers"))r.result.createObjectStore("layers",{keyPath:"key"})};
-     r.onsuccess=()=>{const tx=r.result.transaction("layers","readwrite");tx.objectStore("layers").put({key:JSON.stringify(["actor1","org1","prj1","layer-x"]),scope:{account:"actor1",org:"org1",project:"prj1"},layer:{},rows:[],saved:Date.now(),bytes:0,permissionKey:"fixture"});tx.oncomplete=()=>{r.result.close();resolve()};tx.onerror=()=>reject(tx.error)};
+     r.onsuccess=()=>{const tx=r.result.transaction("layers","readwrite");tx.objectStore("layers").put({key:JSON.stringify(["actor1","10000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000001","layer-x"]),scope:{account:"actor1",org:"10000000-0000-4000-8000-000000000001",project:"20000000-0000-4000-8000-000000000001"},layer:{},rows:[],saved:Date.now(),bytes:0,permissionKey:"fixture"});tx.oncomplete=()=>{r.result.close();resolve()};tx.onerror=()=>reject(tx.error)};
      r.onerror=()=>reject(r.error);
    });
  });
@@ -82,7 +82,7 @@ test("session expiry clears the previous actor spatial cache before returning to
    await new Promise<void>((resolve,reject)=>{
      const r=indexedDB.open("ovg-cad-drafts-v1",1);
      r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains("drafts"))r.result.createObjectStore("drafts",{keyPath:"key"})};
-     r.onsuccess=()=>{const tx=r.result.transaction("drafts","readwrite");tx.objectStore("drafts").put({key:JSON.stringify(["actor1","org1","prj1","doc-x",1]),scope:{accountId:"actor1",organizationId:"org1",projectId:"prj1"},documentId:"doc-x",version:1,sha256:"a".repeat(64),text:"fixture",saved:Date.now(),bytes:7});tx.oncomplete=()=>{r.result.close();resolve()};tx.onerror=()=>reject(tx.error)};
+     r.onsuccess=()=>{const tx=r.result.transaction("drafts","readwrite");tx.objectStore("drafts").put({key:JSON.stringify(["actor1","10000000-0000-4000-8000-000000000001","20000000-0000-4000-8000-000000000001","doc-x",1]),scope:{accountId:"actor1",organizationId:"10000000-0000-4000-8000-000000000001",projectId:"20000000-0000-4000-8000-000000000001"},documentId:"doc-x",version:1,sha256:"a".repeat(64),text:"fixture",saved:Date.now(),bytes:7});tx.oncomplete=()=>{r.result.close();resolve()};tx.onerror=()=>reject(tx.error)};
      r.onerror=()=>reject(r.error);
    });
  });

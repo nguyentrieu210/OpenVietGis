@@ -1,3 +1,5 @@
+import {useNativeWriteFence} from "../../../frontend/src/platform/use-native-write-fence";
+import type {EditInput,Attributes} from "../../../frontend/src/platform/desktop";
 import {useGeometryEditController} from "@openvietgis/spatial-workspace/use-geometry-edit-controller";
 import {DockableWorkbenchToolbar} from "@openvietgis/ui-react/toolbar";
 import {attachSpacePanController} from "../../../../packages/spatial-workspace/src/space-pan";
@@ -61,7 +63,15 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const [schemaText,setSchemaText]=useState("[]"),[schemaOpen,setSchemaOpen]=useState(false);
   const canvas=useRef<HTMLDivElement>(null);
   const map=useRef<maplibregl.Map|undefined>(undefined);
-  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  type LocalWrite={kind:"edit";input:EditInput}|{kind:"reshape";id:string;revision:string;geometry:unknown;attributes?:Attributes}|{kind:"attributes";id:string;revision:string;attributes:Attributes};
+  const {fence,write}=useNativeWriteFence<LocalWrite>();
+  const [ready,setReady]=useState(false),[executing,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const busy=executing||write.phase!=="idle";
+  const sendLocal=(create:()=>LocalWrite)=>fence.send(projectId+":"+handle,create,p=>{
+   if(p.kind==="edit")return desktop.edit(handle,p.input);
+   if(p.kind==="attributes")return desktop.updateAttributes(handle,p.id,p.revision,p.attributes);
+   return p.attributes===undefined?desktop.reshape(handle,p.id,p.revision,p.geometry):desktop.updateFeature(handle,p.id,p.revision,p.geometry,p.attributes);
+  },"no-replay");
   const tablePage=useLocalAttributePage(handle);
   const [selected,setSelected]=useState<FeatureRecord>(),[attributeDraft,setAttributeDraft]=useState<LocalAttributeDraft>({text:"{}"});
   const {controller:vertexEdit,state:vertexState}=useGeometryEditController<"vertex",string>("");
@@ -83,7 +93,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const attrs=parsedAttributes.text;
   const createIssues=useMemo(()=>createFields&&!parsedAttributes.problem
     ?validateLocalAttributes(createFields,JSON.parse(attrs)):new Map<string,string>(),[createFields,parsedAttributes.problem,attrs]);
-  const setAttrs=(text:string)=>setAttributeDraft({text});
+  const setAttrs=(text:string)=>{if(fence.getSnapshot().phase==="idle")setAttributeDraft({text})};
   const [asset,setAsset]=useState<AssetInfo>(),[assetPreview,setAssetPreview]=useState("");
   const cad=useRef<AssetInfo|undefined>(undefined);
   const [lasEpsg,setLasEpsg]=useState("4326");
@@ -93,7 +103,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
   const snapFeatures=useRef<GeoJSON.Feature[]>([]);const [snapAvailable,setSnapAvailable]=useState(false);
   const draftGuard=useRef(false),selectedRef=useRef(selected);selectedRef.current=selected;
   draftGuard.current=!!kind||vertexMode||!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
-  const allowDiscard=()=>!draftGuard.current||window.confirm("Bỏ bản nháp chưa ghi?");
+  const allowDiscard=()=>fence.getSnapshot().phase==="idle"&&(!draftGuard.current||window.confirm("Bỏ bản nháp chưa ghi?"));
   const snapPoint=(m:maplibregl.Map,raw:[number,number],exclude?:string):[number,number]=>{if(tileMode.current||!snapRef.current.enabled)return raw;try{const hit=snapLocalPoint(snapFeatures.current,raw,snapRef.current,p=>{const q=m.project(p);return [q.x,q.y]},p=>{const q=m.unproject(p);return [q.lng,q.lat]},exclude);if(hit){emitStatus({snap:snapLabel[hit.kind]});return hit.point}emitStatus({snap:snapFeatures.current.length?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm"})}catch{emitStatus({snap:"Vượt giới hạn bắt điểm"})}return raw};
   useEffect(()=>{emitStatus({selection:selected?1:0,snap:!snap.enabled?"Tắt":snapAvailable?"Bật · lớp hiện hành":"Chưa có dữ liệu bắt điểm",job:busy?"Đang xử lý":undefined})},[selected,snap.enabled,snapAvailable,busy]);
   const draft=drawingEdit.valueRef,mode=drawingEdit.modeRef,alive=useRef(true);
@@ -145,12 +155,12 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     if(alive.current){setAttrEditor(undefined);setVertexMode(false);setSelected(f);setAttrs(JSON.stringify(f.attributes,null,2));resetGeometryText(JSON.stringify(f.geometry,null,2))}
   },[handle]);
   const run=useCallback(async(f:()=>Promise<void>)=>{
-    if(working.current)return;
+    if(working.current||fence.getSnapshot().phase!=="idle")return;
     working.current=true;setBusy(true);
     try{await f()}catch(e){if(alive.current)setNotice(String(e))}
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[]);
-  const clearDraft=()=>{if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");drawingEdit.reset([],null);draftSource()?.setData(empty())};
+  const clearDraft=()=>{if(fence.getSnapshot().phase!=="idle")return;if(mode.current)setAttrs("{}");newFeatureId.current=undefined;setCreateFields(undefined);setCreateError("");drawingEdit.reset([],null);draftSource()?.setData(empty())};
   const begin=(k:Kind)=>{if(!allowDiscard())return;setSelected(undefined);setAttrs("{}");resetGeometryText("");setVertexMode(false);clearDraft();newFeatureId.current=crypto.randomUUID();drawingEdit.reset([],k)};
   const setVectorTiles=async(on:boolean)=>{
     const m=map.current;if(!m||!styleReady.current)return;
@@ -193,7 +203,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       m.on("moveend",e=>{if(isLayoutResize(e))return;invalidate();if(m){const p=m.getCenter(),zoom=m.getZoom(),lon=((p.lng+180)%360+360)%360-180;viewCallback.current?.({lon,lat:p.lat,zoom,bearing:m.getBearing(),pitch:m.getPitch()});const scale=156543.03392*Math.cos(p.lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon,lat:p.lat,zoom,scale})}});
       let statusStamp=0;const statusMap=m;if(statusMap)statusMap.on("mousemove",e=>{const now=performance.now();if(now-statusStamp<80)return;statusStamp=now;const zoom=statusMap.getZoom(),lat=e.lngLat.lat,scale=156543.03392*Math.cos(lat*Math.PI/180)/2**zoom*3779.527559;emitStatus({lon:((e.lngLat.lng+180)%360+360)%360-180,lat,zoom,scale})});
       m.on("click",e=>{
-        if(!m||!styleReady.current||working.current||document.body.dataset.ovgSpacePan)return;
+        if(!m||!styleReady.current||working.current||fence.getSnapshot().phase!=="idle"||document.body.dataset.ovgSpacePan)return;
         const k=mode.current;
         if(k){
           if(draft.current.length>=8190||(k==="point"&&draft.current.length))return;
@@ -228,8 +238,8 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
         const element=document.createElement("button");element.type="button";element.className="ovg-vertex";element.title="Kéo đỉnh";element.setAttribute("aria-label","Kéo đỉnh "+v.path.join("."));
         element.addEventListener("click",e=>e.stopPropagation());
         const marker=new maplibregl.Marker({element,draggable:true}).setLngLat(v.xy).addTo(m);
-        marker.on("drag",()=>{if(working.current||vertexEdit.getSnapshot().locked)return;try{const p=marker.getLngLat();if(vertexGeometry.current){vertexGeometry.current=moveVertex(vertexGeometry.current,v,[p.lng,p.lat]);draw()}}catch(e){setNotice(String(e))}});
-        marker.on("dragend",()=>{if(working.current||vertexEdit.getSnapshot().locked)return;if(vertexGeometry.current){try{const p=marker.getLngLat();const q=snapPoint(m,[p.lng,p.lat],selected.id);vertexGeometry.current=moveVertex(vertexGeometry.current,v,q);marker.setLngLat(q);setGeometryText(JSON.stringify(vertexGeometry.current,null,2))}catch(e){setNotice(String(e))}}});
+        marker.on("drag",()=>{if(working.current||fence.getSnapshot().phase!=="idle"||vertexEdit.getSnapshot().locked)return;try{const p=marker.getLngLat();if(vertexGeometry.current){vertexGeometry.current=moveVertex(vertexGeometry.current,v,[p.lng,p.lat]);draw()}}catch(e){setNotice(String(e))}});
+        marker.on("dragend",()=>{if(working.current||fence.getSnapshot().phase!=="idle"||vertexEdit.getSnapshot().locked)return;if(vertexGeometry.current){try{const p=marker.getLngLat();const q=snapPoint(m,[p.lng,p.lat],selected.id);vertexGeometry.current=moveVertex(vertexGeometry.current,v,q);marker.setLngLat(q);setGeometryText(JSON.stringify(vertexGeometry.current,null,2))}catch(e){setNotice(String(e))}}});
         vertexMarkers.current.push(marker);
       }
       draw();
@@ -436,7 +446,7 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     const issue=validateLocalAttributes(fields,attributes).entries().next().value;
     if(issue)throw Error(issue.join(" · "));
     drawingEdit.setLocked(true);
-    try{await desktop.edit(handle,{command:crypto.randomUUID(),id,revision:"0",kind:k,xy:[...draft.current],attributes})}finally{drawingEdit.setLocked(false)}
+    try{await sendLocal(()=>({kind:"edit",input:{command:crypto.randomUUID(),id,revision:"0",kind:k,xy:[...draft.current],attributes}}))}finally{drawingEdit.setLocked(fence.getSnapshot().phase!=="idle")}
     await afterMutation();
   };
   const saveSelected=async()=>{
@@ -455,25 +465,24 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
       const geometry:unknown=JSON.parse(geometryText);
       if(!geometry||typeof geometry!=="object")throw Error("Hình học không hợp lệ");
       vertexEdit.setLocked(true);
-      try{
-       if(attributes)await desktop.updateFeature(handle,selected.id,selected.revision,geometry,attributes);
-       else await desktop.reshape(handle,selected.id,selected.revision,geometry);
-      }finally{vertexEdit.setLocked(false)}
+      try{await sendLocal(()=>({kind:"reshape",id:selected.id,revision:selected.revision,geometry,attributes}))}
+      finally{vertexEdit.setLocked(fence.getSnapshot().phase!=="idle")}
     }else if(attributes){
-      await desktop.updateAttributes(handle,selected.id,selected.revision,attributes);
+      const values=attributes;
+      await sendLocal(()=>({kind:"attributes",id:selected.id,revision:selected.revision,attributes:values}));
     }
     await afterMutation();
   };
   const remove=()=>run(async()=>{
     if(!selected||!allowDiscard()||!window.confirm("Xóa đối tượng đã chọn? Có thể hoàn tác."))return;
-    await desktop.edit(handle,{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}});
+    await sendLocal(()=>({kind:"edit",input:{command:crypto.randomUUID(),id:selected.id,revision:selected.revision,kind:null,xy:[],attributes:{}}}));
     await afterMutation();
   });
   const [toolsExpanded,setToolsExpanded]=useState(false);
   const dirtyFields=!!parsedAttributes.problem||hasUnsavedFields(selected,attrs,geometryText);
   const draftDirty=!!kind||vertexMode||dirtyFields;
   const saveLifecycle=useCallback(async()=>{
-    if(working.current)return false;
+    if(working.current||fence.getSnapshot().phase!=="idle")return false;
     working.current=true;setBusy(true);
     try{
       if(mode.current){
@@ -491,11 +500,11 @@ export default function LocalWorkbench({projectId,handle,activeName="Lớp mặc
     }catch(e){if(alive.current)setNotice(String(e));return false}
     finally{working.current=false;if(alive.current)setBusy(false)}
   },[handle,selected,dirtyFields,attrs,parsedAttributes.problem,geometryText,vertexMode,createFields]);
-  const discardLifecycle=useCallback(()=>{clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}},[selected]);
+  const discardLifecycle=useCallback(async()=>{if(fence.getSnapshot().phase!=="idle")return false;clearDraft();setVertexMode(false);if(selected){setAttrs(JSON.stringify(selected.attributes,null,2));resetGeometryText(JSON.stringify(selected.geometry,null,2))}return true},[selected]);
   useEffect(()=>{onActivity?.({busy,dirty:draftDirty});return()=>onActivity?.({busy:false,dirty:false})},[busy,draftDirty,onActivity]);
   useEffect(()=>{onLifecycle?.({save:saveLifecycle,discard:discardLifecycle});return()=>onLifecycle?.(null)},[onLifecycle,saveLifecycle,discardLifecycle]);
   const runHistory=(redo:boolean)=>{
-    if(working.current)return;
+    if(working.current||fence.getSnapshot().phase!=="idle")return;
     if(drawingEdit.getSnapshot().mode){
       const changed=redo?drawingEdit.redo():drawingEdit.undo();
       if(changed){const k=drawingEdit.getSnapshot().mode!,geometry=previewGeometry(k,draft.current);draftSource()?.setData(geometry?{type:"FeatureCollection",features:[{type:"Feature",geometry,properties:{}}]}:empty());setNotice(redo?"Đã làm lại đỉnh":"Đã hoàn tác đỉnh")}
@@ -583,8 +592,9 @@ history:<div className="studio-ribbon-group"><span>Lịch sử</span><Button dis
    <DockableWorkbenchToolbar key={projectId} storageKey={"ovg:desktop:toolbar:"+projectId} mapHost={ready?canvas.current:null} groupIds={["file","navigation","editing","snapping","history"]} groupNames={{"file": "Tệp", "navigation": "Điều hướng", "editing": "Biên tập", "snapping": "Bắt điểm", "history": "Lịch sử"}} groups={nativeGroups} showDetail={false} labelText="Công cụ GIS native" extra={<Button className="studio-ribbon-more" aria-expanded={toolsExpanded} onClick={()=>setToolsExpanded(v=>!v)}>{toolsExpanded?"Thu gọn":"Công cụ khác"}</Button>}/>
   </div>;
   return <section className="ovg-local-workbench studio-gis-workbench">
+    {write.phase==="unknown"&&<p role="alert">Chưa xác định kết quả giao dịch GeoPackage. Yêu cầu ban đầu đang được giữ nguyên; kho hiện tại chưa có API biên nhận theo payload. Không gửi lại, đổi lớp hoặc bỏ nháp trước khi xác minh dữ liệu.</p>}
     {kind&&newFeatureId.current&&createFields!==undefined&&createPortal(<div className="ovg-feature-dialog">
-      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current)setCreateFields(undefined)}} footer={<>
+      <Modal title="Tạo đối tượng GIS" size="sm" close={()=>{if(!working.current&&fence.getSnapshot().phase==="idle")setCreateFields(undefined)}} footer={<>
         <Button disabled={busy} onClick={()=>setCreateFields(undefined)}>Trở lại bản đồ</Button>
         <Button variant="primary" disabled={busy||!!parsedAttributes.problem||createIssues.size>0} onClick={()=>void run(async()=>{
           try{await saveDrawing(createFields)}catch(error){if(alive.current)setCreateError(String(error));throw error}

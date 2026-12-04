@@ -23,9 +23,10 @@ test("fails closed if offline dependency is missing or unsafe",()=>{
  assert.throws(()=>offlineAssets({"index.html":fixture["index.html"]}),/offline entry/);
 });
 
-test("canonical field route is cached without following unrelated lazy imports",()=>{
- const field="src/features/collaboration/field-entry.tsx";
- const canonical={...fixture,[field]:{file:"assets/field.js",imports:["_shared.js"],dynamicImports:["src/LiveApp.tsx"]}};
+test("a canonical offline page is included by its actual static entry, not all lazy routes",()=>{
+ const key="../web-next/src/workbenches/features/offline/OfflineFieldPage.tsx";
+ const canonical={...fixture,[key]:{file:"assets/field.js",imports:["_shared.js"],dynamicImports:["src/LiveApp.tsx"]},
+  ["src/offline-entry.tsx"]:{...fixture["src/offline-entry.tsx"],imports:[...fixture["src/offline-entry.tsx"].imports,key]}};
  assert.ok(offlineAssets(canonical).includes("/assets/field.js"));
  assert.ok(!offlineAssets(canonical).includes("/assets/gis.js"));
 });
