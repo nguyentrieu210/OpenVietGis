@@ -1,8 +1,8 @@
-import {useId,type ReactNode} from 'react';
+import {useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Dropdown,Menu as ArcoMenu,Popover as ArcoPopover,Tooltip as ArcoTooltip} from './arco';
 import {Button} from './primitives';
-import {HostedDialog} from './hosted-dialog';
+import {HostedDialog,visibleModal} from './hosted-dialog';
 
 export type DialogSize='xs'|'sm'|'md'|'lg'|'xl'|'workbench';
 // Use the existing Workbench modal focus owner for both portalled and docked
@@ -22,7 +22,24 @@ export function Menu({label,items}:{label:string;items:readonly MenuItem[]}){
  return <Dropdown trigger="click" droplist={menu} position="bl"><Button aria-haspopup="menu">{label}</Button></Dropdown>;
 }
 export function Popover({label,title,children}:{label:string;title:string;children:ReactNode}){
- return <ArcoPopover trigger="click" position="bl" escToClose title={<span className="ovg-v2-title">{title}</span>} content={<div className="ovg-v2-popover">{children}</div>} triggerProps={{autoFitPosition:true}}><Button aria-haspopup="dialog">{label}</Button></ArcoPopover>;
+ const [open,setOpen]=useState(false),trigger=useRef<HTMLButtonElement>(null);
+ // Escape belongs to the visible layout surface even when a dock operation
+ // moves focus to a map canvas. Do not consume Escape from a blocking modal.
+ useLayoutEffect(()=>{
+  if(!open)return;
+  const key=(e:KeyboardEvent)=>{
+   if(e.key!=="Escape"||e.isComposing||e.defaultPrevented||visibleModal())return;
+   e.preventDefault();e.stopImmediatePropagation();setOpen(false);
+   trigger.current?.focus({preventScroll:true});
+  };
+  window.addEventListener("keydown",key,true);
+  return()=>window.removeEventListener("keydown",key,true);
+ },[open]);
+ // Arco keeps its popup mounted for the exit transition. Hide its controls
+ // at logical close so no stale focus/click target survives the transition.
+ return <ArcoPopover trigger="click" position="bl" escToClose={false} popupVisible={open} onVisibleChange={setOpen}
+  title={<span className="ovg-v2-title">{title}</span>} content={<div className="ovg-v2-popover" hidden={!open} inert={!open}>{children}</div>}
+  triggerProps={{autoFitPosition:true}}><Button ref={trigger} aria-haspopup="dialog" aria-expanded={open}>{label}</Button></ArcoPopover>;
 }
 export function Tooltip({label,children}:{label:string;children:ReactNode}){
  return <ArcoTooltip content={label}><Button>{children}</Button></ArcoTooltip>;

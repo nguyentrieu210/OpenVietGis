@@ -62,6 +62,13 @@ try{
  await search.waitFor();
  const menuBox=await palette.boundingBox();
  assert.ok(menuBox.x>=0&&menuBox.x+menuBox.width<=391);
+ const animationBounds=await palette.evaluate(el=>new Promise(resolve=>{
+  const until=performance.now()+450;let minLeft=Infinity,maxOverflow=-Infinity;
+  function sample(){const r=el.getBoundingClientRect();minLeft=Math.min(minLeft,r.left);maxOverflow=Math.max(maxOverflow,r.right-innerWidth);
+   if(performance.now()<until)requestAnimationFrame(sample);else resolve({minLeft,maxOverflow})}
+  sample();
+ }));
+ assert.ok(animationBounds.minLeft>=-1&&animationBounds.maxOverflow<=1,JSON.stringify(animationBounds));
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await search.press("Escape");
  await palette.waitFor({state:"hidden"});
