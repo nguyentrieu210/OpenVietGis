@@ -3,6 +3,7 @@ import {Button} from "@openvietgis/ui-react/compat";
 import PhotoGcpEditor,{type PhotoMarkReview} from "./PhotoGcpEditor";
 import PhotoCloudPanel from "./PhotoCloudPanel";
 import PhotoAccuracyReport from "./PhotoAccuracyReport";
+import PhotoProcessingReport from "./PhotoProcessingReport";
 import PhotoTerrainPanel from "./PhotoTerrainPanel";
 import {desktop,type Capabilities,type PhotoSparseReceipt,type PhotoAlignmentReceipt,type PhotoProduct,type PhotoSparseProgress,type PhotoRenderReceipt} from "../platform/desktop";
 import type {StudioDocumentLifecycle} from "./StudioShell";
@@ -33,6 +34,7 @@ const REASONS:Record<string,string>={
  PHOTO_DENSE_FAILED:"Tạo sản phẩm dense thất bại",
  PHOTO_RECONSTRUCTION_LIMIT:"Đã đạt giới hạn kết quả được lưu trong dự án",
  PHOTO_JOB_BUSY:"Đang có tác vụ ảnh khác chạy",
+ PHOTO_REPORT_FAILED:"Không lập được báo cáo xử lý",
  CANCELLED:"Đã hủy xử lý",
 };
 const explain=(code:string)=>REASONS[code]?`${REASONS[code]} (${code})`:code;
@@ -88,6 +90,8 @@ export default function PhotoPipeline({handle,hasDataset,blocked,onBusy,onPrevie
  {currentAlignment&&currentSparse&&<PhotoAccuracyReport key={currentSparse.job_id+":"+currentAlignment.job_id} model={currentSparse}
   current={currentAlignment} alignments={matchingAlignments} busy={busy}
   reviewMark={(id,role)=>markReview.current?.openMark(id,role)??"Trình xem ảnh đang tải."}/>}
+ {currentSparse&&<PhotoProcessingReport key={currentSparse.job_id} handle={handle} sparse={currentSparse} alignment={currentAlignment} busy={busy} run={run}
+  product={products.find(p=>p.job_id===productId&&p.alignment_id===currentAlignment?.job_id)}/>}
  </section>
  <section id={stagePrefix+"-dense"}><h3>Đám mây điểm, DSM và bình đồ ảnh</h3><p>Linux với CUDA provider được cấu hình và xác nhận. Nhập lưới theo CRS của kết quả GCP.</p>{!caps?.photo_dense&&<p>{caps?.photo_dense_reason?"GPU dense chưa khả dụng: "+explain(caps.photo_dense_reason):"GPU dense chưa khả dụng trên host này."}</p>}
  <div className="studio-photo-grid">{(["origin_x","origin_y","gsd","width","height","min_coverage"] as const).map(k=><label key={k}>{{origin_x:"Gốc X",origin_y:"Gốc Y",gsd:"GSD (m)",width:"Rộng (px)",height:"Cao (px)",min_coverage:"Độ phủ tối thiểu"}[k]}<input type="number" step="any" value={grid[k]} disabled={busy} onChange={e=>setGrid(v=>({...v,[k]:e.target.value}))}/></label>)}</div>
