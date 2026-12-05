@@ -102,7 +102,7 @@ mod tests{
  }
  #[test]fn csv_needs_explicit_crs_and_imports_all_or_nothing(){
   let (d,u,h)=project();let p=d.path().join("diem.csv");
-  std::fs::write(&p,"ten,WKT\nGiếng,POINT (106.7 10.8)\nCầu,LINESTRING (106 10, 107 11)\n").unwrap();
+  std::fs::write(&p,"ten,WKT\nGiếng,POINT (106.7 10.8)\nCầu,\"LINESTRING (106 10, 107 11)\"\n").unwrap();
   assert_eq!(u.import_file(h,&p,"csv",1,None,None).unwrap_err(),"EXPLICIT_CRS_REQUIRED");
   assert_eq!(u.import_file(h,&p,"csv",1,Some(4326),None).unwrap()["count"],2);
   std::fs::write(&p,"ten,WKT\nA,POINT (1 2)\nB,POINT (oops)\n").unwrap();
