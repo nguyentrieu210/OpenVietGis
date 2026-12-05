@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import type {SpatialLayer,ProcessingJob} from "@openvietgis/client-sdk";
-import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,overlayAlgorithm,analysisParameters,analysisToolList,type Algorithm} from "./processing-request";
+import {processingRequest,processingLayer,readPendingProcessing,verifyProcessingReceipt,supportedAlgorithm,reprojectTargets,overlayAlgorithm,analysisParameters,analysisToolList,analysisFamiliesOk,type Algorithm} from "./processing-request";
 const layer=(id:string,family="Point")=>({id,source_id:"source-"+id,lifecycle:"active",capabilities:[{name:"feature_read",available:true,actor_authorized:true}],source:{lifecycle:"active",validation_state:"ready",stored_crs:{code:4326},feature_count:12,content_revision:"a".repeat(64),schema_revision:"b".repeat(64),schema:{geometry_family:family,fields:[{field_id:"zone",name:"Zone"}]}}}) as unknown as SpatialLayer;
 const op="12345678-1234-1234-1234-123456789abc";
 const build=(algo:Algorithm,a=layer("a"),b?:SpatialLayer,d="100",s="8",g="")=>processingRequest(algo,a,b,d,s,g,"Output",op);
@@ -82,7 +82,7 @@ it("supports native VN-2000 projection targets but not unsupported datum transit
 });
 
 it("builds SPEC 089 requests with registry families, defaults and exact parameters",()=>{
- expect(analysisToolList.map(([id])=>id)).toEqual(["symmetric_difference","merge_layers","centroids","convex_hull","simplify","smooth","densify","line_intersections","count_points_in_polygon","nearest_neighbour","points_along_lines","locate_points_on_lines","dbscan","kmeans"]);
+ expect(analysisToolList.map(([id])=>id)).toEqual(["symmetric_difference","merge_layers","centroids","convex_hull","simplify","smooth","densify","line_intersections","count_points_in_polygon","nearest_neighbour","points_along_lines","locate_points_on_lines","dbscan","kmeans","voronoi","delaunay","distance_matrix","hotspot","kde_heatmap","idw","kriging","split_by_attribute","topology_check"]);
  for(const [id] of analysisToolList)expect(supportedAlgorithm(id)).toBe(true);
  expect(overlayAlgorithm("count_points_in_polygon")).toBe(true);expect(overlayAlgorithm("dbscan")).toBe(false);
  const run=(algo:Algorithm,a:SpatialLayer,b?:SpatialLayer,values:Record<string,string>={})=>processingRequest(algo,a,b,"","","","Output",op,{values});
@@ -100,4 +100,28 @@ it("builds SPEC 089 requests with registry families, defaults and exact paramete
  expect(readPendingProcessing(JSON.stringify({...d,parameters:{eps:"10",min_points:5}}))).toBeNull();
  expect(readPendingProcessing(JSON.stringify({...d,parameters:{eps:10,min_points:5,extra:1}}))).toBeNull();
  expect(analysisParameters("kmeans",{clusters:101})).toBeNull();expect(analysisParameters("kmeans",{})).toEqual({clusters:5});
+});
+
+it("builds SPEC 095 requests with field, text, choice and nullable parameters",()=>{
+ const typed=(id:string,family="Point")=>{const l=layer(id,family) as SpatialLayer;return {...l,source:{...l.source,schema:{...l.source.schema,fields:[{field_id:"v",name:"V",type:"decimal"},{field_id:"kind",name:"Kind",type:"text"}]}}} as unknown as SpatialLayer};
+ const run=(algo:Algorithm,a:SpatialLayer,values:Record<string,string>={},b?:SpatialLayer)=>processingRequest(algo,a,b,"","","","Output",op,{values});
+ const h=run("hotspot",typed("a","Polygon"),{field:"v",distance:"100"});
+ expect(h.parameters).toEqual({field:"v",weights:"distance_band",distance:100,neighbours:8});expect(readPendingProcessing(JSON.stringify(h))).toEqual(h);
+ expect(()=>run("hotspot",typed("a"),{field:"v"})).toThrow(); // distance band needs a distance
+ expect(run("hotspot",typed("a"),{field:"v",weights:"k_nearest",neighbours:"3"}).parameters).toEqual({field:"v",weights:"k_nearest",neighbours:3});
+ expect(()=>run("hotspot",typed("a"),{field:"v",weights:"queen",distance:"1"})).toThrow();
+ expect(()=>run("hotspot",typed("a"),{field:"kind",distance:"1"})).toThrow(); // text field is not numeric
+ expect(()=>run("idw",typed("a"),{field:"missing",cell_size:"10"})).toThrow();
+ expect(run("idw",typed("a"),{field:" v ",cell_size:"10"}).parameters).toEqual({field:"v",cell_size:10,power:2});
+ const s=run("split_by_attribute",typed("a","LineString"),{field:"kind",value:" road "});
+ expect(s.parameters).toEqual({field:"kind",value:" road "});expect(readPendingProcessing(JSON.stringify(s))).toEqual(s);
+ expect(()=>run("split_by_attribute",typed("a"),{field:"kind"})).toThrow();
+ expect(()=>run("kde_heatmap",typed("a","Polygon"),{radius:"1",cell_size:"1"})).toThrow();
+ expect(run("topology_check",typed("a","Polygon")).parameters).toEqual({});
+ const m=run("distance_matrix",typed("a"),{max_targets:"2"},typed("b"));expect(m.overlay_layer_id).toBe("b");expect(m.parameters).toEqual({max_targets:2});
+ expect(analysisFamiliesOk("distance_matrix","Point","Polygon")).toBe(false);
+ expect(analysisParameters("hotspot",{field:"v",distance:null,weights:"k_nearest"})).toEqual({field:"v",weights:"k_nearest",neighbours:8});
+ expect(analysisParameters("split_by_attribute",{field:"",value:"x"})).toBeNull();
+ expect(analysisParameters("split_by_attribute",{field:"kind",value:1})).toBeNull();
+ expect(readPendingProcessing(JSON.stringify({...h,parameters:{...h.parameters,distance:"100"}}))).toBeNull();
 });

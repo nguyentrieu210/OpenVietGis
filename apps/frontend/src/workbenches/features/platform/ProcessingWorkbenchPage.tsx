@@ -240,7 +240,7 @@ export function ProcessingWorkbenchPanel({organizationId, projectId, algorithm: 
             {algo === "buffer" && (
               <><label>Khoảng cách (mét)<input type="number" min="0.1" max="500000" step="any" value={distance} onChange={e=>setDistance(e.target.value)}/></label><label>Số đoạn cung tròn<input type="number" min="2" max="16" step="1" value={segments} onChange={e=>setSegments(e.target.value)}/></label></>
             )}
-            {tool?.params.map(p=><label key={p.key}>{p.label}<input type="number" min={p.min} max={p.max} step={p.integer?1:"any"} value={values[p.key]??(p.default===undefined?"":String(p.default))} onChange={e=>setValues(v=>({...v,[p.key]:e.target.value}))}/></label>)}
+            {tool?.params.map(p=>{const set=(e:{target:{value:string}})=>setValues(v=>({...v,[p.key]:e.target.value}));return <label key={p.key}>{p.label}{p.kind==="choice"?<select value={values[p.key]??p.default} onChange={set}>{p.choices.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:p.kind==="text"?<input maxLength={p.max} value={values[p.key]??""} onChange={set}/>:p.kind===undefined?<input type="number" min={p.min} max={p.max} step={p.integer?1:"any"} value={values[p.key]??(p.default===undefined?"":String(p.default))} onChange={set}/>:<select value={values[p.key]??""} onChange={set}><option value="">Chọn trường</option>{input?.source.schema.fields.filter(f=>p.kind==="field"||f.type==="integer"||f.type==="decimal").map(f=><option key={f.field_id} value={f.field_id}>{f.name}</option>)}</select>}</label>})}
             {algo === "dissolve" && (
               <label>
                 Trường gom nhóm (tùy chọn)
