@@ -13,10 +13,11 @@ use ovg_core::crs::{
 };
 use ovg_core::AppError;
 use ovg_processing::registry::AlgorithmId;
+use ovg_processing::sample_analysis;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
-use sqlx::{Acquire, Row};
+use sqlx::{Acquire, Column, Row};
 use uuid::Uuid;
 
 use crate::catalog::ProjectRead;
@@ -1305,8 +1306,21 @@ const fn keeps_source(tool: AlgorithmId) -> bool {
     use AlgorithmId as A;
     matches!(
         tool,
-        A::Centroids | A::ConvexHull | A::Simplify | A::Smooth | A::Densify
+        A::Centroids
+            | A::ConvexHull
+            | A::Simplify
+            | A::Smooth
+            | A::Densify
+            | A::Voronoi
+            | A::SplitByAttribute
     )
+}
+
+/// Tools whose rows stand for one input feature publish its fields with an `input_` prefix;
+/// triangles and grid cells aggregate several features and do not.
+const fn publishes_input_fields(tool: AlgorithmId) -> bool {
+    use AlgorithmId as A;
+    !matches!(tool, A::Delaunay | A::KdeHeatmap | A::Idw | A::Kriging)
 }
 
 /// Tool fields published before the prefixed source fields: (field id, name, type).
@@ -1327,6 +1341,27 @@ const fn analysis_fields(
             ("distance", "Offset Distance (CRS units)", "decimal"),
         ],
         A::Dbscan | A::Kmeans => &[("cluster_id", "Cluster ID", "integer")],
+        A::DistanceMatrix => &[("distance", "Distance (CRS units)", "decimal")],
+        A::Delaunay => &[
+            ("point_a", "Point A Feature ID", "text"),
+            ("point_b", "Point B Feature ID", "text"),
+            ("point_c", "Point C Feature ID", "text"),
+        ],
+        A::Hotspot => &[
+            ("gi_z", "Gi* Z-score", "decimal"),
+            ("gi_p", "Gi* P-value", "decimal"),
+        ],
+        A::KdeHeatmap => &[("density", "Density (quartic kernel)", "decimal")],
+        A::Idw => &[("value", "Interpolated Value", "decimal")],
+        A::Kriging => &[
+            ("value", "Interpolated Value", "decimal"),
+            ("variance", "Kriging Variance", "decimal"),
+        ],
+        A::TopologyCheck => &[
+            ("error_type", "Error Type", "text"),
+            ("other_feature_id", "Other Feature ID", "text"),
+            ("area", "Area (CRS units²)", "decimal"),
+        ],
         _ => &[],
     }
 }
@@ -1341,6 +1376,8 @@ pub fn analysis_numbers(tool: AlgorithmId, parameters: &Value) -> Result<(f64, f
         A::PointsAlongLines => ("distance", ""),
         A::Dbscan => ("eps", "min_points"),
         A::Kmeans => ("clusters", ""),
+        A::Voronoi => ("buffer_percent", ""),
+        A::DistanceMatrix => ("max_targets", ""),
         _ => ("", ""),
     };
     let number = |key: &str| {
@@ -1371,13 +1408,28 @@ pub fn analysis_limit_sql(tool: AlgorithmId) -> Option<&'static str> {
              FROM spatial.reference_features
              WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
         ),
+        // Pairwise tools within one layer; `$4` is referenced so every limit query binds alike.
+        AlgorithmId::Voronoi | AlgorithmId::Delaunay | AlgorithmId::TopologyCheck => Some(
+            "SELECT count(*) > 5000 OR $4::float8 < 0
+             FROM spatial.reference_features
+             WHERE organization_id = $1 AND project_id = $2 AND source_id = $3",
+        ),
         _ => None,
+    }
+}
+
+fn limit_message(tool: AlgorithmId) -> &'static str {
+    if matches!(tool, AlgorithmId::Densify | AlgorithmId::PointsAlongLines) {
+        "result would exceed 4096 vertices or points per feature"
+    } else {
+        "this analysis accepts at most 5000 input features"
     }
 }
 
 /// SPEC 089 PostGIS SQL, shared by execution and the PostGIS parity test.
 /// Binds: `$1` org, `$2` project, `$3` input source, `$4` overlay source (nil without overlay),
-/// `$5` row limit, `$6`/`$7` from [`analysis_numbers`], `$8` `ST_<output family>`.
+/// `$5` row limit, `$6`/`$7` from [`analysis_numbers`], `$8` `ST_<output family>`, `$9` the
+/// validated parameters as jsonb (string parameters such as `field`).
 /// Columns: `aid`, `bid`, `aa`, `ba`, `extra`, then the bounded result geometry columns.
 /// Distances are planar layer-CRS units; cluster ids follow the smallest member id (byte order).
 pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
@@ -1482,13 +1534,101 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
         A::Dbscan => cluster("ST_ClusterDBSCAN(ag, eps := $6, minpoints := $7::int)"),
         // PostGIS lowers k to the number of points; the mobile executor does the same.
         A::Kmeans => cluster("ST_ClusterKMeans(ag, LEAST($6::int, n.n))"),
+        // Cells clipped to the extent grown by $6 % of its larger side; each point gets the cell
+        // that contains it (coincident points share one), as the geo executor does.
+        A::Voronoi => (
+            "v AS (SELECT ST_Collect(ag) AS g FROM a),
+             e AS (SELECT g, ST_Expand(ST_Envelope(g), $6 / 100.0 * GREATEST(
+                     ST_XMax(g) - ST_XMin(g), ST_YMax(g) - ST_YMin(g))) AS env FROM v),
+             cells AS (SELECT e.env, c.geom FROM e
+                       CROSS JOIN LATERAL ST_Dump(ST_VoronoiPolygons(e.g, 0, e.env)) AS c),"
+                .to_owned(),
+            "SELECT aid, NULL::text AS bid, aa, NULL::jsonb AS ba, NULL::jsonb AS extra,
+                    ST_Intersection(cells.geom, cells.env) AS geom, 0 AS ord
+             FROM cells JOIN a ON ST_Intersects(cells.geom, ag)"
+                .to_owned(),
+        ),
+        // Vertices map to the smallest feature id at that position (byte order).
+        A::Delaunay => (
+            "t AS (SELECT d.geom AS tri FROM (SELECT ST_Collect(ag) AS g FROM a) AS v
+                   CROSS JOIN LATERAL ST_Dump(ST_DelaunayTriangles(v.g, 0, 0)) AS d),
+             tv AS (SELECT tri, (SELECT array_agg(id ORDER BY id COLLATE \"C\") FROM (
+                      SELECT (SELECT min(aid COLLATE \"C\") FROM a WHERE ST_Intersects(ag, pt.geom)) AS id
+                      FROM ST_DumpPoints(ST_ExteriorRing(tri)) AS pt WHERE pt.path[1] < 4) AS v
+                    ) AS ids FROM t),"
+                .to_owned(),
+            "SELECT ids[1] AS aid, NULL::text AS bid, NULL::jsonb AS aa, NULL::jsonb AS ba,
+                    jsonb_build_object('point_a', ids[1], 'point_b', ids[2], 'point_c', ids[3]) AS extra,
+                    tri AS geom, 0 AS ord FROM tv"
+                .to_owned(),
+        ),
+        A::DistanceMatrix => (
+            String::new(),
+            "SELECT aid, n.bid, aa, n.ba, jsonb_build_object('distance', round(n.d::numeric, 9)) AS extra,
+                    ag AS geom, n.r AS ord
+             FROM a CROSS JOIN LATERAL (
+               SELECT bid, ba, d, row_number() OVER (ORDER BY d, bid COLLATE \"C\") AS r
+               FROM (SELECT bid, ba, ST_Distance(ag, bg) AS d FROM b) AS m
+               ORDER BY d, bid COLLATE \"C\" LIMIT $6::int
+             ) AS n"
+                .to_owned(),
+        ),
+        // Text of a scalar attribute, as the geo executor compares it.
+        A::SplitByAttribute => (
+            String::new(),
+            "SELECT aid, NULL::text AS bid, aa, NULL::jsonb AS ba, NULL::jsonb AS extra, ag AS geom, 0 AS ord
+             FROM a CROSS JOIN p
+             WHERE jsonb_typeof(aa -> (p.q ->> 'field')) IN ('string', 'number', 'boolean')
+               AND aa ->> (p.q ->> 'field') = p.q ->> 'value'"
+                .to_owned(),
+        ),
+        // Same rules as ovg_mobile_engine::topology: invalid features are reported and left out
+        // of the overlap and gap checks.
+        A::TopologyCheck => (
+            "vp AS (SELECT * FROM a WHERE ST_IsValid(ag) AND ST_GeometryType(ag) = 'ST_Polygon'),
+             holes AS (SELECT ST_MakePolygon(ST_InteriorRingN(u.geom, k)) AS h
+                       FROM (SELECT (ST_Dump(ST_Union(ag))).geom FROM vp) AS u
+                       CROSS JOIN LATERAL generate_series(1, ST_NumInteriorRings(u.geom)) AS k),
+             ends AS (SELECT aid, aa, ST_StartPoint(ag) AS pt, 0 AS k FROM a
+                      WHERE ST_GeometryType(ag) = 'ST_LineString' AND NOT ST_IsClosed(ag)
+                      UNION ALL SELECT aid, aa, ST_EndPoint(ag), 1 FROM a
+                      WHERE ST_GeometryType(ag) = 'ST_LineString' AND NOT ST_IsClosed(ag)),"
+                .to_owned(),
+            "SELECT aid, NULL::text AS bid, aa, NULL::jsonb AS ba,
+                    jsonb_build_object('error_type', 'invalid', 'other_feature_id', NULL::text,
+                                       'area', NULL::numeric) AS extra,
+                    ST_Centroid(ST_Envelope(ag)) AS geom, 0 AS ord
+             FROM a WHERE NOT ST_IsValid(ag)
+             UNION ALL
+             SELECT x.aid, NULL, x.aa, NULL,
+                    jsonb_build_object('error_type', 'overlap', 'other_feature_id', y.aid,
+                                       'area', round(ST_Area(s.g)::numeric, 9)),
+                    ST_Centroid(s.g), 1
+             FROM vp AS x JOIN vp AS y
+               ON x.aid COLLATE \"C\" < y.aid COLLATE \"C\" AND ST_Relate(x.ag, y.ag, '2********')
+             CROSS JOIN LATERAL (SELECT ST_Intersection(x.ag, y.ag) AS g) AS s
+             UNION ALL
+             SELECT NULL, NULL, NULL, NULL,
+                    jsonb_build_object('error_type', 'gap', 'other_feature_id', NULL::text,
+                                       'area', round(ST_Area(h)::numeric, 9)),
+                    ST_Centroid(h), 2
+             FROM holes
+             UNION ALL
+             SELECT e.aid, NULL, e.aa, NULL,
+                    jsonb_build_object('error_type', 'dangle', 'other_feature_id', NULL::text,
+                                       'area', NULL::numeric),
+                    e.pt, 3 + e.k
+             FROM ends AS e
+             WHERE NOT EXISTS (SELECT 1 FROM a AS o WHERE o.aid <> e.aid AND ST_Intersects(o.ag, e.pt))"
+                .to_owned(),
+        ),
         _ => (String::new(), unary("NULL::geometry")),
     };
     let geom_cols = RESULT_GEOMETRY_COLUMNS
         .replace("$max_features", &MAX_PROCESSING_FEATURES.to_string())
         .replace("$max_positions", &MAX_PROCESSING_POSITIONS.to_string());
     format!(
-        "WITH p AS (SELECT $6::float8 AS p1, $7::float8 AS p2),
+        "WITH p AS (SELECT $6::float8 AS p1, $7::float8 AS p2, $9::jsonb AS q),
          a AS (
            SELECT feature_id AS aid, attributes AS aa, geometry AS ag
            FROM spatial.reference_features
@@ -1512,6 +1652,161 @@ pub fn analysis_sql(tool: AlgorithmId, overlay_geometry: &str) -> String {
          ORDER BY aid COLLATE \"C\" NULLS FIRST, bid COLLATE \"C\" NULLS FIRST, ord, path
          LIMIT $5"
     )
+}
+
+/// One analysis result before publishing: ids, attributes, tool fields and the guarded geometry
+/// columns of `RESULT_GEOMETRY_COLUMNS`.
+pub struct AnalysisRow {
+    pub aid: Option<String>,
+    pub bid: Option<String>,
+    pub aa: Option<Value>,
+    pub ba: Option<Value>,
+    pub extra: Option<Value>,
+    pub srid: Option<i32>,
+    pub total_count: i64,
+    pub total_positions: i64,
+    pub wkb: Option<Vec<u8>>,
+}
+
+impl AnalysisRow {
+    /// A row of [`analysis_sql`] or [`sample_sql`].
+    pub fn from_pg(row: &PgRow) -> Result<Self, EditError> {
+        let column = |name: &str| row.columns().iter().any(|c| c.name() == name);
+        let raw = processing_raw_row(row, String::new(), Value::Null)?;
+        Ok(Self {
+            aid: row.try_get("aid").map_err(edit_db_error)?,
+            bid: if column("bid") {
+                row.try_get("bid").map_err(edit_db_error)?
+            } else {
+                None
+            },
+            aa: row.try_get("aa").map_err(edit_db_error)?,
+            ba: if column("ba") {
+                row.try_get("ba").map_err(edit_db_error)?
+            } else {
+                None
+            },
+            extra: if column("extra") {
+                row.try_get("extra").map_err(edit_db_error)?
+            } else {
+                None
+            },
+            srid: raw.srid,
+            total_count: raw.total_count,
+            total_positions: raw.total_positions,
+            wkb: raw.wkb,
+        })
+    }
+
+    fn publish(self, feature_id: String, attributes: Value) -> RawOutputRow {
+        RawOutputRow {
+            feature_id,
+            attributes,
+            srid: self.srid,
+            total_count: self.total_count,
+            total_positions: self.total_positions,
+            wkb: self.wkb,
+        }
+    }
+}
+
+/// SPEC 095 samples for `ovg_processing::sample_analysis`: id, attributes, centroid and the
+/// guarded source geometry, in id byte order. Binds: `$1` org, `$2` project, `$3` input source.
+pub fn sample_sql() -> String {
+    let geom_cols = RESULT_GEOMETRY_COLUMNS
+        .replace("$max_features", &MAX_PROCESSING_FEATURES.to_string())
+        .replace("$max_positions", &MAX_PROCESSING_POSITIONS.to_string());
+    format!(
+        "SELECT aid, aa, ST_X(c) AS x, ST_Y(c) AS y, {geom_cols}
+         FROM (SELECT feature_id AS aid, attributes AS aa, geometry AS geom, ST_Centroid(geometry) AS c
+               FROM spatial.reference_features
+               WHERE organization_id = $1 AND project_id = $2 AND source_id = $3) AS s
+         ORDER BY aid COLLATE \"C\" LIMIT {}",
+        sample_analysis::MAX_SAMPLE_FEATURES + 1
+    )
+}
+
+/// Runs a sample tool (hot spot, KDE, IDW, kriging) over the rows of [`sample_sql`] with the
+/// same Rust code as Desktop/mobile. Feature rows keep their guarded source geometry; grid cells
+/// are built here in the input SRID.
+pub fn sample_rows(
+    tool: AlgorithmId,
+    parameters: &Value,
+    rows: &[PgRow],
+) -> Result<Vec<AnalysisRow>, EditError> {
+    let mut loaded = Vec::with_capacity(rows.len());
+    for row in rows {
+        let at = |name: &str| -> Result<f64, EditError> {
+            row.try_get::<Option<f64>, _>(name)
+                .map_err(edit_db_error)?
+                .ok_or_else(invalid_input_geometry)
+        };
+        let id: String = row.try_get("aid").map_err(edit_db_error)?;
+        let attributes: Value = row.try_get("aa").map_err(edit_db_error)?;
+        loaded.push((
+            id,
+            attributes,
+            at("x")?,
+            at("y")?,
+            AnalysisRow::from_pg(row)?,
+        ));
+    }
+    let features: Vec<sample_analysis::SampleFeature> = loaded
+        .iter()
+        .map(|(id, attributes, x, y, _)| sample_analysis::SampleFeature {
+            id,
+            attributes,
+            x: *x,
+            y: *y,
+        })
+        .collect();
+    let out = sample_analysis::run(tool, parameters, &features)
+        .map_err(|e| EditError::validation(e.code(), e.to_string()))?;
+    let cells = out
+        .iter()
+        .filter(|r| matches!(r, sample_analysis::SampleRow::Cell { .. }))
+        .count() as i64;
+    let srid = loaded.first().and_then(|row| row.4.srid);
+    out.into_iter()
+        .map(|row| match row {
+            sample_analysis::SampleRow::Feature { index, fields } => {
+                let source = &loaded[index].4;
+                Ok(AnalysisRow {
+                    aid: source.aid.clone(),
+                    bid: None,
+                    aa: source.aa.clone(),
+                    ba: None,
+                    extra: Some(fields),
+                    srid: source.srid,
+                    total_count: source.total_count,
+                    total_positions: source.total_positions,
+                    wkb: source.wkb.clone(),
+                })
+            }
+            sample_analysis::SampleRow::Cell {
+                bounds: [x0, y0, x1, y1],
+                fields,
+            } => {
+                let cell = json!({"type": "Polygon",
+                    "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]});
+                let wkb =
+                    ovg_spatial::parse_geojson(&cell, &ovg_spatial::ValidationLimits::default())
+                        .ok()
+                        .and_then(|g| ovg_spatial::encode_wkb(&g, None).ok());
+                Ok(AnalysisRow {
+                    aid: None,
+                    bid: None,
+                    aa: None,
+                    ba: None,
+                    extra: Some(fields),
+                    srid,
+                    total_count: cells,
+                    total_positions: 5 * cells,
+                    wkb,
+                })
+            }
+        })
+        .collect()
 }
 
 struct AnalysisSources<'a> {
@@ -1560,6 +1855,15 @@ async fn analysis_outputs(
     } else {
         (Uuid::nil(), "ov.geometry".to_owned())
     };
+    let input_fields = processing_source_fields(sp, org_id, project_id, input_src_id).await?;
+    if let Some(field) = parameters.get("field").and_then(Value::as_str) {
+        if !input_fields.iter().any(|(id, ..)| id == field) {
+            return Err(EditError::validation(
+                "INVALID_PARAMETERS",
+                "field is not in the input layer schema",
+            ));
+        }
+    }
     let (p1, p2) = analysis_numbers(tool, parameters)?;
     if let Some(limit) = analysis_limit_sql(tool) {
         let exceeded: bool = sqlx::query_scalar(limit)
@@ -1573,43 +1877,60 @@ async fn analysis_outputs(
         if exceeded {
             return Err(EditError::validation(
                 "PROCESSING_LIMIT",
-                "result would exceed 4096 vertices or points per feature",
+                limit_message(tool),
             ));
         }
     }
     let family = tool.output_family().unwrap_or(input_family).to_owned();
-    let rows = sqlx::query(&analysis_sql(tool, &overlay_geometry))
-        .bind(org_id)
-        .bind(project_id)
-        .bind(input_src_id)
-        .bind(overlay_src_id)
-        .bind(max_rows)
-        .bind(p1)
-        .bind(p2)
-        .bind(format!("ST_{family}"))
-        .fetch_all(&mut **sp)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "vector analysis query failed");
-            EditError::validation(
-                "PROCESSING_FAILED",
-                "processing could not safely publish output",
-            )
-        })?;
-    let input_fields = processing_source_fields(sp, org_id, project_id, input_src_id).await?;
+    let failed = |error: sqlx::Error| {
+        tracing::warn!(%error, "vector analysis query failed");
+        EditError::validation(
+            "PROCESSING_FAILED",
+            "processing could not safely publish output",
+        )
+    };
+    let rows = if sample_analysis::handles(tool) {
+        let rows = sqlx::query(&sample_sql())
+            .bind(org_id)
+            .bind(project_id)
+            .bind(input_src_id)
+            .fetch_all(&mut **sp)
+            .await
+            .map_err(failed)?;
+        sample_rows(tool, parameters, &rows)?
+    } else {
+        sqlx::query(&analysis_sql(tool, &overlay_geometry))
+            .bind(org_id)
+            .bind(project_id)
+            .bind(input_src_id)
+            .bind(overlay_src_id)
+            .bind(max_rows)
+            .bind(p1)
+            .bind(p2)
+            .bind(format!("ST_{family}"))
+            .bind(parameters)
+            .fetch_all(&mut **sp)
+            .await
+            .map_err(failed)?
+            .iter()
+            .map(AnalysisRow::from_pg)
+            .collect::<Result<_, _>>()?
+    };
     if keeps_source(tool) {
         let raw = rows
-            .iter()
+            .into_iter()
             .map(|row| {
-                processing_raw_row(
-                    row,
-                    row.try_get("aid").map_err(edit_db_error)?,
-                    row.try_get("aa").map_err(edit_db_error)?,
-                )
+                let (id, attributes) = (row.aid.clone().unwrap_or_default(), row.aa.clone());
+                row.publish(id, attributes.unwrap_or(Value::Null))
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         return Ok((family, input_fields, raw));
     }
+    let input_fields = if publishes_input_fields(tool) {
+        input_fields
+    } else {
+        Vec::new()
+    };
     // Count keeps one polygon per row; its many overlay points are summarized, not joined.
     let overlay_fields = if tool.requires_overlay() && tool != AlgorithmId::CountPointsInPolygon {
         Some(processing_source_fields(sp, org_id, project_id, overlay_src_id).await?)
@@ -1657,43 +1978,29 @@ async fn analysis_outputs(
         ));
     }
     let mut raw = Vec::with_capacity(rows.len());
-    for (i, row) in rows.iter().enumerate() {
-        let aa: Option<Value> = row.try_get("aa").map_err(edit_db_error)?;
-        let ba: Option<Value> = row.try_get("ba").map_err(edit_db_error)?;
-        let extra: Option<Value> = row.try_get("extra").map_err(edit_db_error)?;
+    for (i, row) in rows.into_iter().enumerate() {
         let mut attrs = Map::new();
-        attrs.insert(
-            "source_feature_id".into(),
-            json!(row
-                .try_get::<Option<String>, _>("aid")
-                .map_err(edit_db_error)?),
-        );
+        attrs.insert("source_feature_id".into(), json!(row.aid));
         if overlay_fields.is_some() {
-            attrs.insert(
-                "overlay_feature_id".into(),
-                json!(row
-                    .try_get::<Option<String>, _>("bid")
-                    .map_err(edit_db_error)?),
-            );
+            attrs.insert("overlay_feature_id".into(), json!(row.bid));
         }
         for (id, _, _) in extras {
-            let value = extra.as_ref().and_then(|e| e.get(*id)).cloned();
+            let value = row.extra.as_ref().and_then(|e| e.get(*id)).cloned();
             attrs.insert((*id).into(), value.unwrap_or(Value::Null));
         }
         for (prefix, original, values) in [
-            ("input", Some(&input_fields), aa.as_ref()),
-            ("overlay", overlay_fields.as_ref(), ba.as_ref()),
+            ("input", Some(&input_fields), row.aa.as_ref()),
+            ("overlay", overlay_fields.as_ref(), row.ba.as_ref()),
         ] {
             for (j, (id, _, _, _)) in original.into_iter().flatten().enumerate() {
                 let value = values.and_then(|v| v.get(id)).cloned();
                 attrs.insert(format!("{prefix}_{j}"), value.unwrap_or(Value::Null));
             }
         }
-        raw.push(processing_raw_row(
-            row,
+        raw.push(row.publish(
             format!("{}_{}", algorithm_name(tool), i + 1),
             Value::Object(attrs),
-        )?);
+        ));
     }
     Ok((family, fields, raw))
 }

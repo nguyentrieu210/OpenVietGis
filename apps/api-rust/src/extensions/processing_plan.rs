@@ -180,6 +180,19 @@ mod tests {
             ("locate_points_on_lines", json!({}), true),
             ("dbscan", json!({"eps":50}), false),
             ("kmeans", json!({}), false),
+            ("voronoi", json!({}), false),
+            ("delaunay", json!({}), false),
+            ("distance_matrix", json!({"max_targets":3}), true),
+            ("hotspot", json!({"field":"v","distance":100}), false),
+            ("kde_heatmap", json!({"radius":100,"cell_size":10}), false),
+            ("idw", json!({"field":"v","cell_size":10}), false),
+            ("kriging", json!({"field":"v","cell_size":10}), false),
+            (
+                "split_by_attribute",
+                json!({"field":"kind","value":"road"}),
+                false,
+            ),
+            ("topology_check", json!({}), false),
         ] {
             let raw = json!({"algorithm_id":algo,"input_layer_id":Uuid::new_v4(),"overlay_layer_id":overlay.then(Uuid::new_v4),"parameters":params,"output_name":"Result"});
             let req: Request = serde_json::from_value(raw).unwrap();
